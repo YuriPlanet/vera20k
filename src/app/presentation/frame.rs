@@ -289,8 +289,8 @@ struct Answers {
     is_power_plant_enhancer_active: bool,
     emp_remaining: i32,
     is_under_emp: bool,
-    #[cfg(feature = "phobos")]
-    shield: Option<crate::sim::shield::ShieldState>,
+    /// Boxed for the few objects that have a shield.
+    shield: Option<Box<crate::sim::shield::ShieldState>>,
     #[cfg(feature = "phobos")]
     phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
 }
@@ -299,6 +299,7 @@ impl Answers {
     fn of(
         entity: &GameEntity,
         unit_death_counter: crate::sim::animation::UnitDeathCounter,
+        stage: crate::sim::StageClass,
     ) -> Self {
         Self {
             is_fully_deployed: entity.is_fully_deployed(),
@@ -309,12 +310,12 @@ impl Answers {
             is_falling_down: entity.is_falling_down(),
             is_warped_out: entity.is_warped_out(),
             is_warping_in: entity.is_warping_in(),
-            construction_stage_value: entity.construction_stage_value(),
+            construction_stage_value: stage.value(),
             building_construction_control: entity.built_construction_control(),
             building_up: entity.building_up(),
             building_down: entity.building_down(),
             in_construction_bstate: entity.in_construction_bstate(),
-            infantry_sprite_pose: entity.infantry_sprite_pose(),
+            infantry_sprite_pose: entity.infantry_sprite_pose(stage),
             building_online: entity.building_online(),
             building_cloak_stage: entity.building_cloak_stage(),
             driver_killed: entity.driver_killed(),
@@ -322,8 +323,7 @@ impl Answers {
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
-            #[cfg(feature = "phobos")]
-            shield: entity.shield().cloned(),
+            shield: entity.shield().cloned().map(Box::new),
             #[cfg(feature = "phobos")]
             phobos_attach_effects: entity.phobos_attach_effects().clone(),
         }
@@ -530,6 +530,10 @@ impl StructureArt {
             ],
             current_body_frame: building_art::current_body_frame(
                 entity,
+                at.sim
+                    .entities()
+                    .construction_stage_value(entity.stable_id())
+                    .unwrap_or(0),
                 object,
                 rules,
                 at.sim.object_tech_level(object),
@@ -754,7 +758,7 @@ impl ObjectRecord {
             at.binary_frame,
             at.high_terrain,
         );
-        let answers = Answers::of(entity, hot.unit_death_counter());
+        let answers = Answers::of(entity, hot.unit_death_counter(), hot.stage());
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.
         let location =
@@ -996,9 +1000,8 @@ impl ObjectRecord {
         self.answers.is_under_emp
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.answers.shield.as_ref()
+        self.answers.shield.as_deref()
     }
 
     /// The simulation module's tint and intensity.
@@ -1797,6 +1800,27 @@ impl ObjectRecord {
             None,
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
+    }
+
+    /// The record of a test-built `entity` alone in an empty world under
+    /// empty rules, with `stage_value` installed in the dense `StageClass`
+    /// column before presentation capture.
+    pub(crate) fn of_test_with_stage_value(entity: &GameEntity, stage_value: i32) -> Self {
+        let mut sim = Simulation::new();
+        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+        let needed = entity.type_ref().index().max(entity.owner().index()) as usize + 1;
+        let interner = sim.interner_mut_for_test();
+        while interner.len() < needed {
+            let filler = interner.len();
+            interner.intern(&format!("TEST-FILLER-{filler}"));
+        }
+        sim.entities_mut_for_test().insert(entity.clone());
+        sim.entities_mut_for_test()
+            .set_native_stage_value_for_test(entity.stable_id(), stage_value);
+        PresentationFrame::of_test(&sim, &crate::rules::ruleset::RuleSet::empty_for_test())
+            .object(entity.stable_id())
+            .cloned()
+            .expect("the inserted entity has a record")
     }
 
     /// Inject a flash countdown into a test record without an `EntityStore`.

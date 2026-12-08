@@ -374,7 +374,7 @@ mod tests {
     use super::super::tests::{crate_ruleset, sim_with_grid};
 
     #[test]
-    fn saved_game_crate_reset_retains_removed_land_without_resetting_snapshots() {
+    fn user_load_retains_removed_crate_land_without_resetting_snapshots() {
         use crate::map::resolved_terrain::{SavedTerrainError, SavedTerrainTemplate};
         use crate::rules::ini_parser::IniFile;
         use crate::rules::terrain_rules::LandType;
@@ -545,9 +545,10 @@ mod tests {
                     .all(|cell| cell.zone_type == 0)
             );
             assert_eq!(loaded.overlay_grid().unwrap().cell(15, 15).overlay_id, None);
-            let slot = loaded.crate_authority().slots()[0];
-            assert_eq!((slot.cell_x, slot.cell_y), (0, 0));
-            assert_eq!((slot.start_frame, slot.aux, slot.duration), timers);
+            // The load keeps the saved slot, coordinate and timer words alike.
+            let kept = loaded.crate_authority().slots()[0];
+            assert_eq!((kept.cell_x, kept.cell_y), (15, 15));
+            assert_eq!((kept.start_frame, kept.aux, kept.duration), timers);
             assert_eq!(
                 serde_json::to_value(loaded.zone_grid()).unwrap(),
                 retained_map
@@ -578,20 +579,39 @@ mod tests {
         assert_eq!(next.cell(15, 15).unwrap().land_type, 7);
     }
 
-    /// Ares skips CellLoad's crate clear (hook `0x00483BF1`) and Map
-    /// no-init's slot reset (`0x00565215`): a loaded Ares game keeps both.
+    /// A player load keeps every saved crate, Ares or not. Natively CellLoad
+    /// clears a CRATE or WCRATE overlay (179, 242) and Map no-init empties the
+    /// slots; Ares skips both (hooks `0x00483BF1`, `0x00565215`), and VERA
+    /// does so in every game.
     #[test]
-    fn user_load_keeps_crates_only_in_an_ares_game() {
+    fn user_load_keeps_crates_in_every_game() {
         use crate::rules::ini_parser::IniFile;
         use crate::sim::snapshot::GameSnapshot;
 
-        let slot = CrateSlot {
-            start_frame: 30,
-            aux: 0x1234,
-            duration: 80,
-            cell_x: 15,
-            cell_y: 15,
-        };
+        let crates = [
+            (
+                179,
+                3,
+                CrateSlot {
+                    start_frame: 30,
+                    aux: 0x1234,
+                    duration: 80,
+                    cell_x: 15,
+                    cell_y: 15,
+                },
+            ),
+            (
+                242,
+                7,
+                CrateSlot {
+                    start_frame: 45,
+                    aux: 0x5678,
+                    duration: 120,
+                    cell_x: 12,
+                    cell_y: 14,
+                },
+            ),
+        ];
         for ares in [false, true] {
             let _way = crate::rules::ares_switch::read_ares_way(ares);
             let rules = crate_ruleset(if ares {
@@ -606,13 +626,17 @@ mod tests {
             let mut baseline = sim.map.resolved_terrain.take().unwrap();
             baseline.set_land_speed_rules_for_test(&rules.terrain_rules);
             sim.install_resolved_terrain_for_new_map(baseline.clone());
-            sim.map
-                .overlay_grid
-                .as_mut()
-                .unwrap()
-                .place_overlay(15, 15, 179, 3);
-            *sim.crate_authority_mut_for_test().slot_mut_for_test(0) = slot;
+            for (index, &(overlay, data, slot)) in crates.iter().enumerate() {
+                sim.map.overlay_grid.as_mut().unwrap().place_overlay(
+                    slot.cell_x as u16,
+                    slot.cell_y as u16,
+                    overlay,
+                    data,
+                );
+                *sim.crate_authority_mut_for_test().slot_mut_for_test(index) = slot;
+            }
             assert!(sim.rebuild_dynamic_navigation(&rules));
+            assert!(!sim.retains_snapshot_continuation());
 
             let mut saved = baseline.capture_saved_template().unwrap();
             saved
@@ -627,15 +651,19 @@ mod tests {
                 .restore_map_authority_after_user_load(&rules, &registry, None, land)
                 .unwrap();
 
-            let cell = loaded.overlay_grid().unwrap().cell(15, 15);
-            let kept = loaded.crate_authority().slots()[0];
-            if ares {
-                assert_eq!((cell.overlay_id, cell.overlay_data), (Some(179), 3));
-                assert_eq!(kept, slot);
-            } else {
-                assert_eq!((cell.overlay_id, cell.overlay_data), (None, 0));
-                assert_eq!((kept.cell_x, kept.cell_y), (0, 0));
+            for (index, &(overlay, data, slot)) in crates.iter().enumerate() {
+                let cell = loaded
+                    .overlay_grid()
+                    .unwrap()
+                    .cell(slot.cell_x as u16, slot.cell_y as u16);
+                assert_eq!(
+                    (cell.overlay_id, cell.overlay_data),
+                    (Some(overlay), data),
+                    "ares={ares}"
+                );
+                assert_eq!(loaded.crate_authority().slots()[index], slot);
             }
+            assert_eq!(loaded.crate_authority(), sim.crate_authority());
         }
     }
 

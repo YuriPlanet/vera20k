@@ -11,6 +11,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::slope_transition::SlopeRenderPhase;
 use crate::util::lookup_hash::LookupMap;
 
 /// The previous interpolation setting treated a step larger than a cell and
@@ -37,12 +38,86 @@ fn screen_axis(from: f32, to: f32, fraction: f32, pixel_aligned: bool) -> f32 {
     }
 }
 
+/// The slope phase of a hull drawn `fraction` of the way from one picture to
+/// the next. Drive/Ship's ramp blend (`0x004AF9B0`) eases a hull onto its
+/// cell's slope over three frames; between pictures its weight moves with
+/// the body, on a finer denominator (the blend reads only the ratio). A hull
+/// retargeted part way starts from its new transition's first slope, where
+/// the native picture after the retarget has turned. Neither endpoint on
+/// the same transition (a snap) keeps the newer one.
+fn slope_between(
+    from: Option<SlopeRenderPhase>,
+    to: Option<SlopeRenderPhase>,
+    fraction: f32,
+) -> Option<SlopeRenderPhase> {
+    use SlopeRenderPhase::{Stable, Transition};
+    let (Some(from), Some(to)) = (from, to) else {
+        return to;
+    };
+    let (from_slope, to_slope, start, end, den) = match (from, to) {
+        _ if from == to => return Some(to),
+        (
+            Transition {
+                from_slope,
+                to_slope,
+                phase_num,
+                phase_den,
+            },
+            Stable(slope),
+        ) if slope == to_slope => (
+            from_slope,
+            to_slope,
+            phase_num,
+            i32::from(phase_den),
+            phase_den,
+        ),
+        (_, Stable(_)) => return Some(to),
+        (
+            Transition {
+                from_slope: was_from,
+                to_slope: was_to,
+                phase_num: start,
+                phase_den: was_den,
+            },
+            Transition {
+                from_slope,
+                to_slope,
+                phase_num,
+                phase_den,
+            },
+        ) if (was_from, was_to, was_den) == (from_slope, to_slope, phase_den) => {
+            (from_slope, to_slope, start, phase_num, phase_den)
+        }
+        (
+            _,
+            Transition {
+                from_slope,
+                to_slope,
+                phase_num,
+                phase_den,
+            },
+        ) => (from_slope, to_slope, 0, phase_num, phase_den),
+    };
+    let den = den.max(1);
+    let scale = u8::MAX / den;
+    let [start, end] = [start, end].map(f64::from);
+    let phase = start + (end - start) * f64::from(fraction);
+    Some(Transition {
+        from_slope,
+        to_slope,
+        phase_num: (phase * f64::from(scale)).round() as i32,
+        phase_den: den * scale,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Transform {
     anchor: [f32; 2],
     body: u16,
     turret: u16,
     barrel: u16,
+    /// The Drive/Ship hull's slope phase ([`RenderPose::slope`]).
+    slope: Option<SlopeRenderPhase>,
 }
 
 impl Transform {
@@ -52,6 +127,7 @@ impl Transform {
             body: pose.body,
             turret: pose.turret,
             barrel: pose.barrel,
+            slope: pose.slope,
         }
     }
 
@@ -76,6 +152,7 @@ impl Transform {
             body: facing(self.body, to.body),
             turret: facing(self.turret, to.turret),
             barrel: facing(self.barrel, to.barrel),
+            slope: slope_between(self.slope, to.slope, fraction),
         }
     }
 }
@@ -393,6 +470,8 @@ impl UnitMotion {
         Some(next)
     }
 
+    /// The pose drawn this picture. Its hull's ramp tilt moves with its body
+    /// (`slope_between`).
     pub(super) fn pose(&self, sample: UnitSample, committed: RenderPose) -> RenderPose {
         let pose = self.drawing.borrow().transform(sample);
         RenderPose {
@@ -400,6 +479,7 @@ impl UnitMotion {
             body: pose.body,
             turret: pose.turret,
             barrel: pose.barrel,
+            slope: pose.slope,
             ..committed
         }
     }
@@ -641,8 +721,7 @@ mod tests {
         to.x += 128;
         gi.position.put_location(to);
         gi.body_facing.snap(0x4000, 3);
-        gi.set_native_stage_value(2);
-        let next = ObjectRecord::of_test(&gi);
+        let next = ObjectRecord::of_test_with_stage_value(&gi, 2);
         motion.begin_draw(3, Some(0.5), 1.);
         let sample = motion.sample(&next, band, air).unwrap();
         let pose = motion.pose(sample, next.pose);
@@ -706,6 +785,76 @@ mod tests {
                 ..Default::default()
             }
         );
+    }
+
+    #[test]
+    fn a_hull_between_pictures_eases_along_one_transition_or_keeps_the_newer_phase() {
+        use SlopeRenderPhase::{Stable, Transition};
+        let blend = |from_slope, to_slope, phase_num, phase_den| Transition {
+            from_slope,
+            to_slope,
+            phase_num,
+            phase_den,
+        };
+        // Retargeted part way: from the new transition's first slope.
+        assert_eq!(
+            slope_between(Some(blend(0, 2, 2, 3)), Some(blend(2, 5, 1, 3)), 0.5),
+            Some(blend(2, 5, 43, 255))
+        );
+        // A snap, or a transition left for another slope, takes the newer.
+        assert_eq!(
+            slope_between(Some(Stable(0)), Some(Stable(4)), 0.5),
+            Some(Stable(4))
+        );
+        assert_eq!(
+            slope_between(Some(blend(0, 2, 2, 3)), Some(Stable(4)), 0.5),
+            Some(Stable(4))
+        );
+        // Without a Drive/Ship slope on both sides, the newer picture's.
+        assert_eq!(slope_between(None, Some(Stable(2)), 0.5), Some(Stable(2)));
+        assert_eq!(slope_between(Some(Stable(2)), None, 0.5), None);
+        // A signed phase from before the timer's start carries through.
+        assert_eq!(
+            slope_between(Some(blend(4, 9, -1, 3)), Some(blend(4, 9, 0, 3)), 0.5),
+            Some(blend(4, 9, -43, 255))
+        );
+    }
+
+    #[test]
+    fn a_parked_hull_easing_onto_a_ramp_asks_for_its_in_between_pictures() {
+        let tank = placed_unit("MTNK", EntityCategory::Unit, LocomotorKind::Drive, 0);
+        let id = tank.stable_id();
+        let band = EntityDrawBand::Ground;
+        let air = AirPose::default();
+        let mut motion = UnitMotion::default();
+        let mut parked = ObjectRecord::of_test(&tank);
+        parked.pose.slope = Some(SlopeRenderPhase::Stable(0));
+        motion.begin_draw(3, Some(1.), 1.);
+        motion.drawn(id, motion.sample(&parked, band, air).unwrap());
+        motion.commit_presented();
+
+        parked.pose.slope = Some(SlopeRenderPhase::Transition {
+            from_slope: 0,
+            to_slope: 2,
+            phase_num: 1,
+            phase_den: 3,
+        });
+        motion.begin_draw(4, Some(0.5), 1.);
+        let sample = motion.sample(&parked, band, air).unwrap();
+        let pose = motion.pose(sample, parked.pose);
+        assert_eq!(pose.screen, parked.pose.screen);
+        assert_eq!(
+            pose.slope,
+            Some(SlopeRenderPhase::Transition {
+                from_slope: 0,
+                to_slope: 2,
+                phase_num: 43,
+                phase_den: 255,
+            })
+        );
+        motion.drawn(id, sample);
+        motion.commit_presented();
+        assert!(motion.needs_redraw(4, Some(0.75)));
     }
 
     #[test]

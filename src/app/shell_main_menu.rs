@@ -75,6 +75,32 @@ pub(crate) fn refresh_string_key_labels(
     if let Some(csf) = strings.apply_language() {
         maps.relabel(csf);
     }
+    let choices = crate::i18n::choices();
+    let selected = crate::i18n::selected_language();
+    let option_labels = App::launcher_options_labels(frontend.shell_route, strings);
+    if let Some(dialog) = frontend.options_dialog.as_mut() {
+        dialog.set_labels(option_labels.clone());
+        dialog.set_languages(choices.clone(), selected.clone());
+    }
+    if let Some(message_box) = frontend.shell_message_box.as_mut()
+        && message_box.menu_settings_mut().is_some()
+    {
+        let csf = |key: &str, fallback: &str| strings.label(key, fallback);
+        message_box.shell_box = crate::ui::main_menu_dialogs::shell_menu(&csf);
+        if let Some(dialog) = message_box.menu_settings_mut() {
+            dialog.set_labels(option_labels.clone());
+            dialog.set_languages(choices.clone(), selected.clone());
+        }
+    }
+    if let Some(page) = match_state.match_presentation.options_page.as_mut() {
+        page.dialog.set_labels(option_labels);
+        page.dialog.set_languages(choices, selected);
+        crate::app::input::pause_menu::refresh_in_game_options_labels(
+            &match_state.match_presentation.in_game_options,
+            &mut page.dialog,
+            strings,
+        );
+    }
     crate::app::loading::transitions::resolve_status_texts(
         match_state,
         rules_source,
@@ -1167,7 +1193,7 @@ impl App {
         cues: Vec<PageCue>,
         events: Vec<crate::ui::main_menu_dialogs::options::LauncherOptionsEvent>,
     ) -> bool {
-        use crate::ui::main_menu_dialogs::options::LauncherOptionsEvent;
+        use crate::ui::main_menu_dialogs::options::{LauncherCheckboxId, LauncherOptionsEvent};
         let mut sounds = UiSounds::default();
         sounds.extend(cues.into_iter().map(UiSound::from));
         play_ui_sounds(
@@ -1180,9 +1206,13 @@ impl App {
             &mut audio.sfx_player,
             sounds,
         );
-        let language = events
-            .iter()
-            .any(|event| matches!(event, LauncherOptionsEvent::LanguageSelected(_)));
+        let language = events.iter().any(|event| {
+            matches!(
+                event,
+                LauncherOptionsEvent::LanguageSelected(_)
+                    | LauncherOptionsEvent::Toggled(LauncherCheckboxId::ShowStringKeys, _)
+            )
+        });
         for event in events {
             crate::app::persistence::options::launcher::dispatch_launcher_preview_event(
                 platform,
@@ -1215,6 +1245,10 @@ impl App {
         let Some(mut dialog) = state.frontend.options_dialog.take() else {
             return;
         };
+        if dialog.shell_close_list() {
+            Self::dispatch_launcher_options_output(state, dialog);
+            return;
+        }
         if dialog.category() != Category::LauncherMain {
             // Slide the current page out first, then show the page Options
             // opens on — the same pair a category button plays (its sidebar
@@ -1252,7 +1286,7 @@ impl App {
     /// What the dialog's controls did: its cues and preview events, then a
     /// parent result or Check for Updates; profile and audio authority remain
     /// in their owners.
-    fn dispatch_launcher_options_output(
+    pub(crate) fn dispatch_launcher_options_output(
         state: &mut AppState,
         mut dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
     ) {
@@ -1282,6 +1316,7 @@ impl App {
                 state.frontend.shell_route,
                 &state.strings,
             ));
+            dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
         }
         match output.result {
             // 0x0055FD06 slides D5 out before opening Keyboard or returning

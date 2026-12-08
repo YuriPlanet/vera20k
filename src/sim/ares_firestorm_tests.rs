@@ -109,10 +109,15 @@ fn a_damaged_trench_draws_its_first_frame() {
         .unwrap();
     let object = rules.object("TRENCHA").unwrap();
     let tech_level = sim.object_tech_level(object);
+    let stage = sim
+        .substrate
+        .entities
+        .construction_stage_value(trench)
+        .unwrap();
     let entity = sim.substrate.entities.get_mut(trench).unwrap();
     entity.health.set_for_test(1);
     assert_eq!(
-        crate::sim::building_art::current_body_frame(entity, object, &rules, tech_level),
+        crate::sim::building_art::current_body_frame(entity, stage, object, &rules, tech_level),
         0
     );
 }

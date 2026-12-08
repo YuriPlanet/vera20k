@@ -29,38 +29,34 @@
 //! visible cases: Infantry Scatter's immediate Process (0x51D478) waits, so
 //! scattered infantry leave a frame later; a Drive/Ship Foot whose track
 //! ends with no path left loses that frame's movement where native's timer
-//! had run out. Through these requests a Foot searches at most once a
-//! frame, and only when the pass answered it: its first request that frame
-//! takes the answer, or searches for itself when none fits, and any other
-//! waits. That includes the requests of a refused cell's recursion (Walk's
-//! admission retries, which expire the timer; Drive/Ship's Process_Movement
-//! re-entries, of which the 0x4B4541 tail expires it) and a code-2 re-path
-//! right after a found route, whose timer Find_Path left run out. So a Foot
-//! whose next cell refuses it stands that frame with its head cleared and
-//! re-paths the next, where native re-paths and usually steps at once, and a
-//! Foot whose new route is blocked at its first step by a moving friendly
-//! re-paths a frame later. A recursion's request registers as that
-//! recursion, and the request that takes its answer resumes with the
+//! had run out. Through these requests, apart from those below that never
+//! wait, a Foot searches at most once a frame, and only when the pass
+//! answered it: its first request that frame takes the answer, or searches
+//! for itself when none fits, and any other waits. That includes a code-2
+//! re-path right after a found route, whose timer Find_Path left run out, so
+//! a Foot whose new route is blocked at its first step by a moving friendly
+//! re-paths a frame later.
+//!
+//! A refused step's recursion also waits for the next frame's batch (except
+//! when heading for the Foot's own cell, below): Walk's admission retry
+//! (`Process(0)` at 0x75B716, 0x75BABB, 0x75BC04), Drive/Ship's retries
+//! (`Process_Movement(0, 0)` at Drive 0x4B397F, 0x4B4480, 0x4B4552; Ship
+//! 0x6A2FCE, 0x6A3AAC, 0x6A3B7E), and their second stage's code-4/5 re-entry
+//! (Drive 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823). Each registers as
+//! that recursion, and the request that takes its answer resumes with the
 //! recursion's arguments, as the recursion runs:
-//! - A retry's recursion ([`WaitingRequest::RetryRecursion`]), Walk's
-//!   (Process argument 0) and Drive/Ship's (Process_Movement(0, 0)), resumes
-//!   with the retry spent: a step refused again takes the argument-0 arms,
-//!   such as code 6's stop within CloseEnough of the destination (Walk
+//! - A retry's recursion ([`WaitingRequest::RetryRecursion`]) resumes with
+//!   the retry spent: a step refused again takes the argument-0 arms, such
+//!   as code 6's stop within CloseEnough of the destination (Walk
 //!   0x75B725..0x75B836, Drive 0x4B3742..0x4B38A1) or Drive's code-7 stop
 //!   (0x4B3C26), instead of retrying every frame.
-//! - Drive/Ship's second-stage code-4/5 re-entry
-//!   ([`WaitingRequest::StraightReentry`]) clears the path and passes
-//!   argument 2 on with argument 3 = 1 (Drive 0x4B41B3..0x4B41F7, Ship
-//!   0x6A37DF..0x6A3823), so the new route's first track runs straight
-//!   (Drive 0x4B3F7D..0x4B3F93, Ship 0x6A35CC..0x6A35E2) instead of
-//!   turning into the same refusal every frame.
+//! - The code-4/5 re-entry ([`WaitingRequest::StraightReentry`]) resumes
+//!   with argument 3 = 1, so the new route's first track runs straight
+//!   (Drive 0x4B3F7D..0x4B3F93, Ship 0x6A35CC..0x6A35E2) instead of turning
+//!   into the same refusal.
 //!
 //! A recursion a capped pass leaves out stays one through the Foot's
-//! registrations, as a left-out code-2 re-path keeps its urgency. The
-//! request that takes the answer resumes as the recursion even when the Foot
-//! was given a new destination in between, which native's same-frame
-//! recursion never meets: a retry would usually reach the same arm, and the
-//! new route's first track runs straight.
+//! registrations, as a left-out code-2 re-path keeps its urgency.
 //! Hover's own timer-gated Find_Path is not batched.
 //! The batch draws no random numbers; later draws follow the changed
 //! movement. Each search reads only that frame-start world, so no result
@@ -134,9 +130,12 @@
 //! one the cap leaves out does, and one whose blocker moves on meanwhile
 //! carries on along its route and asks no re-path. A re-path past its budget
 //! does not start, or stops searching, once the ones before it in its turn
-//! have made the budget's expansions. No-queue requests and recursions have
-//! no budget, so a mass order's first routes start within the cap whatever
-//! the jams around them.
+//! have made the budget's expansions. No-queue requests have no budget, so a
+//! mass order's first routes start within the cap whatever the jams around
+//! them. Nor does a re-path's search toward its redirect's cell (below): it
+//! searches to its end, as its Foot's own search did before the batch
+//! searched redirects, and only its expansions before that search count
+//! toward its turn's budget.
 //!
 //! A fourth sim-scale deviation (update order and route), pending
 //! side-by-side play, limits one urgency-2 re-path in a pass whose urgency-2
@@ -169,9 +168,9 @@
 //! made three quarters of the urgency-2 expansions, up to 30,000, about 9 ms
 //! on one thread, for one; 99% of them found a route, which in an
 //! instrumented run of the same map was a median of about ten cells longer
-//! than the straight distance, and up to about 400. Urgency-1 re-paths,
-//! no-queue requests and recursions have no limit; in that run the largest
-//! made 3,138, 1,471 and 1,221 expansions.
+//! than the straight distance, and up to about 400. Urgency-1 re-paths and
+//! no-queue requests have no limit; in that run the largest made 3,138 and
+//! 1,471 expansions. Nor do redirected searches.
 //!
 //! A code-2 re-path searches at the urgency its ladder asked when the Foot
 //! registered it, the frame native searched: 2 once the Foot's latched
@@ -183,13 +182,19 @@
 //!
 //! The batch runs Find_Path's own steps up to its redirect
 //! ([`Simulation::find_path_target_answer`]) and the core search, without
-//! their effects. A redirect retargets the Foot's NavCom before its search,
-//! and some core searches read NavCom (below), so a request that redirects
-//! is left to the Foot's own Find_Path. That Find_Path still runs at the
-//! Foot's turn, in native order, and takes the answer in place of its core
-//! search only when the request and the Foot's own search inputs are the
-//! ones the answer was computed for ([`FootSearchKey`]); otherwise it
-//! searches as usual. The key holds the search's start and goal cells,
+//! their effects. A redirect (0x4D3A92..0x4D3E0A) retargets the Foot's
+//! NavCom and destination before its search, which then heads for the
+//! redirect's cell, and the batch searches toward that cell too. It leaves
+//! two redirects to the Foot's own Find_Path: one whose Foot's search reads
+//! NavCom (below), which would read the redirect's, and one to the zero cell
+//! a code-7 redirect falls back to, the shared Dummy on retail maps, which
+//! the redirect stamps. That Find_Path still runs at the Foot's turn, in
+//! native order, redirect included, and takes the answer in place of its
+//! core search only when the request and the Foot's own search inputs are
+//! the ones the answer was computed for ([`FootSearchKey`]); otherwise it
+//! searches as usual. A redirect to another cell by then has another goal,
+//! and a redirect's new NavCom refuses the answer where the search reads
+//! it. The key holds the search's start and goal cells,
 //! urgency and layer, the Foot's cell, and each fact of the Foot the search
 //! reads: its type, House, rank, mission (current, else queued), playfield
 //! state, threat coefficient and so on. A fact read only under a condition
@@ -232,6 +237,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_kernel::cell_center;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon;
@@ -265,7 +271,7 @@ use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{EntryFacts, Simulation, infantry_mission_tests_targets};
 
 /// The most registrations one turn of a live object pass takes: the turn of
-/// no-queue requests and recursions, and each code-2 re-path turn; see the
+/// no-queue requests, and each code-2 re-path turn; see the
 /// module docs. Ordinary battles stay under it, and a turn of this many
 /// searches leaves most of a frame's budget for the rest of the frame at the
 /// contract's scale.
@@ -564,13 +570,14 @@ pub(crate) enum WaitingRequest {
     /// (`WalkLocomotionClass::Process(0)` at 0x75B716, 0x75BABB and
     /// 0x75BC04) or Drive/Ship's (`Process_Movement(0, 0)` at 0x4B397F,
     /// 0x4B4480 and 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC and 0x6A3B7E): the
-    /// request that takes its answer resumes with the retry spent; see the
-    /// module docs.
+    /// request waits for the next frame's batch and resumes with the retry
+    /// spent; see the module docs.
     RetryRecursion,
     /// The no-queue request of Drive/Ship's second-stage code-4/5 re-entry,
     /// `Process_Movement(allow_retry, 1)` once it cleared the path (Drive
-    /// 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823): the request that takes
-    /// its answer resumes with those arguments; see the module docs.
+    /// 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823): the request waits for the
+    /// next frame's batch and resumes with those arguments; see the module
+    /// docs.
     StraightReentry { allow_retry: bool },
 }
 
@@ -943,6 +950,25 @@ pub(super) fn deferred_path_request(
         .then(|| batch.registered_request(id, request))
 }
 
+/// Like [`deferred_path_request`], for a follow-up request made by a Foot in
+/// the same tick after claiming its ready batched route (so the ready slot is
+/// about to be marked claimed).
+pub(super) fn deferred_path_request_after_claim(
+    path_batch: Option<&PathBatch>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    entity: &GameEntity,
+    id: u64,
+    request: WaitingRequest,
+) -> Option<WaitingRequest> {
+    if overlay_grid.is_none() || resolved_terrain.is_none() {
+        return None;
+    }
+    let batch = path_batch?;
+    (!heads_for_own_cell(entity, request, resolved_terrain))
+        .then(|| batch.registered_request(id, request))
+}
+
 /// Push a request [`deferred_path_request`] answered, as
 /// [`defer_path_search_in`] would have. The answer still holds: ready
 /// answers are added, unclaimed, only when the pass starts and are then only
@@ -1040,6 +1066,70 @@ pub(super) fn take_batched_search(
         batch.used[slot.request.kind()] += 1;
     }
     Some(answer.found)
+}
+
+/// Read-only check for parallel movement workers: if `request`'s Foot has an
+/// unclaimed ready batched route (`Ok(directions)`, non-empty) whose search key
+/// still matches the live world toward `goal`, returns `(waiting_request, directions)`.
+pub(super) fn peek_ready_batched_route<'a>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    path_batch: Option<&'a PathBatch>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    request: &FootPathRequest,
+    goal: DriveCoord,
+    rules: &RuleSet,
+) -> Option<(WaitingRequest, &'a [i32])> {
+    if request.retain_head {
+        return None;
+    }
+    let batch = path_batch?;
+    let slot = batch.ready.get(&request.entity_id)?;
+    if slot.claimed {
+        return None;
+    }
+    let answer = slot.answer.as_ref()?;
+    let Ok(directions) = answer.found.as_ref() else {
+        return None;
+    };
+    if directions.is_empty() {
+        return None;
+    }
+    let key = foot_search_key(
+        playfield_bounds,
+        entities,
+        interner,
+        session,
+        teams,
+        terrain,
+        request,
+        goal,
+        rules,
+    )?;
+    (answer.key == key).then_some((slot.request, directions.as_slice()))
+}
+
+/// Deterministically claim and take the ready batched route verified by
+/// [`peek_ready_batched_route`].
+pub(super) fn claim_and_take_ready_batched_route(
+    path_batch: &mut Option<PathBatch>,
+    id: u64,
+) -> Option<Vec<i32>> {
+    let batch = path_batch.as_mut()?;
+    let slot = batch.ready.get_mut(&id)?;
+    if slot.claimed {
+        return None;
+    }
+    slot.claimed = true;
+    let answer = slot.answer.take()?;
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        batch.used[slot.request.kind()] += 1;
+    }
+    answer.found.ok()
 }
 
 impl Simulation {
@@ -1338,7 +1428,9 @@ impl Simulation {
                 (index < budgeted).then_some(usize::from(index >= repaths[0])),
             );
             let base = search_steps();
-            let search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
+            // Set when the search's Find_Path redirects: see batched_search.
+            let mut redirected_at = None;
+            let mut search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
                 dummy.detached(|| {
                     batched_search(
                         sim.playfield_bounds(),
@@ -1367,12 +1459,14 @@ impl Simulation {
                         counts,
                         Some(facts),
                         keep_searching,
+                        &mut redirected_at,
                     )
                 })
             };
             if index >= budgeted {
                 let answer = search(None);
-                return Some((answer, search_steps() - base, SearchEnd::Done));
+                let steps = search_steps() - base;
+                return Some((answer, steps, SearchEnd::Done, steps));
             }
             let repath = usize::from(index >= repaths[0]);
             let (limit, budget) = (limits[repath], bounds.pass[repath]);
@@ -1391,8 +1485,10 @@ impl Simulation {
                 end.get() == SearchEnd::Done
             }));
             let steps = search_steps() - base;
-            made[index].store(steps, Ordering::Relaxed);
-            Some((answer, steps, end.get()))
+            // A redirected re-path's own search counts toward no budget.
+            let counted = redirected_at.map_or(steps, |at| at - base);
+            made[index].store(counted, Ordering::Relaxed);
+            Some((answer, counted, end.get(), steps))
         };
         // Every thread starts on the searches, in their order, and goes on
         // to `beside`'s indices once none is left.
@@ -1410,8 +1506,8 @@ impl Simulation {
         );
         // Expansions the pass actually made, counted before the cut drops the
         // answers past the budget: that work was still done.
-        let expanded: u64 = searched.iter().flatten().map(|entry| entry.1).sum();
-        let largest = searched.iter().flatten().map(|entry| entry.1).max();
+        let expanded: u64 = searched.iter().flatten().map(|entry| entry.3).sum();
+        let largest = searched.iter().flatten().map(|entry| entry.3).max();
         // Each turn's cut, which depends on its re-paths' expansions alone: in
         // turn order a re-path is answered while the ones before it stay
         // under the budget.
@@ -1426,7 +1522,7 @@ impl Simulation {
             let mut steps = 0;
             for searched in &mut searched[start..end] {
                 if steps < budget {
-                    let &(_, made, how) = searched
+                    let &(_, made, how, _) = searched
                         .as_ref()
                         .expect("a re-path before the cut was searched");
                     assert_ne!(
@@ -1445,7 +1541,7 @@ impl Simulation {
             .into_iter()
             .map(|searched| match searched {
                 None => Turn::OverBudget,
-                Some((_, _, SearchEnd::AtLimit)) => Turn::Capped,
+                Some((_, _, SearchEnd::AtLimit, _)) => Turn::Capped,
                 Some((answer, ..)) => Turn::Searched(answer),
             })
             .collect();
@@ -1460,8 +1556,13 @@ impl Simulation {
 }
 
 /// `id`'s search as its `request`'s Find_Path would run it now, without
-/// effects, reading the batch's kept entry `facts`; `None` when it has
-/// nothing to answer or `keep_searching` stopped it.
+/// effects, toward the redirect's cell if Find_Path redirects, reading the
+/// batch's kept entry `facts`; `None` when it has nothing to answer, leaves
+/// the redirect to the Foot or `keep_searching` stopped it. A redirected
+/// search runs past `keep_searching`, as the Foot's own search ran before
+/// the batch searched redirects, and `redirected_at` takes
+/// [`search_steps`] as it starts, so its pass counts toward a re-path
+/// budget only the expansions before it.
 fn batched_search(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1489,6 +1590,7 @@ fn batched_search(
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
+    redirected_at: &mut Option<u64>,
 ) -> Option<BatchedSearch> {
     let request = match request {
         WaitingRequest::Code2Ladder { urgency } => {
@@ -1500,7 +1602,6 @@ fn batched_search(
             no_queue_request(playfield_bounds, entities, id)?
         }
     };
-    let goal = request.destination;
     let answer = find_path_target_answer(
         playfield_bounds,
         playfield_size_height,
@@ -1521,11 +1622,11 @@ fn batched_search(
         overlays,
         ares_firestorm,
         id,
-        goal,
+        request.destination,
         rules,
     )
     .ok()??;
-    if find_path_redirect(
+    let redirect = find_path_redirect(
         playfield_bounds,
         playfield_size_height,
         occupancy,
@@ -1541,15 +1642,23 @@ fn batched_search(
         overlays,
         session.binary_frame(),
         id,
-        goal,
+        request.destination,
         answer,
         rules,
     )
-    .ok()?
-    .is_some()
-    {
-        return None;
-    }
+    .ok()?;
+    // A redirect's search heads for the redirect's cell, with the NavCom the
+    // redirect installs; see the module docs for the ones left to the Foot.
+    let goal = match redirect {
+        None => request.destination,
+        Some((0, 0)) => return None,
+        Some(_) if search_reads(entities.get(id)?, interner, rules)?.nav_com => return None,
+        Some(near) => {
+            *redirected_at = Some(search_steps());
+            DriveCoord::from(cell_center(near.into(), 0))
+        }
+    };
+    let keep_searching = keep_searching.filter(|_| redirected_at.is_none());
     let (found, read_own_cell) = foot_core_search(
         playfield_bounds,
         object_placement_scope_depth,
@@ -1656,15 +1765,7 @@ fn foot_search_key(
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
     let is_train = interner.object_type(actor.type_ref(), rules)?.is_train;
     let mission = actor.mission.effective();
-    let tests_targets = infantry && infantry_mission_tests_targets(actor, entry, rules.ares());
-    let reads_nav_com = if infantry {
-        tests_targets
-    } else {
-        matches!(
-            mission.known(),
-            Some(MissionType::Enter | MissionType::Eaten)
-        )
-    };
+    let reads = search_reads(actor, interner, rules)?;
     let (start, goal) = super::movement_tick::core_search_cells(actor, goal, terrain);
     Some(FootSearchKey {
         start,
@@ -1705,12 +1806,12 @@ fn foot_search_key(
         )
         .ok()?,
         mission,
-        nav_com: actor.navigation.nav_com().filter(|_| reads_nav_com),
+        nav_com: actor.navigation.nav_com().filter(|_| reads.nav_com),
         attack_target: actor
             .attack_target
             .target()
             .and_then(TargetKind::object_id)
-            .filter(|_| tests_targets),
+            .filter(|_| reads.target),
         archive_target: actor
             .archive_target()
             .and_then(TargetKind::object_id)
@@ -1729,6 +1830,42 @@ fn foot_search_key(
                 |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),
             )
         }),
+    })
+}
+
+/// What of `actor`'s NavCom and Target its core search reads.
+struct SearchReads {
+    /// An infantryman's whose mission tests targets, any other Foot's that
+    /// enters or is eaten.
+    nav_com: bool,
+    /// That infantryman's alone.
+    target: bool,
+}
+
+/// [`SearchReads`] for `actor` as it stands: Can_Enter_Cell's list walk
+/// compares each object with NavCom and Target (Infantry
+/// `0x0051C2E1..0x0051C37D`) or NavCom (Unit `0x0073F5EF`).
+fn search_reads(
+    actor: &GameEntity,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) -> Option<SearchReads> {
+    let category = actor.category();
+    if category != EntityCategory::Infantry {
+        let nav_com = matches!(
+            actor.mission.effective().known(),
+            Some(MissionType::Enter | MissionType::Eaten)
+        );
+        return Some(SearchReads {
+            nav_com,
+            target: false,
+        });
+    }
+    let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
+    let tests_targets = infantry_mission_tests_targets(actor, entry, rules.ares());
+    Some(SearchReads {
+        nav_com: tests_targets,
+        target: tests_targets,
     })
 }
 

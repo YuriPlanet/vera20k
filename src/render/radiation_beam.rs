@@ -15,7 +15,7 @@ use crate::util::retail_trig::TrigTable;
 /// never change, so this cache needs no invalidation before its owning
 /// registry entry retires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BeamGeometry {
+pub struct BeamGeometry {
     delta: [i32; 3],
     length: NativeF64Bits,
 }
@@ -23,7 +23,7 @@ pub(crate) struct BeamGeometry {
 impl BeamGeometry {
     ///65966A..6596D4: low32 squares/sums precede the signed FILD. This is
     /// not the shared wide-square distance routine. Sqrt_Approx is reused.
-    pub(crate) fn new(from: ProjectileCoord, to: ProjectileCoord) -> Self {
+    pub fn new(from: ProjectileCoord, to: ProjectileCoord) -> Self {
         let delta = [
             to.x.wrapping_sub(from.x),
             to.y.wrapping_sub(from.y),
@@ -39,11 +39,11 @@ impl BeamGeometry {
         Self { delta, length }
     }
 
-    pub(crate) fn length(self) -> NativeF64Bits {
+    pub fn length(self) -> NativeF64Bits {
         self.length
     }
 
-    pub(crate) fn lines(
+    pub fn lines(
         self,
         birth: RadiationBeamBirth,
         progress: i32,
@@ -79,7 +79,7 @@ impl BeamGeometry {
     /// the endpoint delta after adding its travel offset, which is always zero
     /// (see [`crate::sim::combat::radiation_beam::erupted`]), so this
     /// first-draw geometry (659E30) is what it re-derives.
-    pub(crate) fn eruption_lines(
+    pub fn eruption_lines(
         self,
         birth: RadiationBeamBirth,
         progress: i32,
@@ -97,7 +97,7 @@ impl BeamGeometry {
 ///65920D..6592CB: unsigned Logic-rate numerator, signed requested rate.
 /// The reciprocal spills before the multiply10. Masked qword ftol narrows
 /// to its low32 bits, including0 for a nonfinite integer indefinite.
-pub(crate) fn segment_spacing(frame_rate: u32, requested_fps: i32) -> i32 {
+pub fn segment_spacing(frame_rate: u32, requested_fps: i32) -> i32 {
     let cube = rate_cube(frame_rate, requested_fps);
     let reciprocal = M::load_f64(M::store_f64_masked_chop(M::div(M::load_i32(1), cube)));
     M::ftol_i32_low_masked(M::mul(reciprocal, M::load_i32(10))).clamp(10, 100)
@@ -114,12 +114,7 @@ fn rate_cube(frame_rate: u32, requested_fps: i32) -> MaskedX87Value {
 /// kind2 beam is culled when a Main 0..99 draw is below it. A positive
 /// excess of the active share over the rate cube scales back to a fraction
 /// of the active beams; otherwise it is0. `active` is positive.
-pub(crate) fn eruption_cull_percent(
-    frame_rate: u32,
-    requested_fps: i32,
-    total: i32,
-    active: i32,
-) -> i32 {
+pub fn eruption_cull_percent(frame_rate: u32, requested_fps: i32, total: i32, active: i32) -> i32 {
     let cube = rate_cube(frame_rate, requested_fps);
     let total = M::load_i32(total);
     let excess = M::load_f64(M::store_f64_masked_chop(M::sub(
@@ -324,6 +319,6 @@ fn divide_coordinate(value: [i32; 3], count: i32) -> [i32; 3] {
     }
 }
 
-#[cfg(all(test, any(tests_render_a_r, tests_app_presentation, tests_render_s_z)))]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "radiation_beam_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;

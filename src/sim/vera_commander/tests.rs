@@ -3018,8 +3018,8 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
     let terrain = ResolvedTerrainGrid::from_cells(w, h, cells);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
-    *sim.map.resolved_terrain = Some(terrain);
-    *sim.map.zone_grid = Some(zones.into());
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.zone_grid = Some(zones.into());
 
     let owner = sim.interner.get("Americans").unwrap();
     {

@@ -1,0 +1,77 @@
+[package]
+name = "vera20k-assets"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's readers of the retail and modded asset formats: MIX, SHP, VXL, palettes, audio, movies and pictures"
+publish = false
+# The manifest sits in `src/assets/` and the library root declares the
+# `assets` module, so rustc names every file `src/assets/...` and every test
+# `assets::...`, as when this was a module of vera20k-core. The build script
+# emits the test group cfgs and the installed ice resources' identities.
+build = "../assets_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+assets = ["assets"]
+
+[features]
+# Browser builds; vera20k-core forwards its own feature of the same name.
+wasm = ["vera20k-util/wasm"]
+# Test fixtures and helpers that other crates' tests share; their
+# dev-dependencies enable it.
+test-support = ["vera20k-util/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-assets = []
+
+[dependencies]
+vera20k-util = { path = "../util" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+libm = "0.2.16"
+# VERA's experimental `Picture=` art (docs/en/picture-model-art.md) reads PNG
+# and APNG headers: their frame counts reach the simulation as an SHP
+# header's do.
+png = "0.18"
+# `<name>.opus` files that replace retail sounds and music
+# (docs/en/opus-audio.md); the choice is argued in src/assets/opus_file.rs.
+opus-pure = "0.2.5"
+# The facts and frames of a WebP picture, which an art pack ships to be small.
+# Pure Rust, so the browser build decodes it too.
+image-webp = "0.2.4"
+# RA2 .mix files encrypt their file index with Blowfish (`assets::blowfish`),
+# its key RSA-encrypted: raw RSA, so only big-integer arithmetic.
+num-bigint = "0.4"
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+# Disk MIX archives are mapped instead of read into memory.
+memmap2 = "0.9.12"
+
+# AV1 video of `<name>.webm` movie replacements (docs/en/webm-movies.md); the
+# choice is argued in src/assets/av1_decode.rs. Google's libwebp decodes the
+# frames of an art pack's WebP pictures faster than `image-webp`, which still
+# reads the headers and decodes on wasm targets.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8"] }
+libc = "0.2"
+libwebp-sys = "0.9.6"
+
+[dev-dependencies]
+vera20k-util = { path = "../util", features = ["test-support"] }
+# Native binary64 test values must survive their JSON decimal transport exactly.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

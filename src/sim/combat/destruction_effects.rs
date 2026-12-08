@@ -1274,14 +1274,14 @@ impl Simulation {
         // and a zero timer from the frame, Value kept (`0x00441C8F..0x00441CA9`).
         let outlives = object.explodes || selling;
         let frame = self.session.binary_frame() as i32;
-        if let Some(building) = self.substrate.entities.get_mut(building_id) {
+        if let Some((building, stage)) = self.substrate.entities.get_mut_with_stage(building_id) {
             building
                 .building
                 .pending_c4_detonation
                 .arm_destruction(frame, if outlives { 0 } else { 8 });
             if outlives {
-                let value = building.native_stage().value();
-                building.restart_native_stage(value, frame, 0);
+                let value = stage.value();
+                stage.restart(value, frame, 0);
             }
         }
 

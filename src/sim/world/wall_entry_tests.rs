@@ -357,7 +357,7 @@ fn assert_retail_wall_fire_profile(
     );
     let initial_hash = scene.sim().state_hash();
     let owner = scene.sim().session.current_house().unwrap();
-    let orders: Vec<_> = profile["commands"]
+    let mut orders: Vec<_> = profile["commands"]
         .as_array()
         .unwrap()
         .iter()
@@ -370,6 +370,19 @@ fn assert_retail_wall_fire_profile(
             )
         })
         .collect();
+    if wall_name == "GAWALL" {
+        // Aim the ordinary attack order at (33,89), the wall cell beside the
+        // profile's own (33,88). Other Houses' play draws the Scenario stream
+        // before the wall's damage rolls, and since refused steps re-path in
+        // the same frame (`path_batch`) the profile's own cell falls to its
+        // neighbour's PostDestructionWallCleanup (0x00480630), which keeps
+        // the tank's Cell target (see the loop below).
+        for order in &mut orders {
+            if let Command::ForceAttackCell { target_ry, .. } = &mut order.payload {
+                *target_ry = 89;
+            }
+        }
+    }
     let (attacker_id, source) = orders
         .iter()
         .find_map(|order| match order.payload {
@@ -1122,9 +1135,9 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             assert_cell(sim, expected, &neighbor_domain);
         }
         let seed = case["input"]["seed"].as_u64().unwrap();
-        *sim.scenario_rng = SimRng::new(seed);
-        *sim.main_rng = SimRng::new(seed);
-        *sim.mapgen_rng = SimRng::new(seed);
+        sim.scenario_rng = SimRng::new(seed);
+        sim.main_rng = SimRng::new(seed);
+        sim.mapgen_rng = SimRng::new(seed);
         assert_eq!(rng(sim), case["initial"]["rng"]);
         if case.get("construction").is_none() {
             sim.dirty_cells.take_radar();

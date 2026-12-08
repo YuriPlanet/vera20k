@@ -342,7 +342,7 @@ impl SlotScene {
                     .unwrap_or_default()
                     .frame(),
                 actor.body_facing_byte(sim.session().binary_frame()),
-                actor.infantry_sprite_pose()
+                sim.entities().infantry_sprite_pose(actor.stable_id())
             );
         }
     }

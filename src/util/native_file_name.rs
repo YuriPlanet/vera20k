@@ -20,7 +20,7 @@ impl NativeFileName {
     pub fn truncated(&self, limit: usize) -> Self {
         Self(self.0.iter().copied().take(limit).collect())
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn bytes(&self) -> &[u8] {
         &self.0
     }

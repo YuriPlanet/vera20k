@@ -404,7 +404,7 @@ impl SoldWall {
                     std::sync::Arc::clone(&tail_grid),
                 );
             }
-            *map.path_grid = Some(tail_grid);
+            map.path_grid = Some(tail_grid);
         }
     }
 }

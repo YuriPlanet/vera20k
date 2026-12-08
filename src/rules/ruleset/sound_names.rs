@@ -330,7 +330,3 @@ impl super::GeneralRules {
             )
     }
 }
-
-#[cfg(all(test, tests_rules_o_z))]
-#[path = "sound_names_tests.rs"]
-mod tests;

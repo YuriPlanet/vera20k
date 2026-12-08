@@ -147,7 +147,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         assert_eq!(native["land"], 0, "fixture has only native land0");
     }
     sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(32, 32, cells));
-    *sim.map.overlay_grid = Some(overlays);
+    sim.map.overlay_grid = Some(overlays);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, None, input["human"].as_bool().unwrap(), 0, 10);
     house.set_player_control_for_test(
@@ -169,7 +169,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, stage_slot) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(actor.category(), EntityCategory::Infantry);
     assert_eq!(
         actor.locomotor.as_ref().unwrap().active_kind(),
@@ -202,13 +202,13 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
     infantry.set_is_prone_for_test(signed(&before["actor"]["prone"]) != 0);
     infantry.set_cell_entry_blocked_for_test(signed(&before["actor"]["entry_blocked"]) != 0);
     let stage = &before["actor"]["stage"];
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
+    *stage_slot = StageClass::from_native_fixture(
         signed(&stage[0]),
         signed(&stage[1]) as u8,
         CdTimer::from_raw(signed(&stage[2]), signed(&stage[3])),
         signed(&stage[4]),
         signed(&stage[5]),
-    ));
+    );
     //123 is the corpus's opaque retained pointer token, never dereferenced by
     //the selected caller. Preserve identity through early-return controls.
     let aux = before["actor"]["aux"].as_u64().unwrap();
@@ -345,10 +345,9 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
 }
 
 fn import_rng(sim: &mut Simulation, native: &Value) {
-    *sim.main_rng = SimRng::from_native_state_hex_for_test(native["main"].as_str().unwrap());
-    *sim.scenario_rng =
-        SimRng::from_native_state_hex_for_test(native["scenario"].as_str().unwrap());
-    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(native["mapgen"].as_str().unwrap());
+    sim.main_rng = SimRng::from_native_state_hex_for_test(native["main"].as_str().unwrap());
+    sim.scenario_rng = SimRng::from_native_state_hex_for_test(native["scenario"].as_str().unwrap());
+    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(native["mapgen"].as_str().unwrap());
 }
 
 fn assert_rng(sim: &Simulation, native: &Value, context: &str) {
@@ -450,7 +449,7 @@ fn assert_state(sim: &Simulation, id: u64, owner: InternedId, native: &Value, co
         signed(&expected["entry_blocked"]) != 0,
         "{context}: entry blocked"
     );
-    let stage = actor.native_stage();
+    let stage = sim.substrate.entities.stage(actor.stable_id()).unwrap();
     let serialized = serde_json::to_value(stage).unwrap();
     assert_eq!(
         json!([
@@ -856,7 +855,7 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
                     .begin_piggyback(LocomotorKind::Walk, sim.session.binary_frame())
             );
         }
-        *sim.scenario_rng = SimRng::new(0);
+        sim.scenario_rng = SimRng::new(0);
         let hash = sim.state_hash();
         let bytes = GameSnapshot::save(&sim, 0, 0, "CLEG supplied command cells", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;

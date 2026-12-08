@@ -78,7 +78,7 @@ impl TeamTypeIni {
 
     /// Native reference-resolution readers consume only this transaction's
     /// physical section. Other typed readers keep the existing projection.
-    pub(crate) fn physical_read_section(&self) -> &IniSection {
+    pub fn physical_read_section(&self) -> &IniSection {
         &self.physical_read_fields
     }
 
@@ -346,7 +346,7 @@ impl TeamAiIniRegistry {
             .collect()
     }
 
-    pub(crate) fn fixed_resolution_view(&self) -> Self {
+    pub fn fixed_resolution_view(&self) -> Self {
         Self {
             team_types: self.fixed_definitions.team_types.clone(),
             scripts: self.fixed_definitions.scripts.clone(),
@@ -363,7 +363,7 @@ impl TeamAiIniRegistry {
         }
     }
 
-    pub(crate) const fn uses_house_team_rules(&self) -> bool {
+    pub const fn uses_house_team_rules(&self) -> bool {
         self.uses_house_team_rules
     }
 
@@ -372,7 +372,7 @@ impl TeamAiIniRegistry {
     /// source's encounter order and with the current-field state at that read:
     /// the merged identity vector cannot reconstruct a map pass that lists a
     /// new identity before an override of an existing one.
-    pub(crate) fn team_type_read_sequence(&self) -> impl Iterator<Item = &TeamTypeIni> {
+    pub fn team_type_read_sequence(&self) -> impl Iterator<Item = &TeamTypeIni> {
         self.team_type_read_transactions
             .iter()
             .filter_map(|read| read.definition.as_ref())
@@ -380,7 +380,7 @@ impl TeamAiIniRegistry {
 
     /// LoadFromINIList6F19B0 constructs before ReadINI6F1A8B, including a
     /// failed section read. Failed reads do not replay reference factories.
-    pub(crate) fn team_type_registration_sequence(
+    pub fn team_type_registration_sequence(
         &self,
     ) -> impl Iterator<Item = (&str, Option<&TeamTypeIni>)> {
         self.team_type_read_transactions
@@ -392,7 +392,7 @@ impl TeamAiIniRegistry {
     /// then reads Name with capacity49/current default, unconditionally.
     /// Physical INI values have no leading whitespace, so subsequent absent
     /// reads are idempotent; the immutable projection needs no Name cache.
-    pub(crate) fn team_type_name(&self, stored_id: &str) -> String {
+    pub fn team_type_name(&self, stored_id: &str) -> String {
         self.team_types
             .iter()
             .find(|team| team.id.eq_ignore_ascii_case(stored_id))

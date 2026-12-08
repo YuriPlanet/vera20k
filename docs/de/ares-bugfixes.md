@@ -41,7 +41,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x4748A0` | `1005CC40` | ReadPip ohne die Standard-als-Index-Verzerrung; Ganzzahlwerte | ported: `IniSection::read_pip` (`rules/ini_value.rs`); a negative integer keeps the current frame |
 | `0x4759D4` | `1005CD00` | WriteEdge mit einer Kante außerhalb des Bereichs | n/a: INI-Writer |
 | `0x47F9A4` | `1005C6F0` | Wände in der Farbe ihres Besitzers gezeichnet | Präsentation |
-| `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | A loaded save keeps its crates: CellClass::Load no longer clears a CRATE or WCRATE overlay (179, 242) and Map's no-init constructor no longer empties the crate slots (#895374, `Misc/Savegame.cpp`) | ported: `Simulation::restore_map_authority_after_user_load` skips `reset_crates_after_user_load` |
+| `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | A loaded save keeps its crates: CellClass::Load no longer clears a CRATE or WCRATE overlay (179, 242) and Map's no-init constructor no longer empties the crate slots (#895374, `Misc/Savegame.cpp`) | equivalent: every game keeps its saved crates (a save bug VERA fixes without a switch; `Simulation::restore_map_authority_after_user_load`, `crates::runtime` tests) |
 | `0x48A4F9` | `1005D070` | Ein negatives Schadenspaket wählt seine Explosion nach Stärke aus | ported: `detonation_anim::select_with_context` |
 | `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | Rauch des Pod-Anhängers ohne Waffe abwerfen, Meldung durch Null teilen, keine Atmosphäreneintrittsanimation, wenn nicht aktiviert | Superwaffe: Der DropPod-Lokomotor (`0x004B5B70`, `0x004B6040`) hat noch keinen Port |
 | `0x4C6DDB` | `1005CE40` | Ein ARCHIVE-Ereignis gibt kein Verkaufsobjekt ohne ein Archiv-Ereignis | ported: `world_commands::execute_archive_event` |
@@ -50,7 +50,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x4D5782` | `1005C9F0` | Approach_Target verfolgt kein passiv erfasstes Ziel | ported: `foot_approach::approach_foot_target` |
 | `0x4D9EE1` | `1005CA30` | Eine Einheit wird an der Dockkoordinate | ported: `production::foot_can_be_sold` ([ares-reverse-engineering.md](ares-reverse-engineering.md)) |
 | `0x4DB87E` | `1005CA50` | Der Parasit eines Fußes nimmt seinen neuen Standort ein | ported: `ground_pose::foot_set_location` |
-| `0x4FA2E0` | `1005CC10` | SetThreat lehnt einen negativen Index ab | portiert: `house_threat::HouseSpatialThreat::adjust` überspringt einen Kernel außerhalb seines Gitters, wenn Ares läuft, ebenso den Inline-Kernel des Neuaufbaus, der nativ über das Gitter hinaus schreibt |
+| `0x4FA2E0` | `1005CC10` | SetThreat lehnt einen negativen Index ab | äquivalent: jedes Spiel überspringt in `house_threat::HouseSpatialThreat::adjust` einen Kernel außerhalb des Gitters, ebenso den Inline-Kernel des Neuaufbaus; nativ schreiben beide über das Gitter hinaus (ein Absturzschutz, den VERA ohne Schalter behält; `house_threat`-Tests) |
 | `0x5005CC`, `0x50067C`, `0x5007BE` | `1005CBD0`, `1005CB30`, `1005CBF0` | Die Infanterie-Produktionsanforderungsflagge fällt nicht mehr auf die Fahrzeugflagge | ported (presentation): `app::sidebar_projection` cameo prediction |
 | `0x50928C` | `1005CC30` | Die leere Factory wird nicht gelöscht (defekter Destruktor) | n/a: Ares verrät die Fabrik; VERA löscht es ständig (kein sichtbarer Unterschied) |
 | `0x51DF27` | `1005CD50` | Der Limbo eines Teleporters löscht die markierte Koordinate seiner Teleport-Locomotor | ported: `lifecycle::techno_limbo_with_context` |

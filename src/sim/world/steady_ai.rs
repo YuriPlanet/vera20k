@@ -1,24 +1,31 @@
 //! Steady objects: between its timers, a Unit's or Infantryman's AI visit
-//! steps only its counter and stage clock, so its turn counts the visit
-//! instead of running it (VERA-only, sim-scale; results unchanged).
+//! steps only its counter and stage clock and moves its estimated health
+//! toward its health, so its turn counts the visit instead of running it
+//! (VERA-only, sim-scale; results unchanged).
 //!
 //! `TechnoClass::AI_Update @ 0x006F9E50`, which `UnitClass::AI` and
 //! `InfantryClass::AI` reach every frame, and the leaf steps before it act on
-//! what the object holds: a queued mission, a curtain, a drain, a manager, a
-//! clock of its own, a target, damage. An object holding none of the first
-//! five, moving or standing, finds every step off but
+//! what the object holds: a curtain, a drain, a manager, a clock of its own,
+//! a queued mission, a target, damage. An object holding none of the first
+//! four, moving or standing, finds every step off but
 //! - the `+0xC4` counter (`0x006FA646`), which every visit steps;
 //! - the common stage clock (Techno6FABC4), on the frames it advances;
+//! - the estimated health's recover (Techno6F9F6E), on the frames it moves;
 //! - `MissionClass::AI @ 0x005B3060`'s handler, when its dispatch timer runs
 //!   out;
 //! - the passive block (`0x006FA65A`), when its targeting timer runs out and
 //!   the block would act;
-//! - the estimated health's recover (Techno6F9F6E), on the frames it moves;
 //! - the voice probe (Techno6F9EBB), while the client waits on its voice;
-//! - with a target, the illegal drop (`0x006FA472`) on every sixteenth
-//!   frame, the reach block (`0x006FAB48`) outside a team, and the allied
-//!   drop (`0x006FA30C`) when its house is allied with the target's;
-//! - hurt, the house heal arms (`0x006FA79A`) on their frames.
+//! - with a target, the illegal drop (`0x006FA472`) when its sixteenth-frame
+//!   GetFireError answers ILLEGAL or CANT, the reach block (`0x006FAB48`)
+//!   outside a team, and the allied drop (`0x006FA30C`) when its house is
+//!   allied with the target's;
+//! - hurt, the house heal arms (`0x006FA79A`) on their frames;
+//! - with a mission queued, the Ready/Commence (`0x00736465`, `0x0051BC51`)
+//!   when the object is ready to commence it: a mover on another mission
+//!   waits ([`queued_mission_commences`]).
+//!
+//! [`queued_mission_commences`]: crate::sim::mission::authority::queued_mission_commences
 //!
 //! A Gattling's sound step (`Techno6F9E70`) moves the loop on its `+0x4A4`
 //! handle to the Location, a client effect the count makes too
@@ -43,8 +50,10 @@
 //! departure changes, and those wake every object. The next turn's head
 //! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
 //! timers, the frame, the client's voice set, its team, its house's heal
-//! count and its target's owner; when none acts, it steps the counter and
-//! the stage clock in place of the visit. The rest of the turn (the
+//! count, its target's owner, on a sixteenth frame whether it may fire on
+//! its target and, with a mission queued, whether it is ready to commence
+//! it; when none acts, it steps the counter, the stage clock and the
+//! estimated health in place of the visit. The rest of the turn (the
 //! locomotor, the fire visit) runs as before.
 //!
 //! Only Units and Infantry are marked, under idle sleeping's switch and
@@ -58,8 +67,13 @@
 //! object's visit side by side. When its mission handler is due and is
 //! Move's cadence alone ([`steady_move_handler`]), the plan carries the
 //! handler: its commit draws the cadence from the object's own turn stream
-//! and arms the dispatch timer, the full visit's only writes beyond the
-//! counter and the stage clock.
+//! and arms the dispatch timer. When its passive block is due and the pass's
+//! batched scan for it picked nothing
+//! ([`super::techno_ai::passive_scan_finds_nothing`]), the plan carries the
+//! block too: its commit asks the block's gate again, takes the answer, and
+//! stamps, draws the jitter after any cadence and arms the targeting timer.
+//! Those are the full visit's only writes beyond the counter, the stage
+//! clock and the estimate's recover.
 
 use super::Simulation;
 use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};
@@ -125,9 +139,17 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
         );
+        let counted_recover = counted_recover();
+        let target_check = planned_target_check();
         let (acts, stamped) = dummy.detached_stamps(|| {
+            let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
+                return true;
+            };
             steady_visit_acts(
                 true,
+                true,
+                counted_recover,
+                target_check,
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
@@ -149,6 +171,8 @@ impl Simulation {
                 self.map.overlay_grid.as_ref(),
                 &self.power_states,
                 &self.planning,
+                slot,
+                entity,
                 id,
                 rules,
             )
@@ -179,8 +203,19 @@ impl Simulation {
             );
             return outcome;
         }
-        // The `+0xC4` step (`0x006FA646`) and the stage clock, the visit's
-        // two writes (`world::techno_ai::common_body`).
+        // The estimate's recover (Techno6F9F6E), the `+0xC4` step
+        // (`0x006FA646`) and the stage clock, the visit's writes
+        // (`world::techno_ai::common_body`).
+        if self
+            .substrate
+            .entities
+            .recover_estimated_health(id, self.session.binary_frame())
+        {
+            self.idle_sleep.steady_recovers += 1;
+        }
+        if counted_target_check(&self.substrate.entities, self.session.binary_frame(), id) {
+            self.idle_sleep.steady_target_checks += 1;
+        }
         self.substrate.entities.count_mission_ai_visit(id);
         super::techno_ai::stage_step(
             &mut self.substrate.entities,
@@ -249,13 +284,21 @@ fn gattling_sound_step(
     );
 }
 
-/// Whether steady `id`'s visit acts on more than its counter and stage
-/// clock this frame: its mission handler (asked only with `handler`) or
-/// passive block is due, its estimated health moves, the client waits on its
-/// voice, a target step that reads more than the object asks, or a house heal
-/// arm heals it.
+/// Whether steady `id`'s visit acts on more than its counter, stage clock
+/// and estimated health this frame: its queued mission commences, its
+/// mission handler (asked only with `handler`) or passive block (asked only
+/// with `passive`) is due, the client waits on its voice, a target step that
+/// reads more than the object asks drops the target or moves the object, or
+/// a house heal arm heals it. Without `counted_recover` (tests), the
+/// estimate's recover acts too, as before the counted visit made it; without
+/// `target_check` (tests), every sixteenth frame sends an object with a
+/// target to its full visit, as before the visit asked the illegal drop's
+/// GetFireError.
 pub(super) fn steady_visit_acts(
     handler: bool,
+    passive: bool,
+    counted_recover: bool,
+    target_check: bool,
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
@@ -277,23 +320,23 @@ pub(super) fn steady_visit_acts(
     overlays: Option<&OverlayGrid>,
     power_states: &PowerStates,
     planning: &PlanningState,
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &GameEntity,
     id: u64,
     rules: &RuleSet,
 ) -> bool {
     use super::techno_ai::{
         allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
-        target_reach_acts,
+        illegal_target_drops, target_reach_acts,
     };
     let frame = session.binary_frame();
-    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
-        return true;
-    };
     (handler && entity.mission_handler_due(frame))
-        || entities
-            .estimated_health_at(slot)
-            .recovers(entity.health.current(), frame)
-        || (entities.passive_scan_at(slot).timer().due(frame)
-            && super::techno_ai::passive_block_acts(
+        || (!counted_recover
+            && entities
+                .estimated_health_at(slot)
+                .recovers(entity.health.current(), frame))
+        || (passive
+            && passive_block_due(
                 occupancy,
                 entities,
                 bombs,
@@ -310,12 +353,31 @@ pub(super) fn steady_visit_acts(
                 overlays,
                 power_states,
                 planning,
+                slot,
                 id,
                 rules,
             ))
-        || unit_voice_visit_interest.contains(&id)
+        || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&id))
         || (entity.attack_target.target().is_some()
-            && (illegal_target_drop_frame(frame)
+            && ((!target_check && illegal_target_drop_frame(frame))
+                || illegal_target_drops(
+                    occupancy,
+                    entities,
+                    bombs,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    fog,
+                    alliances,
+                    active_wave_links,
+                    houses,
+                    terrain,
+                    overlays,
+                    power_states,
+                    id,
+                    rules,
+                )
                 || allied_target_drops(
                     playfield_bounds,
                     entities,
@@ -351,6 +413,62 @@ pub(super) fn steady_visit_acts(
                         interner, session, houses, alliances, entity, object, frame, rules,
                     )
                 }))
+        // With a mission queued, the Ready/Commence (`0x00736465`,
+        // `0x0051BC51`) when the object is ready to commence it.
+        || (entity.mission.queued() != MissionId::NONE
+            && crate::sim::mission::authority::queued_mission_commences(
+                occupancy, entities, interner, houses, terrain, frame, id, rules,
+            ))
+}
+
+/// Whether steady `id`'s passive block (`0x006FA65A`) acts this frame: its
+/// targeting timer has run out and the block would act
+/// ([`super::techno_ai::passive_block_acts`]).
+pub(super) fn passive_block_due(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    planning: &PlanningState,
+    slot: crate::sim::entity_store::EntitySlot,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities
+        .passive_scan_at(slot)
+        .timer()
+        .due(session.binary_frame())
+        && super::techno_ai::passive_block_acts(
+            occupancy,
+            entities,
+            bombs,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            teams,
+            houses,
+            terrain,
+            overlays,
+            power_states,
+            planning,
+            id,
+            rules,
+        )
 }
 
 /// Whether steady `entity`'s due mission handler would only draw its cadence
@@ -361,9 +479,10 @@ pub(super) fn steady_visit_acts(
 /// door first (`UnitClass::Mission_Move @ 0x00740A90`, `0x00740AB8`), which
 /// changes nothing on a door closed at rest, and goes to Guard while deployed
 /// (`0x00740AEF`); an Infantryman in a deploy action takes its own arms
-/// (`InfantryClass::Mission_Move @ 0x0051F660`). A steady object holds no
-/// queued mission, so the handler's queued test and `UnitClass::AI`'s
-/// Commence find nothing.
+/// (`InfantryClass::Mission_Move @ 0x0051F660`). It asks for no queued
+/// mission, so the handler's queued test and `UnitClass::AI`'s Commence
+/// find nothing; a steady mover with one goes to the serial walk when its
+/// handler comes due.
 pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
     if entity.mission.current().known() != Some(crate::sim::mission::MissionType::Move)
         || entity.mission.queued() != MissionId::NONE
@@ -382,9 +501,72 @@ pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SERIAL_RECOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: on this thread, send every steady object whose estimated health
+/// recovers to its full visit, as before the counted visit made the
+/// recover.
+#[cfg(test)]
+pub(crate) fn serial_recover_for_test(serial: bool) {
+    SERIAL_RECOVER.set(serial);
+}
+
+/// Whether the counted visit makes the estimate's recover (tests may say
+/// no). The planner runs on worker threads, so the pass reads this on the
+/// thread that starts it (`world::parallel_ai::compute_pre_move_batch`).
+#[cfg(test)]
+pub(super) fn counted_recover() -> bool {
+    !SERIAL_RECOVER.get()
+}
+
+#[cfg(not(test))]
+pub(super) const fn counted_recover() -> bool {
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    static SERIAL_TARGET_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: on this thread, send every steady object with a target to its full
+/// visit on each sixteenth frame, as before the planner asked the illegal
+/// drop's GetFireError.
+#[cfg(test)]
+pub(crate) fn serial_target_check_for_test(serial: bool) {
+    SERIAL_TARGET_CHECK.set(serial);
+}
+
+/// Whether the steady visit asks the illegal drop's GetFireError (tests may
+/// say no). The planner runs on worker threads, so the pass reads this on
+/// the thread that starts it (`world::parallel_ai::compute_pre_move_batch`).
+#[cfg(test)]
+pub(super) fn planned_target_check() -> bool {
+    !SERIAL_TARGET_CHECK.get()
+}
+
+#[cfg(not(test))]
+pub(super) const fn planned_target_check() -> bool {
+    true
+}
+
+/// Whether steady `id`'s counted visit at `binary_frame` stands in for an
+/// illegal drop that keeps the target (`idle_sleep`'s count): a sixteenth
+/// frame with a target, whether the question reached GetFireError or
+/// returned first (an unresolved target, Capture or Sabotage).
+pub(super) fn counted_target_check(entities: &EntityStore, binary_frame: u32, id: u64) -> bool {
+    super::techno_ai::illegal_target_drop_frame(binary_frame)
+        && entities
+            .get(id)
+            .is_some_and(|entity| entity.attack_target.target().is_some())
+}
+
 /// Check mode: what steady `id`'s visit must leave, and whether its check
 /// compares the state hash too: once a frame, on a visit that leaves the
-/// stage clock as it is.
+/// stage clock and the estimated health as they are.
 fn steady_check(
     entities: &EntityStore,
     idle_sleep: &mut IdleSleep,
@@ -396,14 +578,20 @@ fn steady_check(
         .get_in_hot_slot(id)
         .expect("a steady object is stored");
     let mut expected = entity.clone();
-    let expected_hot = entities.hot_at(slot);
-    expected.settle_sleep(1);
-    let now = binary_frame as i32;
-    let stage = !quiet && expected.native_stage().advances(now);
-    if stage {
-        expected.tick_native_stage(now);
+    let mut expected_hot = entities.hot_at(slot);
+    let recovers = entities
+        .estimated_health_at(slot)
+        .recovers(entity.health.current(), binary_frame);
+    if recovers {
+        expected_hot.recover_estimated_health(entity.health.current(), binary_frame);
     }
-    let hash = !stage && idle_sleep.steady_hashed != binary_frame.wrapping_add(1);
+    expected.settle_sleep(entities.owed_visits(id).wrapping_add(1));
+    let now = binary_frame as i32;
+    let stage = !quiet && expected_hot.stage().advances(now);
+    if stage {
+        expected_hot.advance_stage(now);
+    }
+    let hash = !stage && !recovers && idle_sleep.steady_hashed != binary_frame.wrapping_add(1);
     if hash {
         idle_sleep.steady_hashed = binary_frame.wrapping_add(1);
     }
@@ -488,7 +676,7 @@ fn resting_candidate_at(
     speed: crate::sim::movement::SpeedRules<'_>,
 ) -> Option<RestMark> {
     let id = *logic.as_slice().get(index)?;
-    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let slot = entities.slot_of(id)?;
     let category = entities.category_at(slot);
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
         return None;
@@ -498,6 +686,7 @@ fn resting_candidate_at(
     {
         return None;
     }
+    let entity = entities.get_slot(slot)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let quiet = quiet_candidate(
         entities,
@@ -616,8 +805,6 @@ fn ai_rests(
         && health <= object.strength
         && (health == object.strength
             || !crate::sim::combat::veterancy::holds_self_heal(entity, object))
-        // Ready/Commence (Unit736465, Infantry51BC51).
-        && entity.mission.queued() == MissionId::NONE
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
         && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))

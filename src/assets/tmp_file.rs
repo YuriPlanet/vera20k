@@ -73,16 +73,14 @@ impl TmpFile {
     /// is set; sparse slots use header height. Consumers apply subtile modulo
     /// to this type-owned table. No canvas union or extra bottom participates.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn draw_heights_from_bytes(data: &[u8]) -> Result<Vec<i32>, AssetError> {
+    pub fn draw_heights_from_bytes(data: &[u8]) -> Result<Vec<i32>, AssetError> {
         Self::pristine_header_fields_from_bytes(data)
             .map(|rows| rows.into_iter().map(|row| row.0).collect())
     }
 
     /// Native547150 dimensions and5471F0 damaged-data gate share the pristine
     /// subimage table. Read both without decoding color/depth planes.
-    pub(crate) fn pristine_header_fields_from_bytes(
-        data: &[u8],
-    ) -> Result<Vec<(i32, bool)>, AssetError> {
+    pub fn pristine_header_fields_from_bytes(data: &[u8]) -> Result<Vec<(i32, bool)>, AssetError> {
         let invalid = || AssetError::InvalidTmpFile {
             reason: "Invalid TMP header/offset table for native draw dimensions".to_owned(),
         };

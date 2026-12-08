@@ -207,7 +207,7 @@ fn ares_pack_up_starts_at_the_bound_sale_rate() {
     let host = sim.entities().get(1).unwrap();
     assert_eq!(host.mission.handler_state(), 2);
     assert_eq!(host.building_body_state(), Some(0));
-    assert_eq!(host.native_stage().rate(), 3);
+    assert_eq!(sim.entities().stage(1).unwrap().rate(), 3);
 }
 
 /// Building451690's turret arm terminates the counted stack. Use two actual

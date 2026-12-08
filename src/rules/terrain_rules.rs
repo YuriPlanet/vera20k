@@ -198,7 +198,7 @@ impl SpeedCostProfile {
 /// Shared native 1% comparison in RecalcZoneType483D57, RMG classification
 /// and UnitWhatAction7400A1. The double at7E3808 differs from a stored 1% f32.
 /// Callers retain their own strict or inclusive branch, including unordered.
-pub(crate) fn compare_speed_to_one_percent(speed: NativeF32Bits) -> MaskedX87Ordering {
+pub fn compare_speed_to_one_percent(speed: NativeF32Bits) -> MaskedX87Ordering {
     X::compare(
         X::load_f32(speed),
         X::load_f64(NativeF64Bits::from_bits(0x3f84_7ae1_47ae_147b)),
@@ -267,7 +267,7 @@ impl TerrainRules {
     /// replaces the whole row using literal defaults; absent sections retain.
     /// TypeReset6686C0 leaves the process table alive. SaveMisc67F87D and
     /// LoadMisc67FAF1 serialize it independently of RulesClass and type arrays.
-    pub(crate) fn apply_pass(&mut self, ini: &IniFile) {
+    pub fn apply_pass(&mut self, ini: &IniFile) {
         for land in LandType::ALL {
             if let Some(section) = ini.section(land.section_name()) {
                 self.rows[usize::from(land.as_index())] = build_semantics(land, section);
@@ -367,7 +367,7 @@ fn parse_cost(section: &IniSection, key: &str) -> Option<NativeF32Bits> {
 /// Synthetic cell fixtures go through the same native numeric reader; they
 /// do not maintain a second percent-to-binary32 conversion.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_speed_percent(percent: impl std::fmt::Display) -> NativeF32Bits {
+pub fn test_speed_percent(percent: impl std::fmt::Display) -> NativeF32Bits {
     let mut section = IniSection::new("fixture".into());
     section.set("speed", &format!("{percent}%"));
     parse_cost(&section, "speed").unwrap()

@@ -219,7 +219,7 @@ pub(super) fn hash_entity_owed(
     // One retained native+F8/+FC/+100/+108/+10C/+110 clock, shared
     // by Infantry, harvest/unload and Building animation receivers.
     b"techno-stage-v264".hash(hasher);
-    entity.native_stage().hash(hasher);
+    hot.stage().hash(hasher);
     entity.native_crush_immunity().hash(hasher);
     b"building-body-v277".hash(hasher);
     entity.hash_building_body(hasher);
@@ -245,6 +245,21 @@ pub(super) fn hash_entity_owed(
             .seldom
             .wh_anim_remaining_creation_interval
             .hash_state(hasher);
+    }
+    // Phobos AutoDeath's countdown, owner-change latch and the
+    // PassengerDeletion countdown all decide future deaths or damage.
+    // Default timers and a clear latch add no bytes, as earlier streams.
+    if entity.auto_death_timer() != Default::default() {
+        b"phobos-auto-death-timer-v1".hash(hasher);
+        entity.auto_death_timer().hash(hasher);
+    }
+    if entity.seldom.should_be_dead.is_set() {
+        b"phobos-should-be-dead-v1".hash(hasher);
+        true.hash(hasher);
+    }
+    if entity.passenger_deletion_timer() != Default::default() {
+        b"phobos-passenger-deletion-timer-v1".hash(hasher);
+        entity.passenger_deletion_timer().hash(hasher);
     }
     if entity.tracking_facts().naval_combatant() {
         // Retained across reload: later Remove_Tracking must use the same
@@ -564,6 +579,11 @@ pub(super) fn hash_entity_owed(
     if entity.firepower_multiplier() != entity.seldom.crate_multipliers.crate_firepower() {
         b"attached-firepower-v1".hash(hasher);
         entity.firepower_multiplier().bits().hash(hasher);
+    }
+    // VERA's Upgrade Crate Limit counts, folded only once one is taken.
+    if entity.seldom.crate_multipliers.has_levels() {
+        b"upgrade-crate-levels-v1".hash(hasher);
+        entity.seldom.crate_multipliers.levels().hash(hasher);
     }
     entity.berserk.hash(hasher);
     entity

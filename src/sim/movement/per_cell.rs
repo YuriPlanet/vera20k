@@ -787,6 +787,8 @@ impl Simulation {
                 crusher_mover_facts.regular_crusher(),
                 crusher_mover_facts.omni_crusher(),
             );
+            #[cfg(feature = "unit-ai-split")]
+            crate::sim::world::per_cell_profile::count_crush_test();
             if !super::bump_crush::crushes(
                 victim,
                 &self.substrate.entities,
@@ -2886,7 +2888,7 @@ mod discovery_tests {
             .register(HouseState::new(player, 0, None, true, 0, 10));
         sim.houses
             .register(HouseState::new(enemy, 1, None, false, 0, 10));
-        *sim.fog = crate::sim::vision::FogState::new(32, 32);
+        sim.fog = crate::sim::vision::FogState::new(32, 32);
         let type_ref = sim.interner.intern("TEST");
         sim.substrate
             .entities

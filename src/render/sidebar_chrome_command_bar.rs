@@ -48,10 +48,7 @@ pub(super) fn load(
     // (`[Bar] Rail=`, `LeftCap=`, `RightCap=`, `Slot=`).
     let piece = |key, frame| render(built_in_name("Bar", key, theme)?, frame);
     // InitSideMixFiles534FA0 loads UIMD.INI before674650 installs ButtonList.
-    let ini = route
-        .asset_manager
-        .get_ref("UIMD.INI")
-        .and_then(|bytes| crate::rules::ini_parser::IniFile::from_bytes(bytes).ok());
+    let ini = crate::rules::retail_sources::select_uimd(route.asset_manager);
     let slots = ["AdvancedCommandBar", "MultiplayerAdvancedCommandBar"].map(|section| {
         ini.as_ref()
             .and_then(|ini| ini.section(section))

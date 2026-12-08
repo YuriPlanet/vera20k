@@ -442,12 +442,19 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 // only, in an Ares game alone: the stock value above is unchanged, and the
 // tripwires below stayed green in both games.
 // Previous Ares: 0x7D9F_30F7_1CBF_1016.
+// 2026-12-06 Phobos radiation site state (hash composition only; #5764):
+// `hash_radiation` folds each site's cell attribution and the allocator's
+// `next_site_id` after `iter_cells`. No site exists here, so the attribution
+// fold adds no bytes, but the unconditional `next_site_id` adds a zero word.
+// Control: omitting only that fold returns the previous value, with every
+// actor observation, all three RNG streams and every other hash-owner digest
+// unchanged. Previous: 0x3A0E_D950_8413_8E77.
 fn slice6_baseline_hash(ares: bool) -> u64 {
     if ares {
         0x949A_7C55_B2F8_4F0B
     } else {
-        // The Ground display set's order changed (`DisplayLayers::submit`).
-        0x3A0E_D950_8413_8E77
+        // Ground order (`DisplayLayers::submit`) plus radiation site folds.
+        0xE885_E068_703E_7775
     }
 }
 
@@ -740,7 +747,7 @@ fn replay_hash_stable_through_slice6() {
     }
     super::global_parity_harness_tests::print_replay_summary("slice6", &sim);
     assert_eq!(
-        [1, 2, 3].map(|id| sim.substrate.entities.get(id).unwrap().mission.ai_counter()),
+        [1, 2, 3].map(|id| sim.substrate.entities.mission_ai_counter(id).unwrap()),
         [15, 16, 7],
         "the tank's Move counts every visit since frame 1; Unit/Infantry Commence precedes the Techno counter increment"
     );

@@ -23,7 +23,7 @@ const TEXT_LEN: usize = 0x1F;
 struct CampaignDefault {
     subline: &'static str,
     palette: &'static str,
-    image: &'static str,
+    pub image: &'static str,
     battle: &'static str,
 }
 
@@ -58,7 +58,7 @@ const DEFAULTS: [CampaignDefault; 4] = [
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CampaignButton {
     battle: String,
-    image: String,
+    pub image: String,
     palette: String,
     subline: String,
     tooltip: String,
@@ -160,7 +160,12 @@ impl CampaignMenuSettings {
                 log::warn!("Could not parse UIMD.INI for the campaign menu: {error}");
                 None
             });
-        let section = match &ini {
+        Self::from_uimd(ini.as_ref(), image_loads)
+    }
+
+    /// From uimd.ini as the game loaded it, or Ares's defaults without it.
+    pub fn from_uimd(ini: Option<&IniFile>, image_loads: impl Fn(&str) -> bool) -> Self {
+        let section = match ini {
             Some(ini) => ini.section_or_empty("UISettings"),
             None => IniSection::empty(),
         };

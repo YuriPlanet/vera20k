@@ -557,7 +557,7 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
         &mut f.sim.local_commands,
         &f.sim.dispatch_reserved_slots,
         &mut f.sim.frame_command_admissions,
-        *f.sim.replaying_recorded_commands,
+        f.sim.replaying_recorded_commands,
     );
     assert_eq!(pending.len(), 1);
     assert!(

@@ -88,6 +88,7 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
         multi_engineer: false,
         harvester_truce: false,
         no_harvester_auto_attack: false,
+        upgrade_crate_limit: 0,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,
@@ -225,10 +226,10 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
         frame(&mut scene, owner, None);
     }
     let actor = scene.sim().entities().get(tank).unwrap();
-    assert!(actor.mission.ai_counter() > 0);
+    let counter = scene.sim().entities().mission_ai_counter(tank).unwrap();
+    assert!(counter > 0);
     let first_dispatch = actor.mission.dispatch_timer();
     assert_eq!(first_dispatch.delay(), 450);
-    let counter = actor.mission.ai_counter();
     let mut redispatched = false;
     for _ in 0..450 {
         frame(&mut scene, owner, None);
@@ -241,7 +242,7 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
         assert_eq!(timer.delay(), 450);
         if timer.start_frame() != first_dispatch.start_frame() {
             assert_eq!(timer.start_frame(), first_dispatch.start_frame() + 450);
-            assert!(actor.mission.ai_counter() > counter);
+            assert!(scene.sim().entities().mission_ai_counter(tank).unwrap() > counter);
             redispatched = true;
             break;
         }

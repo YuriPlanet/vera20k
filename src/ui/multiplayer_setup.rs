@@ -22,44 +22,44 @@ use vera20k_gui::shell::combobox::ComboPopup;
 use vera20k_gui::shell::list::{ListMetrics, ListScrollPart, ShellListGeometry};
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
-pub(crate) const VISIBLE_SETUP_ROWS: usize = 8;
+pub const VISIBLE_SETUP_ROWS: usize = 8;
 /// The most rows and headers VERA's roster ([`SetupDialog::modern`]) shows
 /// at once ([`roster_page`]), and the controls it numbers by them.
-pub(crate) const MODERN_SETUP_ROWS: usize = 48;
+pub const MODERN_SETUP_ROWS: usize = 48;
 // VERA-only roster navigation; original dialog/control IDs retain their role.
-pub(crate) const PREVIOUS_ROWS: u16 = 0x7F00;
-pub(crate) const NEXT_ROWS: u16 = 0x7F01;
+pub const PREVIOUS_ROWS: u16 = 0x7F00;
+pub const NEXT_ROWS: u16 = 0x7F01;
 /// VERA-only: the room's Game Options button and its popup's OK.
-pub(crate) const GAME_OPTIONS: u16 = 0x7F02;
-pub(crate) const GAME_OPTIONS_OK: u16 = 0x7F03;
+pub const GAME_OPTIONS: u16 = 0x7F02;
+pub const GAME_OPTIONS_OK: u16 = 0x7F03;
 /// VERA-only: the missing-map offer's Download and Leave.
-pub(crate) const MAP_OFFER_DOWNLOAD: u16 = 0x7F04;
-pub(crate) const MAP_OFFER_LEAVE: u16 = 0x7F05;
+pub const MAP_OFFER_DOWNLOAD: u16 = 0x7F04;
+pub const MAP_OFFER_LEAVE: u16 = 0x7F05;
 /// The offer's text, a static.
-pub(crate) const MAP_OFFER_BODY: u16 = 0x7F34;
+pub const MAP_OFFER_BODY: u16 = 0x7F34;
 /// The offer's download bar under its text, while the map comes.
-pub(crate) const MAP_OFFER_PROGRESS: u16 = 0x7F36;
+pub const MAP_OFFER_PROGRESS: u16 = 0x7F36;
 /// VERA-only, in the team bar under the roster: the Teams count and the
 /// host's Quick Team Setup and Bulk Seat Actions lists
 /// ([`crate::ui::team_tools`]).
-pub(crate) const TEAM_COUNT: u16 = 0x7F0D;
-pub(crate) const TEAM_MENU: u16 = 0x7F0E;
-pub(crate) const SEAT_MENU: u16 = 0x7F0F;
+pub const TEAM_COUNT: u16 = 0x7F0D;
+pub const TEAM_MENU: u16 = 0x7F0E;
+pub const SEAT_MENU: u16 = 0x7F0F;
 /// VERA-only, the host's, in the team bar: Room size, the most people the
 /// room holds, spectators too.
-pub(crate) const ROOM_SIZE: u16 = 0x7F10;
+pub const ROOM_SIZE: u16 = 0x7F10;
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
 /// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
-pub(crate) const LOBBY: u16 = 0x7F16;
-pub(crate) const CAMPAIGN_SERIES: u16 = 0x7F17;
-pub(crate) const CAMPAIGN_STAGE: u16 = 0x7F18;
+pub const LOBBY: u16 = 0x7F16;
+pub const CAMPAIGN_SERIES: u16 = 0x7F17;
+pub const CAMPAIGN_STAGE: u16 = 0x7F18;
 /// VERA-only combos of the rows past the resource's eight, one block of
 /// 0x40 ids per column.
 const ROOM_ROW_COMBOS: u16 = 0x7000;
 /// VERA's Player list items past gamemd's 0..7: the host moves a seated
 /// guest to the spectators, or a spectator into a free seat.
-pub(crate) const MOVE_TO_SPECTATORS: i32 = 8;
-pub(crate) const GIVE_SEAT: i32 = 9;
+pub const MOVE_TO_SPECTATORS: i32 = 8;
+pub const GIVE_SEAT: i32 = 9;
 /// VERA-only header rows ([`SetupHeader`]): each one's Join (or Watch)
 /// button and the host's Add AI list, by the row on the page.
 const TEAM_JOIN: u16 = 0x7140;
@@ -75,7 +75,7 @@ const ROOM_MARGIN: i32 = 20;
 const ROOM_GAP: i32 = 8;
 /// The room background's frame down its left edge, in its 800-wide art: the
 /// room keeps it at its own width where it spreads the background.
-pub(crate) const ROOM_FRAME_W: i32 = 9;
+pub const ROOM_FRAME_W: i32 = 9;
 const ROOM_RIGHT_PANEL_W: i32 = 168;
 const CHAT_SHARE: (i32, i32) = (3, 10);
 const CHAT_W: (i32, i32) = (190, 380);
@@ -206,17 +206,17 @@ impl RosterColumns {
     }
 }
 /// The roster's text, as a share of the shell's own size.
-pub(crate) const ROSTER_TEXT_SCALE: f32 = 0.975;
+pub const ROSTER_TEXT_SCALE: f32 = 0.975;
 
 /// Whether a press on an enabled cell of VERA's roster opens its list: it
 /// has something else to choose.
-pub(crate) fn roster_cell_opens(combo: &SetupCombo) -> bool {
+pub fn roster_cell_opens(combo: &SetupCombo) -> bool {
     combo.choices.len() > 1
 }
 
 /// One entry of VERA's roster: a player's row, or a header over a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RosterItem {
+pub enum RosterItem {
     Row,
     Header(SetupGroup),
 }
@@ -224,7 +224,7 @@ pub(crate) enum RosterItem {
 /// Which part of VERA's roster's width an entry takes: all of it, or where
 /// its groups stand two abreast ([`RosterFrame::pairs`]), one half.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RosterSpan {
+pub enum RosterSpan {
     Full,
     Left,
     Right,
@@ -233,11 +233,11 @@ pub(crate) enum RosterSpan {
 /// Where an entry of VERA's roster stands: which entry, its top at 800x600,
 /// and its part of the roster's width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RosterPlace {
-    pub(crate) item: usize,
-    pub(crate) y: i32,
-    pub(crate) header: bool,
-    pub(crate) span: RosterSpan,
+pub struct RosterPlace {
+    pub item: usize,
+    pub y: i32,
+    pub header: bool,
+    pub span: RosterSpan,
 }
 
 /// Where VERA's roster's entries fit: above `bottom` (800x600 pixels: over
@@ -245,9 +245,9 @@ pub(crate) struct RosterPlace {
 /// for its groups to stand two abreast
 /// ([`MultiplayerSetupLayout::roster_frame`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RosterFrame {
-    pub(crate) bottom: i32,
-    pub(crate) pairs: bool,
+pub struct RosterFrame {
+    pub bottom: i32,
+    pub pairs: bool,
 }
 
 /// A line of VERA's roster: one entry across it, or, where its groups stand
@@ -336,11 +336,7 @@ fn roster_lines(items: &[RosterItem], pairs: bool) -> Vec<RosterLine> {
 /// caption and Join. A header under another group leaves
 /// [`ROSTER_GROUP_GAP`] between their boxes, and none stands at the foot
 /// without its first row.
-pub(crate) fn roster_page(
-    items: &[RosterItem],
-    top: usize,
-    frame: RosterFrame,
-) -> Vec<RosterPlace> {
+pub fn roster_page(items: &[RosterItem], top: usize, frame: RosterFrame) -> Vec<RosterPlace> {
     let lines = roster_lines(items, frame.pairs);
     let top = lines
         .iter()
@@ -381,11 +377,11 @@ fn lines_page(lines: &[RosterLine], top: usize, bottom: i32) -> Vec<RosterPlace>
 /// only when no row is under it, as it would show the same as its first
 /// row.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RosterScroll {
-    pub(crate) stops: Vec<usize>,
-    pub(crate) max_top: usize,
+pub struct RosterScroll {
+    pub stops: Vec<usize>,
+    pub max_top: usize,
 }
-pub(crate) fn roster_scroll(items: &[RosterItem], frame: RosterFrame) -> RosterScroll {
+pub fn roster_scroll(items: &[RosterItem], frame: RosterFrame) -> RosterScroll {
     let lines = roster_lines(items, frame.pairs);
     let tops: Vec<usize> = (0..lines.len())
         .filter(|&index| {
@@ -408,11 +404,11 @@ pub(crate) fn roster_scroll(items: &[RosterItem], frame: RosterFrame) -> RosterS
 }
 
 /// The Join button of the header on page row `row`.
-pub(crate) fn team_join(row: usize) -> u16 {
+pub fn team_join(row: usize) -> u16 {
     TEAM_JOIN + row as u16
 }
 /// The host's Add AI list on the header on page row `row`.
-pub(crate) fn team_add_ai(row: usize) -> u16 {
+pub fn team_add_ai(row: usize) -> u16 {
     TEAM_ADD_AI + row as u16
 }
 fn page_row(id: u16, first: u16) -> Option<usize> {
@@ -421,54 +417,54 @@ fn page_row(id: u16, first: u16) -> Option<usize> {
         .filter(|row| *row < MODERN_SETUP_ROWS)
 }
 /// The page row of a header's Join button.
-pub(crate) fn team_join_row(id: u16) -> Option<usize> {
+pub fn team_join_row(id: u16) -> Option<usize> {
     page_row(id, TEAM_JOIN)
 }
 /// The page row of a header's Add AI list.
-pub(crate) fn team_add_ai_row(id: u16) -> Option<usize> {
+pub fn team_add_ai_row(id: u16) -> Option<usize> {
     page_row(id, TEAM_ADD_AI)
 }
-pub(crate) const START: u16 = 0x588;
-pub(crate) const ACCEPT: u16 = 0x59F;
-pub(crate) const BACK: u16 = 2;
-pub(crate) const CHOOSE_MAP: u16 = 0x5AA;
-pub(crate) const CHAT: u16 = 0x540;
-pub(crate) const CHAT_LOG: u16 = 0x53F;
-pub(crate) const SPEED: u16 = 0x529;
-pub(crate) const CREDITS: u16 = 0x402;
-pub(crate) const UNITS: u16 = 0x54F;
-pub(crate) const DIFFICULTY: u16 = 0x732;
-pub(crate) const CHECKBOXES: [u16; 5] = [0x54E, 0x3E8, 0x54D, 0x69A, 0x69D];
+pub const START: u16 = 0x588;
+pub const ACCEPT: u16 = 0x59F;
+pub const BACK: u16 = 2;
+pub const CHOOSE_MAP: u16 = 0x5AA;
+pub const CHAT: u16 = 0x540;
+pub const CHAT_LOG: u16 = 0x53F;
+pub const SPEED: u16 = 0x529;
+pub const CREDITS: u16 = 0x402;
+pub const UNITS: u16 = 0x54F;
+pub const DIFFICULTY: u16 = 0x732;
+pub const CHECKBOXES: [u16; 5] = [0x54E, 0x3E8, 0x54D, 0x69A, 0x69D];
 /// VERA-only checkboxes its Game Options adds under the native five.
-pub(crate) const BRIDGES: u16 = 0x7F06;
-pub(crate) const ALLYING: u16 = 0x7F07;
-pub(crate) const NO_YURI: u16 = 0x7F08;
-pub(crate) const NO_FRANCE: u16 = 0x7F09;
-pub(crate) const NO_SPY: u16 = 0x7F0A;
-pub(crate) const NO_STOLEN_TECH: u16 = 0x7F0B;
+pub const BRIDGES: u16 = 0x7F06;
+pub const ALLYING: u16 = 0x7F07;
+pub const NO_YURI: u16 = 0x7F08;
+pub const NO_FRANCE: u16 = 0x7F09;
+pub const NO_SPY: u16 = 0x7F0A;
+pub const NO_STOLEN_TECH: u16 = 0x7F0B;
 /// The room's Terrain Deformation ([`HostRules`](crate::skirmish_launch::HostRules)).
-pub(crate) const TERRAIN_DEFORMATION: u16 = 0x7F12;
+pub const TERRAIN_DEFORMATION: u16 = 0x7F12;
 /// The room's Building Production Queue ([`HostRules`](crate::skirmish_launch::HostRules)).
-pub(crate) const BUILDING_QUEUE: u16 = 0x7F13;
+pub const BUILDING_QUEUE: u16 = 0x7F13;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
-pub(crate) const SUPERWEAPON_LIMIT: u16 = 0x7F14;
+pub const SUPERWEAPON_LIMIT: u16 = 0x7F14;
 /// The room's Tech Level, a trackbar in VERA's Game Options only; C2's proc
 /// reads no tech level from its dialog.
-pub(crate) const TECH_LEVEL: u16 = 0x7F15;
+pub const TECH_LEVEL: u16 = 0x7F15;
 /// Game Options' button to its other page.
-pub(crate) const GAME_OPTIONS_PAGE: u16 = 0x7F19;
+pub const GAME_OPTIONS_PAGE: u16 = 0x7F19;
 /// Four session checkboxes C2's proc (`Dialog0xC2__DlgProc`, 0x0078F7F0)
 /// handles though YR's room shows none of them: Bases (`0x0078FA51`), Fog of
 /// War (`0x0078FC07`), Multi-Engineer (`0x0078FB2B`) and Harvester Truce
 /// (`0x0078FBBB`). VERA's Game Options shows them beside the native five,
 /// with VERA's own No Harvester Auto-Attack under Harvester Truce.
-pub(crate) const BASES: u16 = 0x54B;
-pub(crate) const FOG_OF_WAR: u16 = 0x599;
-pub(crate) const MULTI_ENGINEER: u16 = 0x551;
-pub(crate) const HARVESTER_TRUCE: u16 = 0x596;
-pub(crate) const NO_HARVESTER_AUTO_ATTACK: u16 = 0x7F11;
-pub(crate) const SESSION_CHECKBOXES: [u16; 5] = [
+pub const BASES: u16 = 0x54B;
+pub const FOG_OF_WAR: u16 = 0x599;
+pub const MULTI_ENGINEER: u16 = 0x551;
+pub const HARVESTER_TRUCE: u16 = 0x596;
+pub const NO_HARVESTER_AUTO_ATTACK: u16 = 0x7F11;
+pub const SESSION_CHECKBOXES: [u16; 5] = [
     BASES,
     FOG_OF_WAR,
     MULTI_ENGINEER,
@@ -476,7 +472,7 @@ pub(crate) const SESSION_CHECKBOXES: [u16; 5] = [
     NO_HARVESTER_AUTO_ATTACK,
 ];
 /// Their labels in VERA's language files, as Skirmish's Game Options has them.
-pub(crate) const SESSION_CHECKBOX_LABELS: [&str; 5] = {
+pub const SESSION_CHECKBOX_LABELS: [&str; 5] = {
     use crate::ui::skirmish_shell::game_options as labels;
     [
         labels::BASES_LABEL,
@@ -486,7 +482,7 @@ pub(crate) const SESSION_CHECKBOX_LABELS: [&str; 5] = {
         labels::NO_HARVESTER_AUTO_ATTACK_LABEL,
     ]
 };
-pub(crate) const ROOM_CHECKBOXES: [u16; 8] = [
+pub const ROOM_CHECKBOXES: [u16; 8] = [
     BRIDGES,
     ALLYING,
     NO_YURI,
@@ -498,7 +494,7 @@ pub(crate) const ROOM_CHECKBOXES: [u16; 8] = [
 ];
 /// Their labels in VERA's language files; the retail string table has none
 /// for them.
-pub(crate) const ROOM_CHECKBOX_LABELS: [&str; 8] = [
+pub const ROOM_CHECKBOX_LABELS: [&str; 8] = [
     "VERA:DestroyableBridges",
     "VERA:InGameAllying",
     "VERA:NoYuri",
@@ -509,12 +505,12 @@ pub(crate) const ROOM_CHECKBOX_LABELS: [&str; 8] = [
     "VERA:BuildingProductionQueue",
 ];
 /// The trackbars VERA's room moves into Game Options; Difficulty stays.
-pub(crate) const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
+pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
 /// The statics captioning [`OPTION_TRACKBARS`], [`SUPERWEAPON_LIMIT`] and
 /// [`TECH_LEVEL`].
-pub(crate) const OPTION_CAPTIONS: [u16; 3] = [0x7F30, 0x7F31, 0x7F32];
-pub(crate) const SUPERWEAPON_LIMIT_CAPTION: u16 = 0x7F33;
-pub(crate) const TECH_LEVEL_CAPTION: u16 = 0x7F35;
+pub const OPTION_CAPTIONS: [u16; 3] = [0x7F30, 0x7F31, 0x7F32];
+pub const SUPERWEAPON_LIMIT_CAPTION: u16 = 0x7F33;
+pub const TECH_LEVEL_CAPTION: u16 = 0x7F35;
 /// [`CHECKBOXES`]' captions.
 const CHECKBOX_LABELS: [&str; 5] = [
     "GUI:ShortGame",
@@ -523,28 +519,28 @@ const CHECKBOX_LABELS: [&str; 5] = [
     "GUI:SuperWeaponsAllowed",
     "GUI:BuildOffAlly",
 ];
-pub(crate) const COUNTRIES: [u16; 8] = [0x6A1, 0x510, 0x513, 0x51E, 0x514, 0x51F, 0x520, 0x521];
-pub(crate) const COLORS: [u16; 8] = [0x6A2, 0x522, 0x523, 0x524, 0x525, 0x526, 0x527, 0x528];
-pub(crate) const STARTS: [u16; 8] = [0x6A3, 0x6A4, 0x6A5, 0x6A6, 0x6A7, 0x6A8, 0x6AA, 0x6AB];
+pub const COUNTRIES: [u16; 8] = [0x6A1, 0x510, 0x513, 0x51E, 0x514, 0x51F, 0x520, 0x521];
+pub const COLORS: [u16; 8] = [0x6A2, 0x522, 0x523, 0x524, 0x525, 0x526, 0x527, 0x528];
+pub const STARTS: [u16; 8] = [0x6A3, 0x6A4, 0x6A5, 0x6A6, 0x6A7, 0x6A8, 0x6AA, 0x6AB];
 /// WOL-only C2/C9 controls: Page (modal 0xCF) and the emote button.
-pub(crate) const PAGE: u16 = 0x5C2;
-pub(crate) const EMOTE: u16 = 0x3ED;
+pub const PAGE: u16 = 0x5C2;
+pub const EMOTE: u16 = 0x3ED;
 /// The map thumbnail.
-pub(crate) const MAP_PREVIEW: u16 = 0x468;
+pub const MAP_PREVIEW: u16 = 0x468;
 
 /// The service whose setup dialog this is. Every shared helper keeps one
 /// code path and branches on GameMode 3/4 like the native helpers do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum SetupFlavor {
+pub enum SetupFlavor {
     Lan,
     Wol,
 }
 
 /// One of the four setup dialogs: BC/BD (LAN) or C2/C9 (WOL).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct SetupDialog {
-    pub(crate) host: bool,
-    pub(crate) flavor: SetupFlavor,
+pub struct SetupDialog {
+    pub host: bool,
+    pub flavor: SetupFlavor,
     /// VERA's game room: a guest's game accepts the host's settings by
     /// itself, so BD and C9 have no Accept button, and C2 and C9 have no
     /// Page (chat's `TXT_PAGE_COMMAND` still pages). Speed, credits, units
@@ -552,10 +548,10 @@ pub(crate) struct SetupDialog {
     /// lists its players as small plain rows in two columns
     /// ([`roster_page`]), each cell opening its list when pressed. Native
     /// diagnostics keep the original dialogs.
-    pub(crate) modern: bool,
+    pub modern: bool,
 }
 impl SetupDialog {
-    pub(crate) const fn page(self) -> &'static MenuPageSpec {
+    pub const fn page(self) -> &'static MenuPageSpec {
         match (self.flavor, self.host) {
             (SetupFlavor::Lan, true) if self.modern => &MODERN_HOST_PAGE,
             (SetupFlavor::Lan, true) => &HOST_PAGE,
@@ -567,21 +563,21 @@ impl SetupDialog {
             (SetupFlavor::Wol, false) => &WOL_GUEST_PAGE,
         }
     }
-    pub(crate) const fn wol(self) -> bool {
+    pub const fn wol(self) -> bool {
         matches!(self.flavor, SetupFlavor::Wol)
     }
     /// VERA's room captions BC's map button "Choose Map": retail's
     /// `GUI:ChooseMap` text, "Customize Battle", reads as the game settings
     /// the room keeps under Game Options. The caption's label in VERA's
     /// language files; `None` keeps the CSF caption.
-    pub(crate) fn button_label(self, id: u16) -> Option<&'static str> {
+    pub fn button_label(self, id: u16) -> Option<&'static str> {
         match id {
             CHOOSE_MAP if self.modern => Some("VERA:ChooseMap"),
             _ => None,
         }
     }
     /// Rows one roster page shows; at most, in VERA's room.
-    pub(crate) const fn rows_per_page(self) -> usize {
+    pub const fn rows_per_page(self) -> usize {
         if self.modern {
             MODERN_SETUP_ROWS
         } else {
@@ -590,7 +586,7 @@ impl SetupDialog {
     }
 }
 
-pub(crate) const HOST_PAGE: MenuPageSpec = MenuPageSpec {
+pub const HOST_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DialogResourceId(0xBC),
     title_key: "GUI:HostScreen",
     stacked: &[
@@ -599,7 +595,7 @@ pub(crate) const HOST_PAGE: MenuPageSpec = MenuPageSpec {
     ],
     back: MenuPageButtonSpec::new(BACK, 346, "GUI:Back", "STT:HostButtonBack"),
 };
-pub(crate) const GUEST_PAGE: MenuPageSpec = MenuPageSpec {
+pub const GUEST_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DialogResourceId(0xBD),
     title_key: "GUI:JoinScreen",
     stacked: &[MenuPageButtonSpec::new(
@@ -613,7 +609,7 @@ pub(crate) const GUEST_PAGE: MenuPageSpec = MenuPageSpec {
 
 const WOL_BACK: MenuPageButtonSpec =
     MenuPageButtonSpec::new(BACK, 257, "GUI:Back", "STT:WOLNewGameCancel");
-pub(crate) const WOL_HOST_PAGE: MenuPageSpec = MenuPageSpec {
+pub const WOL_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DialogResourceId(0xC2),
     title_key: "GUI:HostScreen",
     stacked: &[
@@ -623,7 +619,7 @@ pub(crate) const WOL_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     ],
     back: WOL_BACK,
 };
-pub(crate) const WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
+pub const WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DialogResourceId(0xC9),
     title_key: "GUI:JoinScreen",
     stacked: &[
@@ -633,15 +629,15 @@ pub(crate) const WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
     back: WOL_BACK,
 };
 /// VERA's game room ([`SetupDialog::modern`]): Game Options takes a guest's
-/// Accept place and a host's Choose Map place, and Choose Map moves down a
-/// place, to C2's Page place on WOL.
+/// Accept place; a host keeps Choose Map under Start Game, and Game Options
+/// takes the place under it, C2's Page place on WOL.
 const GAME_OPTIONS_BUTTON: MenuPageButtonSpec =
     MenuPageButtonSpec::new(GAME_OPTIONS, 0, "GUI:GameOptions", "");
 const MODERN_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         HOST_PAGE.stacked[0],
-        GAME_OPTIONS_BUTTON.at(HOST_PAGE.stacked[1].dlu_top),
-        HOST_PAGE.stacked[1].at(2 * HOST_PAGE.stacked[1].dlu_top - HOST_PAGE.stacked[0].dlu_top),
+        HOST_PAGE.stacked[1],
+        GAME_OPTIONS_BUTTON.at(2 * HOST_PAGE.stacked[1].dlu_top - HOST_PAGE.stacked[0].dlu_top),
     ],
     ..HOST_PAGE
 };
@@ -661,15 +657,15 @@ const MODERN_WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
 const MODERN_WOL_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         WOL_HOST_PAGE.stacked[0],
-        GAME_OPTIONS_BUTTON.at(WOL_HOST_PAGE.stacked[1].dlu_top),
-        WOL_HOST_PAGE.stacked[1].at(WOL_HOST_PAGE.stacked[2].dlu_top),
+        WOL_HOST_PAGE.stacked[1],
+        GAME_OPTIONS_BUTTON.at(WOL_HOST_PAGE.stacked[2].dlu_top),
         LOBBY_BUTTON.at(2 * WOL_HOST_PAGE.stacked[2].dlu_top - WOL_HOST_PAGE.stacked[1].dlu_top),
     ],
     ..WOL_HOST_PAGE
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SetupColumn {
+pub enum SetupColumn {
     Player,
     Country,
     Color,
@@ -677,14 +673,14 @@ pub(crate) enum SetupColumn {
     Team,
 }
 impl SetupColumn {
-    pub(crate) const ALL: [Self; 5] = [
+    pub const ALL: [Self; 5] = [
         Self::Player,
         Self::Country,
         Self::Color,
         Self::Start,
         Self::Team,
     ];
-    pub(crate) fn control(self, row: usize) -> u16 {
+    pub fn control(self, row: usize) -> u16 {
         if row >= VISIBLE_SETUP_ROWS {
             return ROOM_ROW_COMBOS + self as u16 * 0x40 + row as u16;
         }
@@ -696,7 +692,7 @@ impl SetupColumn {
             Self::Team => 0x76D + row as u16,
         }
     }
-    pub(crate) fn decode(control: u16) -> Option<(Self, usize)> {
+    pub fn decode(control: u16) -> Option<(Self, usize)> {
         Self::ALL.into_iter().find_map(|column| {
             (0..MODERN_SETUP_ROWS)
                 .find(|row| column.control(*row) == control)
@@ -704,7 +700,7 @@ impl SetupColumn {
         })
     }
     /// Explicit 4DE overrides from shared setup initialization4E37D0 etc.
-    pub(crate) fn visible_rows(self) -> usize {
+    pub fn visible_rows(self) -> usize {
         match self {
             Self::Country => 7,
             Self::Color | Self::Start | Self::Team => 9,
@@ -716,31 +712,31 @@ impl SetupColumn {
 /// Read-only control projection, rebuilt from the session; native item-data is
 /// passed back unchanged so the session owner can validate a requested mutation.
 #[derive(Debug, Clone)]
-pub(crate) struct SetupChoice {
-    pub(crate) value: i32,
-    pub(crate) text: String,
-    pub(crate) swatch: Option<usize>,
+pub struct SetupChoice {
+    pub value: i32,
+    pub text: String,
+    pub swatch: Option<usize>,
     /// Listed grey, and picking it does nothing: a team bar menu's item
     /// that cannot be had now.
-    pub(crate) greyed: bool,
+    pub greyed: bool,
 }
 #[derive(Debug, Clone)]
-pub(crate) struct SetupCombo {
-    pub(crate) id: u16,
+pub struct SetupCombo {
+    pub id: u16,
     /// Session row displayed by this resource control, independent of its page.
-    pub(crate) row: u8,
-    pub(crate) enabled: bool,
-    pub(crate) visible: bool,
-    pub(crate) selected: Option<usize>,
-    pub(crate) choices: Vec<SetupChoice>,
+    pub row: u8,
+    pub enabled: bool,
+    pub visible: bool,
+    pub selected: Option<usize>,
+    pub choices: Vec<SetupChoice>,
     /// In VERA's roster, the least width its list opens at, in 800x600
     /// pixels ([`roster_list_width`]).
-    pub(crate) list_w: i32,
+    pub list_w: i32,
 }
 /// The least width, in 800x600 pixels, VERA's roster opens a list of
 /// `choices` at: its widest text at the roster's size, which `width`
 /// measures in the shell font, or its colour swatches.
-pub(crate) fn roster_list_width(choices: &[SetupChoice], width: impl Fn(&str) -> u32) -> i32 {
+pub fn roster_list_width(choices: &[SetupChoice], width: impl Fn(&str) -> u32) -> i32 {
     choices
         .iter()
         .map(|choice| match choice.swatch {
@@ -754,38 +750,38 @@ pub(crate) fn roster_list_width(choices: &[SetupChoice], width: impl Fn(&str) ->
         .unwrap_or(0)
 }
 #[derive(Debug, Clone)]
-pub(crate) struct SetupTrackbar {
-    pub(crate) id: u16,
-    pub(crate) value: i32,
-    pub(crate) range: TrackbarRange,
-    pub(crate) enabled: bool,
-    pub(crate) visible: bool,
+pub struct SetupTrackbar {
+    pub id: u16,
+    pub value: i32,
+    pub range: TrackbarRange,
+    pub enabled: bool,
+    pub visible: bool,
 }
 impl SetupTrackbar {
     /// Its range as its window holds it: Co-op5C21D0 sends7324AC(0), so
     /// Difficulty runs with no value-plaque reserve; ordinary options retain
     /// the49-pixel plaque.
-    pub(crate) fn window_range(&self) -> TrackbarRange {
+    pub fn window_range(&self) -> TrackbarRange {
         self.range.with_plaque(self.id != DIFFICULTY)
     }
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct SetupRowIcon {
-    pub(crate) country: Option<String>,
-    pub(crate) host: bool,
-    pub(crate) accepted: bool,
+pub struct SetupRowIcon {
+    pub country: Option<String>,
+    pub host: bool,
+    pub accepted: bool,
     /// VERA's online room: the player's badge
     /// ([`crate::ui::wol_lobby::badge`]), drawn in front of their name
     /// ([`MultiplayerSetupLayout::badge_rect`]).
-    pub(crate) badge: Option<&'static str>,
+    pub badge: Option<&'static str>,
     /// The local player's own row, which VERA's roster marks.
-    pub(crate) local: bool,
+    pub local: bool,
 }
 
 /// The rows a header row of VERA's room starts, in a mode with teams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SetupGroup {
+pub enum SetupGroup {
     /// The players on one team, by its number (0 is Team A).
     Team(u8),
     /// Every seated player of a room with Teams Off, in one box without a
@@ -802,25 +798,25 @@ pub(crate) enum SetupGroup {
 /// Join button (Watch on the spectators' header) and, for the host, an Add
 /// AI list among the combos.
 #[derive(Debug, Clone)]
-pub(crate) struct SetupHeader {
-    pub(crate) group: SetupGroup,
+pub struct SetupHeader {
+    pub group: SetupGroup,
     /// Chosen swatches of every player on this team, including rows offscreen.
-    pub(crate) member_colors: Vec<u8>,
-    pub(crate) caption: String,
+    pub member_colors: Vec<u8>,
+    pub caption: String,
     /// The button's caption; `None` shows no button.
-    pub(crate) join: Option<String>,
-    pub(crate) join_enabled: bool,
+    pub join: Option<String>,
+    pub join_enabled: bool,
 }
 
 /// A roster row the host of VERA's room may drag to another box: a
 /// person's or an AI's, and the box it stands in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DragRow {
-    pub(crate) row: u8,
-    pub(crate) group: SetupGroup,
+pub struct DragRow {
+    pub row: u8,
+    pub group: SetupGroup,
     /// Whether it may go to the spectators: a guest's, not the host's own or
     /// an AI's.
-    pub(crate) may_watch: bool,
+    pub may_watch: bool,
 }
 
 /// The host's drag of a roster row, as the room's widgets hold it
@@ -828,11 +824,11 @@ pub(crate) struct DragRow {
 /// press by [`ROW_DRAG_START`], over the box whose header is page row
 /// `target` when that box takes the row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RowDrag {
-    pub(crate) row: u8,
-    pub(crate) at: (i32, i32),
-    pub(crate) carrying: bool,
-    pub(crate) target: Option<usize>,
+pub struct RowDrag {
+    pub row: u8,
+    pub at: (i32, i32),
+    pub carrying: bool,
+    pub target: Option<usize>,
 }
 /// How far, in window pixels, the pointer moves before a pressed row is
 /// carried; a shorter press stays a click on its cell (the cells'
@@ -840,56 +836,56 @@ pub(crate) struct RowDrag {
 const ROW_DRAG_START: i32 = 6;
 /// VERA's roster's group boxes, a row's drop targets: the box whose header
 /// is page row `row` is `GROUP_BOX + row`.
-pub(crate) const GROUP_BOX: u16 = 0x7F40;
+pub const GROUP_BOX: u16 = 0x7F40;
 
 /// The room's own texts, boxes and pictures, statics that take no pointer
 /// ([`page_spec`]), each painted from its node; the per-row ones are
 /// `first + row` of page row `row`. The column labels over the cells
 /// (`COLUMN_LABEL + index` of [`MultiplayerSetupLayout::labels`]).
-pub(crate) const COLUMN_LABEL: u16 = 0x7F80;
+pub const COLUMN_LABEL: u16 = 0x7F80;
 /// "Players 1-8 of 12" between Previous and Next.
-pub(crate) const ROSTER_PAGE_LINE: u16 = 0x7F8A;
+pub const ROSTER_PAGE_LINE: u16 = 0x7F8A;
 /// VERA's team bar's box and its trackbars' captions.
-pub(crate) const TEAM_BAR_BOX: u16 = 0x7F8B;
-pub(crate) const TEAMS_CAPTION: u16 = 0x7F8C;
-pub(crate) const ROOM_SIZE_CAPTION: u16 = 0x7F8D;
+pub const TEAM_BAR_BOX: u16 = 0x7F8B;
+pub const TEAMS_CAPTION: u16 = 0x7F8C;
+pub const ROOM_SIZE_CAPTION: u16 = 0x7F8D;
 /// A cooperative map's description, and the Difficulty trackbar's three
 /// words (`DIFFICULTY_LABEL + 0..3`).
-pub(crate) const COOPERATIVE_TEXT: u16 = 0x7F8E;
-pub(crate) const DIFFICULTY_LABEL: u16 = 0x7F90;
+pub const COOPERATIVE_TEXT: u16 = 0x7F8E;
+pub const DIFFICULTY_LABEL: u16 = 0x7F90;
 /// The panels that hold them, painted whole: the column labels, the
 /// roster's headers (caption and Join per row), the local player's band,
 /// the rows' pictures, and the cooperative texts.
-pub(crate) const ROOM_LABELS: u16 = 0x7F93;
-pub(crate) const ROOM_HEADERS: u16 = 0x7F94;
-pub(crate) const ROOM_BANDS: u16 = 0x7F95;
-pub(crate) const ROOM_ICONS: u16 = 0x7F96;
-pub(crate) const ROOM_NOTES: u16 = 0x7F97;
-pub(crate) const ROOM_BOXES: u16 = 0x7F98;
-pub(crate) const ROOM_TEAM_BAR: u16 = 0x7F99;
+pub const ROOM_LABELS: u16 = 0x7F93;
+pub const ROOM_HEADERS: u16 = 0x7F94;
+pub const ROOM_BANDS: u16 = 0x7F95;
+pub const ROOM_ICONS: u16 = 0x7F96;
+pub const ROOM_NOTES: u16 = 0x7F97;
+pub const ROOM_BOXES: u16 = 0x7F98;
+pub const ROOM_TEAM_BAR: u16 = 0x7F99;
 /// A roster header's caption, over its Player cell.
-pub(crate) const HEADER_CAPTION: u16 = 0x7200;
+pub const HEADER_CAPTION: u16 = 0x7200;
 /// A roster header's Join (or Watch) caption, at its band's right end.
-pub(crate) const JOIN_CAPTION: u16 = 0x7240;
+pub const JOIN_CAPTION: u16 = 0x7240;
 /// The dark band behind the local player's roster row.
-pub(crate) const OWN_ROW: u16 = 0x7280;
+pub const OWN_ROW: u16 = 0x7280;
 /// A player's badge in front of their name (VERA's online room).
-pub(crate) const BADGE: u16 = 0x72C0;
+pub const BADGE: u16 = 0x72C0;
 /// gamemd's rooms: a row's country flag and its host or accepted icon.
-pub(crate) const ROW_FLAG: u16 = 0x7300;
-pub(crate) const ROW_STATUS: u16 = 0x7340;
+pub const ROW_FLAG: u16 = 0x7300;
+pub const ROW_STATUS: u16 = 0x7340;
 /// The Difficulty trackbar's words and where they stand (800x600).
 const DIFFICULTY_WORDS: [(&str, i32); 3] =
     [("TXT_Easy", 170), ("TXT_Normal", 295), ("TXT_Hard", 430)];
 
 /// The page row of the per-row painted node `id` in the family `first`.
-pub(crate) fn painted_row(id: u16, first: u16) -> Option<usize> {
+pub fn painted_row(id: u16, first: u16) -> Option<usize> {
     page_row(id, first)
 }
 
 /// A page of VERA's Game Options box over the room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum RoomBox {
+pub enum RoomBox {
     /// Game Options: the match options gamemd's room keeps.
     #[default]
     GameOptions,
@@ -899,14 +895,14 @@ pub(crate) enum RoomBox {
 
 impl RoomBox {
     /// The Game Options page [`GAME_OPTIONS_PAGE`] turns to.
-    pub(crate) fn other_page(self) -> Self {
+    pub fn other_page(self) -> Self {
         match self {
             Self::GameOptions => Self::MoreOptions,
             Self::MoreOptions => Self::GameOptions,
         }
     }
     /// [`GAME_OPTIONS_PAGE`]'s caption: the page it turns to.
-    pub(crate) fn page_button_label(self) -> &'static str {
+    pub fn page_button_label(self) -> &'static str {
         match self {
             Self::GameOptions => "VERA:MoreOptions",
             Self::MoreOptions => "VERA:MainOptions",
@@ -915,7 +911,7 @@ impl RoomBox {
 }
 
 /// The options a Game Options page holds, besides its page button and OK.
-pub(crate) fn game_options_controls(page: RoomBox) -> Vec<u16> {
+pub fn game_options_controls(page: RoomBox) -> Vec<u16> {
     match page {
         RoomBox::GameOptions => CHECKBOXES
             .into_iter()
@@ -951,71 +947,71 @@ fn on_game_options_page(view: &SetupView, page: RoomBox, id: u16) -> bool {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct SetupView {
-    pub(crate) campaign: bool,
-    pub(crate) first_row: usize,
-    pub(crate) row_count: usize,
+pub struct SetupView {
+    pub campaign: bool,
+    pub first_row: usize,
+    pub row_count: usize,
     /// The first row of each page.
-    pub(crate) pages: Vec<usize>,
+    pub pages: Vec<usize>,
     /// In VERA's roster, where the entries showing stand ([`roster_page`]).
-    pub(crate) places: Vec<RosterPlace>,
+    pub places: Vec<RosterPlace>,
     /// The rows (headers too) on the page showing.
-    pub(crate) page_len: usize,
+    pub page_len: usize,
     /// VERA's roster: how many places it scrolls through ([`RosterScroll`])
     /// and the last; [`Self::first_row`] is the place it shows.
-    pub(crate) roster_scroll: (usize, usize),
-    pub(crate) dialog: SetupDialog,
-    pub(crate) locked: bool,
+    pub roster_scroll: (usize, usize),
+    pub dialog: SetupDialog,
+    pub locked: bool,
     /// C2's Short Game and Bases are held on in a tournament or clan room.
-    pub(crate) short_game_locked: bool,
+    pub short_game_locked: bool,
     /// The team header `0x794`; hidden in a clan room.
-    pub(crate) team_header: bool,
-    pub(crate) accept_enabled: bool,
-    pub(crate) start_rules_ready: bool,
-    pub(crate) start_requested: bool,
-    pub(crate) combos: Vec<SetupCombo>,
-    pub(crate) trackbars: Vec<SetupTrackbar>,
-    pub(crate) checks: [bool; 5],
+    pub team_header: bool,
+    pub accept_enabled: bool,
+    pub start_rules_ready: bool,
+    pub start_requested: bool,
+    pub combos: Vec<SetupCombo>,
+    pub trackbars: Vec<SetupTrackbar>,
+    pub checks: [bool; 5],
     /// [`SESSION_CHECKBOXES`]' states.
-    pub(crate) session_checks: [bool; 5],
+    pub session_checks: [bool; 5],
     /// [`ROOM_CHECKBOXES`]' states.
-    pub(crate) room_checks: [bool; 8],
+    pub room_checks: [bool; 8],
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
-    pub(crate) row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
+    pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
     /// VERA's header rows, by the row on the page.
-    pub(crate) headers: [Option<SetupHeader>; MODERN_SETUP_ROWS],
+    pub headers: [Option<SetupHeader>; MODERN_SETUP_ROWS],
     /// Online, Lobby: the lobby offers visits to the public lobby.
-    pub(crate) lobby_enabled: bool,
+    pub lobby_enabled: bool,
     /// The rows the host may drag to another box, in a room with teams.
-    pub(crate) drag_rows: Vec<DragRow>,
-    pub(crate) mode_label: String,
-    pub(crate) map_label: String,
-    pub(crate) selected_map_index: Option<usize>,
-    pub(crate) cooperative: bool,
-    pub(crate) cooperative_description: Option<String>,
+    pub drag_rows: Vec<DragRow>,
+    pub mode_label: String,
+    pub map_label: String,
+    pub selected_map_index: Option<usize>,
+    pub cooperative: bool,
+    pub cooperative_description: Option<String>,
 }
 impl SetupView {
     /// Whether VERA's team bar shows: in a room with teams, and for the
     /// host's Room size.
-    pub(crate) fn team_bar(&self) -> bool {
+    pub fn team_bar(&self) -> bool {
         self.trackbars
             .iter()
             .any(|bar| matches!(bar.id, TEAM_COUNT | ROOM_SIZE) && bar.visible)
     }
-    pub(crate) fn page(&self) -> &'static MenuPageSpec {
+    pub fn page(&self) -> &'static MenuPageSpec {
         self.dialog.page()
     }
     /// Whether trackbar `id` shows.
-    pub(crate) fn trackbar_shows(&self, id: u16) -> bool {
+    pub fn trackbar_shows(&self, id: u16) -> bool {
         self.trackbars.iter().any(|bar| bar.id == id && bar.visible)
     }
-    pub(crate) fn combo(&self, id: u16) -> Option<&SetupCombo> {
+    pub fn combo(&self, id: u16) -> Option<&SetupCombo> {
         self.combos.iter().find(|combo| combo.id == id)
     }
     /// The box a dragged `row` lands in when dropped on the box whose
     /// header is page row `header`: a team or the one box of a room with
     /// Teams Off, the spectators for a guest; not the box it is in.
-    pub(crate) fn drop_group(&self, row: u8, header: usize) -> Option<SetupGroup> {
+    pub fn drop_group(&self, row: u8, header: usize) -> Option<SetupGroup> {
         let drag = self.drag_rows.iter().find(|drag| drag.row == row)?;
         let group = self.headers.get(header)?.as_ref()?.group;
         let fits = match group {
@@ -1026,13 +1022,13 @@ impl SetupView {
         (fits && group != drag.group && !self.locked).then_some(group)
     }
     /// The header whose Join button is `id`, while it shows one.
-    pub(crate) fn header_button(&self, id: u16) -> Option<&SetupHeader> {
+    pub fn header_button(&self, id: u16) -> Option<&SetupHeader> {
         self.headers
             .get(team_join_row(id)?)?
             .as_ref()
             .filter(|header| header.join.is_some())
     }
-    pub(crate) fn enabled(&self, id: u16) -> bool {
+    pub fn enabled(&self, id: u16) -> bool {
         if matches!(
             id,
             CHAT | CHAT_LOG | GAME_OPTIONS_OK | MAP_OFFER_DOWNLOAD | MAP_OFFER_LEAVE
@@ -1077,7 +1073,7 @@ impl SetupView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SetupAction {
+pub enum SetupAction {
     Start,
     Accept,
     Back,
@@ -1124,61 +1120,61 @@ pub(crate) enum SetupAction {
 /// VERA asks a guest before downloading a room map it does not have, then
 /// shows the download's progress until the map arrives.
 #[derive(Debug, Clone)]
-pub(crate) struct MapOffer {
-    pub(crate) name: String,
-    pub(crate) message: String,
+pub struct MapOffer {
+    pub name: String,
+    pub message: String,
     /// The primary button offers Download or Retry.
-    pub(crate) button_key: &'static str,
-    pub(crate) downloading: bool,
+    pub button_key: &'static str,
+    pub downloading: bool,
     /// When it opened: keys typed for the chat just before do not answer it.
-    pub(crate) opened: Instant,
+    pub opened: Instant,
 }
 
 impl MapOffer {
     /// How long after opening the offer ignores Enter and Escape.
-    pub(crate) const KEY_DELAY: crate::util::time::Duration =
+    pub const KEY_DELAY: crate::util::time::Duration =
         crate::util::time::Duration::from_millis(750);
 
     /// Whether a key now answers it.
-    pub(crate) fn takes_keys(&self, now: Instant) -> bool {
+    pub fn takes_keys(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.opened) >= Self::KEY_DELAY
     }
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct MultiplayerSetupState {
+pub struct MultiplayerSetupState {
     /// The first row of a native roster's page showing (Previous / Next).
     /// VERA's roster keeps the place it is scrolled to on its scrollbar
     /// node [`ROSTER_SCROLL`] instead.
     first_visible_row: usize,
     /// VERA's roster's place while the room hides behind the lobby (its
     /// dialog and scrollbar are torn down), for when it shows again.
-    pub(crate) parked_roster_top: Option<usize>,
-    pub(crate) chat: LanChatState,
+    pub parked_roster_top: Option<usize>,
+    pub chat: LanChatState,
     /// The chat's draft and view while the room hides behind the lobby
     /// (its dialog is torn down), for when it shows again.
-    pub(crate) parked_chat: Option<crate::ui::lan_shell::ParkedChat>,
-    pub(crate) notice: Option<crate::ui::shell::modal::ShellBox>,
+    pub parked_chat: Option<crate::ui::lan_shell::ParkedChat>,
+    pub notice: Option<crate::ui::shell::modal::ShellBox>,
     /// The row the open list belongs to. Joins, leaves, moves and paging
     /// put another row under its control, and a list whose row moved away
     /// closes, so a pick never changes whoever took its place.
-    pub(crate) popup_row: Option<u8>,
-    pub(crate) statics: SkirmishStatics,
-    pub(crate) shown: bool,
+    pub popup_row: Option<u8>,
+    pub statics: SkirmishStatics,
+    pub shown: bool,
     accept_flash_started: Option<Instant>,
     /// VERA's Game Options box is open over the room; it takes the room's
     /// input.
-    pub(crate) game_options: bool,
+    pub game_options: bool,
     /// The page the Game Options box shows.
-    pub(crate) game_options_page: RoomBox,
+    pub game_options_page: RoomBox,
     /// VERA's missing-map offer; open until its map arrives, it takes the
     /// room's input.
-    pub(crate) map_offer: Option<MapOffer>,
+    pub map_offer: Option<MapOffer>,
     /// The maps whose briefing VERA's room has looked for, by file name, so
     /// it points each one out once while the room stays open.
     briefings_checked: Vec<String>,
     /// The room's painted nodes, found when its page was built.
-    pub(crate) room_nodes: std::cell::Cell<RoomNodes>,
+    pub room_nodes: std::cell::Cell<RoomNodes>,
 }
 impl Default for MultiplayerSetupState {
     fn default() -> Self {
@@ -1209,14 +1205,14 @@ impl MultiplayerSetupState {
             .unwrap_or(0)
     }
     /// The first row of the page showing, of the pages starting at `pages`.
-    pub(crate) fn first_row(&self, pages: &[usize]) -> usize {
+    pub fn first_row(&self, pages: &[usize]) -> usize {
         pages.get(self.page(pages)).copied().unwrap_or(0)
     }
     /// Shows the page of `row`, of pages `rows` long.
-    pub(crate) fn show_row(&mut self, row: usize, rows: usize) {
+    pub fn show_row(&mut self, row: usize, rows: usize) {
         self.first_visible_row = row / rows * rows;
     }
-    pub(crate) fn page_rows(&mut self, pages: &[usize], forward: bool) {
+    pub fn page_rows(&mut self, pages: &[usize], forward: bool) {
         let page = self.page(pages);
         let page = if forward {
             (page + 1).min(pages.len().saturating_sub(1))
@@ -1230,7 +1226,7 @@ impl MultiplayerSetupState {
     /// teams again: its scrollbar node `scroll` ([`ROSTER_SCROLL`], one
     /// place a step) moves and reports `Scrolled`, on which the host closes
     /// the open list.
-    pub(crate) fn wheel(
+    pub fn wheel(
         &self,
         gui: &mut Gui,
         area: Option<NodeId>,
@@ -1269,7 +1265,7 @@ impl MultiplayerSetupState {
     }
     /// Whether the room looks for `file`'s briefing now: only the first time
     /// it shows that map.
-    pub(crate) fn first_briefing_check(&mut self, file: &str) -> bool {
+    pub fn first_briefing_check(&mut self, file: &str) -> bool {
         if self
             .briefings_checked
             .iter()
@@ -1282,11 +1278,11 @@ impl MultiplayerSetupState {
     }
     /// Opens the Game Options box on `page`, turns it to `page`, or closes
     /// it (`None`).
-    pub(crate) fn show_game_options(&mut self, page: Option<RoomBox>) {
+    pub fn show_game_options(&mut self, page: Option<RoomBox>) {
         self.game_options = page.is_some();
         self.game_options_page = page.unwrap_or_default();
     }
-    pub(crate) fn accept_highlight(&mut self, enabled: bool, now: Instant) -> bool {
+    pub fn accept_highlight(&mut self, enabled: bool, now: Instant) -> bool {
         if !enabled {
             self.accept_flash_started = None;
             return false;
@@ -1302,11 +1298,11 @@ impl MultiplayerSetupState {
 /// Alert 2's 451x326 box, as the online lobby's popups use, with the room's
 /// own option controls in its right half, clear of the art's Desolator.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct GameOptionsLayout {
-    pub(crate) dialog: RectPx,
-    pub(crate) ok: RectPx,
+pub struct GameOptionsLayout {
+    pub dialog: RectPx,
+    pub ok: RectPx,
     /// [`GAME_OPTIONS_PAGE`], left of OK.
-    pub(crate) page: RectPx,
+    pub page: RectPx,
 }
 
 /// The roster's column captions (ids `0xFF00..`) and the option trackbars'
@@ -1325,75 +1321,75 @@ const OPTION_LABELS: [(u16, &str); 3] = [
 ];
 
 #[derive(Debug, Clone)]
-pub(crate) struct MultiplayerSetupLayout {
-    pub(crate) page: MenuPageLayout,
+pub struct MultiplayerSetupLayout {
+    pub page: MenuPageLayout,
     /// Whether VERA's send key sits beside the room's chat edit, narrowing
     /// that edit. Off keeps the native room layout.
     touch_send: bool,
     /// VERA's roster ([`SetupDialog::modern`]): plain rows in one column,
     /// placed by [`Self::arrange_roster`].
-    pub(crate) roster: bool,
+    pub roster: bool,
     /// Rows past [`SetupDialog::rows_per_page`] are never shown. On a
     /// header row of VERA's roster, the first is its caption.
-    pub(crate) combos: [[RectPx; 5]; MODERN_SETUP_ROWS],
+    pub combos: [[RectPx; 5]; MODERN_SETUP_ROWS],
     /// A header row's Join button and the host's Add AI list.
-    pub(crate) header_controls: [(RectPx, RectPx); MODERN_SETUP_ROWS],
+    pub header_controls: [(RectPx, RectPx); MODERN_SETUP_ROWS],
     /// In VERA's roster, each row's whole width in its column.
-    pub(crate) roster_rows: [RectPx; MODERN_SETUP_ROWS],
+    pub roster_rows: [RectPx; MODERN_SETUP_ROWS],
     /// In VERA's roster, the box around each header's group, by the
     /// header's row: a press in it joins the group.
-    pub(crate) group_boxes: [Option<RectPx>; MODERN_SETUP_ROWS],
-    pub(crate) roster_navigation: [RectPx; 2],
-    pub(crate) roster_page_label: RectPx,
+    pub group_boxes: [Option<RectPx>; MODERN_SETUP_ROWS],
+    pub roster_navigation: [RectPx; 2],
+    pub roster_page_label: RectPx,
     /// In VERA's roster, the area it scrolls in, its scrollbar at the right.
-    pub(crate) roster_area: RectPx,
+    pub roster_area: RectPx,
     /// In VERA's roster, where its entries' parts stand across it.
     roster_columns: RosterColumns,
     /// In VERA's room, the chat's column at 800x600: its left edge and
     /// width.
     /// Where VERA's roster's entries end, in 800x600 pixels: over the team
     /// bar in a room with one.
-    pub(crate) roster_bottom: i32,
-    pub(crate) flags: [RectPx; MODERN_SETUP_ROWS],
-    pub(crate) acceptance: [RectPx; MODERN_SETUP_ROWS],
+    pub roster_bottom: i32,
+    pub flags: [RectPx; MODERN_SETUP_ROWS],
+    pub acceptance: [RectPx; MODERN_SETUP_ROWS],
     /// C2/C9 emote button; `None` on BC/BD.
-    pub(crate) emote: Option<RectPx>,
-    pub(crate) chat: RectPx,
-    pub(crate) chat_log: RectPx,
+    pub emote: Option<RectPx>,
+    pub chat: RectPx,
+    pub chat_log: RectPx,
     /// In the room, or in [`Self::game_options`] when it is `Some`, with
     /// the trackbars of [`OPTION_TRACKBARS`] and [`Self::option_labels`].
-    pub(crate) checkboxes: [RectPx; 5],
+    pub checkboxes: [RectPx; 5],
     /// [`SESSION_CHECKBOXES`], on Game Options' first page.
-    pub(crate) session_checkboxes: [RectPx; 5],
+    pub session_checkboxes: [RectPx; 5],
     /// [`ROOM_CHECKBOXES`], on Game Options' second page.
-    pub(crate) room_checkboxes: [RectPx; 8],
+    pub room_checkboxes: [RectPx; 8],
     /// [`TECH_LEVEL`]'s label, on Game Options' first page.
-    pub(crate) tech_level_label: RectPx,
+    pub tech_level_label: RectPx,
     /// [`SUPERWEAPON_LIMIT`]'s label, on Game Options' second page.
-    pub(crate) superweapon_limit_label: RectPx,
+    pub superweapon_limit_label: RectPx,
     /// VERA's team bar under the roster, with the Teams count's label, the
     /// host's Room size's, and the host's Quick Team Setup, in a room with
     /// teams, and Bulk Seat Actions.
-    pub(crate) team_bar: Option<RectPx>,
-    pub(crate) teams_label: RectPx,
-    pub(crate) room_size_label: RectPx,
-    pub(crate) team_menu: Option<RectPx>,
-    pub(crate) seat_menu: Option<RectPx>,
-    pub(crate) trackbars: [(u16, RectPx); 8],
-    pub(crate) labels: Vec<(&'static str, RectPx)>,
-    pub(crate) option_labels: [(&'static str, RectPx); 3],
-    pub(crate) game_options: Option<GameOptionsLayout>,
+    pub team_bar: Option<RectPx>,
+    pub teams_label: RectPx,
+    pub room_size_label: RectPx,
+    pub team_menu: Option<RectPx>,
+    pub seat_menu: Option<RectPx>,
+    pub trackbars: [(u16, RectPx); 8],
+    pub labels: Vec<(&'static str, RectPx)>,
+    pub option_labels: [(&'static str, RectPx); 3],
+    pub game_options: Option<GameOptionsLayout>,
     /// VERA's missing-map offer, a screen-centred two-button box.
-    pub(crate) map_offer: crate::ui::shell::modal::BoxParts,
+    pub map_offer: crate::ui::shell::modal::BoxParts,
     /// The OK of the notice 0xCE ([`MultiplayerSetupState::notice`]).
-    pub(crate) notice_ok: RectPx,
-    pub(crate) map_preview: RectPx,
-    pub(crate) cooperative_description: RectPx,
-    pub(crate) mode_label: RectPx,
-    pub(crate) map_label: RectPx,
+    pub notice_ok: RectPx,
+    pub map_preview: RectPx,
+    pub cooperative_description: RectPx,
+    pub mode_label: RectPx,
+    pub map_label: RectPx,
 }
 impl MultiplayerSetupLayout {
-    pub(crate) fn new(dialog: SetupDialog, width: i32, height: i32, responsive: bool) -> Self {
+    pub fn new(dialog: SetupDialog, width: i32, height: i32, responsive: bool) -> Self {
         let host = dialog.host;
         let spec = dialog.page();
         let mut page = if responsive {
@@ -1504,7 +1500,7 @@ impl MultiplayerSetupLayout {
     /// VERA: the one ground of the room's columns over a wide page's picture:
     /// from over the roster's labels to under the chat's edit line and the
     /// team bar.
-    pub(crate) fn wide_ground(&self) -> RectPx {
+    pub fn wide_ground(&self) -> RectPx {
         let pad = (4.0 * self.page.scale.factor()).round() as i32;
         let (area, log, edit) = (self.roster_area, self.chat_log, self.chat);
         let labels = self.labels.iter().map(|(_, rect)| rect.y);
@@ -1515,7 +1511,7 @@ impl MultiplayerSetupLayout {
     }
 
     /// The layout with VERA's send key beside the room's chat edit.
-    pub(crate) fn with_touch_send(mut self, on: bool) -> Self {
+    pub fn with_touch_send(mut self, on: bool) -> Self {
         self.touch_send = on;
         self
     }
@@ -1526,7 +1522,7 @@ impl MultiplayerSetupLayout {
     }
 
     /// The chat edit leaves room for the LAN send button when it is shown.
-    pub(crate) fn chat_text(&self, dialog: SetupDialog) -> RectPx {
+    pub fn chat_text(&self, dialog: SetupDialog) -> RectPx {
         if self.shows_chat_send(dialog) {
             crate::ui::shell::geom::room_chat_text_rect(self.chat, self.chat_log, self.page.scale)
         } else {
@@ -1535,7 +1531,7 @@ impl MultiplayerSetupLayout {
     }
 
     /// VERA's send key beside the chat edit, when this platform shows it.
-    pub(crate) fn chat_send(&self, dialog: SetupDialog) -> Option<RectPx> {
+    pub fn chat_send(&self, dialog: SetupDialog) -> Option<RectPx> {
         self.shows_chat_send(dialog).then(|| {
             crate::ui::shell::geom::room_chat_send_rect(self.chat, self.chat_log, self.page.scale)
         })
@@ -1715,7 +1711,7 @@ impl MultiplayerSetupLayout {
         self.seat_menu = menus.then(|| menu(i32::from(teams)));
     }
     /// Where VERA's roster's entries fit ([`roster_page`]).
-    pub(crate) fn roster_frame(&self) -> RosterFrame {
+    pub fn roster_frame(&self) -> RosterFrame {
         RosterFrame {
             bottom: self.roster_bottom,
             pairs: self.roster && self.roster_columns.pairs(),
@@ -1723,7 +1719,7 @@ impl MultiplayerSetupLayout {
     }
     /// VERA's team bar for the room: with or without teams, and with or
     /// without the host's Room size ([`Self::arrange_team_bar`]).
-    pub(crate) fn fit_team_bar(&mut self, dialog: SetupDialog, teams: bool, room_size: bool) {
+    pub fn fit_team_bar(&mut self, dialog: SetupDialog, teams: bool, room_size: bool) {
         if self.roster {
             self.arrange_team_bar(teams, dialog.host, room_size);
         }
@@ -1732,7 +1728,7 @@ impl MultiplayerSetupLayout {
     /// header's caption, Add AI and Join along its band, and a row's cells
     /// along its line. Groups standing two abreast have the column labels
     /// over each half.
-    pub(crate) fn arrange_roster(&mut self, places: &[RosterPlace]) {
+    pub fn arrange_roster(&mut self, places: &[RosterPlace]) {
         let scale = self.page.scale;
         let rect = |x, y, w, h| scale.scale_rect(RectPx::new(x, y, w, h));
         if places.iter().any(|place| place.span != RosterSpan::Full) {
@@ -1797,7 +1793,7 @@ impl MultiplayerSetupLayout {
     /// player in Player cell `control` stands, in front of the name: the
     /// row's margin left of the cell, so names line up with or without one
     /// and keep their whole cell. `None` for a row without a badge.
-    pub(crate) fn badge_rect(&self, view: &SetupView, control: u16) -> Option<RectPx> {
+    pub fn badge_rect(&self, view: &SetupView, control: u16) -> Option<RectPx> {
         let (SetupColumn::Player, row) = SetupColumn::decode(control)? else {
             return None;
         };
@@ -1809,7 +1805,7 @@ impl MultiplayerSetupLayout {
     }
     /// Make room for navigation only on an extended roster. Resource placement
     /// of all ordinary <=8-player dialogs remains unchanged.
-    pub(crate) fn arrange_extended_rows(&mut self) {
+    pub fn arrange_extended_rows(&mut self) {
         let scale = self.page.scale;
         for row in 0..MODERN_SETUP_ROWS {
             let shift = row as i32 * 2;
@@ -1826,7 +1822,7 @@ impl MultiplayerSetupLayout {
             self.acceptance[row] = move_up(self.acceptance[row]);
         }
     }
-    pub(crate) fn control_rect(&self, id: u16) -> Option<RectPx> {
+    pub fn control_rect(&self, id: u16) -> Option<RectPx> {
         if let Some((column, row)) = SetupColumn::decode(id) {
             return Some(self.combos[row][column as usize]);
         }
@@ -1889,14 +1885,14 @@ impl MultiplayerSetupLayout {
     }
     /// The screen VERA's team bar's controls draw and take the pointer at:
     /// 78% of the shell's ([`Self::control_scale`]).
-    pub(crate) fn team_bar_screen(&self) -> Option<(i32, i32)> {
+    pub fn team_bar_screen(&self) -> Option<(i32, i32)> {
         let window = self.page.scale.window();
         self.team_bar
             .map(|_| (window.w * 78 / 100, window.h * 78 / 100))
     }
     /// The scale `id`'s art draws and takes the pointer at: the team bar's
     /// trackbars at 78% of the shell's.
-    pub(crate) fn control_scale(&self, id: u16) -> ShellScale {
+    pub fn control_scale(&self, id: u16) -> ShellScale {
         match self.team_bar_screen() {
             Some((w, h)) if matches!(id, TEAM_COUNT | ROOM_SIZE) => {
                 crate::ui::shell::geom::shell_scale(w, h)
@@ -1927,17 +1923,17 @@ impl MultiplayerSetupLayout {
     }
     /// The chat's text, as a share of the shell's own size: the roster's
     /// in VERA's room.
-    pub(crate) fn chat_text_scale(&self) -> f32 {
+    pub fn chat_text_scale(&self) -> f32 {
         if self.roster { ROSTER_TEXT_SCALE } else { 1.0 }
     }
     /// The chat log's rows showing at once, at the chat's text size.
-    pub(crate) fn chat_visible_rows(&self) -> usize {
+    pub fn chat_visible_rows(&self) -> usize {
         let metrics = ListMetrics::for_text(self.page.scale, self.chat_text_scale());
         ShellListGeometry::new(self.chat_log, 0, 0, metrics).visible_rows
     }
     /// VERA's roster's scroll geometry: its scrollbar shows when its
     /// entries do not all fit.
-    pub(crate) fn roster_scroll(&self, view: &SetupView) -> Option<ShellListGeometry> {
+    pub fn roster_scroll(&self, view: &SetupView) -> Option<ShellListGeometry> {
         let (count, max_top) = view.roster_scroll;
         self.roster.then(|| {
             ShellListGeometry::with_visible_rows(
@@ -1954,17 +1950,17 @@ impl MultiplayerSetupLayout {
 /// VERA's roster's scrollbar: a list whose rows are the places it scrolls
 /// to ([`RosterScroll`]), hit only on its bar. Its `Top` is the place the
 /// roster shows: the bar, the wheel and parking move it, the view reads it.
-pub(crate) const ROSTER_SCROLL: u16 = 0x7F1A;
+pub const ROSTER_SCROLL: u16 = 0x7F1A;
 /// VERA's roster's whole area, a static that only says the pointer is over
 /// the roster (the wheel scrolls it there), behind its cells.
-pub(crate) const ROSTER_AREA: u16 = 0x7F1B;
+pub const ROSTER_AREA: u16 = 0x7F1B;
 /// The boxes over VERA's room in the shell controller, which take the
 /// room's input while they are open.
-pub(crate) const GAME_OPTIONS_BOX: DialogResourceId = DialogResourceId(GAME_OPTIONS);
-pub(crate) const MAP_OFFER_BOX: DialogResourceId = DialogResourceId(MAP_OFFER_DOWNLOAD);
+pub const GAME_OPTIONS_BOX: DialogResourceId = DialogResourceId(GAME_OPTIONS);
+pub const MAP_OFFER_BOX: DialogResourceId = DialogResourceId(MAP_OFFER_DOWNLOAD);
 /// The shared message box (`0x005D3490`) over the room, which owns all
 /// input while it runs.
-pub(crate) const NOTICE_BOX: DialogResourceId = DialogResourceId(0xCE);
+pub const NOTICE_BOX: DialogResourceId = DialogResourceId(0xCE);
 
 fn node(kind: NodeKind, id: u16) -> NodeSpec {
     NodeSpec::new(kind).id(i32::from(id))
@@ -2117,19 +2113,19 @@ fn painted_spec(dialog: SetupDialog) -> impl Iterator<Item = NodeSpec> {
 /// The room's painted nodes and the roster's boxes, found once when its
 /// page is built ([`sync`]), so a frame paints them without a search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct RoomNodes {
-    pub(crate) root: Option<NodeId>,
-    pub(crate) labels: Option<NodeId>,
-    pub(crate) headers: Option<NodeId>,
-    pub(crate) boxes: Option<NodeId>,
-    pub(crate) bands: Option<NodeId>,
-    pub(crate) icons: Option<NodeId>,
-    pub(crate) notes: Option<NodeId>,
-    pub(crate) team_bar: Option<NodeId>,
-    pub(crate) page_line: Option<NodeId>,
-    pub(crate) scroll: Option<NodeId>,
-    pub(crate) chat: Option<NodeId>,
-    pub(crate) emote: Option<NodeId>,
+pub struct RoomNodes {
+    pub root: Option<NodeId>,
+    pub labels: Option<NodeId>,
+    pub headers: Option<NodeId>,
+    pub boxes: Option<NodeId>,
+    pub bands: Option<NodeId>,
+    pub icons: Option<NodeId>,
+    pub notes: Option<NodeId>,
+    pub team_bar: Option<NodeId>,
+    pub page_line: Option<NodeId>,
+    pub scroll: Option<NodeId>,
+    pub chat: Option<NodeId>,
+    pub emote: Option<NodeId>,
 }
 
 impl RoomNodes {
@@ -2173,7 +2169,7 @@ fn painted(id: u16) -> bool {
 /// The column label `index` of `layout`'s, as the room words it: its key
 /// (Side is a campaign's role), `None` where the room shows none (Team
 /// without teams, a campaign's Colour, Start and Team).
-pub(crate) fn column_label(
+pub fn column_label(
     view: &SetupView,
     layout: &MultiplayerSetupLayout,
     index: usize,
@@ -2370,7 +2366,7 @@ fn control_rect(view: &SetupView, layout: &MultiplayerSetupLayout, id: u16) -> O
 /// active dialog first with `activate`) and the boxes open over it, puts
 /// them on `layout` and shows the session; closes a list whose row moved
 /// away. The page's root.
-pub(crate) fn sync(
+pub fn sync(
     controller: &mut DialogController,
     ui: &MultiplayerSetupState,
     view: &SetupView,
@@ -2620,7 +2616,7 @@ fn props(
 /// A left press at `x`, `y` on the room's top dialog: the widgets take it.
 /// A press on the chat focuses it; a list the press opens belongs to its
 /// row, and on VERA's roster the host may carry the row away from it.
-pub(crate) fn press(
+pub fn press(
     controller: &mut DialogController,
     ui: &mut MultiplayerSetupState,
     view: &SetupView,
@@ -2643,7 +2639,7 @@ pub(crate) fn press(
 /// The host's drag of a roster row on the room's page `page`, as its
 /// widgets hold it: the row whose cell was pressed, the pointer, and while
 /// it is carried the box under it that takes the row ([`SetupView::drop_group`]).
-pub(crate) fn row_drag(controller: &DialogController, view: &SetupView) -> Option<RowDrag> {
+pub fn row_drag(controller: &DialogController, view: &SetupView) -> Option<RowDrag> {
     let page = view.page().dialog;
     if controller.top_id() != Some(page) {
         return None;
@@ -2670,7 +2666,7 @@ pub(crate) fn row_drag(controller: &DialogController, view: &SetupView) -> Optio
 /// `press`, the one a press works.
 /// The map preview and the roster's area are no controls: they only tell
 /// the host where the pointer is.
-pub(crate) fn control_at(gui: &Gui, root: NodeId, x: i32, y: i32, press: bool) -> Option<u16> {
+pub fn control_at(gui: &Gui, root: NodeId, x: i32, y: i32, press: bool) -> Option<u16> {
     u16::try_from(gui.id_of(gui.hit_at(root, x, y, press)?)?)
         .ok()
         .filter(|id| !matches!(*id, MAP_PREVIEW | ROSTER_AREA))
@@ -2678,7 +2674,7 @@ pub(crate) fn control_at(gui: &Gui, root: NodeId, x: i32, y: i32, press: bool) -
 
 /// The combo whose list is open over the room, and the list as the pointer
 /// hits it.
-pub(crate) fn open_list(gui: &Gui) -> Option<(u16, vera20k_gui::ComboDropDown)> {
+pub fn open_list(gui: &Gui) -> Option<(u16, vera20k_gui::ComboDropDown)> {
     let node = gui.popup()?;
     Some((
         u16::try_from(gui.id_of(node)?).ok()?,
@@ -2690,29 +2686,25 @@ pub(crate) fn open_list(gui: &Gui) -> Option<(u16, vera20k_gui::ComboDropDown)> 
 /// control a press at the pointer works (VERA's roster lights it), the open
 /// list, and the scrollbar arrows held.
 #[derive(Default)]
-pub(crate) struct RoomLook {
+pub struct RoomLook {
     pressed: Vec<u16>,
-    pub(crate) target: Option<u16>,
-    pub(crate) open: Option<(u16, vera20k_gui::ComboDropDown)>,
-    pub(crate) roster_scroll: Option<ListScrollPart>,
-    pub(crate) chat_scroll: Option<ListScrollPart>,
+    pub target: Option<u16>,
+    pub open: Option<(u16, vera20k_gui::ComboDropDown)>,
+    pub roster_scroll: Option<ListScrollPart>,
+    pub chat_scroll: Option<ListScrollPart>,
     /// The notice's OK holds the pointer.
-    pub(crate) notice_ok: bool,
+    pub notice_ok: bool,
 }
 impl RoomLook {
     /// Whether button `id` shows pushed: captured, the pointer still on it.
-    pub(crate) fn pressed(&self, id: u16) -> bool {
+    pub fn pressed(&self, id: u16) -> bool {
         self.pressed.contains(&id)
     }
 }
 
 /// `target`: the control at the pointer a press works on the top dialog,
 /// none while the host carries a row.
-pub(crate) fn look(
-    controller: &DialogController,
-    view: &SetupView,
-    target: Option<u16>,
-) -> RoomLook {
+pub fn look(controller: &DialogController, view: &SetupView, target: Option<u16>) -> RoomLook {
     let gui = controller.gui();
     let page = view.page().dialog;
     let mut look = RoomLook {
@@ -2746,7 +2738,7 @@ pub(crate) fn look(
 
 /// What the session is asked to do for the room's widget event `event`,
 /// with the Game Options box on `page`.
-pub(crate) fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<SetupAction> {
+pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<SetupAction> {
     Some(match event {
         PageEvent::Activated(control) => match control {
             START => SetupAction::Start,
@@ -2786,7 +2778,7 @@ pub(crate) fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Optio
 
 /// OwnerDraw__GetTooltipStringLabel6040B0 BC/BD and C2/C9 branches. Guest
 /// controls retain their own help even while disabled; no invented fallback.
-pub(crate) fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
+pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     let host = dialog.host;
     if dialog.wol() {
         match control {
@@ -3059,7 +3051,7 @@ mod tests {
         let base = small.base_rect(teams);
         assert!(
             base.w > 190
-                && crate::render::skirmish_shell_chrome::drawn_trackbar_frame_slot(
+                && crate::ui::shell::trackbar_frames::drawn_trackbar_frame_slot(
                     true, base.w, base.h, small
                 )
                 .is_some()

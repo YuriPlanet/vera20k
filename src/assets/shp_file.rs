@@ -211,7 +211,7 @@ impl ShpFile {
 
     /// RA2 game.exe 42558D..42560A picks the first frame with the largest
     /// signed rectangle area, starting with frame zero. No pixels are decoded.
-    pub(crate) fn largest_frame_from_bytes(data: &[u8]) -> i32 {
+    pub fn largest_frame_from_bytes(data: &[u8]) -> i32 {
         let Ok(headers) = ShpHeaders::parse(data) else {
             return 0;
         };

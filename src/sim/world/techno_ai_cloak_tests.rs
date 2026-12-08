@@ -27,7 +27,7 @@ fn spawned_sub() -> (Simulation, RuleSet, u64) {
     let mut sim = Simulation::with_seed(0xC10A_C001);
     sim.fog.set_width_for_test(64);
     sim.fog.set_height_for_test(64);
-    *sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
+    sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
         64, 2, 2, 56, 52,
     ));
     let bounds = sim.playfield_bounds.unwrap();
@@ -474,7 +474,7 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
     let mut sim = Simulation::with_seed(0xC10A_C0DE);
     sim.fog.set_width_for_test(64);
     sim.fog.set_height_for_test(64);
-    *sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
+    sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
         64, 2, 2, 56, 52,
     ));
     let bounds = sim.playfield_bounds.unwrap();

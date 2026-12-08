@@ -21,14 +21,11 @@
 //! `app::persistence::phobos_settings`.
 
 use crate::rules::building_select_bracket::BuildingSelectBracketPosition;
-#[cfg(feature = "phobos")]
 use crate::rules::ini_parser::IniFile;
-#[cfg(feature = "phobos")]
 use crate::rules::ini_value::truncate_native_bytes;
 use crate::rules::phobos_shields::AffectedHouse;
 
 /// `Enumerable` stores `Name[32]` with `_TRUNCATE`.
-#[cfg(feature = "phobos")]
 const NAME_PAYLOAD_BYTES: usize = 0x1F;
 
 /// Phobos `DisplayInfoType` (`Utilities/Enum.h:320..343`), in declaration
@@ -63,7 +60,6 @@ pub enum DigitalInfoType {
 }
 
 impl DigitalInfoType {
-    #[cfg(feature = "phobos")]
     /// Phobos `read<DisplayInfoType>` (`TemplateDef.h:1504..1598`):
     /// case-insensitive exact spelling, otherwise the key retains its value.
     fn parse(raw: &str) -> Option<Self> {
@@ -107,7 +103,6 @@ pub enum DigitalTextAlign {
 }
 
 impl DigitalTextAlign {
-    #[cfg(feature = "phobos")]
     fn parse(raw: &str) -> Option<Self> {
         Some(match raw.to_ascii_lowercase().as_str() {
             "left" => Self::Left,
@@ -130,7 +125,6 @@ pub enum DigitalHorizontalAnchor {
 }
 
 impl DigitalHorizontalAnchor {
-    #[cfg(feature = "phobos")]
     fn parse(raw: &str) -> Option<Self> {
         Some(match raw.to_ascii_lowercase().as_str() {
             "left" => Self::Left,
@@ -162,7 +156,6 @@ pub enum DigitalVerticalAnchor {
 }
 
 impl DigitalVerticalAnchor {
-    #[cfg(feature = "phobos")]
     fn parse(raw: &str) -> Option<Self> {
         Some(match raw.to_ascii_lowercase().as_str() {
             "top" => Self::Top,
@@ -202,7 +195,6 @@ impl DigitalShowType {
         self.0
     }
 
-    #[cfg(feature = "phobos")]
     /// Phobos `read<DisplayShowType>`: comma-separated flags, every token
     /// must match, and a failed token keeps the current value.
     fn parse(raw: &str) -> Option<Self> {
@@ -247,6 +239,12 @@ pub struct DigitalDisplayType {
     pub anchor_vertical: DigitalVerticalAnchor,
     pub anchor_building: BuildingSelectBracketPosition,
     pub shape: Option<String>,
+    /// Every non-empty `Shape=` named for this entry in pass order. Phobos
+    /// keeps the previously loaded `SHPStruct*` when a later read fails, so
+    /// the asset loader tries these newest-first; `shape` alone cannot express
+    /// that fallback because a name can parse and still be missing on disk.
+    #[serde(default)]
+    pub shape_history: Vec<String>,
     pub palette: Option<String>,
     pub shape_spacing: Option<[i32; 2]>,
     pub shape_percentage_frame: bool,
@@ -263,7 +261,6 @@ pub struct DigitalDisplayType {
 }
 
 impl DigitalDisplayType {
-    #[cfg(any(all(test, tests_rules_a_n), feature = "phobos"))]
     fn named(name: &str) -> Self {
         Self {
             name: name.to_owned(),
@@ -276,6 +273,7 @@ impl DigitalDisplayType {
             anchor_vertical: DigitalVerticalAnchor::Top,
             anchor_building: BuildingSelectBracketPosition::Top,
             shape: None,
+            shape_history: Vec::new(),
             palette: None,
             shape_spacing: None,
             shape_percentage_frame: false,
@@ -340,8 +338,7 @@ impl DigitalDisplayTypeCatalog {
         &self.types
     }
 
-    #[cfg(feature = "phobos")]
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
 
@@ -359,114 +356,119 @@ impl DigitalDisplayTypeCatalog {
 
     /// Read one reached Rules pass: the pass's `[DigitalDisplayTypes]` list
     /// appends entries, then every retained entry re-reads its own section.
-    #[cfg(feature = "phobos")]
-    pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
-        if let Some(list) = pass.section("DigitalDisplayTypes") {
-            // Phobos Enumerable::LoadFromINIList reads each physical key
-            // through ReadString with Phobos::readBuffer[2048] before lookup.
-            for key in list.physical_keys() {
-                let Some(name) = list.read_name(key, 2048) else {
+    pub fn apply_pass(&mut self, pass: &IniFile) {
+        crate::rules::phobos_switch::phobos_read(|| {
+            if let Some(list) = pass.section("DigitalDisplayTypes") {
+                // Phobos Enumerable::LoadFromINIList reads each physical key
+                // through ReadString with Phobos::readBuffer[2048] before lookup.
+                for key in list.physical_keys() {
+                    let Some(name) = list.read_name(key, 2048) else {
+                        continue;
+                    };
+                    if self.entry(name).is_none() {
+                        self.types
+                            .push(DigitalDisplayType::named(&truncate_native_bytes(
+                                name,
+                                NAME_PAYLOAD_BYTES,
+                            )));
+                    }
+                }
+            }
+            for index in 0..self.types.len() {
+                let name = self.types[index].name.clone();
+                let Some(section) = pass.section(&name) else {
                     continue;
                 };
-                if self.entry(name).is_none() {
-                    self.types
-                        .push(DigitalDisplayType::named(&truncate_native_bytes(
-                            name,
-                            NAME_PAYLOAD_BYTES,
-                        )));
+                let entry = &mut self.types[index];
+                // ReadColorRGB and ReadMinMax only write on a present key; a
+                // missing key retains the constructor/previous-pass value.
+                for (key, slot) in [
+                    ("Text.Color", 0),
+                    ("Text.Color.ConditionYellow", 1),
+                    ("Text.Color.ConditionRed", 2),
+                ] {
+                    if section.is_present(key) {
+                        entry.text_color[slot] =
+                            section.read_color_rgb(key, entry.text_color[slot], None);
+                    }
                 }
-            }
-        }
-        for index in 0..self.types.len() {
-            let name = self.types[index].name.clone();
-            let Some(section) = pass.section(&name) else {
-                continue;
-            };
-            let entry = &mut self.types[index];
-            // ReadColorRGB and ReadMinMax only write on a present key; a
-            // missing key retains the constructor/previous-pass value.
-            for (key, slot) in [
-                ("Text.Color", 0),
-                ("Text.Color.ConditionYellow", 1),
-                ("Text.Color.ConditionRed", 2),
-            ] {
-                if section.is_present(key) {
-                    entry.text_color[slot] =
-                        section.read_color_rgb(key, entry.text_color[slot], None);
-                }
-            }
-            entry.text_background = section.read_bool("Text.Background", entry.text_background);
-            entry.offset = section.read_phobos_int_pair("Offset", entry.offset);
-            entry.offset_shield_delta = section
-                .read_phobos_nullable_int_pair("Offset.ShieldDelta", entry.offset_shield_delta);
-            entry.align = section.read_string_with("Align", 0x40, entry.align, |current, raw| {
-                DigitalTextAlign::parse(raw).unwrap_or(current)
-            });
-            entry.anchor_horizontal = section.read_string_with(
-                "Anchor.Horizontal",
-                0x40,
-                entry.anchor_horizontal,
-                |current, raw| DigitalHorizontalAnchor::parse(raw).unwrap_or(current),
-            );
-            entry.anchor_vertical = section.read_string_with(
-                "Anchor.Vertical",
-                0x40,
-                entry.anchor_vertical,
-                |current, raw| DigitalVerticalAnchor::parse(raw).unwrap_or(current),
-            );
-            entry.anchor_building = section.read_string_with(
-                "Anchor.Building",
-                0x40,
-                entry.anchor_building,
-                |current, raw| BuildingSelectBracketPosition::parse(raw).unwrap_or(current),
-            );
-            // `Valueable<SHPStruct*>` retains the loaded pointer when the key
-            // is absent; only a present key can set or clear it.
-            // Phobos' SHP reader adds `.shp` when the name lacks it. Residual:
-            // it also keeps the previous image when the named file fails to
-            // load, which a text-only rules read cannot check.
-            if section.is_present("Shape") {
-                entry.shape = section.read_name("Shape", 0x100).map(|name| {
-                    if name.to_ascii_lowercase().ends_with(".shp") {
+                entry.text_background = section.read_bool("Text.Background", entry.text_background);
+                entry.offset = section.read_phobos_int_pair("Offset", entry.offset);
+                entry.offset_shield_delta = section
+                    .read_phobos_nullable_int_pair("Offset.ShieldDelta", entry.offset_shield_delta);
+                entry.align =
+                    section.read_string_with("Align", 0x40, entry.align, |current, raw| {
+                        DigitalTextAlign::parse(raw).unwrap_or(current)
+                    });
+                entry.anchor_horizontal = section.read_string_with(
+                    "Anchor.Horizontal",
+                    0x40,
+                    entry.anchor_horizontal,
+                    |current, raw| DigitalHorizontalAnchor::parse(raw).unwrap_or(current),
+                );
+                entry.anchor_vertical = section.read_string_with(
+                    "Anchor.Vertical",
+                    0x40,
+                    entry.anchor_vertical,
+                    |current, raw| DigitalVerticalAnchor::parse(raw).unwrap_or(current),
+                );
+                entry.anchor_building = section.read_string_with(
+                    "Anchor.Building",
+                    0x40,
+                    entry.anchor_building,
+                    |current, raw| BuildingSelectBracketPosition::parse(raw).unwrap_or(current),
+                );
+                // `Valueable<SHPStruct*>` retains the loaded pointer when the key
+                // is absent or names a file that cannot load; only a successful
+                // load assigns it. Keep every named candidate so the asset
+                // loader can retry newest-first, exactly like that pointer.
+                if section.is_present("Shape")
+                    && let Some(name) = section.read_name("Shape", 0x100)
+                {
+                    let shape = if name.to_ascii_lowercase().ends_with(".shp") {
                         name.to_owned()
                     } else {
                         format!("{name}.shp")
+                    };
+                    entry.shape = Some(shape.clone());
+                    if entry.shape_history.last() != Some(&shape) {
+                        entry.shape_history.push(shape);
                     }
-                });
+                }
+                if let Some(palette) = section.read_name("Palette", 0x100) {
+                    entry.palette = Some(palette.to_owned());
+                }
+                entry.shape_spacing =
+                    section.read_phobos_nullable_int_pair("Shape.Spacing", entry.shape_spacing);
+                entry.shape_percentage_frame =
+                    section.read_bool("Shape.PercentageFrame", entry.shape_percentage_frame);
+                entry.percentage = section.read_bool("Percentage", entry.percentage);
+                entry.hide_max_value =
+                    section.read_phobos_nullable_bool("HideMaxValue", entry.hide_max_value);
+                entry.visible_to_houses = section.read_string_with(
+                    "VisibleToHouses",
+                    0x100,
+                    entry.visible_to_houses,
+                    |current, raw| AffectedHouse::parse(raw).unwrap_or(current),
+                );
+                entry.visible_to_houses_observer =
+                    section.read_bool("VisibleToHouses.Observer", entry.visible_to_houses_observer);
+                entry.visible_in_special_state =
+                    section.read_bool("VisibleInSpecialState", entry.visible_in_special_state);
+                entry.info_type =
+                    section.read_string_with("InfoType", 0x40, entry.info_type, |current, raw| {
+                        DigitalInfoType::parse(raw).unwrap_or(current)
+                    });
+                entry.info_index = section.read_int("InfoIndex", entry.info_index);
+                entry.value_scale_divisor = section
+                    .read_phobos_nullable_int("ValueScaleDivisor", entry.value_scale_divisor);
+                entry.value_as_timer = section.read_bool("ValueAsTimer", entry.value_as_timer);
+                entry.show_type =
+                    section.read_string_with("ShowType", 0x100, entry.show_type, |current, raw| {
+                        DigitalShowType::parse(raw).unwrap_or(current)
+                    });
             }
-            if let Some(palette) = section.read_name("Palette", 0x100) {
-                entry.palette = Some(palette.to_owned());
-            }
-            entry.shape_spacing =
-                section.read_phobos_nullable_int_pair("Shape.Spacing", entry.shape_spacing);
-            entry.shape_percentage_frame =
-                section.read_bool("Shape.PercentageFrame", entry.shape_percentage_frame);
-            entry.percentage = section.read_bool("Percentage", entry.percentage);
-            entry.hide_max_value =
-                section.read_phobos_nullable_bool("HideMaxValue", entry.hide_max_value);
-            entry.visible_to_houses = section.read_string_with(
-                "VisibleToHouses",
-                0x100,
-                entry.visible_to_houses,
-                |current, raw| AffectedHouse::parse(raw).unwrap_or(current),
-            );
-            entry.visible_to_houses_observer =
-                section.read_bool("VisibleToHouses.Observer", entry.visible_to_houses_observer);
-            entry.visible_in_special_state =
-                section.read_bool("VisibleInSpecialState", entry.visible_in_special_state);
-            entry.info_type =
-                section.read_string_with("InfoType", 0x40, entry.info_type, |current, raw| {
-                    DigitalInfoType::parse(raw).unwrap_or(current)
-                });
-            entry.info_index = section.read_int("InfoIndex", entry.info_index);
-            entry.value_scale_divisor =
-                section.read_phobos_nullable_int("ValueScaleDivisor", entry.value_scale_divisor);
-            entry.value_as_timer = section.read_bool("ValueAsTimer", entry.value_as_timer);
-            entry.show_type =
-                section.read_string_with("ShowType", 0x100, entry.show_type, |current, raw| {
-                    DigitalShowType::parse(raw).unwrap_or(current)
-                });
-        }
+        });
     }
 }
 
@@ -497,39 +499,38 @@ impl DigitalDisplayGlobals {
     /// `RulesExt::LoadFromINIFile` follows `[AudioVisual]`; the four lists are
     /// `ValueableVector<DigitalDisplayTypeClass*>` and the disguise default is
     /// `Valueable<bool>`.
-    #[cfg(feature = "phobos")]
-    pub(crate) fn from_ini(ini: &IniFile) -> Self {
-        let section = ini.section_or_empty("AudioVisual");
-        // Phobos `Parser<T>::Parse` skips leading spaces after each comma.
-        let list = |key: &str| {
-            section
-                .read_list(key, 0x100)
-                .map(|tokens| {
-                    tokens
-                        .into_iter()
-                        .map(|token| token.trim().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        Self {
-            buildings_default: list("Buildings.DefaultDigitalDisplayTypes"),
-            infantry_default: list("Infantry.DefaultDigitalDisplayTypes"),
-            vehicles_default: list("Vehicles.DefaultDigitalDisplayTypes"),
-            aircraft_default: list("Aircraft.DefaultDigitalDisplayTypes"),
-            health_fake_at_disguise: section
-                .read_bool("DigitalDisplay.Health.FakeAtDisguise", true),
-        }
+    pub fn from_ini(ini: &IniFile) -> Self {
+        crate::rules::phobos_switch::phobos_read(|| {
+            let section = ini.section_or_empty("AudioVisual");
+            // Phobos `Parser<T>::Parse` skips leading spaces after each comma.
+            let list = |key: &str| {
+                section
+                    .read_list(key, 0x100)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            Self {
+                buildings_default: list("Buildings.DefaultDigitalDisplayTypes"),
+                infantry_default: list("Infantry.DefaultDigitalDisplayTypes"),
+                vehicles_default: list("Vehicles.DefaultDigitalDisplayTypes"),
+                aircraft_default: list("Aircraft.DefaultDigitalDisplayTypes"),
+                health_fake_at_disguise: section
+                    .read_bool("DigitalDisplay.Health.FakeAtDisguise", true),
+            }
+        })
     }
 }
 
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {
     use super::*;
-    #[cfg(feature = "phobos")]
     use crate::rules::ini_parser::IniFile;
 
-    #[cfg(feature = "phobos")]
     #[test]
     fn catalog_reads_constructor_defaults_and_enum_spellings() {
         let ini = IniFile::from_str(
@@ -565,6 +566,90 @@ mod tests {
         assert_eq!(entry.palette_name(), "palette.pal");
         assert!(entry.visible_to_houses_observer);
         assert!(entry.visible_in_special_state);
+    }
+
+    #[test]
+    fn a_digital_display_catalog_is_the_runtime_switch_not_a_build_feature() {
+        let stock = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str("[General]\n"))
+            .expect("stock rules");
+        assert!(!stock.phobos());
+        assert!(stock.digital_display_types().types().is_empty());
+
+        let modded = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+            "[DigitalDisplayTypes]\n0=HP\n\n[HP]\nInfoType=Health\n",
+        ))
+        .expect("digital display rules");
+        assert!(modded.phobos());
+        assert_eq!(modded.digital_display_types().types().len(), 1);
+        assert_eq!(
+            modded
+                .digital_display_types()
+                .entry("hp")
+                .unwrap()
+                .info_type,
+            DigitalInfoType::Health
+        );
+    }
+
+    #[test]
+    fn health_bar_permanent_is_a_phobos_key_on_the_type() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=TEST\n\n[TEST]\nStrength=200\nHealthBar.Permanent=yes\n",
+        ))
+        .expect("type rules");
+        assert!(rules.phobos());
+        let object = rules.object("TEST").expect("TEST type");
+        assert!(object.health_bar_permanent());
+    }
+
+    #[test]
+    fn shape_history_keeps_later_names_for_the_pointer_fallback() {
+        let mut catalog = DigitalDisplayTypeCatalog::default();
+        catalog.apply_pass(&IniFile::from_str(
+            "[DigitalDisplayTypes]\n0=TEST\n\n[TEST]\nShape=GOOD\n",
+        ));
+        catalog.apply_pass(&IniFile::from_str("[TEST]\nShape=MISSING\n"));
+        let entry = catalog.entry("TEST").expect("TEST entry");
+        assert_eq!(entry.shape.as_deref(), Some("MISSING.shp"));
+        assert_eq!(entry.shape_history, ["GOOD.shp", "MISSING.shp"]);
+    }
+
+    #[test]
+    fn all_health_bar_visibility_keys_are_phobos_keys_on_the_type() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=TEST\n\n[TEST]\nStrength=200\n\
+             HealthBar.Hide=yes\nHealthBar.HidePips=yes\n\
+             HealthBar.Permanent=yes\nHealthBar.Permanent.PipScale=yes\n",
+        ))
+        .expect("type rules");
+        assert!(rules.phobos());
+        let object = rules.object("TEST").expect("TEST type");
+        assert!(object.health_bar_hide());
+        assert!(object.health_bar_hide_pips());
+        assert!(object.health_bar_permanent());
+        assert!(object.health_bar_permanent_pip_scale());
+    }
+    #[test]
+    fn digital_display_type_keys_are_phobos_only() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=TEST\n\n[TEST]\nStrength=100\nDigitalDisplayTypes=HP\n",
+        ))
+        .expect("type rules");
+        assert!(rules.phobos());
+        assert_eq!(
+            rules.object("TEST").unwrap().digital_display_types(),
+            ["HP"]
+        );
+    }
+
+    #[test]
+    fn audio_visual_defaults_are_phobos_keys_too() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+            "[AudioVisual]\nVehicles.DefaultDigitalDisplayTypes=HP\n",
+        ))
+        .expect("global rules");
+        assert!(rules.phobos());
+        assert_eq!(rules.digital_display_globals().vehicles_default, ["HP"]);
     }
 
     #[test]

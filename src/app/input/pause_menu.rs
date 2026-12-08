@@ -243,7 +243,8 @@ pub(crate) fn options_page_layout(
             menu.button(PauseMenuButton::Keyboard).is_none(),
             (renderer.gpu.config().width, renderer.gpu.config().height),
         )
-        .with_battle_frame((battle.src_width, battle.src_height)),
+        .with_battle_frame((battle.src_width, battle.src_height))
+        .with_screen_density(platform.window.scale_factor()),
     )
 }
 
@@ -296,7 +297,9 @@ fn run_options_page(
                 | LauncherOptionsEvent::Toggled(
                     LauncherCheckboxId::OriginalShape
                         | LauncherCheckboxId::HdRadar
-                        | LauncherCheckboxId::SmoothSidebar,
+                        | LauncherCheckboxId::SmoothSidebar
+                        | LauncherCheckboxId::ExperimentalMaster
+                        | LauncherCheckboxId::SidebarSixTabs,
                     _
                 )
         )
@@ -335,8 +338,31 @@ fn run_options_page(
     }
     if language {
         let labels = App::launcher_options_labels(frontend.shell_route, strings);
+        let choices = crate::i18n::choices();
+        let selected = crate::i18n::selected_language();
+        let in_game_options = &match_state.match_presentation.in_game_options;
+        let (speed_caption, speed_names, sound_label) =
+            in_game_options_labels(in_game_options, strings);
         if let Some(page) = match_state.match_presentation.options_page.as_mut() {
             page.dialog.set_labels(labels);
+            page.dialog.set_languages(choices, selected);
+            page.dialog
+                .set_in_game_labels(speed_caption, speed_names, sound_label);
+        }
+        if !refit {
+            crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                settings,
+            );
         }
     }
     // BBB's 0x52C and 0x52D: the dialogs open over the menu, which closes
@@ -704,6 +730,33 @@ fn current_game_speed(sim_runtime: &SimHost) -> i32 {
     })
 }
 
+/// Resolve the in-game Game Speed and Sound labels from `strings` in the
+/// active language or String Keys view.
+fn in_game_options_labels(
+    options: &crate::ui::shell::in_game_options_state::InGameOptionsState,
+    strings: &Strings,
+) -> (String, Vec<String>, String) {
+    let context = options.speed_context;
+    let label = |key: &str, fallback: &str| strings.label(key, fallback);
+    let speed_names = (0..=options.game_speed_fastest as i32)
+        .map(|position| label(context.label_key(context.stored_speed(position)), ""))
+        .collect();
+    let speed_caption = label("GUI:GameSpeed", "Game Speed");
+    let sound_label = label("GUI:Sound", "Sound");
+    (speed_caption, speed_names, sound_label)
+}
+
+/// Re-resolve the open in-game Options dialog's Game Speed and Sound labels
+/// after a language change, String Keys toggle, or language file reload.
+pub(crate) fn refresh_in_game_options_labels(
+    options: &crate::ui::shell::in_game_options_state::InGameOptionsState,
+    dialog: &mut OptionsDialogState,
+    strings: &Strings,
+) {
+    let (speed_caption, speed_names, sound_label) = in_game_options_labels(options, strings);
+    dialog.set_in_game_labels(speed_caption, speed_names, sound_label);
+}
+
 /// Entering state 1 recreates the dialog: 4F10E0 picks its template and FF's
 /// init reads the live values.
 pub(crate) fn on_open(
@@ -731,14 +784,9 @@ pub(crate) fn on_open(
     // reads the speed in effect.
     crate::app::input::in_game_options::on_open(match_state);
     let options = &match_state.match_presentation.in_game_options;
-    let (context, game_speed_shown) = (options.speed_context, !options.game_speed_hidden);
+    let game_speed_shown = !options.game_speed_hidden;
     let speed_position = u8::try_from(options.game_speed_position()).unwrap_or(0);
-    let label = |key: &str, fallback: &str| strings.label(key, fallback);
-    let speed_names = (0..=options.game_speed_fastest as i32)
-        .map(|position| label(context.label_key(context.stored_speed(position)), ""))
-        .collect();
-    let speed_caption = label("GUI:GameSpeed", "Game Speed");
-    let sound_label = label("GUI:Sound", "Sound");
+    let (speed_caption, speed_names, sound_label) = in_game_options_labels(options, strings);
     let mut dialog = App::launcher_options_from_state(
         platform,
         performance_overlay,

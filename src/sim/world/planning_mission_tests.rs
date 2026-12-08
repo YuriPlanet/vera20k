@@ -19,7 +19,7 @@ fn scene() -> Option<(Simulation, crate::rules::ruleset::RuleSet, InternedId)> {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 638120, 64);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
-    *sim.input_delay_ticks = 0;
+    sim.input_delay_ticks = 0;
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session.game_options_mut_for_test().multi_engineer = false;
     let owner = sim.interner.get("Americans").unwrap();
@@ -260,7 +260,7 @@ fn retail_plan_publication_uses_final_timing_and_yields_to_an_existing_player_mo
         &sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
         [player_move, commit, timing].map(|record| CommandEnvelope::synchronized(record, 0)),
     );
     let advance = |sim: &mut Simulation| {
@@ -340,7 +340,7 @@ fn retail_rate_one_plans_replay_with_the_same_publication_order_and_state() {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
         )
         .configure_sequenced_clock(30);
         hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
@@ -403,7 +403,7 @@ fn retail_rate_one_plans_replay_with_the_same_publication_order_and_state() {
         &mut live.simulation.local_commands,
         &live.simulation.dispatch_reserved_slots,
         &mut live.simulation.frame_command_admissions,
-        *live.simulation.replaying_recorded_commands,
+        live.simulation.replaying_recorded_commands,
         CommandEnvelope::synchronized(commit, 0)
     ));
     for frame in 0..13 {
@@ -433,7 +433,7 @@ fn retail_rate_one_plans_replay_with_the_same_publication_order_and_state() {
         // The gameplay hash does not include DoList, so compare its full
         // retained order, processed bits and retiming state explicitly too.
         assert_eq!(
-            *live.simulation.pending_commands, *replay.simulation.pending_commands,
+            live.simulation.pending_commands, replay.simulation.pending_commands,
             "publication queue at frame {frame}"
         );
         assert_eq!(
@@ -613,7 +613,7 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
                 &overlays,
                 (17, 12),
             );
-            *sim.map.overlay_grid = Some(grid);
+            sim.map.overlay_grid = Some(grid);
             assert!(rebuild_dynamic_navigation(
                 sim.playfield_bounds(),
                 &sim.substrate.entities,

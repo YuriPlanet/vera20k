@@ -89,8 +89,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     (
         "sim/combat/parallel_fire.rs",
         1,
-        "detached: Phase 3 post-movement firing/facing/action/sleep evaluation wraps \
-         every task in `detached_stamps` and defers any task that stamped",
+        "detached: fused Phase 2 post-movement cadence/sound and Phase 3 firing/facing/\
+         action/sleep evaluation wraps every task in `detached`/`detached_stamps` and \
+         defers any task that stamped",
     ),
     (
         "sim/entity_store.rs",
@@ -113,9 +114,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ("sim/mod.rs", 1, "declares the `parallel` module"),
     (
         "sim/movement/parallel_pass.rs",
-        2,
+        1,
         "detached: movement compute wraps every task in `detached_stamps` and defers \
-         any task that stamped; post-movement cadence/sound evaluation runs inside `detached`",
+         any task that stamped",
     ),
     (
         "sim/movement/path_batch.rs",
@@ -455,6 +456,24 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
          with its kept-entry marks and their words' marks; emptied each batch, never \
          saved or hashed",
     ),
+    (
+        "sim/world/hash_profile.rs",
+        3,
+        "the opt-in `unit-ai-split` benchmark counters for `fold_state`, read only by \
+         `sim-bench`; wall time that no simulation state reads",
+    ),
+    (
+        "sim/world/per_cell_profile.rs",
+        7,
+        "the opt-in `unit-ai-split` benchmark counters for `per_cell_process`, read \
+         only by `sim-bench`; wall time and call counts that no simulation state reads",
+    ),
+    (
+        "sim/world/unit_ai_profile.rs",
+        3,
+        "the opt-in `unit-ai-split` benchmark counters for per-object AI visits, read \
+         only by `sim-bench`; wall time that no simulation state reads",
+    ),
 ];
 
 #[test]
@@ -524,11 +543,6 @@ const DEREF_TYPES: &[(&str, &str, &str)] = &[
         "HumanPlayerClients",
         "sim/world/shroud_refresh.rs",
         "no client, one or a shared list, read as one slice of clients",
-    ),
-    (
-        "Forked",
-        "util/forked.rs",
-        "a copy-on-write world field: `deref_mut` notes the write and gives a fork its own copy",
     ),
     (
         "ModFolder",

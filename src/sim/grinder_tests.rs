@@ -164,7 +164,7 @@ fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
     crate::sim::arena_fixture::flat_ground(&mut restored, &rules);
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let mut completed = false;
     for _ in 0..500 {
         let a = sim.advance_tick(&[], Some(&rules), None, None, 67);

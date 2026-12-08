@@ -18,7 +18,7 @@ fn actor(id: u64, category: EntityCategory, kind: LocomotorKind) -> GameEntity {
 fn fixture(category: EntityCategory, kind: LocomotorKind) -> Simulation {
     let mut sim = Simulation::new();
     sim.substrate.entities.insert(actor(1, category, kind));
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     sim
 }
 
@@ -329,7 +329,7 @@ fn a_location_outside_the_map_is_marked_without_a_cell() {
             (0..4).map(move |x| crate::sim::world::common_raw_test_terrain_cell(x, y, 0, false))
         })
         .collect();
-    *sim.map.resolved_terrain =
+    sim.map.resolved_terrain =
         Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(4, 4, cells));
     assert!(foot_mark_put(
         sim.playfield_bounds(),

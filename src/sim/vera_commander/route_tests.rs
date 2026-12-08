@@ -163,28 +163,48 @@ fn a_ground_way_detours_around_a_thin_cliff_splitting_a_tile() {
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(terrain);
-    *sim.map.zone_grid = Some(zones.into());
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.zone_grid = Some(zones.into());
 
     let reach = super::super::army::reach_at(&sim, MovementZone::Infantry, (36, 40)).unwrap();
     let dangers = Dangers::cover(Vec::new(), &[], (i32::from(w), i32::from(h)));
-    let way = find(&sim, &dangers, &[], 75, Some(reach), (36, 40), (48, 40), &[])
-        .expect("route exists around the cliff");
+    let way = find(
+        &sim,
+        &dangers,
+        &[],
+        75,
+        Some(reach),
+        (36, 40),
+        (48, 40),
+        &[],
+    )
+    .expect("route exists around the cliff");
     assert!(
         way.turns.iter().any(|&(_, y)| y < 20 || y > 60),
         "turns {:?} must go around the cliff instead of jumping across x=41..=42",
         way.turns
     );
     assert!(
-        way.turns.iter().all(|&(x, y)| !((41..=42).contains(&x) && (20..=60).contains(&y))),
+        way.turns
+            .iter()
+            .all(|&(x, y)| !((41..=42).contains(&x) && (20..=60).contains(&y))),
         "no turn may land inside the cliff: {:?}",
         way.turns
     );
 
     // Same-tile opposite sides: (40, 40) and (43, 40) are both in tile (10, 10)
     // but separated by the cliff at x = 41..=42.
-    let same_tile = find(&sim, &dangers, &[], 75, Some(reach), (40, 40), (43, 40), &[])
-        .expect("route exists around cliff even when start and goal share a 4x4 tile");
+    let same_tile = find(
+        &sim,
+        &dangers,
+        &[],
+        75,
+        Some(reach),
+        (40, 40),
+        (43, 40),
+        &[],
+    )
+    .expect("route exists around cliff even when start and goal share a 4x4 tile");
     assert!(
         same_tile.turns.iter().any(|&(_, y)| y < 20 || y > 60),
         "same-tile opposite sides must still detour around cliff: {:?}",

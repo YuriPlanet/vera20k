@@ -575,7 +575,9 @@ fn sequence_has_frames(
 
 /// Whether the Hover record starts past frame 0, signed (`0x0051D8E0`),
 /// which an airborne Ready needs to become Hover.
-fn hover_starts_past_zero(sequences: Option<&crate::rules::animation_sequence::SequenceSet>) -> bool {
+fn hover_starts_past_zero(
+    sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
+) -> bool {
     match sequences.and_then(|set| set.infantry_action(DO_HOVER)) {
         Some(record) => record.start_frame > 0,
         None => sequences
@@ -876,9 +878,9 @@ pub(super) fn apply_infantry_do_action(
     } else {
         0
     };
-    let actor = substrate
+    let (actor, stage) = substrate
         .entities
-        .get_mut(id)
+        .get_mut_with_stage(id)
         .ok_or("retired Do_Action receiver")?;
     actor
         .mission_leaf
@@ -886,7 +888,7 @@ pub(super) fn apply_infantry_do_action(
         .map_err(|error| format!("Do_Action wrote an invalid Doing: {error:?}"))?;
     //51D9D2..51DA44: every accepted class action writes Doing and
     // restarts its stage. The sequencer and draw share this exact state.
-    actor.restart_native_stage(first_stage, session.binary_frame() as i32, rate);
+    stage.restart(first_stage, session.binary_frame() as i32, rate);
     // `0x0051DA96..0x0051DAA1`: an accepted action at Health exactly 0
     // re-enters Stop_Driver, whose own Do_Action finds the action it
     // just wrote. The Can_Enter_Cell it runs reads no overlay here.
@@ -948,7 +950,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<DamageCommitReceipt, String> {
-        let Some(actor) = self.substrate.entities.get(id) else {
+        let Some((slot, actor)) = self.substrate.entities.get_in_hot_slot(id) else {
             return Ok(DamageCommitReceipt::default());
         };
         // Original51BCA4/51BCAC and51BF5E/51BF66 test Object+90, not
@@ -960,7 +962,8 @@ impl Simulation {
         //51BDE7..51BE3E precedes the second Ready/Commence and Fear. A
         // rate-zero clock cancels+68D, then unforced Deployed/Ready. Prone
         // is deliberately absent from this caller's action ladder.
-        if actor.mission_leaf.foot_firing_sequence_latch() != 0 && actor.native_stage().rate() == 0
+        if actor.mission_leaf.foot_firing_sequence_latch() != 0
+            && self.substrate.entities.stage_at(slot).rate() == 0
         {
             let requested = if actor.infantry_deploy_doing() {
                 DO_DEPLOYED
@@ -1088,7 +1091,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
+        let Some((slot, actor)) = self.substrate.entities.get_in_hot_slot(id) else {
             return false;
         };
         let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
@@ -1096,7 +1099,7 @@ impl Simulation {
         };
         let actor_type = actor.type_ref();
         let complete = if doing != -1 {
-            let stage = actor.native_stage().value();
+            let stage = self.substrate.entities.stage_at(slot).value();
             let sequences = self.interner.animation_sequence_in_category(
                 actor.type_ref(),
                 crate::rules::object_type::ObjectCategory::Infantry,
@@ -1445,13 +1448,14 @@ fn infantry_sequence_sounds(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return;
     };
     let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
         return;
     };
-    if doing == -1 || !actor.native_stage().changed() {
+    let stage = entities.stage_at(slot);
+    if doing == -1 || !stage.changed() {
         return;
     }
     let Some(object) = interner.object_type_in_category(
@@ -1473,7 +1477,7 @@ fn infantry_sequence_sounds(
         )
         .and_then(|set| set.infantry_action(doing))
         .map_or(0, |record| record.frames_per_facing);
-    let frame = actor.native_stage().value() % count.max(1);
+    let frame = stage.value() % count.max(1);
     for sound in sounds.filter(|sound| sound.frame == frame) {
         sound_events.emit(crate::sim::world::SimSoundEvent::voc_at_location(
             rules.sound_name(&sound.sound_id),
@@ -1691,47 +1695,27 @@ fn infantry_drop_unreachable_nav_com(
         resolved_terrain,
         Some((rules, interner)),
     )?;
-    if actor
-        .infantry
-        .as_ref()
-        .is_some_and(|infantry| infantry.cell_entry_blocked())
-    {
-        let terrain = resolved_terrain.ok_or("the recovery requires map cells")?;
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let here = super::foot_path::coord_cell(foot_navigation_coordinate(
-            entities,
-            resolved_terrain,
-            id,
-        )?);
-        let answer = infantry_can_enter(
-            playfield_bounds,
-            object_placement_scope_depth,
-            occupancy,
-            raw_occupation,
-            entities,
-            interner,
-            terrain_objects,
-            session,
-            debug_tools,
-            fog,
-            alliances,
-            teams,
-            houses,
-            resolved_terrain,
-            overlays,
-            ares_firestorm,
-            id,
-            cells.lookup(here),
-            super::infantry_entry::InfantryEntryArgs {
-                direction: -1,
-                height: -1,
-                previous_cell: None,
-            },
-            rules,
-        )?;
-        if answer == super::infantry_entry::InfantryEntryClass::Impassable7 {
-            return Ok(());
-        }
+    if blocked_entry_keeps_nav_com(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        rules,
+    )? {
+        return Ok(());
     }
     let actor = entities
         .get(id)
@@ -1771,6 +1755,74 @@ fn infantry_drop_unreachable_nav_com(
     }
     call_follow_ups.null_destination(id);
     Ok(())
+}
+
+/// The recovery's first keep ([`infantry_drop_unreachable_nav_com`]): `id`'s
+/// failed-path byte (`+0x6DC`) is set and his Can_Enter_Cell (`0x0051BF90`)
+/// answers 7 for the cell of his navigation coordinate (vt+0x1C4
+/// `0x005F6A10`), with no direction, level or source cell. False with the
+/// byte clear, without asking. It writes nothing but the Dummy, which its
+/// cell lookups stamp off the map (the cell south-east of his, at the map's
+/// edge). Phase 3's planner (`combat::parallel_fire`) asks it first too, as
+/// the recovery does, so such a stamp leaves the man to the serial walk.
+pub(crate) fn blocked_entry_keeps_nav_com(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    if !entities
+        .get(id)
+        .and_then(|actor| actor.infantry.as_ref())
+        .is_some_and(|infantry| infantry.cell_entry_blocked())
+    {
+        return Ok(false);
+    }
+    let terrain = resolved_terrain.ok_or("the recovery requires map cells")?;
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let here =
+        super::foot_path::coord_cell(foot_navigation_coordinate(entities, resolved_terrain, id)?);
+    let answer = infantry_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        cells.lookup(here),
+        super::infantry_entry::InfantryEntryArgs {
+            direction: -1,
+            height: -1,
+            previous_cell: None,
+        },
+        rules,
+    )?;
+    Ok(answer == super::infantry_entry::InfantryEntryClass::Impassable7)
 }
 
 impl Simulation {

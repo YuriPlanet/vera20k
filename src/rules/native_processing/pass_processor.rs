@@ -56,7 +56,7 @@ const COUNTRY_LIMIT: usize = 1 << u16::BITS;
 const SIDE_MEMBER_LIMIT: usize = COUNTRY_LIMIT;
 
 #[derive(Debug, Clone)]
-pub(super) struct RulesPassProcessor {
+pub struct RulesPassProcessor {
     pub(super) rules_threat_coefficient_defaults: super::threat_coefficients::ThreatCoefficients,
     pub(super) image_theater: ImageTheater,
     pub(super) compatibility: RulesCompatibility,
@@ -85,11 +85,11 @@ pub(super) struct RulesPassProcessor {
     pub(super) general_type_lists: GeneralTypeLists,
     pub(super) missile_spawn: MissileSpawnRules,
     pub(super) model_plan: super::voxel_model_plan::VoxelModelPlan,
-    pub(super) families: HashMap<RulesTypeFamily, Vec<ProcessedType>>,
+    pub families: HashMap<RulesTypeFamily, Vec<ProcessedType>>,
     pub(super) techno_type_order: Vec<(RulesTypeFamily, usize)>,
     pub(super) native_type_construction_events: Vec<NativeTypeConstructionEvent>,
     pub(super) tiberiums: Vec<ProcessedType>,
-    pub(super) colors: Vec<(String, String)>,
+    pub colors: Vec<(String, String)>,
     pub(super) rules_color_add: ColorAddTable,
     pub(super) rules_color_add_selectors: ColorAddSelectors,
     pub(super) rules_detail: DetailRules,
@@ -103,10 +103,10 @@ pub(super) struct RulesPassProcessor {
     pub(super) rules_class_extra_lights: [i32; 3],
     // Ctor665946/66594C/6659AC=-1; fixed Voc IDs represented by canonical names.
     pub(super) rules_global_sounds: GlobalSoundReferences,
-    pub(super) rules_difficulty_rows: [crate::rules::ruleset::DifficultyRules; 3],
+    pub rules_difficulty_rows: [crate::rules::ruleset::DifficultyRules; 3],
     /// Global89EA40 survives type resets and is saved by67F87D, restored67FAF1.
     pub(super) rules_land: crate::rules::terrain_rules::TerrainRules,
-    pub(super) rules_gravity: i32,
+    pub rules_gravity: i32,
     pub(super) rules_tree_strength: i32,
     pub(super) rules_wind_direction: i32,
     pub(super) rules_missile_rot_var: f64,
@@ -292,7 +292,7 @@ impl RulesPassProcessor {
 
     /// One `RulesClass::Process @ 0x00668BF0` pass, its reader lookups
     /// recorded for the per-game Ares switch.
-    pub(super) fn apply_pass(
+    pub fn apply_pass(
         &mut self,
         pass: &IniFile,
         fixed_art: &IniFile,
@@ -533,9 +533,7 @@ impl RulesPassProcessor {
         self.missile_spawn.apply_pass(pass);
         self.allocate_radiation_references(pass);
         self.allocate_radiation_types(pass);
-        #[cfg(feature = "phobos")]
         self.allocate_shield_types(pass);
-        #[cfg(feature = "phobos")]
         self.allocate_digital_display_types(pass);
         #[cfg(feature = "phobos")]
         self.allocate_attach_effect_types(pass);
@@ -566,7 +564,7 @@ impl RulesPassProcessor {
         }
     }
 
-    pub(super) fn family_mut(&mut self, family: RulesTypeFamily) -> &mut Vec<ProcessedType> {
+    pub fn family_mut(&mut self, family: RulesTypeFamily) -> &mut Vec<ProcessedType> {
         self.families.entry(family).or_default()
     }
 
@@ -699,11 +697,7 @@ impl RulesPassProcessor {
         i32::try_from(index).expect("native Side index exceeds i32")
     }
 
-    pub(super) fn find_or_allocate(
-        &mut self,
-        family: RulesTypeFamily,
-        incoming: &str,
-    ) -> Option<usize> {
+    pub fn find_or_allocate(&mut self, family: RulesTypeFamily, incoming: &str) -> Option<usize> {
         // Caller-specific ReadString buffers trim the whole scalar before this
         // boundary. List tokens deliberately arrive untrimmed. The factory
         // must therefore inspect the exact incoming string, not trim again.

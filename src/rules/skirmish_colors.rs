@@ -242,7 +242,7 @@ impl SkirmishColorMode {
     /// Read the mode from one rules load. A listed name the rules `[Colors]`
     /// leaves out is appended to `schemes` from the built-in definitions, so
     /// every consumer of the scheme list sees it.
-    pub(crate) fn from_ini(ini: &IniFile, schemes: &mut Vec<ColorSchemeEntry>) -> Self {
+    pub fn from_ini(ini: &IniFile, schemes: &mut Vec<ColorSchemeEntry>) -> Self {
         // Phobos reads the key with the native ReadBool semantics and its
         // constructor default of false. Its hook owns every colour index.
         #[cfg(feature = "phobos")]

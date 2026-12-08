@@ -39,9 +39,11 @@ pub use layout_art::{LayoutArt, NamedPictures, PictureSource};
 #[path = "sidebar_chrome_observer.rs"]
 mod observer_art;
 pub use observer_art::ObserverArt;
+#[path = "sidebar_chrome_six_tabs.rs"]
+mod six_tabs;
 
-#[cfg(test)]
-pub(crate) fn packed_command_bar_fixture(
+#[cfg(any(test, feature = "test-support"))]
+pub fn packed_command_bar_fixture(
     assets: &AssetManager,
     theme: SidebarTheme,
 ) -> (CommandBarArt<SidebarChromeEntry>, Vec<u8>, [u32; 2]) {
@@ -264,13 +266,13 @@ pub struct SidebarChromeExtraEntry {
     pub entry: SidebarChromeEntry,
 }
 
-pub(crate) struct SidebarDarkenMask {
+pub struct SidebarDarkenMask {
     pub texture: BatchTexture,
     pub frame_origin: [f32; 2],
 }
 
 impl SidebarDarkenMask {
-    pub(crate) fn from_bytes(
+    pub fn from_bytes(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
@@ -300,7 +302,7 @@ impl SidebarDarkenMask {
         })
     }
 
-    pub(crate) fn load(
+    pub fn load(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         assets: &AssetManager,
@@ -342,6 +344,11 @@ pub struct SidebarChromeAtlas {
     /// The pictures `ui::match_layout::sidebar_art` lists, by part and
     /// picture key, each with its frames; see [`SidebarChromeAtlas::art`].
     pieces: Pieces,
+    /// Synthesized 6-tab single-row buttons (`[6][5]`), built from `tab00..03`.
+    six_tabs: six_tabs::SixTabArt,
+    /// Synthesized 6-tab `side1.shp` (`SidebarPart::Middle`) with the upper
+    /// 4-division tab rim healed and re-divided into 6 divisions.
+    six_tabs_middle: Option<SidebarChromeEntry>,
     pub extra_entries: Vec<SidebarChromeExtraEntry>,
     /// GCLOCK2.SHP progress clock overlay — all frames packed into a grid texture.
     /// Each entry maps a frame index to UV coordinates in gclock_texture.
@@ -349,7 +356,7 @@ pub struct SidebarChromeAtlas {
     pub gclock_frames: Vec<SidebarChromeEntry>,
     /// Global DARKEN.SHP source, converted with this side's ordinary N=1
     /// palette (SidebarLoadSHPs6A588C). Its resolver is LoadFileFromMIX.
-    pub(crate) darken: Option<SidebarDarkenMask>,
+    pub darken: Option<SidebarDarkenMask>,
     /// The pieces the sidebar's column and command bar draw, kept for VERA's
     /// smooth sidebar (`render::sidebar_smoothing`).
     sidebar_pieces: SidebarPieces,
@@ -367,6 +374,17 @@ impl SidebarChromeAtlas {
             .get(frame)
             .copied()
             .flatten()
+    }
+
+    /// Frame `frame` (0..5) of synthesized 6-tab button `tab_index` (0..6).
+    pub fn six_tab_art(&self, tab_index: usize, frame: usize) -> Option<SidebarChromeEntry> {
+        self.six_tabs.get(tab_index)?.get(frame).copied().flatten()
+    }
+
+    /// Synthesized 6-tab `side1.shp` (`SidebarPart::Middle`) whose top tab rim
+    /// matches the 6-tab divider boundaries instead of the stock 4-tab notches.
+    pub fn six_tabs_middle(&self) -> Option<SidebarChromeEntry> {
+        self.six_tabs_middle
     }
 
     pub fn source_identity(&self) -> &SidebarChromeAtlasIdentity {
@@ -532,7 +550,7 @@ impl SidebarChromeSet {
 /// group (`0x00534FB1`). Stock VERA keeps every side's group off the ordinary
 /// search and reads it by side, so a file only the group carries, such as
 /// PBEACON.SHP, is found here.
-pub(crate) fn side_mix_file<'a>(
+pub fn side_mix_file<'a>(
     asset_manager: &'a AssetManager,
     side_index: i32,
     ares: bool,
@@ -555,7 +573,7 @@ pub(crate) fn side_mix_file<'a>(
 /// ([`SidebarChromeSet::ares`]), an extra side uses the same nonzero geometry,
 /// independently of its MIX index and Yuri filename switch. The stock sidebar
 /// draws an extra side as Allied.
-pub(crate) fn sidebar_theme_for_side(side_index: i32, ares: bool) -> SidebarTheme {
+pub fn sidebar_theme_for_side(side_index: i32, ares: bool) -> SidebarTheme {
     match side_index {
         0 => SidebarTheme::Allied,
         1 => SidebarTheme::Soviet,
@@ -613,7 +631,7 @@ fn next_theme_to_build(
     (!built(theme)).then_some(theme)
 }
 
-pub(crate) fn select_sidebar_theme<'a, T>(
+pub fn select_sidebar_theme<'a, T>(
     requested_theme: SidebarTheme,
     allied: Option<&'a T>,
     soviet: Option<&'a T>,
@@ -687,7 +705,7 @@ impl SidebarArtNames {
 /// a fourth or later Side, whose defaults exist without Ares. The first three
 /// stock sides still keep the stock sidebar. A side without one draws the
 /// stock sidebar.
-pub(crate) fn ares_sidebar_config(
+pub fn ares_sidebar_config(
     rules: &crate::rules::ruleset::RuleSet,
     side_index: i32,
 ) -> Option<(i32, bool)> {
@@ -1203,6 +1221,45 @@ fn build_theme_atlas(
         }
     };
 
+    // Synthesize 6-tab single-row buttons and matching 6-division `side1` top
+    // rim from the faction's real tab00..03 and side1 frames.
+    let (six_tabs_rendered, six_tabs_middle_rendered) = {
+        let tab_frames = |part: SidebarPart| -> &[Option<RenderedChromeEntry>] {
+            rendered_pieces
+                .iter()
+                .find(|(p, k, _)| *p == part && *k == ArtKey::Art)
+                .map_or(&[], |(_, _, frames)| frames.as_slice())
+        };
+        let b0 = tab_frames(SidebarPart::Buildings);
+        let pitch = b0
+            .first()
+            .and_then(Option::as_ref)
+            .map_or(32, |entry| if entry.width <= 29 { 29 } else { entry.width });
+        let tab_x = if pitch <= 29 { 26 } else { 20 };
+        let tab_y = 39;
+        let side1 = rendered_pieces
+            .iter()
+            .find(|(p, k, _)| *p == SidebarPart::Middle && *k == ArtKey::Art)
+            .and_then(|(_, _, frames)| frames.first().and_then(Option::as_ref));
+        let tabs = six_tabs::synthesize(
+            theme,
+            pitch,
+            [
+                b0,
+                tab_frames(SidebarPart::Defenses),
+                tab_frames(SidebarPart::Infantry),
+                tab_frames(SidebarPart::Vehicles),
+            ],
+            side1.map(|entry| (entry, tab_x, tab_y)),
+        );
+        let middle = side1.and_then(|side1| {
+            let tabs = tabs.as_ref()?;
+            let blanks = std::array::from_fn(|i| &tabs[i][2]);
+            six_tabs::synthesize_middle_for_six_tabs(side1, tab_x, tab_y, pitch, blanks)
+        });
+        (tabs, middle)
+    };
+
     // Collect all pieces to pack into the atlas, one below the other.
     let backgrounds = [&background_large, &background_medium, &background_small];
     let mut all_entries: Vec<&RenderedChromeEntry> = Vec::new();
@@ -1216,19 +1273,22 @@ fn build_theme_atlas(
             .iter()
             .flat_map(|(_, _, frames)| frames.iter().flatten()),
     );
+    if let Some(tabs) = &six_tabs_rendered {
+        all_entries.extend(tabs.iter().flatten());
+    }
+    if let Some(middle) = &six_tabs_middle_rendered {
+        all_entries.push(middle);
+    }
     all_entries.extend(extra_rendered.iter().map(|extra| &extra.rendered));
 
-    let atlas_width = all_entries.iter().map(|e| e.width).max().unwrap_or(1);
-    let atlas_height: u32 = all_entries
-        .iter()
-        .map(|e| e.height + CHROME_PADDING)
-        .sum::<u32>();
+    let max_dim = gpu.device().limits().max_texture_dimension_2d.max(1);
+    let sizes: Vec<(u32, u32)> = all_entries.iter().map(|e| (e.width, e.height)).collect();
+    let (shelf_cap, atlas_width, atlas_height) = plan_chrome_shelves(&sizes, max_dim);
     let mut rgba = vec![0u8; (atlas_width * atlas_height * 4) as usize];
-    let mut y = 0u32;
+    let mut cursor = ChromeShelfCursor::new(shelf_cap);
     let mut pack = |entry: &RenderedChromeEntry| -> SidebarChromeEntry {
-        let uv = blit_entry(&mut rgba, atlas_width, atlas_height, y, entry);
-        y += entry.height + CHROME_PADDING;
-        uv
+        let (dst_x, dst_y) = cursor.place(entry.width, entry.height);
+        blit_entry_at(&mut rgba, atlas_width, atlas_height, dst_x, dst_y, entry)
     };
     let command_bar = command_bar_art.map(&mut pack);
     let in_game_shell = in_game_shell_art.map(&mut pack);
@@ -1241,6 +1301,11 @@ fn build_theme_atlas(
         let frames = frames.iter().map(|entry| entry.as_ref().map(&mut pack));
         pieces[*part as usize][*key as usize] = frames.collect();
     }
+    let six_tabs: six_tabs::SixTabArt = match &six_tabs_rendered {
+        Some(tabs) => std::array::from_fn(|t| std::array::from_fn(|f| Some(pack(&tabs[t][f])))),
+        None => [[None; 5]; 6],
+    };
+    let six_tabs_middle = six_tabs_middle_rendered.as_ref().map(&mut pack);
     let mut extra_entries = Vec::with_capacity(extra_rendered.len());
     for extra in &extra_rendered {
         extra_entries.push(SidebarChromeExtraEntry {
@@ -1273,6 +1338,8 @@ fn build_theme_atlas(
                 .flatten()
                 .flat_map(|frames| frames.iter().flatten()),
         )
+        .chain(six_tabs.iter().flatten().flatten())
+        .chain(six_tabs_middle.iter())
         .map(|entry| {
             [
                 (entry.uv_origin[0] * atlas_width as f32).round() as u32,
@@ -1303,6 +1370,8 @@ fn build_theme_atlas(
         radar_frame_size,
         radar_content_insets,
         pieces,
+        six_tabs,
+        six_tabs_middle,
         extra_entries,
         gclock_texture,
         gclock_frames,
@@ -1440,10 +1509,82 @@ fn parse_sidebar_shape(assets: &AssetManager, bytes: &[u8]) -> Option<ShpFile> {
     }
 }
 
+struct ChromeShelfCursor {
+    shelf_cap: u32,
+    x: u32,
+    y: u32,
+    shelf_h: u32,
+    used_w: u32,
+}
+
+impl ChromeShelfCursor {
+    fn new(shelf_cap: u32) -> Self {
+        Self {
+            shelf_cap: shelf_cap.max(1),
+            x: 0,
+            y: 0,
+            shelf_h: 0,
+            used_w: 1,
+        }
+    }
+
+    fn place(&mut self, width: u32, height: u32) -> (u32, u32) {
+        if self.x > 0 && self.x.saturating_add(width) > self.shelf_cap {
+            self.y = self.y.saturating_add(self.shelf_h + CHROME_PADDING);
+            self.x = 0;
+            self.shelf_h = 0;
+        }
+        let pos = (self.x, self.y);
+        self.used_w = self.used_w.max(self.x.saturating_add(width));
+        self.x = self.x.saturating_add(width + CHROME_PADDING);
+        self.shelf_h = self.shelf_h.max(height);
+        pos
+    }
+
+    fn dimensions(&self) -> (u32, u32) {
+        let height = self.y.saturating_add(self.shelf_h + CHROME_PADDING).max(1);
+        (self.used_w.max(1), height)
+    }
+}
+
+fn measure_chrome_shelves(sizes: &[(u32, u32)], shelf_cap: u32) -> (u32, u32) {
+    let mut cursor = ChromeShelfCursor::new(shelf_cap);
+    for &(width, height) in sizes {
+        cursor.place(width, height);
+    }
+    cursor.dimensions()
+}
+
+/// Choose a horizontal shelf width cap and resulting `(shelf_cap, width, height)`
+/// that fits within `max_dim`: starts at `max(widest_piece, 2048).min(max_dim)`
+/// and widens to `max_dim` if the packed height still exceeds `max_dim`.
+fn plan_chrome_shelves(sizes: &[(u32, u32)], max_dim: u32) -> (u32, u32, u32) {
+    let max_dim = max_dim.max(1);
+    let max_entry_w = sizes.iter().map(|&(w, _)| w).max().unwrap_or(1);
+    let mut shelf_cap = max_entry_w.max(2048).min(max_dim);
+    let (mut width, mut height) = measure_chrome_shelves(sizes, shelf_cap);
+    if height > max_dim && shelf_cap < max_dim {
+        shelf_cap = max_dim;
+        (width, height) = measure_chrome_shelves(sizes, shelf_cap);
+    }
+    (shelf_cap, width, height)
+}
+
 fn blit_entry(
     atlas_rgba: &mut [u8],
     atlas_width: u32,
     atlas_height: u32,
+    dst_y: u32,
+    entry: &RenderedChromeEntry,
+) -> SidebarChromeEntry {
+    blit_entry_at(atlas_rgba, atlas_width, atlas_height, 0, dst_y, entry)
+}
+
+fn blit_entry_at(
+    atlas_rgba: &mut [u8],
+    atlas_width: u32,
+    atlas_height: u32,
+    dst_x: u32,
     dst_y: u32,
     entry: &RenderedChromeEntry,
 ) -> SidebarChromeEntry {
@@ -1453,16 +1594,22 @@ fn blit_entry(
         if dst_row >= atlas_height {
             break;
         }
-        let dst_start = ((dst_row * atlas_width) * 4) as usize;
+        let dst_start = ((dst_row * atlas_width + dst_x) * 4) as usize;
         let len = (entry.width * 4) as usize;
-        if src_start + len <= entry.rgba.len() && dst_start + len <= atlas_rgba.len() {
+        if dst_x + entry.width <= atlas_width
+            && src_start + len <= entry.rgba.len()
+            && dst_start + len <= atlas_rgba.len()
+        {
             atlas_rgba[dst_start..dst_start + len]
                 .copy_from_slice(&entry.rgba[src_start..src_start + len]);
         }
     }
 
     SidebarChromeEntry {
-        uv_origin: [0.0, dst_y as f32 / atlas_height as f32],
+        uv_origin: [
+            dst_x as f32 / atlas_width as f32,
+            dst_y as f32 / atlas_height as f32,
+        ],
         uv_size: [
             entry.width as f32 / atlas_width as f32,
             entry.height as f32 / atlas_height as f32,

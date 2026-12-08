@@ -36,7 +36,7 @@
 //!   fields private and its state changed through its operations, and
 //!   [`OPEN_SLOTS`] is empty.
 //!
-//! The scans read the client crate's (`vera20k`) production text: test items
+//! The scans read the client's production text (see [`CLIENT`]): test items
 //! are stripped as the other scans strip them ([`strip_test_items`]), and
 //! items gated otherwise (the browser, a platform, a tool feature) stay,
 //! since some build compiles them.
@@ -53,7 +53,10 @@ use super::{
     struct_definitions, test_gated_files, trait_blocks, visibility_precedes,
 };
 
-/// The client crate's (`vera20k`) sources under `src/`.
+/// The client's sources under `src/`: the client crate's (`vera20k`) and
+/// those of the crates split from it (`vera20k-i18n`, `vera20k-ui`,
+/// `vera20k-audio`, `vera20k-render`, `vera20k-asset-tools`), which keep its
+/// layering.
 const CLIENT: &[&str] = &[
     "app/",
     "asset_tools/",
@@ -75,21 +78,31 @@ const CLIENT: &[&str] = &[
 ];
 
 /// Sources under `src/` outside the client and [`ENGINE`]: vera20k-core's
-/// other files (its tool binaries, the headless scenario's parts and test
-/// fixtures), the build scripts and these guards.
+/// other files (its tool binaries, the headless scenario's parts, test
+/// fixtures and the rules' tests that need the engine), the build scripts (of
+/// core and of the crates split from it) and these guards.
 const OTHER_SOURCES: &[&str] = &[
     "architecture_guards",
+    "assets_build.rs",
     "bin/lan-fault-proxy.rs",
     "bin/parity-digest.rs",
     "bin/sim-bench.rs",
     "bin/sim_bench_isolation.rs",
     "bin/sim_bench_match.rs",
     "bin/snapshot-layout.rs",
+    "bin/vera20k-play.rs",
     "core_build.rs",
     "headless_scenario/",
+    "i18n_build.rs",
     "ice_build.rs",
+    "play_cli/",
+    "render_build.rs",
+    "retail_battle_fixture.rs",
+    "rules_in_core/",
     "test_fixture.rs",
     "test_group_cfgs.rs",
+    "test_groups_build.rs",
+    "util_build.rs",
 ];
 
 /// (path from `src/`, production text) of the client's production files.
@@ -206,7 +219,7 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/frontend/status_screen.rs", 1),
     ("app/graphics_lost.rs", 2),
     ("app/graphics_recovery.rs", 7),
-    ("app/handler.rs", 23),
+    ("app/handler.rs", 24),
     ("app/headless.rs", 1),
     ("app/hidden_run.rs", 2),
     ("app/in_game.rs", 8),
@@ -446,10 +459,11 @@ const KEPT_CELLS: &[(&str, usize, Why)] = &[
     ("app/shell_wol/quick_match.rs", 1, FN_CALLBACK),
     ("audio/movie_stream.rs", 3, AUDIO_RING),
     ("audio/web_output.rs", 4, BROWSER_PAGE),
+    ("render/graphics_loss.rs", 17, BROWSER_PAGE),
     ("render/vxl_raster.rs", 3, THREAD_SCRATCH),
+    ("render/web_host.rs", 4, BROWSER_PAGE),
     ("touch_hud.rs", 3, TOUCH_BRIDGE),
-    ("web.rs", 31, BROWSER_PAGE),
-    ("web/graphics_loss.rs", 17, BROWSER_PAGE),
+    ("web.rs", 32, BROWSER_PAGE),
     ("web/ime.rs", 7, BROWSER_PAGE),
     ("web/retail_reader.rs", 7, BROWSER_PAGE),
     ("web/sim_worker.rs", 3, BROWSER_PAGE),
@@ -693,11 +707,11 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("render/vxl_normals.rs", "other", 2, BUILT_ONCE),
     ("render/vxl_raster.rs", "OnceLock", 1, BUILT_ONCE),
     ("render/wave_geometry.rs", "OnceLock", 1, BUILT_ONCE),
+    ("render/web_host.rs", "OnceLock", 1, PANIC_HOOK),
     ("touch_hud.rs", "LazyLock", 1, TOUCH_BRIDGE),
     ("ui/match_layout.rs", "LazyLock", 2, BUILT_ONCE),
     ("ui/shell/layout_data.rs", "OnceLock", 1, BUILT_ONCE),
     ("ui/wol_account.rs", "Atomic*", 1, SERIAL),
-    ("web/sim_worker.rs", "OnceLock", 1, PANIC_HOOK),
     ("web/sim_worker.rs", "other", 1, FFI_STATIC),
 ];
 
@@ -809,7 +823,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
 /// Each non-private slot of the client's owner structs ([`CLIENT_OWNERS`])
 /// is typed as an owner, a struct whose fields are all private, or is
 /// pinned open in [`OPEN_SLOTS`] until a chain gives its state an owner.
-/// `Option`, `Box`, `Arc`, `Rc`, `Sparse` and `Forked` are looked through,
+/// `Option`, `Box`, `Arc`, `Rc` and `Sparse` are looked through,
 /// as for the simulation's composition roots.
 #[test]
 fn client_owner_slots_are_owner_types_or_pinned_open() {

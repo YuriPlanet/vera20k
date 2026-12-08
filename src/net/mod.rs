@@ -21,6 +21,8 @@ pub mod event_packet;
 pub mod global;
 pub mod live_commands;
 pub mod lockstep;
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub mod relay_probes;
 pub mod reliable;
 pub mod udp;
 

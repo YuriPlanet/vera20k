@@ -106,7 +106,7 @@ fn native_fixture(input: &Value, before: &Value) -> (Simulation, RuleSet, u64) {
         )
         .unwrap();
     }
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     let flags = before["flags"].as_array().unwrap();
     entity.set_unit_simple_deploy_for_test(
         flags[0].as_u64().unwrap() != 0,
@@ -114,7 +114,7 @@ fn native_fixture(input: &Value, before: &Value) -> (Simulation, RuleSet, u64) {
         flags[2].as_u64().unwrap() != 0,
     );
     entity.set_landing_for_deploy(before["landing"].as_u64().unwrap() != 0);
-    entity.install_native_stage_fixture(native_stage(before));
+    *stage = native_stage(before);
     let height = input["height"].as_i64().unwrap_or(0) as i32;
     entity.position.set_exact_z_leptons_for_test(Some(height));
     let locomotor = entity.locomotor.as_mut().expect("production Jumpjet");
@@ -173,7 +173,7 @@ fn assert_native_state(sim: &Simulation, id: u64, expected: &Value, context: &st
         "{context}: retained Anim"
     );
     assert_eq!(
-        *entity.native_stage(),
+        sim.substrate.entities.stage(id).unwrap(),
         native_stage(expected),
         "{context}: shared StageClass"
     );
@@ -331,11 +331,7 @@ fn mission_then_shared_stage_matches_original_frame_timelines() {
                     "{context}"
                 );
                 assert_native_state(&sim, id, &frame["after"], &context);
-                sim.substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .tick_native_stage(now as i32);
+                sim.substrate.entities.tick_native_stage(id, now as i32);
                 assert_native_state(&sim, id, &frame["after_stage_tick"], &context);
                 if !allocated(&frame["events"]) {
                     assert_eq!(
@@ -644,7 +640,7 @@ fn compare_snapshot_continuation(mut sim: Simulation, rules: &RuleSet, id: u64, 
     // Align these load transitions without changing the control's Jumpjet,
     // deployment or attached Anim state; full hashes still compare all of them.
     crate::sim::arena_fixture::flat_ground(&mut loaded, rules);
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let loaded_sound = loaded.substrate.entities.move_sound(id).unwrap();
     assert!(!loaded_sound.is_active());
     assert_eq!(loaded_sound.countdown(), 0);

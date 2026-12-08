@@ -23,7 +23,6 @@ use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
-#[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::light_building;
@@ -531,11 +530,21 @@ impl Simulation {
         // (`0x006F6D8F`), behind its alive gate (`0x006F6D04`: a dead Techno
         // returns success before it).
         if techno_alive_on_entry {
-            #[cfg(feature = "phobos")]
+            let auto_death = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .and_then(|entity| {
+                    self.interner
+                        .object_type(entity.type_ref(), context.rules())
+                })
+                .is_some_and(|object| object.phobos_auto_death().behavior.is_some());
             phobos_tracking_before_unlimbo(
                 &mut self.substrate.entities,
                 &self.substrate.phobos_limbo_control,
                 &mut self.houses,
+                auto_death,
+                &mut self.auto_death_objects,
                 stable_id,
             );
             house_added_to_game(
@@ -839,13 +848,12 @@ impl Simulation {
             } else {
                 0
             };
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-                entity.restart_native_stage(
-                    value,
-                    self.session.binary_frame() as i32,
-                    i32::from(visceroid || drone),
-                );
-            }
+            self.substrate.entities.restart_native_stage(
+                stable_id,
+                value,
+                self.session.binary_frame() as i32,
+                i32::from(visceroid || drone),
+            );
         }
         // Aircraft4143A8 follows successful Foot Unlimbo, including the dead
         // Techno success arm. Failed placement above must not promote +3D4.
@@ -859,7 +867,7 @@ impl Simulation {
         //   passengers after Unlimbo, and `superweapon::paradrop` records why
         //   VERA keeps no latch for the paradrop's own writes (`0x0065E7B8`,
         //   `0x0065DCE9`).
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+        if let Some((entity, stage)) = self.substrate.entities.get_mut_with_stage(stable_id) {
             let type_id = self.interner.resolve(entity.type_ref());
             entity.retain_aircraft_unlimbo_control(context.rules(), type_id);
             if entity.category() == EntityCategory::Aircraft
@@ -873,6 +881,7 @@ impl Simulation {
                     context.terrain().or(self.map.resolved_terrain.as_ref()),
                 );
                 entity.finish_aircraft_unlimbo(
+                    stage,
                     height,
                     object.flight_level(context.rules().general.flight_level),
                     self.session.binary_frame() as i32,

@@ -10,7 +10,7 @@ use crate::render::draw_state::{DrawState, FX_SINKING_CLIP};
 /// Retained draw history, keyed by the same stable identity as Display layers.
 /// The app persists this separately from simulation and its deterministic hash.
 #[derive(Debug, Default)]
-pub(crate) struct SinkingWaterlines {
+pub struct SinkingWaterlines {
     rows: BTreeMap<u64, i16>,
 }
 
@@ -20,7 +20,7 @@ impl SinkingWaterlines {
     /// cached coordinates include a128px center; native_draw_bounds removes it.
     /// The first capture leaves this draw unclipped, even after writing +3CA.
     /// A retained positive row clips regardless of the current sinking byte.
-    pub(crate) fn unit_draw(&mut self, id: u64, sinking: bool, world_bottom: i32) -> Option<i16> {
+    pub fn unit_draw(&mut self, id: u64, sinking: bool, world_bottom: i32) -> Option<i16> {
         if let Some(row) = self.retained_clip(id) {
             return Some(row);
         }
@@ -30,30 +30,30 @@ impl SinkingWaterlines {
         None
     }
 
-    pub(crate) fn retained_clip(&self, id: u64) -> Option<i16> {
+    pub fn retained_clip(&self, id: u64) -> Option<i16> {
         self.rows.get(&id).copied().filter(|&row| row > 0)
     }
 
-    pub(crate) fn saved(&self) -> Vec<(u64, i16)> {
+    pub fn saved(&self) -> Vec<(u64, i16)> {
         self.rows.iter().map(|(&id, &row)| (id, row)).collect()
     }
 
-    pub(crate) fn restore(&mut self, rows: impl IntoIterator<Item = (u64, i16)>) {
+    pub fn restore(&mut self, rows: impl IntoIterator<Item = (u64, i16)>) {
         self.rows = rows.into_iter().collect();
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.rows.clear();
     }
 
-    pub(crate) fn retain(&mut self, mut live: impl FnMut(u64) -> bool) {
+    pub fn retain(&mut self, mut live: impl FnMut(u64) -> bool) {
         self.rows.retain(|&id, _| live(id));
     }
 }
 
 /// The voxel shader's `sinking_row` lane transports this signed world row,
 /// which it reads only under FX_SINKING_CLIP.
-pub(crate) fn apply_waterline_clip(draw: &mut DrawState, row: Option<i16>) {
+pub fn apply_waterline_clip(draw: &mut DrawState, row: Option<i16>) {
     draw.fx_flags &= !FX_SINKING_CLIP;
     if let Some(row) = row {
         draw.fx_flags |= FX_SINKING_CLIP;
@@ -61,12 +61,12 @@ pub(crate) fn apply_waterline_clip(draw: &mut DrawState, row: Option<i16>) {
     }
 }
 
-#[cfg(all(test, any(tests_render_s_z, tests_app_presentation_render)))]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests {
     use super::*;
     use serde_json::Value;
 
-    pub(crate) fn unit_rows() -> Vec<Value> {
+    pub fn unit_rows() -> Vec<Value> {
         let corpus: Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/naval_sinking_clip.json",
         ))
@@ -80,7 +80,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    pub(crate) fn draw_input(cache: &mut SinkingWaterlines, input: &Value) -> Option<i16> {
+    pub fn draw_input(cache: &mut SinkingWaterlines, input: &Value) -> Option<i16> {
         let n = |name: &str| input[name].as_i64().unwrap() as i32;
         cache.unit_draw(
             1,

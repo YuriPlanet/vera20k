@@ -262,7 +262,7 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     // placing objects: Unlimbo's Unit `Can_Enter_Cell` reads both, and the
     // harvester's ore scan (`FootClass::Is_Cell_Harvestable @ 0x004DCE80`)
     // admits only playfield cells of LandType 5.
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(
         HARNESS_CELL_SIDE,
     ));
     install_playfield_from_map_header(
@@ -281,7 +281,7 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
             local_height: 56,
         },
     );
-    *sim.map.bridge_state = Some(
+    sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
             sim.map.resolved_terrain.as_ref().unwrap(),
             true,
@@ -342,19 +342,19 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
         overlay_grid.recalculate_runtime_cell(terrain, overlays, (rx, ry));
     }
     overlay_grid.take_dirty_cells();
-    *sim.map.overlay_grid = Some(overlay_grid);
+    sim.map.overlay_grid = Some(overlay_grid);
     // Live Foot reachability consumes the same map authorities as a map load.
     // The old ore-query copy silently skipped zones in this direct-spawn scene.
     // This harness passes its PathGrid into each frame; retain that owner
     // rather than installing a second grid while completing the zone fixture.
     let path = PathGrid::new(HARNESS_CELL_SIDE, HARNESS_CELL_SIDE);
-    *sim.map.zone_grid = Some(
+    sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
             &path,
             sim.map.resolved_terrain.as_ref().unwrap(),
             &[],
             map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()),
-            *sim.playfield_bounds,
+            sim.playfield_bounds,
         )
         .into(),
     );
@@ -551,7 +551,7 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
         // (ClearScene6370B0, TechnoLoad70BF79), retaining process streams.
         // Equalize those load effects before comparing the movement state
         // and its continued full-world hashes.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         reset_planning_after_player_load(&mut sim.planning);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 1, 0, "Fresh turn", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -586,7 +586,7 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,
             sim.map.resolved_terrain.as_ref().unwrap().clone(),
-            (*sim.terrain_speed_config).clone(),
+            sim.terrain_speed_config.clone(),
             &rules,
         );
         assert!(rebuild_dynamic_navigation(

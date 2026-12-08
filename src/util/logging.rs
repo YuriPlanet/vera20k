@@ -243,13 +243,39 @@ struct Logger {
     destination: Destination,
 }
 
+/// The crates split out of `vera20k-core` and the client, by the target
+/// prefix their records carry, and the prefix they had as their modules. A record keeps its
+/// old target (`vera20k_util::util::logging` reads `vera20k_core::util::logging`),
+/// so `RUST_LOG` directives, log lines and the dashboard read as before.
+const SPLIT_CRATES: &[(&str, &str)] = &[
+    ("vera20k_util::", "vera20k_core::"),
+    ("vera20k_assets::", "vera20k_core::"),
+    ("vera20k_rules::", "vera20k_core::"),
+    ("vera20k_i18n::", "vera20k::"),
+    ("vera20k_ui::", "vera20k::"),
+    ("vera20k_audio::", "vera20k::"),
+    ("vera20k_render::", "vera20k::"),
+    ("vera20k_asset_tools::", "vera20k::"),
+];
+
+/// `target` as it read before the crates were split (see [`SPLIT_CRATES`]).
+fn canonical_target(target: &str) -> std::borrow::Cow<'_, str> {
+    for (split, home) in SPLIT_CRATES {
+        if let Some(rest) = target.strip_prefix(split) {
+            return format!("{home}{rest}").into();
+        }
+    }
+    target.into()
+}
+
 impl Log for Logger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= self.filter.level_for(metadata.target())
+        metadata.level() <= self.filter.level_for(&canonical_target(metadata.target()))
     }
 
     fn log(&self, record: &Record<'_>) {
-        if !self.enabled(record.metadata()) {
+        let target = canonical_target(record.target());
+        if record.level() > self.filter.level_for(&target) {
             return;
         }
         let message = record.args().to_string();
@@ -259,12 +285,11 @@ impl Log for Logger {
             return;
         }
         #[cfg(feature = "telemetry")]
-        telemetry::record(record.level(), record.target(), &message);
+        telemetry::record(record.level(), &target, &message);
         let line = format!(
-            "[{} {:<5} {}] {message}\n",
+            "[{} {:<5} {target}] {message}\n",
             utc_timestamp(SystemTime::now()),
             record.level(),
-            record.target()
         );
         // A failed log write has nowhere to be reported.
         let _ = match &self.destination {
@@ -568,6 +593,48 @@ mod tests {
         decoder.read_to_end(&mut decoded).unwrap();
         assert_eq!(decoded, b"123456789");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn split_crates_keep_the_targets_they_had_as_engine_modules() {
+        use super::canonical_target;
+        assert_eq!(
+            canonical_target("vera20k_util::util::logging"),
+            "vera20k_core::util::logging"
+        );
+        assert_eq!(
+            canonical_target("vera20k_core::sim::world"),
+            "vera20k_core::sim::world"
+        );
+        assert_eq!(
+            canonical_target("vera20k_rules::rules::ruleset"),
+            "vera20k_core::rules::ruleset"
+        );
+        assert_eq!(
+            canonical_target("vera20k_ui::ui::shell"),
+            "vera20k::ui::shell"
+        );
+        assert_eq!(canonical_target("vera20k_i18n::i18n"), "vera20k::i18n");
+        assert_eq!(
+            canonical_target("vera20k_audio::audio::sfx"),
+            "vera20k::audio::sfx"
+        );
+        assert_eq!(
+            canonical_target("vera20k_render::render::gpu"),
+            "vera20k::render::gpu"
+        );
+        assert_eq!(
+            canonical_target("vera20k_asset_tools::asset_tools::verb_ls"),
+            "vera20k::asset_tools::verb_ls"
+        );
+        assert_eq!(canonical_target("vera20k::app"), "vera20k::app");
+        assert_eq!(canonical_target("wgpu_hal::metal"), "wgpu_hal::metal");
+        // The crate's own records reach a directive written for the old path.
+        let filter = Filter::parse("warn,vera20k_core::util=debug");
+        assert_eq!(
+            filter.level_for(&canonical_target(module_path!())),
+            LevelFilter::Debug
+        );
     }
 
     #[test]

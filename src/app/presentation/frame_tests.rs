@@ -22,6 +22,7 @@ fn the_draw_record_stays_under_its_ceiling() {
 // IsOnCarryall. Four bytes of state, one alignment step of the record.
 // 832 since the modules' looks and status amounts (`ModuleFacts`):
 // one pointer, the facts themselves boxed for the few objects that have any.
+// The Phobos shield, in every build since #5835, is boxed the same way.
 const CEILING: usize = 832;
 
 /// A record is found by its stable id and a missing id is not.

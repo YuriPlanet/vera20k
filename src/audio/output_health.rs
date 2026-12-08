@@ -29,7 +29,7 @@ const TARGET_CHECK_MS: u64 = 1_000;
 
 /// The `[VERA] AudioOutput=` value: a device id cpal printed (`wasapi:{…}`), or
 /// blank for the system default. A value cpal cannot read follows the default.
-pub(crate) fn parse_choice(saved: &str) -> Option<DeviceId> {
+pub fn parse_choice(saved: &str) -> Option<DeviceId> {
     let saved = saved.trim();
     if saved.is_empty() {
         return None;
@@ -52,13 +52,13 @@ fn target_id(choice: Option<&DeviceId>) -> Option<DeviceId> {
 
 /// One playback device the Options list offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OutputDevice {
+pub struct OutputDevice {
     /// What `[VERA] AudioOutput=` saves.
-    pub(crate) id: String,
+    pub id: String,
     /// The name the system shows, `Headphones (2- G333)`.
-    pub(crate) name: String,
+    pub name: String,
     /// Its short form, `Headphones`, for a narrow place.
-    pub(crate) short: String,
+    pub short: String,
 }
 
 /// The device's name as the system's sound settings show it. On Windows cpal
@@ -85,7 +85,7 @@ fn output_device(device: &Device) -> Option<OutputDevice> {
 /// The playback devices the host has now, in its order, and which of them is
 /// the system default. Read when Options opens and once a second while it is
 /// open.
-pub(crate) fn list_outputs() -> (Vec<OutputDevice>, Option<OutputDevice>) {
+pub fn list_outputs() -> (Vec<OutputDevice>, Option<OutputDevice>) {
     let host = rodio::cpal::default_host();
     let devices = host
         .output_devices()
@@ -104,7 +104,7 @@ pub(crate) fn list_outputs() -> (Vec<OutputDevice>, Option<OutputDevice>) {
 /// One opened output's health. Each reopened sink gets a new one, so a late
 /// error from the stream being dropped cannot mark the new stream lost.
 #[derive(Debug, Default)]
-pub(crate) struct OutputHealth {
+pub struct OutputHealth {
     lost: Arc<AtomicBool>,
     next_try_ms: u64,
     /// The device the player picked; `None` follows the system default.
@@ -120,7 +120,7 @@ impl OutputHealth {
     /// it on (`None`: the host has none to name, so the caller's fallback
     /// opener picks). The target is read before the open, so a change racing
     /// it is seen by the next check and moves the stream once more.
-    pub(crate) fn for_choice(choice: Option<DeviceId>) -> (Self, Option<Device>) {
+    pub fn for_choice(choice: Option<DeviceId>) -> (Self, Option<Device>) {
         let device = target_device(choice.as_ref());
         let health = Self {
             opened_on: device.as_ref().and_then(|device| device.id().ok()),
@@ -131,12 +131,12 @@ impl OutputHealth {
     }
 
     /// The player's pick, for the next [`Self::for_choice`].
-    pub(crate) fn choice(&self) -> Option<DeviceId> {
+    pub fn choice(&self) -> Option<DeviceId> {
         self.choice.clone()
     }
 
     /// The player picked another device (or the default): compare at once.
-    pub(crate) fn set_choice(&mut self, choice: Option<DeviceId>) {
+    pub fn set_choice(&mut self, choice: Option<DeviceId>) {
         if self.choice != choice {
             self.choice = choice;
             self.next_target_check_ms = 0;
@@ -147,7 +147,7 @@ impl OutputHealth {
     /// The error callback for this output's stream. Only a device that is
     /// gone or a stream that must be rebuilt counts: cpal also reports
     /// underruns and backend errors (ALSA poll and short writes) and plays on.
-    pub(crate) fn callback(
+    pub fn callback(
         &self,
         output: &'static str,
     ) -> impl FnMut(StreamError) + Send + Clone + 'static {
@@ -167,7 +167,7 @@ impl OutputHealth {
 
     /// True when another try to open the target device is due: the output
     /// is lost, or the device it should be on is another one now.
-    pub(crate) fn reopen_due(&mut self, now_ms: u64) -> bool {
+    pub fn reopen_due(&mut self, now_ms: u64) -> bool {
         let choice = self.choice.clone();
         self.reopen_due_with(now_ms, || target_id(choice.as_ref()))
     }

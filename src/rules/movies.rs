@@ -14,7 +14,7 @@ pub struct MovieRegistry {
 }
 
 impl MovieRegistry {
-    pub(crate) fn from_art(art: &IniFile) -> Self {
+    pub fn from_art(art: &IniFile) -> Self {
         let mut registry = Self::default();
         if let Some(section) = art.section("Movies") {
             for key in section.keys() {

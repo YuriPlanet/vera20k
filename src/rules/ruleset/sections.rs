@@ -51,7 +51,7 @@ impl ProductionRules {
     /// (`0x0066EB5B..0x0066EBC9`), then `BuildSpeed=` (`0x00670D23`) and
     /// `WallBuildSpeedCoefficient=` (`0x0067187F`). An absent section skips
     /// them all (the section test `0x00526810` jumps to `0x00671E8E`).
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let mut rules = Self::default();
         let Some(general) = ini.section("General") else {
             return rules;
@@ -133,7 +133,7 @@ pub struct DifficultyRules {
     pub build_delay: f64,
     /// `DestroyWalls=` (`+0x49`, ReadBool `0x0066D374..0x0066D385`, default
     /// yes): a computer house at this difficulty lets its passive scan pick
-    /// an enemy wall ([`crate::sim::combat::greatest_threat`]'s wall
+    /// an enemy wall (`crate::sim::combat::greatest_threat`'s wall
     /// fallback, `0x006F8C10`). Retail RULESMD sets `no` on all three rows.
     pub destroy_walls: bool,
 }
@@ -160,7 +160,7 @@ impl DifficultyRules {
     /// default, independent of the preceding Process pass. Native key order:
     /// RepairDelay, BuildDelay, BuildSlowdown, BuildTime, DestroyWalls,
     /// ContentScan.
-    pub(crate) fn read_pass(section: &crate::rules::ini_parser::IniSection) -> Self {
+    pub fn read_pass(section: &crate::rules::ini_parser::IniSection) -> Self {
         let firepower = section.read_double("FirePower", 1.0);
         let ground_speed = section.read_double("Groundspeed", 1.0);
         let air_speed = section.read_double("Airspeed", 1.0);
@@ -315,7 +315,7 @@ impl Default for DetailRules {
 }
 
 impl DetailRules {
-    pub(crate) fn read_pass(self, audio_visual: &IniSection) -> Self {
+    pub fn read_pass(self, audio_visual: &IniSection) -> Self {
         Self {
             min_frame_rate_normal: audio_visual
                 .read_int("DetailMinFrameRateNormal", self.min_frame_rate_normal),
@@ -373,7 +373,7 @@ impl PrismSupportRules {
     /// ftol (`0x007C5F00`), under the game's masked chop control word, which
     /// also chops ReadDouble's own percent product: a modded `35%` reads 34.
     /// Ares fixes the default's units before that read (see below).
-    pub(crate) fn read_pass(self, general: &crate::rules::ini_parser::IniSection) -> Self {
+    pub fn read_pass(self, general: &crate::rules::ini_parser::IniSection) -> Self {
         use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
         let current = f64::from(self.modifier);
         // Ares RulesClass_Addition_General_PrismSupportModifier @ 0x1005D040,
@@ -508,7 +508,7 @@ impl Default for ElevationModel {
 }
 
 impl ElevationModel {
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let section = ini.section_or_empty("ElevationModel");
         let d = Self::default();
         Self {
@@ -520,7 +520,7 @@ impl ElevationModel {
 }
 
 impl GarrisonRules {
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         // The multipliers are float fields (`FSTP dword` after each ReadDouble,
         // `0x0066C68A..0x0066C75C`).
         let section = ini.section_or_empty("CombatDamage");
@@ -589,7 +589,7 @@ impl Default for BridgeRules {
 }
 
 impl BridgeRules {
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         // Rules ctor6675DA sets1000; ReadCombatDamage66CD66..66CD86 retains
         // the current signed dword as ReadInteger's default, with no clamp.
         let strength = ini
@@ -679,7 +679,7 @@ pub struct RadiationRules {
     /// game without the Phobos switch resolves its sites through the globals.
     /// Reached through [`crate::rules::phobos_radiation::effective_radiation`],
     /// never directly.
-    pub(crate) radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog,
+    pub radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog,
 }
 
 impl Default for RadiationRules {
@@ -711,7 +711,7 @@ impl Default for RadiationRules {
 }
 
 impl RadiationRules {
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let d = Self::default();
         let Some(section) = ini.section("Radiation") else {
             return d;

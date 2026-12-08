@@ -81,7 +81,7 @@ impl Foundation {
         }
     }
 
-    pub(crate) fn selector(&self) -> u8 {
+    pub fn selector(&self) -> u8 {
         match self {
             Self::Stock(id) => *id,
             Self::Custom(_) => 127,
@@ -89,7 +89,7 @@ impl Foundation {
         }
     }
 
-    pub(crate) fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         match self {
             Self::Stock(id) => usize::from(*id) < FOUNDATION_TABLE.len(),
             Self::Custom(custom) => {
@@ -177,7 +177,7 @@ impl Foundation {
         }
     }
 
-    pub(crate) fn custom_outline(&self) -> Option<&[(i16, i16)]> {
+    pub fn custom_outline(&self) -> Option<&[(i16, i16)]> {
         match self {
             Self::Custom(custom) => Some(&custom.outline),
             _ => None,
@@ -290,9 +290,11 @@ impl Foundation {
     }
 }
 
-#[cfg(all(test, any(tests_rules_a_n, tests_sim_world_c_o, tests_sim_world_t_z)))]
+// Shared with the engine's tests of custom foundations, which build it with
+// `test-support`.
+#[cfg(any(test, feature = "test-support"))]
 #[path = "foundation_custom_tests.rs"]
-pub(crate) mod custom_tests;
+pub mod custom_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FoundationDef {
@@ -451,7 +453,7 @@ pub fn foundation_def(value: &str) -> &'static FoundationDef {
 /// A present invalid (including empty) name resolves0. The string reader owns
 /// the byte cap and CRT trim; repeating Unicode trim here changes native inputs.
 /// Executable comparisons: spatial_oracle/engineer_bridge_cursor_caller.json.
-pub(crate) fn read_foundation(section: &crate::rules::ini_parser::IniSection, current: u8) -> u8 {
+pub fn read_foundation(section: &crate::rules::ini_parser::IniSection, current: u8) -> u8 {
     foundation_id(&section.read_string(
         "Foundation",
         FOUNDATION_TABLE[usize::from(current)].name,

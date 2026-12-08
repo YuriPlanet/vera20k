@@ -1027,7 +1027,6 @@ mod tests {
         occupancy::{OccupancyGrid, RawCellOccupationGrid},
         rng::SimRng,
     };
-    use crate::util::forked::Forked;
 
     /// `0x0054D930` on REMOVE: a grounded owner's receiver runs; an airborne
     /// one's runs only for an admitted landing, whose byte clears either way.
@@ -1173,7 +1172,7 @@ mod tests {
             let occupancy = OccupancyGrid::new();
             let entities = EntityStore::new();
             let interner = StringInterner::new();
-            let mut rng = Forked::new(SimRng::new(31));
+            let mut rng = SimRng::new(31);
             let current = DriveCoord {
                 x: 2496,
                 y: 2624,

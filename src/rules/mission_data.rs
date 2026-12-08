@@ -359,7 +359,7 @@ impl MissionControl {
     /// Distinctive controls directly write native double fields; their saved
     /// conversion receipts bypass INI scanning. Retail uses the reader below.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_native_rate_frames_for_test(&mut self, mission: MissionType, frames: i32) {
+    pub fn set_native_rate_frames_for_test(&mut self, mission: MissionType, frames: i32) {
         self.entries.get_mut(&mission).unwrap().rate_frames = frames;
     }
 

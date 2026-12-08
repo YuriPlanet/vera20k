@@ -111,7 +111,6 @@ use crate::sim::combat::combat_weapon::{self, WeaponSlot};
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::gattling::{StageCall, is_elite};
 use crate::sim::combat::{BuildingShot, fire_coord};
-use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MISSION_STUB_FRAMES, MissionId, MissionType};
@@ -333,11 +332,13 @@ pub(super) fn update_animation(
         crate::sim::production::archive_less_sale(rules.into(), &object.id, entity);
     let now = session.binary_frame() as i32;
     let options = session.game_options();
-    if let Some(entity) = substrate
+    if let Some((entity, stage)) = substrate
         .entities
-        .get_mut_if(id, |entity| entity.building_body_advances(now, has_turret))
+        .get_mut_if_with_stage(id, |entity, stage| {
+            entity.building_body_advances(stage, now, has_turret)
+        })
     {
-        entity.advance_building_body(now, archive_less_sale, has_turret, options);
+        entity.advance_building_body(stage, now, archive_less_sale, has_turret, options);
     }
     // 450F9E..451145, between the step and the ready admission, which it
     // does not touch.
@@ -401,11 +402,15 @@ pub(super) fn apply_queued_body(
     substrate: &mut ObjectSubstrate,
     id: u64,
 ) {
-    if let Some(entity) = substrate
+    if let Some((entity, stage)) = substrate
         .entities
-        .get_mut_if(id, GameEntity::building_body_queued)
+        .get_mut_if_with_stage(id, |entity, _| entity.building_body_queued())
     {
-        entity.apply_queued_building_body(session.binary_frame() as i32, session.game_options());
+        entity.apply_queued_building_body(
+            stage,
+            session.binary_frame() as i32,
+            session.game_options(),
+        );
     }
 }
 
@@ -536,9 +541,7 @@ fn mission_construction(
     if status == 0 {
         sim.substrate
             .entities
-            .get_mut(id)
-            .unwrap()
-            .begin_building_body(BuildingBodyMode::Construction, now as i32);
+            .begin_building_body(id, BuildingBodyMode::Construction, now as i32);
         transmit_to_contact(sim, id, RadioMessage::DockApproach, rules, &mut ctx.effects);
         let sound = sim
             .substrate
@@ -569,9 +572,9 @@ fn mission_construction(
     } else if status == 1 && entity.building_ready_latch() != 0 {
         transmit_to_contact(sim, id, RadioMessage::DockArrived, rules, &mut ctx.effects);
         transmit_to_contact(sim, id, RadioMessage::Break, rules, &mut ctx.effects);
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
-            entity.begin_building_body(BuildingBodyMode::Idle, now as i32);
-        }
+        sim.substrate
+            .entities
+            .begin_building_body(id, BuildingBodyMode::Idle, now as i32);
         sim.grand_opening(
             id,
             false,
@@ -969,7 +972,7 @@ fn mission_factory_unload(
                 &mut sim.substrate.entities,
                 &sim.interner,
                 sim.object_placement_scope.depth(),
-                *sim.buildup_bypass,
+                sim.buildup_bypass,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
@@ -1226,10 +1229,11 @@ fn mission_guard(
     }
     let status = entity.mission.handler_state();
     if status == 0
-        && let Some(entity) = substrate.entities.get_mut(id)
+        && let Some((entity, stage)) = substrate.entities.get_mut_with_stage(id)
     {
         // `0x0044995D..0x00449966`: the idle body, then status 1.
         entity.begin_building_body(
+            stage,
             crate::sim::building_construction::BuildingBodyMode::Idle,
             session.binary_frame() as i32,
         );
@@ -1911,8 +1915,8 @@ fn gattling_step(
     }
     let Some(ticks) = substrate
         .entities
-        .get(id)
-        .map(|entity| entity.mission.ai_counter() as i32)
+        .mission_ai_counter(id)
+        .map(|count| count as i32)
     else {
         return false;
     };

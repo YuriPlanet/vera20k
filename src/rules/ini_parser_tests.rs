@@ -186,3 +186,17 @@ fn multiplayer_digest_ignores_comments_but_keeps_duplicate_value_order() {
     assert_eq!(base.multiplayer_digest(), padded.multiplayer_digest());
     assert_ne!(base.multiplayer_digest(), reordered.multiplayer_digest());
 }
+
+#[test]
+fn saved_ini_bytes_match_across_parses() {
+    // A save writes IniSection's entry maps, whose HashMap iteration order
+    // differs between loads; two loads of one INI must still write one file.
+    let text = concat!(
+        "[VehicleTypes]\n0=APC\n1=MTNK\n",
+        "[APC]\nStrength=100\nSpeed=4\nArmor=light\n",
+        "[MTNK]\nStrength=200\nSpeed=6\nArmor=heavy\n",
+    );
+    let first = save_codec::serialize(&IniFile::from_str(text)).unwrap();
+    let second = save_codec::serialize(&IniFile::from_str(text)).unwrap();
+    assert_eq!(first, second);
+}

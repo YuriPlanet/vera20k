@@ -48,9 +48,7 @@ use crate::sim::game_entity::copy_ares_emp_to_undeployed;
 use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit, TechnoConstructorInit};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::computer_paranoid;
-#[cfg(feature = "phobos")]
 use crate::sim::house_tracking::begin_phobos_map_objects;
-#[cfg(feature = "phobos")]
 use crate::sim::house_tracking::finish_phobos_map_objects;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -509,8 +507,11 @@ impl Simulation {
         // PostMapInit68691C clears that context for starting-unit callbacks,
         // which use the separate runtime spawn path. This projection retains
         // the same admission context through all constructor/Unlimbo callbacks.
-        #[cfg(feature = "phobos")]
-        begin_phobos_map_objects(&mut self.substrate.phobos_limbo_control, &mut self.houses);
+        begin_phobos_map_objects(
+            &mut self.substrate.phobos_limbo_control,
+            &mut self.houses,
+            rules.phobos(),
+        );
         let bracket = self.object_placement_scope.open();
         let result = 'placement: {
             let mut count: u32 = 0;
@@ -969,11 +970,11 @@ impl Simulation {
             Ok(count)
         };
         self.object_placement_scope.close(bracket);
-        #[cfg(feature = "phobos")]
         finish_phobos_map_objects(
             &self.substrate.entities,
             &mut self.substrate.phobos_limbo_control,
             &mut self.houses,
+            rules.phobos(),
         );
         result
     }
@@ -1291,7 +1292,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             self.object_placement_scope.depth(),
-            *self.buildup_bypass,
+            self.buildup_bypass,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
@@ -1336,9 +1337,7 @@ pub(crate) fn building_enter_idle_mode(
         (BuildingBodyMode::Idle, MissionType::Guard)
     };
     let now = binary_frame;
-    if let Some(entity) = entities.get_mut(stable_id) {
-        entity.begin_building_body(body, now as i32);
-    }
+    entities.begin_building_body(stable_id, body, now as i32);
     let mission = crate::sim::mission::MissionId::from_known(mission);
     let _ = mission_queue_exact(
         occupancy,
@@ -3088,9 +3087,9 @@ impl Simulation {
                 // building that is already idle, whose Begin_Mode only queued
                 // it. Trigger: every map building and convenience spawn.
                 // Effect on the body: none (same mode, same frame).
-                if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-                    entity.initialize_building_idle_body(self.session.binary_frame() as i32);
-                }
+                self.substrate
+                    .entities
+                    .initialize_building_idle_body(stable_id, self.session.binary_frame() as i32);
                 // BuildingUnlimbo440D25..440D6C lights a campaign building or
                 // discovers it for Player, and 440E5C..440E76 discovers it for
                 // an AI owner: the Unlimbo above already ran both through the
@@ -4307,7 +4306,7 @@ impl Simulation {
             new_sid,
             rules,
         );
-        *self.mission_spawned_entities = true;
+        self.mission_spawned_entities = true;
         if recalc_context.is_some() {
             // The new Building's committed north-west anchor is the native
             // `+0x9C/+0xA0` source. This bounded write order is load-bearing:

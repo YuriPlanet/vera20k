@@ -216,9 +216,6 @@ pub struct GameEntity {
     /// constructor remains zero and only the Ares EMP producer writes it.
     #[serde(default)]
     emp: Sparse<emp::EmpState>,
-    /// One native Techno stage clock. Class receivers mutate through this
-    /// owner; animation, miner and buildup components carry no competing copy.
-    stage: crate::sim::stage::StageClass,
     /// World position in isometric cell coordinates + cached screen position.
     pub position: Position,
     /// The body heading, `TechnoClass+0x388` (PrimaryFacing), and its only
@@ -709,9 +706,36 @@ pub struct Seldom {
     #[serde(skip)]
     pub(crate) module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Phobos ShieldClass state: shield points and their recovery timers.
-    #[cfg(feature = "phobos")]
+    /// Boxed: few objects have a shield, and a box saves as its contents.
     #[serde(default)]
-    pub(super) shield: Option<crate::sim::shield::ShieldState>,
+    pub(super) shield: Option<Box<crate::sim::shield::ShieldState>>,
+    /// Phobos `TechnoExt::AutoDeathTimer` (`Ext/Techno/Body.h:43`), a
+    /// `CDTimerClass` whose constructor leaves StartTime -1 / TimeLeft 0.
+    /// `sim::auto_death` starts it with `AutoDeath.AfterDelay=`;
+    /// `FootExt::UpdateTypeData` stops it when the new type has no timed
+    /// AutoDeath. `start_frame() == PAUSED_START_FRAME` is `HasStarted() ==
+    /// false`.
+    #[serde(default)]
+    pub(crate) auto_death_timer: crate::sim::timer::CdTimer,
+    /// Phobos `TechnoExt::ShouldBeDead` (`Ext/Techno/Body.h`): set by the
+    /// owner-change hook (`0x7015C9`) and consumed by
+    /// `CheckDeathConditions`, which kills on it first
+    /// (`Ext/Techno/Body.Update.cpp:159-163`).
+    #[serde(default)]
+    pub(crate) should_be_dead: crate::sim::auto_death::ShouldBeDead,
+    /// Phobos `TechnoExt::PassengerDeletionTimer` (`Ext/Techno/Body.h:40`),
+    /// started by `TechnoExt::EatPassengers` (`Ext/Techno/Body.Update.cpp:261`)
+    /// and stopped by `FootExt::UpdateTypeData` when the new type configures no
+    /// positive rate.
+    #[serde(default)]
+    pub(crate) passenger_deletion_timer: crate::sim::timer::CdTimer,
+    /// Phobos `FootExt::IsOwnerChangeFromRevertOnExit`
+    /// (`Ext/Foot/Body.h:27`), held `true` only across the exit revert's own
+    /// owner change; FootExt does not serialize it
+    /// (`Ext/Foot/Body.cpp:952`). The AutoDeath owner-change hook reads it
+    /// (`Ext/House/Hooks.cpp:225`).
+    #[serde(default)]
+    pub(crate) phobos_revert_on_exit_latch: crate::sim::auto_death::RevertOnExitLatch,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement
@@ -785,7 +809,6 @@ pub struct Seldom {
     #[serde(default)]
     house_tracking_latches: crate::sim::house_tracking::InfantryTrackingLatches,
     /// Phobos placement history, written only by the house-tracking owner.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     pub(crate) phobos_placement: crate::sim::house_tracking::PhobosPlacement,
     /// Phobos `TechnoExt::WHAnimRemainingCreationInterval`: shared by every
@@ -1256,9 +1279,26 @@ pub(crate) fn clear_legacy_bomb_decode() {
 impl GameEntity {
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
-    #[cfg(feature = "phobos")]
     pub fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.seldom.shield.as_ref()
+        self.seldom.shield.as_deref()
+    }
+
+    /// Phobos `TechnoExt::AutoDeathTimer`; an unstarted clock reads as
+    /// `start_frame() == PAUSED_START_FRAME`, which is `HasStarted() == false`.
+    pub fn auto_death_timer(&self) -> crate::sim::timer::CdTimer {
+        self.seldom.auto_death_timer
+    }
+
+    pub(crate) fn auto_death_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
+        &mut self.seldom.auto_death_timer
+    }
+
+    pub(crate) fn passenger_deletion_timer(&self) -> crate::sim::timer::CdTimer {
+        self.seldom.passenger_deletion_timer
+    }
+
+    pub(crate) fn passenger_deletion_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
+        &mut self.seldom.passenger_deletion_timer
     }
 
     /// Infantry+6D9: building survivor identity, not Type.Nominal.
@@ -1772,46 +1812,33 @@ impl GameEntity {
         self.seldom.radar_combat_flash.start_frame().max(0) as u32
     }
 
-    pub fn native_stage(&self) -> &crate::sim::stage::StageClass {
-        &self.stage
-    }
-
     /// Read native Doing and shared +F8 for SHP drawing, including actions
     /// absent from the generic sequence vocabulary. Presentation never advances
     /// this clock or owns a writable copy of its progress. Doing-1 is retained;
     /// the frame-selector caller owns its native default-action selection.
     /// Serves the Infantry draw-frame selector `0x00518D80`: Doing `+0x6C4`, and
     /// the Stage value `+0xF8` it takes modulo the count (`0x00518E08..0x00518E21`).
-    pub fn infantry_sprite_pose(&self) -> Option<(i32, i32)> {
+    pub fn infantry_sprite_pose(&self, stage: crate::sim::stage::StageClass) -> Option<(i32, i32)> {
         if !crate::sim::movement::infantry_action::doing_owns_sequence(self) {
             return None;
         }
-        Some((self.mission_leaf.as_infantry()?.doing(), self.stage.value()))
+        Some((self.mission_leaf.as_infantry()?.doing(), stage.value()))
     }
 
-    /// Advance the common clock at this class's native scheduling point.
-    pub(crate) fn tick_native_stage(&mut self, now: i32) -> bool {
-        self.stage.advance(now)
-    }
-
-    /// Start a class action/control without altering independent FC/110 state.
-    pub(crate) fn restart_native_stage(&mut self, value: i32, now: i32, rate: i32) {
-        self.stage.restart(value, now, rate);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_native_stage_value(&mut self, value: i32) {
-        self.stage.set_value(value);
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn set_native_stage_value(&mut self, value: i32) {
-        self.stage.set_value(value);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_native_stage_fixture(&mut self, stage: crate::sim::stage::StageClass) {
-        self.stage = stage;
+    /// Ask the processor to start loading what a planned move most often
+    /// writes (`EntityStore::warm_movement_at`): the locomotor, the speed, the
+    /// position and facing, and the path runtime. Sim-scale, results
+    /// unchanged.
+    #[inline]
+    pub(crate) fn warm_movement_writes(&self) {
+        use crate::util::prefetch::prefetch;
+        if let Some(locomotor) = &self.locomotor {
+            prefetch(locomotor);
+        }
+        prefetch(&self.foot_speed);
+        prefetch(&self.position);
+        prefetch(&self.body_facing);
+        prefetch(self.navigation.path_runtime());
     }
 
     pub fn building_upgrades(&self) -> &crate::sim::building_upgrades::BuildingUpgrades {
@@ -1968,8 +1995,14 @@ impl GameEntity {
     /// (vt+0x544, Foot `0x004D3710`) takes 1.0 when GetHeight (vt+0x1C8) is
     /// the type's FlightLevel (vt+0xBC), else 0 (`0x0041444E..0x0041448A`).
     /// Native comparison: tools/spatial_oracle/aircraft_unlimbo_height.json.
-    pub(crate) fn finish_aircraft_unlimbo(&mut self, height: i32, flight_level: i32, now: i32) {
-        self.stage.restart(0, now, 1);
+    pub(crate) fn finish_aircraft_unlimbo(
+        &mut self,
+        stage: &mut crate::sim::stage::StageClass,
+        height: i32,
+        flight_level: i32,
+        now: i32,
+    ) {
+        stage.restart(0, now, 1);
         let fraction = if height == flight_level {
             crate::util::fixed_math::SIM_ONE
         } else {
@@ -2634,7 +2667,6 @@ impl GameEntity {
         Self {
             stable_id,
             emp: Default::default(),
-            stage: crate::sim::stage::StageClass::constructed(construction_frame as i32),
             position: Position::new(rx, ry, z, None, init_sub_x, init_sub_y),
             // The Unlimbo direction; the class constructor supplies the rate.
             body_facing: crate::sim::movement::FacingClass::new(u16::from(facing) << 8, 0),
@@ -2704,7 +2736,6 @@ impl GameEntity {
             seldom: Box::new(Seldom {
                 tracking_facts: Default::default(),
                 house_tracking_latches: Default::default(),
-                #[cfg(feature = "phobos")]
                 phobos_placement: Default::default(),
                 #[cfg(feature = "phobos")]
                 wh_anim_remaining_creation_interval: Default::default(),
@@ -2798,8 +2829,11 @@ impl GameEntity {
                 transport_unload_keep_count: Default::default(),
                 limpets: Default::default(),
                 web: Default::default(),
-                #[cfg(feature = "phobos")]
                 shield: None,
+                auto_death_timer: Default::default(),
+                should_be_dead: Default::default(),
+                passenger_deletion_timer: Default::default(),
+                phobos_revert_on_exit_latch: Default::default(),
             }),
         }
     }

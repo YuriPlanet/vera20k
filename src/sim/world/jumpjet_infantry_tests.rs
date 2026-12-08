@@ -31,8 +31,10 @@ fn pose(sim: &super::Simulation, id: u64) -> Pose {
         fraction: entity.foot_speed.applied_fraction().to_bits(),
         doing: entity.mission_leaf.as_infantry().expect("Infantry").doing(),
         // The Doing owns an infantryman's sequence (`infantry_sprite_pose`).
-        sequence: entity
-            .infantry_sprite_pose()
+        sequence: sim
+            .substrate
+            .entities
+            .infantry_sprite_pose(id)
             .and_then(|(doing, _)| crate::rules::infantry_sequence::action_kind(doing)),
         altitude: crate::sim::movement::air_movement::current_fly_height(
             entity,
@@ -90,7 +92,7 @@ pub(super) fn retail_dustbowl_rocketeer()
                 (y - 1..=y + 1).all(|cy| {
                     crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                         (i32::from(cx), i32::from(cy)),
-                        *sim.playfield_bounds,
+                        sim.playfield_bounds,
                         Some(terrain),
                     ) && terrain.cell(cx, cy).is_some_and(|cell| {
                         cell.level == level
@@ -588,7 +590,10 @@ fn a_grounded_rocketeer_fidgets_and_turns_to_the_fidgets_facing() {
         match (playing, doing) {
             (None, DO_IDLE1 | DO_IDLE2) => {
                 assert_eq!(
-                    entity.infantry_sprite_pose().map(|pose| pose.0),
+                    sim.substrate
+                        .entities
+                        .infantry_sprite_pose(1)
+                        .map(|pose| pose.0),
                     Some(doing)
                 );
                 playing = Some(doing);
@@ -677,16 +682,16 @@ fn rocketeer_crash_fixture(
         },
     ));
     let mut sim = super::Simulation::with_seed(0);
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(31);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(31);
     install_common_raw_terrain(&mut sim, 70, 70, 0, None);
-    *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
+    sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 64,
         off_fc: 0,
         off_100: 0,
         off_104: 64,
         off_108: 64,
     });
-    *sim.playfield_size_height = Some(64);
+    sim.playfield_size_height = Some(64);
     // Infantry's walk-or-fly choice (0x005221D0) asks the movement zones.
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     sim.session.set_binary_frame_for_test(1000);
@@ -1003,7 +1008,13 @@ fn a_shot_down_rocketeer_falls_like_the_native_crash() {
                 "{at}: Doing"
             );
             assert_eq!(
-                i64::from(entity.native_stage().value()),
+                i64::from(
+                    sim.substrate
+                        .entities
+                        .stage(entity.stable_id())
+                        .unwrap()
+                        .value()
+                ),
                 expected["stage"].as_i64().unwrap(),
                 "{at}: stage"
             );

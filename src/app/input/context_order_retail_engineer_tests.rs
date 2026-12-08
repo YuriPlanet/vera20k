@@ -431,9 +431,8 @@ fn retail_building_repair_input_walk_art_sound_house_and_retirement() {
         .expect("retained ordinary construction production placement site");
     runtime
         .simulation
-        .entity_mut_for_test(plant)
-        .unwrap()
-        .finish_building_construction_for_test();
+        .entities_mut_for_test()
+        .finish_building_construction_for_test(plant);
     runtime.simulation.grand_opening(
         plant,
         false,

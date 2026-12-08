@@ -29,35 +29,33 @@ mod packed;
 #[path = "terrain_submission.rs"]
 mod submission;
 #[path = "terrain_surface_lines.rs"]
-mod surface_lines;
+pub mod surface_lines;
 #[path = "terrain_translucent.rs"]
 mod translucent;
-pub(crate) use batching::TerrainBatchStats;
+pub use batching::TerrainBatchStats;
 use batching::{TerrainBatches, TerrainCommand, WINDOW};
-pub(crate) use ion_blasts::IonBlastDraw;
-#[cfg(any(test, feature = "perf"))]
-pub(crate) use packed::PackedFrameStats;
-pub(crate) use packed::{
-    PackedComposite, PackedCompositePiece, PackedSpriteKind, packed_joins_waves,
-};
+pub use ion_blasts::IonBlastDraw;
+#[cfg(any(test, feature = "test-support", feature = "perf"))]
+pub use packed::PackedFrameStats;
+pub use packed::{PackedComposite, PackedCompositePiece, PackedSpriteKind, packed_joins_waves};
 use submission::PassSubmission;
-pub(crate) use submission::SHARED_MEMORY_PASSES_PER_SUBMISSION;
-pub(crate) use surface_lines::SurfaceLineBatch;
-pub(crate) use translucent::{TranslucentShpCommand, translucent_shp_eligible};
+pub use submission::SHARED_MEMORY_PASSES_PER_SUBMISSION;
+pub use surface_lines::SurfaceLineBatch;
+pub use translucent::{TranslucentShpCommand, translucent_shp_eligible};
 
 // WebGL2's reduction: high16 bits select the final admitted body; low16 retain
 // its native word.
 const READ_ONLY_COMMAND_LIMIT: usize = u16::MAX as usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerrainPiece {
+pub enum TerrainPiece {
     Body,
     Shadow,
 }
 
 /// Frame-local draw data; atlas identity never participates in ordering.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DestinationEditCommand {
+pub struct DestinationEditCommand {
     pub index: u32,
     pub piece: TerrainPiece,
     pub render_z: RenderZPolicy,
@@ -201,7 +199,7 @@ struct ReadOnlyReduction {
 /// Derived destination scratch for another native surface. The surface owner
 /// retains this beside its attachments; switching outputs never replaces the
 /// tactical scratch or creates a second destination-edit renderer.
-pub(crate) struct PackedSurface {
+pub struct PackedSurface {
     targets: Targets,
     stencil: packed::Stencil,
     /// Surface pixels per camera pixel. Whole for the sidebars drawn at a
@@ -210,7 +208,7 @@ pub(crate) struct PackedSurface {
     scale: f32,
 }
 
-pub(crate) struct TerrainDrawRenderer {
+pub struct TerrainDrawRenderer {
     snapshot_pipeline: wgpu::RenderPipeline,
     /// The same snapshot into attachments 2 and 3 of the packed source pass,
     /// beside its stencil (`packed::PackedSpriteGpu`). `None` on WebGL2,
@@ -242,12 +240,12 @@ pub(crate) struct TerrainDrawRenderer {
     ion_blasts: ion_blasts::IonBlastGpu,
     packed: packed::PackedSpriteGpu,
     translucent: translucent::TranslucentShpGpu,
-    #[cfg(any(test, feature = "perf"))]
+    #[cfg(any(test, feature = "test-support", feature = "perf"))]
     packed_stats: PackedFrameStats,
 }
 
 impl TerrainDrawRenderer {
-    pub(crate) fn new(
+    pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
@@ -727,7 +725,7 @@ impl TerrainDrawRenderer {
                 batch,
                 &snapshot_layout,
             ),
-            #[cfg(any(test, feature = "perf"))]
+            #[cfg(any(test, feature = "test-support", feature = "perf"))]
             packed_stats: PackedFrameStats::default(),
             source_layout,
             snapshot_layout,
@@ -755,7 +753,7 @@ impl TerrainDrawRenderer {
     /// Every pixel one ordinary sprite or destination edit reads or writes:
     /// its quad as the sprite vertex shaders place it, clipped to `tactical`.
     /// `None` when it draws nothing.
-    pub(crate) fn piece_footprint(
+    pub fn piece_footprint(
         &self,
         instance: &SpriteInstance,
         tactical: [u32; 4],
@@ -765,50 +763,46 @@ impl TerrainDrawRenderer {
 
     /// App-owned ordinary passes share the same bounded submission budget.
     /// The caller must have ended its render pass; attachments resume with Load.
-    pub(crate) fn note_external_passes(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        passes: usize,
-    ) {
+    pub fn note_external_passes(&mut self, encoder: &mut wgpu::CommandEncoder, passes: usize) {
         self.submission.note_closed_passes(encoder, passes);
     }
 
     /// Wall time of the bounded submissions made since the last `prepare`.
-    pub(crate) fn frame_submit_time(&self) -> crate::util::time::Duration {
+    pub fn frame_submit_time(&self) -> crate::util::time::Duration {
         self.submission.submit_time()
     }
 
     /// Mark the GPU's spans in the command buffers the bounded submissions
     /// split off, so a split frame's GPU time adds up all of them.
-    pub(crate) fn set_gpu_timer(&mut self, timer: crate::render::gpu_timer::GpuTimer) {
+    pub fn set_gpu_timer(&mut self, timer: crate::render::gpu_timer::GpuTimer) {
         self.submission.timer = timer;
     }
 
     /// Closed passes per command buffer (`terrain_submission`): fewer on a GPU
     /// that draws from the system's memory, so Windows' timeout judges short
     /// buffers.
-    pub(crate) fn set_passes_per_submission(&mut self, passes: usize) {
+    pub fn set_passes_per_submission(&mut self, passes: usize) {
         self.submission.set_passes_per_submission(passes);
     }
 
-    pub(crate) fn submissions(&self) -> usize {
+    pub fn submissions(&self) -> usize {
         self.submission.submissions()
     }
 
     /// Every pass closed since the last `prepare`, ordinary passes included.
-    pub(crate) fn closed_passes(&self) -> usize {
+    pub fn closed_passes(&self) -> usize {
         self.submission.closed_passes()
     }
 
     /// Tactical packed composite counters accumulated since the last `prepare`.
-    #[cfg(any(test, feature = "perf"))]
-    pub(crate) fn packed_frame_stats(&self) -> PackedFrameStats {
+    #[cfg(any(test, feature = "test-support", feature = "perf"))]
+    pub fn packed_frame_stats(&self) -> PackedFrameStats {
         self.packed_stats
     }
 
     /// Called after composition resize and after the optional upscale depth
     /// swap. Bindings track both concrete source handles, not only dimensions.
-    pub(crate) fn prepare(
+    pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         color: &wgpu::Texture,
@@ -818,7 +812,7 @@ impl TerrainDrawRenderer {
         self.submission.reset_frame();
         self.packed.begin_frame();
         self.translucent.begin_frame();
-        #[cfg(any(test, feature = "perf"))]
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
         {
             self.packed_stats = PackedFrameStats::default();
         }
@@ -839,7 +833,7 @@ impl TerrainDrawRenderer {
     /// camera, frame counters or primary target. Recreate only on resize.
     /// `scale` is the surface's pixels per camera pixel (the sidebar's at the
     /// window's pixels, `SidebarFrame::in_window`).
-    pub(crate) fn create_packed_surface(
+    pub fn create_packed_surface(
         &self,
         device: &wgpu::Device,
         color: &wgpu::Texture,
@@ -951,7 +945,7 @@ impl TerrainDrawRenderer {
 
     /// Whether edits can draw against the live depth test: read-write
     /// intervals needing two or more waves, and [`Self::draw_interval_tail`].
-    pub(crate) fn depth_tested_edits(&self) -> bool {
+    pub fn depth_tested_edits(&self) -> bool {
         self.depth.is_some()
     }
 
@@ -963,7 +957,7 @@ impl TerrainDrawRenderer {
     /// (`draw_read_write`). A maximal ReadOnly interval draws against the
     /// live depth test too, which it leaves as it found it (`draw_read_only`);
     /// command sequence, never instance/atlas index, selects its order.
-    pub(crate) fn draw_span<'a>(
+    pub fn draw_span<'a>(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -986,7 +980,7 @@ impl TerrainDrawRenderer {
 
     /// [`Self::draw_span`], leaving the draws of its last pass, which only
     /// write the live attachments, for the caller's next pass over them.
-    pub(crate) fn draw_span_tail<'a>(
+    pub fn draw_span_tail<'a>(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -1074,7 +1068,7 @@ impl TerrainDrawRenderer {
     /// body edit does (`fs_counted`), so the words snapshot and resolve leave
     /// what the original sequence of stores and halvings leaves. VERA
     /// scheduling only: `draw_body` records the caller's body `u32`.
-    pub(crate) fn draw_interval_tail<'a>(
+    pub fn draw_interval_tail<'a>(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -1513,7 +1507,7 @@ impl TerrainDrawRenderer {
     /// Sequential validation reference shares the exact clip and pipelines
     /// with batching; native leaf goldens exercise these shaders.
     #[cfg(test)]
-    pub(crate) fn draw_piece(
+    pub fn draw_piece(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -1620,7 +1614,7 @@ impl TerrainDrawRenderer {
 
     /// Record `tail` into `pass`, which has the live colour and depth
     /// attached: the tail's draws come first, as in a pass of their own.
-    pub(crate) fn record_tail<'texture>(
+    pub fn record_tail<'texture>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         tail: &LiveTail,
@@ -1711,7 +1705,7 @@ impl TerrainDrawRenderer {
     }
 
     /// Draw `tail` in a pass of its own. Returns the passes closed (one).
-    pub(crate) fn flush_tail<'texture>(
+    pub fn flush_tail<'texture>(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -1778,7 +1772,7 @@ impl TerrainDrawRenderer {
 
 /// One draw of [`TerrainDrawRenderer::draw_interval_tail`], in parent order.
 #[derive(Clone, Copy)]
-pub(crate) enum IntervalDraw {
+pub enum IntervalDraw {
     Edit(DestinationEditCommand),
     /// An opaque body the caller records, by its own number.
     Body(u32),
@@ -1811,7 +1805,7 @@ fn no_bodies(_: &mut wgpu::RenderPass<'_>, _: u32) {
 /// ([`TerrainDrawRenderer::flush_tail`]). Draws keep their order inside a
 /// pass, so either way the pixels are the same. VERA scheduling only.
 #[must_use = "a tail draws only when recorded or flushed"]
-pub(crate) struct LiveTail(Tail);
+pub struct LiveTail(Tail);
 
 enum Tail {
     /// A packed transaction's resolve.

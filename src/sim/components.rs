@@ -747,6 +747,13 @@ impl FootSpeedState {
         ));
         true
     }
+
+    /// VERA's Upgrade Crate Limit: one more Speed crate multiplies the crate
+    /// multiplier by `ratio` (`crates::effects::speed_level_ratio`).
+    pub fn stack_speed_crate(&mut self, ratio: f64) {
+        let value = f64::from_bits(self.crate_multiplier.bits()) * ratio;
+        self.crate_multiplier = crate::util::native_x87::NativeF64Bits::from_bits(value.to_bits());
+    }
 }
 
 pub use crate::sim::movement::track_process::TrackProgress;

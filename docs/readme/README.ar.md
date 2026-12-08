@@ -134,15 +134,16 @@ cargo run --release --bin vera20k
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="right" alt="Command &amp; Conquer Vietnam (YouTube)">
   تسلّط قناة Command &amp; Conquer Vietnam الضوء على VERA20K.<br>
-  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ضد 29 خصمًا من مستوى Brutal على خريطة Arctic Circle 30</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ضد 29 خصمًا من مستوى Brutal على خريطة Arctic Circle 30</a>&rlm;&nbsp;·
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a>&rlm;&nbsp;·
   <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="right" alt="HaoJun Yang">
-  تسلّط قناة HaoJun Yang الضوء على VERA20K.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 في VERA20K 0.41</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="right" alt="HaoJun0823">
+  تسلّط قناة HaoJun0823 الضوء على VERA20K.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 في VERA20K 0.41</a>&rlm;&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">دليل التنزيل والتثبيت والأسئلة الشائعة</a><br clear="all">
 </p>
 
 ## محررات الخرائط

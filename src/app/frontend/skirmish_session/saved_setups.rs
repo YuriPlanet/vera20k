@@ -229,6 +229,10 @@ fn setup_values(setup: &SkirmishSavedSetup) -> Vec<(String, String)> {
             "NoHarvesterAutoAttack",
             yes_no(setup.session.no_harvester_auto_attack).to_owned(),
         ),
+        (
+            "UpgradeCrateLimit",
+            setup.session.upgrade_crate_limit.to_string(),
+        ),
     ] {
         values.push((key.to_owned(), value));
     }
@@ -275,6 +279,11 @@ fn read_setup(section: &IniSection) -> Option<SkirmishSavedSetup> {
             harvester_truce: section.read_bool("HarvesterTruce", session.harvester_truce),
             no_harvester_auto_attack: section
                 .read_bool("NoHarvesterAutoAttack", session.no_harvester_auto_attack),
+            upgrade_crate_limit: crate::sim::game_options::admitted_upgrade_crate_limit(
+                section
+                    .read_int("UpgradeCrateLimit", i32::from(session.upgrade_crate_limit))
+                    .into(),
+            ),
         },
     })
 }
@@ -417,6 +426,7 @@ mod tests {
                     multi_engineer: false,
                     harvester_truce: true,
                     no_harvester_auto_attack: true,
+                    upgrade_crate_limit: 8,
                 },
             },
         };

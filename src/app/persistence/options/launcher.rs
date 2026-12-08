@@ -180,6 +180,12 @@ pub(crate) fn dispatch_launcher_preview_event(
                 &tag,
             ) {
                 settings.choose_language(tag);
+                // Android can kill a backgrounded app without delivering a
+                // window close event, so keep the chosen language on disk at
+                // once instead of waiting for Options to close back to the
+                // main menu.
+                #[cfg(target_os = "android")]
+                super::persist_options_profile(config, settings);
             }
         }
         E::SetWindowSizeRequested => platform.restore_launch_window(),
@@ -626,6 +632,7 @@ mod tests {
             (C::YrOriginalStyle, true),
             (C::SkipIntro, true),
             (C::MouseWheelZoom, true),
+            (C::ScrollWheelQueue, true),
             (C::ShiftQueue, true),
         ] {
             profile.tick_box(id, on);
@@ -637,6 +644,7 @@ mod tests {
         assert!(booleans[C::YrOriginalStyle]);
         assert!(booleans[C::SkipIntro]);
         assert!(booleans[C::MouseWheelZoom]);
+        assert!(booleans[C::ScrollWheelQueue]);
         assert!(booleans[C::ShiftQueue]);
     }
 }

@@ -15,7 +15,7 @@ use crate::util::native_x87::NativeF64Bits;
 /// TypeExt+17B..+1B0 (Experience.*) and +503, +514..+520, +52C..+540
 /// (Promote.*).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct VeterancyTypeRules {
+pub struct VeterancyTypeRules {
     passengers_gain_experience: bool,
     experience_from_passengers: bool,
     passenger_modifier: NativeF64Bits,
@@ -62,7 +62,7 @@ impl Default for VeterancyTypeRules {
 
 /// Which rank a promotion reached; indexes the per-rank Promote.* slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PromotedRank {
+pub enum PromotedRank {
     Veteran = 0,
     Elite = 1,
 }
@@ -71,7 +71,7 @@ impl VeterancyTypeRules {
     /// One reached TypeExt LoadFromINI pass. `promote_types` are the
     /// registry's Find-only reads of Promote.VeteranType/EliteType: absent,
     /// empty and unknown names retain (None), `none` clears (Some(None)).
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         promote_types: [Option<Option<TechnoTypeReference>>; 2],
@@ -125,55 +125,55 @@ impl VeterancyTypeRules {
         }
     }
 
-    pub(crate) fn passengers_gain_experience(&self) -> bool {
+    pub fn passengers_gain_experience(&self) -> bool {
         self.passengers_gain_experience
     }
 
-    pub(crate) fn experience_from_passengers(&self) -> bool {
+    pub fn experience_from_passengers(&self) -> bool {
         self.experience_from_passengers
     }
 
-    pub(crate) fn passenger_modifier(&self) -> NativeF64Bits {
+    pub fn passenger_modifier(&self) -> NativeF64Bits {
         self.passenger_modifier
     }
 
-    pub(crate) fn mind_control_self_modifier(&self) -> NativeF64Bits {
+    pub fn mind_control_self_modifier(&self) -> NativeF64Bits {
         self.mind_control_self_modifier
     }
 
-    pub(crate) fn mind_control_victim_modifier(&self) -> NativeF64Bits {
+    pub fn mind_control_victim_modifier(&self) -> NativeF64Bits {
         self.mind_control_victim_modifier
     }
 
-    pub(crate) fn spawn_owner_modifier(&self) -> NativeF64Bits {
+    pub fn spawn_owner_modifier(&self) -> NativeF64Bits {
         self.spawn_owner_modifier
     }
 
-    pub(crate) fn spawn_modifier(&self) -> NativeF64Bits {
+    pub fn spawn_modifier(&self) -> NativeF64Bits {
         self.spawn_modifier
     }
 
-    pub(crate) fn experience_from_airstrike(&self) -> bool {
+    pub fn experience_from_airstrike(&self) -> bool {
         self.experience_from_airstrike
     }
 
-    pub(crate) fn airstrike_modifier(&self) -> NativeF64Bits {
+    pub fn airstrike_modifier(&self) -> NativeF64Bits {
         self.airstrike_modifier
     }
 
-    pub(crate) fn include_passengers(&self) -> bool {
+    pub fn include_passengers(&self) -> bool {
         self.include_passengers
     }
 
-    pub(crate) fn flash(&self, rank: PromotedRank) -> Option<i32> {
+    pub fn flash(&self, rank: PromotedRank) -> Option<i32> {
         self.flash[rank as usize]
     }
 
-    pub(crate) fn promote_type(&self, rank: PromotedRank) -> Option<&TechnoTypeReference> {
+    pub fn promote_type(&self, rank: PromotedRank) -> Option<&TechnoTypeReference> {
         self.promote_types[rank as usize].as_ref()
     }
 
-    pub(crate) fn promote_experience(&self, rank: PromotedRank) -> NativeF64Bits {
+    pub fn promote_experience(&self, rank: PromotedRank) -> NativeF64Bits {
         self.promote_experience[rank as usize]
     }
 }
@@ -181,7 +181,7 @@ impl VeterancyTypeRules {
 /// BuildingTypeExt+138..+170: the computed Academy flag, Academy.Types,
 /// Academy.Ignore and the four per-class veterancy bonuses.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AcademyTypeRules {
+pub struct AcademyTypeRules {
     academy: bool,
     types: Vec<TechnoTypeReference>,
     ignore: Vec<TechnoTypeReference>,
@@ -205,7 +205,7 @@ impl Default for AcademyTypeRules {
 /// `considerAs`): organic Units count as infantry, ConsideredAircraft Units as
 /// aircraft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AcademyClass {
+pub enum AcademyClass {
     Infantry = 0,
     Aircraft = 1,
     Vehicle = 2,
@@ -218,7 +218,7 @@ impl AcademyTypeRules {
     /// reads; a reached read replaces the list. The four doubles are
     /// Valueable<double>1000EB00, and the Academy flag is recomputed from
     /// the retained bonuses after every pass.
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         types: Option<Vec<TechnoTypeReference>>,
@@ -249,13 +249,13 @@ impl AcademyTypeRules {
     }
 
     /// BuildingTypeExt::IsAcademy: some class bonus is positive.
-    pub(crate) fn is_academy(&self) -> bool {
+    pub fn is_academy(&self) -> bool {
         self.academy
     }
 
     /// The bonus this academy grants `techno` of `class`, if its lists admit
     /// it: Academy.Types empty or holding it, and Academy.Ignore not.
-    pub(crate) fn bonus_for(
+    pub fn bonus_for(
         &self,
         techno: &TechnoTypeReference,
         class: AcademyClass,
@@ -267,13 +267,13 @@ impl AcademyTypeRules {
 
 /// RulesExt+140 `[AudioVisual] VeteranFlashTimer` (constructor 0).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct VeterancyGlobalRules {
+pub struct VeterancyGlobalRules {
     veteran_flash_timer: i32,
 }
 
 impl VeterancyGlobalRules {
     /// LoadBeforeTypeData1002AB60: Valueable<int>1000A570 in AudioVisual.
-    pub(crate) fn read_before_type_data(&mut self, pass: &IniFile) {
+    pub fn read_before_type_data(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(section) = pass.section("AudioVisual") {
             self.veteran_flash_timer =
@@ -281,7 +281,7 @@ impl VeterancyGlobalRules {
         }
     }
 
-    pub(crate) fn veteran_flash_timer(&self) -> i32 {
+    pub fn veteran_flash_timer(&self) -> i32 {
         self.veteran_flash_timer
     }
 }

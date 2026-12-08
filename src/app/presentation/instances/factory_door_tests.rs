@@ -297,6 +297,7 @@ fn a_damaged_factory_draws_its_damaged_bib_and_its_shadow() {
         let entity = sim.entities().get(factory).unwrap();
         let current = crate::sim::building_art::current_body_frame(
             entity,
+            sim.entities().construction_stage_value(factory).unwrap(),
             object,
             rules,
             sim.object_tech_level(object),

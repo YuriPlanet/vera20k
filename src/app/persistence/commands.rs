@@ -400,7 +400,7 @@ fn prepare_save<'a>(
 ///
 /// [`SavedSidebarOrder::active_tab`]: crate::sim::snapshot::SavedSidebarOrder::active_tab
 pub(crate) fn saved_active_tab(tab: crate::ui::sidebar::SidebarTab) -> u8 {
-    tab.tab_index() as u8
+    tab.strip_index() as u8
 }
 
 impl PreparedSave<'_> {
@@ -842,6 +842,21 @@ mod save_name_tests {
         let bytes = GameSnapshot::save_validated(&sim, 1, 2, &raw_description, 3);
         let header = GameSnapshot::read_header(&bytes).expect("current VERA header");
         assert_eq!(header.description, raw_description);
+    }
+}
+
+#[cfg(all(test, tests_app))]
+mod saved_tab_tests {
+    use crate::ui::sidebar::SidebarTab;
+
+    /// A save made on the experimental Aircraft or Naval tab records the
+    /// Vehicles strip, so the file keeps the original four strips.
+    #[test]
+    fn the_aircraft_and_naval_tabs_save_as_the_vehicles_strip() {
+        let vehicles = super::saved_active_tab(SidebarTab::Vehicle);
+        assert_eq!(vehicles, 3);
+        assert_eq!(super::saved_active_tab(SidebarTab::Aircraft), vehicles);
+        assert_eq!(super::saved_active_tab(SidebarTab::Naval), vehicles);
     }
 }
 

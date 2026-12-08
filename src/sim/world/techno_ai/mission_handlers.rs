@@ -595,6 +595,7 @@ pub(crate) fn dispatch_foot_mission(
                     sim.map.path_grid.as_deref(),
                     sim.map.resolved_terrain.as_ref(),
                     sim.map.overlay_grid.as_ref(),
+                    sim.map.bridge_state.as_ref(),
                     &sim.power_states,
                     rules,
                     ctx.overlay_registry,
@@ -1908,7 +1909,7 @@ pub(crate) fn enter_idle_mode(
             &mut sim.substrate.entities,
             &sim.interner,
             sim.object_placement_scope.depth(),
-            *sim.buildup_bypass,
+            sim.buildup_bypass,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
@@ -1966,7 +1967,7 @@ pub(crate) fn techno_unlimbo_idle_mode(
                 &mut sim.substrate.entities,
                 &sim.interner,
                 sim.object_placement_scope.depth(),
-                *sim.buildup_bypass,
+                sim.buildup_bypass,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
@@ -3939,7 +3940,7 @@ fn infantry_deployed_attack_reacquire(
     // scan frame and re-arms the acquisition cadence with its own
     // `RandomRanged(0, 2)` draw, and `0x0051F330` calls `Greatest_Threat`
     // directly through `[vtable+0x3C4]` without either.
-    let pick = sim.greatest_threat_represented(
+    let pick = sim.greatest_threat_represented_with_bridge_state(
         rules,
         ctx.overlay_registry,
         id,
@@ -4065,7 +4066,7 @@ mod guard_rearm_tests {
                     .collect(),
             );
             sim.substrate.entities.insert(entity);
-            *sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+            sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
                 row["rng_before_hex"].as_str().unwrap(),
             );
             let main = sim.main_rng.state();

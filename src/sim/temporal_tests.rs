@@ -822,6 +822,92 @@ fn pointer_expiry_passes_the_chain_on() {
     );
 }
 
+/// Phobos P124 (`TemporalClass_Release_SlaveTargetFix`, `0x0071ADE4`):
+/// ClearLinkedList (`0x0071ADE0`) writes through its link's target at
+/// `0x0071ADE9`, so a release that walks onto a chain link whose target is
+/// already gone (as a slave's can be when it is freed mid-warp) crashes
+/// gamemd. Phobos returns from the call there (`0x0071AE47`), so the links
+/// past it keep pointing at the released target. VERA's ClearLinkedList
+/// skips that link's target write and idle, walks on and clears it.
+/// Each chain here is released both ways a release walks it: the house
+/// blow-up release (`0x0071AD40`) of a head with the chain after it, through
+/// Next, and the Update release (`0x0071A76B`) of a head with the chain
+/// before it (a predecessor), through Prev. The target-less links sit at the
+/// end, in the middle, and twice in a longer chain. No release panics, the
+/// victim is let go, no link outlives the release on any side, and only the
+/// links that held the target are idled, in the order the walk unwinds.
+/// With the old stop restored (return on a link without a target) the middle
+/// chain keeps a link on the victim and fails.
+#[test]
+fn a_chain_release_walks_past_links_whose_target_is_gone() {
+    let rules = rules();
+    // The links from the head outward; false marks a link without a target.
+    let shapes: [&[bool]; 3] = [
+        &[true, false],
+        &[true, false, true],
+        &[true, false, true, false, true],
+    ];
+    for shape in shapes {
+        for through_prev in [true, false] {
+            let case = format!("shape={shape:?} through_prev={through_prev}");
+            let mut sim = sim(0x124);
+            let victim = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+            let outward: Vec<u64> = (0..shape.len())
+                .map(|n| spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10 + n as u16))
+                .collect();
+            let head = outward[0];
+            // Through Next the head is the first link; through Prev (a head
+            // with a predecessor) it is the last, its chain behind it.
+            let mut order = outward.clone();
+            if through_prev {
+                order.reverse();
+            }
+            chain(&mut sim, &rules, victim, &order, 500);
+            sim.substrate
+                .entities
+                .get_mut(victim)
+                .unwrap()
+                .temporal
+                .head = Some(head);
+            for (&attacker, &has_target) in outward.iter().zip(shape) {
+                if !has_target {
+                    sim.substrate.temporal_link_mut(attacker).unwrap().target = None;
+                }
+            }
+            let targeted = |id: u64| shape[outward.iter().position(|&o| o == id).unwrap()];
+            assert!(entity(&sim, victim).is_warped_out(), "{case}");
+            let _ = take_idle_trace();
+
+            let mut effects = FrameEffects::default();
+            if through_prev {
+                sim.temporal_update_head(head, &rules, None, &mut effects);
+            } else {
+                temporal_release_chain_no_idle(&mut sim.substrate, head, &rules, &mut effects);
+                sim.apply_call_follow_ups(&rules, &mut effects);
+            }
+
+            assert!(!entity(&sim, victim).is_warped_out(), "{case}");
+            assert_eq!(head_of(&sim, victim), None, "{case}");
+            for &attacker in &order {
+                assert_eq!(
+                    entity(&sim, attacker).temporal.references().next(),
+                    None,
+                    "{case}: no link of {attacker} outlives the release"
+                );
+            }
+            // The walk idles from the far end back to the head; the house
+            // blow-up release never idles its own head.
+            let expected: Vec<u64> = outward
+                .iter()
+                .rev()
+                .copied()
+                .filter(|&id| targeted(id) && (through_prev || id != head))
+                .collect();
+            assert_eq!(take_idle_trace(), expected, "{case}");
+        }
+    }
+}
+
 #[test]
 fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_restore_it() {
     let rules = rules();
@@ -1049,7 +1135,7 @@ fn a_warp_in_progress_survives_a_snapshot() {
     // but reconstructs the hierarchy only at the map-authority restore seam.
     // Provide the empty overlay owner that the production seam requires.
     let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
         terrain.width(),
         terrain.height(),
     ));
@@ -1057,7 +1143,7 @@ fn a_warp_in_progress_survives_a_snapshot() {
     sim.restore_map_authority_after_snapshot_load(&rules, &overlays, None)
         .expect("publish fixture map authority");
     // A load restarts the Scenario stream from Seed0; put the source there too.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let saved_hash = sim.state_hash();
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "temporal", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -1620,9 +1706,9 @@ fn native_first_head_building_warning_and_release_corpus() {
         // Match native's declared post-construction seed boundary once;
         // never reset the streams between start and either release.
         let seed = input["rng_seed"].as_u64().unwrap();
-        *sim.scenario_rng = SimRng::new(seed);
-        *sim.main_rng = SimRng::new(seed);
-        *sim.mapgen_rng = SimRng::new(seed);
+        sim.scenario_rng = SimRng::new(seed);
+        sim.main_rng = SimRng::new(seed);
+        sim.mapgen_rng = SimRng::new(seed);
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
         sim.sound_events.clear_for_test();

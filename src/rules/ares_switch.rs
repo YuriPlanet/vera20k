@@ -112,7 +112,7 @@ fn launch_ships_ares() -> bool {
 /// cold-started owner) stands for a game that ships `ares.mix` exactly when
 /// its thread reads the Ares way, so an Ares test opens [`read_ares_way`]
 /// first.
-pub(crate) fn ares_way() -> bool {
+pub fn ares_way() -> bool {
     RECORDER
         .with_borrow(|recorder| recorder.ares_way)
         .unwrap_or_else(launch_ships_ares)
@@ -145,10 +145,10 @@ impl Drop for AresWay {
 /// body that reads through the stock readers opens one; the `read_ares_*`
 /// parsers open their own.
 #[must_use = "the scope ends when the guard drops"]
-pub(crate) struct AresReads(OnThisThread);
+pub struct AresReads(OnThisThread);
 
 /// Open an Ares reader scope (see [`AresReads`]).
-pub(crate) fn ares_reads() -> AresReads {
+pub fn ares_reads() -> AresReads {
     RECORDER.with_borrow_mut(|recorder| recorder.ares_depth += 1);
     AresReads(PhantomData)
 }
@@ -303,7 +303,7 @@ enum Reader {
 
 /// The present keys one recorded run's readers found, split by who asked.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct KeyReads {
+pub struct KeyReads {
     ares: SectionKeys,
     phobos: SectionKeys,
     kratos: SectionKeys,
@@ -333,7 +333,7 @@ impl KeyReads {
     }
 
     /// Fold a later run (the next Rules pass) into these reads.
-    pub(crate) fn absorb(&mut self, later: KeyReads) {
+    pub fn absorb(&mut self, later: KeyReads) {
         for (map, later) in [
             (&mut self.ares, later.ares),
             (&mut self.phobos, later.phobos),
@@ -408,7 +408,7 @@ impl KeyReads {
 
 /// Run `run` with its reader lookups recorded on this thread. A run inside
 /// another keeps its reads to itself.
-pub(crate) fn record<T>(run: impl FnOnce() -> T) -> (T, KeyReads) {
+pub fn record<T>(run: impl FnOnce() -> T) -> (T, KeyReads) {
     let outer = RECORDER.with_borrow_mut(|recorder| recorder.active.replace(KeyReads::default()));
     let result = run();
     let reads = RECORDER.with_borrow_mut(|recorder| {
@@ -431,7 +431,7 @@ pub(crate) struct AresInputs {
 }
 
 impl AresInputs {
-    pub(crate) fn from_passes(reads: &KeyReads, ships_ares: bool, keys_off: bool) -> Self {
+    pub fn from_passes(reads: &KeyReads, ships_ares: bool, keys_off: bool) -> Self {
         Self {
             // Kept under the setting Off too, which only stops them from
             // turning Ares on ([`Self::kept_off`]).
@@ -465,7 +465,7 @@ impl AresInputs {
     /// then the keys. `Ares=no` keeps the keys' answer off but cannot unmount
     /// a mix, whose INIs are already read the Ares way. The deciding input goes
     /// to the log, so a modder can see why.
-    pub(crate) fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
+    pub fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
         if self.ships_ares {
             log::info!("Ares plays in this game: ares.mix is installed or the Ares setting is On");
             return true;

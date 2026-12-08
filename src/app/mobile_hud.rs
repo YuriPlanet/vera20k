@@ -259,6 +259,22 @@ enum OrderLock {
     ForceFire,
 }
 
+/// An aimed-mode touch captured by the radar aperture until release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AimRadarTouch {
+    id: u64,
+    /// Started on the online minimap image (can pan while dragged over it);
+    /// false when started on the black border or an offline radar.
+    can_pan: bool,
+}
+
+/// A leave request the HUD raises; the frame loop owns what it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeaveRequest {
+    Replay,
+    Watching,
+}
+
 /// The overlay's own input state: none of it is the match's.
 #[derive(Default)]
 struct Hud {
@@ -268,8 +284,13 @@ struct Hud {
     /// tap on the same type within [`DOUBLE_TAP_MS`] pairs with.
     last_tap: Option<(f64, String)>,
     lock: Option<OrderLock>,
+    /// A replay/watching exit waiting for the frame loop to apply.
+    leave: Option<LeaveRequest>,
     /// A building or a superweapon was being aimed at the last tick.
     aiming: bool,
+    /// The touch that began on the radar during aiming and still owns its
+    /// gesture; cleared on its end, focus loss, or leaving aiming.
+    aim_radar_touch: Option<AimRadarTouch>,
     /// The placing building's SHP bounds, by type and theater; read once.
     #[cfg(target_os = "android")]
     placement_bounds: std::collections::HashMap<(String, String, String), Option<[i32; 4]>>,
@@ -283,8 +304,22 @@ thread_local! {
     static HUD: std::cell::RefCell<Hud> = std::cell::RefCell::default();
 }
 
+fn request_leave(request: LeaveRequest) {
+    hud(|hud| hud.leave = Some(request));
+}
+
+/// Take the HUD's pending replay/watching exit request, if any.
+pub(crate) fn take_leave_request() -> Option<LeaveRequest> {
+    hud(|hud| hud.leave.take())
+}
+
 fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
     HUD.with(|hud| f(&mut hud.borrow_mut()))
+}
+
+/// Drop any captured aimed-radar contact when in-game pointer state resets.
+pub(crate) fn cancel_aim_radar_touch() {
+    hud(|hud| hud.aim_radar_touch = None);
 }
 
 /// Apply the overlay's queued buttons and publish what it shows. Runs once
@@ -298,6 +333,8 @@ pub(crate) fn tick(state: &mut AppState) {
         && state.match_state.sim_runtime.runtime().is_some();
     #[cfg(target_os = "android")]
     let replay = state.match_state.match_diagnostics.is_replay_playback();
+    #[cfg(target_os = "android")]
+    let watching = !replay && crate::app::match_runtime::watching::active(&state.match_state);
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
             continue;
@@ -314,10 +351,14 @@ pub(crate) fn tick(state: &mut AppState) {
             Ok(_) if !gestures(state) => {}
             #[cfg(target_os = "android")]
             Ok(command)
-                if replay
+                if (replay || watching)
                     && !matches!(
                         &command,
-                        Command::Menu | Command::Pan { .. } | Command::Base | Command::Event
+                        Command::Menu
+                            | Command::CloseInfo
+                            | Command::Pan { .. }
+                            | Command::Base
+                            | Command::Event
                     ) => {}
             Ok(command) => apply(state, command),
             Err(error) => log::warn!("Touch HUD: bad command {line}: {error}"),
@@ -372,7 +413,12 @@ fn apply(state: &mut AppState, command: Command) {
     use crate::app::input::dispatch::{dispatch_command_bar, dispatch_hud_hotkey};
     match command {
         Command::Tab { tab } => {
-            if let Some(tab) = SidebarTab::all().get(tab).copied() {
+            let selected = if state.settings.effective_six_tabs() {
+                SidebarTab::all_six().get(tab).copied()
+            } else {
+                SidebarTab::all().get(tab).copied()
+            };
+            if let Some(tab) = selected {
                 sidebar(state, SidebarAction::SelectTab(tab));
             }
         }
@@ -530,7 +576,15 @@ fn apply(state: &mut AppState, command: Command) {
         }
         Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
         Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
-        Command::Menu => dispatch_hud_hotkey(state, HotkeyCommand::Options),
+        Command::Menu => {
+            if state.match_state.match_diagnostics.is_replay_playback() {
+                request_leave(LeaveRequest::Replay);
+            } else if crate::app::match_runtime::watching::active(&state.match_state) {
+                request_leave(LeaveRequest::Watching);
+            } else {
+                dispatch_hud_hotkey(state, HotkeyCommand::Options);
+            }
+        }
         Command::Chat { text } => crate::app::input::chat::send_line(state, &text),
         Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
         Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
@@ -626,8 +680,9 @@ fn cameo_tab(state: &AppState, id: &str) -> Option<SidebarTab> {
         &state.match_state.sim_runtime,
     )?;
     let object = rules.object(id)?;
-    Some(SidebarTab::for_category(
+    Some(SidebarTab::for_category_in_mode(
         crate::sim::production::category_for_object(object),
+        state.settings.effective_six_tabs(),
     ))
 }
 
@@ -919,29 +974,256 @@ fn keep_modes(state: &mut AppState) {
         input.cursor_x = x as f32 + w as f32 / 2.0;
         input.cursor_y = y as f32 + h as f32 / 2.0;
     }
-    hud(|hud| hud.aiming = aiming);
+    hud(|hud| {
+        hud.aiming = aiming;
+        if !aiming {
+            hud.aim_radar_touch = None;
+        }
+    });
 }
 
-/// While a building or a superweapon is aimed, a finger only moves the aim:
-/// its clicks are dropped, and the overlay's button places or fires.
+/// While a building or a superweapon is aimed, a finger moves the aim on the
+/// battlefield; a minimap tap centres the camera and puts the pending target
+/// at the battlefield's centre for the overlay's Confirm button.
 pub(crate) fn aim_touch(
-    state: &AppState,
+    state: &mut AppState,
+    touch: &winit::event::Touch,
     mut output: crate::app::input::touch::TouchOutput,
 ) -> crate::app::input::touch::TouchOutput {
-    let accepts_touch = if cfg!(target_os = "android") {
-        gestures(state)
-    } else {
-        active()
-    };
-    if accepts_touch && state.match_state.input.targeting_mode.is_some() {
-        for event in &mut output.events {
-            if matches!(event, Some(winit::event::WindowEvent::MouseInput { .. })) {
-                *event = None;
-            }
-        }
-        output.tapped = false;
+    if !gestures(state)
+        || state.match_state.input.targeting_mode.is_none()
+        || state.match_state.paused()
+        || crate::app::input::campaign_input::is_locked(&state.match_state)
+    {
+        hud(|hud| hud.aim_radar_touch = None);
+        return output;
     }
+    let touch_id = touch.id;
+    let phase = touch.phase;
+    let ended = matches!(
+        phase,
+        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+    );
+    let location = (touch.location.x as f32, touch.location.y as f32);
+    let mut captured = hud(|hud| hud.aim_radar_touch);
+    if let Some(active_capture) = captured {
+        // Drop a capture left behind by a missed end/focus loss without
+        // disturbing a live radar hold when a second finger touches down.
+        let stale = (phase == winit::event::TouchPhase::Started && active_capture.id == touch_id)
+            || (active_capture.id != touch_id
+                && !state
+                    .match_state
+                    .input
+                    .touch_mapper
+                    .tracks_finger(active_capture.id));
+        if stale {
+            hud(|hud| hud.aim_radar_touch = None);
+            captured = None;
+        }
+    }
+    if let Some(captured) = captured {
+        if captured.id == touch_id {
+            // This contact began on the radar. If it started on the online
+            // minimap image, its moves keep the camera and the pending target
+            // following the finger while it stays on the minimap; sliding off
+            // the edge (or starting on the black border or an offline radar)
+            // changes neither.
+            if captured.can_pan && phase == winit::event::TouchPhase::Moved {
+                let old = (
+                    state.match_state.input.cursor_x,
+                    state.match_state.input.cursor_y,
+                );
+                state.match_state.input.set_cursor_from_window(
+                    location,
+                    state.renderer.tactical_zoom(&state.frontend.screen),
+                    state.platform.confines_pointer(),
+                );
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let over = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &state.match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    &state.settings,
+                );
+                if over {
+                    crate::app::input::radar::centre_view_at_cursor(
+                        &state.platform,
+                        &mut state.renderer,
+                        &state.frontend,
+                        &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.settings,
+                    );
+                    let (vx, vy, vw, vh) = crate::app::input::camera::tactical_viewport_px(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &state.match_state.match_presentation,
+                        &state.settings,
+                    );
+                    state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
+                    state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
+                    crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend,
+                        &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.settings,
+                        crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
+                    );
+                } else {
+                    state.match_state.input.cursor_x = old.0;
+                    state.match_state.input.cursor_y = old.1;
+                }
+            }
+            swallow(&mut output);
+            if ended {
+                hud(|hud| hud.aim_radar_touch = None);
+            }
+            return output;
+        }
+        // Another finger while the radar touch is held is not the radar
+        // gesture and must not move the target, pan, or pinch either.
+        swallow(&mut output);
+        return output;
+    }
+    let lone_tracked = !ended
+        && state.match_state.input.touch_mapper.tracks_finger(touch_id)
+        && state.match_state.input.touch_mapper.tracked_count() == 1;
+    if !lone_tracked {
+        drop_aim_clicks(&mut output);
+        return output;
+    }
+    let old_cursor = (
+        state.match_state.input.cursor_x,
+        state.match_state.input.cursor_y,
+    );
+    state.match_state.input.set_cursor_from_window(
+        location,
+        state.renderer.tactical_zoom(&state.frontend.screen),
+        state.platform.confines_pointer(),
+    );
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let over_gadget = crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
+        &state.platform,
+        &state.renderer,
+        &state.frontend,
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        &state.settings,
+    );
+    let over_minimap = over_gadget
+        && crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &state.match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            &state.settings,
+        );
+    if over_gadget {
+        if phase == winit::event::TouchPhase::Started {
+            hud(|hud| {
+                hud.aim_radar_touch = Some(AimRadarTouch {
+                    id: touch_id,
+                    can_pan: over_minimap,
+                });
+            });
+            if over_minimap {
+                crate::app::input::radar::centre_view_at_cursor(
+                    &state.platform,
+                    &mut state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                );
+                let (vx, vy, vw, vh) = crate::app::input::camera::tactical_viewport_px(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.match_state.match_presentation,
+                    &state.settings,
+                );
+                state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
+                state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
+                crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                    crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
+                );
+            } else {
+                // Starting on the black border or an offline radar captures
+                // the contact without moving the camera or pending target.
+                state.match_state.input.cursor_x = old_cursor.0;
+                state.match_state.input.cursor_y = old_cursor.1;
+            }
+        } else {
+            // A battlefield drag that merely crosses the radar must not jump
+            // the camera or move the preview onto the radar.
+            state.match_state.input.cursor_x = old_cursor.0;
+            state.match_state.input.cursor_y = old_cursor.1;
+        }
+        swallow(&mut output);
+        return output;
+    }
+    // Off the radar, leave cursor movement to `output`'s own `CursorMoved`
+    // and hold back clicks for the overlay's Confirm button.
+    state.match_state.input.cursor_x = old_cursor.0;
+    state.match_state.input.cursor_y = old_cursor.1;
+    drop_aim_clicks(&mut output);
     output
+}
+
+fn swallow(output: &mut crate::app::input::touch::TouchOutput) {
+    for event in &mut output.events {
+        *event = None;
+    }
+    output.tapped = false;
+    output.held = false;
+    output.pan = None;
+    #[cfg(target_os = "android")]
+    {
+        output.pinch = None;
+    }
+}
+
+fn drop_aim_clicks(output: &mut crate::app::input::touch::TouchOutput) {
+    for event in &mut output.events {
+        if matches!(event, Some(winit::event::WindowEvent::MouseInput { .. })) {
+            *event = None;
+        }
+    }
+    output.tapped = false;
 }
 
 /// The object under the cursor, when the player can see it.
@@ -992,6 +1274,11 @@ fn draw_pictures(state: &AppState) {
 /// frame service: the same answer as a held touch (`handler`), with the select
 /// box's press given straight to the mouse input.
 fn poll_long_press(state: &mut AppState) {
+    if state.match_state.input.targeting_mode.is_some()
+        || hud(|hud| hud.aim_radar_touch.is_some())
+    {
+        return;
+    }
     let now = crate::util::time::Instant::now();
     let Some(origin) = state.match_state.input.touch_mapper.poll_held(now) else {
         return;
@@ -1024,6 +1311,23 @@ fn poll_long_press(state: &mut AppState) {
 /// A long press: the object under it gets an info card (true); on empty
 /// ground the caller draws the select box (false). Aiming, it does nothing.
 pub(crate) fn long_press(state: &mut AppState) -> bool {
+    if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
+        &state.platform,
+        &state.renderer,
+        &state.frontend,
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        &state.settings,
+    ) {
+        return true;
+    }
     if state.match_state.input.targeting_mode.is_some() {
         return true;
     }
@@ -1039,6 +1343,23 @@ pub(crate) fn long_press(state: &mut AppState) -> bool {
 /// A tap that clicked: a second one on the same own unit type soon after
 /// selects every one of them on the screen.
 pub(crate) fn tapped(state: &mut AppState) {
+    if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
+        &state.platform,
+        &state.renderer,
+        &state.frontend,
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        &state.settings,
+    ) {
+        return;
+    }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     let own_type = object_under_cursor(state).and_then(|id| {
         let sim = &state.match_state.sim_runtime.runtime()?.simulation;
@@ -1258,8 +1579,21 @@ fn snapshot(state: &mut AppState) -> Value {
         OrderLock::AttackMove => "attackMove",
         OrderLock::ForceFire => "forceFire",
     });
+    let factory_ready = items.iter().any(|item| {
+        item.get("tab")
+            .and_then(Value::as_u64)
+            .is_some_and(|tab| tab <= 1)
+            && item.get("ready") == Some(&Value::Bool(true))
+    });
+    let super_ready = supers.iter().any(|item| {
+        item.get("ready") == Some(&Value::Bool(true))
+            && item.get("online") == Some(&Value::Bool(true))
+    });
     let mut out = json!({
         "v": crate::touch_hud::PROTOCOL,
+        "factoryReady": factory_ready,
+        "superReady": super_ready,
+        "lang": crate::i18n::selected_language(),
         "side": side,
         "inGame": true,
         "menu": presentation.in_game_menu.is_open(),
@@ -1289,6 +1623,7 @@ fn snapshot(state: &mut AppState) -> Value {
             out["aimAt"] = aim_at;
         }
         out["replay"] = json!(match_state.match_diagnostics.is_replay_playback());
+        out["watching"] = json!(crate::app::match_runtime::watching::active(match_state));
     }
 
     if let Some(view) = presentation.sidebar_projection.view() {
@@ -1299,12 +1634,32 @@ fn snapshot(state: &mut AppState) -> Value {
             "low": view.low_power,
         });
         out["observer"] = json!(view.observer.is_some());
-        out["tabs"] = Value::Array(
+        let six_tabs = state.settings.effective_six_tabs();
+        let tabs = if six_tabs && view.tabs.len() != 6 {
+            let active_tab = presentation.active_sidebar_tab;
+            let vehicle_disabled = view.tabs.get(3).is_none_or(|tab| tab.disabled);
+            SidebarTab::all_six()
+                .into_iter()
+                .enumerate()
+                .map(|(idx, tab)| {
+                    let disabled = if idx < 3 {
+                        view.tabs.get(idx).is_none_or(|t| t.disabled)
+                    } else {
+                        vehicle_disabled
+                            || !items.iter().any(|item| {
+                                item.get("tab").and_then(Value::as_u64) == Some(idx as u64)
+                            })
+                    };
+                    json!({ "active": tab == active_tab, "disabled": disabled })
+                })
+                .collect()
+        } else {
             view.tabs
                 .iter()
                 .map(|tab| json!({ "active": tab.active, "disabled": tab.disabled }))
-                .collect(),
-        );
+                .collect()
+        };
+        out["tabs"] = Value::Array(tabs);
     }
     if let Some(alert) = attack_fraction(state) {
         out["alert"] = json!(alert);
@@ -1503,6 +1858,7 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
         .sidebar_projection
         .model
         .apply_cameo_draw_state(&mut scratch, sim, frame, rules, owner, armed_building);
+    let six_tabs = state.settings.effective_six_tabs();
     let mut items = Vec::new();
     let mut supers = Vec::new();
     for item in &scratch.items {
@@ -1518,8 +1874,11 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
             continue;
         }
         let tab = rules.object(&item.type_id).map_or(0, |object| {
-            SidebarTab::for_category(crate::sim::production::category_for_object(object))
-                .tab_index()
+            SidebarTab::for_category_in_mode(
+                crate::sim::production::category_for_object(object),
+                six_tabs,
+            )
+            .tab_index()
         });
         items.push(json!({
             "tab": tab,

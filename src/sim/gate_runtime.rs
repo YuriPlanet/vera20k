@@ -546,9 +546,9 @@ mod tests {
                 CellListInsertion::PrependNonBuilding,
             );
         }
-        *sim.main_rng = SimRng::new(seed);
-        *sim.scenario_rng = SimRng::new(seed);
-        *sim.mapgen_rng = SimRng::new(seed);
+        sim.main_rng = SimRng::new(seed);
+        sim.scenario_rng = SimRng::new(seed);
+        sim.mapgen_rng = SimRng::new(seed);
         (sim, rules)
     }
 
@@ -606,7 +606,7 @@ mod tests {
             "{context}: dispatch timer"
         );
         assert_eq!(
-            entity.mission.ai_counter(),
+            entities.mission_ai_counter(GATE).unwrap(),
             native["counter"].as_u64().unwrap() as u32,
             "{context}: mission counter"
         );
@@ -888,7 +888,7 @@ mod tests {
         );
         gate.building.building_gate = Some(BuildingGateRuntime::default());
         sim.substrate.entities.insert(gate);
-        *sim.interner = test_interner();
+        sim.interner = test_interner();
         sim.substrate.occupancy.add(
             10,
             10,
@@ -950,7 +950,7 @@ mod tests {
     #[test]
     fn an_open_gates_cell_admits_an_infantry_sublocation() {
         let (mut sim, rules) = fixture();
-        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+        sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
             32,
             32,
             crate::map::resolved_terrain::test_loader_clear_cell,

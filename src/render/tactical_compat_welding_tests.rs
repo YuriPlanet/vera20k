@@ -4,29 +4,29 @@
 use super::*;
 use serde_json::Value;
 
-pub(crate) fn native() -> &'static Value {
+pub fn native() -> &'static Value {
     crate::test_fixture::json("tools/procedural_drawing_oracle/welding.json")
 }
 
-pub(crate) fn int(value: &Value) -> i32 {
+pub fn int(value: &Value) -> i32 {
     i32::try_from(value.as_i64().expect("native signed integer")).unwrap()
 }
 
-pub(crate) fn unsigned(value: &Value) -> u32 {
+pub fn unsigned(value: &Value) -> u32 {
     u32::try_from(value.as_u64().expect("native unsigned integer")).unwrap()
 }
 
-pub(crate) fn array<const N: usize>(value: &Value) -> [i32; N] {
+pub fn array<const N: usize>(value: &Value) -> [i32; N] {
     std::array::from_fn(|index| int(&value[index]))
 }
 
-pub(crate) fn f64_bits(value: &Value) -> NativeF64Bits {
+pub fn f64_bits(value: &Value) -> NativeF64Bits {
     NativeF64Bits::from_bits(
         u64::from_str_radix(value.as_str().unwrap().trim_start_matches("0x"), 16).unwrap(),
     )
 }
 
-pub(crate) fn decode_hex(value: &Value) -> Vec<u8> {
+pub fn decode_hex(value: &Value) -> Vec<u8> {
     let hex = value.as_str().unwrap();
     assert_eq!(hex.len() % 2, 0);
     hex.as_bytes()
@@ -37,7 +37,7 @@ pub(crate) fn decode_hex(value: &Value) -> Vec<u8> {
         .collect()
 }
 
-pub(crate) fn viewport(input: &Value) -> TacticalPointViewport {
+pub fn viewport(input: &Value) -> TacticalPointViewport {
     let [left, top, width, height] = array(&input["clip"]);
     let [x, y] = array(&input["camera"]);
     TacticalPointViewport {
@@ -56,7 +56,7 @@ pub(crate) fn viewport(input: &Value) -> TacticalPointViewport {
     }
 }
 
-pub(crate) fn command(point: &Value, draw: &Value, ordinal: usize) -> SparkPointCommand {
+pub fn command(point: &Value, draw: &Value, ordinal: usize) -> SparkPointCommand {
     SparkPointCommand {
         world: IVec3::from_array(array(&point["world"])),
         start_rgb: array::<3>(&point["start_rgb"]).map(|value| u8::try_from(value).unwrap()),
@@ -73,7 +73,7 @@ pub(crate) fn command(point: &Value, draw: &Value, ordinal: usize) -> SparkPoint
     }
 }
 
-pub(crate) fn colors(input: &Value) -> Vec<[u8; 3]> {
+pub fn colors(input: &Value) -> Vec<[u8; 3]> {
     input["color_list"]
         .as_array()
         .unwrap()
@@ -82,7 +82,7 @@ pub(crate) fn colors(input: &Value) -> Vec<[u8; 3]> {
         .collect()
 }
 
-pub(crate) fn plane(input: &Value, name: &str) -> Vec<u16> {
+pub fn plane(input: &Value, name: &str) -> Vec<u16> {
     let [width, height] = array::<2>(&input["size"]);
     let mut words = vec![
         u16::try_from(int(&input[format!("{name}_default")])).unwrap();
@@ -96,7 +96,7 @@ pub(crate) fn plane(input: &Value, name: &str) -> Vec<u16> {
     words
 }
 
-pub(crate) fn expected_words(row: &Value) -> Vec<u16> {
+pub fn expected_words(row: &Value) -> Vec<u16> {
     let input = if row["input"]["system"].is_object() {
         &row["input"]["system"]
     } else {
@@ -112,7 +112,7 @@ pub(crate) fn expected_words(row: &Value) -> Vec<u16> {
     words
 }
 
-pub(crate) fn prepared_points(input: &Value, draws: &Value) -> Vec<PreparedSparkPoint> {
+pub fn prepared_points(input: &Value, draws: &Value) -> Vec<PreparedSparkPoint> {
     let colors = colors(input);
     let viewport = viewport(input);
     input["points"]

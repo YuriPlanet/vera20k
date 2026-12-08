@@ -99,7 +99,7 @@ fn mission_only_survives_snapshot_limbo_and_ordinary_type_reveal() {
         .unwrap();
     assert!(sim.substrate.entities.get(id).unwrap().is_mission_only());
     sim.conceal(id);
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let saved = GameSnapshot::save(&sim, 0, 0, "deployment", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     retain_process_state_for_load(
@@ -223,7 +223,7 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
             .cell_mut_for_test(cell.0, cell.1)
             .unwrap()
             .slope_type = slope;
-        *sim.playfield_bounds = Some(bounds);
+        sim.playfield_bounds = Some(bounds);
         sim.session.set_binary_frame_for_test(1000);
         let id = sim
             .construct_object_limbo_at_height(
@@ -248,7 +248,15 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
                 y: i32::from(cell.1) * 256 + 128,
                 z: input["input"][2].as_i64().unwrap() as i32,
             });
-        let before = (*entity.native_stage(), entity.foot_speed.applied_fraction());
+        let before = (
+            sim.substrate.entities.stage(id).unwrap(),
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .foot_speed
+                .applied_fraction(),
+        );
         let placement = if flag("success") {
             PlacementEvidence::MarkSucceeded
         } else {
@@ -266,9 +274,10 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
         );
         assert_eq!(revealed.is_some(), flag("success"), "{row}");
         let entity = sim.substrate.entities.get(id).unwrap();
+        let entity_stage = sim.substrate.entities.stage(id).unwrap();
         if !flag("success") {
             assert_eq!(
-                (*entity.native_stage(), entity.foot_speed.applied_fraction()),
+                (entity_stage, entity.foot_speed.applied_fraction()),
                 before,
                 "{row}"
             );
@@ -292,10 +301,10 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
         );
         let stage = &row["stage"];
         let stage_int = |key: &str| stage[key].as_i64().unwrap() as i32;
-        assert_eq!(entity.native_stage().value(), stage_int("value"), "{row}");
-        assert_eq!(entity.native_stage().rate(), stage_int("rate"), "{row}");
+        assert_eq!(entity_stage.value(), stage_int("value"), "{row}");
+        assert_eq!(entity_stage.rate(), stage_int("rate"), "{row}");
         assert_eq!(
-            entity.native_stage().timer(),
+            entity_stage.timer(),
             crate::sim::timer::CdTimer::started(stage_int("start"), stage_int("left")),
             "{row}"
         );

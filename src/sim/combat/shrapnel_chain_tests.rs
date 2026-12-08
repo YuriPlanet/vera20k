@@ -287,7 +287,7 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
         };
         let expected = &row["observer"];
         scene.world.session.set_binary_frame_for_test(1000);
-        *scene.world.scenario_rng = crate::sim::rng::SimRng::new(1);
+        scene.world.scenario_rng = crate::sim::rng::SimRng::new(1);
         scene
             .world
             .map
@@ -709,7 +709,7 @@ fn spawn_shrapnel_matches_the_original(ares_way: bool) {
                 }
             }
         }
-        *world.substrate.occupancy = OccupancyGrid::new();
+        world.substrate.occupancy = OccupancyGrid::new();
         // The native fixture supplies explicit head->next lists. Feed that
         // list through the existing prepend owner, without relying on IDs.
         for actor in row["actors"].as_array().unwrap().iter().rev() {
@@ -729,12 +729,12 @@ fn spawn_shrapnel_matches_the_original(ares_way: bool) {
                 CellListInsertion::PrependNonBuilding,
             );
         }
-        *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_id_before"].as_u64().unwrap() as u32,
         ));
-        *world.main_rng = SimRng::new(seed);
-        *world.scenario_rng = SimRng::new(seed + 1);
-        *world.mapgen_rng = SimRng::new(seed + 2);
+        world.main_rng = SimRng::new(seed);
+        world.scenario_rng = SimRng::new(seed + 1);
+        world.mapgen_rng = SimRng::new(seed + 2);
         assert_eq!(
             world.scenario_rng.native_state_hex(),
             row["rng_before"]["scenario"],
@@ -1012,7 +1012,7 @@ fn building_bounce_places_child_at_get_coords_and_beam_at_target_offset() {
         .world
         .spawn_object("GAYARD", "Russians", 18, 15, 0, &scene.rules)
         .unwrap();
-    *scene.world.map.resolved_terrain = terrain;
+    scene.world.map.resolved_terrain = terrain;
     let target = scene.world.substrate.entities.get(yard).unwrap();
     let center = crate::sim::movement::ground_pose::object_get_coords(
         target,

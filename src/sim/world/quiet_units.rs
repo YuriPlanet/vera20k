@@ -196,7 +196,7 @@ pub(crate) fn rests(
         && entity.cloak().is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, ares)
         // The common stage clock.
-        && entity.native_stage().rests()
+        && entities.stage_at(slot).rests()
         // FootClass::AI's idle-entry latch clear.
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         // FootClass::AI's pending entry and the eater's ParasiteClass AI.

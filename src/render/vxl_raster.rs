@@ -15,7 +15,7 @@ use glam::{Mat3, Mat4, Vec3, Vec4};
 use crate::assets::hva_file::HvaFile;
 use crate::assets::vpl_file::VplFile;
 use crate::assets::vxl_file::{VxlFile, VxlLimb};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::map::voxel_pose::voxel_tilt_applies;
 use crate::map::voxel_pose::{
     VxlSlopeBlend, compute_slope_blend_rotation, compute_slope_rotation,
@@ -23,7 +23,7 @@ use crate::map::voxel_pose::{
     normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
 };
 use crate::render::vxl_normals;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes;
 use crate::util::native_affine as affine;
 
@@ -31,9 +31,9 @@ use crate::util::native_affine as affine;
 mod native;
 
 #[path = "vxl_shadow.rs"]
-pub(crate) mod shadow;
+pub mod shadow;
 
-pub(crate) use native::{
+pub use native::{
     BufferedVoxelRaster, NativeRaster, PreparedDraw, RasterParams, crop_fits, section_voxels,
 };
 
@@ -41,7 +41,7 @@ pub(crate) use native::{
 /// shared `depth` map when depth-tested (None draws on a clear one). Preview
 /// magnification and constructed models without encoded spans keep their
 /// explicitly separate legacy renderer.
-pub(crate) fn prepare_native_draw(
+pub fn prepare_native_draw(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
@@ -251,7 +251,7 @@ pub struct GroundPose {
 /// Unit73BA4C..73BC11's uncached body/turret/barrel matrices, each before
 /// HVA and after the shared camera. Secondary facing is relative to the
 /// already tilted hull, and barrel pitch retains the translated pivot.
-pub(crate) fn ground_unit_pose_matrices(
+pub fn ground_unit_pose_matrices(
     slope_type: u8,
     pose: GroundPose,
     half_sizes: [f32; 2],
@@ -364,7 +364,7 @@ fn projectile_voxel_angles(
     Some([heading, pitch])
 }
 
-pub(crate) fn projectile_voxel_matrix(
+pub fn projectile_voxel_matrix(
     velocity: crate::sim::projectile::ProjectileVelocity,
 ) -> Option<Mat4> {
     let [heading, pitch] = projectile_voxel_angles(velocity)?;
@@ -407,7 +407,7 @@ fn voxel_params_draw_rotation(params: &VxlRenderParams, step: u8) -> Mat4 {
 /// VERA-only, experimental (`docs/en/picture-model-art.md`): the camera-space
 /// draw matrix a body drawn through `params` takes, every locomotor arm
 /// included, for a declared model's parts.
-pub(crate) fn body_draw_matrix(params: &VxlRenderParams) -> Mat4 {
+pub fn body_draw_matrix(params: &VxlRenderParams) -> Mat4 {
     voxel_params_draw_rotation(params, voxel_facing_step(params.facing))
 }
 
@@ -611,7 +611,7 @@ fn building_gun_translations(
 /// ([`voxel_pitched_draw_rotation`] on level ground), each moved by
 /// [`building_gun_translations`]. A C0-only building (`has_turret` false)
 /// translates nothing, as its VXL draw does.
-pub(crate) fn building_gun_draw_matrices(
+pub fn building_gun_draw_matrices(
     turret_offset: [i32; 3],
     facing: u8,
     barrel_pitch: i8,
@@ -1154,7 +1154,7 @@ pub fn render_vxl_shadow(
     render_legacy_vxl_shadow(vxl, hva, params)
 }
 
-pub(crate) fn render_legacy_vxl_shadow(
+pub fn render_legacy_vxl_shadow(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
@@ -1340,7 +1340,7 @@ pub fn render_vxl(
 
 /// A voxel image rasterized on the CPU, or one for the GPU raster
 /// ([`crate::render::voxel_gpu`]) to draw where it lands.
-pub(crate) enum VoxelImage<'a> {
+pub enum VoxelImage<'a> {
     Cpu(VxlSprite),
     /// An ordinary draw: the VXL, what a CPU raster of it needs, and the
     /// native raster the GPU executes.
@@ -1388,7 +1388,7 @@ impl VoxelImage<'_> {
 
 /// [`render_vxl`] as an image for the GPU raster wherever the native raster
 /// draws it; `hd` is the CPU raster's elsewhere.
-pub(crate) fn voxel_image<'a>(
+pub fn voxel_image<'a>(
     vxl: &'a VxlFile,
     hva: Option<&'a HvaFile>,
     params: &VxlRenderParams,
@@ -1408,7 +1408,7 @@ pub(crate) fn voxel_image<'a>(
 
 /// [`render_vxl`] on the shared `depth` map when depth-tested; None draws on
 /// a clear one. The legacy fallback ignores it, and makes no HD picture.
-pub(crate) fn render_vxl_on(
+pub fn render_vxl_on(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
@@ -1993,13 +1993,6 @@ mod tests {
     }
 }
 
-#[cfg(all(
-    test,
-    any(
-        tests_render_s_z,
-        tests_app_presentation_instances,
-        tests_app_presentation_render
-    )
-))]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "ship_pose_tests.rs"]
-pub(crate) mod ship_pose_tests;
+pub mod ship_pose_tests;

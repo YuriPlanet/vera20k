@@ -79,6 +79,10 @@ impl OrdinaryBridgeHost for Observed<'_, '_> {
 }
 
 impl OrdinaryDamageHost for Observed<'_, '_> {
+    fn collapse_detached_spans(&self) -> bool {
+        self.inner.collapse_detached_spans()
+    }
+
     fn notify_span(&mut self, first: CellCoord, end: CellCoord) -> Result<(), String> {
         self.inner.notify_span(first, end)
     }
@@ -203,9 +207,9 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
             .game_options_mut_for_test()
             .apply_in_game_speed(4)
     );
-    *sim.main_rng = serde_json::from_value(rng.clone()).unwrap();
-    *sim.scenario_rng = serde_json::from_value(rng.clone()).unwrap();
-    *sim.mapgen_rng = serde_json::from_value(rng.clone()).unwrap();
+    sim.main_rng = serde_json::from_value(rng.clone()).unwrap();
+    sim.scenario_rng = serde_json::from_value(rng.clone()).unwrap();
+    sim.mapgen_rng = serde_json::from_value(rng.clone()).unwrap();
     actors
 }
 

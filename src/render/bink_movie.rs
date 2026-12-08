@@ -131,7 +131,7 @@ impl BinkMovieSurface {
     }
 
     /// Keep a blurred copy of each frame from now on, or drop it.
-    pub(crate) fn show_backdrop(&mut self, gpu: &GpuContext, batch: &BatchRenderer, shown: bool) {
+    pub fn show_backdrop(&mut self, gpu: &GpuContext, batch: &BatchRenderer, shown: bool) {
         if !shown {
             self.backdrop = None;
         } else if self.backdrop.is_none() {
@@ -140,7 +140,7 @@ impl BinkMovieSurface {
         }
     }
 
-    pub(crate) fn backdrop(&self) -> Option<&MovieBackdrop> {
+    pub fn backdrop(&self) -> Option<&MovieBackdrop> {
         self.backdrop.as_ref()
     }
 
@@ -184,7 +184,7 @@ impl BinkMovieSurface {
 
     /// BinkPause(0) at 0x1000A5C5 invalidates the clock; the next BinkWait
     /// starts timing from the frame already on screen.
-    pub(crate) fn resume_clock(&mut self) {
+    pub fn resume_clock(&mut self) {
         self.clock.reanchor(self.current_frame);
     }
 
@@ -196,7 +196,7 @@ impl BinkMovieSurface {
         self.step_with_sound(gpu, elapsed_secs, MovieSoundTiming::Silent)
     }
 
-    pub(crate) fn step_with_sound(
+    pub fn step_with_sound(
         &mut self,
         gpu: &GpuContext,
         elapsed_secs: f64,
@@ -214,7 +214,7 @@ impl BinkMovieSurface {
     }
 
     /// Decode in order and upload the last of the requested frames.
-    pub(crate) fn advance_frames(
+    pub fn advance_frames(
         &mut self,
         gpu: &GpuContext,
         due: usize,
@@ -318,7 +318,7 @@ fn write_frame_rgba(frame: &BinkFrame, out: &mut [u8]) {
     }
 }
 
-pub(crate) enum MovieSoundTiming {
+pub enum MovieSoundTiming {
     Silent,
     Playing,
     /// Real PCM delivered before the mixer started inserting silence.
@@ -328,7 +328,7 @@ pub(crate) enum MovieSoundTiming {
 /// BINKW32 BinkWait (0x1000A3C0) compares integer millisecond deadlines
 /// measured from one clock origin. Frame zero was decoded when the movie opened.
 #[derive(Default)]
-pub(crate) struct BinkFrameClock {
+pub struct BinkFrameClock {
     elapsed: Duration,
     baseline_frame: usize,
 }
@@ -339,7 +339,7 @@ impl BinkFrameClock {
         self.baseline_frame = decoded_frames - 1;
     }
 
-    pub(crate) fn frames_due(
+    pub fn frames_due(
         &mut self,
         elapsed: Duration,
         decoded_frames: usize,
