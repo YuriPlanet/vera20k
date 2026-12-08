@@ -17,7 +17,7 @@ use super::ResolvedTerrainCell;
 use crate::util::synced::ChunkedVec;
 
 #[derive(Debug, Clone)]
-pub(super) struct TerrainCells {
+pub struct TerrainCells {
     cells: ChunkedVec<ResolvedTerrainCell>,
     /// The recalc's private copy of one cell, by index.
     shadow: Option<(usize, ResolvedTerrainCell)>,
@@ -44,7 +44,7 @@ impl TerrainCells {
         self.cells.len()
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
 

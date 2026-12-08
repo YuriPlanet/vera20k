@@ -4,9 +4,9 @@
 //! next neighbor lookup. Membership is the live tile identity; no separate
 //! visited set may replace it. The host retains real/dummy allocation identity.
 
-pub(crate) type Coord = (i16, i16);
+pub type Coord = (i16, i16);
 
-pub(crate) trait IsoTileFloodHost {
+pub trait IsoTileFloodHost {
     type Cell: Copy;
     type Error;
 
@@ -33,7 +33,7 @@ enum Frame {
 
 /// Explicit depth-first frames preserve native recursion order without tying
 /// the connected terrain region's size to the Rust call-stack capacity.
-pub(crate) fn replace_connected<H: IsoTileFloodHost>(
+pub fn replace_connected<H: IsoTileFloodHost>(
     host: &mut H,
     requested: Coord,
     replacement: i32,

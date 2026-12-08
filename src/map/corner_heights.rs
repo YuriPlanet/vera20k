@@ -376,7 +376,7 @@ impl CornerGrid {
     }
 
     /// Every corner's height, row by row.
-    pub(crate) fn heights(&self) -> Vec<i32> {
+    pub fn heights(&self) -> Vec<i32> {
         self.corners.iter().map(|c| c.height).collect()
     }
 }

@@ -30,7 +30,7 @@ use crate::rules::tiberium_type::{TiberiumTypeId, TiberiumTypeRegistry};
 use crate::util::direction::DIRECTION_DELTAS;
 
 /// `CellClass+0x44` of a cell without an overlay.
-pub(crate) const NO_OVERLAY: i32 = -1;
+pub const NO_OVERLAY: i32 = -1;
 
 const MARK_MAX_SLOPE: u8 = 4;
 /// `0x005FC5DD`: the one identity the slope gate admits on any slope
@@ -59,14 +59,14 @@ const fn overlay_mark_accepts_slope(overlay_id: u8, slope: u8) -> bool {
 /// `+0xFC` CrateImg and `+0xF8` WoodCrateImg, as overlay indices. A pointer
 /// comparison of types is an index comparison here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct MarkCrateImages {
-    pub(crate) water: Option<u8>,
-    pub(crate) crate_img: Option<u8>,
-    pub(crate) wood: Option<u8>,
+pub struct MarkCrateImages {
+    pub water: Option<u8>,
+    pub crate_img: Option<u8>,
+    pub wood: Option<u8>,
 }
 
 impl MarkCrateImages {
-    pub(crate) fn resolve(rules: &CrateRules, registry: &OverlayTypeRegistry) -> Self {
+    pub fn resolve(rules: &CrateRules, registry: &OverlayTypeRegistry) -> Self {
         let index =
             |name: &Option<String>| name.as_deref().and_then(|name| registry.id_for_name(name));
         Self {
@@ -79,26 +79,26 @@ impl MarkCrateImages {
 
 /// One Mark of an Overlay its caller constructed and revealed.
 #[derive(Clone, Copy)]
-pub(crate) struct OverlayMarkRequest<'a> {
+pub struct OverlayMarkRequest<'a> {
     /// `OverlayTypeClass+0x294` (ArrayIndex) of `OverlayClass+0xAC`.
-    pub(crate) overlay_id: u8,
-    pub(crate) flags: &'a OverlayTypeFlags,
+    pub overlay_id: u8,
+    pub flags: &'a OverlayTypeFlags,
     /// The packed cell `this->vt+0x1B8` reports (`0x005FC5A6`).
-    pub(crate) cell: (i16, i16),
+    pub cell: (i16, i16),
     /// `ObjectClass+0x9C..0xA4` Location, set by Unlimbo from the
     /// constructor's center or Building's requested coordinate. Only the
     /// CellAnim branch reads it.
-    pub(crate) location: [i32; 3],
-    pub(crate) registry: &'a OverlayTypeRegistry,
+    pub location: [i32; 3],
+    pub registry: &'a OverlayTypeRegistry,
     /// `None` only for focused crate fixtures that bind no RuleSet: the
     /// Land-5 germination and the CellAnim tint then find no class.
-    pub(crate) tiberium_types: Option<&'a TiberiumTypeRegistry>,
-    pub(crate) crate_images: MarkCrateImages,
+    pub tiberium_types: Option<&'a TiberiumTypeRegistry>,
+    pub crate_images: MarkCrateImages,
 }
 
 /// How Mark returned; each caller maps it onto its Overlay's lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OverlayMarkOutcome {
+pub enum OverlayMarkOutcome {
     /// `0x005FC5DD..0x005FC5E3`: false before any write. The Overlay stays
     /// revealed and registered; Mark calls no UnInit.
     SlopeRefused,
@@ -112,22 +112,22 @@ pub(crate) enum OverlayMarkOutcome {
 
 /// The CellAnim `OverlayClass::Mark @ 0x005FD112..0x005FD1F4` constructs.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct OverlayCellAnim<'a> {
+pub struct OverlayCellAnim<'a> {
     /// `OverlayTypeClass+0x29C` CellAnim.
-    pub(crate) anim: &'a str,
+    pub anim: &'a str,
     /// The Overlay's Location; the host samples `MapClass @ 0x00578080`'s
     /// ground height there for the constructor's Z.
-    pub(crate) location: [i32; 3],
+    pub location: [i32; 3],
     /// The constructor's X/Y: Location plus `0x180` (`0x005FD171..0x005FD177`).
-    pub(crate) anim_xy: [i32; 2],
+    pub anim_xy: [i32; 2],
     /// The CellClass Mark resolved; the tint copies its `+0x10A`.
-    pub(crate) cell: NativeCellIdentity,
+    pub cell: NativeCellIdentity,
 }
 
 /// The CellClass surface `OverlayClass::Mark` reads and writes, and the
 /// owners it calls. Real cells and the shared dummy keep their own identity,
 /// data and slope; a write to the dummy is a write to the dummy.
-pub(crate) trait OverlayMarkHost {
+pub trait OverlayMarkHost {
     type Error;
     type CellAnim;
 
@@ -214,7 +214,7 @@ pub(crate) trait OverlayMarkHost {
 
 /// Run `OverlayClass::Mark @ 0x005FC570` after the base Mark and the
 /// `MARK_DOWN` gate (`0x005FC57D..0x005FC597`).
-pub(crate) fn mark_overlay<H: OverlayMarkHost>(
+pub fn mark_overlay<H: OverlayMarkHost>(
     host: &mut H,
     request: &OverlayMarkRequest<'_>,
 ) -> Result<OverlayMarkOutcome, H::Error> {

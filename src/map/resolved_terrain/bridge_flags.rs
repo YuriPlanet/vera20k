@@ -54,7 +54,7 @@ impl RealCellBridgeFlags0x1180 {
             && self.flags_or_unallocated.len() == grid.cells.len()
     }
 
-    pub(crate) fn set_allocated_cell(&mut self, index: usize, flags: u32) {
+    pub fn set_allocated_cell(&mut self, index: usize, flags: u32) {
         let Some(slot) = self.flags_or_unallocated.get_mut(index) else {
             debug_assert!(false, "real-cell bridge flag update index must be in range");
             return;
@@ -292,7 +292,7 @@ impl ResolvedTerrainGrid {
         Some((deck - crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS as i16) as u8)
     }
 
-    pub(crate) fn set_authored_high_bridge_deck(&mut self, anchor: NativeCellIdentity, deck: i16) {
+    pub fn set_authored_high_bridge_deck(&mut self, anchor: NativeCellIdentity, deck: i16) {
         if let NativeCellIdentity::Real(index) = anchor
             && let Some(cell) = self.cells.get_mut(index)
         {
@@ -303,7 +303,7 @@ impl ResolvedTerrainGrid {
         }
     }
 
-    pub(crate) fn corrected_high_bridge_deck_at(&self, cell: NativeCellIdentity) -> Option<i16> {
+    pub fn corrected_high_bridge_deck_at(&self, cell: NativeCellIdentity) -> Option<i16> {
         let NativeCellIdentity::Real(index) = cell else {
             return None;
         };
@@ -342,10 +342,7 @@ impl ResolvedTerrainGrid {
     /// Apply one represented runtime `SetBridgeDirection_*` flag transaction
     /// through the same real-or-dummy seam used by map load.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn apply_runtime_bridge_flag_stamp(
-        &mut self,
-        stamp: BridgeFlagStamp,
-    ) -> Vec<(usize, u32)> {
+    pub fn apply_runtime_bridge_flag_stamp(&mut self, stamp: BridgeFlagStamp) -> Vec<(usize, u32)> {
         apply_native_bridge_flag_stamp_to_parts(
             self.cells.all_mut(),
             self.width,
@@ -431,7 +428,7 @@ impl ResolvedTerrainGrid {
     /// Project a runtime bridge-overlay identity write into the bridge layer
     /// and deck that pathing and bridge damage read. OverlayGrid owns the
     /// identity itself; a non-bridge identity changes nothing here.
-    pub(crate) fn set_runtime_overlay_bridge_identity(&mut self, rx: u16, ry: u16, overlay_id: u8) {
+    pub fn set_runtime_overlay_bridge_identity(&mut self, rx: u16, ry: u16, overlay_id: u8) {
         if !crate::rules::overlay_types::is_bridge_overlay_index(overlay_id) {
             return;
         }
@@ -455,7 +452,7 @@ impl ResolvedTerrainGrid {
     /// One original586BF0 write through packed fixed lookup. Missing slots
     /// publish their requested coordinate and mutate the retained shared dummy.
     /// Other real flag bits are preserved; no topology/zone rebuild is implied.
-    pub(crate) fn apply_bridge_gap_flag_write(
+    pub fn apply_bridge_gap_flag_write(
         &mut self,
         coord: (i16, i16),
         horizontal: bool,
@@ -479,7 +476,7 @@ impl ResolvedTerrainGrid {
         }
     }
 
-    pub(crate) fn bridge_flag_authority_matches_shape(
+    pub fn bridge_flag_authority_matches_shape(
         &self,
         authority: &RealCellBridgeFlags0x1180,
     ) -> bool {
@@ -489,7 +486,7 @@ impl ResolvedTerrainGrid {
     /// Restore serialized real CellClass values by aligned direct writes.
     /// This deliberately never performs a MapClass lookup or setter call, so
     /// native-unallocated slots cannot stamp or mutate the shared dummy.
-    pub(crate) fn restore_real_cell_bridge_flags_0x1180(
+    pub fn restore_real_cell_bridge_flags_0x1180(
         &mut self,
         authority: &RealCellBridgeFlags0x1180,
     ) -> bool {

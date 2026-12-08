@@ -1,0 +1,71 @@
+[package]
+name = "vera20k-map"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's maps: map files, terrain, theaters, triggers, the skirmish modes and the random map generator"
+publish = false
+# The manifest sits in `src/map/` and the library root declares the `map`
+# module, so rustc names every file `src/map/...` and every test `map::...`,
+# as when this was a module of the engine; the skirmish modes and the map
+# generator's RNG receipt keep their files in `src/`. The build script emits
+# the test group cfgs (tools/README.md, "Test groups").
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+map = ["map", "skirmish_modes", "rng_continuation"]
+
+[features]
+# Browser builds: the archive reads hand out owned bytes there.
+wasm = ["vera20k-util/wasm", "vera20k-rules/wasm"]
+# The browser's online play: the map cache and received maps live in the
+# page's storage (`map::source::cache`).
+wasm-net = ["wasm", "vera20k-util/wasm-net"]
+# Test fixtures and helpers the engine's and the client's tests share; their
+# dev-dependencies enable it.
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-map = []
+
+[dependencies]
+vera20k-util = { path = "../util" }
+vera20k-rules = { path = "../rules" }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+# musl's libm in plain Rust: the same transcendental results on every target,
+# for the few native atan/ln calls whose results reach shared state (the random
+# map generator, `map::rmg::x87`).
+libm = "0.2.16"
+
+# `O_NOFOLLOW` when the map cache opens its files (`map::source::cache`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# The features the workspace's test build enables on the layers below, so
+# this crate's own test run shares that build of them.
+vera20k-util = { path = "../util", features = ["test-support"] }
+vera20k-rules = { path = "../rules", features = ["test-support"] }
+# Native binary64 test values must survive their JSON decimal transport exactly.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+# Temporary folders for the installed-map tests (`map::installed`).
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

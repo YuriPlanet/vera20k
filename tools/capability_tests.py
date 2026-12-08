@@ -102,6 +102,14 @@ CAPABILITIES: tuple[Capability, ...] = (
         focus=("perf_recorder",),
     ),
     Capability(
+        "unit-ai-split",
+        ("unit-ai-split",),
+        "Nanosecond splits of the AI visit, the state hash and per-cell "
+        "arrival in sim-bench's frame profile (core's unit-ai-split, with its "
+        "telemetry); compilation coverage.",
+        test=False,
+    ),
+    Capability(
         "video",
         ("video",),
         "Replay to MP4: the hidden --replay-video run, its ffmpeg encoder, "

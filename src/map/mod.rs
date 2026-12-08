@@ -15,14 +15,14 @@
 //! - trigger_runtime (runtime evaluation) lives in sim/ — map/ only holds static definitions
 
 pub mod actions;
-pub(crate) mod authored_overlay;
+pub mod authored_overlay;
 pub mod basic;
 pub mod bridge_facts;
 pub mod bridge_pavement;
 pub mod bridge_rim_tiles;
 pub mod campaign_manifest;
 pub mod cell_index;
-pub(crate) mod construction_trace;
+pub mod construction_trace;
 pub mod corner_heights;
 pub mod scenario_menu;
 pub mod scenario_sources;
@@ -34,15 +34,14 @@ pub mod events;
 pub mod ext_module_pack;
 pub mod houses;
 pub mod installed;
-pub(crate) mod iso_tile_flood;
+pub mod iso_tile_flood;
 pub mod lat;
 pub mod lighting;
 pub mod map_export;
 pub mod map_file;
 pub mod overlay;
-pub(crate) mod overlay_mark;
-pub(crate) mod packed;
-pub(crate) mod zone_build;
+pub mod overlay_mark;
+pub mod packed;
 pub mod playfield;
 pub mod preview;
 pub mod ranking;
@@ -51,14 +50,15 @@ pub mod rmg;
 pub mod tags;
 pub mod terrain;
 pub mod theater;
-pub(crate) mod tiberium_cell;
+pub mod tiberium_cell;
 pub mod tile_variant_selector;
 pub mod triggers;
 pub mod tube_facts;
 pub mod tubes;
 pub mod variable_names;
+pub mod voxel_slope;
 pub mod waypoints;
-pub(crate) mod voxel_slope;
+pub mod zone_build;
 // Future modules — uncomment as implemented:
 // pub mod cell;
 

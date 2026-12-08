@@ -136,7 +136,7 @@ impl TheaterTileBlocks {
         self.blocks.len()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
     }

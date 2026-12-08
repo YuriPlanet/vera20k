@@ -557,9 +557,9 @@ impl RmgOptions {
 pub struct ShareVersion(pub [u8; 3]);
 
 impl ShareVersion {
-    /// This build's package version, each part held to a byte.
+    /// This build's game version, each part held to a byte.
     pub fn this_build() -> Self {
-        let mut parts = env!("CARGO_PKG_VERSION")
+        let mut parts = crate::util::version::GAME_VERSION
             .split(['.', '-', '+'])
             .map(|part| part.parse::<u32>().map_or(0, |part| part.min(255) as u8));
         Self(std::array::from_fn(|_| parts.next().unwrap_or(0)))
@@ -786,5 +786,12 @@ mod tests {
         let options = RmgOptions::default();
         assert_eq!(options.seed, -1);
         assert_eq!(options.seed_u16(), 0, "-1 must not wrap to 0xFFFF");
+    }
+
+    #[test]
+    fn share_version_tracks_the_root_game_version() {
+        let version = ShareVersion::this_build();
+        assert_eq!(version.to_string(), crate::util::version::GAME_VERSION);
+        assert_ne!(version.0, [0, 1, 0]);
     }
 }
