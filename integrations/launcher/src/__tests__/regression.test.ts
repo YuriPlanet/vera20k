@@ -717,6 +717,7 @@ describe('Frontend regression suite', () => {
       (b) => b.dataset.top
     );
     expect(topTabIds).toEqual(['campaign', 'skirmish', 'multiplayer', 'library', 'replays']);
+    expect(document.getElementById('cmd-palette-btn')).toBeNull();
 
     // 2. Sub-bar visible on multi-tab sections, auto-hidden on single-view sections
     const subBar = document.getElementById('sub-bar')!;

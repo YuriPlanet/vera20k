@@ -19895,7 +19895,6 @@ function wireStaticListeners(): void {
     e.stopPropagation();
     toggleLangMenu();
   });
-  document.getElementById('cmd-palette-btn')?.addEventListener('click', openCommandPalette);
   document.getElementById('top-auth-btn')?.addEventListener('click', () => openOnlineAuthModal());
   document.getElementById('ctab-lobby')?.addEventListener('click', () => setChatChannel('lobby'));
   document.getElementById('ctab-room')?.addEventListener('click', () => setChatChannel('room'));
