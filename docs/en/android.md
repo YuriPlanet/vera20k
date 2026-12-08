@@ -12,10 +12,21 @@ still separate this from a release.
 
 ## Layout
 
-Android's activity, Java/Kotlin bridges and native libraries live in `android/`,
-which is both the `vera20k-android` Cargo package and the Gradle project root.
-The platform-neutral queues they feed (`src/util/android_*`) live in the shared
-crate so desktop builds compile them with no hooks installed.
+The Android port spans two repositories. This one, the engine, holds the Rust
+side: the two native libraries in `android/lib_main/` and `android/lib_mappic/`,
+and the platform-neutral queues they feed (`src/util/android_*`), which live in
+the shared crate so desktop builds compile them with no hooks installed. The
+[Android shell](https://github.com/YuriPlanet/vera20k-shell) holds the Gradle project in its `android/`: the Kotlin
+runtime the native code calls (`android/vera-activity/`), the stand-alone APK
+(`android/app/`), the resources and branding, and the APK's build and release.
+In the table and below, paths under `android/vera-activity/`, `android/app/` and
+`android/tools/` are in the shell repository.
+
+The two halves meet in a contract of names: the native library exports JNI
+methods bound to `org.vera20k.VeraActivity`, `MapPictureService` and
+`VeraHeadless`, and calls named Kotlin methods back. A change to that bridge
+lands here first, then in the shell, and in every other app that embeds its own
+copy of the Kotlin runtime (the VERA20K launcher's Android app does).
 
 | Path | What it is |
 |---|---|
@@ -44,20 +55,21 @@ itself, and `MapPictureService` loads `libvera20k_mappic.so` the same way.
 
 ## Official release APKs
 
-From v0.4.8, [download the Android ARM64 APK](https://vera20k.org/download/android)
-for 64-bit ARM phones and tablets. The GitHub release carries the same
-`vera20k-<version>-android-arm64.apk`. Open it to install VERA20K, then
-choose **Import Game Files** and select your retail game folder. To update an
-official installation, open the newer APK on the same device. Android checks
-the signing certificate and keeps the app's files and settings.
+The Android ARM64 APK for 64-bit ARM phones and tablets is released from the
+[Android shell's releases](https://github.com/YuriPlanet/vera20k-shell/releases), not with this repository's desktop
+installers. Open it to install VERA20K, then choose **Import Game Files** and
+select your retail game folder. To update an official installation, open the
+newer APK on the same device. Android checks the signing certificate and keeps
+the app's files and settings.
 
-The Release workflow uses the shipping native libraries and Gradle's release
-build. The maintainer approves signing in the `android-signing` environment
-on `main`. To build a signed APK for device testing without publishing a release,
-run `gh workflow run android-release.yml --ref main` and download the
-`android-arm64` artifact after signing.
+The shell's `android-release.yml` packages the tag of a published engine
+release on `main` (a stable `vX.Y.Z` or a dev build's tag) at its exact commit,
+with the shipping native libraries and Gradle's release build; the maintainer
+approves signing in that repository's `android-signing` environment on `main`.
 Dev builds and stable releases use the same signing key and package ID
-(`org.vera20k`). Promotion publishes the exact APK tested in the dev build.
+(`org.vera20k`). Each tag is packaged on its own: a dev build's APK is a
+pre-release there, and a stable tag's is a draft until it has been tested as
+below and published.
 
 Before promoting a candidate, use an ARM64 device to check a fresh install,
 a game-file import and a match. Then install the candidate over an older
@@ -70,62 +82,38 @@ want to keep.
 
 ## Building
 
-For a test build, run **Android ARM64 APK** in GitHub Actions and download
-`vera20k-android-arm64-debug.apk` from the run's artifacts. Each run uses a fresh
-debug signing key. Switching between these builds requires uninstalling the previous
-copy, which removes its app data, including imported game files.
+This repository builds the two native libraries; the [Android shell](https://github.com/YuriPlanet/vera20k-shell)
+packages them into an APK. Its `android/README.md` has the whole recipe, and its
+**Android ARM64 APK** workflow builds a test APK against any engine branch, tag
+or commit. Its `android/scripts/build-native.sh` runs the two commands below in
+the engine checkout named by `VERA_ENGINE_DIR`.
 
-Prerequisites: `platforms;android-36`, `build-tools;36.1.0`, `ndk;28.2.13676358`,
-`cargo-ndk`, a JDK 17+ that `JAVA_HOME` and `PATH` agree on. The Gradle wrapper
-is committed, so no separate Gradle install is needed — the first `gradlew` run
-downloads the distribution it pins.
+Prerequisites: `ndk;28.2.13676358`, `cargo-ndk`, and the `aarch64-linux-android`
+Rust target. Run from this repository's root, with `ANDROID_NDK_HOME` pointing
+at that NDK and `<jniLibs>` the folder the libraries should land in (the shell's
+`android/vera-activity/src/main/jniLibs`):
 
-Run every command below from the repository root.
-
-```powershell
-# 0. Once per checkout. AGP only auto-generates a debug keystore at
-#    %USERPROFILE%\.android, and build.gradle.kts points it into the checkout
-#    instead, so it has to be created here. android/.android/ is git-ignored.
-New-Item -ItemType Directory -Force android\.android | Out-Null
-keytool -genkeypair -keystore android\.android\debug.keystore `
-  -storepass android -alias androiddebugkey -keypass android `
-  -keyalg RSA -keysize 2048 -validity 10000 `
-  -dname "CN=Android Debug,O=Android,C=US"
-rustup target add aarch64-linux-android
-
-# 1. Native library for one ABI. Shipping strips symbols: an unstripped Rust
-#    .so is commonly 100 MB+.
+```bash
+# 1. The game's library for one ABI. Shipping strips symbols (an unstripped
+#    Rust .so is commonly 100 MB+) and leaves the dev overlays out.
 #    --platform 26 is required, not cosmetic: cpal's AAudio backend links
 #    -laaudio, which only exists in the NDK sysroot from API 26, and
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
-$env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features
+CARGO_PROFILE_SHIPPING_STRIP=symbols cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-android --no-default-features
 
-# 1b. The map-picture helper library, in a Cargo run of its own: in one with
-#     the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-mappic
-
-# 2. Package. Point android\local.properties at the SDK first:
-#    sdk.dir=D\:\\Programming\\android-sdk
-android\gradlew.bat -p android :app:assembleDebug
+# 2. The map-picture helper library, in a Cargo run of its own: in one with
+#    the game's library it would get that library's 27 MB of fallback fonts.
+cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-mappic
 ```
 
-For faster local iteration, use `--profile fast` with `:app:assembleDebug`.
-The recipe above gives the debug APK shipping-optimized native libraries. Remove
-`android/app/build/outputs/apk` and `android/app/build/intermediates/merged_native_libs`
-when a rebuild must repackage the native library: Gradle otherwise keeps the
-previous `.so`. A `cargo check` that prints `Finished` in under a second means
-Cargo did not see the edit — touch the file and check again before trusting a
-device build.
-
-`x86_64` is only for the emulator; install `x86_64-linux-android` with `rustup`
-and add `-t x86_64` when you need it. Drop it for releases. On macOS/Linux, use
-`mkdir -p android/.android`, forward-slash paths, a shell environment assignment
-for `CARGO_PROFILE_SHIPPING_STRIP`, and
-`./android/gradlew -p android :app:assembleDebug`.
+For faster local iteration, use `--profile fast` (and keep the default
+features). A `cargo check` that prints `Finished` in under a second means Cargo
+did not see the edit — touch the file and check again before trusting a device
+build. `x86_64` is only for the emulator; install `x86_64-linux-android` with
+`rustup` and add `-t x86_64` when you need it.
 
 ### Build caches across checkouts
 
@@ -440,7 +428,8 @@ A guest also needs the host's map in its own map library.
   the next import, not at start-up: a sweep at start-up would have to hold
   the import's admission, and an import begun meanwhile would not start.
 
-Run the import regression tests with `./android/gradlew -p android :vera-activity:testDebugUnitTest`
+Run the import regression tests in the Android shell with
+`./android/gradlew -p android :vera-activity:testDebugUnitTest`
 (`android\\gradlew.bat -p android :vera-activity:testDebugUnitTest` on Windows).
 
 ## Launching a match from a launcher
@@ -492,12 +481,16 @@ Intent(action = "org.vera20k.action.SPAWN")
   loop), so every launch is a cold start of `:game`.
 - **Without the extra** nothing changes: the menu, import and mods work as before.
 
-An embedding Gradle project includes the library with
-`include(":vera-activity")` and
-`project(":vera-activity").projectDir = file("<engine>/android/vera-activity")`,
-adds `implementation(project(":vera-activity"))`, sets
-`manifestPlaceholders["veraGameProcess"] = ":game"`, and gets the Rust
-libraries from the same `jniLibs/` directory the cargo-ndk commands above fill.
+An embedding app keeps its own copy of the `vera-activity` module (the
+[Android shell](https://github.com/YuriPlanet/vera20k-shell) has the reference copy; the VERA20K launcher keeps
+another) and must keep it in step with the JNI bridge of the engine commit it
+builds against. Its Gradle settings include the module
+(`include(":vera-activity")` and its `projectDir`) and set
+`gradle.extra["veraEngineDir"]` to the engine checkout as a `File`, from which
+the module packages `data/Maps` and `data/Terrain`. The app adds
+`implementation(project(":vera-activity"))`, sets
+`manifestPlaceholders["veraGameProcess"] = ":game"`, and puts the Rust
+libraries in the module's `jniLibs/` with the cargo-ndk commands above.
 
 ## Headless commands from a launcher
 

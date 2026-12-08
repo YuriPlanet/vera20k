@@ -30,6 +30,8 @@ oyuncular söylüyor.
 
 Takıldınız mı? [Yardım sayfasına](https://vera20k.org/tr/help) göz atın.
 
+64 bit ARM işlemcili bir Android telefon veya tablet mi kullanıyorsunuz? v0.4.8'den itibaren APK'yı [Android sürümleri](https://github.com/YuriPlanet/vera20k-shell/releases) sayfasından indirebilirsiniz.
+
 Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sürümünü](https://gitee.com/chumenzuoguai/vera20k-switch/releases) deneyin.
 
 HarmonyOS PC kullanıyorsanız IChuJianI'nin resmî olmayan [HRA20K sürümünü](https://github.com/IChuJianI/HRA20K/releases) deneyin.
@@ -65,6 +67,15 @@ Bu ayrım deterministik oynanışı destekler.
 Oklar veri akışını gösterir:
 
 ![Uygulama simülasyona komut gönderir ve dünya durumunu alır; görüntülemeye çizim verilerini gönderir.](../images/architecture.tr.png)
+
+### Motor ve platform kabukları
+
+Bu depo motordur. Her platform için yalnızca Rust giriş noktasını ve platform köprüsünün yerel yarısını içerir; platform uygulaması içermez. Platform kabuğu, uygulamayı motorun etrafında oluşturur: platform projesi, motorun çağırdığı platform dilindeki kod (Kotlin, Swift, ArkTS vb.), simgeler ve diğer uygulama varlıkları, paketleme, imzalama ve uygulamanın sürümleri.
+
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) resmî kabukları barındırır: şimdilik Android; iOS, HarmonyOS, Nintendo Switch ve ARM üzerinde Linux planlanıyor.
+- Motoru gömen diğer uygulamalar, örneğin VERA20K başlatıcısının Android uygulaması, kendi başına birer kabuktur ve doğrudan bu depoya göre derlenir.
+
+Windows, macOS ve Linux masaüstü yükleyicileri hâlâ burada derlenir.
 
 ## Derleme ve çalıştırma
 
