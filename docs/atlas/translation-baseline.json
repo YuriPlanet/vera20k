@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-07",
+  "generated": "2026-12-08",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -1731,6 +1731,16 @@
       "source": "en/wasm.md",
       "sourceHash": "b9b830ffcc3e79e986f3d04fb8e03b69a98879edee8ac1498e92cd2d6847a785",
       "translationHash": "4fb59558861a4b8db85d5aca9f1d8791bb87a47da8c1237461be4e12751f738e"
+    },
+    "zh-CN/extra-upgrade-crates.md": {
+      "source": "en/extra-upgrade-crates.md",
+      "sourceHash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
+      "translationHash": "67b0b09f7f9c4a8aab04d70691a83fb175def2dc963e7fadcd442521cee43cf9"
+    },
+    "de/extra-upgrade-crates.md": {
+      "source": "en/extra-upgrade-crates.md",
+      "sourceHash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
+      "translationHash": "049b0f95badbd8f503e55e9e7cff6c3466a8c412530d204acde8b3ba27a2a370"
     }
   }
 }

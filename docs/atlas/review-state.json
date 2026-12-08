@@ -218,6 +218,30 @@
       "updated": "2026-12-06T16:11:59Z",
       "ai": true,
       "human": false
+    },
+    "en/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI review against sim/crates, GameOptions, LAN options and save paths; front matter added and healing/LAN wording clarified",
+      "hash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first disclaimer kept",
+      "hash": "67b0b09f7f9c4a8aab04d70691a83fb175def2dc963e7fadcd442521cee43cf9",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first disclaimer kept",
+      "hash": "049b0f95badbd8f503e55e9e7cff6c3466a8c412530d204acde8b3ba27a2a370",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }
