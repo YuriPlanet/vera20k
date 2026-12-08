@@ -5950,18 +5950,26 @@ describe('Frontend regression suite', () => {
 
     // Selecting Track #3 switches to Circuits and updates badge, pills (including hover classes), credit & header tooltip
     const trackCredit = document.getElementById('ln-music-track-credit')!;
+    const trackLicenseBtn = document.getElementById('ln-music-track-license') as HTMLButtonElement;
     const trackSourceBtn = document.getElementById('ln-music-track-source') as HTMLButtonElement;
     expect(trackCredit.textContent).toContain('vitalezzz');
-    expect(trackCredit.textContent).toContain('CC0 1.0');
+    expect(trackLicenseBtn.textContent).toBe('CC0 1.0');
+    expect(trackLicenseBtn.dataset.url).toBe('https://creativecommons.org/publicdomain/zero/1.0/');
 
     track3Btn.click();
     expect(app.menuMusicController.getTrackIndex()).toBe(2);
     expect(app.menuMusicController.getTrack().title).toBe('Circuits');
     expect(trackBadge.textContent).toContain('3/4 · Circuits');
     expect(trackCredit.textContent).toContain('Alexander Nakarada');
-    expect(trackCredit.textContent).toContain('CC BY 4.0');
+    expect(trackLicenseBtn.textContent).toBe('CC BY 4.0');
+    expect(trackLicenseBtn.dataset.url).toBe('https://creativecommons.org/licenses/by/4.0/');
     expect(trackSourceBtn.textContent).toBe('creatorchords.com');
     expect(trackSourceBtn.dataset.url).toBe('https://creatorchords.com/music/circuits/');
+    mocks.openExternalUrl.mockClear();
+    trackLicenseBtn.click();
+    expect(mocks.openExternalUrl).toHaveBeenLastCalledWith('https://creativecommons.org/licenses/by/4.0/');
+    trackSourceBtn.click();
+    expect(mocks.openExternalUrl).toHaveBeenLastCalledWith('https://creatorchords.com/music/circuits/');
     expect(track1Btn.getAttribute('aria-pressed')).toBe('false');
     expect(track3Btn.getAttribute('aria-pressed')).toBe('true');
     expect(track1Btn.classList.contains('hover:border-[#58adff]/60')).toBe(true);
@@ -5970,14 +5978,17 @@ describe('Frontend regression suite', () => {
     expect(track3Btn.classList.contains('hover:text-white')).toBe(false);
     expect(musicBtn.title).toContain('Circuits [3/4]');
 
-    // Selecting Track #4 switches to Anemo and updates credit source URL
+    // Selecting Track #4 switches to Anemo and updates credit source & license URLs
     track4Btn.click();
     expect(app.menuMusicController.getTrackIndex()).toBe(3);
     expect(app.menuMusicController.getTrack().title).toBe('Anemo');
     expect(trackBadge.textContent).toContain('4/4 · Anemo');
     expect(trackCredit.textContent).toContain('Alexander Nakarada');
-    expect(trackCredit.textContent).toContain('CC BY 4.0');
+    expect(trackLicenseBtn.textContent).toBe('CC BY 4.0');
+    expect(trackLicenseBtn.dataset.url).toBe('https://creativecommons.org/licenses/by/4.0/');
     expect(trackSourceBtn.dataset.url).toBe('https://creatorchords.com/music/anemo/');
+    trackSourceBtn.click();
+    expect(mocks.openExternalUrl).toHaveBeenLastCalledWith('https://creatorchords.com/music/anemo/');
     expect(musicBtn.title).toContain('Anemo [4/4]');
 
     // Disabling the optional toggle while on Anemo cleanly returns to Track #1 (1/2) and hides extra pills

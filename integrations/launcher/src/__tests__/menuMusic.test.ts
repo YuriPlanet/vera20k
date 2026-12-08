@@ -880,6 +880,97 @@ describe('MenuMusicController', () => {
     }
   });
 
+  it('evicts superseded in-flight blob fetches on rapid skips (out-of-order settlement) and on mute/pause', async () => {
+    const origFetch = globalThis.fetch;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const resolvers = new Map<string, () => void>();
+    const activeBlobs = new Set<string>();
+    const createdForUrls: string[] = [];
+    let blobSeq = 0;
+
+    globalThis.fetch = vi.fn((url: string | URL) => {
+      const s = String(url);
+      if (s.includes('circuits.mp3') || s.includes('anemo.mp3')) {
+        return new Promise((resolve) => {
+          resolvers.set(s, () =>
+            resolve({
+              ok: true,
+              blob: async () => new Blob([s], { type: 'audio/mpeg' }),
+            })
+          );
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        blob: async () => new Blob([s], { type: 'audio/mpeg' }),
+      });
+    }) as unknown as typeof fetch;
+
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      const b = `blob:tauri://localhost/race-${++blobSeq}`;
+      activeBlobs.add(b);
+      createdForUrls.push(`${b}:${blob.size}`);
+      return b;
+    });
+    URL.revokeObjectURL = vi.fn((u: string) => {
+      activeBlobs.delete(u);
+    });
+
+    try {
+      let fake!: FakeAudio;
+      const ctrl = new MenuMusicController({
+        includeExtraTracks: true,
+        createAudio: (src) => {
+          fake = new FakeAudio(src);
+          return fake;
+        },
+        preloadBlob: true,
+        fadeInMs: 0,
+        fadeOutMs: 0,
+      });
+
+      ctrl.applyConfig(true, 40);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTrack().id).toBe('claimed-by-the-void');
+      expect(activeBlobs.size).toBeLessThanOrEqual(2);
+
+      // Rapid skip: click Track #3 (circuits) then Track #4 (anemo) while BOTH are still pending
+      ctrl.selectTrack(2, true);
+      ctrl.selectTrack(3, true);
+      const countBeforeLateSettle = createdForUrls.length;
+
+      // Track #3 settles FIRST (before Track #4): must be discarded without allocating a blob URL
+      resolvers.get('/assets/audio/circuits.mp3')?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(createdForUrls.length).toBe(countBeforeLateSettle);
+      expect(activeBlobs.size).toBeLessThanOrEqual(2);
+
+      // Muting while Track #4 is still in flight cancels its pending preload so late resolution allocates no blob
+      ctrl.applyConfig(false, 40);
+      resolvers.get('/assets/audio/anemo.mp3')?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(createdForUrls.length).toBe(countBeforeLateSettle);
+      expect(activeBlobs.size).toBeLessThanOrEqual(2);
+
+      // Re-enabling starts a fresh fetch for Track #4, and pausing mid-fetch also drops it cleanly
+      resolvers.clear();
+      ctrl.applyConfig(true, 40);
+      ctrl.setPaused('engine-running', true);
+      resolvers.get('/assets/audio/anemo.mp3')?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(createdForUrls.length).toBe(countBeforeLateSettle);
+      expect(activeBlobs.size).toBeLessThanOrEqual(2);
+
+      ctrl.dispose();
+      expect(activeBlobs.size).toBe(0);
+    } finally {
+      globalThis.fetch = origFetch;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
   it('toggles optional bonus tracks via setTracks() without interrupting core tracks and falls back to track #1 when disabling a playing bonus track', async () => {
     let fake!: FakeAudio;
     const origFetch = globalThis.fetch;

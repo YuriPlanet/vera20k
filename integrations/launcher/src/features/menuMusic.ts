@@ -332,6 +332,8 @@ export class MenuMusicController {
 
     if (!nextShouldPlay) {
       this.pendingLoadLogicalSrc = null;
+      this.cancelPendingBlobPreloads();
+      this.evictUnusedBlobs();
       this.clearGestureUnlock();
       this.clearDuck();
       if (prevShouldPlay || (this.audio && !this.audio.paused && !this.fadingOut)) {
@@ -370,6 +372,8 @@ export class MenuMusicController {
     const nextShouldPlay = this.shouldPlay();
     if (prevShouldPlay && !nextShouldPlay) {
       this.pendingLoadLogicalSrc = null;
+      this.cancelPendingBlobPreloads();
+      this.evictUnusedBlobs();
       this.clearGestureUnlock();
       this.clearDuck();
       this.fadeOutAndPause();
@@ -503,6 +507,15 @@ export class MenuMusicController {
     return p;
   }
 
+  private cancelPendingBlobPreloads(): void {
+    if (!this.useBlobPreload || this.disposed) return;
+    for (const logicalSrc of Array.from(this.blobPreloadPromises.keys())) {
+      if (!this.blobUrls.has(logicalSrc)) {
+        this.blobPreloadPromises.delete(logicalSrc);
+      }
+    }
+  }
+
   private evictUnusedBlobs(): void {
     if (!this.useBlobPreload || this.disposed) return;
     if (this.blobUrls.size === 0 && this.blobPreloadPromises.size === 0) return;
@@ -605,6 +618,7 @@ export class MenuMusicController {
           // ignore
         }
       }
+      this.evictUnusedBlobs();
       void this.resolvePlaybackSrc(track.src).then((resolvedSrc) => {
         if (this.pendingLoadLogicalSrc === track.src && mySeq === this.seq) {
           this.pendingLoadLogicalSrc = null;

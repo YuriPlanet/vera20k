@@ -180,13 +180,14 @@ export function formatMenuMusicTrackCredit(track: MenuMusicTrack, lang: UiLang):
   if (!track.artist) return '';
   const prefix = pickLang(lang, 'Credit: ', '署名：', 'Urheber: ', 'เครดิต: ', 'Ghi công: ');
   const parts = [`${prefix}${track.artist}`];
-  if (track.license) parts.push(track.license);
+  if (track.license && !track.licenseUrl) parts.push(track.license);
   return parts.join(' · ');
 }
 
 export function syncMenuMusicTrackCreditEl(root: ParentNode, track: MenuMusicTrack, lang: UiLang): void {
   const row = root.querySelector('#ln-music-track-credit-row') as HTMLElement | null;
   const textEl = root.querySelector('#ln-music-track-credit');
+  const licenseBtn = root.querySelector('#ln-music-track-license') as HTMLButtonElement | null;
   const sourceBtn = root.querySelector('#ln-music-track-source') as HTMLButtonElement | null;
   const creditText = formatMenuMusicTrackCredit(track, lang);
   if (row) {
@@ -194,6 +195,19 @@ export function syncMenuMusicTrackCreditEl(root: ParentNode, track: MenuMusicTra
   }
   if (textEl) {
     textEl.textContent = creditText;
+  }
+  if (licenseBtn) {
+    if (track.license && track.licenseUrl) {
+      licenseBtn.style.display = '';
+      licenseBtn.textContent = track.license;
+      licenseBtn.dataset.url = track.licenseUrl;
+      licenseBtn.title = track.licenseUrl;
+    } else {
+      licenseBtn.style.display = 'none';
+      licenseBtn.textContent = '';
+      delete licenseBtn.dataset.url;
+      licenseBtn.title = '';
+    }
   }
   if (sourceBtn) {
     if (track.sourceUrl && track.sourceLabel) {
@@ -691,6 +705,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang) ? '' : 'style="display:none"'
         }>
           <span id="ln-music-track-credit">${esc(formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang))}</span>
+          <button id="ln-music-track-license" type="button" class="underline text-[#8cc8ff] hover:text-white cursor-pointer" ${
+            musicTrackState.track.license && musicTrackState.track.licenseUrl
+              ? `data-url="${esc(musicTrackState.track.licenseUrl)}" title="${esc(musicTrackState.track.licenseUrl)}"`
+              : 'style="display:none"'
+          }>${esc(musicTrackState.track.license || '')}</button>
           <button id="ln-music-track-source" type="button" class="underline text-[#8cc8ff] hover:text-white cursor-pointer" ${
             musicTrackState.track.sourceUrl && musicTrackState.track.sourceLabel
               ? `data-url="${esc(musicTrackState.track.sourceUrl)}" title="${esc(musicTrackState.track.sourceUrl)}"`
@@ -1139,6 +1158,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     root.querySelector('#ln-music-next')?.addEventListener('click', () => {
       ctx.onNextMenuMusicTrack?.();
       syncMusicControlsInModal();
+    });
+    root.querySelector('#ln-music-track-license')?.addEventListener('click', (e) => {
+      const url = (e.currentTarget as HTMLButtonElement).dataset.url;
+      if (url) void ctx.onOpenExternalUrl(url);
     });
     root.querySelector('#ln-music-track-source')?.addEventListener('click', (e) => {
       const url = (e.currentTarget as HTMLButtonElement).dataset.url;

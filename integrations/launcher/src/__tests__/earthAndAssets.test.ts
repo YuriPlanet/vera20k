@@ -114,6 +114,7 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       expect(hasId3 || hasMpegSync, `${track.src} must have valid MP3 header`).toBe(true);
       expect(track.artist, `${track.id} artist`).toBeTruthy();
       expect(track.license, `${track.id} license`).toBeTruthy();
+      expect(track.licenseUrl, `${track.id} licenseUrl`).toMatch(/^https:\/\//);
       expect(track.sourceUrl, `${track.id} sourceUrl`).toMatch(/^https:\/\//);
       expect(noticesText, `THIRD_PARTY_NOTICES.md must document ${path.basename(menuTrackPath)}`).toContain(
         path.basename(menuTrackPath)
