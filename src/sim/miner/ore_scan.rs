@@ -284,7 +284,7 @@ pub(crate) fn search_for_tiberium_and_move_for_test(
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
