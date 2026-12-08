@@ -768,8 +768,9 @@ fn color_names(
 
 /// Desktop `--probe [--ra2-dir DIR] [--map PATH]`: the game folder comes from
 /// config.toml as for play unless `--ra2-dir` names one, the mod from
-/// config.toml unless `--mod` or `--no-mod` chooses, and the Ares setting from
-/// VERA.INI unless `--ares` names the one spawn.ini will.
+/// config.toml unless `--mod` or `--no-mod` chooses, the Ares setting from
+/// VERA.INI unless `--ares` names the one spawn.ini will, and the interface
+/// language from VERA.INI or the system locale unless `--lang` names one.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn run_desktop(
     ra2_dir: Option<&Path>,
@@ -778,6 +779,7 @@ pub(crate) fn run_desktop(
     ares: Option<crate::util::ares_launch::AresSetting>,
     room: Option<&Path>,
     service_url: Option<&str>,
+    lang: Option<&str>,
 ) -> Result<ProbeReport> {
     let room = room
         .map(crate::app::spawn_room::SpawnRoom::read)
@@ -794,8 +796,11 @@ pub(crate) fn run_desktop(
         )?,
         None => config,
     };
-    // RA2 mode as startup takes it: `-ra2` or VERA.INI's choice.
+    // RA2 mode and interface language as startup takes them (`initialize.rs`):
+    // before mod checks and CSF loading so `load_csf` layers the chosen
+    // language file over retail strings.
     let profile = existing_profile(config.paths.settings_dir());
+    init_probe_language(config.paths.settings_dir(), &profile, lang);
     config.use_ra2_mode(profile.ra2_mode());
     let personal_rules = existing_personal_rules(&profile);
     let ares = ares.unwrap_or(profile.ares());
@@ -831,6 +836,19 @@ fn ensure_file(path: &Path) -> Result<()> {
         path.display()
     );
     Ok(())
+}
+
+/// Initialize the i18n catalog for a probe using an explicit `--lang` tag
+/// first, then VERA.INI's `[VERA] Language=`, then the system locale.
+pub(crate) fn init_probe_language(
+    settings_dir: &Path,
+    profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    override_lang: Option<&str>,
+) -> String {
+    crate::i18n::init(
+        Some(settings_dir),
+        override_lang.or_else(|| profile.language()),
+    )
 }
 
 /// The options the normal startup and the launcher's probes play.
@@ -1122,5 +1140,45 @@ mod tests {
             agreement::version(),
             format!("{}:{}", identity.package_version, identity.network_build)
         );
+    }
+
+    #[test]
+    fn probe_language_override_overlays_campaign_and_country_csf_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-probe-lang-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("VERA.INI"), "[VERA]\nLanguage=vi\n").unwrap();
+
+        let profile = existing_profile(&dir);
+        // Without an explicit `--lang`, the probe honors VERA.INI's language.
+        assert_eq!(init_probe_language(&dir, &profile, None), "vi");
+
+        // An explicit `--lang` overrides VERA.INI and layers VERA's shipped
+        // language file over the retail CSF for campaigns and countries.
+        assert_eq!(init_probe_language(&dir, &profile, Some("zh-CN")), "zh-CN");
+        let mut csf = crate::assets::csf_file::test_csf(&[
+            ("Name:All01md", "Operation: Time Lapse"),
+            ("BRIEF:ALL01MD", "English briefing"),
+            ("Name:Americans", "America"),
+        ]);
+        crate::i18n::apply(&mut csf);
+        assert_eq!(csf.get("Name:All01md"), Some("行动：时间流逝"));
+        assert!(
+            csf.get("BRIEF:ALL01MD")
+                .is_some_and(|text| text.contains("时间机器") && text.contains("目标 1"))
+        );
+        assert_eq!(csf.get("Name:Americans"), Some("美国"));
+
+        // Switching to English restores the underlying retail CSF text.
+        assert_eq!(init_probe_language(&dir, &profile, Some("en")), "en");
+        crate::i18n::apply(&mut csf);
+        assert_eq!(csf.get("Name:All01md"), Some("Operation: Time Lapse"));
+        assert_eq!(csf.get("BRIEF:ALL01MD"), Some("English briefing"));
+        assert_eq!(csf.get("Name:Americans"), Some("America"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
