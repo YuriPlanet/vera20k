@@ -969,12 +969,17 @@ mod tests {
         assert!(!stock.phobos());
         assert!(!stock.allow_damage_on_self_for(stock.warhead("W").unwrap()));
 
-        let global = rules("AllowDamageOnSelf=yes", "");
+        let mut global = rules("AllowDamageOnSelf=yes", "");
         assert!(global.phobos(), "the global key opens the switch");
         assert!(global.allow_damage_on_self_for(global.warhead("W").unwrap()));
 
-        let global_off = rules("Phobos=yes\nAllowDamageOnSelf=no", "");
+        let mut global_off = rules("AllowDamageOnSelf=no", "");
         assert!(global_off.phobos());
+        // `source_ini_hash` already distinguishes the two fixtures by their
+        // text. Equalize it so this assertion covers the feature's own digest
+        // entries, not just the source-file hash.
+        global.source_ini_hash = 0;
+        global_off.source_ini_hash = 0;
         assert_ne!(
             global.simulation_config_hash(),
             global_off.simulation_config_hash(),
@@ -985,12 +990,13 @@ mod tests {
         assert!(warhead.phobos(), "the warhead key opens the switch");
         assert!(warhead.allow_damage_on_self_for(warhead.warhead("W").unwrap()));
 
-        let override_no = rules("AllowDamageOnSelf=yes", "AllowDamageOnSelf=no");
+        let mut override_no = rules("AllowDamageOnSelf=yes", "AllowDamageOnSelf=no");
         assert!(override_no.phobos());
         assert!(
             !override_no.allow_damage_on_self_for(override_no.warhead("W").unwrap()),
             "the warhead's no overrides the global yes"
         );
+        override_no.source_ini_hash = 0;
         assert_ne!(
             global.simulation_config_hash(),
             override_no.simulation_config_hash(),

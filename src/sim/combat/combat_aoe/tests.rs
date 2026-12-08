@@ -659,8 +659,15 @@ fn gsi_04_07_damage_receiver_pipeline_source_admission_and_house_snapshot() {
 /// `CrushWarhead` does not admit the source there.
 #[test]
 fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
-    fn run(phobos_master: bool, damage_self: bool, warhead_name: &str) -> (Vec<u64>, bool) {
-        let general = if phobos_master {
+    fn run(
+        phobos_master: bool,
+        damage_self: bool,
+        global_allow: bool,
+        warhead_name: &str,
+    ) -> (Vec<u64>, bool) {
+        let general = if global_allow {
+            "Phobos=yes\nAllowDamageOnSelf=yes"
+        } else if phobos_master {
             "Phobos=yes"
         } else {
             "FixtureOnly=1"
@@ -676,11 +683,14 @@ fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
              [InfantryTypes]\n\
              [AircraftTypes]\n0=SOURCE\n\
              [BuildingTypes]\n\
-             [Warheads]\n0=OrdinaryWH\n1=SelfWH\n\
+             [Warheads]\n0=OrdinaryWH\n1=SelfWH\n2=CrushWH\n\
+             [CombatDamage]\nCrushWarhead=CrushWH\nMaxDamage=10000\n\
              [SOURCE]\nStrength=100\nArmor=heavy\nDamageSelf={}\n\
              [OrdinaryWH]\nCellSpread=0\nAffectsAllies=no\n\
              Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [SelfWH]\nCellSpread=0\nAffectsAllies=no\n{self_allow}\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [CrushWH]\nCellSpread=0\nAffectsAllies=no\n\
              Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
             if damage_self { "yes" } else { "no" }
         ));
@@ -734,7 +744,7 @@ fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
         (hit_ids(&aoe.hits), rules.phobos())
     }
 
-    let (retail_ids, retail_phobos) = run(false, false, "OrdinaryWH");
+    let (retail_ids, retail_phobos) = run(false, false, false, "OrdinaryWH");
     assert!(!retail_phobos);
     assert_eq!(
         retail_ids,
@@ -742,22 +752,37 @@ fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
         "retail's airborne phase admits the source unconditionally"
     );
 
-    let (fixed_ids, fixed_phobos) = run(true, false, "OrdinaryWH");
+    let (fixed_ids, fixed_phobos) = run(true, false, false, "OrdinaryWH");
     assert!(fixed_phobos);
     assert!(
         fixed_ids.is_empty(),
         "the Phobos air fix drops a DamageSelf=no source"
     );
 
-    let (own_ids, _) = run(true, true, "OrdinaryWH");
+    let (crush_ids, crush_phobos) = run(true, false, false, "CrushWH");
+    assert!(crush_phobos);
+    assert!(
+        crush_ids.is_empty(),
+        "CrushWarhead is ground-only and does not admit the airborne source"
+    );
+
+    let (own_ids, _) = run(true, true, false, "OrdinaryWH");
     assert_eq!(own_ids, vec![1], "DamageSelf=yes still admits the source");
 
-    let (allow_ids, allow_phobos) = run(false, false, "SelfWH");
+    let (allow_ids, allow_phobos) = run(false, false, false, "SelfWH");
     assert!(allow_phobos, "the warhead key opens the switch");
     assert_eq!(
         allow_ids,
         vec![1],
         "AllowDamageOnSelf admits the source in the air phase"
+    );
+
+    let (global_ids, global_phobos) = run(false, false, true, "OrdinaryWH");
+    assert!(global_phobos, "the global key opens the switch");
+    assert_eq!(
+        global_ids,
+        vec![1],
+        "the global AllowDamageOnSelf admits the source in the air phase"
     );
 }
 
