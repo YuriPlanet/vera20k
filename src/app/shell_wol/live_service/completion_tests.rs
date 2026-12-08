@@ -370,9 +370,14 @@ fn a_launchers_game_with_back_to_room_keeps_back_to_room_across_retry() {
         json!({"match_id": "m", "back_to_room": true, "result": "won", "opponents_left": false})
     );
     assert!(!service.finish_failed(id, http::CommandFailure::Rejected(0x8000_4005), now));
+    let first_retry = service.finishing.as_ref().expect("retried finish");
     assert_eq!(
-        service.finishing.as_ref().expect("retried finish").payload,
+        first_retry.payload,
         json!({"match_id": "m", "back_to_room": true, "result": "won"})
+    );
+    assert_eq!(
+        first_retry.next_attempt, now,
+        "schema-adaptation retry after stripping opponents_left must run immediately without 2s backoff"
     );
     assert!(
         service.back_to_room,
@@ -381,10 +386,12 @@ fn a_launchers_game_with_back_to_room_keeps_back_to_room_across_retry() {
     // An older lobby that also refuses `back_to_room` strips it cleanly on the next retry
     // and returns true to signal that the room will not be kept.
     assert!(service.finish_failed(id, http::CommandFailure::Rejected(0x8000_4005), now));
+    let second_retry = service.finishing.as_ref().expect("second retried finish");
     assert_eq!(
-        service.finishing.as_ref().expect("second retried finish").payload,
+        second_retry.payload,
         json!({"match_id": "m", "result": "won"})
     );
+    assert_eq!(second_retry.next_attempt, now);
 }
 
 #[test]

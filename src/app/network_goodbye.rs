@@ -51,6 +51,9 @@ impl App {
                 crate::app::external_launch::ExternalMatchResult::Quit,
             );
             crate::app::shell_wol::end_spawned_match(state.frontend.wol.as_mut());
+            if !crate::app::shell_wol::online_cleanup_pending(&state.frontend, &state.match_state) {
+                return false;
+            }
             Self::leave_screen(&mut state.platform, &mut state.audio);
             state.exit.begin_goodbye(Instant::now() + GOODBYE_WAIT);
             return true;

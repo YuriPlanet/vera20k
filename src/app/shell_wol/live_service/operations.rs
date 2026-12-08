@@ -471,10 +471,18 @@ impl LiveService {
         };
         for field in ["opponents_left", "ended_ago", "winners", "network_quality"] {
             if payload.remove(field).is_some() {
+                // Schema adaptation against a lobby that rejects an optional field
+                // should retry immediately rather than backing off 2s/4s (especially
+                // within `GOODBYE_WAIT` on window close).
+                finish.next_attempt = now;
                 return false;
             }
         }
-        payload.remove("back_to_room").is_some()
+        if payload.remove("back_to_room").is_some() {
+            finish.next_attempt = now;
+            return true;
+        }
+        false
     }
 
     /// A room leave the shell asked for; one during a started match is noted

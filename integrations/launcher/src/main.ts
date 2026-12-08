@@ -8907,6 +8907,7 @@ function handleEngineExit(ev: EngineExitEvent): void {
         state.online.room.inRoom &&
         state.online.room.isQuickMatch &&
         (cleanlyFinished || ev.result === 'disconnected');
+      const prevResumable = state.online.resumableMatch;
       if (cleanlyFinished) {
         state.online.resumableMatch = null;
       } else if (state.online.resumableMatch) {
@@ -8922,18 +8923,27 @@ function handleEngineExit(ev: EngineExitEvent): void {
           'warning'
         );
       }
-      // Quick Match rooms never reopen after a match; exit cleanly back to the public lobby
-      // (while keeping resumableMatch on `disconnected` so the Lobbies Reconnect banner still works
-      // if the engine's `finish` failed offline).
+      // Quick Match rooms never reopen after a match; exit cleanly back to the public lobby.
+      // A successful `join Lob_41_2` proves the lobby already cleared `session.match_id` (so
+      // clear any stale Reconnect banner); a `409 match_active` proves the match is still live
+      // on the server, so restore the Reconnect banner cleanly.
       if (qmFinishedOrDisconnected) {
         clearLiveRoomState();
         renderAll();
         if (state.online.connected) {
           void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-            .then((r) => applyLobbyEvents(r))
+            .then((r) => {
+              state.online.resumableMatch = null;
+              applyLobbyEvents(r);
+              renderAll();
+            })
             .catch((err) => {
               const msg = String(err || '');
               if (msg.toLowerCase().includes('match_active')) {
+                if (prevResumable) {
+                  state.online.resumableMatch = prevResumable;
+                  renderAll();
+                }
                 showToast(
                   L(
                     'Match is still active on the lobby — click "Reconnect to Match" to rejoin',

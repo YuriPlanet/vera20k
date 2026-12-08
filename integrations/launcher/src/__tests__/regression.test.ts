@@ -3140,8 +3140,8 @@ describe('Frontend regression suite', () => {
     expect(app.state.online.room.inRoom).toBe(false);
     expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
 
-    // Quick Match `disconnected` (exit 13) also exits the dead QM room back to Lob_41_2
-    // while keeping resumableMatch available on Lobbies if the engine's finish failed offline.
+    // Quick Match `disconnected` (exit 13) exits the dead QM room back to Lob_41_2;
+    // when `join Lob_41_2` succeeds (proving `session.match_id` is cleared), stale resumableMatch is cleared.
     mocks.sendLobbyCommand.mockClear();
     app.state.online.room.inRoom = true;
     app.state.online.room.isQuickMatch = true;
@@ -3174,8 +3174,42 @@ describe('Frontend regression suite', () => {
     app.closeModal();
     await flushAsync();
     expect(app.state.online.room.inRoom).toBe(false);
-    expect(app.state.online.resumableMatch).not.toBeNull();
+    expect(app.state.online.resumableMatch).toBeNull();
     expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    // Conversely, if `join Lob_41_2` fails with `409 match_active` after QM quit,
+    // resumableMatch is restored so the Reconnect banner stays actionable.
+    mocks.sendLobbyCommand.mockRejectedValueOnce(new Error('HTTP 409 match_active'));
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isQuickMatch = true;
+    app.state.online.room.activeMatchId = '44444444-2222-3333-4444-555555555556';
+    app.state.online.resumableMatch = {
+      matchId: '44444444-2222-3333-4444-555555555556',
+      gameStarted: { match_id: '44444444-2222-3333-4444-555555555556', users: [] },
+      hostOptions: { map_metadata: { display_name: 'Heck' } },
+      pings: [20, 20],
+      pingsConfirmed: true,
+      mapPath: '/maps/heck.map',
+      mapName: 'Heck',
+      backToRoom: false,
+    };
+    app.handleEngineExit({
+      pid: 7783,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 0,
+      result: 'quit',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 10,
+      frames: 150,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.resumableMatch?.matchId).toBe('44444444-2222-3333-4444-555555555556');
 
     // Crashed/stopped watch exit (`mode: 'watch', watch: false`) must NOT clear activeMatchId or resumableMatch.
     app.state.online.room.activeMatchId = '55555555-2222-3333-4444-555555555555';
