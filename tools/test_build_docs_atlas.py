@@ -127,6 +127,10 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("if (window.console) console.warn('atlas: link could not be applied'", html)
             self.assertIn("const oneOf = (value, allowed, fallback)", html)
             self.assertIn("openDrawer(d.id, lang)", html)
+            # Review filters must show counts from the loaded data, not the template.
+            self.assertIn("healthSel.innerHTML = healthOpts.map", html)
+            self.assertIn("langSel.innerHTML = langOpts.map", html)
+            self.assertIn('id="rv-clear"', html)
             self.assertEqual(data["drift"]["items"], [])
 
     def test_drift_reports_only_unresolved_references(self):
