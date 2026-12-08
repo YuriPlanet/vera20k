@@ -69,7 +69,7 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
         let mut entity = GameEntity::test_default(1, "WALK", "Americans", 0, 0);
         entity.locomotor = Some(LocomotorState::for_test_kind(kind));
         sim.substrate.entities.insert(entity);
-        *sim.map.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
+        sim.map.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
             ResolvedTerrainCell::clear_for_test(rx, ry)
         }));
         sim.substrate.entities.focus(1);
@@ -197,7 +197,7 @@ fn a_buildings_turn_keeps_its_deliveries_and_takes_no_foot_tail() {
         let (mut sim, rules, _, plant) = scene();
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(3, 4, Default::default());
-        *sim.map.smudge_grid = Some(smudges);
+        sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         (sim, rules, plant)
     };
@@ -268,7 +268,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     ] {
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(cell.0, cell.1, Default::default());
-        *sim.map.smudge_grid = Some(smudges);
+        sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         let receipt = sim.commit_fire_visit(
             visit,

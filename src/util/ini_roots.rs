@@ -546,7 +546,10 @@ mod tests {
         .resolve(|_| true)
         .unwrap();
         let yr_official = custom.with_official_gameplay_files();
-        assert_eq!(yr_official.names(), ["rulesmd.ini", "artmd.ini", "aimd.ini"]);
+        assert_eq!(
+            yr_official.names(),
+            ["rulesmd.ini", "artmd.ini", "aimd.ini"]
+        );
         assert!(yr_official.is_stock());
     }
 

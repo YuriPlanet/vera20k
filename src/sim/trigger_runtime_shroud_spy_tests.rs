@@ -341,7 +341,7 @@ fn retail_spy_house_entry_survives_restore_and_reaches_the_message_consumer() {
         histories.push((arrival_frame, messages));
     }
     assert_eq!(histories[0], histories[1]);
-    assert_eq!(*sim.trigger_runtime, *loaded.trigger_runtime);
+    assert_eq!(sim.trigger_runtime, loaded.trigger_runtime);
 }
 
 /// The forced type's PlayerPtr-side fallback (event 54, MakeupKit copies)

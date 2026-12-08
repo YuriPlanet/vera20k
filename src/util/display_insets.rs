@@ -55,5 +55,8 @@ pub fn frame_offset(render: (u32, u32), window: (u32, u32)) -> (i32, i32) {
 
 /// The screen's top-left insets, zero when no hook is installed.
 pub fn get() -> Insets {
-    HOOKS.get().map(|hooks| (hooks.insets)()).unwrap_or_default()
+    HOOKS
+        .get()
+        .map(|hooks| (hooks.insets)())
+        .unwrap_or_default()
 }

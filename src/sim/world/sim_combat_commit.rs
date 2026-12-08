@@ -1071,7 +1071,7 @@ impl Simulation {
                                 zone_grid: &mut self.map.zone_grid,
                                 path_grid: &mut self.map.path_grid,
                                 bridge_state: self.map.bridge_state.as_ref(),
-                                playfield_bounds: *self.playfield_bounds,
+                                playfield_bounds: self.playfield_bounds,
                             };
                             crate::sim::overlay_grid::damage_wall_overlay_with_runtime_host(
                                 grid,
@@ -1104,7 +1104,7 @@ impl Simulation {
 
         let terrain_navigation_changed_cells = run.finish();
         if let Some(terrain) = self.map.resolved_terrain.as_ref() {
-            *self.map.real_cell_bridge_flags_0x1180 =
+            self.map.real_cell_bridge_flags_0x1180 =
                 terrain.capture_real_cell_bridge_flags_0x1180();
         }
         self.absorb_noncombat_damage_effects(

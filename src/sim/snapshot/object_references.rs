@@ -486,11 +486,7 @@ pub(super) fn restore_object_references(
 
         // A bomb's planter (`BombClass+0x24`) is a pointer its expiry nulls
         // (`BombListClass::PointerGotInvalid @ 0x00439150`).
-        if let Some(planter) = sim
-            .bombs
-            .record(entity_id)
-            .and_then(|bomb| bomb.planter())
-        {
+        if let Some(planter) = sim.bombs.record(entity_id).and_then(|bomb| bomb.planter()) {
             require_resolved_reference(
                 entity_ids.contains(&planter),
                 "EntityStore",

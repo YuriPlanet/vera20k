@@ -15,7 +15,10 @@ use std::sync::Mutex;
 pub const TICKET_ENV: &str = "VERA20K_LAUNCH_TICKET";
 /// The lobby the ticket belongs to; the same variable that points the game
 /// at that lobby.
-#[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+#[cfg(any(
+    test,
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
 const LOBBY_ENV: &str = "VERA20K_LOBBY_URL";
 
 /// The ticket and the lobby that minted it, as the environment named it.
@@ -28,9 +31,15 @@ pub struct LaunchTicket {
 enum Stored {
     Empty,
     Ready(LaunchTicket),
-    #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+    #[cfg(any(
+        test,
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    ))]
     Malformed,
-    #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+    #[cfg(any(
+        test,
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    ))]
     MissingLobby,
 }
 
@@ -65,7 +74,10 @@ pub unsafe fn take_from_env() {
 
 /// Classify the environment's values without logging yet (`take_from_env` runs
 /// before `entry::init_logging`); [`take`] logs any rejection once logging is up.
-#[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+#[cfg(any(
+    test,
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
 fn classify(ticket: Option<String>, lobby: Option<String>) -> Stored {
     let Some(ticket) = ticket else {
         return Stored::Empty;
@@ -100,12 +112,18 @@ pub fn take() -> Option<LaunchTicket> {
     match stored {
         Stored::Empty => None,
         Stored::Ready(found) => Some(found),
-        #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+        #[cfg(any(
+            test,
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+        ))]
         Stored::Malformed => {
             log::warn!("The launcher's sign-in ticket is malformed; it is ignored");
             None
         }
-        #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+        #[cfg(any(
+            test,
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+        ))]
         Stored::MissingLobby => {
             log::warn!("The launcher's sign-in ticket names no lobby; it is ignored");
             None

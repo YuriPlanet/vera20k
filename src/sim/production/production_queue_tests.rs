@@ -582,9 +582,9 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
         }
         // Native before is post-constructor. Import that declared boundary;
         // this compares ExitObject, not Factory construction/charge or release.
-        *sim.main_rng = serde_json::from_value(row["rng_before"]["main"].clone()).unwrap();
-        *sim.scenario_rng = serde_json::from_value(row["rng_before"]["scenario"].clone()).unwrap();
-        *sim.mapgen_rng = serde_json::from_value(row["rng_before"]["mapgen"].clone()).unwrap();
+        sim.main_rng = serde_json::from_value(row["rng_before"]["main"].clone()).unwrap();
+        sim.scenario_rng = serde_json::from_value(row["rng_before"]["scenario"].clone()).unwrap();
+        sim.mapgen_rng = serde_json::from_value(row["rng_before"]["mapgen"].clone()).unwrap();
         let registry = sim.production.factories().clone();
         let credits = sim.houses[&owner].economy().credits();
         let next_id = sim.next_stable_object_id();
@@ -1051,11 +1051,11 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
         // The native reader fixture also has an admitted plant and MTNK. Adopt
         // its declared pre-cancel full cursors; their construction is outside
         // this selected-field cancellation comparison.
-        *sim.scenario_rng =
+        sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(before["rng"]["scenario"].as_str().unwrap());
-        *sim.main_rng =
+        sim.main_rng =
             SimRng::from_native_state_hex_for_test(before["rng"]["main"].as_str().unwrap());
-        *sim.mapgen_rng =
+        sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(before["rng"]["mapgen"].as_str().unwrap());
         sim.session
             .set_binary_frame_for_test(before["frame"].as_u64().unwrap() as u32);

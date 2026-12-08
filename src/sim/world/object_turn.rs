@@ -1193,7 +1193,7 @@ impl Simulation {
             sim.map.path_grid.as_deref(),
             sim.session.binary_frame(),
             sim.map.resolved_terrain.as_ref(),
-            *sim.playfield_bounds,
+            sim.playfield_bounds,
             &sim.interner,
             rules,
             &sim.houses,
@@ -1694,7 +1694,7 @@ impl Simulation {
         // alike (`world::turn_streams`, sim-scale).
         begin_turn_streams(
             &mut self.scenario_rng,
-            *self.turn_streams,
+            self.turn_streams,
             self.session.binary_frame(),
         );
         self.answer_batched_work(rules, overlay_registry);
@@ -1740,7 +1740,7 @@ impl Simulation {
         // A failed visit stops the pass before the next object; the writes
         // of the visits before it remain (this is not a rollback).
         let mut walked = Ok(());
-        if !*self.turn_streams || self.idle_sleep.check {
+        if !self.turn_streams || self.idle_sleep.check {
             let mut walk = super::sim_object_admission::LiveObjectWalk::default();
             while let Some(stable_id) =
                 next_live_object(&self.substrate.logic, &self.substrate.entities, &mut walk)
@@ -1749,7 +1749,7 @@ impl Simulation {
                 let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                 // The slot's visit, and everything it calls, draws from its
                 // object's own stream (`world::turn_streams`).
-                enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                 let visited = visit_live_object(
                     self,
                     stable_id,
@@ -1758,7 +1758,7 @@ impl Simulation {
                     &mut object_ctx,
                     &mut outcome,
                 );
-                leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                 if let Err(error) = visited {
                     walked = Err(error);
                     break;
@@ -1894,11 +1894,7 @@ impl Simulation {
                             }
                             #[cfg(any(test, feature = "test-support"))]
                             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                            enter_turn_stream(
-                                &mut self.scenario_rng,
-                                *self.turn_streams,
-                                stable_id,
-                            );
+                            enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                             let visited = visit_live_object(
                                 self,
                                 stable_id,
@@ -1907,11 +1903,7 @@ impl Simulation {
                                 &mut object_ctx,
                                 &mut outcome,
                             );
-                            leave_turn_stream(
-                                &mut self.scenario_rng,
-                                *self.turn_streams,
-                                stable_id,
-                            );
+                            leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                             match visited {
                                 Ok(Some(suspended)) => {
                                     candidates.push(suspended.candidate);
@@ -1992,7 +1984,7 @@ impl Simulation {
                                     crate::sim::rng::observe_logic_object(stable_id);
                                 enter_turn_stream(
                                     &mut self.scenario_rng,
-                                    *self.turn_streams,
+                                    self.turn_streams,
                                     stable_id,
                                 );
                                 let visited = visit_live_object(
@@ -2005,7 +1997,7 @@ impl Simulation {
                                 );
                                 leave_turn_stream(
                                     &mut self.scenario_rng,
-                                    *self.turn_streams,
+                                    self.turn_streams,
                                     stable_id,
                                 );
                                 match visited {
@@ -2056,7 +2048,7 @@ impl Simulation {
                             let turn = (move_handler || passive_scan).then(|| {
                                 super::parallel_ai::SteadyTurnCommit {
                                     scenario_rng: &mut self.scenario_rng,
-                                    turn_streams: *self.turn_streams,
+                                    turn_streams: self.turn_streams,
                                     rules,
                                     move_handler,
                                     passive_scan: passive_scan.then(|| {
@@ -2112,7 +2104,7 @@ impl Simulation {
                                     crate::sim::rng::observe_logic_object(stable_id);
                                 enter_turn_stream(
                                     &mut self.scenario_rng,
-                                    *self.turn_streams,
+                                    self.turn_streams,
                                     stable_id,
                                 );
                                 let visited = visit_live_object(
@@ -2125,7 +2117,7 @@ impl Simulation {
                                 );
                                 leave_turn_stream(
                                     &mut self.scenario_rng,
-                                    *self.turn_streams,
+                                    self.turn_streams,
                                     stable_id,
                                 );
                                 match visited {
@@ -2252,12 +2244,12 @@ impl Simulation {
                         .focus_slot(candidate.slot, stable_id);
                     enter_turn_stream_phase(
                         &mut self.scenario_rng,
-                        *self.turn_streams,
+                        self.turn_streams,
                         stable_id,
                         PHASE_MOVEMENT_RNG_SALT,
                     );
                     let result = self.process_active_locomotor(stable_id, rules, &mut object_ctx);
-                    leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                    leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                     match result {
                         Ok(process) => {
                             admitted[idx] = process.admitted;
@@ -2465,7 +2457,7 @@ impl Simulation {
                         .focus_slot(candidate.slot, stable_id);
                     enter_turn_stream_phase(
                         &mut self.scenario_rng,
-                        *self.turn_streams,
+                        self.turn_streams,
                         stable_id,
                         PHASE_POST_MOVE_RNG_SALT,
                     );
@@ -2485,7 +2477,7 @@ impl Simulation {
                         &mut outcome,
                     );
                     self.fire_answers.withdraw();
-                    leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                    leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                     if let Err(error) = visited {
                         walked = Err(error);
                         break;
@@ -2574,7 +2566,7 @@ impl Simulation {
                         }
                         #[cfg(any(test, feature = "test-support"))]
                         let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                        enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                         let visited = visit_live_object(
                             self,
                             stable_id,
@@ -2583,7 +2575,7 @@ impl Simulation {
                             &mut object_ctx,
                             &mut outcome,
                         );
-                        leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                         if let Err(error) = visited {
                             walked = Err(error);
                             break;
@@ -2640,7 +2632,7 @@ impl Simulation {
                         }
                         #[cfg(any(test, feature = "test-support"))]
                         let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                        enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                         let visited = visit_live_object(
                             self,
                             stable_id,
@@ -2649,7 +2641,7 @@ impl Simulation {
                             &mut object_ctx,
                             &mut outcome,
                         );
-                        leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                         if let Err(error) = visited {
                             walked = Err(error);
                             break;
@@ -2672,7 +2664,7 @@ impl Simulation {
                         }
                         #[cfg(any(test, feature = "test-support"))]
                         let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                        enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                         let visited = visit_live_object(
                             self,
                             stable_id,
@@ -2681,7 +2673,7 @@ impl Simulation {
                             &mut object_ctx,
                             &mut outcome,
                         );
-                        leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                         if let Err(error) = visited {
                             walked = Err(error);
                             break;
@@ -2695,7 +2687,7 @@ impl Simulation {
                 {
                     #[cfg(any(test, feature = "test-support"))]
                     let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                    enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                    enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                     let visited = visit_live_object(
                         self,
                         stable_id,
@@ -2704,7 +2696,7 @@ impl Simulation {
                         &mut object_ctx,
                         &mut outcome,
                     );
-                    leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                    leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                     if let Err(error) = visited {
                         walked = Err(error);
                         break;
@@ -2736,7 +2728,7 @@ impl Simulation {
         }
         finish_batched_path_searches(&mut self.path_batch);
         finish_batched_scans(&mut self.scan_batch);
-        end_turn_streams(&mut self.scenario_rng, *self.turn_streams);
+        end_turn_streams(&mut self.scenario_rng, self.turn_streams);
         walked?;
         mark_resting_after_pass(
             &self.substrate.logic,
@@ -2918,7 +2910,7 @@ impl Simulation {
         // here the store answers for it without its id index (VERA-only,
         // every answer unchanged).
         sim.substrate.entities.focus(stable_id);
-        let full_salted = matches!(stage, TurnStage::Full) && *sim.turn_streams;
+        let full_salted = matches!(stage, TurnStage::Full) && sim.turn_streams;
         let phase1_entry_rng = full_salted.then(|| sim.scenario_rng.clone());
         let mut full_drew_scenario_rng = false;
         let mut full_switched_phase = false;
@@ -3223,7 +3215,7 @@ impl Simulation {
                         .is_none_or(|entry| !sim.scenario_rng.same_state_as(entry));
                     enter_turn_stream_phase(
                         &mut sim.scenario_rng,
-                        *sim.turn_streams,
+                        sim.turn_streams,
                         stable_id,
                         PHASE_MOVEMENT_RNG_SALT,
                     );
@@ -3263,7 +3255,7 @@ impl Simulation {
                         .is_none_or(|e| e.death.is_dying() || !e.lifecycle.object_alive())
                 {
                     if full_switched_phase && !full_drew_scenario_rng {
-                        enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
+                        enter_turn_stream(&mut sim.scenario_rng, sim.turn_streams, stable_id);
                     }
                     return Ok(outcome);
                 }
@@ -3360,7 +3352,7 @@ impl Simulation {
         let phase3_entry_rng = if full_switched_phase {
             enter_turn_stream_phase(
                 &mut sim.scenario_rng,
-                *sim.turn_streams,
+                sim.turn_streams,
                 stable_id,
                 PHASE_POST_MOVE_RNG_SALT,
             );
@@ -3726,7 +3718,7 @@ impl Simulation {
         if let Some(before) = phase3_entry_rng {
             full_drew_scenario_rng |= !sim.scenario_rng.same_state_as(&before);
             if !full_drew_scenario_rng {
-                enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
+                enter_turn_stream(&mut sim.scenario_rng, sim.turn_streams, stable_id);
             }
         }
         Ok(outcome)

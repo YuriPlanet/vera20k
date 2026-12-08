@@ -307,7 +307,7 @@ pub(super) fn row_scene_edited(
             );
         })
         .expect("Enslaves= builds the manager");
-    *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+    sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     SlaveScene {
         scene,
         master,

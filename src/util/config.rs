@@ -107,7 +107,11 @@ impl PathsConfig {
         // The browser build keeps mods apart from the saved profile: its page
         // imports the one a launch plays (web.rs `import_mod_file`) and
         // never stores it back.
-        if cfg!(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")) {
+        if cfg!(all(
+            feature = "wasm",
+            target_arch = "wasm32",
+            target_os = "unknown"
+        )) {
             return PathBuf::from(WEB_MODS_DIR);
         }
         self.settings_dir.join("Mods")

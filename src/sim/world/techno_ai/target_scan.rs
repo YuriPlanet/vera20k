@@ -2227,7 +2227,7 @@ mod tests {
             if blocked {
                 overlays.place_overlay(13, 12, wall, 0);
             }
-            *sim.map.overlay_grid = Some(overlays);
+            sim.map.overlay_grid = Some(overlays);
             let actor = sim.substrate.entities.get(scanner).unwrap();
             let subject = FireSubject {
                 occupancy: &sim.substrate.occupancy,

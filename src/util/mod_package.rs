@@ -1293,7 +1293,10 @@ mod tests {
         );
         let folder = ModFolder::open(root.path(), None).unwrap();
         assert!(folder.is_prepared());
-        assert_eq!(fs::read(folder.join("rulesmd.ini")).unwrap(), b"[General]\n");
+        assert_eq!(
+            fs::read(folder.join("rulesmd.ini")).unwrap(),
+            b"[General]\n"
+        );
         assert_eq!(
             fs::read(folder.join("strings.ini")).unwrap(),
             b"[Strings]\nGUI:Ok=Fine\n"

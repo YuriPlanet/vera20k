@@ -356,7 +356,7 @@ mod tests {
         let hashed = sim.state_hash();
         let saved = sim.ares_made_up_rules.take();
         assert_ne!(sim.state_hash(), hashed, "the written values are hashed");
-        *sim.ares_made_up_rules = saved;
+        sim.ares_made_up_rules = saved;
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "STUFF", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()

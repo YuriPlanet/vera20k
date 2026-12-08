@@ -295,14 +295,20 @@ fn gattling_tails_stay_on_the_parallel_plan_with_the_same_frames() {
         charging > 50 && tails - charging > 200,
         "{tails} Gattling tails planned side by side, {charging} of them charging"
     );
-    assert_eq!(standing, 1, "the tanks shot every conscript down, the plant stands");
+    assert_eq!(
+        standing, 1,
+        "the tanks shot every conscript down, the plant stands"
+    );
     let heard = planned
         .iter()
         .map(|(.., loops)| loops.values().flatten().count())
         .sum::<usize>();
     assert!(heard > 300, "{heard} loop events");
     let (serial, (none, _), _) = fight(true);
-    assert_eq!(none, 0, "the switch sends every Gattling to the serial walk");
+    assert_eq!(
+        none, 0,
+        "the switch sends every Gattling to the serial walk"
+    );
     let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
     assert_eq!(first_apart, None, "the first frame that differs");
 }
@@ -345,7 +351,7 @@ fn due_move_handlers_stay_on_the_parallel_plan_with_the_same_frames() {
                 &sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 crate::sim::command::CommandEnvelope::new(
                     owner,
                     1,
@@ -424,7 +430,7 @@ fn empty_passive_scans_stay_on_the_parallel_plan_with_the_same_frames() {
                         &sim.local_commands,
                         &sim.dispatch_reserved_slots,
                         &mut sim.frame_command_admissions,
-                        *sim.replaying_recorded_commands,
+                        sim.replaying_recorded_commands,
                         crate::sim::command::CommandEnvelope::new(
                             owner,
                             sim.session.tick() + 1,
@@ -561,7 +567,7 @@ fn idle_sleep_changes_no_frame_of_a_skirmish() {
                 &sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 crate::sim::command::CommandEnvelope::new(
                     owner,
                     1,
@@ -658,7 +664,7 @@ fn gis_behind_a_deploying_yard_stay_awake_with_the_same_frames() {
             &sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             crate::sim::command::CommandEnvelope::new(
                 owner,
                 sim.session.tick() + 1,
@@ -757,7 +763,7 @@ fn a_peers_pending_voices_leave_its_frames_as_a_silent_peers() {
                 &sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 crate::sim::command::CommandEnvelope::new(
                     owner,
                     1,
@@ -832,7 +838,8 @@ fn finished_loops_stay_on_the_parallel_plan_with_the_same_frames() {
         let mut sim = standing_gis(rules, 0, true);
         let mut orders = Vec::new();
         for n in 0..6 {
-            for (kind, house, from, to) in [("E1", "Americans", 8, 14), ("E2", "Russians", 24, 18)] {
+            for (kind, house, from, to) in [("E1", "Americans", 8, 14), ("E2", "Russians", 24, 18)]
+            {
                 let id = sim
                     .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
                     .expect("a soldier spawns");
@@ -847,7 +854,7 @@ fn finished_loops_stay_on_the_parallel_plan_with_the_same_frames() {
                 &sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 crate::sim::command::CommandEnvelope::new(
                     owner,
                     1,
@@ -877,7 +884,10 @@ fn finished_loops_stay_on_the_parallel_plan_with_the_same_frames() {
         "{side_by_side} finished loops planned side by side"
     );
     let (serial, _, none) = fight(true);
-    assert_eq!(none, 0, "the switch sends every finished loop to the serial walk");
+    assert_eq!(
+        none, 0,
+        "the switch sends every finished loop to the serial walk"
+    );
     let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
     assert_eq!(first_apart, None, "the first frame that differs");
 }
@@ -900,7 +910,8 @@ fn blocked_men_stay_on_the_parallel_plan_with_the_same_frames() {
         let mut sim = standing_gis(rules, 0, true);
         let mut orders = Vec::new();
         for n in 0..6 {
-            for (kind, house, from, to) in [("E1", "Americans", 8, 14), ("E2", "Russians", 24, 18)] {
+            for (kind, house, from, to) in [("E1", "Americans", 8, 14), ("E2", "Russians", 24, 18)]
+            {
                 let id = sim
                     .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
                     .expect("a soldier spawns");
@@ -916,7 +927,7 @@ fn blocked_men_stay_on_the_parallel_plan_with_the_same_frames() {
                 &sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 crate::sim::command::CommandEnvelope::new(
                     owner,
                     1,
@@ -955,7 +966,10 @@ fn blocked_men_stay_on_the_parallel_plan_with_the_same_frames() {
         "{side_by_side} blocked men planned side by side"
     );
     let (serial, none) = walk(true);
-    assert_eq!(none, 0, "the switch sends every blocked man to the serial walk");
+    assert_eq!(
+        none, 0,
+        "the switch sends every blocked man to the serial walk"
+    );
     let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
     assert_eq!(first_apart, None, "the first frame that differs");
 }
@@ -999,7 +1013,7 @@ fn still_mirages_stay_on_the_parallel_plan_with_the_same_frames() {
                 &sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 crate::sim::command::CommandEnvelope::new(
                     owner,
                     1,

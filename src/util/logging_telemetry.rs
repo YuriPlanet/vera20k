@@ -1,8 +1,8 @@
 //! Bounded, optional copy of records already accepted by the process logger.
 
+use crate::util::time::Instant;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
-use crate::util::time::Instant;
 
 const CAPACITY: usize = 4_000;
 const MESSAGE_BYTES: usize = 2_048;

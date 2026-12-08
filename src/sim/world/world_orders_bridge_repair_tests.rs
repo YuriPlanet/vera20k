@@ -51,8 +51,8 @@ fn build_sim() -> (Simulation, RuleSet) {
     let rules = bridge_repair_test_rules();
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let terrain = dummy_resolved_terrain();
-    *sim.map.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
+    sim.map.resolved_terrain = Some(terrain);
     (sim, rules)
 }
 
@@ -81,7 +81,7 @@ fn build_ordinary_c4_sim(
             .unwrap()
             .place_overlay(17, y, overlay, 0);
     }
-    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         sim.map.resolved_terrain.as_ref().unwrap(),
         true,
         300,
@@ -180,7 +180,7 @@ fn fallback_anchor_state(sim: &Simulation) -> u8 {
 }
 
 fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
-    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
+    sim.map.bridge_state = Some(BridgeRuntimeState::default());
     let terrain = sim
         .map
         .resolved_terrain
@@ -395,7 +395,7 @@ fn plant_c4(sim: &mut Simulation, rules: &RuleSet, target: u64, seal: u64) {
 fn c4_on_cabhut_without_a_collapsible_bridge_changes_nothing() {
     let cases: [(&str, &dyn Fn(&mut Simulation)); 4] = [
         ("no bridge", &|sim: &mut Simulation| {
-            *sim.map.bridge_state = Some(BridgeRuntimeState::default());
+            sim.map.bridge_state = Some(BridgeRuntimeState::default());
         }),
         (
             "anchor or direction flags alone",
@@ -653,7 +653,7 @@ fn generated_map_bridge_repair_continues_post_rmg_mapgen_stream() {
     let mut expected = crate::sim::rng::SimRng::from_mapgen_continuation(continuation());
     let expected_variant = expected.next_high_two_bits();
     let (mut sim, rules, _registry, engineer) = live_repair_fixture();
-    *sim.mapgen_rng = crate::sim::rng::SimRng::from_mapgen_continuation(continuation());
+    sim.mapgen_rng = crate::sim::rng::SimRng::from_mapgen_continuation(continuation());
     let scenario_before = sim.scenario_rng.logical_state();
     let main_before = sim.main_rng.logical_state();
 

@@ -186,8 +186,8 @@ fn install_world(
     // Map-load authority retains Size height beside the bounds (the shared
     // Foot zone precheck reads both).
     sim.set_playfield_size_height_for_test(Some(i32::from(terrain.height())));
-    *sim.map.resolved_terrain = Some(terrain);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(GRID_SIZE, GRID_SIZE));
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.overlay_grid = Some(OverlayGrid::new(GRID_SIZE, GRID_SIZE));
     for &(rx, ry) in ore_cells {
         sim.map
             .overlay_grid
@@ -197,7 +197,7 @@ fn install_world(
     }
     // Map load publishes the canonical PathGrid the frame and the Drive
     // destination search read.
-    *sim.map.path_grid = Some(std::sync::Arc::new(grid.clone()));
+    sim.map.path_grid = Some(std::sync::Arc::new(grid.clone()));
     if install_zones {
         rebuild_zone_grid(
             sim.playfield_bounds(),
@@ -210,7 +210,7 @@ fn install_world(
         );
         assert!(sim.map.zone_grid.is_some());
     } else {
-        *sim.map.zone_grid = None;
+        sim.map.zone_grid = None;
     }
     for &(rx, ry) in ore_cells {
         let cell = sim

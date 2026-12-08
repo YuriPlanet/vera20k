@@ -1348,9 +1348,9 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
 fn commander_control_suppresses_native_base_defense_response() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::combat::BaseDefenseResponseCallSite;
     use crate::sim::house_state::HouseDifficulty;
     use crate::sim::mission::MissionType;
-    use crate::sim::combat::BaseDefenseResponseCallSite;
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[General]\nComputerBaseDefenseResponse=3\nBaseDefenseDelay=0.25\n\
@@ -1367,8 +1367,12 @@ fn commander_control_suppresses_native_base_defense_response() {
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
     let computer = sim.interner.get("Russians").unwrap();
-    let victim = sim.spawn_object("POWR", "Russians", 8, 8, 0, &rules).unwrap();
-    let defender = sim.spawn_object("E1", "Russians", 14, 14, 0, &rules).unwrap();
+    let victim = sim
+        .spawn_object("POWR", "Russians", 8, 8, 0, &rules)
+        .unwrap();
+    let defender = sim
+        .spawn_object("E1", "Russians", 14, 14, 0, &rules)
+        .unwrap();
     let attacker = sim
         .spawn_object("E1", "Americans", 10, 8, 0, &rules)
         .unwrap();
@@ -1414,7 +1418,10 @@ fn commander_control_suppresses_native_base_defense_response() {
     );
     let defender_mission = &sim.entities().get(defender).unwrap().mission;
     assert!(matches!(
-        defender_mission.current().known().or(defender_mission.queued().known()),
+        defender_mission
+            .current()
+            .known()
+            .or(defender_mission.queued().known()),
         Some(MissionType::Rescue | MissionType::AreaGuard)
     ));
 }
@@ -1452,12 +1459,17 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.economy_mut().add_credits(10_000);
     }
-    sim.spawn_object("GACNST", "Russians", 6, 6, 0, &rules).unwrap();
-    sim.spawn_object("GAPILE", "Russians", 10, 6, 0, &rules).unwrap();
-    sim.spawn_object("GAAIRC", "Russians", 14, 6, 0, &rules).unwrap();
-    sim.spawn_object("GATECH", "Russians", 18, 6, 0, &rules).unwrap();
+    sim.spawn_object("GACNST", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAPILE", "Russians", 10, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAAIRC", "Russians", 14, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GATECH", "Russians", 18, 6, 0, &rules)
+        .unwrap();
     for i in 0..8 {
-        sim.spawn_object("E1", "Russians", 6 + i, 12, 0, &rules).unwrap();
+        sim.spawn_object("E1", "Russians", 6 + i, 12, 0, &rules)
+            .unwrap();
     }
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
@@ -1484,16 +1496,27 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         wants_engineer: false,
         ..production::Situation::default()
     };
-    let (plan_def, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
-    let e1_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "E1").unwrap();
+    let (plan_def, _) = production::plan(
+        &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+    );
+    let e1_idx = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "E1")
+        .unwrap();
     assert_eq!(
         plan_def.infantry,
         vec![e1_idx],
         "SmartMacro keeps training opening infantry to hold early rushes"
     );
     situation.wants_engineer = true;
-    let (plan_eng, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
-    let eng_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER").unwrap();
+    let (plan_eng, _) = production::plan(
+        &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+    );
+    let eng_idx = rules
+        .type_array_index(
+            crate::rules::object_type::ObjectCategory::Infantry,
+            "ENGINEER",
+        )
+        .unwrap();
     assert_eq!(
         plan_eng.infantry.first().copied(),
         Some(eng_idx),
@@ -1527,8 +1550,10 @@ fn smart_macro_prioritizes_first_war_factory_before_second_refinery() {
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.economy_mut().add_credits(2_500);
     }
-    sim.spawn_object("NACNST", "Russians", 6, 6, 0, &rules).unwrap();
-    sim.spawn_object("NAREFN", "Russians", 10, 6, 0, &rules).unwrap();
+    sim.spawn_object("NACNST", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAREFN", "Russians", 10, 6, 0, &rules)
+        .unwrap();
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let naweap_idx = rules.object("NAWEAP").unwrap().base_plan_type_index;
@@ -1685,8 +1710,7 @@ fn smart_macro_scales_yuri_slave_miners_without_double_queuing_smin() {
         true,
     );
     assert_eq!(
-        state_busy.wanted_building,
-        None,
+        state_busy.wanted_building, None,
         "SmartMacro=yes avoids double-queuing YAREFN while War Factory is already building SMIN"
     );
 }
@@ -2116,8 +2140,13 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
         refn_ty,
         SiteKey::Ordinary,
     );
-    assert_ne!(vera_site, (0, 0), "VERA commander should find a Refinery site");
-    let dist_to_expansion = (i32::from(vera_site.0) - 40).abs() + (i32::from(vera_site.1) - 32).abs();
+    assert_ne!(
+        vera_site,
+        (0, 0),
+        "VERA commander should find a Refinery site"
+    );
+    let dist_to_expansion =
+        (i32::from(vera_site.0) - 40).abs() + (i32::from(vera_site.1) - 32).abs();
     let dist_to_home = (i32::from(vera_site.0) - 10).abs() + (i32::from(vera_site.1) - 32).abs();
     assert!(
         dist_to_expansion < dist_to_home,
@@ -2357,7 +2386,13 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
         "ExpandBases=yes with a live MCV must not trigger no_factory all_to_hunt"
     );
     assert_ne!(
-        sim.substrate.entities.get(mcv).unwrap().mission.queued().known(),
+        sim.substrate
+            .entities
+            .get(mcv)
+            .unwrap()
+            .mission
+            .queued()
+            .known(),
         Some(MissionType::Hunt),
         "ExpandBases=yes starting MCV must not be hijacked by house_strategy all_to_hunt"
     );
@@ -2374,7 +2409,13 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
         "Original AI must keep native no_factory all_to_hunt bias"
     );
     assert_eq!(
-        sim.substrate.entities.get(mcv).unwrap().mission.queued().known(),
+        sim.substrate
+            .entities
+            .get(mcv)
+            .unwrap()
+            .mission
+            .queued()
+            .known(),
         Some(MissionType::Hunt),
         "Original AI must keep native no_factory all_to_hunt behavior"
     );
@@ -2465,10 +2506,18 @@ fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
         .or_default()
         .insert(ic_id, ic);
 
-    let _yard = sim.spawn_object("NACNST", "Russians", 10, 10, 0, &rules).unwrap();
-    let t1 = sim.spawn_object("APOC", "Russians", 24, 24, 0, &rules).unwrap();
-    let t2 = sim.spawn_object("APOC", "Russians", 25, 24, 0, &rules).unwrap();
-    let e_powr = sim.spawn_object("GAPOWR", "Americans", 30, 24, 0, &rules).unwrap();
+    let _yard = sim
+        .spawn_object("NACNST", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let t1 = sim
+        .spawn_object("APOC", "Russians", 24, 24, 0, &rules)
+        .unwrap();
+    let t2 = sim
+        .spawn_object("APOC", "Russians", 25, 24, 0, &rules)
+        .unwrap();
+    let e_powr = sim
+        .spawn_object("GAPOWR", "Americans", 30, 24, 0, &rules)
+        .unwrap();
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let tuning = BrainTuning {
@@ -2477,7 +2526,9 @@ fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
     };
 
     // Case 1: Friendly infantry standing inside the 3x3 box MUST block Iron Curtain.
-    let inf = sim.spawn_object("E2", "Russians", 24, 25, 0, &rules).unwrap();
+    let inf = sim
+        .spawn_object("E2", "Russians", 24, 25, 0, &rules)
+        .unwrap();
     let mut state = CommanderState::default();
     state.army.mode = army::Mode::Advance;
     state.army.target = Some(e_powr);
@@ -2629,11 +2680,21 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
     };
     arm_chrono(&mut sim);
 
-    let _own_yard = sim.spawn_object("GACNST", "Americans", 10, 10, 0, &rules).unwrap();
-    let t1 = sim.spawn_object("MTNK", "Americans", 14, 14, 0, &rules).unwrap();
-    let _t2 = sim.spawn_object("MTNK", "Americans", 15, 14, 0, &rules).unwrap();
-    let _t3 = sim.spawn_object("MTNK", "Americans", 14, 15, 0, &rules).unwrap();
-    let e_yard = sim.spawn_object("NACNST", "Russians", 28, 28, 0, &rules).unwrap();
+    let _own_yard = sim
+        .spawn_object("GACNST", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let t1 = sim
+        .spawn_object("MTNK", "Americans", 14, 14, 0, &rules)
+        .unwrap();
+    let _t2 = sim
+        .spawn_object("MTNK", "Americans", 15, 14, 0, &rules)
+        .unwrap();
+    let _t3 = sim
+        .spawn_object("MTNK", "Americans", 14, 15, 0, &rules)
+        .unwrap();
+    let e_yard = sim
+        .spawn_object("NACNST", "Russians", 28, 28, 0, &rules)
+        .unwrap();
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let tuning = BrainTuning {
@@ -2658,7 +2719,9 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
     );
 
     // Case A: Friendly infantry inside the 3x3 source box MUST refuse friendly Chrono drop.
-    let inf = sim.spawn_object("E1", "Americans", 15, 15, 0, &rules).unwrap();
+    let inf = sim
+        .spawn_object("E1", "Americans", 15, 15, 0, &rules)
+        .unwrap();
     let groups_with_inf = think(
         &sim,
         &rules,
@@ -2740,9 +2803,15 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
         (0..48).flat_map(|y| (36..48).map(move |x| (x, y))),
     );
     arm_chrono(&mut sim);
-    let _spotter = sim.spawn_object("MTNK", "Americans", 20, 12, 0, &rules).unwrap();
-    let _e1 = sim.spawn_object("APOC", "Russians", 22, 16, 0, &rules).unwrap();
-    let _e2 = sim.spawn_object("APOC", "Russians", 23, 16, 0, &rules).unwrap();
+    let _spotter = sim
+        .spawn_object("MTNK", "Americans", 20, 12, 0, &rules)
+        .unwrap();
+    let _e1 = sim
+        .spawn_object("APOC", "Russians", 22, 16, 0, &rules)
+        .unwrap();
+    let _e2 = sim
+        .spawn_object("APOC", "Russians", 23, 16, 0, &rules)
+        .unwrap();
     let mut sink_state = CommanderState::default();
     sink_state.memory.explored_width = 7;
     sink_state.memory.explored = vec![u64::MAX; 4];
@@ -2768,7 +2837,11 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
             _ => None,
         })
         .collect();
-    assert_eq!(sink_launches.len(), 2, "Chrono-sink must emit sphere + warp");
+    assert_eq!(
+        sink_launches.len(),
+        2,
+        "Chrono-sink must emit sphere + warp"
+    );
     assert_eq!(sink_launches[0].0, sphere_id);
     assert_eq!(sink_launches[1].0, warp_id);
     assert!(
@@ -2818,10 +2891,13 @@ fn multi_tactics_production_boosts_siege_under_pressure_and_queues_spy() {
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.economy_mut().add_credits(3000);
     }
-    sim.spawn_object("GAPILE", "Americans", 10, 10, 0, &rules).unwrap();
-    sim.spawn_object("GAWEAP", "Americans", 14, 10, 0, &rules).unwrap();
+    sim.spawn_object("GAPILE", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAWEAP", "Americans", 14, 10, 0, &rules)
+        .unwrap();
     for i in 0..4u16 {
-        sim.spawn_object("MTNK", "Americans", 10 + i, 14, 0, &rules).unwrap();
+        sim.spawn_object("MTNK", "Americans", 10 + i, 14, 0, &rules)
+            .unwrap();
     }
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
@@ -2854,9 +2930,15 @@ fn multi_tactics_production_boosts_siege_under_pressure_and_queues_spy() {
         multi_tactics: true,
         ..BrainTuning::default()
     };
-    let (plan, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    let (plan, _) = production::plan(
+        &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+    );
     // Spy (index 1 in InfantryTypes) must be in the lead infantry slot.
-    assert_eq!(plan.infantry.first().copied(), Some(1), "Spy must be queued first when wants_spy");
+    assert_eq!(
+        plan.infantry.first().copied(),
+        Some(1),
+        "Spy must be queued first when wants_spy"
+    );
     assert!(plan.lead[2] >= 1);
     // Long-range Prism Tank (index 1 in VehicleTypes) must be preferred against heavy static defenses.
     assert_eq!(
@@ -2904,7 +2986,9 @@ fn multi_tactics_disabled_preserves_spy_classification_and_skips_unbuildable_spy
             house.economy_mut().add_credits(1600);
         }
     }
-    let spy_id = sim.spawn_object("SPY", "Americans", 8, 8, 0, &rules).unwrap();
+    let spy_id = sim
+        .spawn_object("SPY", "Americans", 8, 8, 0, &rules)
+        .unwrap();
     let profiles = model::Profiles::new(&sim.interner, &rules);
 
     let view_off = view::View::read(&sim, &rules, &profiles, allies, false, false).unwrap();
@@ -2944,12 +3028,16 @@ fn multi_tactics_disabled_preserves_spy_classification_and_skips_unbuildable_spy
     // army >= 5000, and money=1600 (< InfantryCredits=2000), wants_spy must be
     // false so infantry queue waits for InfantryCredits.
     sim.session.set_binary_frame_for_test(4500);
-    sim.spawn_object("GAPILE", "Russians", 20, 20, 0, &rules).unwrap();
-    sim.spawn_object("GAWEAP", "Russians", 24, 20, 0, &rules).unwrap();
+    sim.spawn_object("GAPILE", "Russians", 20, 20, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAWEAP", "Russians", 24, 20, 0, &rules)
+        .unwrap();
     for i in 0..7u16 {
-        sim.spawn_object("MTNK", "Russians", 20 + i, 24, 0, &rules).unwrap();
+        sim.spawn_object("MTNK", "Russians", 20 + i, 24, 0, &rules)
+            .unwrap();
     }
-    sim.spawn_object("GAPOWR", "Americans", 12, 12, 0, &rules).unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 12, 12, 0, &rules)
+        .unwrap();
     let mut state_ru = CommanderState::default();
     let tuning_on = BrainTuning {
         multi_tactics: true,
@@ -3018,8 +3106,8 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
     let terrain = ResolvedTerrainGrid::from_cells(w, h, cells);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
-    *sim.map.resolved_terrain = Some(terrain);
-    *sim.map.zone_grid = Some(zones.into());
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.zone_grid = Some(zones.into());
 
     let owner = sim.interner.get("Americans").unwrap();
     {
@@ -3028,9 +3116,11 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.economy_mut().add_credits(1_000);
     }
-    sim.spawn_object("GAPILE", "Americans", 12, 12, 0, &rules).unwrap();
+    sim.spawn_object("GAPILE", "Americans", 12, 12, 0, &rules)
+        .unwrap();
     // Unreachable oil derrick on the far side of the cliff (distance 28 <= 65, but different zone).
-    sim.spawn_object("CAOILD", "Russians", 40, 12, 0, &rules).unwrap();
+    sim.spawn_object("CAOILD", "Russians", 40, 12, 0, &rules)
+        .unwrap();
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let tuning = BrainTuning {
@@ -3039,9 +3129,21 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
         ..BrainTuning::default()
     };
     let mut state = CommanderState::default();
-    let _ = think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
     let eng_idx = rules
-        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER")
+        .type_array_index(
+            crate::rules::object_type::ObjectCategory::Infantry,
+            "ENGINEER",
+        )
         .unwrap();
     assert!(
         !state.plan.infantry.contains(&eng_idx),
@@ -3049,7 +3151,9 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
     );
 
     // Add a reachable oil derrick on the home side: now wants_tech_engineer queues ENGINEER.
-    let home_oil = sim.spawn_object("CAOILD", "Russians", 20, 12, 0, &rules).unwrap();
+    let home_oil = sim
+        .spawn_object("CAOILD", "Russians", 20, 12, 0, &rules)
+        .unwrap();
     let mut state_reach = CommanderState::default();
     let _ = think(
         &sim,
@@ -3113,22 +3217,32 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
     }
-    sim.spawn_object("GAPILE", "Americans", 10, 10, 0, &rules).unwrap();
-    let oil_id = sim.spawn_object("CAOILD", "Russians", 36, 10, 0, &rules).unwrap();
+    sim.spawn_object("GAPILE", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let oil_id = sim
+        .spawn_object("CAOILD", "Russians", 36, 10, 0, &rules)
+        .unwrap();
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let mut memory = view::Memory::default();
 
     // Unexplored oil derrick outside sight must NOT appear in view.tech.
     sim.session.set_binary_frame_for_test(50);
-    let v0 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-        .unwrap();
-    assert!(v0.tech.is_empty(), "unexplored oil derrick must stay hidden");
+    let v0 =
+        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
+    assert!(
+        v0.tech.is_empty(),
+        "unexplored oil derrick must stay hidden"
+    );
 
     // Scout walks next to the oil derrick at frame 100, spots it, and memory records it.
     sim.session.set_binary_frame_for_test(100);
-    let scout_id = sim.spawn_object("E1", "Americans", 34, 10, 0, &rules).unwrap();
-    let v1 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+    let scout_id = sim
+        .spawn_object("E1", "Americans", 34, 10, 0, &rules)
         .unwrap();
+    let v1 =
+        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
     assert_eq!(v1.tech, vec![(oil_id, (36, 10))]);
     let _ = v1.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
     assert_eq!(memory.seen_frame((36, 10)), 100);
@@ -3138,8 +3252,9 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     // refresh `seen_frame((36, 10))` while out of sight (so re-scouting still works).
     sim.substrate.entities.remove(scout_id);
     sim.session.set_binary_frame_for_test(500);
-    let v2 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-        .unwrap();
+    let v2 =
+        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
     assert_eq!(
         v2.tech,
         vec![(oil_id, (36, 10))],
@@ -3165,7 +3280,9 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     );
 
     // A hostile Gap Generator covering the out-of-sight explored oil derrick hides it again.
-    let gap_id = sim.spawn_object("GAP", "Russians", 36, 11, 0, &rules).unwrap();
+    let gap_id = sim
+        .spawn_object("GAP", "Russians", 36, 11, 0, &rules)
+        .unwrap();
     let v_gapped =
         view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
             .unwrap();
@@ -3179,17 +3296,22 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     // memory, and an active engineer trip must move safely toward the cell (never
     // issuing CaptureBuilding while unseen) and not be hijacked by a secondary tech.
     sim.session.game_options_mut_for_test().fog_of_war = true;
-    let v3 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-        .unwrap();
+    let v3 =
+        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
     assert!(
         v3.tech.is_empty(),
         "under fog of war, out-of-sight tech building must not be re-exposed"
     );
 
-    let eng_id = sim.spawn_object("ENGINEER", "Americans", 12, 10, 0, &rules).unwrap();
+    let eng_id = sim
+        .spawn_object("ENGINEER", "Americans", 12, 10, 0, &rules)
+        .unwrap();
     // Spawn a second visible oil derrick near base to verify it does not hijack
     // the engineer already mid-trip to the fogged `oil_id`.
-    let _oil2_id = sim.spawn_object("CAOILD", "Russians", 14, 10, 0, &rules).unwrap();
+    let _oil2_id = sim
+        .spawn_object("CAOILD", "Russians", 14, 10, 0, &rules)
+        .unwrap();
     let mut fog_state = CommanderState::default();
     fog_state.memory = memory;
     fog_state.army.hut_trips.insert(
@@ -3236,7 +3358,8 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     // If `oil_id` is destroyed while fogged and the house gets sight of (36, 10),
     // `think` immediately sees it is gone and terminates the trip (no 1800-frame freeze).
     sim.substrate.entities.remove(oil_id);
-    sim.spawn_object("E1", "Americans", 34, 11, 0, &rules).unwrap();
+    sim.spawn_object("E1", "Americans", 34, 11, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(600);
     let _ = think(
         &sim,
@@ -3302,10 +3425,19 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     );
 
     // Observer at (20, 20) with Sight=8 and an advancing wave tank at (22, 20).
-    let _observer = sim.spawn_object("GAPILE", "Russians", 20, 20, 0, &rules).unwrap();
-    let wave_tank = sim.spawn_object("MTNK", "Russians", 22, 20, 0, &rules).unwrap();
+    let _observer = sim
+        .spawn_object("GAPILE", "Russians", 20, 20, 0, &rules)
+        .unwrap();
+    let wave_tank = sim
+        .spawn_object("MTNK", "Russians", 22, 20, 0, &rules)
+        .unwrap();
     {
-        let cmd = sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap();
+        let cmd = sim
+            .houses
+            .get_mut(&owner)
+            .unwrap()
+            .vera_commander_mut()
+            .unwrap();
         cmd.army.mode = army::Mode::Advance;
         cmd.army.wave = vec![wave_tank];
         cmd.army.progress_frame = 50;
@@ -3315,15 +3447,29 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
         let mut memory = sim.houses[&owner].vera_commander().unwrap().memory.clone();
         let view = view::View::read(sim, &rules, &profiles, owner, false, false).unwrap();
         let _ = view.remember(sim, &profiles, &mut memory, 9000, &mut Vec::new());
-        sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().memory = memory;
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .vera_commander_mut()
+            .unwrap()
+            .memory = memory;
     };
 
     // 1. Visible terminal kill via record_the_kill_by_warhead credits destroyed & destroyed_units,
     //    removes from memory.objects, updates advance progress_frame, and ignores duplicate calls.
-    let tank1 = sim.spawn_object("MTNK", "Americans", 24, 20, 0, &rules).unwrap();
+    let tank1 = sim
+        .spawn_object("MTNK", "Americans", 24, 20, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(100);
     remember_once(&mut sim);
-    assert!(sim.houses[&owner].vera_commander().unwrap().memory.objects.contains_key(&tank1));
+    assert!(
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .objects
+            .contains_key(&tank1)
+    );
 
     sim.session.set_binary_frame_for_test(115);
     sim.record_the_kill_by_warhead(
@@ -3344,7 +3490,10 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     sim.substrate.entities.remove(tank1);
     {
         let cmd = sim.houses[&owner].vera_commander().unwrap();
-        assert_eq!(cmd.memory.destroyed, 700, "visible terminal kill must credit once");
+        assert_eq!(
+            cmd.memory.destroyed, 700,
+            "visible terminal kill must credit once"
+        );
         assert_eq!(cmd.memory.destroyed_units, 700);
         assert!(!cmd.memory.objects.contains_key(&tank1));
         assert_eq!(
@@ -3355,7 +3504,9 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
 
     // 2. Unit seen at range 7 leaves sight into fog and dies in fog -> ZERO leak & ZERO credit,
     //    even if cell (27, 20) is still watched or re-seen within 30..90 frames.
-    let tank2 = sim.spawn_object("MTNK", "Americans", 27, 20, 0, &rules).unwrap();
+    let tank2 = sim
+        .spawn_object("MTNK", "Americans", 27, 20, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(200);
     remember_once(&mut sim);
     sim.substrate
@@ -3376,7 +3527,11 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     sim.session.set_binary_frame_for_test(230);
     remember_once(&mut sim);
     assert_eq!(
-        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .destroyed,
         700,
         "unit that left sight into fog and died must NOT leak through entities.get(id) == None"
     );
@@ -3387,8 +3542,12 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
         .get_mut(&owner)
         .unwrap()
         .set_spy_sat_active_for_test(true);
-    let _gap = sim.spawn_object("GAGAP", "Americans", 50, 50, 0, &rules).unwrap();
-    let tank_gapped = sim.spawn_object("MTNK", "Americans", 52, 50, 0, &rules).unwrap();
+    let _gap = sim
+        .spawn_object("GAGAP", "Americans", 50, 50, 0, &rules)
+        .unwrap();
+    let tank_gapped = sim
+        .spawn_object("MTNK", "Americans", 52, 50, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(260);
     sim.record_the_kill_by_warhead(
         tank_gapped,
@@ -3399,12 +3558,18 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     );
     sim.substrate.entities.remove(tank_gapped);
     assert_eq!(
-        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .destroyed,
         700,
         "death inside hostile Gap Generator must NOT be credited under Spy Satellite"
     );
 
-    let tank_sat = sim.spawn_object("MTNK", "Americans", 10, 55, 0, &rules).unwrap();
+    let tank_sat = sim
+        .spawn_object("MTNK", "Americans", 10, 55, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(270);
     sim.record_the_kill_by_warhead(
         tank_sat,
@@ -3415,7 +3580,11 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     );
     sim.substrate.entities.remove(tank_sat);
     assert_eq!(
-        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .destroyed,
         1400,
         "un-gapped death under Spy Satellite must credit"
     );
@@ -3425,23 +3594,37 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
         .set_spy_sat_active_for_test(false);
 
     // 4. Enemy MCV deploying in sight (removed without record_the_kill) -> ZERO fake +3000 credit.
-    let mcv = sim.spawn_object("AMCV", "Americans", 25, 20, 0, &rules).unwrap();
+    let mcv = sim
+        .spawn_object("AMCV", "Americans", 25, 20, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(300);
     remember_once(&mut sim);
     sim.substrate.entities.remove(mcv);
-    let _cnst = sim.spawn_object("GACNST", "Americans", 25, 24, 0, &rules).unwrap();
+    let _cnst = sim
+        .spawn_object("GACNST", "Americans", 25, 24, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(330);
     remember_once(&mut sim);
     assert_eq!(
-        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .destroyed,
         1400,
         "MCV deploying into ConYard must NOT fake-credit +3000 destroyed"
     );
 
     // 5. Real YAREFN kill next to enemy SLAVs and another SMIN -> MUST credit +1500!
-    let _slav = sim.spawn_object("SLAV", "Americans", 23, 21, 0, &rules).unwrap();
-    let other_smin = sim.spawn_object("SMIN", "Americans", 24, 21, 0, &rules).unwrap();
-    let yarefn_real = sim.spawn_object("YAREFN", "Americans", 23, 22, 0, &rules).unwrap();
+    let _slav = sim
+        .spawn_object("SLAV", "Americans", 23, 21, 0, &rules)
+        .unwrap();
+    let other_smin = sim
+        .spawn_object("SMIN", "Americans", 24, 21, 0, &rules)
+        .unwrap();
+    let yarefn_real = sim
+        .spawn_object("YAREFN", "Americans", 23, 22, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(400);
     remember_once(&mut sim);
     sim.record_the_kill_by_warhead(
@@ -3455,13 +3638,19 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     sim.session.set_binary_frame_for_test(430);
     remember_once(&mut sim);
     assert_eq!(
-        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .destroyed,
         2900,
         "destroying a real YAREFN next to SLAVs/SMINs must credit +1500"
     );
 
     // 6. Real SMIN kill next to another YAREFN -> MUST credit +1500!
-    let yarefn_pack = sim.spawn_object("YAREFN", "Americans", 16, 22, 0, &rules).unwrap();
+    let yarefn_pack = sim
+        .spawn_object("YAREFN", "Americans", 16, 22, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(450);
     remember_once(&mut sim);
     sim.record_the_kill_by_warhead(
@@ -3473,7 +3662,11 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     );
     sim.substrate.entities.remove(other_smin);
     assert_eq!(
-        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .destroyed,
         4400,
         "destroying a real SMIN near another YAREFN must credit +1500"
     );
@@ -3493,7 +3686,9 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
 
     // 8. Temporary mind-control (OwnerChange -> revert -> real kill): forgets while controlled
     //    WITHOUT crediting, then credits ONCE on actual death (zero double-counting).
-    let tank_mc = sim.spawn_object("MTNK", "Americans", 23, 18, 0, &rules).unwrap();
+    let tank_mc = sim
+        .spawn_object("MTNK", "Americans", 23, 18, 0, &rules)
+        .unwrap();
     sim.session.set_binary_frame_for_test(500);
     remember_once(&mut sim);
     sim.record_the_kill_by_warhead(
@@ -3538,13 +3733,19 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     );
     sim.substrate.entities.remove(tank_mc);
     assert_eq!(
-        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .destroyed,
         5100,
         "reverted mind-controlled unit killed later must credit once"
     );
 
     // 9. Building sale (suppress_building_sale_loss) is skipped by witness_kill.
-    let sold_rax = sim.spawn_object("GAPILE", "Americans", 16, 18, 0, &rules).unwrap();
+    let sold_rax = sim
+        .spawn_object("GAPILE", "Americans", 16, 18, 0, &rules)
+        .unwrap();
     sim.substrate
         .entities
         .get_mut(sold_rax)
@@ -3558,7 +3759,11 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
         UninitContext::new(&rules),
     );
     assert_eq!(
-        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        sim.houses[&owner]
+            .vera_commander()
+            .unwrap()
+            .memory
+            .destroyed,
         5100,
         "building sale must be skipped by witness_kill"
     );
@@ -3607,11 +3812,16 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.economy_mut().add_credits(6_000);
     }
-    sim.spawn_object("YACNST", "Russians", 6, 6, 0, &rules).unwrap();
-    sim.spawn_object("YAREFN", "Russians", 10, 6, 0, &rules).unwrap();
-    sim.spawn_object("YAWEAP", "Russians", 14, 6, 0, &rules).unwrap();
-    sim.spawn_object("NAPSIS", "Russians", 18, 6, 0, &rules).unwrap();
-    sim.spawn_object("YATECH", "Russians", 22, 6, 0, &rules).unwrap();
+    sim.spawn_object("YACNST", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("YAREFN", "Russians", 10, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("YAWEAP", "Russians", 14, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAPSIS", "Russians", 18, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("YATECH", "Russians", 22, 6, 0, &rules)
+        .unwrap();
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
@@ -3628,15 +3838,36 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
     );
 
     // 2. Once YAGNTC stands, offensive_superweapons=true selects YAPPET; false returns None.
-    sim.spawn_object("YAGNTC", "Russians", 26, 6, 0, &rules).unwrap();
+    sim.spawn_object("YAGNTC", "Russians", 26, 6, 0, &rules)
+        .unwrap();
     let view_with_gntc = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     assert_eq!(
-        wanted_building(&sim, &rules, &view_with_gntc, false, true, true, true, false, 0),
+        wanted_building(
+            &sim,
+            &rules,
+            &view_with_gntc,
+            false,
+            true,
+            true,
+            true,
+            false,
+            0
+        ),
         None,
         "offensive_superweapons=false must not stage YAPPET"
     );
     assert_eq!(
-        wanted_building(&sim, &rules, &view_with_gntc, false, true, true, true, true, 0),
+        wanted_building(
+            &sim,
+            &rules,
+            &view_with_gntc,
+            false,
+            true,
+            true,
+            true,
+            true,
+            0
+        ),
         Some(yappet_idx),
         "offensive_superweapons=true must stage YAPPET once Battle Lab stands"
     );
@@ -3737,7 +3968,8 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
     // SuperWeapon=ForceShieldSpecial STILL reserves its 2000 cost, whereas
     // true tactical/offensive superweapons (YAPPET/YAGNTC) still reserve 0.
     for i in 0..5u16 {
-        sim.spawn_object("LTNK", "Russians", 6 + i, 12, 0, &rules).unwrap();
+        sim.spawn_object("LTNK", "Russians", 6 + i, 12, 0, &rules)
+            .unwrap();
     }
     sim.houses
         .get_mut(&owner)
@@ -3821,17 +4053,28 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.economy_mut().add_credits(10_000);
     }
-    sim.spawn_object("YABRCK", "Americans", 8, 8, 0, &rules).unwrap();
-    sim.spawn_object("YAWEAP", "Americans", 12, 8, 0, &rules).unwrap();
+    sim.spawn_object("YABRCK", "Americans", 8, 8, 0, &rules)
+        .unwrap();
+    sim.spawn_object("YAWEAP", "Americans", 12, 8, 0, &rules)
+        .unwrap();
     for i in 0..4u16 {
-        sim.spawn_object("LTNK", "Americans", 8 + i, 12, 0, &rules).unwrap();
+        sim.spawn_object("LTNK", "Americans", 8 + i, 12, 0, &rules)
+            .unwrap();
     }
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let disk_id = sim.interner.get("DISK").unwrap();
     let caos_id = sim.interner.get("CAOS").unwrap();
-    assert!(profiles.get(disk_id).is_some_and(|p| p.drains_buildings && p.rate_vs_buildings() > 0));
-    assert!(profiles.get(caos_id).is_some_and(|p| p.rate_vs_buildings() == 0 && !p.hits_air()));
+    assert!(
+        profiles
+            .get(disk_id)
+            .is_some_and(|p| p.drains_buildings && p.rate_vs_buildings() > 0)
+    );
+    assert!(
+        profiles
+            .get(caos_id)
+            .is_some_and(|p| p.rate_vs_buildings() == 0 && !p.hits_air())
+    );
 
     let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let factories = production::Factories::of(&view, &profiles, &rules, &sim);
@@ -3863,9 +4106,15 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
         rich_infantry_credits: 3000,
         ..BrainTuning::default()
     };
-    let (plan, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
-    let disk_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "DISK").unwrap();
-    let caos_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "CAOS").unwrap();
+    let (plan, _) = production::plan(
+        &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+    );
+    let disk_idx = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "DISK")
+        .unwrap();
+    let caos_idx = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "CAOS")
+        .unwrap();
     assert_eq!(
         plan.unit.first().copied(),
         Some(disk_idx),
@@ -3885,8 +4134,9 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
             .unwrap();
     }
     let view_inf = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let (plan_smart, _) =
-        production::plan(&sim, &rules, &view_inf, &profiles, &factories, &situation, &tuning);
+    let (plan_smart, _) = production::plan(
+        &sim, &rules, &view_inf, &profiles, &factories, &situation, &tuning,
+    );
     assert!(
         plan_smart.infantry.is_empty(),
         "SmartMacro must cap RichInfantryCredits bypass once infantry_share >= 45%"

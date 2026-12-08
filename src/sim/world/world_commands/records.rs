@@ -262,12 +262,7 @@ impl Simulation {
     /// house byte is its bomb's house (`bomb+0x28`, its ArrayIndex). `None`
     /// without a bomb. Delegated control carries the issuing source.
     pub fn encode_detonate_record(&self, carrier: u64) -> Option<CommandRecord> {
-        encode_detonate_record(
-            &self.bombs,
-            &self.session,
-            &self.houses,
-            carrier,
-        )
+        encode_detonate_record(&self.bombs, &self.session, &self.houses, carrier)
     }
 }
 

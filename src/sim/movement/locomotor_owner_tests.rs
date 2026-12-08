@@ -237,7 +237,7 @@ fn foot_speed_without_class_payload_roundtrips_and_hashes_each_field() {
     let (mut sim, _) = fixture();
     // Scenario RNG is deliberately reset by the production deserializer.
     // Normalize this fixture to that load state before comparing whole hashes.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let mut expected = crate::sim::components::FootSpeedState::default();
     expected.set_speed_fraction(SimFixed::lit("0.625"));
     assert!(
@@ -513,7 +513,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
         let (mut sim, _) = fixture();
         // Production load resets Scenario RNG; normalize the fixture before
         // comparing whole hashes, as in the Foot speed roundtrip above.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         activate_drive(entity);
         entity

@@ -2,12 +2,14 @@
 //!
 //! Each column is a contiguous `Vec<T>` parallel to `Columns::ids` / `Columns::entities`,
 //! indexed by an entity's storage slot. All storage fields remain private so writes go
-//! through [`super::EntityStore`]'s closed owner operations (waking sleep/turn marks and
-//! handling fork overlays without cloning the cold `GameEntity` record).
+//! through [`super::EntityStore`]'s closed owner operations (waking sleep/turn marks
+//! without touching the cold `GameEntity` record).
 //!
 //! ## Dependency rules
 //! - Part of `sim/`; depends only on `sim/` component owner types.
 //! - `sim/` NEVER depends on `render/`, `ui/`, `audio/`, `net/`.
+
+use std::num::NonZeroU32;
 
 use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
 use crate::sim::combat::gattling::TurretAnimCounter;
@@ -21,35 +23,50 @@ use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
 use crate::sim::world::unit_post::TurretRotationLatch;
 use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
 
-/// Opaque storage slot handle within one borrowed [`super::EntityStore`].
+/// Generational storage slot handle within [`super::EntityStore`].
 ///
-/// Slots remain valid while the store is borrowed read-only, letting hot passes
-/// read multiple SoA columns for the same entity without repeating id lookups.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct EntitySlot(u32);
+/// Pairs a dense column index with a unique nonzero generation assigned on
+/// insertion so stale references (after removal, replacement, or compaction)
+/// are detected instead of aliasing a reused slot. Saves and network commands
+/// always use `u64` stable IDs; `EntitySlot` is strictly transient in-memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct EntitySlot {
+    index: u32,
+    generation: NonZeroU32,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<EntitySlot>() == 8);
+    assert!(std::mem::size_of::<Option<EntitySlot>>() == 8);
+};
 
 impl EntitySlot {
     #[inline]
-    pub(super) const fn from_raw(slot: u32) -> Self {
-        Self(slot)
+    pub(super) const fn new(index: u32, generation: NonZeroU32) -> Self {
+        Self { index, generation }
     }
 
     #[inline]
     pub(crate) const fn index(self) -> usize {
-        self.0 as usize
+        self.index as usize
     }
 
     #[inline]
     pub(super) const fn raw(self) -> u32 {
-        self.0
+        self.index
+    }
+
+    #[inline]
+    pub(crate) const fn generation(self) -> NonZeroU32 {
+        self.generation
     }
 }
 
 /// Complete snapshot of one entity's hot per-frame SoA components.
 ///
 /// Closed-owner value type (`Copy`, all fields private): used at entity
-/// construction, fork overlays, state hashing, idle-sleep checks, presentation
-/// capture, and snapshot wire encoding/decoding.
+/// construction, state hashing, idle-sleep checks, presentation capture, and
+/// snapshot wire encoding/decoding.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HotRow {
     body_frame_counter: BodyFrameCounter,
@@ -233,26 +250,6 @@ impl HotRow {
         self.mover_facts = facts;
     }
 
-    #[inline]
-    pub(super) fn body_frame_counter_mut(&mut self) -> &mut BodyFrameCounter {
-        &mut self.body_frame_counter
-    }
-
-    #[inline]
-    pub(super) fn unit_firing_counter_mut(&mut self) -> &mut UnitFiringCounter {
-        &mut self.unit_firing_counter
-    }
-
-    #[inline]
-    pub(super) fn unit_death_counter_mut(&mut self) -> &mut UnitDeathCounter {
-        &mut self.unit_death_counter
-    }
-
-    #[inline]
-    pub(super) fn estimated_health_mut(&mut self) -> &mut EstimatedHealth {
-        &mut self.estimated_health
-    }
-
     /// [`EstimatedHealth::recover`] on the row's estimate, as a counted
     /// steady visit leaves it (`world::steady_ai`).
     pub(in crate::sim) fn recover_estimated_health(
@@ -263,79 +260,9 @@ impl HotRow {
         self.estimated_health.recover(actual_health, binary_frame);
     }
 
-    #[inline]
-    pub(super) fn turret_rotation_latch_mut(&mut self) -> &mut TurretRotationLatch {
-        &mut self.turret_rotation_latch
-    }
-
-    #[inline]
-    pub(super) fn last_fire_frame_mut(&mut self) -> &mut LastFireFrame {
-        &mut self.last_fire_frame
-    }
-
-    #[inline]
-    pub(super) fn turret_rotate_latch_mut(&mut self) -> &mut TurretRotateLatch {
-        &mut self.turret_rotate_latch
-    }
-
-    #[inline]
-    pub(super) fn airstrike_tint_mut(&mut self) -> &mut AirstrikeTintState {
-        &mut self.airstrike_tint
-    }
-
-    #[inline]
-    pub(super) fn mover_facts_mut(&mut self) -> &mut MoverFacts {
-        &mut self.mover_facts
-    }
-
-    #[inline]
-    pub(super) fn move_sound_mut(&mut self) -> &mut MoveSoundState {
-        &mut self.move_sound
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn clear_move_sound_for_test(&mut self) {
         self.move_sound = MoveSoundState::default();
-    }
-
-    #[inline]
-    pub(super) fn passive_scan_mut(&mut self) -> &mut PassiveScan {
-        &mut self.passive_scan
-    }
-
-    #[inline]
-    pub(super) fn produce_cash_mut(&mut self) -> &mut ProduceCash {
-        &mut self.produce_cash
-    }
-
-    #[inline]
-    pub(super) fn turret_anim_frame_mut(&mut self) -> &mut TurretAnimCounter {
-        &mut self.turret_anim_frame
-    }
-
-    #[inline]
-    pub(super) fn cached_spatial_threat_mut(&mut self) -> &mut SpatialThreat {
-        &mut self.cached_spatial_threat
-    }
-
-    #[inline]
-    pub(super) fn foot_occupation_enabled_mut(&mut self) -> &mut OccupationEnable {
-        &mut self.foot_occupation_enabled
-    }
-
-    #[inline]
-    pub(super) fn lift_by_ion_blast(&mut self, pixels: i8) {
-        self.ion_blast_lift = pixels;
-    }
-
-    #[inline]
-    pub(super) fn clear_ion_blast_lift(&mut self) {
-        self.ion_blast_lift = 0;
-    }
-
-    #[inline]
-    pub(super) fn flashing_mut(&mut self) -> &mut Flashing {
-        &mut self.flashing
     }
 }
 

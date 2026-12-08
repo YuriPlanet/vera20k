@@ -200,7 +200,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
             expected,
             "earlier={earlier}: never retroactively visit the new crash"
         );
-        let session = &mut *sim.session;
+        let session = &mut sim.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
         sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
         let rocking = sim.substrate.entities.get(victim).unwrap().rocking.unwrap();
@@ -985,7 +985,7 @@ fn save_load_round_trip_trusts_serialized_mission() {
     );
     // Native in-scenario load resets Scenario RNG; isolate MissionCom
     // persistence by comparing against that same post-load baseline.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let hash_before = sim.state_hash();
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);

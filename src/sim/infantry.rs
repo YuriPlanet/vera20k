@@ -1171,9 +1171,9 @@ mod tests {
                 input["game_mode_nonzero"].as_bool().unwrap_or(true),
             ),
         );
-        *sim.scenario_rng = SimRng::new(31);
-        *sim.main_rng = SimRng::new(31);
-        *sim.mapgen_rng = SimRng::new(31);
+        sim.scenario_rng = SimRng::new(31);
+        sim.main_rng = SimRng::new(31);
+        sim.mapgen_rng = SimRng::new(31);
         let owner = sim.interner.intern("FearOwner");
         let mut house = HouseState::new(
             owner,

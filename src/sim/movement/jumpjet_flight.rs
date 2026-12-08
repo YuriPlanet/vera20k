@@ -437,7 +437,8 @@ pub(crate) trait JumpjetFlightHost {
     /// The cell holding `xy` carries a high bridge (`+0x140 & 0x100`).
     fn cell_high_bridge(&self, xy: [i32; 2]) -> bool;
     fn high_bridge_deck(&self, xy: [i32; 2]) -> Option<JumpjetBridgeDeck> {
-        self.cell_high_bridge(xy).then_some(JumpjetBridgeDeck::Legacy)
+        self.cell_high_bridge(xy)
+            .then_some(JumpjetBridgeDeck::Legacy)
     }
     /// `CellClass @ 0x00485080` for the cell holding `xy`.
     fn cell_top_height(&self, xy: [i32; 2]) -> i32;
@@ -643,7 +644,9 @@ fn reference_height(
     let mut ahead = host.cell_top_height(ahead_xy);
     match host.high_bridge_deck(ahead_xy) {
         Some(JumpjetBridgeDeck::Fixed(deck)) => ahead = ahead.max(deck),
-        Some(JumpjetBridgeDeck::Legacy) if matches!(here_bridge, Some(JumpjetBridgeDeck::Fixed(_))) => {
+        Some(JumpjetBridgeDeck::Legacy)
+            if matches!(here_bridge, Some(JumpjetBridgeDeck::Fixed(_))) =>
+        {
             ahead = ahead.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS);
         }
         Some(JumpjetBridgeDeck::Legacy) => here = here.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS),
@@ -1515,7 +1518,9 @@ pub(crate) fn state4_descend(
 fn height_over_landing_surface(host: &impl JumpjetFlightHost, location: [i32; 3]) -> i32 {
     let mut height = host.height_above_ground();
     let xy = [location[0], location[1]];
-    if !host.on_bridge() && let Some(bridge) = host.high_bridge_deck(xy) {
+    if !host.on_bridge()
+        && let Some(bridge) = host.high_bridge_deck(xy)
+    {
         let rise = match bridge {
             JumpjetBridgeDeck::Fixed(deck) => deck.wrapping_sub(host.floor_height(xy)),
             JumpjetBridgeDeck::Legacy => BRIDGE_DECK_HEIGHT_LEPTONS,

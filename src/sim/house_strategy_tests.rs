@@ -218,7 +218,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
 
     // Native scenario restore reseeds this stream; keep the hash comparison
     // focused on retained state rather than that independent load effect.
-    *sim.scenario_rng = SimRng::new(0);
+    sim.scenario_rng = SimRng::new(0);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "hate-delay", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
@@ -334,7 +334,7 @@ fn the_strategy_matches_native() {
             [0x218, 1, 7],
             "{label}"
         );
-        *sim.scenario_rng = SimRng::answering(1, 7, int(&draws[0][4]));
+        sim.scenario_rng = SimRng::answering(1, 7, int(&draws[0][4]));
         let mut expected = sim.scenario_rng.clone();
         expected.next_range_i32_inclusive(1, 7);
 
@@ -431,7 +431,7 @@ fn ra2_no_factory_block_needs_a_tracked_building() {
         tracking.set_economy_for_test(1, 1, 0);
         // Past the 900 frames that hold a house attacked at frame 0 in state 3.
         sim.session.set_binary_frame_for_test(1000);
-        *sim.scenario_rng = SimRng::answering(1, 7, 1);
+        sim.scenario_rng = SimRng::answering(1, 7, 1);
         building_strategy(
             &mut sim,
             &rules,

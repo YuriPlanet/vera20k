@@ -517,11 +517,10 @@ impl SuppliedFootFixture {
         );
         // Use the persistence owner to adopt the complete supplied original
         // cursor, including pre-fixture Main/MapGen history; no seed fitting.
-        *sim.scenario_rng =
+        sim.scenario_rng =
             serde_json::from_value::<SimRng>(row["rng_before"]["scenario"].clone()).unwrap();
-        *sim.main_rng =
-            serde_json::from_value::<SimRng>(row["rng_before"]["main"].clone()).unwrap();
-        *sim.mapgen_rng =
+        sim.main_rng = serde_json::from_value::<SimRng>(row["rng_before"]["main"].clone()).unwrap();
+        sim.mapgen_rng =
             serde_json::from_value::<SimRng>(row["rng_before"]["mapgen"].clone()).unwrap();
         let friendly = sim.interner.intern("SuppliedFriendlyHouse");
         let enemy = sim.interner.intern("SuppliedEnemyHouse");

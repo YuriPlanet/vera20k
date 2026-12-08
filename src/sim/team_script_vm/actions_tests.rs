@@ -1765,13 +1765,13 @@ fn phobos_attack_action_10000_target_type_33_reads_the_linked_bridge() {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10000, 32);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     sim.map
         .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_high_bridge_set_starts(Some(1000), Some(1001));
-    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
+    sim.map.bridge_state = Some(BridgeRuntimeState::default());
     let hunter = sim
         .spawn_object("HTNK", "Russians", 10, 16, 64, &rules)
         .expect("tank on land");

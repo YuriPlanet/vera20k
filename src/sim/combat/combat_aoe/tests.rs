@@ -375,13 +375,12 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
         let (rules, warhead, registry) =
             wall_aoe_fixture("1", "WallAbsoluteDestroyer=yes\nWall=yes");
         let mut world = Simulation::with_seed(5);
-        *world.interner = test_interner();
-        *world.map.resolved_terrain =
-            Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
+        world.interner = test_interner();
+        world.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
         let mut overlays = OverlayGrid::new(16, 16);
         overlays.place_overlay(8, 8, 2, 0);
-        *world.map.overlay_grid = Some(overlays);
-        *world.receiver_fixture = Some(FixturePolicy {
+        world.map.overlay_grid = Some(overlays);
+        world.receiver_fixture = Some(FixturePolicy {
             current_tick: 0,
             require_playfield_membership: false,
             fog_enabled: false,
@@ -959,11 +958,11 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             event.receiver_flags.ignore_defenses = true;
         }
         let mut world = crate::sim::world::Simulation::new();
-        *world.substrate.entities = entities;
-        *world.substrate.occupancy = occupancy;
-        *world.substrate.raw_cell_occupation = raw;
-        *world.interner = interner;
-        *world.map.resolved_terrain = Some(terrain);
+        world.substrate.entities = entities;
+        world.substrate.occupancy = occupancy;
+        world.substrate.raw_cell_occupation = raw;
+        world.interner = interner;
+        world.map.resolved_terrain = Some(terrain);
         world.set_playfield_bounds_for_test(Some(
             crate::sim::cell_rect::PlayfieldBounds::from_normalized_local_size(
                 16, -16, -16, 64, 64,
@@ -975,8 +974,8 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             ));
         }
         world.session.set_binary_frame_for_test(100);
-        *world.main_rng = SimRng::new(7);
-        *world.scenario_rng = SimRng::new(1);
+        world.main_rng = SimRng::new(7);
+        world.scenario_rng = SimRng::new(1);
         // Some(false) models campaign PlayerControl without IsHuman.
         world.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false),

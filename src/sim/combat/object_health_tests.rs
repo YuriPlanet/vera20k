@@ -194,7 +194,7 @@ fn receiver_commit_keeps_negative_heal_on_exact_zero_techno_tail_and_wide_hits()
         entity.set_owner_for_test(interner.intern("Americans"));
         entity.health.set_for_test(hp);
         entity.lifecycle.set_object_alive_for_test(alive);
-        *world.interner = interner.clone();
+        world.interner = interner.clone();
         world.substrate.entities.insert(entity);
         *world
             .substrate

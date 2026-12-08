@@ -279,7 +279,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let vm = &mut *self.team_script_vm;
+        let vm = &mut self.team_script_vm;
         let Some(team) = vm.teams.get_mut(&team_id) else {
             return false;
         };

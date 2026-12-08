@@ -2619,7 +2619,7 @@ mod tests {
         ))
         .unwrap();
         let mut sim = rival_arena(&rules, 0xA1);
-        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+        sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         let id = sim
             .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
             .expect("tank");
