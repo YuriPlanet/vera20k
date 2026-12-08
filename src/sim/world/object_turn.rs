@@ -1841,7 +1841,7 @@ impl Simulation {
                     } => {
                         self.substrate
                             .entities
-                            .publish_resting_marks_at_slot(slot, stable_id, None, true, false);
+                            .publish_resting_marks_at_slot(slot, stable_id, None, true, false, false);
                     }
                     super::parallel_ai::PreMovePlan::SleepCounted { .. }
                     | super::parallel_ai::PreMovePlan::SteadyFoot {
@@ -1850,6 +1850,29 @@ impl Simulation {
                     } => {}
                 }
             }
+            movement::answer_batched_approaches(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.trigger_runtime,
+                self.path_batch.is_some(),
+                &mut self.approach_threat_memos,
+                &mut self.approach_batch,
+                rules,
+                overlay_registry,
+                &initial_logic,
+                &deferred_phase1,
+            );
             let mut candidates: Vec<movement::parallel_pass::MoveCandidate> = Vec::new();
             #[cfg(feature = "debug-tools")]
             let mut debug_before_list: Vec<
@@ -2188,6 +2211,7 @@ impl Simulation {
                     }
                 }
             }
+            self.approach_batch.clear();
 
             // Phase 2: parallel movement compute + direct-slot pure commit +
             // deterministic deferred world commit; then fused Phase 2 post-move
@@ -2757,6 +2781,7 @@ impl Simulation {
         self.settle_module_seats(rules);
         self.civilian_house_memo.end();
         self.approach_threat_memos.clear();
+        self.approach_batch.clear();
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
             let (kills, fallen) = self.kill_witnesses.take();

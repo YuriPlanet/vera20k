@@ -297,11 +297,15 @@ fn compute_pre_move_one(
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
         return PreMovePlan::Deferred;
     }
+    let already_steady = view.entities.is_steady_at(slot);
+    if !already_steady && view.entities.is_steady_impossible_at(slot) {
+        return PreMovePlan::Deferred;
+    }
     let Some(entity) = view.entities.get_slot(slot) else {
         return PreMovePlan::NonEntity;
     };
     let mut cached_object = None;
-    let newly_steady = if view.entities.is_steady_at(slot) {
+    let newly_steady = if already_steady {
         false
     } else {
         let Some(object) = view.interner.object_type(entity.type_ref(), view.rules) else {

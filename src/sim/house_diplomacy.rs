@@ -131,6 +131,10 @@ pub struct HouseAlliances {
     graph: Arc<HouseAllianceMap>,
     #[serde(skip)]
     matrix: OnceLock<Option<Arc<AllyMatrix>>>,
+    /// Monotonic counter bumped on any alliance graph mutation; never
+    /// serialized, compared, or hashed.
+    #[serde(skip)]
+    writes: u64,
 }
 
 fn save_graph<S: serde::Serializer>(
@@ -185,6 +189,7 @@ impl HouseAlliances {
         Self {
             graph: Arc::new((*self.graph).clone()),
             matrix,
+            writes: self.writes,
         }
     }
 
@@ -194,7 +199,14 @@ impl HouseAlliances {
         Self {
             graph: Arc::new(graph),
             matrix: OnceLock::new(),
+            writes: 0,
         }
+    }
+
+    /// Monotonic counter bumped whenever the alliance graph mutates.
+    #[inline]
+    pub(crate) const fn writes(&self) -> u64 {
+        self.writes
     }
 
     /// The graph by normalized house name, as saved and hashed.
@@ -262,12 +274,14 @@ impl HouseAlliances {
     }
 
     fn replace(&mut self, alliances: HouseAllianceMap) {
+        self.writes = self.writes.wrapping_add(1);
         self.graph = Arc::new(alliances);
         self.matrix = OnceLock::new();
     }
 
     /// Write `owner_key`'s ally bit for `other_key` (normalized house names).
     fn set_ally_bit(&mut self, owner_key: String, other_key: String, allied: bool) {
+        self.writes = self.writes.wrapping_add(1);
         let kept = self.matrix.get_mut().is_none_or(|built| {
             built
                 .as_mut()
@@ -286,6 +300,7 @@ impl HouseAlliances {
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn as_map_mut_for_test(&mut self) -> &mut HouseAllianceMap {
+        self.writes = self.writes.wrapping_add(1);
         self.matrix = OnceLock::new();
         Arc::make_mut(&mut self.graph)
     }
