@@ -393,16 +393,21 @@ pub(crate) fn place_production_with_overlays<'k>(
         .view(owner_id, category)
         .and_then(|factory| factory.complete_object())
     else {
-        // HouseClass::Place_Production4FB0E0 returns here when the slot holds
-        // no completed object, before the clear4FB328..4FB33F and retry
-        // 4FB395..4FB49A tails run. The ready product is already gone (a
-        // same-team player placed it in this frame), so no Unlimbo tail runs
-        // either and the pending foundation needs its own resolution or its
-        // cells stay marked on the terrain.
-        sim.lifecycle_outputs
-            .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
-                owner: owner_id,
-            });
+        // HouseClass::Place_Object 0x004FB0E0 returns with no completed
+        // product (guard 0x004FB182..0x004FB18A to the 0x004FB512 epilogue);
+        // the success clear 0x004FB328..0x004FB35A and the failed-Unlimbo
+        // restore 0x004FB395..0x004FB4A0 never run.
+        // The ready product is already gone (a same-team player placed it in
+        // this frame). No Unlimbo tail runs, so the pending foundation needs
+        // its own resolution or its cells stay marked on the terrain. Only
+        // buildings own that foundation; a mobile or other non-building
+        // category must not drop an armed building transaction.
+        if category.object_category() == ObjectCategory::Building {
+            sim.lifecycle_outputs
+                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                    owner: owner_id,
+                });
+        }
         return Err(CommandRefusal::NotReady);
     };
     let type_id = complete.type_id;
@@ -595,9 +600,8 @@ pub(crate) fn place_production_with_overlays<'k>(
         category,
         type_interned,
     ) else {
-        // Same resolution as the missing completed product above:
-        // Place_Production4FB0E0 holds nothing to retry, so the pending
-        // foundation must drop its cells.
+        // Same resolution as the missing completed product above: nothing is
+        // held to retry, so the pending foundation must drop its cells.
         sim.lifecycle_outputs
             .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                 owner: owner_id,

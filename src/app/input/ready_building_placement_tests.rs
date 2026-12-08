@@ -2900,6 +2900,23 @@ fn a_refused_place_drops_the_saved_pending_foundation() {
     let owner = InternedId::from_index(7);
     let other = InternedId::from_index(8);
     let mut input = MatchInputState::new(HotkeyBindings::default());
+    let pending = production::BuildingPlacementPreview {
+        rx: 8,
+        ry: 4,
+        width: 1,
+        height: 1,
+        valid: true,
+        in_build_area: true,
+        foundation_visible: true,
+        reason: None,
+        cells: vec![production::BuildingPlacementCell {
+            coord: (8, 4),
+            valid: true,
+            level: 0,
+            slope: 0,
+        }],
+        wall_autofill_cells: vec![],
+    };
     input.saved_building_placement = Some(super::SavedBuildingPlacement {
         target: super::BuildingPlacementTarget {
             type_id: "GAPOWR".to_owned(),
@@ -2907,14 +2924,16 @@ fn a_refused_place_drops_the_saved_pending_foundation() {
             owner,
         },
         retry_preview: None,
-        pending_preview: None,
+        pending_preview: Some(pending),
     });
+    assert!(input.pending_building_placement_preview().is_some());
 
     assert!(!input.apply_lifecycle_output(
         &LifecycleOutput::BuildingPlacementRefused { owner: other },
         Some(owner),
     ));
     assert!(input.saved_building_placement.is_some());
+    assert!(input.pending_building_placement_preview().is_some());
 
     assert!(!input.apply_lifecycle_output(
         &LifecycleOutput::BuildingPlacementRefused { owner },
@@ -2922,5 +2941,6 @@ fn a_refused_place_drops_the_saved_pending_foundation() {
     ));
     assert!(input.targeting_mode.is_none());
     assert!(input.building_placement_preview.is_none());
+    assert!(input.pending_building_placement_preview().is_none());
     assert!(input.saved_building_placement.is_none());
 }

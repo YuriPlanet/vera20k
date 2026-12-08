@@ -942,11 +942,15 @@ pub enum LifecycleOutput {
     BuildingPlacementSucceeded {
         owner: InternedId,
     },
-    /// A PLACE resolved with neither Unlimbo nor retry because its completed
-    /// product was already gone (a teammate placed that same ready building
-    /// in the same frame). The local input owner drops the pending
-    /// foundation instead of restoring it; its red cells otherwise stay
-    /// marked on the terrain.
+    /// HouseClass::Place_Object 0x004FB0E0 returns before either placement
+    /// tail when its factory holds no completed product: the success clear
+    /// 0x004FB328..0x004FB35A and the failed-Unlimbo restore
+    /// 0x004FB395..0x004FB4A0 both stay out. A PLACE then resolves with
+    /// neither Unlimbo nor retry because its completed product was already
+    /// gone (a teammate placed that same ready building in the same frame).
+    /// Only a building category emits this fact. The local input owner drops
+    /// the pending foundation instead of restoring it; its red cells
+    /// otherwise stay marked on the terrain.
     BuildingPlacementRefused {
         owner: InternedId,
     },
