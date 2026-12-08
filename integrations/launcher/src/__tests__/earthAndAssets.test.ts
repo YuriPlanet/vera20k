@@ -89,6 +89,12 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       expect(dims.height, `${name}.webp height`).toBeGreaterThanOrEqual(896);
     }
 
+    const onlineCoverPath = path.join(repoRoot, 'public/assets/vera-online-cover.webp');
+    expect(fs.existsSync(onlineCoverPath), 'vera-online-cover.webp must exist').toBe(true);
+    const onlineCoverDims = readWebpDimensions(onlineCoverPath);
+    expect(onlineCoverDims.width, 'vera-online-cover.webp width').toBeGreaterThanOrEqual(800);
+    expect(onlineCoverDims.height, 'vera-online-cover.webp height').toBeGreaterThanOrEqual(1200);
+
     expect(MENU_MUSIC_PLAYLIST.map((t) => t.id)).toEqual(['claimed-by-the-void', 'target-position']);
     for (const track of MENU_MUSIC_PLAYLIST) {
       const menuTrackPath = path.join(repoRoot, 'public', track.src.replace(/^\/+/, ''));

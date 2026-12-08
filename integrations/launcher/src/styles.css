@@ -232,6 +232,12 @@ body.planet-view #orbital-scrim {
   max-height: calc(100vh - 2rem);
 }
 
+.vera-online-cover-scrim {
+  background:
+    linear-gradient(180deg, rgba(4, 11, 24, 0.14) 0%, transparent 22%, transparent 66%, rgba(4, 10, 22, 0.9) 100%),
+    linear-gradient(90deg, transparent 84%, rgba(6, 15, 32, 0.52) 100%);
+}
+
 .chat-drawer-panel {
   background:
     radial-gradient(ellipse 68% 36% at 20% 0%, rgba(76, 168, 255, 0.14) 0%, transparent 72%),

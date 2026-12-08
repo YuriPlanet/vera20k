@@ -43,7 +43,7 @@ Inline national flag vector geometry in `src/features/flags.ts` is adapted from 
 
 ## VERA20K Original Launcher Artwork
 
-The stylized default portrait (`public/assets/avatar.jpg`), the 14 commander avatars (`public/assets/avatars/*.jpg`), and the 4 stylized fallback terrain previews (`public/assets/maps/{desert,snow,urban,veralive}.webp`) are original artwork created for the VERA20K desktop launcher and contain no Electronic Arts / Westwood retail game assets. VERA20K brand marks (`public/assets/title_logo.png`, `public/assets/vera_icon.png`, and `src-tauri/icons/*`) are subject to the branding and trademark terms in [../../LEGAL.md](../../LEGAL.md#vera20k-branding).
+The stylized default portrait (`public/assets/avatar.jpg`), the 14 commander avatars (`public/assets/avatars/*.jpg`), the VERA Online cover artwork (`public/assets/vera-online-cover.webp`), and the 4 stylized fallback terrain previews (`public/assets/maps/{desert,snow,urban,veralive}.webp`) are original artwork created for the VERA20K desktop launcher and contain no Electronic Arts / Westwood retail game assets. VERA20K brand marks (`public/assets/title_logo.png`, `public/assets/vera_icon.png`, and `src-tauri/icons/*`) are subject to the branding and trademark terms in [../../LEGAL.md](../../LEGAL.md#vera20k-branding).
 
 ## Open-Source Libraries
 
