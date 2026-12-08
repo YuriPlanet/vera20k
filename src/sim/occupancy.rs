@@ -1209,6 +1209,13 @@ pub struct OccupancyGrid {
     generation: u64,
     #[serde(skip)]
     entry_dirty: EntryCellTouchLog,
+    /// Last `EntityStore::slot_layout_version` that cached `CellOccupant.slot`
+    /// hints were synced to. Never serialized or hashed.
+    #[serde(skip)]
+    synced_layout: Option<u64>,
+    /// True when any `CellOccupant` may have `slot == None`.
+    #[serde(skip)]
+    has_unresolved_slots: bool,
 }
 
 impl std::fmt::Debug for OccupancyGrid {
@@ -1311,6 +1318,8 @@ impl OccupancyGrid {
             }
         }
         self.entry_dirty.mark_all();
+        self.synced_layout = Some(entities.slot_layout_version());
+        self.has_unresolved_slots = false;
         Ok(())
     }
 
@@ -1430,7 +1439,43 @@ impl OccupancyGrid {
             building_changes: 0,
             generation: 0,
             entry_dirty: EntryCellTouchLog::everything(),
+            synced_layout: None,
+            has_unresolved_slots: false,
         }
+    }
+
+    /// Keep cached `CellOccupant.slot` hints aligned with `entities`'s current
+    /// layout version after `EntityStore::compact()`. O(1) no-op on ticks
+    /// without compaction or unresolved entries.
+    pub(crate) fn sync_entity_slots(&mut self, entities: &crate::sim::entity_store::EntityStore) {
+        let version = entities.slot_layout_version();
+        if self.synced_layout == Some(version) && !self.has_unresolved_slots {
+            return;
+        }
+        let refresh_all = self.synced_layout != Some(version);
+        self.cells.for_each_value_mut_transient(|cell| {
+            for occ in cell.as_mut_slice() {
+                if !refresh_all && occ.slot.is_some() {
+                    continue;
+                }
+                occ.slot = entities.slot_of(occ.entity_id);
+            }
+        });
+        self.synced_layout = Some(version);
+        self.has_unresolved_slots = false;
+    }
+
+    /// Expose the underlying dense occupancy bitset `(side, side_shift, filled)`
+    /// for bitmask-accelerated ring scans when no out-of-range coordinates exist.
+    #[inline]
+    pub(crate) fn dense_filled(&self) -> Option<(usize, u8, &[u64])> {
+        self.cells.dense_filled()
+    }
+
+    /// Direct dense slot read after confirming the slot's bit in `dense_filled()`.
+    #[inline]
+    pub(crate) fn get_dense_slot(&self, slot: usize) -> Option<&CellOccupancy> {
+        self.cells.get_dense_slot(slot)
     }
 
     /// Drain cells modified since the last call; returns `true` when the full
@@ -1499,6 +1544,9 @@ impl OccupancyGrid {
         if is_building {
             self.building_entries = self.building_entries.wrapping_add(1);
             self.building_changes = self.building_changes.wrapping_add(1);
+        }
+        if slot.is_none() {
+            self.has_unresolved_slots = true;
         }
         let new_occupant = CellOccupant {
             entity_id,
@@ -1763,10 +1811,14 @@ impl OccupancyGrid {
             building_changes: _,
             generation,
             entry_dirty: _,
+            synced_layout: _,
+            has_unresolved_slots: _,
         } = self;
         cells.sync_into(&mut mirror.cells);
         mirror.generation = *generation;
         mirror.entry_dirty.mark_all();
+        mirror.synced_layout = None;
+        mirror.has_unresolved_slots = true;
     }
 }
 
@@ -2059,5 +2111,70 @@ mod tests {
         assert!(grid.get(5, 6).is_none());
         grid.sync_into(&mut mirror);
         assert!(mirror.get(5, 6).is_none());
+    }
+
+    #[test]
+    fn sync_entity_slots_refreshes_after_compaction_and_dense_filled_matches() {
+        let mut store = crate::sim::entity_store::EntityStore::new();
+        let mut grid = OccupancyGrid::new();
+        // Spawn enough entities to trigger real slot relocation on compaction.
+        let mut ids = Vec::new();
+        for i in 1..=80u64 {
+            let rx = (i % 16) as u16 + 2;
+            let ry = (i / 16) as u16 + 2;
+            store.insert(GameEntity::test_default(i, "MTNK", "Americans", rx, ry));
+            let slot = store.slot_of(i);
+            grid.add_with_slot(
+                rx,
+                ry,
+                i,
+                slot,
+                MovementLayer::Ground,
+                None,
+                CellListInsertion::PrependNonBuilding,
+            );
+            ids.push((i, rx, ry));
+        }
+        let mut mirror = OccupancyGrid::new();
+        grid.sync_into(&mut mirror);
+
+        // Removing 70 of 80 entities triggers `EntityStore::compact()`,
+        // relocating survivors and bumping `slot_layout_version`.
+        let layout_before = store.slot_layout_version();
+        for &(id, rx, ry) in &ids[..70] {
+            grid.remove_on_layer(rx, ry, id, MovementLayer::Ground);
+            store.remove(id);
+        }
+        assert_ne!(store.slot_layout_version(), layout_before);
+
+        // Sync grid after compaction and verify every surviving slot hint is fresh
+        // without causing `CellMap` full-rebuild churn.
+        grid.sync_into(&mut mirror);
+        grid.sync_entity_slots(&store);
+        for &(id, rx, ry) in &ids[70..] {
+            let occ = grid
+                .get(rx, ry)
+                .unwrap()
+                .iter()
+                .find(|o| o.entity_id == id)
+                .unwrap();
+            assert_eq!(occ.slot, store.slot_of(id));
+        }
+
+        // Dense filled bitset agrees cell-for-cell with `get(rx, ry)`.
+        let (side, shift, filled) = grid.dense_filled().expect("grid with coords <= 32 is dense");
+        assert_eq!(side, 1 << shift);
+        for rx in 0..32u16 {
+            for ry in 0..32u16 {
+                let slot = (usize::from(rx) << shift) | usize::from(ry);
+                let bit = (filled[slot / 64] >> (slot % 64)) & 1 != 0;
+                assert_eq!(bit, grid.get(rx, ry).is_some(), "({rx},{ry})");
+                assert_eq!(
+                    grid.get_dense_slot(slot).is_some(),
+                    bit,
+                    "dense slot ({rx},{ry})"
+                );
+            }
+        }
     }
 }

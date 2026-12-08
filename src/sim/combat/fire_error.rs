@@ -493,8 +493,13 @@ impl Default for FirerTypeFacts {
 /// Ares TechnoClass_CanFire_IvanBomb (Ares.dll 10056C60, hook 0x6FCBAD,
 /// between the two stock bomb gates): a BombDisarm warhead may not fire at a
 /// bomb that is not `IvanBomb.Detachable` (ILLEGAL, `0x6FCBBE`).
-fn ares_bomb_fixed(ares: bool, bomb_disarm: bool, target: &TargetFacts) -> bool {
-    ares && bomb_disarm && target.bomb_fixed
+fn ares_bomb_fixed(
+    ares: bool,
+    bomb_disarm: bool,
+    target: &TargetFacts,
+    query: &mut impl FireQuery,
+) -> bool {
+    ares && bomb_disarm && query.target_bomb_fixed(target.bomb_fixed)
 }
 
 /// The target's fields (techno fields are read only for a techno target).
@@ -695,10 +700,38 @@ pub(crate) trait FireQuery {
     fn firer_temporal_gunner_weapon(&mut self, fallback: bool) -> bool {
         fallback
     }
+    /// `Damage + AmbientDamage` of `GetWeapon(index)` ([`weapon_value`]),
+    /// letting the world read the damage fields directly without building full
+    /// `WeaponFacts` (warhead/projectile/armor interaction) for slots only
+    /// inspected by `GetWeaponDamageValue(-1)`.
+    fn weapon_damage(&mut self, index: i32) -> Option<i32> {
+        self.weapon(index)
+            .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
+    }
     /// `|firer.z - target.z|` in leptons (`T59`, only asked for `Parasite=`
     /// warheads across different bridge levels).
     fn bridge_parasite_z_gap(&mut self, firer_z: i32, target_z: i32) -> i32 {
         firer_z.wrapping_sub(target_z).wrapping_abs()
+    }
+    /// Whether the target is tethered (`T18`, only asked when
+    /// `target_type.balloon_hover`).
+    fn target_tethered(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether the target is immune to psionics (`T26`/`T27`, only asked for
+    /// `Psychedelic=` warheads).
+    fn target_immune_to_psionics(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether the target carries an Ivan bomb (`I9`, `T56`, only asked for
+    /// `IvanBomb=` or `BombDisarm=` warheads).
+    fn target_bomb(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether an Ares `BombDisarm=` weapon faces an undetachable bomb (`T56`,
+    /// only asked when `facts.ares && warhead.bomb_disarm`).
+    fn target_bomb_fixed(&mut self, fallback: bool) -> bool {
+        fallback
     }
 }
 
@@ -894,7 +927,7 @@ fn infantry(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) ->
         // I9 `0x0051CB2E`: any bombed object, not only a techno (T56).
         if weapon.warhead.is_some_and(|warhead| warhead.ivan_bomb)
             && target.kind.is_object()
-            && target.bomb
+            && query.target_bomb(target.bomb)
         {
             return FireError::Illegal;
         }
@@ -1049,7 +1082,10 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             return Cant;
         }
         // T18 `0x006FC2A3`: a tethered balloon.
-        if target.tethered && target_type.balloon_hover && !query.high_flying() {
+        if target_type.balloon_hover
+            && query.target_tethered(target.tethered)
+            && !query.high_flying()
+        {
             return Illegal;
         }
     }
@@ -1140,7 +1176,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // T26/T27 `0x006FC3F4`: gas.
     if warhead.psychedelic
         && kind.is_techno()
-        && (target_type.immune_to_psionics || target.bunkered)
+        && (query.target_immune_to_psionics(target_type.immune_to_psionics) || target.bunkered)
     {
         return Illegal;
     }
@@ -1362,9 +1398,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         if (warhead.parasite && target.iron_curtained)
             || (warhead.mind_control && !query.can_capture())
             || warhead.armor_rejects_fire
-            || (warhead.bomb_disarm && !target.bomb)
-            || ares_bomb_fixed(facts.ares, warhead.bomb_disarm, &target)
-            || (warhead.ivan_bomb && target.bomb)
+            || (warhead.bomb_disarm && !query.target_bomb(target.bomb))
+            || ares_bomb_fixed(facts.ares, warhead.bomb_disarm, &target, query)
+            || (warhead.ivan_bomb && query.target_bomb(target.bomb))
             || target.sinking
         {
             return Illegal;
@@ -1445,11 +1481,7 @@ pub(crate) fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32
         facts.firer_type.turret_count,
         facts.firer_type.is_gattling,
         facts.firer.current_weapon,
-        |slot| {
-            query
-                .weapon(slot)
-                .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
-        },
+        |slot| query.weapon_damage(slot),
     )
 }
 

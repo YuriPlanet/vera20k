@@ -1003,7 +1003,7 @@ fn compute_pure_unit(
             let code = subject.fire_error_with_resolved_hints(
                 Some(slot),
                 resolved_entity,
-                selected.as_ref().map(|s| (s.index, s.weapon)),
+                selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
                 true,
             );
             if let Some(web) = selected
@@ -1354,7 +1354,7 @@ fn compute_pure_infantry(
                         .fire_error_with_resolved_hints(
                             Some(slot),
                             resolved_entity,
-                            selected.as_ref().map(|s| (s.index, s.weapon)),
+                            selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
                             true,
                         );
                         return PostTurnPlan::DeferredFire(FireAnswer {
@@ -1412,7 +1412,7 @@ fn compute_pure_infantry(
         match subject.fire_error_with_resolved_hints(
             Some(slot),
             resolved_entity,
-            selected.as_ref().map(|s| (s.index, s.weapon)),
+            selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
             true,
         ) {
             // The fire visit's first ask (`0x005206F3`); the second, after

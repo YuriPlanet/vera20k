@@ -91,7 +91,15 @@ struct SlotIndex {
     /// Monotonic count of removals from this vector, allowing callers to skip
     /// membership hash probes when no removal occurred since a snapshot.
     removals: u64,
+    /// When true (during `advance_live_object_pass`), `remove_first` writes
+    /// `TOMBSTONE` in O(1) instead of shifting all 4 parallel vectors, and
+    /// `flush_deferred_removals` compacts them once at pass end.
+    deferred_removals: bool,
+    /// Number of `TOMBSTONE` entries currently in `order`.
+    tombstones: usize,
 }
+
+const TOMBSTONE: u64 = u64::MAX;
 
 /// An id's first slot, and the kind its registration named.
 #[derive(Debug, Clone, Copy)]
@@ -178,6 +186,28 @@ impl LogicVector {
                 || self.order.iter().position(|&candidate| candidate == id) == Some(index),
             "the Logic slot index disagrees with the order for {id}"
         );
+        if self.slots.deferred_removals && id != TOMBSTONE {
+            self.order[index] = TOMBSTONE;
+            self.slots.entity_slots[index] = None;
+            self.slots.kinds[index] = None;
+            self.slots.tombstones += 1;
+            self.slots.removals = self.slots.removals.wrapping_add(1);
+            if self.slots.repeats > 0
+                && let Some(offset) = self.order[index + 1..]
+                    .iter()
+                    .position(|&other| other == id)
+            {
+                self.slots.first.insert(
+                    id,
+                    FirstSlot {
+                        number: self.slots.appended[index + 1 + offset],
+                        kind: first.kind,
+                    },
+                );
+                self.slots.repeats -= 1;
+            }
+            return true;
+        }
         self.order.remove(index);
         self.slots.appended.remove(index);
         self.slots.entity_slots.remove(index);
@@ -196,6 +226,51 @@ impl LogicVector {
             self.slots.repeats -= 1;
         }
         true
+    }
+
+    /// Whether deferred tombstoned removals are currently active.
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(crate) fn is_deferred_removals(&self) -> bool {
+        self.slots.deferred_removals
+    }
+
+    /// Enable O(1) tombstoned removals for the duration of an ECS object pass.
+    pub(crate) fn begin_deferred_removals(&mut self) {
+        self.slots.deferred_removals = true;
+    }
+
+    /// Compact any deferred tombstones in one linear pass and restore eager
+    /// compaction so `&[u64]` slice readers see a dense vector.
+    pub(crate) fn flush_deferred_removals(&mut self) {
+        self.slots.deferred_removals = false;
+        self.compact_deferred();
+    }
+
+    /// Compact any pending tombstones in place without changing the deferred mode.
+    pub(crate) fn compact_deferred(&mut self) {
+        if self.slots.tombstones == 0 {
+            return;
+        }
+        let mut write = 0usize;
+        let len = self.order.len();
+        for read in 0..len {
+            let id = self.order[read];
+            if id != TOMBSTONE {
+                if write != read {
+                    self.order[write] = id;
+                    self.slots.appended[write] = self.slots.appended[read];
+                    self.slots.entity_slots[write] = self.slots.entity_slots[read];
+                    self.slots.kinds[write] = self.slots.kinds[read];
+                }
+                write += 1;
+            }
+        }
+        self.order.truncate(write);
+        self.slots.appended.truncate(write);
+        self.slots.entity_slots.truncate(write);
+        self.slots.kinds.truncate(write);
+        self.slots.tombstones = 0;
     }
 
     /// The order verbatim, with its slot index rebuilt.
@@ -218,6 +293,7 @@ impl LogicVector {
     /// layout version. O(1) no-op on ticks without compaction or unresolved
     /// entries.
     pub(crate) fn sync_entity_slots(&mut self, entities: &EntityStore) {
+        self.compact_deferred();
         let version = entities.slot_layout_version();
         if self.slots.synced_layout == version && !self.slots.has_unresolved_slots {
             return;
@@ -249,6 +325,10 @@ impl LogicVector {
     /// Cached generational `EntitySlot`s parallel to [`Self::as_slice`].
     #[inline]
     pub(crate) fn entity_slots(&self) -> &[Option<EntitySlot>] {
+        debug_assert_eq!(
+            self.slots.tombstones, 0,
+            "LogicVector::entity_slots called with unflushed deferred removals"
+        );
         &self.slots.entity_slots
     }
 
@@ -276,16 +356,41 @@ impl LogicVector {
 
     /// The order verbatim — no sorted fallback, no filtering.
     pub fn snapshot(&self) -> Vec<u64> {
-        self.order.clone()
+        if self.slots.tombstones == 0 {
+            self.order.clone()
+        } else {
+            self.order
+                .iter()
+                .copied()
+                .filter(|&id| id != TOMBSTONE)
+                .collect()
+        }
     }
 
-    /// Borrow the order for hashing / iteration.
+    /// Iterate live ids in Logic order, skipping any deferred tombstones.
+    #[inline]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+        self.order.iter().copied().filter(|&id| id != TOMBSTONE)
+    }
+
+    /// Whether `id` is currently registered in the Logic vector.
+    #[inline]
+    pub(crate) fn contains(&self, id: u64) -> bool {
+        self.slots.first.contains_key(&id)
+    }
+
+    /// Borrow the order for hashing / iteration. Callers must only read a dense
+    /// slice outside an active deferred-removal pass.
     pub fn as_slice(&self) -> &[u64] {
+        debug_assert_eq!(
+            self.slots.tombstones, 0,
+            "LogicVector::as_slice called with unflushed deferred removals"
+        );
         &self.order
     }
 
     pub fn len(&self) -> usize {
-        self.order.len()
+        self.order.len() - self.slots.tombstones
     }
 
     /// Append number of `id`'s first currently-stored slot, or `None` if absent.
@@ -314,10 +419,16 @@ impl LogicVector {
     /// Next surviving id whose append number is at least `*mark`, advancing
     /// `*mark` past it.
     pub(crate) fn next_appended_since(&self, mark: &mut u64) -> Option<u64> {
-        let index = self.slots.appended.partition_point(|&num| num < *mark);
-        let &num = self.slots.appended.get(index)?;
-        *mark = num.wrapping_add(1);
-        Some(self.order[index])
+        let mut index = self.slots.appended.partition_point(|&num| num < *mark);
+        while let Some(&num) = self.slots.appended.get(index) {
+            let id = self.order[index];
+            *mark = num.wrapping_add(1);
+            if id != TOMBSTONE {
+                return Some(id);
+            }
+            index += 1;
+        }
+        None
     }
 
     /// Test-only: force a specific order (e.g. opposite stable-id order).
@@ -337,7 +448,16 @@ impl LogicVector {
 
 impl serde::Serialize for LogicVector {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.order.serialize(serializer)
+        if self.slots.tombstones == 0 {
+            self.order.serialize(serializer)
+        } else {
+            use serde::ser::SerializeSeq;
+            let mut seq = serializer.serialize_seq(Some(self.len()))?;
+            for id in self.iter() {
+                seq.serialize_element(&id)?;
+            }
+            seq.end()
+        }
     }
 }
 
@@ -467,5 +587,33 @@ mod tests {
         assert_eq!(loaded.entity_slots()[0], store.slot_of(66));
         assert_eq!(loaded.entity_slots()[1], None);
         assert_eq!(loaded.entity_slots()[2], store.slot_of(100));
+    }
+
+    #[test]
+    fn deferred_removals_preserve_order_repeats_appends_and_flush_cleanly() {
+        let mut v = LogicVector::new();
+        for id in [10, 20, 30, 20, 40] {
+            v.try_push(id, ObjectKind::Entity).unwrap();
+        }
+        let mut mark = v.append_watermark();
+        v.begin_deferred_removals();
+        assert!(v.remove_first(20));
+        assert!(v.remove_first(40));
+        v.try_push(50, ObjectKind::Anim).unwrap();
+        v.try_push(60, ObjectKind::Anim).unwrap();
+        assert!(v.remove_first(50));
+        assert_eq!(v.len(), 4);
+        assert_eq!(v.iter().collect::<Vec<_>>(), vec![10, 30, 20, 60]);
+        assert_eq!(v.snapshot(), vec![10, 30, 20, 60]);
+        assert_eq!(v.next_appended_since(&mut mark), Some(60));
+        assert_eq!(v.next_appended_since(&mut mark), None);
+        assert!(v.remove_first(20));
+        assert!(!v.contains(20));
+        assert_eq!(v.len(), 3);
+        let json = serde_json::to_string(&v).unwrap();
+        assert_eq!(json, "[10,30,60]");
+        v.flush_deferred_removals();
+        assert_eq!(v.as_slice(), &[10, 30, 60]);
+        assert_eq!(v.entity_slots().len(), 3);
     }
 }
