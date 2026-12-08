@@ -143,11 +143,7 @@ fn the_death_plan_decides_the_survivors() {
     let i64_at = |at: usize| i64::from_le_bytes(record[at..at + 8].try_into().unwrap());
     assert_eq!(i32_at(4), EVENT_FATAL_DAMAGE);
     let plan = i64_at(120);
-    assert_eq!(
-        plan & 1 << 3,
-        1 << 3,
-        "a hit that does not ignore defenses: survivors"
-    );
+    assert_eq!(plan & 1 << 3, 1 << 3, "a hit that does not ignore defenses: survivors");
     assert_eq!(plan & 1 << 5, 1 << 5, "the announcement");
     assert_eq!(plan & 1 << 6, 0, "no Tiberium remains without Ares");
     assert_eq!(plan >> 32, 0, "the type's own death weapon");

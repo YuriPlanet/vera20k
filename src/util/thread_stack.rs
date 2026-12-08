@@ -23,10 +23,7 @@ mod tests {
 
     #[test]
     fn small_stacks_are_raised_while_larger_and_caller_ones_are_kept() {
-        assert_eq!(
-            android_stack(2 * 1024 * 1024, false),
-            Some(ANDROID_MIN_STACK)
-        );
+        assert_eq!(android_stack(2 * 1024 * 1024, false), Some(ANDROID_MIN_STACK));
         assert_eq!(android_stack(ANDROID_MIN_STACK, false), None);
         assert_eq!(android_stack(16 * 1024 * 1024, false), None);
         assert_eq!(android_stack(64 * 1024, true), None);

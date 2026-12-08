@@ -603,6 +603,50 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
         .set_rx_for_test(44);
     assert_eq!(store.get(40).unwrap().position.rx(), 44);
     assert!(!store.is_quiet_at(slot40));
+
+    // Re-inserting a removed id into its uncompacted tombstone assigns a fresh
+    // generation so the pre-removal handle stays invalid.
+    store.remove(30);
+    assert!(!store.is_live_slot(slot30_after));
+    store.insert(GameEntity::test_default(30, "MTNK", "Americans", 7, 7));
+    let slot30_reborn = store.slot_of(30).expect("slot 30 reborn");
+    assert_eq!(slot30_reborn.index(), slot30_after.index());
+    assert_ne!(slot30_reborn.generation(), slot30_after.generation());
+    assert!(!store.is_live_slot(slot30_after));
+    assert!(store.get_slot(slot30_after).is_none());
+    assert_eq!(store.get_slot(slot30_reborn).unwrap().stable_id(), 30);
+
+    // Out-of-order insertion below existing ids shifts higher slots right and
+    // invalidates their pre-shift handles while keeping lower slots valid.
+    let slot20_before_shift = store.slot_of(20).expect("slot 20 before shift");
+    let slot40_before_shift = store.slot_of(40).expect("slot 40 before shift");
+    store.insert(GameEntity::test_default(25, "MTNK", "Americans", 8, 8));
+    let slot25 = store.slot_of(25).expect("slot 25");
+    let slot40_after_shift = store.slot_of(40).expect("slot 40 after shift");
+    assert!(store.is_live_slot(slot20_before_shift));
+    assert!(!store.is_live_slot(slot40_before_shift));
+    assert_eq!(slot40_after_shift.index(), slot40_before_shift.index() + 1);
+    assert_eq!(store.get_slot(slot25).unwrap().stable_id(), 25);
+    assert_eq!(store.get_slot(slot40_after_shift).unwrap().stable_id(), 40);
+
+    // `focus_slot` and `focused_slot` stay in sync across stale handles,
+    // replacement, removal, and compaction.
+    store.focus_slot(slot40_before_shift, 40);
+    assert_eq!(store.focused_slot(40), Some(slot40_after_shift));
+    store.focus_slot(slot25, 25);
+    assert_eq!(store.focused_slot(25), Some(slot25));
+    store.insert(GameEntity::test_default(25, "MTNK", "Americans", 9, 9));
+    let slot25_replaced = store.focused_slot(25).expect("focused replaced 25");
+    assert_ne!(slot25_replaced, slot25);
+    store.remove(25);
+    assert_eq!(store.focused_slot(25), None);
+
+    // `Clone` and `Deserialize` both yield valid generational handles.
+    let cloned = store.clone();
+    assert_eq!(cloned.get_slot(slot40_after_shift).unwrap().stable_id(), 40);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
+    let restored40 = restored.slot_of(40).expect("restored 40");
+    assert_eq!(restored.get_slot(restored40).unwrap().stable_id(), 40);
 }
 
 /// A touch log names each handed-out id once until its reader takes it,

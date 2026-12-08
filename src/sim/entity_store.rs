@@ -961,8 +961,11 @@ impl EntityStore {
         let entity = Some(Box::new(entity));
         let cell = self.fresh_cell();
         let cols = &mut self.cols;
-        let generation = cols.alloc_generation();
+        let mut generation = cols.alloc_generation();
         if let Some(&existing) = cols.slot_of.get(&id) {
+            if generation == existing.generation() {
+                generation = cols.alloc_generation();
+            }
             let idx = existing.index();
             let fresh = EntitySlot::new(existing.raw(), generation);
             cols.slot_of.insert(id, fresh);
@@ -2312,9 +2315,11 @@ impl EntityStore {
             }
             return;
         }
-        self.count_mission_ai_visit_at_slot(slot, stable_id);
-        if let Some(now) = stage_now {
-            self.tick_native_stage_at_slot(slot, stable_id, now);
+        self.count_mission_ai_visit(stable_id);
+        if let Some(now) = stage_now
+            && let Some(entity) = self.get_mut(stable_id)
+        {
+            entity.tick_native_stage(now);
         }
     }
 

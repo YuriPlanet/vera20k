@@ -1812,7 +1812,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_MOVE_TEAM_STATE {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != PHOBOS_MOVE_TEAM_STATE
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2675,15 +2677,8 @@ mod tests {
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
             .collect();
-        let &[
-            (_, 4),
-            (_, 1),
-            (_, 3),
-            (policy_offset, 4),
-            (_, 32),
-            (_, 1),
-            (_, 1),
-        ] = widths.as_slice()
+        let &[(_, 4), (_, 1), (_, 3), (policy_offset, 4), (_, 32), (_, 1), (_, 1)] =
+            widths.as_slice()
         else {
             panic!(
                 "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters and the two Phobos force fields: {widths:?}"

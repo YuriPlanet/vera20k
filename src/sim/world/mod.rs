@@ -11,7 +11,6 @@
 //! - `world_spawn.rs` — entity spawning from map data and production
 //! - `world_orders.rs` — click-order helpers, building entries and pending building detonation
 //! - `lifecycle.rs` / `substrate.rs` — object transitions, stores and registration order
-//! - `fork.rs` — every field shared, forked and restored (`util::forked`)
 //! - `object_turn.rs` — complete live-object turn and pass outcomes
 //! - `techno_ai.rs` — per-object AI dispatch within each turn
 //! - `sim_events.rs` — sound, EVA and fire events a frame emits for the app
