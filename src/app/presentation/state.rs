@@ -357,6 +357,9 @@ pub(crate) struct MatchPresentationState {
     pub(crate) sound_dialog: Option<crate::ui::shell::sound::SoundState>,
     /// The page 0x73 shows of VERA's paged rows.
     pub(crate) diplomacy_page: crate::ui::shell::paging::RowPage,
+    /// VERA house control: the changes asked for on 0x73 that have not run
+    /// yet (the menu pauses the match).
+    pub(crate) house_control_requests: crate::app::input::house_control::HouseControlRequests,
     /// `[0xB04CA0]`: the briefing text 0x10C shows, resolved once at open.
     pub(crate) restate_text: String,
     pub(crate) saved_game_browser:

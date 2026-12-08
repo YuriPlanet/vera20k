@@ -131,10 +131,21 @@ pub(crate) fn destroy_connection(
     let owner = sim
         .interner()
         .get(&session.network_source_owner(source_index)?)?;
-    if !sim
-        .houses()
-        .get(&owner)
-        .is_some_and(|house| house.is_human())
+    // VERA house control (`sim::house_control`): a participant whose sender
+    // no longer commands its launch House (handed to the computer or nobody,
+    // or moved to another House) still holds its connection and its timing
+    // row, and its launch House is no longer its to lose.
+    let handed_away = source_house(session, sim, source_index)
+        .and_then(|sender| i8::try_from(sender).ok())
+        .is_some_and(|sender| {
+            sim.session().sender_muted(sender)
+                || sim.session().network_source_house(sender) != sim.houses().index_of(owner)
+        });
+    if !handed_away
+        && !sim
+            .houses()
+            .get(&owner)
+            .is_some_and(|house| house.is_human())
     {
         return None;
     }
@@ -176,7 +187,11 @@ pub(crate) fn destroy_connection(
     let teammate = session.network_teammate_connected(source_index);
     if error == ConnectionError::Lost && !startup_pending && !sequenced {
         let frame = sim.session().binary_frame();
-        if frame == 0 && sim.session().network_command_timing().is_none() && !teammate {
+        if frame == 0
+            && sim.session().network_command_timing().is_none()
+            && !teammate
+            && !handed_away
+        {
             sim.flag_house_to_die(owner);
         }
         // VERA UDP/relay adaptation: native5DA86A..5DA87A only flags at zero.
@@ -206,6 +221,7 @@ pub(crate) fn destroy_connection(
     if !startup_pending
         && error == ConnectionError::Left
         && !teammate
+        && !handed_away
         && sim.session().wol_tournament_game()
         && !sim
             .houses()
@@ -854,7 +870,8 @@ pub(crate) fn chat_sender(
 
 /// Participant `source`'s network "house" id: its constructed House's
 /// index. VERA shared control: while players share Houses, each sends as its
-/// own source instead.
+/// own source instead, which VERA house control may since have handed to
+/// another House or muted.
 pub(crate) fn source_house(session: &MatchSession, sim: &Simulation, source: usize) -> Option<i32> {
     if session.campaign_room().is_some() {
         let sender = session.network_source_sender(source)?;
@@ -867,7 +884,8 @@ pub(crate) fn source_house(session: &MatchSession, sim: &Simulation, source: usi
         return i32::try_from(index).ok();
     }
     let sender = session.network_source_sender(source)?;
-    (sim.session().network_source_house(sender) == Some(index)).then_some(i32::from(sender))
+    sim.session().network_source_house(sender)?;
+    Some(i32::from(sender))
 }
 
 /// The participant whose network "house" id is `house`.

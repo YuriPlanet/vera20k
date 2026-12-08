@@ -1472,6 +1472,21 @@ replacement stops advertising `campaign_rooms`. For a released lobby that
 does not preserve the campaign record through start and watching, host on
 LAN.
 
+## House control mid-match
+
+Two VERA events change who plays during a match ([House control](house-control.md)):
+`0x37` hands a House (index) to a player sender, the computer at a level or nobody, and
+`0x38` adds a computer House of a country, allied to one House or to none. Both travel and
+execute like any other order, at the same frame on every peer, and any sender may issue them.
+A sender whose House went to the computer or to nobody is muted (bit 7 of its entry in the
+session's sender-to-House map, so the save layout is unchanged): its frames still keep the
+lockstep going, but its gameplay orders are dropped at execution on every peer alike; the two
+control events and leaving (EXIT, REMOVEPLAYER) still pass, and its leaving or DESTRUCT no
+longer touches the House it handed away; a lost connection still sends its REMOVEPLAYER, which
+retires its timing row. A change between a player and the computer abandons and refunds the
+House's factories first. A launch that admitted control grants refuses both
+events. A build from before these events is another version and is refused by the build check.
+
 ## Native behavior and deliberate bounds
 
 The following native scheduling/reliability details apply to LAN and to the native

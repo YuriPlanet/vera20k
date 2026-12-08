@@ -685,6 +685,10 @@ fn resolve_native_command_subject(
         | crate::sim::command::VERA_PAID_SUPER_OPCODE
         | crate::sim::command::VERA_CYCLE_PRODUCER_OPCODE
         | SpecialPlaceRecord::OPCODE => CommandSubject::Primary(FullControl),
+        // VERA house control: any sender may issue it, a muted one too
+        // (`sim::house_control`), as long as no control grant was admitted.
+        crate::sim::house_control::VERA_HOUSE_CONTROL_OPCODE
+        | crate::sim::house_control::VERA_ADD_HOUSE_OPCODE => CommandSubject::Primary(PrimaryHouse),
         // Only decoded receivers above may execute synchronized records.
         _ => CommandSubject::Refused,
     }

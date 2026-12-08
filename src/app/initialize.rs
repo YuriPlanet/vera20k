@@ -1328,6 +1328,7 @@ impl App {
                                 abort_secondary: Default::default(),
                                 sound_dialog: None,
                                 diplomacy_page: Default::default(),
+                                house_control_requests: Default::default(),
                                 restate_text: String::new(),
                                 saved_game_browser: None,
                                 in_game_options: startup_in_game_options,

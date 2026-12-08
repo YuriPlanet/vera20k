@@ -608,6 +608,10 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // Campaign Money crates pay PlayerPtr (0x004824B0): mode 0 only.
                 ("sim/crates/pickup.rs", 1),
                 ("sim/flashing.rs", 1),
+                // House control: the local view follows the local sender, the
+                // Diplomacy lines' own sender and the offline control query;
+                // the shared sender map never reads it.
+                ("sim/house_control.rs", 4),
                 ("sim/house_diplomacy.rs", 1),
                 ("sim/miner/ore_scan.rs", 1),
                 ("sim/production/factory_lifecycle.rs", 4),
@@ -641,7 +645,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/trigger_runtime/events.rs", 1),
                 ("sim/world/aircraft_fire_location.rs", 1),
                 ("sim/world/camera_home.rs", 2),
-                ("sim/world/command_schedule.rs", 2),
+                // House control drops a muted local player's semantic
+                // commands offline only.
+                ("sim/world/command_schedule.rs", 3),
                 ("sim/world/fog_objects.rs", 1),
                 ("sim/world/gap_generator.rs", 1),
                 ("sim/world/house_defeat.rs", 8),
@@ -686,6 +692,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // A client module's message from an observer is dropped;
                 // each peer holds the same observer list from the room.
                 ("sim/ext_modules/messages.rs", 1),
+                // House control leaves an observer's House alone; each peer
+                // holds the same observer list.
+                ("sim/house_control.rs", 1),
                 ("sim/scenario_session.rs", 1),
                 ("sim/score.rs", 1),
                 // The same offline command refuses a local observer.
@@ -1575,7 +1584,9 @@ const KNOT_COUNT: usize = 483;
 /// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
 /// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
 /// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
-const COLD_KNOT_COUNT: usize = 150;
+/// House control (a Diplomacy click: AddHouse's launch House, MCV and
+/// alliances, and a hand-over's factory abandon) reaches nine of them.
+const COLD_KNOT_COUNT: usize = 159;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2304,6 +2315,10 @@ fn object_pass_functions_take_the_owners_they_use() {
         (
             "sim/world/world_spawn",
             "entity spawning and wall autofill orchestration",
+        ),
+        (
+            "sim/house_control.rs",
+            "a House added mid-match from Diplomacy: its launch House, MCV and alliances",
         ),
         (
             "sim/world/lifecycle",

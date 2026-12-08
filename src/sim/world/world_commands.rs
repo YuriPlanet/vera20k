@@ -725,6 +725,52 @@ impl Simulation {
                     self.apply_call_follow_ups(rules, frame_effects);
                     return CommandRefusal::Other.unless(moved);
                 }
+                if let Some(event) = crate::sim::house_control::HouseControlRecord::decode(record) {
+                    use crate::sim::house_control::HandOver;
+                    let handed = crate::sim::house_control::apply_house_control(
+                        &mut self.session,
+                        &mut self.houses,
+                        &self.interner,
+                        rules,
+                        event.house,
+                        event.control,
+                        event.sender,
+                    );
+                    // The new controller starts with no queue of the old one's:
+                    // its factories are abandoned and refunded
+                    // (AI_Manage_Build_Queue's loop, `0x004FE04F`). A House the
+                    // computer takes then gets its base handed over
+                    // (Execute30, `0x006DE206`).
+                    if let HandOver::ToComputer(owner) | HandOver::FromComputer(owner) = handed {
+                        crate::sim::production::abandon_house_factories(
+                            self,
+                            rules,
+                            owner,
+                            frame_effects,
+                        );
+                    }
+                    if let HandOver::ToComputer(owner) = handed {
+                        let _ = self.trigger_auto_base_building(
+                            owner,
+                            1,
+                            rules,
+                            overlay_registry,
+                            frame_effects,
+                        );
+                    }
+                    return CommandRefusal::Other.unless(handed != HandOver::Refused);
+                }
+                if let Some(event) = crate::sim::house_control::AddHouseRecord::decode(record) {
+                    return CommandRefusal::Other.unless(self.add_house(
+                        event.country,
+                        event.ally,
+                        event.control,
+                        event.sender,
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                    ));
+                }
                 self.apply_production_record(record, rules, overlay_registry, frame_effects)
             }
             Command::AssignControlGroup { group, entity_ids } => {
@@ -1702,8 +1748,13 @@ impl Simulation {
                 // VERA shared control: one player resigning (B6 Leave beside
                 // Observe, Surrender's OK) leaves a House other players still
                 // control in the game; the EXIT that follows retires only them.
+                // VERA house control: a muted sender's resignation leaves the
+                // House it handed away alone.
                 if executing_sender(&self.session, &self.houses, sender, owner).is_some_and(
-                    |sender| house_keeps_other_sender(&self.session, &self.houses, owner, sender),
+                    |sender| {
+                        self.session.sender_muted(sender)
+                            || house_keeps_other_sender(&self.session, &self.houses, owner, sender)
+                    },
                 ) {
                     return Ok(());
                 }
@@ -1722,10 +1773,13 @@ impl Simulation {
                 }
                 let sender = executing_sender(&self.session, &self.houses, sender, owner);
                 // VERA shared control: a House another player still controls
-                // stays in the game; only this sender leaves.
-                let house_left = !sender.is_some_and(|sender| {
-                    house_keeps_other_sender(&self.session, &self.houses, owner, sender)
-                });
+                // stays in the game; only this sender leaves. VERA house
+                // control: a muted sender commands no House.
+                let muted = sender.is_some_and(|sender| self.session.sender_muted(sender));
+                let house_left = !muted
+                    && !sender.is_some_and(|sender| {
+                        house_keeps_other_sender(&self.session, &self.houses, owner, sender)
+                    });
                 // Execute_DoList's EXIT block (0x0064C7BF..0x0064C862), for
                 // every sender: House+0x248, then Flag_To_Die when no other
                 // human House is undefeated (0x005E2BA0).
@@ -1887,6 +1941,12 @@ impl Simulation {
                 let Some(owner) = command_sender_owner(&self.session, &self.houses, source) else {
                     return Err(CommandRefusal::Other);
                 };
+                // VERA house control: a muted sender commands no House (it
+                // may be the computer's now); only its source retires.
+                if self.session.sender_muted(source) {
+                    self.session.retire_network_command_source(source);
+                    return Ok(());
+                }
                 if !self.session.wol_tournament_game()
                     && !self
                         .houses

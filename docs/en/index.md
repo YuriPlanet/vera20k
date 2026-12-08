@@ -69,6 +69,7 @@ simulation, session and network command owners.
 - [Replay to video](replay-video.md): render a recorded match to an MP4 with the real game renderer and ffmpeg.
 - [Campaign manifests](campaign-manifest.md) covers stages, roles, carry-over, local checks and room setup.
 - [Auto Repair](auto-repair.md): tick it in Options and your damaged buildings start repairing by themselves.
+- [House control](house-control.md): hand a House to the AI, a player or nobody, or add an AI House, from Diplomacy mid-match.
 - [Campaign game speed](campaign-game-speed.md): Game Controls shows Game Speed in every campaign mission, and Restart and the next mission keep the speed you played at.
 - [Autosave](autosave.md): `[VERA] AutosaveMinutes=` saves an offline match every few minutes.
 - [Save compression](save-compression.md): `[VERA] SaveCompression=` compresses new saves while the Load page still reads their header.

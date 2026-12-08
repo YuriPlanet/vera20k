@@ -1282,6 +1282,27 @@ impl HouseState {
         self.player_control = controlled;
     }
 
+    /// VERA house control (`sim::house_control`): a House handed to players
+    /// or nobody is human (`+0x1EC`). A VERA AI commander it held no longer
+    /// plays a human House, so it leaves with the computer.
+    pub(crate) fn make_human(&mut self) {
+        self.is_human = true;
+        self.vera_commander = None;
+    }
+
+    /// VERA house control: a House handed to the computer is not human.
+    pub(crate) fn make_computer(&mut self) {
+        self.is_human = false;
+    }
+
+    /// VERA house control: a House the computer played goes back to a
+    /// human's start: no AI latch and CurrentIQ zero, as Create_Houses leaves
+    /// a human slot, so no factory goes on starting the computer's choice.
+    pub(crate) fn clear_computer_play(&mut self) {
+        self.ai_activation = HouseAiActivationLatches::default();
+        self.current_iq = 0;
+    }
+
     /// `68AD0C/68AD18`: the campaign's selected House becomes human
     /// (`+0x1EC`) and player-controlled (`+0x1ED`).
     pub(crate) fn make_campaign_player(&mut self) {

@@ -514,6 +514,61 @@ pub fn encode_cycle_producer_record(
 }
 
 impl Simulation {
+    /// VERA house control: the ordered record handing House `house` (index)
+    /// to `control`, issued as `owner`.
+    pub fn encode_house_control_record(
+        &self,
+        owner: InternedId,
+        house: u8,
+        control: crate::sim::house_control::HouseControl,
+        sender: i8,
+    ) -> Option<CommandRecord> {
+        let header = encode_header_event(
+            &self.session,
+            &self.houses,
+            owner,
+            crate::sim::house_control::VERA_HOUSE_CONTROL_OPCODE,
+        )?;
+        crate::sim::house_control::HouseControlRecord {
+            house_id: header.house_id(),
+            frame: header.frame_stamp(),
+            house,
+            control,
+            sender,
+        }
+        .encode()
+        .ok()
+    }
+
+    /// VERA house control: the ordered record adding a House of `country`.
+    pub fn encode_add_house_record(
+        &self,
+        owner: InternedId,
+        country: u16,
+        ally: i8,
+        control: crate::sim::house_control::HouseControl,
+        sender: i8,
+    ) -> Option<CommandRecord> {
+        let header = encode_header_event(
+            &self.session,
+            &self.houses,
+            owner,
+            crate::sim::house_control::VERA_ADD_HOUSE_OPCODE,
+        )?;
+        crate::sim::house_control::AddHouseRecord {
+            house_id: header.house_id(),
+            frame: header.frame_stamp(),
+            country,
+            ally,
+            control,
+            sender,
+        }
+        .encode()
+        .ok()
+    }
+}
+
+impl Simulation {
     /// SPECIAL_PLACE4C6B60 carries the rules-owned registry index, not an
     /// InternedId. Paid selections use one VERA record so their existing
     /// saved sequence guard and cancellation execute identically on all peers.
@@ -1647,7 +1702,10 @@ pub(super) fn house_keeps_other_sender(
     session
         .network_sources(houses.order().len())
         .any(|(other, other_house)| {
-            other_house == house && other != sender && timing.admits_source(other)
+            other_house == house
+                && other != sender
+                && timing.admits_source(other)
+                && !session.sender_muted(other)
         })
 }
 
@@ -1759,6 +1817,14 @@ pub fn decode_native_command_record(
         return envelope(Command::CycleProducerFocus {
             category: event.category,
         });
+    }
+    // VERA house control stays raw until its handler (`sim::house_control`).
+    if matches!(
+        record.opcode(),
+        crate::sim::house_control::VERA_HOUSE_CONTROL_OPCODE
+            | crate::sim::house_control::VERA_ADD_HOUSE_OPCODE
+    ) {
+        return raw();
     }
     // Ares 3.0 TrenchRedirectClick (0x60) stays raw until its handler,
     // which answers on the switch; no stock opcode decodes as 0x60, and

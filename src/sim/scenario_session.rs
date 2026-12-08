@@ -948,6 +948,11 @@ pub enum CampaignScenarioStartupError {
     InvalidDifficulty(i32),
 }
 
+/// VERA house control (`sim::house_control`): the bit of a
+/// `shared_house_sources` entry that mutes its sender. House indices stay
+/// below it (a match holds fewer than 128 Houses).
+pub(crate) const MUTED_SENDER: u8 = 0x80;
+
 /// The sim-resident session aggregate. Owns identity, seed, map bounds, the
 /// MP start table, family-specific startup inputs, options and the frame
 /// clock. Constructed once from the descriptor; serialized and hashed.
@@ -984,6 +989,9 @@ pub struct ScenarioSession {
     /// VERA shared control: the House index each command sender (network
     /// source) controls, when players share Houses. Empty otherwise: every
     /// sender is then its House index, as in gamemd. Launch installs it once.
+    /// VERA house control (`sim::house_control`) makes the identity map
+    /// explicit to move a sender, and marks a sender whose House went to the
+    /// computer or nobody with [`MUTED_SENDER`].
     shared_house_sources: Vec<u8>,
     /// Source-specific command authority admitted by the scenario launch.
     control_authority: ControlAuthority,
@@ -1864,7 +1872,7 @@ impl ScenarioSession {
         }
         self.shared_house_sources
             .get(source)
-            .map(|&house| usize::from(house))
+            .map(|&house| usize::from(house & !MUTED_SENDER))
     }
 
     /// Every command sender with the House index it controls, in source
@@ -1879,6 +1887,72 @@ impl ScenarioSession {
             let source = i8::try_from(source).ok()?;
             Some((source, self.network_source_house(source)?))
         })
+    }
+
+    /// VERA house control: the identity sender map made explicit, so one
+    /// sender can be moved; `local_index` is the local House's index.
+    fn materialize_sender_map(&mut self, house_count: usize, local_index: Option<usize>) {
+        if self.shared_house_sources.is_empty() {
+            self.shared_house_sources = (0..house_count.min(usize::from(MUTED_SENDER)))
+                .map(|index| index as u8)
+                .collect();
+            if self.view.shared_house_source.is_none() {
+                self.view.shared_house_source = local_index.and_then(|i| i8::try_from(i).ok());
+            }
+        }
+    }
+
+    /// VERA house control: `sender` now commands House `house`, unmuted.
+    pub(crate) fn assign_sender(
+        &mut self,
+        sender: i8,
+        house: usize,
+        house_count: usize,
+        local_index: Option<usize>,
+    ) {
+        let (Ok(slot), Ok(house)) = (usize::try_from(sender), u8::try_from(house)) else {
+            return;
+        };
+        if house >= MUTED_SENDER {
+            return;
+        }
+        self.materialize_sender_map(house_count, local_index);
+        if let Some(entry) = self.shared_house_sources.get_mut(slot) {
+            *entry = house;
+        }
+    }
+
+    /// VERA house control: every sender commanding House `house` is muted.
+    /// It keeps its House index, so its records are still scanned and keep
+    /// the lockstep going, but its gameplay commands are dropped.
+    pub(crate) fn mute_senders_of(
+        &mut self,
+        house: usize,
+        house_count: usize,
+        local_index: Option<usize>,
+    ) {
+        self.materialize_sender_map(house_count, local_index);
+        for entry in &mut self.shared_house_sources {
+            if usize::from(*entry & !MUTED_SENDER) == house {
+                *entry |= MUTED_SENDER;
+            }
+        }
+    }
+
+    /// VERA house control: whether `sender`'s House went to the computer or
+    /// nobody.
+    pub fn sender_muted(&self, sender: i8) -> bool {
+        usize::try_from(sender)
+            .ok()
+            .and_then(|slot| self.shared_house_sources.get(slot))
+            .is_some_and(|&entry| entry & MUTED_SENDER != 0)
+    }
+
+    /// VERA house control: whether this process's own sender is muted.
+    pub fn local_sender_muted(&self) -> bool {
+        self.view
+            .shared_house_source
+            .is_some_and(|sender| self.sender_muted(sender))
     }
 
     /// This process's sender while players share Houses.
@@ -2324,6 +2398,12 @@ impl ScenarioSession {
             source_count.hash(hasher);
             s.shared_house_sources.hash(hasher);
             s.control_authority.grants().hash(hasher);
+        } else if !s.shared_house_sources.is_empty() {
+            // VERA shared control's sender map, which house control moves and
+            // mutes mid-match. A match where every sender is its House's
+            // index keeps it empty and hashes as before.
+            b"house-control-senders-v1".hash(hasher);
+            s.shared_house_sources.hash(hasher);
         }
         s.network_max_ahead_frames.hash(hasher);
         if let Some(timing) = &s.network_command_timing {

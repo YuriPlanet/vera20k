@@ -145,6 +145,16 @@ impl DiplomacyControl {
     }
 }
 
+/// The House array index row `row` shows. Init 0x00657E8B: the player's
+/// own slot shows House 0 and row 0 the player.
+pub fn house_for_row(row: usize, player_index: usize) -> usize {
+    match row {
+        0 => player_index,
+        row if row == player_index => 0,
+        row => row,
+    }
+}
+
 /// Physical rectangles of every control in the active-game shell's pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiplomacyLayout {

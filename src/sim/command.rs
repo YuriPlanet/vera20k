@@ -577,6 +577,12 @@ pub(crate) fn event_body_len(opcode: u8) -> Option<u8> {
         VERA_CYCLE_PRODUCER_OPCODE => Some(VERA_CYCLE_PRODUCER_PAYLOAD_LEN),
         TARGET_HOUSE_OPCODE => Some(TARGET_HOUSE_PAYLOAD_LEN),
         VERA_MODULE_MESSAGE_OPCODE => Some(VERA_MODULE_MESSAGE_PAYLOAD_LEN),
+        crate::sim::house_control::VERA_HOUSE_CONTROL_OPCODE => {
+            Some(crate::sim::house_control::VERA_HOUSE_CONTROL_PAYLOAD_LEN)
+        }
+        crate::sim::house_control::VERA_ADD_HOUSE_OPCODE => {
+            Some(crate::sim::house_control::VERA_ADD_HOUSE_PAYLOAD_LEN)
+        }
         // Ares 3.0 1006A130: TrenchRedirectClick (0x60) carries 10 bytes. Only
         // a game Ares plays in raises one (`context_order`'s trench Enter).
         ARES_TRENCH_REDIRECT_OPCODE => Some(ARES_TRENCH_REDIRECT_PAYLOAD_LEN),

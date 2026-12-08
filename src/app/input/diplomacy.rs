@@ -37,7 +37,7 @@ use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::diplomacy::{
     self, DIPLOMACY_ROWS, DiplomacyAlliesBox, DiplomacyChatBox, DiplomacyControl, DiplomacyLayout,
-    DiplomacyRow, DiplomacyView, diplomacy_layout,
+    DiplomacyRow, DiplomacyView, diplomacy_layout, house_for_row,
 };
 use crate::ui::shell::page::PageEvent;
 
@@ -198,15 +198,6 @@ pub(crate) struct ResolvedRows {
     pub chat_header: bool,
 }
 
-/// The House array index row `row` shows. Init 0x00657E8B: the player's
-/// own slot shows House 0 and row 0 the player.
-fn house_for_row(row: usize, player_index: usize) -> usize {
-    match row {
-        0 => player_index,
-        row if row == player_index => 0,
-        row => row,
-    }
-}
 
 /// The rows, named and coloured as the score rows are.
 pub(crate) fn resolve_rows(
@@ -542,6 +533,39 @@ pub(super) fn pointer(
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
     );
+    // VERA house control: who plays each House, and new AI Houses.
+    if down == Some(true) {
+        let event = super::dialog_page::shell_event(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            settings,
+            down,
+        );
+        if let vera20k_gui::InputEvent::PointerDown { x, y, .. } = event
+            && super::house_control::press(
+            &mut match_state.sim_runtime,
+            &mut match_state.match_presentation.house_control_requests,
+            &layout,
+            &view,
+            (x, y),
+        )
+        {
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
+                &mut audio.sfx_player,
+                UiSounds::from(UiSound::GuiMainButton),
+            );
+            platform.window.request_redraw();
+            return;
+        }
+    }
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
     let mut sounds = UiSounds::default();

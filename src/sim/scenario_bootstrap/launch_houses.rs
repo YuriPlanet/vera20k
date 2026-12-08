@@ -1051,6 +1051,28 @@ pub fn populate_launch_houses(
     slots: &[NormalizedSkirmishSlot],
     rules: &RuleSet,
 ) {
+    populate_launch_houses_into(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        &mut sim.session,
+        &mut sim.houses,
+        slots,
+        rules,
+    );
+}
+
+/// [`populate_launch_houses`] on the owners it writes; VERA house control
+/// adds a House mid-match through it (`sim::house_control`).
+pub(crate) fn populate_launch_houses_into(
+    interner: &mut StringInterner,
+    native_unique_ids: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    super_weapons: &mut crate::sim::superweapon::SuperWeapons,
+    session: &mut crate::sim::scenario_session::ScenarioSession,
+    houses: &mut crate::sim::houses::Houses,
+    slots: &[NormalizedSkirmishSlot],
+    rules: &RuleSet,
+) {
     let human_count = slots.iter().filter(|slot| slot.is_human).count();
     // Resolved once: the catalog and these switches are the same for every
     // slot, and the base plan is built before the loop.
@@ -1059,11 +1081,11 @@ pub fn populate_launch_houses(
     // table names a commander of the wrong side still ends up with one
     // commander per house instead of the same stand-in three times.
     for (slot_index, slot) in slots.iter().enumerate() {
-        let name_id = sim.interner.intern(&slot.owner_name);
+        let name_id = interner.intern(&slot.owner_name);
         let country_name = rules
             .country_name(slot.country.index())
             .expect("accepted launch Country must exist in the canonical Rules registry");
-        let country_id = sim.interner.intern(country_name);
+        let country_id = interner.intern(country_name);
         let side_index =
             crate::sim::house_state::resolve_house_side_index(rules, Some(country_name), None, 0);
         let mut house = HouseState::new(
@@ -1071,15 +1093,15 @@ pub fn populate_launch_houses(
             side_index,
             Some(country_id),
             slot.is_human,
-            sim.session.game_options().starting_credits,
-            sim.session.game_options().tech_level,
+            session.game_options().starting_credits,
+            session.game_options().tech_level,
         );
         // The House constructor builds its whole Supers vector.
         crate::sim::superweapon::construct_house_supers(
-            &mut sim.interner,
-            &mut sim.native_unique_ids,
-            &mut sim.super_weapons,
-            sim.session.binary_frame(),
+            interner,
+            native_unique_ids,
+            super_weapons,
+            session.binary_frame(),
             rules,
             name_id,
             false,
@@ -1098,7 +1120,7 @@ pub fn populate_launch_houses(
             .as_deref()
             .filter(|_| {
                 slot.is_human
-                    && sim.session.game_mode()
+                    && session.game_mode()
                         == crate::sim::scenario_session::ScenarioGameMode::Wol
             })
             .map(|handle| handle.chars().take(20).collect::<String>());
@@ -1133,9 +1155,9 @@ pub fn populate_launch_houses(
             difficulty,
             &rules.general,
             rules.country_difficulty_biases(country_name),
-            sim.session.rule_policy(),
-            sim.houses.order().len() as i32,
-            sim.session.binary_frame() as i32,
+            session.rule_policy(),
+            houses.order().len() as i32,
+            session.binary_frame() as i32,
         );
         // ScenarioClass::Create_Houses leaves generated human CurrentIQ at
         // the constructor value zero and stamps generated computer slots with
@@ -1147,7 +1169,7 @@ pub fn populate_launch_houses(
             // world. Humans keep Original AI.
             let profile = if slot.original_ai
                 || !rules.general.vera_ai
-                || sim.session.uses_campaign_world()
+                || session.uses_campaign_world()
             {
                 crate::rules::vera_ai::AiProfile::Original
             } else {
@@ -1156,29 +1178,29 @@ pub fn populate_launch_houses(
             house.play_ai_profile(
                 profile,
                 rules,
-                sim.houses.order().len() as i32,
-                sim.session.binary_frame() as i32,
+                houses.order().len() as i32,
+                session.binary_frame() as i32,
             );
             if slot.previous_vera {
                 house.keep_team_ai();
             }
-            if house.commander_uses_player_rules(sim.session.rule_policy()) {
+            if house.commander_uses_player_rules(session.rule_policy()) {
                 house.set_difficulty_multipliers(
                     HouseDifficulty::Normal,
                     &rules.general,
                     rules.country_difficulty_biases(country_name),
-                    sim.session.rule_policy(),
+                    session.rule_policy(),
                 );
             }
             house.stamp_computer_iq(rules.general.max_iq_levels);
             // `0x006881F5..0x00688209`: a computer slot's team marks the
             // Scenario, which turns Computer_Paranoid off.
             if slot.team != LaunchTeam::None {
-                sim.session.set_computer_slot_has_team();
+                session.set_computer_slot_has_team();
             }
         }
         house.resolve_multiplay_passive(rules, Some(country_name));
-        house.project_country_mults(rules, &sim.interner);
+        house.project_country_mults(rules, interner);
         // Product extension: a computer house may carry a commander
         // personality, but only when something asked for one. The launch slot's
         // own `commander` wins; `[CommanderFeedback] Assign.<owner_name>=` is
@@ -1209,12 +1231,12 @@ pub fn populate_launch_houses(
                 house.apply_commander_strategy(
                     definition,
                     rules,
-                    sim.houses.order().len() as i32,
-                    sim.session.binary_frame() as i32,
+                    houses.order().len() as i32,
+                    session.binary_frame() as i32,
                 );
             }
         }
-        sim.houses.register(house);
+        houses.register(house);
     }
 }
 

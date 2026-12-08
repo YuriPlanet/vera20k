@@ -2548,7 +2548,11 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
     type Error = super::NetworkCommandError;
 
     fn house_is_eligible(&self, house: CommandDispatchHouse) -> bool {
+        // VERA house control: a muted sender's House may be the computer's
+        // now. Its records are still read on every peer alike: gameplay ones
+        // are dropped in `execute`, control changes (taking it back) pass.
         self.sim.houses.is_empty()
+            || self.sim.session.sender_muted(house.house_id)
             || self
                 .sim
                 .houses
@@ -2630,6 +2634,8 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
             ),
             QueuedCommand::Semantic { envelope, .. } => Some(envelope.clone()),
         };
+        let command =
+            command.filter(|command| !house_control_drops(&self.sim.session, entry, command));
         if let Some(command) = command {
             let (applied, spawned) = self.sim.apply_one_due_command(
                 CommandSender::Player(entry.record().map(|record| record.house_id())),
@@ -2645,6 +2651,49 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
             self.spawned |= spawned;
         }
     }
+}
+
+/// VERA house control (`sim::house_control`): whether `command` comes from
+/// a muted sender, one whose House went to the computer or nobody, and is a
+/// gameplay order, which is dropped alike on every peer. Control changes and
+/// leaving (EXIT, REMOVEPLAYER, DESTRUCT) still pass. A semantic command
+/// without a record is the local player's (offline).
+fn house_control_drops(
+    session: &crate::sim::scenario_session::ScenarioSession,
+    entry: &QueuedCommand,
+    command: &CommandEnvelope,
+) -> bool {
+    let sender = match entry.record() {
+        Some(record) => {
+            if matches!(
+                record.opcode(),
+                crate::sim::house_control::VERA_HOUSE_CONTROL_OPCODE
+                    | crate::sim::house_control::VERA_ADD_HOUSE_OPCODE
+                    | crate::sim::command::EXIT_OPCODE
+                    | crate::sim::command::REMOVE_PLAYER_OPCODE
+                    | crate::sim::command::DESTRUCT_OPCODE
+            ) {
+                return false;
+            }
+            record.house_id()
+        }
+        // Offline only: a lockstep peer's semantic commands are its own.
+        None if session.execution_topology().is_lockstep() => return false,
+        None => {
+            if matches!(
+                command.payload,
+                Command::ExitMatch | Command::RemovePlayer { .. } | Command::Destruct
+            ) || session.current_house() != Some(command.owner)
+            {
+                return false;
+            }
+            match session.local_shared_house_source() {
+                Some(sender) => sender,
+                None => return false,
+            }
+        }
+    };
+    session.sender_muted(sender)
 }
 
 /// The target facts `0x0064CDA0` reads once per probed member.

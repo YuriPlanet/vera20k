@@ -47,7 +47,7 @@ pub(crate) fn render_diplomacy_shell<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
-    let (_, view) = crate::app::input::diplomacy::sync(
+    let (layout, view) = crate::app::input::diplomacy::sync(
         platform,
         renderer,
         frontend,
@@ -153,6 +153,24 @@ pub(crate) fn render_diplomacy_shell<R>(
                     &ids,
                     style,
                 );
+            }
+            // VERA house control: who plays each House, and new AI Houses.
+            if let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) {
+                let requests = &match_state.match_presentation.house_control_requests;
+                for (cell, rect) in
+                    crate::app::input::house_control::cells(sim, requests, &layout, &view)
+                {
+                    paint.texts.push(crate::render::shell_text::draw_in_rect_scaled(
+                        bit_font,
+                        &crate::app::input::house_control::text(strings, &cell),
+                        crate::render::shell_text::TextRect::of(rect),
+                        super::SHELL_LABEL_TEXT_RGB,
+                        crate::ui::shell::geom::ShellAlign::NONE,
+                        [0.0; 2],
+                        super::SHELL_CONTROL_TEXT_DEPTH,
+                        1.0,
+                    ));
+                }
             }
             // Taunts with its caption 26 px right of the box, vertically centred
             // (0x0061663A..0x00616674), then the mode and map statics.

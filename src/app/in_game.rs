@@ -188,6 +188,11 @@ impl App {
             crate::ui::pause_menu::InGameMenuState::Closed;
         state.match_state.match_presentation.dialog_ui = Default::default();
         state.match_state.match_presentation.diplomacy_page = Default::default();
+        state
+            .match_state
+            .match_presentation
+            .house_control_requests
+            .clear();
         state.match_state.match_presentation.sound_dialog = None;
         state.match_state.match_presentation.saved_game_browser = None;
         state.match_state.network_wait = Default::default();

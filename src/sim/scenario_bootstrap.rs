@@ -87,6 +87,7 @@ pub use launch_houses::{
     initialize_skirmish_launch_houses, launch_alliance_map, normalized_launch_slots,
     populate_launch_houses, populate_special_houses,
 };
+pub(crate) use launch_houses::populate_launch_houses_into;
 use prefix_plan::draw_house_constructor_timer;
 use prefix_plan::finish_campaign_roster;
 pub use prefix_plan::{
