@@ -52,7 +52,7 @@ fn award_kill_experience(
     victim_id: u64,
     points: i32,
     victim_house: Option<&HouseCostFactors>,
-    past_elite: Option<&mut Vec<u64>>,
+    past_elite: Option<(u16, &mut Vec<u64>)>,
     gained: Option<&mut Vec<(u64, i64)>>,
 ) {
     if killer_id == RAD_NO_ATTACKER || killer_id == victim_id {
@@ -117,7 +117,7 @@ fn award_kill_experience(
     if let Some(recipient) = entities.get_mut(recipient_id) {
         // VERA's Promotion Upgrades: an elite recipient's points count
         // toward its promotions past elite, one id per promotion.
-        if let Some(past_elite) = past_elite
+        if let Some((factor, past_elite)) = past_elite
             && points > 0
             && super::veterancy::raw_is_elite(recipient.veterancy.raw())
         {
@@ -125,6 +125,7 @@ fn award_kill_experience(
                 points,
                 recipient_cost,
                 rules.general.veteran_ratio,
+                factor,
             );
             past_elite.extend(std::iter::repeat_n(recipient_id, promotions as usize));
         }
@@ -515,7 +516,7 @@ fn record_kill_and_award(
     victim_cost: i32,
     callback: KillCallback,
     rules: &RuleSet,
-    past_elite: Option<&mut Vec<u64>>,
+    past_elite: Option<(u16, &mut Vec<u64>)>,
     gained: Option<&mut Vec<(u64, i64)>>,
 ) -> Option<u64> {
     let Some(victim) = entities.get(victim_id) else {
@@ -792,7 +793,7 @@ impl crate::sim::world::Simulation {
             victim_cost,
             callback,
             rules,
-            promotion_upgrades.then_some(&mut past_elite),
+            (promotion_upgrades != 0).then_some((promotion_upgrades, &mut past_elite)),
             gained.as_mut(),
         );
         grant_promotion_upgrades(

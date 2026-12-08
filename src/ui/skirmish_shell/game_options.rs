@@ -59,6 +59,8 @@ pub const EXTRA_UPGRADE_CRATES_HELP: &str = "VERA:ExtraUpgradeCratesHelp";
 /// VERA's Promotion Upgrades (`GameOptions::promotion_upgrades`).
 pub const PROMOTION_UPGRADES_LABEL: &str = "VERA:PromotionUpgrades";
 pub const PROMOTION_UPGRADES_HELP: &str = "VERA:PromotionUpgradesHelp";
+/// The slider's plaque at its left end.
+pub const PROMOTION_UPGRADES_OFF: &str = "VERA:PromotionUpgradesOff";
 
 /// The Tech Level slider of this box and of the room's Game Options, over
 /// the levels `[MultiplayerDialogSettings] TechLevel` holds in retail (10)
@@ -120,6 +122,43 @@ pub fn upgrade_crate_limit_text(limit: u16) -> String {
     }
 }
 
+/// The Promotion Upgrades slider: its left end is off, then one step per
+/// factor of [`PROMOTION_UPGRADE_FACTORS`](crate::sim::game_options::PROMOTION_UPGRADE_FACTORS).
+pub const PROMOTION_UPGRADES_RANGE: TrackbarRange = TrackbarRange::new(
+    0,
+    crate::sim::game_options::PROMOTION_UPGRADE_FACTORS.len() as i32 - 1,
+    1,
+);
+
+/// The slider position of a stored factor: the choice at or below it.
+pub fn promotion_upgrades_position(factor: u16) -> i32 {
+    let factor = crate::sim::game_options::admitted_promotion_upgrades(factor.into());
+    crate::sim::game_options::PROMOTION_UPGRADE_FACTORS
+        .iter()
+        .position(|each| *each == factor)
+        .unwrap_or(0) as i32
+}
+
+/// The factor a slider position stores.
+pub fn promotion_upgrades_at(position: i32) -> u16 {
+    let position = PROMOTION_UPGRADES_RANGE
+        .stepped(position)
+        .clamp(PROMOTION_UPGRADES_RANGE.min, PROMOTION_UPGRADES_RANGE.max);
+    crate::sim::game_options::PROMOTION_UPGRADE_FACTORS[position as usize]
+}
+
+/// What the slider's plaque reads for a stored factor: "Off", else the
+/// factor, such as "1.25x".
+pub fn promotion_upgrades_text(factor: u16) -> String {
+    match crate::sim::game_options::admitted_promotion_upgrades(factor.into()) {
+        0 => crate::i18n::tr(PROMOTION_UPGRADES_OFF),
+        factor => {
+            let text = format!("{}.{:02}", factor / 100, factor % 100);
+            format!("{}x", text.trim_end_matches('0').trim_end_matches('.'))
+        }
+    }
+}
+
 /// The rules the box shows: VERA's own, as the profile stores them, and the
 /// page's session options.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -146,7 +185,6 @@ impl MatchRules {
                 Some(&mut self.session.no_harvester_auto_attack)
             }
             GameOptionsControl::ExtraUpgradeCrates => Some(&mut self.session.extra_upgrade_crates),
-            GameOptionsControl::PromotionUpgrades => Some(&mut self.session.promotion_upgrades),
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
             GameOptionsControl::Slider(_) | GameOptionsControl::Ok => None,
@@ -165,13 +203,15 @@ pub enum GameOptionsSlider {
     SuperweaponLimit,
     TechLevel,
     UpgradeCrateLimit,
+    PromotionUpgrades,
 }
 
 impl GameOptionsSlider {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
+        Self::PromotionUpgrades,
     ];
 
     pub fn range(self) -> TrackbarRange {
@@ -179,6 +219,7 @@ impl GameOptionsSlider {
             Self::SuperweaponLimit => SUPERWEAPON_LIMIT_RANGE,
             Self::TechLevel => TECH_LEVEL_RANGE,
             Self::UpgradeCrateLimit => UPGRADE_CRATE_LIMIT_RANGE,
+            Self::PromotionUpgrades => PROMOTION_UPGRADES_RANGE,
         }
     }
 }
@@ -195,7 +236,6 @@ pub enum GameOptionsControl {
     TerrainDeformation,
     SkirmishCheats,
     ExtraUpgradeCrates,
-    PromotionUpgrades,
     Ok,
 }
 
@@ -204,6 +244,7 @@ const CONTROLS: [GameOptionsControl; 13] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
+    GameOptionsControl::Slider(GameOptionsSlider::PromotionUpgrades),
     GameOptionsControl::Bases,
     GameOptionsControl::FogOfWar,
     GameOptionsControl::MultiEngineer,
@@ -212,7 +253,6 @@ const CONTROLS: [GameOptionsControl; 13] = [
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
     GameOptionsControl::ExtraUpgradeCrates,
-    GameOptionsControl::PromotionUpgrades,
     GameOptionsControl::Ok,
 ];
 
@@ -222,6 +262,7 @@ const fn slider_label_id(slider: GameOptionsSlider) -> i32 {
         GameOptionsSlider::SuperweaponLimit => 5,
         GameOptionsSlider::TechLevel => 11,
         GameOptionsSlider::UpgradeCrateLimit => 13,
+        GameOptionsSlider::PromotionUpgrades => 17,
     }
 }
 
@@ -241,7 +282,7 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => 12,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => 14,
             Self::ExtraUpgradeCrates => 15,
-            Self::PromotionUpgrades => 16,
+            Self::Slider(GameOptionsSlider::PromotionUpgrades) => 16,
         }
     }
 
@@ -255,7 +296,7 @@ impl GameOptionsControl {
     }
 
     /// The checkboxes, in the order the box lays them out.
-    pub const CHECKBOXES: [Self; 9] = [
+    pub const CHECKBOXES: [Self; 8] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -264,7 +305,6 @@ impl GameOptionsControl {
         Self::TerrainDeformation,
         Self::SkirmishCheats,
         Self::ExtraUpgradeCrates,
-        Self::PromotionUpgrades,
     ];
 
     /// The text beside it; OK draws its own.
@@ -281,7 +321,7 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
-            Self::PromotionUpgrades => PROMOTION_UPGRADES_LABEL,
+            Self::Slider(GameOptionsSlider::PromotionUpgrades) => PROMOTION_UPGRADES_LABEL,
             Self::Ok => return None,
         })
     }
@@ -301,7 +341,7 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
-            Self::PromotionUpgrades => PROMOTION_UPGRADES_HELP,
+            Self::Slider(GameOptionsSlider::PromotionUpgrades) => PROMOTION_UPGRADES_HELP,
             Self::Ok => return None,
         })
     }
@@ -334,6 +374,9 @@ impl GameOptionsBox {
             GameOptionsSlider::UpgradeCrateLimit => {
                 upgrade_crate_limit_position(self.rules.session.upgrade_crate_limit)
             }
+            GameOptionsSlider::PromotionUpgrades => {
+                promotion_upgrades_position(self.rules.session.promotion_upgrades)
+            }
         }
     }
 
@@ -346,6 +389,9 @@ impl GameOptionsBox {
             GameOptionsSlider::TechLevel => self.rules.session.tech_level.to_string(),
             GameOptionsSlider::UpgradeCrateLimit => {
                 upgrade_crate_limit_text(self.rules.session.upgrade_crate_limit)
+            }
+            GameOptionsSlider::PromotionUpgrades => {
+                promotion_upgrades_text(self.rules.session.promotion_upgrades)
             }
         }
     }
@@ -364,6 +410,10 @@ impl GameOptionsBox {
             GameOptionsSlider::UpgradeCrateLimit => {
                 let limit = upgrade_crate_limit_at(value);
                 std::mem::replace(&mut self.rules.session.upgrade_crate_limit, limit) != limit
+            }
+            GameOptionsSlider::PromotionUpgrades => {
+                let factor = promotion_upgrades_at(value);
+                std::mem::replace(&mut self.rules.session.promotion_upgrades, factor) != factor
             }
         }
     }
@@ -564,8 +614,10 @@ pub struct GameOptionsLayout {
     pub tech_level: RectPx,
     pub upgrade_crate_limit_label: RectPx,
     pub upgrade_crate_limit: RectPx,
+    pub promotion_upgrades_label: RectPx,
+    pub promotion_upgrades: RectPx,
     /// [`GameOptionsControl::CHECKBOXES`]' rects, in that order.
-    pub checkboxes: [RectPx; 9],
+    pub checkboxes: [RectPx; 8],
     pub ok: RectPx,
     pub scale: ShellScale,
 }
@@ -577,8 +629,8 @@ impl GameOptionsLayout {
     /// and sliders in the room's two columns, gamemd's session checkboxes
     /// under them on the left, VERA's own on the right (No Harvester
     /// Auto-Attack first, in the wider column its label needs), VERA's
-    /// Upgrade Crate Limit slider below both columns, and OK in the room's
-    /// place.
+    /// Upgrade Crate Limit and Promotion Upgrades sliders below both
+    /// columns, and OK in the room's place.
     pub fn over(page: &SkirmishShellLayout) -> Self {
         let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
@@ -602,6 +654,8 @@ impl GameOptionsLayout {
             tech_level: popup(215, 60, 129, 21),
             upgrade_crate_limit_label: popup(24, 212, 185, 17),
             upgrade_crate_limit: popup(215, 210, 129, 21),
+            promotion_upgrades_label: popup(24, 242, 185, 17),
+            promotion_upgrades: popup(215, 240, 129, 21),
             checkboxes: [
                 left(0),
                 left(1),
@@ -611,7 +665,6 @@ impl GameOptionsLayout {
                 right(1),
                 right(2),
                 right(3),
-                right(4),
             ],
             ok: popup(276, 292, 124, 24),
             scale,
@@ -631,6 +684,7 @@ impl GameOptionsLayout {
             GameOptionsSlider::SuperweaponLimit => self.superweapon_limit,
             GameOptionsSlider::TechLevel => self.tech_level,
             GameOptionsSlider::UpgradeCrateLimit => self.upgrade_crate_limit,
+            GameOptionsSlider::PromotionUpgrades => self.promotion_upgrades,
         }
     }
 
@@ -640,6 +694,7 @@ impl GameOptionsLayout {
             GameOptionsSlider::SuperweaponLimit => self.superweapon_limit_label,
             GameOptionsSlider::TechLevel => self.tech_level_label,
             GameOptionsSlider::UpgradeCrateLimit => self.upgrade_crate_limit_label,
+            GameOptionsSlider::PromotionUpgrades => self.promotion_upgrades_label,
         }
     }
 }

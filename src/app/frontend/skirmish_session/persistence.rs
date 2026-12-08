@@ -198,10 +198,7 @@ impl MultiplayerSetupSnapshot {
                         "ExtraUpgradeCrates",
                         yes_no(session.extra_upgrade_crates).to_string(),
                     ),
-                    (
-                        "PromotionUpgrades",
-                        yes_no(session.promotion_upgrades).to_string(),
-                    ),
+                    ("PromotionUpgrades", session.promotion_upgrades.to_string()),
                 ]
                 .map(|(key, value)| (key.to_string(), value)),
             );
@@ -270,8 +267,12 @@ pub fn read_setup_snapshot(
         );
         session.extra_upgrade_crates =
             section.read_bool("ExtraUpgradeCrates", session.extra_upgrade_crates);
-        session.promotion_upgrades =
-            section.read_bool("PromotionUpgrades", session.promotion_upgrades);
+        // The factor in percent, 0 while off.
+        session.promotion_upgrades = crate::sim::game_options::admitted_promotion_upgrades(
+            section
+                .read_int("PromotionUpgrades", i32::from(session.promotion_upgrades))
+                .into(),
+        );
     }
     Ok(snapshot)
 }
@@ -447,7 +448,7 @@ Slot02=1,-2,-2\r\nSlot03=1,-2,-2\r\nSlot04=1,-2,-2\r\n\
 Slot05=1,-2,-2\r\nSlot06=1,-2,-2\r\nSlot07=1,-2,-2\r\n\
 TechLevel=10\r\nBases=yes\r\nFogOfWar=no\r\nMultiEngineer=no\r\nHarvesterTruce=no\r\n\
 NoHarvesterAutoAttack=no\r\nUpgradeCrateLimit=0\r\nExtraUpgradeCrates=no\r\n\
-PromotionUpgrades=no\r\n";
+PromotionUpgrades=0\r\n";
         assert_eq!(output, expected);
     }
 

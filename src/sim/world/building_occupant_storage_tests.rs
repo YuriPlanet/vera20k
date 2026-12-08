@@ -686,7 +686,7 @@ mod promotion_upgrades {
             .simulation
             .session
             .game_options_mut_for_test()
-            .promotion_upgrades = true;
+            .promotion_upgrades = 200;
         let reactor = scene.spawn("YAPOWR", "Americans", (16, 14));
         let gi = scene.enter("E1", "Americans", reactor, true);
         let entity = scene.0.simulation.substrate.entities.get_mut(gi).unwrap();
@@ -696,7 +696,7 @@ mod promotion_upgrades {
         entity
             .seldom
             .crate_multipliers
-            .add_promotion_points(1100, 200, 3.0);
+            .add_promotion_points(1100, 200, 3.0, 200);
         let target = scene.spawn("E2", "Russians", (20, 14));
         scene.command(
             "Americans",

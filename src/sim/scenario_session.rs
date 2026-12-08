@@ -1269,7 +1269,7 @@ impl ScenarioSession {
             None
         } else if limit > 1 {
             Some(limit)
-        } else if self.game_options.extra_upgrade_crates || self.game_options.promotion_upgrades {
+        } else if self.game_options.extra_upgrade_crates || self.game_options.promotion_upgrades >= 100 {
             Some(1)
         } else {
             None
@@ -1282,10 +1282,17 @@ impl ScenarioSession {
         self.rule_policy.uses_room_options() && self.game_options.extra_upgrade_crates
     }
 
-    /// VERA's Promotion Upgrades ([`GameOptions::promotion_upgrades`]),
-    /// played only where the match plays its room's options.
-    pub const fn promotion_upgrades(&self) -> bool {
-        self.rule_policy.uses_room_options() && self.game_options.promotion_upgrades
+    /// VERA's Promotion Upgrades ([`GameOptions::promotion_upgrades`]): its
+    /// factor in percent, played only where the match plays its room's
+    /// options; 0 while off.
+    pub fn promotion_upgrades(&self) -> u16 {
+        if self.rule_policy.uses_room_options() {
+            crate::sim::game_options::admitted_promotion_upgrades(i64::from(
+                self.game_options.promotion_upgrades,
+            ))
+        } else {
+            0
+        }
     }
 
     pub const fn lighting(&self) -> &ScenarioLightingState {
@@ -2548,8 +2555,9 @@ impl ScenarioSession {
         if opts.extra_upgrade_crates {
             b"extra-upgrade-crates-v1".hash(hasher);
         }
-        if opts.promotion_upgrades {
+        if opts.promotion_upgrades != 0 {
             b"promotion-upgrades-v1".hash(hasher);
+            opts.promotion_upgrades.hash(hasher);
         }
     }
 

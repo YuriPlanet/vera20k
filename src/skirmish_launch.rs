@@ -565,10 +565,10 @@ pub struct SkirmishLaunchOptions {
     /// Left out while off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extra_upgrade_crates: bool,
-    /// VERA's Promotion Upgrades ([`GameOptions::promotion_upgrades`]).
-    /// Left out while off.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub promotion_upgrades: bool,
+    /// VERA's Promotion Upgrades ([`GameOptions::promotion_upgrades`]): the
+    /// factor in percent, 0 while off. Left out while off.
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub promotion_upgrades: u16,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -834,8 +834,9 @@ pub struct SessionOptions {
     pub upgrade_crate_limit: u16,
     /// VERA's Extra Upgrade Crates ([`GameOptions::extra_upgrade_crates`]).
     pub extra_upgrade_crates: bool,
-    /// VERA's Promotion Upgrades ([`GameOptions::promotion_upgrades`]).
-    pub promotion_upgrades: bool,
+    /// VERA's Promotion Upgrades ([`GameOptions::promotion_upgrades`]): the
+    /// factor in percent, 0 while off.
+    pub promotion_upgrades: u16,
 }
 
 /// C2's Short Game click (`Dialog0xC2__DlgProc`, `0x0078FB8D..0x0078FBB0`):

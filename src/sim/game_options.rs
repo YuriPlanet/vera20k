@@ -110,12 +110,13 @@ pub struct GameOptions {
     #[serde(default)]
     pub extra_upgrade_crates: bool,
     /// VERA's Promotion Upgrades, an option gamemd never had: past elite, an
-    /// object's kills keep counting, and each further promotion (twice the
-    /// points of the one before) grants a random upgrade crate's bonus. Read
-    /// through
+    /// object's kills keep counting, and each further promotion grants a
+    /// random upgrade crate's bonus. The value is the factor in percent each
+    /// promotion's points take over the one before (one of
+    /// [`PROMOTION_UPGRADE_FACTORS`]); 0 is off. Read through
     /// [`ScenarioSession::promotion_upgrades`](crate::sim::scenario_session::ScenarioSession::promotion_upgrades).
     #[serde(default)]
-    pub promotion_upgrades: bool,
+    pub promotion_upgrades: u16,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -156,6 +157,21 @@ pub const fn admitted_upgrade_crate_limit(limit: i64) -> u16 {
     }
 }
 
+/// Promotion Upgrades' choices: off, then the factor in percent each
+/// promotion past elite takes over the one before (1x, 1.25x ... 5x).
+pub const PROMOTION_UPGRADE_FACTORS: [u16; 8] = [0, 100, 125, 150, 200, 300, 400, 500];
+
+/// A Promotion Upgrades factor as a match plays it: the largest choice at or
+/// below `value`, so 0 and anything below 100 are off and anything above
+/// 500 is 5x.
+pub fn admitted_promotion_upgrades(value: i64) -> u16 {
+    PROMOTION_UPGRADE_FACTORS
+        .into_iter()
+        .rev()
+        .find(|factor| i64::from(*factor) <= value)
+        .unwrap_or(0)
+}
+
 impl Default for GameOptions {
     /// Defaults from `[MultiplayerDialogSettings]` in rulesmd.ini (YR).
     fn default() -> Self {
@@ -175,7 +191,7 @@ impl Default for GameOptions {
             no_harvester_auto_attack: false,
             upgrade_crate_limit: 0,
             extra_upgrade_crates: false,
-            promotion_upgrades: false,
+            promotion_upgrades: 0,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,

@@ -302,8 +302,8 @@ struct StockRoomSettings {
     upgrade_crate_limit: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     extra_upgrade_crates: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    promotion_upgrades: bool,
+    #[serde(default, skip_serializing_if = "crate::skirmish_launch::is_zero_u16")]
+    promotion_upgrades: u16,
     ally_change_allowed: bool,
     #[serde(
         default,

@@ -212,10 +212,10 @@ const UPGRADE_CRATE_LIMIT: u32 = 0xECEB_F24E;
 // Older worlds had neither: they convert with the option off and no counts.
 const EXTRA_UPGRADE_CRATES: u32 = 0xCC5E_136F;
 // The next writer stores VERA's Promotion Upgrades match option
-// (`GameOptions::promotion_upgrades`) and each object's progress past elite
+// (`GameOptions::promotion_upgrades`, its factor) and each object's progress past elite
 // (`CrateMultipliers::promotion_points`, `promotions`). Older worlds had
 // neither: they convert with the option off and no progress.
-const PROMOTION_UPGRADES: u32 = 0xCF26_75F8;
+const PROMOTION_UPGRADES: u32 = 0xCB4F_1665;
 
 /// An unstarted `CdTimer` (StartTime -1, TimeLeft 0) as the codec writes it.
 /// The AutoDeath and PassengerDeletion clocks are bare timers, whose zero

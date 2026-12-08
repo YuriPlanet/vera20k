@@ -94,8 +94,9 @@ pub(crate) struct CrateMultipliers {
     /// points earned while elite toward the next promotion.
     #[serde(default)]
     promotion_points: i64,
-    /// The promotions past elite earned so far; each takes twice the points
-    /// of the one before ([`CrateMultipliers::add_promotion_points`]).
+    /// The promotions past elite earned so far; each takes the option's
+    /// factor times the points of the one before
+    /// ([`CrateMultipliers::add_promotion_points`]).
     #[serde(default)]
     promotions: u16,
 }
@@ -186,6 +187,23 @@ fn one() -> NativeF64Bits {
     NativeF64Bits::ONE
 }
 
+/// The points promotion `promotions` past elite takes: `base` times
+/// `factor` percent, once more for each promotion before it, rounded up at
+/// each step in integers so every platform agrees, and held below an
+/// unreachable ceiling.
+fn promotion_step(base: i64, factor: u16, promotions: u16) -> i64 {
+    const CEILING: i64 = i64::MAX / 1024;
+    let factor = i64::from(factor.max(100));
+    let mut step = base;
+    for _ in 0..=promotions {
+        if factor == 100 || step >= CEILING {
+            break;
+        }
+        step = (step.saturating_mul(factor) + 99) / 100;
+    }
+    step.min(CEILING)
+}
+
 impl Default for CrateMultipliers {
     /// The constructor's 1.0 seeds.
     fn default() -> Self {
@@ -257,14 +275,16 @@ impl CrateMultipliers {
 
     /// An elite object's kill `points` toward its promotions past elite.
     /// Rookie to veteran and veteran to elite each take `cost *
-    /// VeteranRatio` points; the first promotion past elite takes twice
-    /// that, and each one after twice the one before. Returns how many
-    /// promotions the points completed; the remainder carries over.
+    /// VeteranRatio` points; with a `factor` in percent (150 is 1.5x) the
+    /// first promotion past elite takes `factor` times that, and each one
+    /// after `factor` times the one before (100: each the same). Returns how
+    /// many promotions the points completed; the remainder carries over.
     pub(crate) fn add_promotion_points(
         &mut self,
         points: i32,
         cost: i32,
         veteran_ratio: f64,
+        factor: u16,
     ) -> u32 {
         let base = (f64::from(cost.max(1)) * veteran_ratio).ceil().max(1.0) as i64;
         self.promotion_points = self
@@ -272,8 +292,7 @@ impl CrateMultipliers {
             .saturating_add(i64::from(points.max(0)));
         let mut completed = 0;
         loop {
-            let doublings = u32::from(self.promotions).saturating_add(1).min(40);
-            let step = base.saturating_mul(1_i64 << doublings);
+            let step = promotion_step(base, factor, self.promotions);
             if self.promotion_points < step || completed >= 1024 {
                 return completed;
             }
@@ -1536,17 +1555,38 @@ mod promotion_upgrade_tests {
     fn each_promotion_past_elite_takes_twice_the_points_of_the_last() {
         let mut m = CrateMultipliers::default();
         // Steps: 1200, 2400, 4800, 9600 (Cost 200 x VeteranRatio 3 = 600).
-        assert_eq!(m.add_promotion_points(500, 200, 3.0), 0);
-        assert_eq!(m.add_promotion_points(700, 200, 3.0), 1);
-        assert_eq!(m.add_promotion_points(2399, 200, 3.0), 0);
-        assert_eq!(m.add_promotion_points(1, 200, 3.0), 1);
-        assert_eq!(m.add_promotion_points(4800 + 9599, 200, 3.0), 1);
-        assert_eq!(m.add_promotion_points(1, 200, 3.0), 1);
+        assert_eq!(m.add_promotion_points(500, 200, 3.0, 200), 0);
+        assert_eq!(m.add_promotion_points(700, 200, 3.0, 200), 1);
+        assert_eq!(m.add_promotion_points(2399, 200, 3.0, 200), 0);
+        assert_eq!(m.add_promotion_points(1, 200, 3.0, 200), 1);
+        assert_eq!(m.add_promotion_points(4800 + 9599, 200, 3.0, 200), 1);
+        assert_eq!(m.add_promotion_points(1, 200, 3.0, 200), 1);
         assert_eq!(m.promotion_progress(), (0, 4));
         let mut m = CrateMultipliers::default();
-        assert_eq!(m.add_promotion_points(1200 + 2400, 200, 3.0), 2);
+        assert_eq!(m.add_promotion_points(1200 + 2400, 200, 3.0, 200), 2);
         // A huge haul cannot overflow the doubling.
         let mut m = CrateMultipliers::default();
-        assert!(m.add_promotion_points(i32::MAX, 1, 1.0) < 40);
+        assert!(m.add_promotion_points(i32::MAX, 1, 1.0, 200) < 40);
+    }
+
+    /// The option's factor sets each step: 1x keeps every promotion past
+    /// elite at elite's own `cost * VeteranRatio`, 1.5x rounds up each
+    /// step.
+    #[test]
+    fn the_factor_sets_each_promotions_points() {
+        // Base 600 (Cost 200 x VeteranRatio 3).
+        let mut m = CrateMultipliers::default();
+        assert_eq!(m.add_promotion_points(600 * 5, 200, 3.0, 100), 5);
+        assert_eq!(m.promotion_progress(), (0, 5));
+        // 1.5x: 900, 1350, 2025, 3038 (3037.5 rounded up).
+        let mut m = CrateMultipliers::default();
+        assert_eq!(m.add_promotion_points(900 + 1350 + 2025, 200, 3.0, 150), 3);
+        assert_eq!(m.add_promotion_points(3037, 200, 3.0, 150), 0);
+        assert_eq!(m.add_promotion_points(1, 200, 3.0, 150), 1);
+        assert_eq!(promotion_step(600, 125, 0), 750);
+        assert_eq!(promotion_step(600, 500, 1), 15_000);
+        // 1x with a huge haul stops at the per-kill cap.
+        let mut m = CrateMultipliers::default();
+        assert_eq!(m.add_promotion_points(i32::MAX, 1, 1.0, 100), 1024);
     }
 }

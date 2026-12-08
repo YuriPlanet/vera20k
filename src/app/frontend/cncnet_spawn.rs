@@ -922,7 +922,10 @@ fn skirmish(
             .into(),
         ),
         extra_upgrade_crates: boolean(settings, "ExtraUpgradeCrates", false)?,
-        promotion_upgrades: boolean(settings, "PromotionUpgrades", false)?,
+        // VERA's Promotion Upgrades: the factor in percent (150 is 1.5x).
+        promotion_upgrades: crate::sim::game_options::admitted_promotion_upgrades(
+            ranged(settings, "PromotionUpgrades", 0, 0, 500)?.into(),
+        ),
         ally_change_allowed: boolean(settings, "AlliesAllowed", false)?,
         bans: Default::default(),
         teams: None,
