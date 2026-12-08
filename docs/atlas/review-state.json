@@ -266,6 +266,30 @@
       "updated": "2026-12-08T15:05:00Z",
       "ai": true,
       "human": false
+    },
+    "en/webm-movies.md": {
+      "status": "ok",
+      "note": "AI review against webm_file parsing, movie lookup, playback lookahead, browser gating and the movies_webm tool; front matter added",
+      "hash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/webm-movies.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "766d4b3d7ae041fde2c5774a8cbaec925b9a463f5c3884c070d356c695398856",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/webm-movies.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "b38c3398fd41ee2c49a9e69e17f87ba3885e277ccd3cf54225cd3641b898846f",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }
