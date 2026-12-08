@@ -76,8 +76,9 @@ fn run_mission(sim: &mut Simulation, rules: &RuleSet, hunter: u64) -> Option<Tar
 }
 
 /// An object whose scan cannot be due ([`scan_may_be_due`]) costs the pass's
-/// look-ahead one lookup by id: a guarding tank whose targeting timer still
-/// runs is passed before the Area Guard and Hunt handlers look it up again.
+/// look-ahead zero id-index lookups when `LogicVector` carries its cached
+/// `EntitySlot`: a guarding tank whose targeting timer still runs is passed
+/// before the Area Guard and Hunt handlers look it up again.
 #[test]
 fn a_tank_whose_scan_cannot_be_due_is_looked_up_once() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -99,7 +100,7 @@ fn a_tank_whose_scan_cannot_be_due_is_looked_up_once() {
     batch_target_scans(&mut sim.scan_batch);
     let before = sim.substrate.entities.lookups().0;
     sim.answer_batched_work(rules, None);
-    assert_eq!(sim.substrate.entities.lookups().0 - before, 1);
+    assert_eq!(sim.substrate.entities.lookups().0 - before, 0);
 }
 
 /// The module's sim-scale deviation: Foot::Mission_Hunt scans at its turn

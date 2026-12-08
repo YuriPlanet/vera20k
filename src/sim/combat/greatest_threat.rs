@@ -1987,8 +1987,9 @@ pub(crate) fn greatest_threat(
             .is_some_and(|house| {
                 ctx.rules.general.difficulty_rows[house.difficulty().table_index()].destroy_walls
             })
-        && ctx.los.overlay_grid.is_some()
-        && ctx.los.overlay_registry.is_some()
+        && ctx.los.overlay_grid.zip(ctx.los.overlay_registry).is_some_and(
+            |(grid, registry)| grid.has_any_wall(registry),
+        )
         && ctx.fire_world.is_some()
         && ctx.terrain.is_some();
     let interior_cells = ctx.terrain.and_then(ResolvedTerrainGrid::interior_cells);

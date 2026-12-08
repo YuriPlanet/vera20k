@@ -706,6 +706,21 @@ pub(crate) fn radiation_reaches_building(
 /// disabled, off-cadence, or absent from the map; under Phobos checks the
 /// entity's own cell sites via [`radiation_reaches_foot`] instead of deferring
 /// the whole phase.
+/// Fast global O(1) precheck for [`foot_radiation_could_apply`]: returns `false`
+/// when radiation is disabled, off-cadence, or absent from the map, so callers
+/// can skip loading individual entity records.
+#[inline]
+pub(crate) fn foot_radiation_globally_possible(
+    receiver_fixture: &ReceiverFixture,
+    radiation: &RadiationState,
+    binary_frame: u32,
+    rules: &RuleSet,
+) -> bool {
+    radiation_enabled(receiver_fixture)
+        && radiation_delay_admits(binary_frame, rules)
+        && !radiation.is_empty()
+}
+
 pub(crate) fn foot_radiation_could_apply(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -717,10 +732,7 @@ pub(crate) fn foot_radiation_could_apply(
     rules: &RuleSet,
     stable_id: u64,
 ) -> bool {
-    if !radiation_enabled(receiver_fixture)
-        || !radiation_delay_admits(binary_frame, rules)
-        || radiation.is_empty()
-    {
+    if !foot_radiation_globally_possible(receiver_fixture, radiation, binary_frame, rules) {
         return false;
     }
     radiation_reaches_foot(

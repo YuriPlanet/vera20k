@@ -589,7 +589,7 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
     assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
-    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false, false);
+    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false, false, None);
     assert!(store.is_quiet_at(slot30_after));
     assert!(store.is_steady_at(slot30_after));
     assert!(store.is_locomotor_resting_at(slot30_after));
@@ -1048,4 +1048,68 @@ fn in_place_replacement_across_categories_updates_all_registries_and_layout_vers
     assert_eq!(store.foot_registry_len(), 0);
     assert_eq!(store.infantry_registry_len(), 0);
     assert_eq!(store.techno_registry_len(), 1);
+}
+
+#[test]
+fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n",
+    ))
+    .unwrap();
+    let obj = rules.object("MTNK").unwrap();
+
+    let mut store = EntityStore::new();
+    let mut entity = GameEntity::test_default(10, "MTNK", "Americans", 2, 2);
+    entity.health.set_for_test(300);
+    store.insert(entity);
+
+    let slot = store.slot_of(10).unwrap();
+    let summary = SteadySummary::of(store.get_slot(slot).unwrap(), obj, None);
+    assert!(summary.is_valid());
+    assert_eq!(summary.health(), 300);
+    assert!(!summary.is_hurt());
+    assert!(!summary.on_bridge());
+    assert!(!summary.may_be_high_or_offmap());
+
+    store.publish_resting_marks_at_slot(slot, 10, Some(true), true, false, false, Some(summary));
+    assert!(store.is_steady_at(slot));
+    assert!(store.is_quiet_at(slot));
+    assert_eq!(store.steady_summary_at(slot), summary);
+
+    // Pure steady commits preserve STEADY + SteadySummary while clearing QUIET.
+    store.count_visit_and_tick_stage_at_slot(slot, 10, Some(5));
+    assert!(store.is_steady_at(slot));
+    assert!(!store.is_quiet_at(slot));
+    assert!(store.steady_summary_at(slot).is_valid());
+
+    // Dispatch epilogue updates SteadySummary::dispatch_timer in place.
+    store.write_steady_dispatch_epilogue_at_slot(slot, 10, 12, 15);
+    assert!(store.is_steady_at(slot));
+    assert_eq!(
+        store.steady_summary_at(slot).dispatch_timer(),
+        store.get_slot(slot).unwrap().mission.dispatch_timer()
+    );
+
+    // Pure ground move onto a bridge syncs on_bridge and may_be_high_or_offmap.
+    store.with_steady_preserving_mut_at_slot(slot, 10, true, None, |e| {
+        e.on_bridge.store(true);
+    });
+    assert!(store.is_steady_at(slot));
+    assert!(store.steady_summary_at(slot).on_bridge());
+    assert!(store.steady_summary_at(slot).may_be_high_or_offmap());
+
+    // Non-preserving move clears STEADY and invalidates SteadySummary.
+    store.with_steady_preserving_mut_at_slot(slot, 10, false, None, |_| {});
+    assert!(!store.is_steady_at(slot));
+    assert!(!store.steady_summary_at(slot).is_valid());
+
+    // wake_all also clears SteadySummary.
+    store.publish_resting_marks_at_slot(slot, 10, None, true, false, false, Some(summary));
+    assert!(store.steady_summary_at(slot).is_valid());
+    store.wake_all();
+    assert!(!store.is_steady_at(slot));
+    assert!(!store.steady_summary_at(slot).is_valid());
 }

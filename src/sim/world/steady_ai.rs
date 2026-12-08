@@ -110,8 +110,9 @@ use crate::sim::world::quiet_units::{quiet_candidate, quiet_impossible};
 /// and then whether its ground Process rests too
 /// ([`Simulation::quiet_candidate`]), whether it goes steady, whether a Unit is
 /// disqualified from becoming quiet until its next mutation
-/// ([`quiet_impossible`]), and whether a Unit or Infantryman is disqualified
-/// from becoming steady until its next mutation ([`steady_impossible`]).
+/// ([`quiet_impossible`]), whether a Unit or Infantryman is disqualified
+/// from becoming steady until its next mutation ([`steady_impossible`]), and
+/// the populated dense `SteadySummary` when `steady == true`.
 type RestMark = (
     crate::sim::entity_store::EntitySlot,
     u64,
@@ -119,6 +120,7 @@ type RestMark = (
     bool,
     bool,
     bool,
+    Option<crate::sim::entity_store::SteadySummary>,
 );
 
 impl Simulation {
@@ -809,8 +811,17 @@ fn resting_candidate_at(
         );
         (s, false)
     };
-    (quiet.is_some() || steady || quiet_imp || steady_imp)
-        .then_some((slot, id, quiet, steady, quiet_imp, steady_imp))
+    let steady_summary =
+        steady.then(|| crate::sim::entity_store::SteadySummary::of(entity, object, terrain));
+    (quiet.is_some() || steady || quiet_imp || steady_imp).then_some((
+        slot,
+        id,
+        quiet,
+        steady,
+        quiet_imp,
+        steady_imp,
+        steady_summary,
+    ))
 }
 
 /// Ask every live object, after the object pass, whether it goes quiet
@@ -870,8 +881,16 @@ pub(super) fn mark_resting_after_pass(
             )
         })
     };
-    for (slot, id, quiet, steady, quiet_imp, steady_imp) in marks {
-        entities.publish_resting_marks_at_slot(slot, id, quiet, steady, quiet_imp, steady_imp);
+    for (slot, id, quiet, steady, quiet_imp, steady_imp, steady_summary) in marks {
+        entities.publish_resting_marks_at_slot(
+            slot,
+            id,
+            quiet,
+            steady,
+            quiet_imp,
+            steady_imp,
+            steady_summary,
+        );
     }
 }
 

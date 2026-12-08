@@ -258,11 +258,30 @@ pub(crate) fn select_indices(len: usize, keep: impl Fn(usize) -> bool + Sync) ->
 
 /// `work`'s answers for every index `0..len`, in ascending index order,
 /// writing directly into one pre-allocated output vector.
+#[cfg(test)]
 pub(crate) fn map_indices<R: Send>(len: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
     if caller_takes() {
         return pulled_dense(Takes::chunked(len), (), |(), index| work(index));
     }
     (0..len).into_par_iter().map(&work).collect()
+}
+
+/// `work`'s answers for every index `0..len` in ascending order, with
+/// per-worker local initialization `init` invoked once on each participating
+/// thread (supporting `!Send` guards such as `SharedCellDummy::detach` held
+/// across a worker's items).
+pub(crate) fn map_indices_with_worker_init<S, R: Send>(
+    len: usize,
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize) -> R + Sync,
+) -> Vec<R> {
+    if caller_takes() {
+        return pulled_dense_with_init(Takes::chunked(len), &init, &work);
+    }
+    (0..len)
+        .into_par_iter()
+        .map_init(&init, |state, index| work(state, index))
+        .collect()
 }
 
 /// `pick`'s answers for the indices below `len` it answers, in ascending
@@ -503,6 +522,45 @@ fn pulled_dense<S: Clone + Send, R: Send>(
     let written: Vec<WorkerWritten<R>> = side_by_side(
         takes.count(),
         init,
+        || takes.left_from(next.load(Ordering::Relaxed)),
+        pull,
+    );
+    finalize_dense_out(out, written)
+}
+
+/// Variant of [`pulled_dense`] that constructs per-worker state on the worker
+/// thread itself, allowing `!Send` thread-local guards.
+fn pulled_dense_with_init<S, R: Send>(
+    takes: Takes,
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize) -> R + Sync,
+) -> Vec<R> {
+    if takes.len == 0 {
+        return Vec::new();
+    }
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<MaybeUninit<R>> = Vec::with_capacity(takes.len);
+    // SAFETY: `MaybeUninit<R>` requires no initialization.
+    unsafe {
+        out.set_len(takes.len);
+    }
+    let out_ptr = DenseOutPtr(out.as_mut_ptr());
+    let pull = |(): &mut ()| {
+        let mut scratch = init();
+        let mut written = WorkerWritten::new(out_ptr);
+        while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {
+            written.begin_range(range.start);
+            for index in range {
+                written.write(index, work(&mut scratch, index));
+            }
+            written.finish_range();
+        }
+        written
+    };
+    debug_assert!(caller_takes(), "pulled_dense is called only off-pool");
+    let written: Vec<WorkerWritten<R>> = side_by_side(
+        takes.count(),
+        (),
         || takes.left_from(next.load(Ordering::Relaxed)),
         pull,
     );

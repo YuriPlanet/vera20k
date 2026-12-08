@@ -715,6 +715,7 @@ impl PlainCell {
             return Self(Self::KNOWN | Self::FLAT | u32::from(level as u8));
         }
         let wall_or_crate = overlays
+            .filter(|grid| grid.has_any_wall_or_crate(rules.overlay_registry()))
             .and_then(|grid| grid.cell(rx, ry).overlay_id)
             .is_some_and(|overlay| {
                 rules
@@ -932,7 +933,9 @@ impl BlockerFacts {
         if foot_occupation_enabled {
             flags |= Self::FLAG_FOOT_OCCUPATION;
         }
-        if crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b) {
+        if crush.category == EntityCategory::Unit
+            && crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b)
+        {
             flags |= Self::FLAG_OCCUPANT_SLOT_A4;
         }
         debug_assert_eq!(crush.owner, b.owner());

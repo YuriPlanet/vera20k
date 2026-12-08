@@ -510,6 +510,7 @@ fn crushable_fence_falls_to_any_crusher_and_plays_its_crush_sound() {
             .get(2)
             .unwrap()
             .rocking
+            .as_ref()
             .unwrap()
             .native_bits()[3],
         u32::from_str_radix(expected["output"]["velocity_bits"].as_str().unwrap(), 16).unwrap()
