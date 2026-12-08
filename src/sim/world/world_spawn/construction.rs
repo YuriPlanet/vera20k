@@ -211,18 +211,37 @@ impl Simulation {
         let uses_voxel = ge.is_voxel();
         // Phobos attaches the type's AttachEffect.AttachTypes at creation,
         // before the object can be observed or act. The list mutably borrows
-        // the entity, so the gate's target facts are read first.
+        // the entity, so the gate's target facts are read first. The owner
+        // country's list attaches in the same step, as
+        // `TechnoExt::InitializeAttachEffects` does.
+        let mut attached = 0;
         if let Some(obj) = obj {
             let invulnerability = ge.invulnerability.clone();
-            crate::sim::attach_effect::attach_initial_effects(
+            let frame = session.binary_frame();
+            attached = crate::sim::attach_effect::attach_initial_effects(
                 ge.phobos_attach_effects_mut(),
                 category.into(),
                 invulnerability.as_ref(),
                 obj,
                 rules,
-                session.binary_frame(),
+                frame,
                 None,
             );
+            if let Some(country) = houses.get(&ge.owner()).and_then(|house| house.country()) {
+                let country = interner.resolve(country).to_owned();
+                attached += crate::sim::attach_effect::attach_country_effects(
+                    ge.phobos_attach_effects_mut(),
+                    category.into(),
+                    invulnerability.as_ref(),
+                    obj,
+                    rules,
+                    frame,
+                    &country,
+                );
+            }
+        }
+        if attached > 0 {
+            ge.recalculate_phobos_stat_multipliers(rules.attach_effect_types().types());
         }
         // InitManagers6F3F40 classifies the owner after construction; it does
         // not manufacture either discovery-history byte. The launch-owned

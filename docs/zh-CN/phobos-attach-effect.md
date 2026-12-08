@@ -89,6 +89,18 @@ AttachEffect.DurationOverrides=     ; 按列表位置的 Duration 覆盖
 AttachEffect.RecreationDelays=      ; 按列表位置的重建延迟，帧
 ```
 
+国家的列表在 Techno 创建时附加，并在 `AttachOnOwnerChange=yes` 时于更换所有者后挂载（国家未设置时取 `[General]` 的 `AttachEffects.AttachOnOwnerChange` 默认）：
+
+```ini
+[Americans]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.Delays=
+AttachEffect.InitialDelays=
+AttachEffect.DurationOverrides=
+AttachEffect.RecreationDelays=
+AttachEffect.AttachOnOwnerChange=no  ; 新所有者属于该国时附加
+```
+
 弹头在引爆时附加效果：
 
 ```ini

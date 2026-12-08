@@ -91,6 +91,20 @@ AttachEffect.DurationOverrides=     ; per-list-position Duration override
 AttachEffect.RecreationDelays=      ; per-list-position re-create delay, frames
 ```
 
+Die Liste eines Landes wird bei der Erstellung eines Technos angehängt und
+nach einem Besitzerwechsel erneut, wenn `AttachOnOwnerChange=yes` gilt (oder
+der Vorgabewert `[General] AttachEffects.AttachOnOwnerChange`, wenn er fehlt):
+
+```ini
+[Americans]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.Delays=
+AttachEffect.InitialDelays=
+AttachEffect.DurationOverrides=
+AttachEffect.RecreationDelays=
+AttachEffect.AttachOnOwnerChange=no  ; anhängen, wenn der neue Besitzer dieses Land ist
+```
+
 Sprengköpfe haben Auswirkungen auf die Detonation:
 
 ```ini

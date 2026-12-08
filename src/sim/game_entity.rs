@@ -696,8 +696,8 @@ pub struct Seldom {
     /// Phobos AttachEffect instances, owned by `sim::attach_effect`.
     #[serde(default)]
     phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
-    /// Derived from those instances each AI frame; never saved or hashed, and
-    /// rebuilt to the identity fold before the first update.
+    /// Derived from those instances; never saved or hashed. Recalculated when
+    /// the list changes, each AI frame, and after a load restores the lists.
     #[serde(skip)]
     phobos_stat_multipliers: crate::sim::attach_effect::PhobosStatMultipliers,
     /// Derived stats and counts rebuilt by the Wasm modifier store; `None`

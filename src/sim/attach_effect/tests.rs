@@ -615,3 +615,160 @@ fn the_runtime_switch_keeps_stock_games_free_of_effects() {
     );
     assert_eq!(list.instances().len(), 1);
 }
+
+/// Creation attaches both the type's and the owner country's lists; the
+/// first AI pass folds their active entries into the stat cache, and a load
+/// rebuilds the skipped cache from the restored lists.
+#[test]
+fn creation_attaches_the_country_list_and_recalculates_the_stat_cache() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n\
+         [VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nAttachEffect.AttachTypes=FAST\n\
+         [Americans]\nAttachEffect.AttachTypes=COUNTRY\n\
+         [AttachEffectTypes]\n0=FAST\n1=COUNTRY\n\
+         [FAST]\nDuration=20\nSpeedMultiplier=2.0\n\
+         [COUNTRY]\nDuration=20\nArmorMultiplier=0.5\n",
+        0,
+    );
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .get_mut(&owner)
+        .expect("arena house")
+        .set_country_for_test(Some(owner));
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let instances = sim
+        .entities()
+        .get(target)
+        .expect("spawned target")
+        .phobos_attach_effects()
+        .instances();
+    assert_eq!(instances.len(), 2, "type and country lists both attach");
+    sim.update_phobos_attach_effects(target, &rules);
+    let entity = sim.entities().get(target).expect("updated target");
+    assert_eq!(
+        entity.phobos_speed_multiplier(),
+        2.0,
+        "the stat cache folds the type list"
+    );
+    assert_eq!(
+        entity.phobos_armor_multiplier(),
+        0.5,
+        "the stat cache folds the country list"
+    );
+    let entity = sim.substrate.entities.remove(target).expect("live target");
+    let bytes = crate::util::save_codec::serialize(&entity).expect("serialize entity");
+    let restored_entity: crate::sim::game_entity::GameEntity =
+        crate::util::save_codec::deserialize(&bytes).expect("deserialize entity");
+    assert_eq!(
+        restored_entity.phobos_speed_multiplier(),
+        1.0,
+        "the derived stat cache is skipped by the entity codec"
+    );
+    let target = sim.substrate.entities.insert(restored_entity);
+    sim.rebuild_phobos_stat_multipliers(&rules);
+    assert_eq!(
+        sim.entities()
+            .get(target)
+            .expect("restored target")
+            .phobos_speed_multiplier(),
+        2.0,
+        "a load rebuilds the skipped stat cache"
+    );
+}
+
+/// A country's `AttachOnOwnerChange` list follows the new owner, and the
+/// cache is folded after the owner-change mutation.
+#[test]
+fn owner_change_attaches_the_new_countrys_list() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\n\
+         [Americans]\nAttachEffect.AttachTypes=COUNTRY_A\n\
+         [Russians]\nAttachEffect.AttachTypes=COUNTRY_B\n\
+         AttachEffect.AttachOnOwnerChange=yes\n\
+         [AttachEffectTypes]\n0=COUNTRY_A\n1=COUNTRY_B\n\
+         [COUNTRY_A]\nDuration=20\nSpeedMultiplier=2.0\n\
+         [COUNTRY_B]\nDuration=20\nArmorMultiplier=0.5\n",
+        0,
+    );
+    let americans = sim.interner.intern("Americans");
+    let russians = sim.interner.intern("Russians");
+    sim.houses
+        .get_mut(&americans)
+        .expect("arena house")
+        .set_country_for_test(Some(americans));
+    sim.houses
+        .get_mut(&russians)
+        .expect("arena house")
+        .set_country_for_test(Some(russians));
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let before = sim
+        .entities()
+        .get(target)
+        .expect("spawned target")
+        .phobos_attach_effects()
+        .instances();
+    assert_eq!(before.len(), 1, "the creation list is the old country's");
+
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .expect("target")
+        .set_owner_for_test(russians);
+    phobos_attach_effects_on_owner_change(
+        &mut sim.substrate.entities,
+        &sim.session,
+        &sim.interner,
+        &sim.houses,
+        target,
+        americans,
+        russians,
+        &rules,
+    );
+
+    let after = sim
+        .entities()
+        .get(target)
+        .expect("re-owned target")
+        .phobos_attach_effects()
+        .instances();
+    assert_eq!(after.len(), 2, "the new country's list is attached");
+    sim.update_phobos_attach_effects(target, &rules);
+    assert_eq!(
+        sim.entities()
+            .get(target)
+            .expect("re-owned target")
+            .phobos_armor_multiplier(),
+        0.5,
+        "the first pass after the owner change folds the new list into the cache"
+    );
+}
+
+/// A non-empty list keeps every instance field through the save codec, not
+/// only through JSON.
+#[test]
+fn nonempty_list_roundtrips_through_the_save_codec() {
+    let effect = cumulative_effect(6, 2);
+    let mut list = AttachEffectList::default();
+    attach_with(&mut list, &effect, 0);
+    {
+        let instance = &mut list.instances[0];
+        instance.anim = Some(7);
+        instance.should_be_discarded = true;
+        instance.firing_count = 3;
+        instance.received_damage_count = 2;
+        instance.armor_multiplier_timer.start(0, 3);
+        instance.reflect_damage_timer.start(0, 4);
+        instance.recreation_delay = 9;
+        instance.source = Some(AttachSource {
+            invoker: Some(3),
+            source: Some(4),
+            invoker_house: Some(crate::sim::intern::InternedId::from_index(5)),
+        });
+    }
+    let bytes = crate::util::save_codec::serialize(&list).expect("serialize");
+    let back: AttachEffectList = crate::util::save_codec::deserialize(&bytes).expect("deserialize");
+    assert_eq!(back, list);
+}

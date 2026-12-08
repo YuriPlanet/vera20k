@@ -89,6 +89,20 @@ AttachEffect.DurationOverrides=     ; per-list-position Duration override
 AttachEffect.RecreationDelays=      ; per-list-position re-create delay, frames
 ```
 
+A country's list attaches when a Techno is created, and again after an owner
+change when `AttachOnOwnerChange=yes` (or the `[General]`
+`AttachEffects.AttachOnOwnerChange` default when unset):
+
+```ini
+[Americans]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.Delays=
+AttachEffect.InitialDelays=
+AttachEffect.DurationOverrides=
+AttachEffect.RecreationDelays=
+AttachEffect.AttachOnOwnerChange=no  ; attach when the new owner is this country
+```
+
 Warheads attach effects on detonation:
 
 ```ini

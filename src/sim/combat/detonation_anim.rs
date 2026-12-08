@@ -270,16 +270,7 @@ pub(crate) fn select_with_context(
     {
         let list = warhead.crit.anim_list();
         // `Crit.AnimList.PickRandom.Get(AnimList.PickRandom)`.
-        let crit_pick_random = warhead.crit.anim_list_pick_random.unwrap_or({
-            #[cfg(feature = "phobos")]
-            {
-                warhead.phobos_anim.anim_list_pick_random
-            }
-            #[cfg(not(feature = "phobos"))]
-            {
-                false
-            }
-        });
+        let crit_pick_random = warhead.crit.anim_list_pick_random();
         let index = if warhead.em_effect || crit_pick_random {
             rng.next_range_i32_inclusive(
                 0,

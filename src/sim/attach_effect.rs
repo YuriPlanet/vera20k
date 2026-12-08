@@ -700,17 +700,68 @@ pub fn attach_initial_effects(
     frame: u32,
     source: Option<AttachSource>,
 ) -> usize {
-    if !rules.phobos() {
+    attach_named_effects(
+        list,
+        object.attach_effect_attach_types(),
+        object.attach_effect_duration_overrides(),
+        object.attach_effect_delays(),
+        object.attach_effect_initial_delays(),
+        object.attach_effect_recreation_delays(),
+        category,
+        invulnerability,
+        object,
+        rules,
+        frame,
+        source,
+    )
+}
+
+/// The owner country's `AttachEffect.AttachTypes` list, attached to a created
+/// techno as the type's own list is: a self-owned effect with no warhead
+/// source (`TechnoExt::InitializeAttachEffects`, `Body.Internal.cpp:157`).
+pub fn attach_country_effects(
+    list: &mut AttachEffectList,
+    category: crate::rules::object_type::ObjectCategory,
+    invulnerability: Option<&crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &crate::rules::ruleset::RuleSet,
+    frame: u32,
+    country: &str,
+) -> usize {
+    attach_named_effects(
+        list,
+        rules.country_attach_effect_types(country),
+        rules.country_attach_effect_duration_overrides(country),
+        rules.country_attach_effect_delays(country),
+        rules.country_attach_effect_initial_delays(country),
+        rules.country_attach_effect_recreation_delays(country),
+        category,
+        invulnerability,
+        object,
+        rules,
+        frame,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attach_named_effects(
+    list: &mut AttachEffectList,
+    names: &[String],
+    overrides: &[i32],
+    delays: &[i32],
+    initial_delays: &[i32],
+    recreation_delays: &[i32],
+    category: crate::rules::object_type::ObjectCategory,
+    invulnerability: Option<&crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &crate::rules::ruleset::RuleSet,
+    frame: u32,
+    source: Option<AttachSource>,
+) -> usize {
+    if !rules.phobos() || names.is_empty() {
         return 0;
     }
-    let names = object.attach_effect_attach_types();
-    if names.is_empty() {
-        return 0;
-    }
-    let overrides = object.attach_effect_duration_overrides();
-    let delays = object.attach_effect_delays();
-    let initial_delays = object.attach_effect_initial_delays();
-    let recreation_delays = object.attach_effect_recreation_delays();
     let policy = AttachPolicy {
         replace_longer_duration: rules.attach_effect_globals().replace_longer_duration,
         ..AttachPolicy::default()

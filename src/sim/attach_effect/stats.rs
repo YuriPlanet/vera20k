@@ -8,9 +8,9 @@ use super::{AttachEffectInstance, AttachEffectList, paired};
 
 /// Phobos `AttachEffectTechnoProperties`'s cached stat fold
 /// (`TechnoExt::RecalculateStatMultipliers`, Body.Update.cpp:1124). The
-/// instance list stays the source of truth; this is recomputed from it every
-/// AI frame, restored from the save like Phobos' own `TechnoExt::AE`, and
-/// never enters the state hash.
+/// instance list stays the source of truth; this is recomputed from it when
+/// the list changes at creation, owner change or an effect pass, and it
+/// never enters the save or the state hash.
 ///
 /// RESIDUALS: the shield pre-stage still divides with the unrestricted armor
 /// product and the receiver's restricted roll runs before the receiver's rare

@@ -1427,6 +1427,7 @@ impl Simulation {
         phobos_attach_effects_on_owner_change(
             &mut self.substrate.entities,
             &self.session,
+            &self.interner,
             &self.houses,
             stable_id,
             old_owner,

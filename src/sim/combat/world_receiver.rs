@@ -526,6 +526,43 @@ pub(crate) struct AreaDamageApply {
 /// `DamageAreaTarget` (`WarheadType/Body.cpp:137..146`): the target the
 /// per-target pass of a warhead without `CellSpread` visits. Stock never
 /// reads it.
+/// `DamageAreaWithTarget` keeps the intended target for the no-`CellSpread`
+/// per-target pass. Add its receiver only when collection omitted it, so a
+/// normal zero-spread cell hit is not damaged twice.
+fn ensure_area_target_receiver(
+    receivers: &mut Vec<AreaDamageReceiver>,
+    area_target: Option<u64>,
+    damage: i32,
+    origin: (u64, Option<InternedId>, InternedId),
+) {
+    let Some(target) = area_target else {
+        return;
+    };
+    if receivers.iter().any(|receiver| {
+        matches!(
+            receiver,
+            AreaDamageReceiver::Entity(event) if event.target_id == target
+        )
+    }) {
+        return;
+    }
+    receivers.insert(
+        0,
+        AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
+            target,
+            damage,
+            0,
+            origin.0,
+            origin.1,
+            origin.2,
+            ReceiverCallFlags {
+                ignore_defenses: false,
+                arg6: true,
+            },
+        )),
+    );
+}
+
 pub(crate) fn apply_area_damage_in_run(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -562,6 +599,11 @@ pub(crate) fn apply_area_damage_in_run(
     effects
         .cell_target_detaches
         .extend(area.aoe.cell_target_detaches);
+    // `DamageAreaWithTarget` stores the intended target for the no-`CellSpread`
+    // per-target pass. Whether or not the Phobos switch runs the per-target
+    // crit/AE pass, the target must not be dropped when the area collector
+    // cannot see it (a zero-spread impact at its exact point).
+    ensure_area_target_receiver(&mut area.aoe.receivers, area_target, damage, origin);
     // Phobos `MapClass_DamageArea @ 0x489286`: a direct `DamageArea` caller's
     // per-target pass runs before the native area damage, exactly like the
     // bullet path.
@@ -581,36 +623,6 @@ pub(crate) fn apply_area_damage_in_run(
             &mut effects,
         )
     } else {
-        // `DamageAreaWithTarget` stores the intended target for the
-        // no-`CellSpread` per-target pass. With the Phobos switch off there
-        // are no per-target effects, but the target still must not be dropped when the area
-        // collector cannot see it (a zero-spread impact at its exact point).
-        // Add the receiver only when collection omitted it, so a normal
-        // zero-spread cell hit is not damaged twice.
-        if let Some(target) = area_target
-            && !area.aoe.receivers.iter().any(|receiver| {
-                matches!(
-                    receiver,
-                    AreaDamageReceiver::Entity(event) if event.target_id == target
-                )
-            })
-        {
-            area.aoe.receivers.insert(
-                0,
-                AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
-                    target,
-                    damage,
-                    0,
-                    origin.0,
-                    origin.1,
-                    origin.2,
-                    ReceiverCallFlags {
-                        ignore_defenses: false,
-                        arg6: true,
-                    },
-                )),
-            );
-        }
         false
     };
     let (nested, area_result) = commit_area_with_dispatch(

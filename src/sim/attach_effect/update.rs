@@ -7,8 +7,8 @@ use crate::rules::phobos_shields::AffectedHouse;
 use crate::sim::world::Simulation;
 
 use super::{
-    AttachAnimState, AttachEffectInstance, AttachEffectWeaponShot, affects_house, cpp_i32,
-    range_modifier_source, range_with_attach_effects, scale_i32,
+    AttachAnimState, AttachEffectInstance, AttachEffectWeaponShot, affects_house,
+    attach_country_effects, cpp_i32, range_modifier_source, range_with_attach_effects, scale_i32,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -524,6 +524,7 @@ pub(crate) fn record_phobos_attach_damage(
 pub(crate) fn phobos_attach_effects_on_owner_change(
     entities: &mut EntityStore,
     session: &ScenarioSession,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     id: u64,
     old_owner: crate::sim::intern::InternedId,
@@ -533,12 +534,24 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
     if !rules.phobos() {
         return;
     }
+    let country_name = houses
+        .get(&new_owner)
+        .and_then(|house| house.country())
+        .map(|country| interner.resolve(country).to_owned());
+    let attach_country = country_name.as_deref().is_some_and(|country| {
+        rules
+            .country_attach_effect_attach_on_owner_change(country)
+            .unwrap_or(rules.attach_effect_globals().attach_on_owner_change)
+    });
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if entity.phobos_attach_effects().is_empty() {
+    if entity.phobos_attach_effects().is_empty() && !attach_country {
         return;
     }
+    let category = entity.category();
+    let type_ref = entity.type_ref();
+    let invulnerability = entity.invulnerability.clone();
     let old_human = houses
         .get(&old_owner)
         .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
@@ -548,6 +561,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
     let human_and_computer = old_human != new_human;
     let has_transporter = entity.passenger_role().inside_transport_id().is_some();
     let effects = rules.attach_effect_types().types();
+    let object = interner.object_type(type_ref, rules);
     let mut list = std::mem::take(
         entities
             .get_mut(id)
@@ -583,13 +597,54 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
             instance.should_be_discarded = true;
         }
     }
+    if attach_country
+        && let Some(country) = country_name.as_deref()
+        && let Some(object) = object
+    {
+        attach_country_effects(
+            &mut list,
+            category.into(),
+            invulnerability.as_ref(),
+            object,
+            rules,
+            session.binary_frame(),
+            country,
+        );
+    }
     *entities
         .get_mut(id)
         .expect("the gated entity still exists")
         .phobos_attach_effects_mut() = list;
+    entities
+        .get_mut(id)
+        .expect("the gated entity still exists")
+        .recalculate_phobos_stat_multipliers(effects);
 }
 
 impl Simulation {
+    /// Rebuild the skipped AttachEffect stat cache from each restored
+    /// instance list before the first update can read a multiplier.
+    pub(crate) fn rebuild_phobos_stat_multipliers(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        let ids: Vec<u64> = self
+            .substrate
+            .entities
+            .iter_sorted()
+            .map(|(id, _)| id)
+            .collect();
+        let effects = rules.attach_effect_types().types();
+        for id in ids {
+            if let Some(entity) = self.substrate.entities.get_mut(id) {
+                entity.recalculate_phobos_stat_multipliers(effects);
+            }
+        }
+    }
+
     /// Phobos `TechnoClass_Limbo_Wrapper` (`Ext/Techno/Hooks.cpp:400..472`,
     /// call/vtable replacements): every effect with `DiscardOn=Entry` is reset
     /// or removed when the object enters limbo, except on an undeploying

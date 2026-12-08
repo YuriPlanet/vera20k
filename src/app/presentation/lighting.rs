@@ -1552,11 +1552,7 @@ impl MatchLighting {
                     self.queue_area(old.as_ref(), self.detail_level, &mut dirty);
                     self.queue_area(source.as_ref(), self.detail_level, &mut dirty);
                 }
-                LightingEvent::Radiation {
-                    site,
-                    center,
-                    source,
-                } => {
+                LightingEvent::Radiation { site, center, source } => {
                     let old = match source {
                         Some(source) => self.radiation.insert(*site, source.clone()),
                         None => self.radiation.remove(site),

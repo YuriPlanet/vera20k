@@ -611,12 +611,9 @@ impl AttachEffectTypeCatalog {
                 let Some(name) = list.read_name(key, 2048) else {
                     continue;
                 };
-                if self.entry(name).is_none() {
-                    self.types
-                        .push(AttachEffectType::named(&truncate_native_bytes(
-                            name,
-                            NAME_PAYLOAD_BYTES,
-                        )));
+                let stored = truncate_native_bytes(name, NAME_PAYLOAD_BYTES);
+                if self.entry(stored).is_none() {
+                    self.types.push(AttachEffectType::named(stored));
                 }
             }
         }
@@ -1339,5 +1336,17 @@ ReflectDamage.UseInvokerAsOwner=yes
             "[General]\nAttachEffect.AttachOnOwnerChange=yes\n",
         ));
         assert!(!singular.attach_on_owner_change);
+    }
+
+    /// A name longer than the native payload is stored truncated; a later
+    /// rules pass must look it up by that stored form, not the full name.
+    #[test]
+    fn a_long_type_name_enters_the_catalog_once_across_passes() {
+        let name = "A".repeat(40);
+        let ini = IniFile::from_str(&format!("[AttachEffectTypes]\n0={name}\n"));
+        let mut catalog = AttachEffectTypeCatalog::default();
+        catalog.apply_pass(&ini);
+        catalog.apply_pass(&ini);
+        assert_eq!(catalog.types().len(), 1);
     }
 }
