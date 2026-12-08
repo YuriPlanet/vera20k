@@ -109,6 +109,33 @@ fn armor_crates_stack_up_to_the_upgrade_crate_limit() {
     assert!(!armor_crate(&mut sim, &rules, victim));
     assert_eq!(armor(&sim, victim), 1.5);
     assert_eq!(levels(&sim, victim), 0);
+
+    for extreme in [1e308_f64, f64::INFINITY] {
+        let (mut sim, rules, _, victim) = scene();
+        let p = crate::sim::movement::ground_pose::position_world_coord(
+            &sim.entities().get(victim).unwrap().position,
+        );
+        let center = crate::sim::components::DriveCoord {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+        };
+        for _ in 0..3 {
+            let changed = crate::sim::crates::apply_multiplier_crate(
+                &mut sim.substrate,
+                &rules,
+                &sim.interner,
+                center,
+                1,
+                NativeF64Bits::from_bits(extreme.to_bits()),
+                crate::sim::crates::Multiplier::Armor,
+                Some(4),
+            );
+            assert!(!changed.is_empty());
+            assert!(armor(&sim, victim).is_finite());
+        }
+        assert_eq!(armor(&sim, victim), f64::MAX);
+    }
 }
 
 #[test]

@@ -380,6 +380,19 @@ mod tests {
     }
 
     #[test]
+    fn overflowing_modded_speed_magnitude_caps_cleanly_without_nan() {
+        use crate::rules::powerups::{POWERUP_MONEY, POWERUP_SPEED};
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Powerups]\nSpeed=10,SPEED,yes,1e309\n\
+             [VehicleTypes]\n0=MOVER\n[MOVER]\nStrength=100\nSpeed=4\n",
+        ))
+        .unwrap();
+        let multipliers = offer_speed_crates(&rules, f64::INFINITY, 4, 2);
+        assert_eq!(multipliers[0], (POWERUP_SPEED, 3.0));
+        assert_eq!(multipliers[1], (POWERUP_MONEY, 3.0));
+    }
+
+    #[test]
     fn original_speed_effect_updates_live_foot_speed_for_every_recipient() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/crate_speed_effect.json",

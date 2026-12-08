@@ -112,8 +112,11 @@ const SPEED_STACK_CAP: f64 = 3.0;
 /// every platform), down to a thousandth.
 fn stacked_factor(magnitude: f64, level: u16) -> f64 {
     const FLOOR: f64 = 1e-3;
+    if level == 0 || magnitude.is_nan() {
+        return 1.0;
+    }
     if magnitude >= 1.0 {
-        return 1.0 + f64::from(level) * (magnitude - 1.0);
+        return (1.0 + f64::from(level) * (magnitude - 1.0)).min(f64::MAX);
     }
     let mut factor = 1.0;
     for _ in 0..level {
@@ -307,8 +310,8 @@ pub(crate) fn apply_multiplier_crate(
                     continue;
                 }
                 let m = f64::from_bits(magnitude.bits());
-                let value = f64::from_bits(slot.bits()) * stacked_factor(m, level + 1)
-                    / stacked_factor(m, level);
+                let ratio = stacked_factor(m, level.saturating_add(1)) / stacked_factor(m, level);
+                let value = (f64::from_bits(slot.bits()) * ratio).min(f64::MAX);
                 *slot = NativeF64Bits::from_bits(value.to_bits());
                 multipliers.bump(kind);
             }
