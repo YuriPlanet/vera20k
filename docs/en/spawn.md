@@ -57,8 +57,10 @@ in Cooperative too; a build without that field refuses one there.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
 one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
-labels and `campaigns`'s titles and briefings via VERA's language files) from VERA.INI or the
-system locale unless `--lang` names a language tag such as `zh-CN`, and [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
+labels and `campaigns`'s titles, descriptions and briefings via VERA's language files and mod
+`strings.ini` / `strings.<tag>.ini`) from VERA.INI or the system locale unless `--lang` names a
+language tag such as `zh-CN` (regional/script tags such as `zh-Hans-CN` or `de-DE` match the closest
+installed language, and unknown tags fall back to `en`), and [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
 the game takes it; `--generate-map` takes RA2 Mode the same way. In the browser, `probe(map_name)` returns the same JSON
 text. With `--room` the probe also reports `room`, what the game will tell an
 [online room](#online-rooms).

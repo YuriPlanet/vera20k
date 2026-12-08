@@ -227,15 +227,6 @@ where
             .as_deref()
             .map(|url| url.to_str().context("\"--service-url\" is not UTF-8"))
             .transpose()?;
-        let lang = probe
-            .lang
-            .as_deref()
-            .map(|tag| {
-                let tag = tag.to_str().context("\"--lang\" is not UTF-8")?.trim();
-                ensure!(!tag.is_empty(), "\"--lang\" needs a language tag");
-                Ok::<_, anyhow::Error>(tag)
-            })
-            .transpose()?;
         let report = crate::app::spawn_probe::run_desktop(
             probe.ra2_dir.as_deref(),
             probe.map.as_deref(),
@@ -243,7 +234,7 @@ where
             ares,
             probe.room.as_deref(),
             service_url,
-            lang,
+            probe.lang.as_deref(),
         )?;
         Ok(serde_json::to_string(&report)?)
     })())
@@ -259,7 +250,7 @@ struct ProbeArgs {
     map: Option<PathBuf>,
     room: Option<PathBuf>,
     service_url: Option<PathBuf>,
-    lang: Option<PathBuf>,
+    lang: Option<String>,
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -268,12 +259,30 @@ fn parse_probe_args(args: impl Iterator<Item = OsString>) -> Result<ProbeArgs> {
     let mut args = args;
     let mut probe = ProbeArgs::default();
     while let Some(flag) = args.next() {
+        if flag == OsStr::new("--lang") {
+            ensure!(probe.lang.is_none(), "{flag:?} given twice; {USAGE}");
+            let value = args
+                .next()
+                .with_context(|| format!("{flag:?} needs a value; {USAGE}"))?;
+            let tag = value
+                .to_str()
+                .with_context(|| format!("\"--lang\" is not UTF-8; {USAGE}"))?
+                .trim();
+            ensure!(
+                !tag.is_empty()
+                    && !tag.starts_with('-')
+                    && !tag
+                        .chars()
+                        .any(|ch| ch.is_whitespace() || ch.is_control()),
+                "\"--lang\" needs a language tag; {USAGE}"
+            );
+            probe.lang = Some(tag.to_owned());
+            continue;
+        }
         let slot = if flag == OsStr::new("--ra2-dir") {
             &mut probe.ra2_dir
         } else if flag == OsStr::new("--map") {
             &mut probe.map
-        } else if flag == OsStr::new("--lang") {
-            &mut probe.lang
         } else if flag == OsStr::new("--room") {
             &mut probe.room
         } else if flag == OsStr::new("--service-url") {
@@ -285,12 +294,6 @@ fn parse_probe_args(args: impl Iterator<Item = OsString>) -> Result<ProbeArgs> {
         let value = args
             .next()
             .with_context(|| format!("{flag:?} needs a value; {USAGE}"))?;
-        if flag == OsStr::new("--lang") {
-            let tag = value
-                .to_str()
-                .with_context(|| format!("\"--lang\" is not UTF-8; {USAGE}"))?;
-            ensure!(!tag.trim().is_empty(), "\"--lang\" needs a language tag; {USAGE}");
-        }
         *slot = Some(PathBuf::from(value));
     }
     ensure!(
@@ -1036,6 +1039,11 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+        assert!(
+            try_probe(args(&["--probe", "--version", "--lang", "zh-CN"]))
+                .unwrap()
+                .is_err()
+        );
     }
 
     #[test]
@@ -1107,9 +1115,16 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_probe_args(args(&["--lang", "zh-CN"]).into_iter()).unwrap(),
+            parse_probe_args(args(&["--lang", " zh-CN "]).into_iter()).unwrap(),
             ProbeArgs {
                 lang: Some("zh-CN".into()),
+                ..ProbeArgs::default()
+            }
+        );
+        assert_eq!(
+            parse_probe_args(args(&["--lang", "qps-ploc"]).into_iter()).unwrap(),
+            ProbeArgs {
+                lang: Some("qps-ploc".into()),
                 ..ProbeArgs::default()
             }
         );
@@ -1128,6 +1143,11 @@ mod tests {
             &["--lang"],
             &["--lang", ""],
             &["--lang", "   "],
+            &["--lang", "--room"],
+            &["--lang", "--help"],
+            &["--lang", "-ra2"],
+            &["--lang", "zh CN"],
+            &["--lang", "en\nzh"],
             &["--lang", "en", "--lang", "zh-CN"],
         ] {
             assert!(parse_probe_args(args(bad).into_iter()).is_err(), "{bad:?}");

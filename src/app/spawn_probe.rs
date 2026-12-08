@@ -840,15 +840,35 @@ fn ensure_file(path: &Path) -> Result<()> {
 
 /// Initialize the i18n catalog for a probe using an explicit `--lang` tag
 /// first, then VERA.INI's `[VERA] Language=`, then the system locale.
+///
+/// An explicit `--lang` matches exact installed tags first (including
+/// `qps-ploc`), then resolves BCP-47 script/region/POSIX tags against
+/// available languages via [`crate::i18n::best_match`], falling back to `"en"`
+/// (base retail strings) rather than an unrelated OS locale when unknown.
 pub(crate) fn init_probe_language(
     settings_dir: &Path,
     profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
     override_lang: Option<&str>,
 ) -> String {
-    crate::i18n::init(
-        Some(settings_dir),
-        override_lang.or_else(|| profile.language()),
-    )
+    // A reused Wasm instance could still have developer string-key display
+    // enabled from an earlier session; a probe always reports display text.
+    crate::i18n::set_show_string_keys(false);
+    let Some(raw) = override_lang.map(str::trim).filter(|tag| !tag.is_empty()) else {
+        return crate::i18n::init(Some(settings_dir), profile.language());
+    };
+    let active = crate::i18n::init(Some(settings_dir), Some(raw));
+    if active.eq_ignore_ascii_case(raw) {
+        return active;
+    }
+    let choices = crate::i18n::choices();
+    let tags: Vec<&str> = choices.iter().map(|choice| choice.tag.as_str()).collect();
+    let target = crate::i18n::best_match(&tags, std::iter::once(raw))
+        .map(|index| tags[index])
+        .unwrap_or("en");
+    if !active.eq_ignore_ascii_case(target) {
+        crate::i18n::select(target);
+    }
+    crate::i18n::selected_language()
 }
 
 /// The options the normal startup and the launcher's probes play.
@@ -1142,23 +1162,52 @@ mod tests {
         );
     }
 
+    /// `init_probe_language` changes the process-global `i18n` catalog, so it
+    /// runs in a child process of its own to avoid racing with parallel tests.
     #[test]
     fn probe_language_override_overlays_campaign_and_country_csf_entries() {
-        let dir = std::env::temp_dir().join(format!(
-            "vera20k-probe-lang-test-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("VERA.INI"), "[VERA]\nLanguage=vi\n").unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::spawn_probe::tests::probe_language_override_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("VERA20K_PROBE_LANG_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("VERA20K_PROBE_LANG_CHILD=done"),
+            "{output:?}"
+        );
+    }
 
-        let profile = existing_profile(&dir);
+    /// [`probe_language_override_overlays_campaign_and_country_csf_entries`]'s
+    /// isolated process.
+    #[test]
+    fn probe_language_override_child() {
+        if std::env::var_os("VERA20K_PROBE_LANG_CHILD").is_none() {
+            return;
+        }
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("probe-lang-override");
+        dir.write("VERA.INI", b"[VERA]\nLanguage=vi\n");
+
+        let profile = existing_profile(dir.path());
         // Without an explicit `--lang`, the probe honors VERA.INI's language.
-        assert_eq!(init_probe_language(&dir, &profile, None), "vi");
+        assert_eq!(init_probe_language(dir.path(), &profile, None), "vi");
+
+        // Developer show-string-keys state from an earlier Wasm run is cleared.
+        crate::i18n::set_show_string_keys(true);
 
         // An explicit `--lang` overrides VERA.INI and layers VERA's shipped
         // language file over the retail CSF for campaigns and countries.
-        assert_eq!(init_probe_language(&dir, &profile, Some("zh-CN")), "zh-CN");
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("zh-CN")),
+            "zh-CN"
+        );
         let mut csf = crate::assets::csf_file::test_csf(&[
             ("Name:All01md", "Operation: Time Lapse"),
             ("BRIEF:ALL01MD", "English briefing"),
@@ -1172,13 +1221,32 @@ mod tests {
         );
         assert_eq!(csf.get("Name:Americans"), Some("美国"));
 
-        // Switching to English restores the underlying retail CSF text.
-        assert_eq!(init_probe_language(&dir, &profile, Some("en")), "en");
+        // BCP-47 regional/script/POSIX tags resolve to the closest shipped tag.
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("zh-Hans-CN")),
+            "zh-CN"
+        );
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("zh_CN.UTF-8")),
+            "zh-CN"
+        );
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("de-DE")),
+            "de"
+        );
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("en-US")),
+            "en"
+        );
+
+        // An explicit unknown `--lang` falls back to `"en"` (base retail CSF),
+        // not VERA.INI or an unrelated system locale.
+        assert_eq!(init_probe_language(dir.path(), &profile, Some("fr")), "en");
         crate::i18n::apply(&mut csf);
         assert_eq!(csf.get("Name:All01md"), Some("Operation: Time Lapse"));
         assert_eq!(csf.get("BRIEF:ALL01MD"), Some("English briefing"));
         assert_eq!(csf.get("Name:Americans"), Some("America"));
 
-        let _ = std::fs::remove_dir_all(&dir);
+        println!("VERA20K_PROBE_LANG_CHILD=done");
     }
 }
