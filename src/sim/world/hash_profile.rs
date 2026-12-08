@@ -4,7 +4,7 @@
 //! next to the hash itself, and the split names which part pays.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use crate::util::time::Instant;
 
 pub const SLOTS: usize = 4;
 pub const BEFORE_FOG: usize = 0;

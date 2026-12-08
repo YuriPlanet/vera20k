@@ -4,7 +4,7 @@
 //! calls ran, so a split reading can be turned into a cost per call.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use crate::util::time::Instant;
 
 pub const SLOTS: usize = 4;
 pub const UNIT: usize = 0;

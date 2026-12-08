@@ -4,7 +4,7 @@
 //! without the feature compiles none of these clocks.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use crate::util::time::Instant;
 
 pub const SLOTS: usize = 2;
 pub const VISIT: usize = 0;
