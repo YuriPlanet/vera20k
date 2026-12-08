@@ -393,7 +393,7 @@ pub struct GameEntity {
     /// test presence. [`Self::active_tube`] applies the signed movement gate.
     /// `movement::tube_movement` owns the payload.
     #[serde(default)]
-    pub low_bridge_tube_state: Option<LowBridgeTubeMovementState>,
+    pub low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
     /// Derived read cache for the reversible mind-control manager.
     /// `ObjectSubstrate::capture_managers` owns the authoritative record.
     /// A current save omits this cache; conversion reads an old save's value
@@ -486,10 +486,6 @@ pub struct GameEntity {
     /// [`BunkerLinks`]: crate::sim::docking::bunker_link::BunkerLinks
     #[serde(default)]
     pub bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
-    /// Shared Techno+350 door. Gate/factory/Unit consumers mutate it only
-    /// through this entity's DoorClass operations.
-    #[serde(default)]
-    door: crate::sim::door::DoorClass,
     /// Infantry fear/prone runtime. `None` for non-infantry entities.
     #[serde(default)]
     pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
@@ -497,7 +493,7 @@ pub struct GameEntity {
     /// to their typed locomotor payloads. This defaults to `None` and becomes
     /// present only when an explicit body-rocking producer activates it.
     #[serde(default)]
-    pub rocking: Option<crate::sim::rocking::RockingState>,
+    pub rocking: Option<Box<crate::sim::rocking::RockingState>>,
     /// Exact native-width Mission state, owned by `sim::mission`: all writes
     /// pass through a named legacy compatibility adapter or the dormant
     /// exact-authority surface.
@@ -680,6 +676,10 @@ pub struct Seldom {
     #[cfg(feature = "debug-tools")]
     #[serde(skip)]
     pub(crate) debug_log: Option<crate::sim::debug_event_log::DebugEventLog>,
+    /// Shared Techno+350 door, serialized in its historical `"GameEntity"`
+    /// wire slot via [`wire::GameEntityWireRef`]/[`wire::GameEntityWire`].
+    #[serde(skip)]
+    door: crate::sim::door::DoorClass,
     /// AbstractClass+10, assigned by the concrete constructor after the base
     /// Techno Scenario word (Unit735454 / Building43BA15). May wrap or duplicate;
     /// stable handles remain the reference and storage authority.
@@ -1763,48 +1763,48 @@ impl GameEntity {
     }
 
     pub(crate) fn door_phase(&self) -> crate::sim::door::DoorPhase {
-        self.door.phase()
+        self.seldom.door.phase()
     }
 
     pub(crate) fn door_draw_progress(&self, frame: u32) -> f64 {
-        self.door.draw_progress(frame)
+        self.seldom.door.draw_progress(frame)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn door_timer_fields(&self) -> (i32, i32, i32) {
-        self.door.timer_fields()
+        self.seldom.door.timer_fields()
     }
 
     pub(crate) fn open_door(&mut self, ticks: u32, frame: u32) {
-        self.door.open(ticks, frame);
+        self.seldom.door.open(ticks, frame);
     }
 
     pub(crate) fn close_door(&mut self, ticks: u32, frame: u32) {
-        self.door.close(ticks, frame);
+        self.seldom.door.close(ticks, frame);
     }
 
     pub(crate) fn reverse_door(&mut self, frame: u32) {
-        self.door.reverse(frame);
+        self.seldom.door.reverse(frame);
     }
 
     pub(crate) fn advance_door(&mut self, frame: u32) {
-        self.door.advance(frame);
+        self.seldom.door.advance(frame);
     }
 
     /// Whether the door stands open or closed: [`Self::door_advances`] is
     /// false at every frame.
     pub(crate) fn door_rests(&self) -> bool {
-        self.door.rests()
+        self.seldom.door.rests()
     }
 
     /// Whether [`Self::advance_door`] changes the door at `frame`.
     pub(crate) fn door_advances(&self, frame: u32) -> bool {
-        self.door.advances(frame)
+        self.seldom.door.advances(frame)
     }
 
     pub(crate) fn hash_door_state(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
-        self.door.hash(hasher);
+        self.seldom.door.hash(hasher);
     }
 
     ///Building4525F0: MissionClass owns Open24, DoorClass owns stable-open.
@@ -2722,7 +2722,6 @@ impl GameEntity {
             sinking: crate::sim::world::SinkingState::default(),
             passenger_role: Sparse::default(),
             bunker: Default::default(),
-            door: crate::sim::door::DoorClass::at_frame(construction_frame),
             infantry: if category == EntityCategory::Infantry {
                 Some(crate::sim::infantry::InfantryRuntime::new())
             } else {
@@ -2742,6 +2741,7 @@ impl GameEntity {
                 wh_anim_remaining_creation_interval: Default::default(),
                 #[cfg(feature = "debug-tools")]
                 debug_log: None,
+                door: crate::sim::door::DoorClass::at_frame(construction_frame),
                 native_unique_id,
                 useless: false,
                 production_start_price: 0,

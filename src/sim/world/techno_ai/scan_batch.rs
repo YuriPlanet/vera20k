@@ -183,7 +183,9 @@ pub(crate) struct ScanBatch {
 }
 
 /// An object's id and the answer to its scan, until a scan takes it.
-pub(in crate::sim::world) type ScanAnswer = (u64, Option<BatchedScan>);
+/// Boxing `BatchedScan` keeps the `(u64, Option<Box<BatchedScan>>)` tuple
+/// 16 bytes so `in_index_order` and `sort_unstable_by_key` move compact words.
+pub(in crate::sim::world) type ScanAnswer = (u64, Option<Box<BatchedScan>>);
 
 /// The call an answer is made for; no other scan takes it
 /// ([`Simulation::take_batched_scan`]).
@@ -381,12 +383,31 @@ impl PassScans<'_> {
             return None;
         }
         let passive_scan = entities.passive_scan_at(slot);
-        if !matches!(
-            entities.category_at(slot),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) && !passive_scan.timer().due(self.now)
+        let category = entities.category_at(slot);
+        if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry)
+            && !passive_scan.timer().due(self.now)
         {
             return None;
+        }
+        if entities.is_steady_at(slot) {
+            let summary = entities.steady_summary_at(slot);
+            if summary.is_valid() {
+                let handler_due =
+                    summary.handler_scans() && summary.dispatch_timer().due(self.now);
+                let slot_due = passive_scan.timer().due(self.now)
+                    && (summary.is_attack_move()
+                        || (!summary.has_target() && summary.passive_acquire_mission()));
+                if !handler_due && !slot_due {
+                    #[cfg(debug_assertions)]
+                    if let Some(entity) = entities.get_slot(slot) {
+                        debug_assert!(
+                            !scan_may_be_due(entity, passive_scan, self.now),
+                            "SteadySummary missed due scan for {id}"
+                        );
+                    }
+                    return None;
+                }
+            }
         }
         let entity = entities.get_slot(slot)?;
         let quiet = entities.is_quiet_at(slot);
@@ -578,7 +599,7 @@ impl PassScans<'_> {
                     && !answer.outcome.drew_scenario_rng()
                     && !matches!(answer.outcome.target(), Some(TargetKind::Cell(..)))
             })
-            .map(|answer| (id, Some(answer)))
+            .map(|answer| (id, Some(Box::new(answer))))
     }
 }
 

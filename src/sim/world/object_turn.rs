@@ -1865,11 +1865,18 @@ impl Simulation {
                     super::parallel_ai::PreMovePlan::SteadyFoot {
                         slot,
                         newly_steady: true,
+                        newly_steady_summary,
                         ..
                     } => {
-                        self.substrate
-                            .entities
-                            .publish_resting_marks_at_slot(slot, stable_id, None, true, false, false);
+                        self.substrate.entities.publish_resting_marks_at_slot(
+                            slot,
+                            stable_id,
+                            None,
+                            true,
+                            false,
+                            false,
+                            newly_steady_summary,
+                        );
                     }
                     super::parallel_ai::PreMovePlan::SleepCounted { .. }
                     | super::parallel_ai::PreMovePlan::SteadyFoot {
@@ -2079,6 +2086,7 @@ impl Simulation {
                             slot,
                             entered_quiet,
                             newly_steady: _,
+                            newly_steady_summary: _,
                             advance_stage,
                             recover_health,
                             target_check_counted,
@@ -2312,6 +2320,7 @@ impl Simulation {
                         movement::parallel_pass::apply_pure_movement_batch(
                             &mut self.substrate.entities,
                             &mut self.substrate.occupancy,
+                            &self.substrate.hidden_occupation,
                             &mut self.substrate.raw_cell_occupation,
                             &mut self.path_batch,
                             &mut self.idle_sleep.locomotor,

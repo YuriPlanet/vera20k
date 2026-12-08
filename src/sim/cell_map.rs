@@ -321,6 +321,13 @@ impl<V: Clone> Cells<V> {
         let (x, y) = (usize::from(key.0), usize::from(key.1));
         if (x | y) < self.side {
             let slot = (x << self.side_shift) | y;
+            if self
+                .filled
+                .get(slot >> 6)
+                .is_none_or(|&word| word & (1u64 << (slot & 63)) == 0)
+            {
+                return None;
+            }
             return self.slots.get(slot)?.as_ref();
         }
         if (x | y) < SIDE {
@@ -334,6 +341,13 @@ impl<V: Clone> Cells<V> {
         let (x, y) = (usize::from(key.0), usize::from(key.1));
         if (x | y) < self.side {
             let slot = (x << self.side_shift) | y;
+            if self
+                .filled
+                .get(slot >> 6)
+                .is_none_or(|&word| word & (1u64 << (slot & 63)) == 0)
+            {
+                return None;
+            }
             let value = self.slots.get_mut(slot)?.as_mut()?;
             note_slot(&mut self.changed_cells, self.side, slot);
             return Some(value);

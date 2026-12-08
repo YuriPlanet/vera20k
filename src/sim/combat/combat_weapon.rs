@@ -419,6 +419,7 @@ pub(crate) fn controlled_transport_house(
 /// Veteran tier does not swap. Indices outside the 18-slot array are treated
 /// as no weapon (native would read past the array — UNCHECKED, unreachable
 /// with stock data).
+#[inline]
 pub(crate) fn weapon_for_index(
     obj: &ObjectType,
     veterancy: u16,
@@ -1584,6 +1585,7 @@ fn bunker_air_weapon<'r>(
 /// occupant (vt+0x408, `+0x694`). Original RA2 has no `CanOccupyFire=`:
 /// in RA2 Mode `CanBeOccupied=` alone arms the garrison, with the gun on the
 /// building's own Primary/Secondary ([`ObjectType::occupants_fire`]).
+#[inline]
 pub(crate) fn is_occupied(entity: &GameEntity, obj: &ObjectType) -> bool {
     entity.category() == EntityCategory::Structure
         && obj.can_be_occupied
@@ -1674,6 +1676,7 @@ pub(crate) fn occupied_reach_cells_upgraded(
 /// The occupant an occupied building ([`is_occupied`]) fires through at
 /// `fire_index` (or its current `Occupants[+0x69C]` when `None`), while that
 /// index is below the occupant count (`+0x694`).
+#[inline]
 pub(crate) fn occupant_id_at(
     entity: &GameEntity,
     obj: &ObjectType,
@@ -1696,6 +1699,7 @@ pub(crate) fn occupant_id_at(
 /// `Occupants[+0x69C]`, while that fire index is below the occupant count
 /// (`+0x694`). Past it, none: `BuildingClass::GetWeapon @ 0x004526F0` then
 /// answers the building's own slots, with no wrap.
+#[inline]
 pub(crate) fn firing_occupant_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
     occupant_id_at(entity, obj, None)
 }
@@ -1716,8 +1720,34 @@ pub(crate) fn garrison_shooter_id(entity: &GameEntity, obj: &ObjectType) -> Opti
     occupants.ids().get((advanced + count - 1) % count).copied()
 }
 
+/// Resolve a non-structure, non-bunker weapon directly without computing FLH or
+/// Kratos crawling offsets (which `get_weapon` / `get_weapon_against` discard).
+#[inline]
+fn foot_weapon_type_for_index<'r>(
+    obj: &'r ObjectType,
+    veterancy: u16,
+    index: i32,
+    rules: &'r RuleSet,
+) -> Option<&'r WeaponType> {
+    if index < 0 {
+        return None;
+    }
+    let slot_index = index as usize;
+    if slot_index >= obj.weapon_record_count() {
+        return None;
+    }
+    let elite = uses_elite_weapon(obj, veterancy, slot_index);
+    let weapon_id = if elite {
+        obj.elite_weapon_at(slot_index)
+    } else {
+        obj.weapon_at(slot_index)
+    }?;
+    rules.resolved_weapon(weapon_id, obj.resolved_weapons().slot(slot_index, elite))
+}
+
 /// GetWeapon's WeaponType projection. Record metadata is resolved by the
 /// same owner that GetFLH consumes, [`get_weapon_record`].
+#[inline]
 pub fn get_weapon<'r>(
     entity: &GameEntity,
     obj: &'r ObjectType,
@@ -1726,11 +1756,15 @@ pub fn get_weapon<'r>(
     rules: &'r RuleSet,
     interner: &StringInterner,
 ) -> Option<&'r WeaponType> {
+    if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
+        return foot_weapon_type_for_index(obj, entity.veterancy.rank(), index, rules);
+    }
     get_weapon_record(entity, obj, index, entities, rules, interner)?.weapon(rules)
 }
 
 /// Get the gun for a particular target, including an object being probed
 /// before a bunker has accepted it as its attack target.
+#[inline]
 pub fn get_weapon_against<'r>(
     entity: &GameEntity,
     obj: &'r ObjectType,
@@ -1740,6 +1774,9 @@ pub fn get_weapon_against<'r>(
     interner: &StringInterner,
     target: Option<TargetKind>,
 ) -> Option<&'r WeaponType> {
+    if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
+        return foot_weapon_type_for_index(obj, entity.veterancy.rank(), index, rules);
+    }
     weapon_record_against(entity, obj, index, entities, rules, interner, target)?.weapon(rules)
 }
 
@@ -1747,6 +1784,7 @@ pub fn get_weapon_against<'r>(
 /// the installed prefix, then the firing occupant's record, then the host's
 /// own base/elite record (`Techno70E140`). GetFLH6F3B28 reads this same
 /// record's FLH. The host still owns its pose, pixel offsets and garrison gates.
+#[inline]
 pub(crate) fn get_weapon_record<'r>(
     entity: &GameEntity,
     obj: &'r ObjectType,
@@ -1766,6 +1804,7 @@ pub(crate) fn get_weapon_record<'r>(
     )
 }
 
+#[inline]
 fn weapon_record_against<'r>(
     entity: &GameEntity,
     obj: &'r ObjectType,
@@ -1781,6 +1820,7 @@ fn weapon_record_against<'r>(
     })
 }
 
+#[inline]
 fn weapon_record_for_armor<'r>(
     entity: &GameEntity,
     obj: &'r ObjectType,
@@ -1818,24 +1858,24 @@ fn weapon_record_for_armor<'r>(
                 return Some(record);
             }
         }
-    }
-    if let Some(id) = firing_occupant_id(entity, obj) {
-        if rules.ra2() {
-            // Original RA2 keeps the garrison gun on the building itself
-            // (e.g. [CARUS03] Primary=AlliedOccupyW, Secondary=SovietOccupyW).
-            // The occupant only supplies the trigger; its own weapon dict is
-            // not consulted. Resolve through the building's slot so the
-            // native Per Index selection and FLH stay intact.
-            return weapon_for_index(obj, entity.veterancy.rank(), index)
-                .or_else(|| weapon_for_index(obj, entity.veterancy.rank(), 0));
+        if let Some(id) = firing_occupant_id(entity, obj) {
+            if rules.ra2() {
+                // Original RA2 keeps the garrison gun on the building itself
+                // (e.g. [CARUS03] Primary=AlliedOccupyW, Secondary=SovietOccupyW).
+                // The occupant only supplies the trigger; its own weapon dict is
+                // not consulted. Resolve through the building's slot so the
+                // native Per Index selection and FLH stay intact.
+                return weapon_for_index(obj, entity.veterancy.rank(), index)
+                    .or_else(|| weapon_for_index(obj, entity.veterancy.rank(), 0));
+            }
+            let occupant = entities.get(id)?;
+            let kind = interner.object_type_in_category(
+                occupant.type_ref(),
+                crate::rules::object_type::ObjectCategory::Infantry,
+                rules,
+            )?;
+            return occupant_weapon_record(kind, occupant.veterancy.rank());
         }
-        let occupant = entities.get(id)?;
-        let kind = interner.object_type_in_category(
-            occupant.type_ref(),
-            crate::rules::object_type::ObjectCategory::Infantry,
-            rules,
-        )?;
-        return occupant_weapon_record(kind, occupant.veterancy.rank());
     }
     let mut record = weapon_for_index(obj, entity.veterancy.rank(), index)?;
     // Kratos PP v0.2.4 CrawlingFLH::OnUpdate, dispatched at the entry to

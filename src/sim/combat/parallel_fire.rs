@@ -466,68 +466,73 @@ pub(crate) fn compute_post_move_and_turn_batch(
     let speed_rules = SpeedRules::new(view.rules, view.interner, view.houses);
     let air_enabled = view.rules.ares();
     let binary_frame = view.session.binary_frame();
-    crate::sim::parallel::map_indices(candidates.len(), |idx| {
-        if let Some(ahead) = candidates.get(idx + 4) {
-            view.entities.warm_at_slot(ahead.slot);
-        }
-        let candidate = candidates[idx];
-        let dead_post_move = PostMovePlan {
-            slot: None,
-            body_frame_due: false,
-            move_sound: MoveSoundPlan::NoOp,
-        };
-        if ended[idx] {
-            return (dead_post_move, PostTurnPlan::Deferred);
-        }
-        let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id) else {
-            return (dead_post_move, PostTurnPlan::Deferred);
-        };
-        if entity.death.is_dying() || !entity.lifecycle.object_alive() {
-            return (dead_post_move, PostTurnPlan::Deferred);
-        }
-        let (post_move, quiet_after_post_move, move_sound_active_after) =
-            evaluate_post_move_resolved(
-                view.entities,
-                view.interner,
-                view.resolved_terrain,
-                view.dummy,
-                binary_frame,
-                view.rules,
-                speed_rules,
-                air_enabled,
-                candidate,
-                slot,
-                entity,
-                admitted[idx],
-            );
-        let post_turn = if cfg!(feature = "debug-tools") {
-            PostTurnPlan::Deferred
-        } else {
-            let (plan, stamped, touched) = view.dummy.detached_touches(|| {
-                compute_post_turn_one_resolved(
-                    view,
-                    candidate.id,
+    crate::sim::parallel::map_indices_with_worker_init(
+        candidates.len(),
+        || view.dummy.detach(),
+        |detached, idx| {
+            if let Some(ahead) = candidates.get(idx + 4) {
+                view.entities.warm_at_slot(ahead.slot);
+            }
+            let candidate = candidates[idx];
+            let dead_post_move = PostMovePlan {
+                slot: None,
+                body_frame_due: false,
+                move_sound: MoveSoundPlan::NoOp,
+            };
+            if ended[idx] {
+                return (dead_post_move, PostTurnPlan::Deferred);
+            }
+            let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id)
+            else {
+                return (dead_post_move, PostTurnPlan::Deferred);
+            };
+            if entity.death.is_dying() || !entity.lifecycle.object_alive() {
+                return (dead_post_move, PostTurnPlan::Deferred);
+            }
+            let (post_move, quiet_after_post_move, move_sound_active_after) =
+                evaluate_post_move_resolved(
+                    view.entities,
+                    view.interner,
+                    view.resolved_terrain,
+                    detached,
+                    binary_frame,
+                    view.rules,
+                    speed_rules,
+                    air_enabled,
+                    candidate,
                     slot,
                     entity,
-                    quiet_after_post_move,
-                    move_sound_active_after,
-                    speed_rules,
-                    switches,
-                )
-            });
-            match plan {
-                _ if stamped => PostTurnPlan::Deferred,
-                PostTurnPlan::DeferredFire(_) if touched => PostTurnPlan::Deferred,
-                PostTurnPlan::DeferredFire(answer)
-                    if !answer_reads_only_stamped(view, entity, &answer) =>
-                {
-                    PostTurnPlan::Deferred
+                    admitted[idx],
+                );
+            let post_turn = if cfg!(feature = "debug-tools") {
+                PostTurnPlan::Deferred
+            } else {
+                let (plan, stamped, touched) = detached.scope_touches(|| {
+                    compute_post_turn_one_resolved(
+                        view,
+                        candidate.id,
+                        slot,
+                        entity,
+                        quiet_after_post_move,
+                        move_sound_active_after,
+                        speed_rules,
+                        switches,
+                    )
+                });
+                match plan {
+                    _ if stamped => PostTurnPlan::Deferred,
+                    PostTurnPlan::DeferredFire(_) if touched => PostTurnPlan::Deferred,
+                    PostTurnPlan::DeferredFire(answer)
+                        if !answer_reads_only_stamped(view, entity, &answer) =>
+                    {
+                        PostTurnPlan::Deferred
+                    }
+                    plan => plan,
                 }
-                plan => plan,
-            }
-        };
-        (post_move, post_turn)
-    })
+            };
+            (post_move, post_turn)
+        },
+    )
 }
 
 /// Evaluate all Phase 3 candidates in parallel inside `SharedCellDummy::`
