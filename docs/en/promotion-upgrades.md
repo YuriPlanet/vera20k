@@ -23,8 +23,10 @@ factor times the one before:
 | 4x | 4, 16, 64, 256 |
 | 5x | 5, 25, 125, 625 |
 
-Points left over carry to the next promotion. A garrison occupant's or passenger's kill
-pays the occupant, as its experience does.
+Points left over carry to the next promotion. A garrison occupant's kill pays the
+occupant and an open-topped passenger's pays its transport, as their experience does; a
+unit that costs nothing earns none. Under Ares rules, which pay experience their own way,
+the option does nothing yet.
 
 It is off by default, which plays the original game's rule. On the skirmish screen,
 press **Game Options** and set the **Promotion Upgrades** slider; `[Skirmish]

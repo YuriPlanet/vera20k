@@ -117,8 +117,11 @@ fn award_kill_experience(
     if let Some(recipient) = entities.get_mut(recipient_id) {
         // VERA's Promotion Upgrades: an elite recipient's points count
         // toward its promotions past elite, one id per promotion.
+        // A recipient that costs nothing earns no experience (`award_kill`),
+        // so it earns no promotions either.
         if let Some((factor, past_elite)) = past_elite
             && points > 0
+            && recipient_cost > 0
             && super::veterancy::raw_is_elite(recipient.veterancy.raw())
         {
             let promotions = recipient.seldom.crate_multipliers.add_promotion_points(
@@ -177,8 +180,10 @@ fn grant_promotion_upgrades(
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             .wrapping_add(u64::from(frame).wrapping_mul(0xBF58_476D_1CE4_E5B9))
             .wrapping_add(n as u64);
-        hash ^= hash >> 31;
-        let pick = (hash ^ (hash >> 17)) as u32;
+        // splitmix64's finalizer, so neighbouring inputs pick apart.
+        hash = (hash ^ (hash >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        hash = (hash ^ (hash >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        let pick = (hash ^ (hash >> 31)) as u32;
         let Some(kind) =
             crate::sim::crates::grant_upgrade(entity, rules, interner, extra, armed, limit, pick)
         else {

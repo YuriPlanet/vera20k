@@ -558,6 +558,14 @@ pub(crate) fn grant_upgrade(
         .filter(|kind| *kind != UpgradeKind::Speed || speeds)
         .filter(|kind| armed || !matches!(kind, UpgradeKind::Range | UpgradeKind::RateOfFire))
         .filter(|kind| entity.seldom.crate_multipliers.level(*kind) < limit)
+        // A Speed stack at its cap gains nothing, as the Speed crate refuses it.
+        .filter(|kind| {
+            *kind != UpgradeKind::Speed
+                || speed_crate_changes(
+                    rules.powerups.magnitudes[crate::rules::powerups::POWERUP_SPEED],
+                    entity.seldom.crate_multipliers.level(UpgradeKind::Speed),
+                )
+        })
         .collect();
     let kind = *kinds.get(pick as usize % kinds.len().max(1))?;
     let multipliers = &mut entity.seldom.crate_multipliers;
