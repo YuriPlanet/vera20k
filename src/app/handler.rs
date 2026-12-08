@@ -2773,6 +2773,9 @@ impl ApplicationHandler for App {
                         .as_ref()
                         .and_then(super::hidden_run::HiddenRun::ares_setting)
                 }),
+            self.spawn_request
+                .as_ref()
+                .and_then(crate::app::frontend::cncnet_spawn::SpawnRequest::room_ra2_mode),
         );
         let result = if capture_dimensions.is_some() {
             result.and_then(super::initialize::InitializationStep::finish_synchronously)

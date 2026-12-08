@@ -131,6 +131,9 @@ export interface Translations {
     optSuperweapons: string;
     optMcvRepacks: string;
     optNoHarv: string;
+    optExtraUpgradeCrates: string;
+    upgradeCrateLimit: string;
+    upgradeCrateLimitOff: string;
     optTerrainDeform: string;
     optBuildingQueue: string;
     startMatch: string;
@@ -548,6 +551,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: 'Superweapons',
       optMcvRepacks: 'MCV Repacks',
       optNoHarv: 'No Harv Auto-Attack',
+      optExtraUpgradeCrates: 'Extra Upgrade Crates',
+      upgradeCrateLimit: 'Upgrade Crate Limit',
+      upgradeCrateLimitOff: 'Off',
       optTerrainDeform: 'Terrain Deformation',
       optBuildingQueue: 'Building Queue',
       startMatch: 'START MATCH',
@@ -1057,6 +1063,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: 'Superwaffen',
       optMcvRepacks: 'MBF neu einpacken',
       optNoHarv: 'Sammler nicht autom. angreifen',
+      optExtraUpgradeCrates: 'Zusätzliche Upgrade-Kisten',
+      upgradeCrateLimit: 'Upgrade-Kisten-Limit',
+      upgradeCrateLimitOff: 'Aus',
       optTerrainDeform: 'Terrainverformung',
       optBuildingQueue: 'Bauschleife',
       startMatch: 'MATCH STARTEN',
@@ -1566,6 +1575,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: '超级武器',
       optMcvRepacks: '基地车重新部署',
       optNoHarv: '矿车不被自动攻击',
+      optExtraUpgradeCrates: '额外升级宝箱',
+      upgradeCrateLimit: '升级宝箱上限',
+      upgradeCrateLimitOff: '关闭',
       optTerrainDeform: '地形变形',
       optBuildingQueue: '建筑生产队列',
       startMatch: '开始对局',
@@ -2075,6 +2087,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: 'อาวุธพิเศษ',
       optMcvRepacks: 'พับรถฐานทัพได้',
       optNoHarv: 'ไม่โจมตีรถเก็บแร่อัตโนมัติ',
+      optExtraUpgradeCrates: 'กล่องอัปเกรดเพิ่มเติม',
+      upgradeCrateLimit: 'ขีดจำกัดกล่องอัปเกรด',
+      upgradeCrateLimitOff: 'ปิด',
       optTerrainDeform: 'การเปลี่ยนรูปภูมิประเทศ',
       optBuildingQueue: 'คิวสร้างสิ่งก่อสร้าง',
       startMatch: 'เริ่มแมตช์',
@@ -2584,6 +2599,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: 'Siêu vũ khí',
       optMcvRepacks: 'Thu gọn xe MCV',
       optNoHarv: 'Không tự tấn công xe khai thác',
+      optExtraUpgradeCrates: 'Thùng nâng cấp thêm',
+      upgradeCrateLimit: 'Giới hạn thùng nâng cấp',
+      upgradeCrateLimitOff: 'Tắt',
       optTerrainDeform: 'Biến dạng địa hình',
       optBuildingQueue: 'Hàng chờ xây công trình',
       startMatch: 'BẮT ĐẦU TRẬN',

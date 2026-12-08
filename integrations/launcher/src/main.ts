@@ -78,15 +78,21 @@ import {
   buildVeraChangesJson,
   classifyLobbyError,
   computeStagingDigestHex,
+  detectRoomEdition,
   getAvailableOnlineModes,
+  getAvailableOnlineModesForEdition,
   getLobbyColor,
   getLobbyColorHex,
   hasNewReleasePhrase,
+  isSafeBareLogicalMapName,
+  normalizeUpgradeCrateLimit,
   parseLobbyChatCommand,
   pickQuickMatchMapIndex,
   resolveOnlineGameMode,
+  resolveOnlineGameModeForEdition,
   resolvePageRecipient,
   resolveQuickMatchPicks,
+  UPGRADE_CRATE_LIMIT_VALUES,
 } from './features/onlineCompat';
 import {
   openSettingsModal,
@@ -1016,9 +1022,11 @@ const state = {
       mapStatusMap: {} as Record<string, number>,
       hostOptions: null as Record<string, unknown> | null,
       localMapPath: null as string | null,
+      officialMapFileName: null as string | null,
       localMapProbe: null as RoomMapProbeResult | null,
       localMapProbeModeId: null as number | null,
       officialRuleset: null as Record<string, unknown> | null,
+      roomEdition: 'yr' as 'yr' | 'ra2',
       roomProbe: null as { key: string; result: RoomMapProbeResult | null; error: string } | null,
       mapDownloading: false,
       mapUploading: false,
@@ -1582,6 +1590,8 @@ const state = {
       mcvRepacks: true,
       bases: true,
       crates: false,
+      upgradeCrateLimit: 0,
+      extraUpgradeCrates: false,
       fogOfWar: false,
       buildOffAlly: true,
       multiEngineer: false,
@@ -3646,7 +3656,9 @@ function clearLiveRoomState(): void {
   rm.allReadyNotifiedKey = null;
   rm.mapStatusMap = {};
   rm.hostOptions = null;
+  rm.officialMapFileName = null;
   rm.officialRuleset = null;
+  rm.roomEdition = 'yr';
   rm.roomProbe = null;
   rm.visitingLobby = false;
   rm.startPending = false;
@@ -3777,7 +3789,13 @@ function getActiveRoomMode(): StockRoomMode {
 }
 
 function isCountryBannedInRoom(country: string): boolean {
+  if (state.online.room.isQuickMatch) {
+    return false;
+  }
   const canon = canonicalStockCountryKey(country) || country;
+  if (state.online.room.inRoom && state.online.room.roomEdition === 'ra2' && canon === 'Yuri') {
+    return true;
+  }
   const bans = state.activeRoom.options.bans;
   if (bans.yuri && canon === 'Yuri') return true;
   if (bans.france && canon === 'France') return true;
@@ -3795,10 +3813,14 @@ function enforceRoomBansOnSeats(): void {
 
 function setActiveRoomGameMode(modeId: number): void {
   const r = state.activeRoom;
-  const mode = getStockRoomModeById(modeId);
-  const onlineMode = resolveOnlineGameMode(mode.id, state.engine.liveProbeJson);
-  r.gameModeId = mode.id;
-  r.modeId = mode.id;
+  const onlineMode = resolveOnlineGameModeForEdition(
+    modeId,
+    state.engine.liveProbeJson,
+    state.online.room.roomEdition
+  );
+  const mode = getStockRoomModeById(onlineMode.id);
+  r.gameModeId = onlineMode.id;
+  r.modeId = onlineMode.id;
   r.mode = mode.name;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
@@ -3806,12 +3828,12 @@ function setActiveRoomGameMode(modeId: number): void {
   if (!onlineMode.allowsAi) {
     r.seats = r.seats.filter((s) => !s.isAi);
   }
-  if (mode.class === 'FreeForAll') {
+  if (onlineMode.class === 'FreeForAll') {
     r.teamsCount = 0;
     r.seats.forEach((s) => {
       s.team = 0;
     });
-  } else if (mode.class === 'Cooperative') {
+  } else if (onlineMode.class === 'Cooperative') {
     r.teamsCount = 0;
     r.allowSpectators = false;
     r.maxUsers = Math.min(r.maxUsers, 2);
@@ -3820,12 +3842,12 @@ function setActiveRoomGameMode(modeId: number): void {
       const ais = r.seats.filter((s) => s.isAi).slice(0, Math.max(0, 2 - humans.length));
       r.seats = [...humans, ...ais];
     }
-  } else if (mode.must_ally && r.teamsCount < 2) {
+  } else if (onlineMode.must_ally && r.teamsCount < 2) {
     r.teamsCount = 2;
     r.seats.forEach((s, i) => {
       s.team = i % 2;
     });
-  } else if (r.teamsCount === 0 && mode.id !== 2) {
+  } else if (r.teamsCount === 0 && onlineMode.id !== 2) {
     r.teamsCount = 2;
     r.seats.forEach((s, i) => {
       s.team = i % 2;
@@ -3849,8 +3871,8 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   const rm = state.online.room;
   const probe = rm.localMapProbe;
   const mode = getActiveRoomMode();
-  const modeDef = resolveOnlineGameMode(mode.id, state.engine.liveProbeJson);
-  const modeIsFfa = mode.class === 'FreeForAll' || !modeDef.allies_allowed || r.teamsCount === 0;
+  const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+  const modeIsFfa = !modeDef.allies_allowed || r.teamsCount === 0;
   const humanSeats = r.seats.filter((s) => !s.isAi);
   const aiSeats = modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
   const allHumans = [
@@ -3918,14 +3940,26 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   const mapCap = probe?.maxStartWaypoints || (MAPS[r.mapId]?.capacity ?? 8);
   const sha = probe?.sourceSha256 || '0'.repeat(64);
   const eff = probe?.effectiveDigest || sha;
-  const mapFileName = probe?.mapFileName || MAPS[r.mapId]?.scenario || 'HECK.MAP';
-  const mapDisplayName = probe?.displayName || mapText(r.mapId).name;
+  const isOfficialMixMap = Boolean(!rm.localMapPath && rm.officialMapFileName);
+  const prevHostMeta = (rm.hostOptions?.map_metadata || {}) as Record<string, unknown>;
+  const preservedOfficialDigest =
+    isOfficialMixMap && typeof prevHostMeta.digest === 'string' && prevHostMeta.digest.trim()
+      ? prevHostMeta.digest.trim()
+      : '';
+  const preservedOfficialDisplayName =
+    isOfficialMixMap &&
+    typeof prevHostMeta.display_name === 'string' &&
+    prevHostMeta.display_name.trim()
+      ? prevHostMeta.display_name.trim()
+      : '';
+  const mapFileName = probe?.mapFileName || rm.officialMapFileName || MAPS[r.mapId]?.scenario || 'HECK.MAP';
+  const mapDisplayName = preservedOfficialDisplayName || probe?.displayName || mapText(r.mapId).name;
 
   const opts: Record<string, unknown> = {
-    ally_change_allowed: mode.allies_allowed && r.options.allyChangeAllowed,
+    ally_change_allowed: modeDef.allies_allowed && r.options.allyChangeAllowed,
     bases: mode.requires_bases ? true : r.options.bases,
     bridges_destroyable: r.options.bridgesDestroyable,
-    build_off_ally: mode.allies_allowed && r.options.buildOffAlly,
+    build_off_ally: modeDef.allies_allowed && r.options.buildOffAlly,
     crates: r.options.crates,
     default_ai_difficulty: 1,
     fog_of_war: r.options.fogOfWar,
@@ -3944,10 +3978,17 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   if (r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch) {
     opts.teams = Math.min(15, r.teamsCount);
   }
-  // Quick Match plays original rules (`lobby-protocol.md`: refuses host_rules & no_harvester_auto_attack)
+  // Quick Match plays original rules (`lobby-protocol.md`: refuses host_rules, no_harvester_auto_attack & crate options)
   if (!rm.isQuickMatch) {
     if (r.options.noHarvesterAutoAttack) {
       opts.no_harvester_auto_attack = true;
+    }
+    const crateLimit = normalizeUpgradeCrateLimit(r.options.upgradeCrateLimit);
+    if (crateLimit >= 2) {
+      opts.upgrade_crate_limit = crateLimit;
+    }
+    if (r.options.extraUpgradeCrates) {
+      opts.extra_upgrade_crates = true;
     }
     const bans = r.options.bans;
     if (bans.yuri || bans.france || bans.spy || bans.stolenTech) {
@@ -4000,11 +4041,13 @@ function buildHostOptionsPayload(): Record<string, unknown> {
     },
     map_metadata: {
       byte_length: probe?.byteLength ?? 0,
-      // An in-game guest refuses the map when this is not its `[Digest]` entry.
-      digest: probe?.mapDigest ?? '',
+      // An in-game guest refuses the map when this is not its `[Digest]` entry; the lobby also
+      // requires a non-empty string (1..=128 bytes), so preserve the original host's digest on
+      // handover for retail MIX maps that were not read from a loose file on disk.
+      digest: probe?.mapDigest || preservedOfficialDigest || sha.slice(0, 32),
       display_name: mapDisplayName,
       effective_digest: eff,
-      official: false,
+      official: isOfficialMixMap,
       // An in-game guest also refuses it unless this is the map's start count, capped at 30.
       player_capacity: Math.min(mapCap, 30),
       source_sha256: sha,
@@ -4026,26 +4069,47 @@ function buildHostOptionsPayload(): Record<string, unknown> {
 
 async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
   const rm = state.online.room;
-  const mapPath = resolveDefaultRoomMapPath();
+  const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
+  const mapPath = isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath();
   if (!mapPath || !state.engine.veraBin) return null;
   const activeMode = getActiveRoomMode();
-  const modeDef = resolveOnlineGameMode(activeMode.id, state.engine.liveProbeJson);
+  const modeDef = resolveOnlineGameModeForEdition(
+    activeMode.id,
+    state.engine.liveProbeJson,
+    rm.roomEdition
+  );
   if (
-    rm.localMapPath === mapPath &&
+    (isOfficialTarget ? rm.officialMapFileName === mapPath : rm.localMapPath === mapPath) &&
     rm.localMapProbe &&
     rm.localMapProbeModeId === modeDef.id
   ) {
     return rm.localMapProbe;
   }
   try {
-    const probed = await probeRoomMap(
-      state.engine.veraBin,
-      state.engine.ra2Dir,
-      state.user.activeMod,
-      mapPath,
-      modeDef.id
-    );
-    rm.localMapPath = mapPath;
+    const probeRoom = roomForProbe(rm.hostOptions);
+    const probed = probeRoom
+      ? await probeRoomMap(
+          state.engine.veraBin,
+          state.engine.ra2Dir,
+          state.user.activeMod,
+          mapPath,
+          modeDef.id,
+          probeRoom
+        )
+      : await probeRoomMap(
+          state.engine.veraBin,
+          state.engine.ra2Dir,
+          state.user.activeMod,
+          mapPath,
+          modeDef.id
+        );
+    if (isOfficialTarget) {
+      rm.localMapPath = null;
+      rm.officialMapFileName = mapPath;
+    } else {
+      rm.localMapPath = mapPath;
+      rm.officialMapFileName = null;
+    }
     rm.localMapProbe = probed;
     rm.localMapProbeModeId = modeDef.id;
     return probed;
@@ -4145,7 +4209,14 @@ async function publishHostOptions(uploadMapIfNeeded = false): Promise<void> {
   if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom || !state.online.room.isHost) {
     return;
   }
-  await ensureHostMapProbed();
+  const rm = state.online.room;
+  const hadMapTarget = Boolean(
+    (!rm.localMapPath && rm.officialMapFileName) || resolveDefaultRoomMapPath()
+  );
+  const probed = await ensureHostMapProbed();
+  if (state.engine.veraBin && hadMapTarget && !probed) {
+    return;
+  }
   const payload = buildHostOptionsPayload();
   const accepted = state.online.room.hostOptions;
   state.online.room.hostOptions = payload;
@@ -4213,10 +4284,14 @@ async function syncGuestMapAndReady(
   const rm = state.online.room;
   const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
   const targetSha = String(meta.source_sha256 || '').toLowerCase();
-  const displayName = String(meta.display_name || 'custom.map');
   const launch = (hostOptions.launch || {}) as Record<string, unknown>;
   const modeId = Number(((launch.mode as Record<string, unknown> | undefined)?.id ?? 1));
-  const mapFileName = String(launch.selected_map_file || displayName);
+  const rawSelectedMap = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
+  const isOfficialMap = Boolean(meta.official);
+  const safeOfficialMapName =
+    isOfficialMap && isSafeBareLogicalMapName(rawSelectedMap) ? rawSelectedMap : null;
+  const downloadFileName = isSafeBareLogicalMapName(rawSelectedMap) ? rawSelectedMap : 'custom.map';
+  const room = roomForProbe(hostOptions);
 
   const version =
     state.engine.liveProbeJson?.version ||
@@ -4230,34 +4305,67 @@ async function syncGuestMapAndReady(
     '';
 
   let probeRes: RoomMapProbeResult | null = null;
+  let agreement: RoomMapProbeResult | null = null;
+  const cacheTargetMatches = isOfficialMap
+    ? Boolean(rm.localMapPath || (safeOfficialMapName && rm.officialMapFileName === safeOfficialMapName))
+    : Boolean(rm.localMapPath);
   if (
-    rm.localMapPath &&
+    cacheTargetMatches &&
     rm.localMapProbe &&
     rm.localMapProbe.sourceSha256 === targetSha &&
     rm.localMapProbeModeId === modeId
   ) {
     probeRes = rm.localMapProbe;
   } else if (targetSha.length === 64 && state.engine.veraBin) {
-    // Try downloading / matching local map by SHA-256 automatically
-    rm.mapDownloading = true;
-    renderAll();
-    try {
-      const dl = await downloadRoomMap(state.engine.veraBin, targetSha, mapFileName);
-      rm.localMapPath = dl.path;
-      probeRes = await probeRoomMap(
-        state.engine.veraBin,
-        state.engine.ra2Dir,
-        state.user.activeMod,
-        dl.path,
-        modeId
-      );
-      rm.localMapProbe = probeRes;
-      rm.localMapProbeModeId = modeId;
-    } catch {
-      probeRes = null;
-    } finally {
-      rm.mapDownloading = false;
+    // Retail MIX maps (`official: true`) live inside the local retail MIX archives and are not
+    // uploaded to the lobby; probe them directly by validated bare logical filename first (with
+    // `--room` when available so Classic RA2 rooms resolve under RA2 roots in one pass).
+    if (safeOfficialMapName) {
+      try {
+        const directProbe = room
+          ? await probeRoomAgreement(safeOfficialMapName, room, retry)
+          : await probeRoomMap(
+              state.engine.veraBin,
+              state.engine.ra2Dir,
+              state.user.activeMod,
+              safeOfficialMapName,
+              modeId
+            );
+        if (directProbe && directProbe.sourceSha256 === targetSha) {
+          rm.localMapPath = null;
+          rm.officialMapFileName = safeOfficialMapName;
+          rm.localMapProbe = directProbe;
+          rm.localMapProbeModeId = modeId;
+          probeRes = directProbe;
+          if (room) agreement = directProbe;
+        }
+      } catch {
+        // Fall through to loose-file/lobby download lookup below.
+      }
+    }
+    if (!probeRes) {
+      // Try downloading / matching local map by SHA-256 automatically
+      rm.mapDownloading = true;
       renderAll();
+      try {
+        const dl = await downloadRoomMap(state.engine.veraBin, targetSha, downloadFileName);
+        rm.localMapPath = dl.path;
+        rm.officialMapFileName = null;
+        probeRes = await probeRoomMap(
+          state.engine.veraBin,
+          state.engine.ra2Dir,
+          state.user.activeMod,
+          dl.path,
+          modeId
+        );
+        rm.localMapProbe = probeRes;
+        rm.localMapProbeModeId = modeId;
+      } catch {
+        probeRes = null;
+      } finally {
+        rm.mapDownloading = false;
+        renderAll();
+      }
     }
   }
 
@@ -4268,9 +4376,11 @@ async function syncGuestMapAndReady(
   const hasMap = Boolean(probeRes && (targetSha.length !== 64 || probeRes.sourceSha256 === targetSha));
   // In a room the lobby pinned official rules for, the game reports what it will play there; a
   // player whose game cannot play the room stays unready.
-  const room = roomForProbe(hostOptions);
-  const agreement =
-    room && hasMap && rm.localMapPath ? await probeRoomAgreement(rm.localMapPath, room, retry) : null;
+  const probeMapTarget =
+    rm.localMapPath || (safeOfficialMapName ? rm.officialMapFileName || safeOfficialMapName : null);
+  if (!agreement && room && hasMap && probeMapTarget) {
+    agreement = await probeRoomAgreement(probeMapTarget, room, retry);
+  }
   const mapDigest = hasMap && probeRes ? probeRes.sourceSha256 : '';
   const effDigest = hasMap && probeRes ? probeRes.effectiveDigest : '0'.repeat(64);
   const verToSend = agreement?.version || probeRes?.version || version;
@@ -4327,15 +4437,47 @@ function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<
   if (displayName) {
     r.mapId = guessFeaturedMapId(displayName);
   }
+  // Synchronously reconcile official MIX map state so a host handover before async
+  // `syncGuestMapAndReady` completes never drops or replaces the room's retail MIX map.
+  const targetSha = String(meta.source_sha256 || '').toLowerCase();
+  const rawSelected = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
+  const nextOfficialMap =
+    Boolean(meta.official) && isSafeBareLogicalMapName(rawSelected) ? rawSelected : null;
+  if (nextOfficialMap) {
+    if (rm.officialMapFileName !== nextOfficialMap || rm.localMapPath !== null) {
+      rm.officialMapFileName = nextOfficialMap;
+      rm.localMapPath = null;
+      if (targetSha.length === 64 && rm.localMapProbe?.sourceSha256 !== targetSha) {
+        rm.localMapProbe = null;
+        rm.localMapProbeModeId = null;
+      }
+    }
+  } else {
+    const hadOfficial = Boolean(rm.officialMapFileName);
+    rm.officialMapFileName = null;
+    if (
+      (hadOfficial && !rm.localMapPath) ||
+      (targetSha.length === 64 && rm.localMapProbe && rm.localMapProbe.sourceSha256 !== targetSha)
+    ) {
+      rm.localMapProbe = null;
+      rm.localMapProbeModeId = null;
+    }
+  }
   const hasExplicitTeams = typeof opts.teams === 'number';
   r.teamsCount = hasExplicitTeams ? Math.max(0, Math.min(15, Number(opts.teams))) : 0;
   const launchMode = (launch.mode || {}) as Record<string, unknown>;
+  rm.roomEdition = detectRoomEdition(rm.officialRuleset, launchMode);
   const resolvedMode =
     typeof launchMode.id === 'number'
       ? getStockRoomModeById(launchMode.id)
       : launchMode.class === 'FreeForAll' || (!hasExplicitTeams && r.teamsCount === 0)
         ? STOCK_ROOM_MODES[1]
         : STOCK_ROOM_MODES[0];
+  const resolvedOnlineMode = resolveOnlineGameModeForEdition(
+    resolvedMode.id,
+    state.engine.liveProbeJson,
+    rm.roomEdition
+  );
   if (r.gameModeId !== resolvedMode.id || r.modeId !== resolvedMode.id) {
     rm.localMapProbe = null;
     rm.localMapProbeModeId = null;
@@ -4352,6 +4494,8 @@ function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<
   r.options.mcvRepacks = Boolean(opts.mcv_redeploy ?? true);
   r.options.bases = Boolean(opts.bases ?? true);
   r.options.crates = Boolean(opts.crates ?? false);
+  r.options.upgradeCrateLimit = normalizeUpgradeCrateLimit(opts.upgrade_crate_limit);
+  r.options.extraUpgradeCrates = Boolean(opts.extra_upgrade_crates ?? false);
   r.options.fogOfWar = Boolean(opts.fog_of_war ?? false);
   r.options.buildOffAlly = Boolean(opts.build_off_ally ?? true);
   r.options.multiEngineer = Boolean(opts.multi_engineer ?? false);
@@ -4464,8 +4608,8 @@ function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<
     });
   });
 
-  // Preserve teams for native VERA20k Battle rooms that omit `opts.teams` while assigning explicit `slot.team`
-  if (!hasExplicitTeams && maxExplicitTeam >= 0 && resolvedMode.allies_allowed) {
+  // Preserve teams for native VERA20k Battle / RA2 FreeForAll rooms that omit `opts.teams` while assigning explicit `slot.team`
+  if (!hasExplicitTeams && maxExplicitTeam >= 0 && resolvedOnlineMode.allies_allowed) {
     r.teamsCount = Math.max(2, Math.min(15, maxExplicitTeam + 1));
   }
 
@@ -4503,6 +4647,10 @@ function resolveRoomRandomPicksBeforeStart(): boolean {
   const r = state.activeRoom;
   let changed = false;
   const selectable = getSelectableCountries();
+  const allowedCountries = selectable.filter(
+    (c) => !isCountryBannedInRoom(c.label) && !isCountryBannedInRoom(c.name || '')
+  );
+  const countryPool = allowedCountries.length > 0 ? allowedCountries : selectable;
   const usedColors = new Set<number>();
   for (const s of r.seats) {
     if (!s.colorRandom) usedColors.add(s.colorIdx);
@@ -4516,9 +4664,9 @@ function resolveRoomRandomPicksBeforeStart(): boolean {
   };
   const seenConcrete = new Set<number>();
   for (const s of r.seats) {
-    if (s.country === 'Random' && selectable.length > 0) {
-      const idx = Math.floor(Math.random() * selectable.length);
-      s.country = countryIndexToLabel(selectable[idx].index, false);
+    if ((s.country === 'Random' || isCountryBannedInRoom(s.country)) && countryPool.length > 0) {
+      const idx = Math.floor(Math.random() * countryPool.length);
+      s.country = countryIndexToLabel(countryPool[idx].index, false);
       changed = true;
     }
     if (s.colorRandom || (r.seats.length <= 8 && seenConcrete.has(s.colorIdx))) {
@@ -4609,7 +4757,9 @@ async function startOnlineRoomMatch(): Promise<void> {
       throw new Error('Select a valid local map before starting the online match.');
     }
     const room = roomForProbe(rm.hostOptions);
-    const agreement = room && rm.localMapPath ? await probeRoomAgreement(rm.localMapPath, room, true) : null;
+    const agreementMapTarget = rm.localMapPath || rm.officialMapFileName;
+    const agreement =
+      room && agreementMapTarget ? await probeRoomAgreement(agreementMapTarget, room, true) : null;
     if (room && !agreement) {
       throw new Error(rm.roomProbe?.error || 'VERA20k could not probe this room.');
     }
@@ -4831,9 +4981,14 @@ function applyResolvedQuickMatchSetup(): void {
   r.options.superweapons = false;
   r.options.mcvRepacks = true;
   r.options.noHarvesterAutoAttack = false;
+  r.options.upgradeCrateLimit = 0;
+  r.options.extraUpgradeCrates = false;
   r.options.terrainDeformation = false;
   r.options.buildingQueue = false;
   r.options.superweaponLimit = 0;
+  r.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
+  rm.officialMapFileName = null;
+  rm.roomEdition = 'yr';
   rm.randomMapMeta = null;
   rm.stagingDigest = '';
   rm.localMapProbe = null;
@@ -5037,6 +5192,15 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
             ),
           });
         } else {
+          rm.officialMapFileName = null;
+          rm.roomEdition = 'yr';
+          if (!rm.isHost) {
+            rm.localMapPath = null;
+            rm.localMapProbe = null;
+            rm.localMapProbeModeId = null;
+            rm.officialRuleset = null;
+            rm.roomProbe = null;
+          }
           rm.roomChatLines = [
             {
               time: formatTimeFromEpoch(),
@@ -5060,7 +5224,11 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         );
         const prevAiSeats =
           ev.kind === 'room_reopened' &&
-          resolveOnlineGameMode(getActiveRoomMode().id, state.engine.liveProbeJson).allowsAi
+          resolveOnlineGameModeForEdition(
+            getActiveRoomMode().id,
+            state.engine.liveProbeJson,
+            rm.roomEdition
+          ).allowsAi
             ? r.seats.filter((s) => s.isAi).map((s) => ({ ...s, ready: true }))
             : [];
         r.joined = true;
@@ -8751,6 +8919,7 @@ function openRandomMapModal(
     await refreshLocalCatalogs();
     if (target === 'room' && hasActiveRoom()) {
       state.online.room.localMapPath = outputPath;
+      state.online.room.officialMapFileName = null;
       state.online.room.localMapProbe = null;
       state.online.room.localMapProbeModeId = null;
       state.online.room.randomMapMeta = null;
@@ -11082,8 +11251,15 @@ function renderRoomStudio(stage: HTMLElement): void {
   const roomMapCap = rm.localMapPath && roomPreview.localEntry ? roomPreview.localEntry.maxPlayers : map.capacity;
   const roomMapTheater = rm.localMapPath && roomPreview.localEntry ? roomPreview.localEntry.theater : map.theater;
   const roomMode = getActiveRoomMode();
-  const roomOnlineMode = resolveOnlineGameMode(roomMode.id, state.engine.liveProbeJson);
-  const availableRoomModes = getAvailableOnlineModes(state.engine.liveProbeJson);
+  const roomOnlineMode = resolveOnlineGameModeForEdition(
+    roomMode.id,
+    state.engine.liveProbeJson,
+    rm.roomEdition
+  );
+  const availableRoomModes = getAvailableOnlineModesForEdition(
+    state.engine.liveProbeJson,
+    rm.roomEdition
+  );
   const roomModeOptions = availableRoomModes.some((m) => m.id === roomMode.id)
     ? availableRoomModes
     : [...availableRoomModes, roomOnlineMode];
@@ -11154,6 +11330,7 @@ function renderRoomStudio(stage: HTMLElement): void {
     (r.options.bans.spy ? 1 : 0) +
     (r.options.bans.stolenTech ? 1 : 0) +
     (r.options.superweaponLimit >= 2 ? 1 : 0) +
+    (r.options.upgradeCrateLimit >= 2 ? 1 : 0) +
     (r.options.terrainDeformation ? 1 : 0) +
     (r.options.buildingQueue ? 1 : 0) +
     (!r.allowSpectators ? 1 : 0);
@@ -11554,13 +11731,14 @@ function renderRoomStudio(stage: HTMLElement): void {
             ${renderRoomSwitch('data-opt-toggle="mcvRepacks"', t.optMcvRepacks, r.options.mcvRepacks, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="bases"', tr().engineUi.optBases, roomMode.requires_bases ? true : r.options.bases, !isHost || roomMode.requires_bases)}
             ${renderRoomSwitch('data-opt-toggle="crates"', tr().engineUi.optCrates, r.options.crates, !isHost)}
+            ${renderRoomSwitch('data-opt-toggle="extraUpgradeCrates"', t.optExtraUpgradeCrates, r.options.extraUpgradeCrates, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="fogOfWar"', tr().engineUi.optFogOfWar, r.options.fogOfWar, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="buildOffAlly"', tr().engineUi.optBuildOffAlly, roomMode.allies_allowed && r.options.buildOffAlly, !isHost || !roomMode.allies_allowed)}
+            ${renderRoomSwitch('data-opt-toggle="buildOffAlly"', tr().engineUi.optBuildOffAlly, roomOnlineMode.allies_allowed && r.options.buildOffAlly, !isHost || !roomOnlineMode.allies_allowed)}
             ${renderRoomSwitch('data-opt-toggle="multiEngineer"', tr().engineUi.optMultiEngineer, r.options.multiEngineer, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="harvesterTruce"', tr().engineUi.optHarvesterTruce, r.options.harvesterTruce, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="noHarvesterAutoAttack"', t.optNoHarv, r.options.noHarvesterAutoAttack, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="bridgesDestroyable"', tr().engineUi.optBridgeDestroy, r.options.bridgesDestroyable, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="allyChangeAllowed"', tr().engineUi.optAlliesAllowed, roomMode.allies_allowed && r.options.allyChangeAllowed, !isHost || !roomMode.allies_allowed)}
+            ${renderRoomSwitch('data-opt-toggle="allyChangeAllowed"', tr().engineUi.optAlliesAllowed, roomOnlineMode.allies_allowed && r.options.allyChangeAllowed, !isHost || !roomOnlineMode.allies_allowed)}
           </div>
               `
               : `
@@ -11583,6 +11761,19 @@ function renderRoomStudio(stage: HTMLElement): void {
                     <option value="0" ${r.options.superweaponLimit === 0 ? 'selected' : ''}>${esc(t.swLimitOff)}</option>
                     ${Array.from({ length: 19 }, (_, i) => i + 2)
                       .map((n) => `<option value="${n}" ${r.options.superweaponLimit === n ? 'selected' : ''}>${n}</option>`)
+                      .join('')}
+                  </select>
+                </label>
+                <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
+                  <span class="truncate">${esc(t.upgradeCrateLimit)}</span>
+                  <select id="room-crate-limit-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
+                    <option value="0" ${r.options.upgradeCrateLimit === 0 ? 'selected' : ''}>${esc(t.upgradeCrateLimitOff)}</option>
+                    ${(r.options.upgradeCrateLimit >= 2 &&
+                    !(UPGRADE_CRATE_LIMIT_VALUES as readonly number[]).includes(r.options.upgradeCrateLimit)
+                      ? [...UPGRADE_CRATE_LIMIT_VALUES, r.options.upgradeCrateLimit].sort((a, b) => a - b)
+                      : UPGRADE_CRATE_LIMIT_VALUES
+                    )
+                      .map((n) => `<option value="${n}" ${r.options.upgradeCrateLimit === n ? 'selected' : ''}>${n}</option>`)
                       .join('')}
                   </select>
                 </label>
@@ -11863,6 +12054,19 @@ function renderRoomStudio(stage: HTMLElement): void {
       if (liveRoom && !isHost) return;
       const v = Number((e.target as HTMLSelectElement).value);
       state.activeRoom.options.superweaponLimit = v >= 2 && v <= 20 ? v : 0;
+      state.activeRoom.revision++;
+      renderAll();
+      syncAfterRoomEdit(false);
+    };
+  }
+  const roomCrateLimitSel = document.getElementById('room-crate-limit-sel') as HTMLSelectElement | null;
+  if (roomCrateLimitSel) {
+    roomCrateLimitSel.value = String(state.activeRoom.options.upgradeCrateLimit);
+    roomCrateLimitSel.onchange = (e) => {
+      if (liveRoom && !isHost) return;
+      state.activeRoom.options.upgradeCrateLimit = normalizeUpgradeCrateLimit(
+        (e.target as HTMLSelectElement).value
+      );
       state.activeRoom.revision++;
       renderAll();
       syncAfterRoomEdit(false);
@@ -13616,6 +13820,7 @@ function getOnlineMapVisual(
 function applyOnlineMapToActiveRoom(path: string, name: string): void {
   if (isLiveOnline() && state.online.room.inRoom && !state.online.room.isHost) return;
   state.online.room.localMapPath = path;
+  state.online.room.officialMapFileName = null;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
   state.online.room.randomMapMeta = null;
@@ -17478,6 +17683,7 @@ function useMapInRoom(id: string): void {
   const matched = findMatchingLocalMapForFeatured(id);
   if (matched) {
     state.online.room.localMapPath = matched.path;
+    state.online.room.officialMapFileName = null;
     state.online.room.localMapProbe = null;
     state.online.room.localMapProbeModeId = null;
   }
@@ -18026,6 +18232,7 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
       const prevChannelId = state.online.room.channelId;
       const prevOnlineRoom = {
         localMapPath: state.online.room.localMapPath,
+        officialMapFileName: state.online.room.officialMapFileName,
         localMapProbe: state.online.room.localMapProbe,
         localMapProbeModeId: state.online.room.localMapProbeModeId,
         randomMapMeta: state.online.room.randomMapMeta,
@@ -18058,6 +18265,7 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
       state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
       if (boundMap) {
         state.online.room.localMapPath = boundMap.path;
+        state.online.room.officialMapFileName = null;
         state.online.room.randomMapMeta = null;
         state.online.room.stagingDigest = '';
         state.activeRoom.mapId = guessFeaturedMapId(boundMap.name);
@@ -18071,6 +18279,7 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
       } catch (err) {
         if (state.online.room.channelId === prevChannelId) {
           state.online.room.localMapPath = prevOnlineRoom.localMapPath;
+          state.online.room.officialMapFileName = prevOnlineRoom.officialMapFileName;
           state.online.room.localMapProbe = prevOnlineRoom.localMapProbe;
           state.online.room.localMapProbeModeId = prevOnlineRoom.localMapProbeModeId;
           state.online.room.randomMapMeta = prevOnlineRoom.randomMapMeta;
@@ -18129,6 +18338,7 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
     enterRoom(room, false);
     if (boundMap) {
       state.online.room.localMapPath = boundMap.path;
+      state.online.room.officialMapFileName = null;
       state.online.room.localMapProbe = null;
       state.online.room.localMapProbeModeId = null;
       state.online.room.randomMapMeta = null;
@@ -18488,6 +18698,7 @@ function openMapPickerModal(): void {
 
   const selectLocalMap = (path: string, name: string) => {
     state.online.room.localMapPath = path;
+    state.online.room.officialMapFileName = null;
     state.online.room.localMapProbe = null;
     state.online.room.localMapProbeModeId = null;
     state.online.room.randomMapMeta = null;
@@ -21198,6 +21409,8 @@ export const __test = {
   renderLiveActivityHud,
   patchQuickMatchLiveDom,
   applyResolvedQuickMatchSetup,
+  resolveRoomRandomPicksBeforeStart,
+  syncGuestMapAndReady,
   startOnlineRoomMatch,
   publishHostOptions,
   syncAchievementsNow,

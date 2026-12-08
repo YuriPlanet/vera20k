@@ -40,12 +40,17 @@ import {
   OBSERVER_COLOR_INDEX,
   buildVeraChangesJson,
   classifyLobbyError,
+  detectRoomEdition,
   getAvailableOnlineModes,
+  getAvailableOnlineModesForEdition,
   hasNewReleasePhrase,
+  isSafeBareLogicalMapName,
+  normalizeUpgradeCrateLimit,
   parseLobbyChatCommand,
   pickQuickMatchMapIndex,
   quickMatchSeatDraw,
   resolveOnlineGameMode,
+  resolveOnlineGameModeForEdition,
   resolvePageRecipient,
   resolveQuickMatchPicks,
 } from '../features/onlineCompat';
@@ -8107,6 +8112,558 @@ describe('Frontend regression suite', () => {
       app.state.online.room.localMapProbeModeId = prevProbeMode;
       app.state.online.room.isHost = prevIsHost;
       app.state.online.room.isQuickMatch = prevIsQm;
+      app.state.online.qm.paired = prevPaired;
+    }
+  });
+
+  it('resolveRoomRandomPicksBeforeStart excludes banned countries and re-rolls banned seats before start', () => {
+    const prevSeats = app.state.activeRoom.seats;
+    const prevBans = { ...app.state.activeRoom.options.bans };
+    const prevInRoom = app.state.online.room.inRoom;
+    const prevEdition = app.state.online.room.roomEdition;
+    try {
+      app.state.online.room.inRoom = true;
+      app.state.online.room.roomEdition = 'yr';
+      app.state.activeRoom.options.bans = { yuri: true, france: true, spy: false, stolenTech: false };
+
+      for (let trial = 0; trial < 30; trial++) {
+        app.state.activeRoom.seats = [
+          { id: 'h1', name: 'Host', isHost: true, isMe: true, isAi: false, os: 20, badge: '', team: 0, country: 'Random', colorIdx: 0, start: 0, ready: true },
+          { id: 'h2', name: 'Guest1', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 1, country: 'Yuri', colorIdx: 1, start: 0, ready: true },
+          { id: 'h3', name: 'Guest2', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 1, country: 'France', colorIdx: 2, start: 0, ready: true },
+          { id: 'h4', name: 'Guest3', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 0, country: 'America', colorIdx: 3, start: 0, ready: true },
+        ];
+        expect(app.resolveRoomRandomPicksBeforeStart()).toBe(true);
+        for (const s of app.state.activeRoom.seats) {
+          expect(s.country).not.toBe('Random');
+          expect(s.country).not.toBe('Yuri');
+          expect(s.country).not.toBe('France');
+        }
+        expect(app.state.activeRoom.seats[3].country).toBe('America');
+        const payload = app.buildHostOptionsPayload() as {
+          launch: { humans: { slot: { country_random: boolean } }[] };
+        };
+        expect(payload.launch.humans.every((h) => h.slot.country_random === false)).toBe(true);
+      }
+    } finally {
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.options.bans = prevBans;
+      app.state.online.room.inRoom = prevInRoom;
+      app.state.online.room.roomEdition = prevEdition;
+    }
+  });
+
+  it('syncGuestMapAndReady probes official retail MIX maps directly and preserves official flag on handover', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      mocks.downloadRoomMap.mockClear();
+      mocks.probeRoomMap.mockClear();
+      mocks.sendLobbyCommand.mockClear();
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = false;
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = null;
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.roomProbe = null;
+
+      const sha = 'a'.repeat(64);
+      const eff = 'b'.repeat(64);
+      const rulesDigest = 'c'.repeat(64);
+      const pinDigest = 'd'.repeat(64);
+      app.state.online.room.officialRuleset = {
+        version: 'yr-1.001-v1',
+        source_sha256: pinDigest,
+        byte_length: 100,
+        files: [{ name: 'rulesmd.ini', byte_length: 10, source_sha256: pinDigest }, null, null, null, null],
+      };
+      mocks.probeRoomMap.mockResolvedValueOnce({
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: '',
+        byteLength: 123456,
+        maxStartWaypoints: 8,
+        displayName: 'HECK.MAP',
+        mapFileName: 'HECK.MAP',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      });
+
+      const hostOptions = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'HECK.MAP',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: 'Heck Freezes Over',
+          player_capacity: 8,
+          official: true,
+          byte_length: 123456,
+          digest: 'orig-mix-digest-123',
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+
+      await app.syncGuestMapAndReady(7, hostOptions);
+
+      expect(mocks.downloadRoomMap).not.toHaveBeenCalled();
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/game/ra2',
+        app.state.user.activeMod,
+        'HECK.MAP',
+        1,
+        { official_ruleset: app.state.online.room.officialRuleset, options: hostOptions }
+      );
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(app.state.online.room.officialMapFileName).toBe('HECK.MAP');
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'map_status',
+        expect.objectContaining({
+          status: 1,
+          revision: 7,
+          map_digest: sha,
+          effective_map_digest: eff,
+          official_rules_version: 'yr-1.001-v1',
+          official_rules_digest: pinDigest,
+        })
+      );
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready',
+        expect.objectContaining({
+          ready: true,
+          revision: 7,
+          rules_digest: rulesDigest,
+          official_rules_version: 'yr-1.001-v1',
+          official_rules_digest: pinDigest,
+        })
+      );
+
+      // On host handover, buildHostOptionsPayload preserves official: true, digest, display_name, and HECK.MAP.
+      app.state.online.room.hostOptions = hostOptions;
+      app.state.online.room.isHost = true;
+      const republished = app.buildHostOptionsPayload() as {
+        launch: { selected_map_file: string };
+        map_metadata: { official: boolean; digest: string; display_name: string };
+      };
+      expect(republished.launch.selected_map_file).toBe('HECK.MAP');
+      expect(republished.map_metadata.official).toBe(true);
+      expect(republished.map_metadata.digest).toBe('orig-mix-digest-123');
+      expect(republished.map_metadata.display_name).toBe('Heck Freezes Over');
+    } finally {
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('preserves Classic RA2 room edition, mode override file, and Yuri exclusion across hydration and handover', () => {
+    expect(
+      detectRoomEdition({ version: 'ra2-1.006-v1', files: [{ name: 'rules.ini' }] }, null)
+    ).toBe('ra2');
+    expect(
+      detectRoomEdition({ version: 'yr-1.001-v1', files: [{ name: 'rulesmd.ini' }] }, null)
+    ).toBe('yr');
+    expect(detectRoomEdition(null, { override_file: 'MPBattle.ini' })).toBe('ra2');
+    expect(resolveOnlineGameModeForEdition(1, null, 'ra2').override_file).toBe('MPBattle.ini');
+    expect(resolveOnlineGameModeForEdition(2, null, 'ra2').allies_allowed).toBe(true);
+
+    const prevRoom = { ...app.state.online.room };
+    const prevSeats = app.state.activeRoom.seats;
+    const prevModeId = app.state.activeRoom.modeId;
+    const prevGameModeId = app.state.activeRoom.gameModeId;
+    try {
+      app.state.online.room.inRoom = true;
+      app.state.online.room.officialRuleset = {
+        version: 'ra2-1.006-v1',
+        files: [{ name: 'rules.ini' }],
+      };
+      app.hydrateActiveRoomFromHostOptions(3, {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattle.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'TN02T2.MAP',
+          humans: [
+            { name: 'Host', role: { Player: { group: 0 } }, slot: { country: 0, country_random: false, color_index: 0, color_random: false, start_position: 'Auto', team: 'None' } },
+            { name: 'Guest', role: { Player: { group: 0 } }, slot: { country: 9, country_random: false, color_index: 1, color_random: false, start_position: 'Auto', team: 'None' } },
+          ],
+          opponents: [],
+          options: { game_speed: 0, starting_credits: 10000 },
+        },
+        map_metadata: { display_name: 'Tour of Egypt', official: true },
+      });
+      expect(app.state.online.room.roomEdition).toBe('ra2');
+      // Re-rolls Yuri (index 9) out of Classic RA2 seats
+      expect(app.resolveRoomRandomPicksBeforeStart()).toBe(true);
+      expect(app.state.activeRoom.seats[1].country).not.toBe('Yuri');
+      const payload = app.buildHostOptionsPayload() as {
+        launch: { mode: { override_file: string } };
+      };
+      expect(payload.launch.mode.override_file).toBe('MPBattle.ini');
+    } finally {
+      Object.assign(app.state.online.room, prevRoom);
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.modeId = prevModeId;
+      app.state.activeRoom.gameModeId = prevGameModeId;
+    }
+  });
+
+  it('serializes, hydrates, and clears upgrade_crate_limit and extra_upgrade_crates cleanly', () => {
+    expect(normalizeUpgradeCrateLimit(0)).toBe(0);
+    expect(normalizeUpgradeCrateLimit(1)).toBe(0);
+    expect(normalizeUpgradeCrateLimit(2)).toBe(2);
+    expect(normalizeUpgradeCrateLimit(1024)).toBe(1024);
+    expect(normalizeUpgradeCrateLimit(1025)).toBe(0);
+    expect(normalizeUpgradeCrateLimit('16')).toBe(16);
+
+    const prevLimit = app.state.activeRoom.options.upgradeCrateLimit;
+    const prevExtra = app.state.activeRoom.options.extraUpgradeCrates;
+    const prevQm = app.state.online.room.isQuickMatch;
+    try {
+      app.state.online.room.isQuickMatch = false;
+      app.state.activeRoom.options.upgradeCrateLimit = 0;
+      app.state.activeRoom.options.extraUpgradeCrates = false;
+      let opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect('upgrade_crate_limit' in opts).toBe(false);
+      expect('extra_upgrade_crates' in opts).toBe(false);
+
+      app.state.activeRoom.options.upgradeCrateLimit = 16;
+      app.state.activeRoom.options.extraUpgradeCrates = true;
+      opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect(opts.upgrade_crate_limit).toBe(16);
+      expect(opts.extra_upgrade_crates).toBe(true);
+
+      // Quick Match omits both VERA crate switches
+      app.state.online.room.isQuickMatch = true;
+      opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect('upgrade_crate_limit' in opts).toBe(false);
+      expect('extra_upgrade_crates' in opts).toBe(false);
+
+      // Hydrating from incoming room options restores both values
+      app.state.online.room.isQuickMatch = false;
+      app.hydrateActiveRoomFromHostOptions(9, {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0, upgrade_crate_limit: 64, extra_upgrade_crates: true },
+        },
+        map_metadata: { display_name: 'Heck' },
+      });
+      expect(app.state.activeRoom.options.upgradeCrateLimit).toBe(64);
+      expect(app.state.activeRoom.options.extraUpgradeCrates).toBe(true);
+    } finally {
+      app.state.activeRoom.options.upgradeCrateLimit = prevLimit;
+      app.state.activeRoom.options.extraUpgradeCrates = prevExtra;
+      app.state.online.room.isQuickMatch = prevQm;
+    }
+  });
+
+  it('rejects untrusted remote official map paths, handles official->custom same-SHA switches, and syncs handover before async probe', async () => {
+    expect(isSafeBareLogicalMapName('XMP03T4.MAP')).toBe(true);
+    expect(isSafeBareLogicalMapName('BayOPigs.mmx')).toBe(true);
+    for (const bad of [
+      '',
+      ' ',
+      '../secret.map',
+      '/etc/passwd',
+      '\\\\attacker\\share\\evil.map',
+      'C:evil.map',
+      'spawnmap.ini',
+      'SPAWNMAP.INI',
+      'CON',
+      'NUL.map',
+      'COM1',
+      'LPT9.map',
+      'bad\x00.map',
+    ]) {
+      expect(isSafeBareLogicalMapName(bad)).toBe(false);
+    }
+
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = false;
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = null;
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.roomProbe = null;
+
+      const sha = 'a'.repeat(64);
+      const eff = 'b'.repeat(64);
+      const rulesDigest = 'c'.repeat(64);
+      const pinDigest = 'd'.repeat(64);
+      app.state.online.room.officialRuleset = {
+        version: 'yr-1.001-v1',
+        source_sha256: pinDigest,
+        byte_length: 100,
+        files: [{ name: 'rulesmd.ini', byte_length: 10, source_sha256: pinDigest }, null, null, null, null],
+      };
+
+      // 1. Untrusted remote UNC/path in selected_map_file or display_name must never be passed to probeRoomMap
+      mocks.probeRoomMap.mockClear();
+      mocks.downloadRoomMap.mockClear();
+      mocks.downloadRoomMap.mockRejectedValueOnce(new Error('not found'));
+      const evilOpts = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          selected_map_file: '\\\\attacker\\share\\evil.map',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: '/etc/passwd',
+          official: true,
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+      app.hydrateActiveRoomFromHostOptions(1, evilOpts);
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      await app.syncGuestMapAndReady(1, evilOpts);
+      expect(mocks.probeRoomMap).not.toHaveBeenCalled();
+      expect(mocks.downloadRoomMap).toHaveBeenCalledWith('/bin/vera20k', sha, 'custom.map');
+      mocks.downloadRoomMap.mockClear();
+
+      // 2. Synchronous hydration sets officialMapFileName before async syncGuestMapAndReady finishes (handover-safe)
+      const officialOpts = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          selected_map_file: 'XMP03T4.MAP',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: 'Official MIX',
+          official: true,
+          digest: 'mix-digest-42',
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+      app.hydrateActiveRoomFromHostOptions(2, officialOpts);
+      expect(app.state.online.room.officialMapFileName).toBe('XMP03T4.MAP');
+      expect(app.state.online.room.localMapPath).toBeNull();
+
+      // Simulate completed official probe, then switching to official: false with the SAME SHA-256
+      app.state.online.room.localMapProbe = {
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: '',
+        byteLength: 1000,
+        maxStartWaypoints: 4,
+        displayName: 'XMP03T4.MAP',
+        mapFileName: 'XMP03T4.MAP',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      };
+      app.state.online.room.localMapProbeModeId = 1;
+
+      const customSameShaOpts = {
+        ...officialOpts,
+        map_metadata: { ...officialOpts.map_metadata, official: false },
+      };
+      mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/cache/same-sha.map', sha256: sha });
+      mocks.probeRoomMap.mockResolvedValue({
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: 'custom-digest',
+        byteLength: 1000,
+        maxStartWaypoints: 4,
+        displayName: 'same-sha.map',
+        mapFileName: 'same-sha.map',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      });
+      mocks.sendLobbyCommand.mockClear();
+
+      app.hydrateActiveRoomFromHostOptions(3, customSameShaOpts);
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      await app.syncGuestMapAndReady(3, customSameShaOpts);
+      expect(mocks.downloadRoomMap).toHaveBeenCalledTimes(1);
+      expect(app.state.online.room.localMapPath).toBe('/cache/same-sha.map');
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready',
+        expect.objectContaining({ ready: true, revision: 3, official_rules_version: 'yr-1.001-v1' })
+      );
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      mocks.downloadRoomMap.mockReset();
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('ensureHostMapProbed passes room pin for RA2 edition and publishHostOptions aborts on probe failure', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.roomEdition = 'ra2';
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = 'BayOPigs.mmx';
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.localMapProbeModeId = null;
+      const pin = {
+        version: 'ra2-1.006-v1',
+        source_sha256: 'd'.repeat(64),
+        byte_length: 100,
+        files: [{ name: 'rules.ini', byte_length: 10, source_sha256: 'd'.repeat(64) }, null, null, null, null],
+      };
+      const prevOpts = {
+        launch: { mode: { id: 1, class: 'Battle', override_file: 'MPBattle.ini' }, selected_map_file: 'BayOPigs.mmx' },
+        map_metadata: { official: true, display_name: 'Bay of Pigs', digest: 'orig-dig' },
+      };
+      app.state.online.room.officialRuleset = pin;
+      app.state.online.room.hostOptions = prevOpts;
+
+      // Probe failure must stop publishHostOptions instead of sending source_sha256: 0000...
+      mocks.probeRoomMap.mockRejectedValueOnce(new Error('probe failed'));
+      mocks.sendLobbyCommand.mockClear();
+      await app.publishHostOptions(false);
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/game/ra2',
+        app.state.user.activeMod,
+        'BayOPigs.mmx',
+        expect.any(Number),
+        { official_ruleset: pin, options: prevOpts }
+      );
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('options', expect.anything());
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('filters Classic RA2 modes (no Team Game id 9), honors RA2 FFA allies_allowed, and clears residual bans in Quick Match', () => {
+    const ra2Modes = getAvailableOnlineModesForEdition(null, 'ra2');
+    expect(ra2Modes.some((m) => m.id === 9)).toBe(false);
+    expect(ra2Modes.some((m) => m.id === 3)).toBe(false);
+    expect(ra2Modes.find((m) => m.id === 2)?.allies_allowed).toBe(true);
+
+    const prevRoom = { ...app.state.online.room };
+    const prevOptions = structuredClone(app.state.activeRoom.options);
+    const prevSeats = app.state.activeRoom.seats;
+    const prevModeId = app.state.activeRoom.modeId;
+    const prevGameModeId = app.state.activeRoom.gameModeId;
+    const prevTeamsCount = app.state.activeRoom.teamsCount;
+    const prevPaired = app.state.online.qm.paired;
+    try {
+      // Classic RA2 Free For All preserves allies_allowed switches and explicit teams
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isQuickMatch = false;
+      app.state.online.room.officialRuleset = { version: 'ra2-1.006-v1', files: [{ name: 'rules.ini' }] };
+      app.hydrateActiveRoomFromHostOptions(4, {
+        launch: {
+          mode: { id: 2, class: 'FreeForAll', override_file: 'MPFreeForAll.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'BayOPigs.mmx',
+          humans: [
+            { name: 'Host', role: { Player: { group: 0 } }, slot: { country: 0, country_random: false, color_index: 0, color_random: false, start_position: 'Auto', team: { Team: 0 } } },
+            { name: 'Guest', role: { Player: { group: 0 } }, slot: { country: 1, country_random: false, color_index: 1, color_random: false, start_position: 'Auto', team: { Team: 1 } } },
+          ],
+          opponents: [],
+          options: { game_speed: 0, ally_change_allowed: true, build_off_ally: true },
+        },
+        map_metadata: { display_name: 'Bay of Pigs', official: true },
+      });
+      expect(app.state.activeRoom.teamsCount).toBe(2);
+      const ra2FfaPayload = app.buildHostOptionsPayload() as {
+        launch: {
+          mode: { override_file: string; allies_allowed: boolean };
+          options: { ally_change_allowed: boolean; build_off_ally: boolean };
+        };
+      };
+      expect(ra2FfaPayload.launch.mode.override_file).toBe('MPFreeForAll.ini');
+      expect(ra2FfaPayload.launch.mode.allies_allowed).toBe(true);
+      expect(ra2FfaPayload.launch.options.ally_change_allowed).toBe(true);
+      expect(ra2FfaPayload.launch.options.build_off_ally).toBe(true);
+
+      // Quick Match clears residual custom-room bans/crates/edition and never sets country_random: true on Yuri/France
+      app.state.activeRoom.options.bans = { yuri: true, france: true, spy: true, stolenTech: true };
+      app.state.activeRoom.options.upgradeCrateLimit = 16;
+      app.state.activeRoom.options.extraUpgradeCrates = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.isQuickMatch = true;
+      app.state.online.qm.paired = {
+        seed: 99,
+        host: { name: 'Host', country: 9, color: 0 },
+        guest: { name: 'Guest', country: 2, color: 1 },
+      };
+      app.applyResolvedQuickMatchSetup();
+      expect(app.state.activeRoom.options.bans).toEqual({
+        yuri: false,
+        france: false,
+        spy: false,
+        stolenTech: false,
+      });
+      expect(app.state.activeRoom.options.upgradeCrateLimit).toBe(0);
+      expect(app.state.activeRoom.options.extraUpgradeCrates).toBe(false);
+      expect(app.state.online.room.roomEdition).toBe('yr');
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      const qmPayload = app.buildHostOptionsPayload() as {
+        launch: { humans: { slot: { country: number; country_random: boolean } }[] };
+      };
+      expect(qmPayload.launch.humans[0].slot.country).toBe(9);
+      expect(qmPayload.launch.humans[0].slot.country_random).toBe(false);
+      expect(qmPayload.launch.humans[1].slot.country).toBe(2);
+      expect(qmPayload.launch.humans[1].slot.country_random).toBe(false);
+    } finally {
+      Object.assign(app.state.online.room, prevRoom);
+      app.state.activeRoom.options = prevOptions;
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.modeId = prevModeId;
+      app.state.activeRoom.gameModeId = prevGameModeId;
+      app.state.activeRoom.teamsCount = prevTeamsCount;
       app.state.online.qm.paired = prevPaired;
     }
   });
