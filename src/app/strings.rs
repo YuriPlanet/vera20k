@@ -46,6 +46,18 @@ impl Strings {
         self.label(key, key)
     }
 
+    /// A hotkey command's name: [`Self::label`] with the catalog's `%d` and
+    /// `%2d` parameter fills applied.
+    pub(crate) fn command_label(&self, key: &str, parameter: Option<u8>) -> String {
+        let text = self.label(key, key);
+        match parameter {
+            Some(value) => text
+                .replace("%2d", &format!("{value:2}"))
+                .replace("%d", &value.to_string()),
+            None => text,
+        }
+    }
+
     /// The loaded table, for readers that resolve through it themselves
     /// (map titles and briefings, House and type names, EVA texts).
     pub(crate) fn table(&self) -> Option<&CsfFile> {

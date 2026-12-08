@@ -459,13 +459,7 @@ pub(crate) fn sync(
 
 /// A command's name, category or description ([`Strings::label`]).
 fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
-    let text = strings.label(key, key);
-    match parameter {
-        Some(value) => text
-            .replace("%2d", &format!("{value:2}"))
-            .replace("%d", &value.to_string()),
-        None => text,
-    }
+    strings.command_label(key, parameter)
 }
 pub(crate) fn open(
     platform: &mut PlatformState,

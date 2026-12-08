@@ -21,7 +21,7 @@ pub(crate) fn load(directory: &Path) -> PadSettings {
     let section = ini.section_or_empty(SECTION);
     let bindings = ACTIONS.map(|action| {
         let value = section.read_string(action.key, "", 16);
-        Chord::parse(&value)
+        Chord::parse_profile(&value)
     });
     let dead_zones = DEAD_ZONE_KEYS.map(|key| {
         section
@@ -38,7 +38,13 @@ pub(crate) fn save(directory: &Path, settings: &PadSettings) -> std::io::Result<
     let mut values = ACTIONS
         .iter()
         .enumerate()
-        .map(|(index, action)| (action.key, settings.binding(index).profile_value()))
+        .map(|(index, action)| {
+            let value = settings.binding(index).map_or_else(
+                || Chord::PROFILE_UNBOUND.to_string(),
+                |chord| chord.profile_value(),
+            );
+            (action.key, value)
+        })
         .collect::<Vec<_>>();
     values.extend(
         DEAD_ZONE_KEYS

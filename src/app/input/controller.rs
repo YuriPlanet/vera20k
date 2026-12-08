@@ -1,6 +1,7 @@
 //! Interactive Switch input settings. The window backend owns the raw sample
 //! and translates the same saved profile into gameplay events.
 use crate::app::frontend::state::FrontendState;
+use crate::app::strings::Strings;
 use crate::app::{AppState, PlatformState};
 use crate::ui::shell::geom::{RectPx, ShellScale, shell_scale};
 use crate::ui::shell::keyboard::{KeyboardLayout, KeyboardParent};
@@ -11,7 +12,11 @@ use winit::platform::horizon::{ACTIONS, Chord, MAX_DEAD_ZONE, PadSample, PadSett
 
 use super::keyboard::{self, KeyboardExit};
 
-const MAPPING_ROWS: usize = ACTIONS.len().div_ceil(2);
+/// Rows shown in each of the two mapping columns. The list stops above the
+/// hint line, which must not run into the footer buttons.
+pub(crate) const MAPPING_ROWS: usize = 11;
+/// Mapping rows on screen at once (two columns).
+pub(crate) const MAPPING_VISIBLE: usize = MAPPING_ROWS * 2;
 const LONG_PRESS: Duration = Duration::from_millis(650);
 
 pub(crate) use crate::util::input_device::keyboard_present;
@@ -54,54 +59,97 @@ impl Layout {
         self.scale.scale_rect(RectPx::new(x, y, w, h))
     }
 
+    /// The three page tabs, in the keyboard page's own button row.
     pub(crate) fn tab(self, index: usize) -> RectPx {
-        self.rect(56 + index as i32 * 230, 110, 228, 34)
+        self.rect(95 + index as i32 * 137, 104, 128, 26)
     }
 
-    pub(crate) fn row(self, index: usize) -> RectPx {
-        let col = index / MAPPING_ROWS;
-        let row = index % MAPPING_ROWS;
-        self.rect(56 + col as i32 * 345, 160 + row as i32 * 29, 337, 26)
+    /// The mapping list's window: the native list box's frame, scrollbar and
+    /// rows, left of the right panel's chrome.
+    pub(crate) fn list(self) -> RectPx {
+        self.rect(95, 140, 515, 322)
+    }
+
+    /// The viewport's range, at the end of the tab row.
+    pub(crate) fn range(self) -> RectPx {
+        self.rect(497, 104, 113, 26)
+    }
+
+    /// Row rectangle for a slot on screen, not for an action index; the page
+    /// offsets the slot by its scroll position.
+    pub(crate) fn row(self, position: usize) -> RectPx {
+        let col = position / MAPPING_ROWS;
+        let row = position % MAPPING_ROWS;
+        self.rect(96 + col as i32 * 253, 141 + row as i32 * 29, 240, 28)
+    }
+
+    /// One of the test page's buttons, four to a row.
+    pub(crate) fn test_button(self, index: usize) -> RectPx {
+        self.rect(
+            95 + (index % 4) as i32 * 129,
+            140 + (index / 4) as i32 * 62,
+            128,
+            26,
+        )
+    }
+
+    /// A stick's group box.
+    pub(crate) fn stick_box(self, stick: usize) -> RectPx {
+        self.rect(95 + stick as i32 * 265, 140, 250, 322)
     }
 
     pub(crate) fn dead_zone(self, stick: usize, delta: i8) -> RectPx {
         self.rect(
-            150 + stick as i32 * 345 + (delta > 0) as i32 * 150,
-            441,
+            135 + stick as i32 * 265 + (delta > 0) as i32 * 124,
+            384,
             46,
-            34,
+            26,
         )
     }
 
-    pub(crate) fn footer(self, index: usize) -> RectPx {
-        self.rect(56 + index as i32 * 173, 528, 166, 35)
+    /// The hint and notice line above the page's own buttons.
+    pub(crate) fn hint(self) -> RectPx {
+        self.rect(95, 466, 515, 24)
     }
 
-    fn hit(self, tab: Tab, (x, y): (i32, i32)) -> Option<Control> {
+    /// 恢复默认 and 保存并应用, where the keyboard page keeps
+    /// Assign and Reset All.
+    pub(crate) fn footer(self, index: usize) -> RectPx {
+        self.rect(95 + index as i32 * 137, 496, 128, 26)
+    }
+
+    fn hit(
+        self,
+        tab: Tab,
+        (x, y): (i32, i32),
+        scroll_top: usize,
+        keyboard: KeyboardLayout,
+    ) -> Option<Control> {
         let at = |r: RectPx| contains(r, x, y);
         for (index, tab) in Tab::ALL.into_iter().enumerate() {
             if at(self.tab(index)) {
                 return Some(Control::Tab(tab));
             }
         }
-        for (index, action) in [
-            Control::Reset,
-            Control::Save,
-            Control::Keyboard,
-            Control::Back,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        // The right panel's column, as the keyboard page's: Back, with the
+        // other page's button above it.
+        if at(keyboard.back) {
+            return Some(Control::Back);
+        }
+        if at(keyboard_link(keyboard)) {
+            return Some(Control::Keyboard);
+        }
+        for (index, action) in [Control::Reset, Control::Save].into_iter().enumerate() {
             if at(self.footer(index)) {
                 return Some(action);
             }
         }
         match tab {
             Tab::Test => None,
-            Tab::Mapping => (0..ACTIONS.len())
-                .find(|&index| at(self.row(index)))
-                .map(Control::Row),
+            Tab::Mapping => (0..MAPPING_VISIBLE).find_map(|position| {
+                let index = scroll_top + position;
+                (index < ACTIONS.len() && at(self.row(position))).then_some(Control::Row(index))
+            }),
             Tab::Sticks => (0..2).find_map(|stick| {
                 [-1, 1]
                     .into_iter()
@@ -132,6 +180,8 @@ pub(crate) struct ControllerPage {
     pub tab: Tab,
     pub settings: PadSettings,
     pub selected: usize,
+    /// First action index drawn in the two mapping columns.
+    pub scroll_top: usize,
     pub sample: PadSample,
     pub pressed: u64,
     pub released: u64,
@@ -149,6 +199,7 @@ impl ControllerPage {
             tab: Tab::Test,
             settings,
             selected: 0,
+            scroll_top: 0,
             sample: PadSample::default(),
             pressed: 0,
             released: 0,
@@ -169,6 +220,7 @@ impl ControllerPage {
         self.tab = tab;
         self.capture = None;
         self.selected = 0;
+        self.scroll_top = 0;
         self.notice = None;
     }
 
@@ -187,29 +239,63 @@ impl ControllerPage {
             first: None,
         });
         self.selected = action;
+        self.ensure_visible();
         self.notice = None;
     }
 
-    fn finish_capture(&mut self, action: usize, chord: Chord) {
+    fn finish_capture(&mut self, action: usize, chord: Chord, strings: &Strings) {
         let conflict = self.settings.bind(action, chord);
         self.capture = None;
         self.suppress_until_release = true;
         self.notice = Some(match conflict {
-            Some(index) => {
-                crate::i18n::tr_fill("VERA:PadSwapped", &[("action", &action_label(index))])
-            }
+            Some(index) => crate::i18n::tr_fill(
+                "VERA:PadSwapped",
+                &[("action", &action_label(index, strings))],
+            ),
             None => crate::i18n::tr("VERA:PadRecorded"),
         });
     }
 
     pub fn scroll(&mut self, lines: f32) {
         if self.tab == Tab::Mapping && self.capture.is_none() {
-            self.select(-lines.signum() as i32);
+            let steps = lines.round() as i32;
+            self.scroll_by(if steps == 0 {
+                -lines.signum() as i32
+            } else {
+                -steps
+            });
+        }
+    }
+
+    pub(crate) fn max_scroll_top(&self) -> usize {
+        ACTIONS.len().saturating_sub(MAPPING_VISIBLE)
+    }
+
+    /// Keep the selected row inside the two visible columns.
+    fn ensure_visible(&mut self) {
+        if self.selected < self.scroll_top {
+            self.scroll_top = self.selected;
+        } else if self.selected >= self.scroll_top + MAPPING_VISIBLE {
+            self.scroll_top = self.selected + 1 - MAPPING_VISIBLE;
+        }
+        self.scroll_top = self.scroll_top.min(self.max_scroll_top());
+    }
+
+    /// Move the viewport, pulling the selection along so a pointer or wheel
+    /// scroll never hides the focused row.
+    fn scroll_by(&mut self, delta: i32) {
+        self.scroll_top =
+            (self.scroll_top as i32 + delta).clamp(0, self.max_scroll_top() as i32) as usize;
+        if self.selected < self.scroll_top {
+            self.selected = self.scroll_top;
+        } else if self.selected >= self.scroll_top + MAPPING_VISIBLE {
+            self.selected = self.scroll_top + MAPPING_VISIBLE - 1;
         }
     }
 
     fn select(&mut self, delta: i32) {
         self.selected = (self.selected as i32 + delta).clamp(0, ACTIONS.len() as i32 - 1) as usize;
+        self.ensure_visible();
     }
 
     fn stick_adjust(&mut self, stick: usize, delta: i8) {
@@ -237,7 +323,7 @@ impl ControllerPage {
         }
     }
 
-    fn pad(&mut self, pressed: u64, now: Instant) -> Option<Control> {
+    fn pad(&mut self, pressed: u64, now: Instant, strings: &Strings) -> Option<Control> {
         let held = self.sample.held;
         if self.suppress_until_release {
             self.suppress_until_release = held != 0;
@@ -263,16 +349,21 @@ impl ControllerPage {
                     self.finish_capture(
                         capture.action,
                         Chord::new(other.trailing_zeros() as u8, Some(first)),
+                        strings,
                     );
                     return None;
                 }
                 if first == 1 && now.duration_since(started) >= LONG_PRESS {
+                    // Long B means "leave this action unbound"; a short tap
+                    // still records B itself or cancels with the page's Back.
+                    self.settings.unbind(capture.action);
                     self.capture = None;
                     self.suppress_until_release = true;
+                    self.notice = Some(crate::i18n::tr("VERA:PadCleared"));
                     return None;
                 }
                 if held & (1 << first) == 0 {
-                    self.finish_capture(capture.action, Chord::new(first, None));
+                    self.finish_capture(capture.action, Chord::new(first, None), strings);
                     return None;
                 }
             }
@@ -343,8 +434,16 @@ impl ControllerPage {
     }
 }
 
-pub(crate) fn action_label(index: usize) -> String {
+pub(crate) fn action_label(index: usize, strings: &Strings) -> String {
     let key = ACTIONS[index].key;
+    if let Some(metadata) = super::hotkeys::catalog::registered_commands()
+        .iter()
+        .find(|metadata| metadata.ini_name == key)
+    {
+        // Command names live in the game's string table (`TXT_*`) or VERA's
+        // language files (`VERA:*`); only `Strings` resolves both.
+        return strings.command_label(metadata.name_key, metadata.parameter);
+    }
     for (prefix, text) in [("Create", "VERA:PadCreate"), ("Select", "VERA:PadSelect")] {
         if let Some(number) = key.strip_prefix(prefix) {
             return crate::i18n::tr_fill(text, &[("number", &number)]);
@@ -377,7 +476,7 @@ pub(crate) fn poll(state: &mut AppState) {
     let now = Instant::now();
     page.observe(sample, pressed, released, now);
     if state.frontend.shell_exit.is_none()
-        && let Some(control) = page.pad(pressed, now)
+        && let Some(control) = page.pad(pressed, now, &state.strings)
     {
         activate(state, control);
     }
@@ -455,7 +554,11 @@ pub(super) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
             .as_ref()
             .is_some_and(|dialog| !dialog.capture_focused())
     {
-        open(&mut state.platform, state.config.game_config(), &mut state.frontend);
+        open(
+            &mut state.platform,
+            state.config.game_config(),
+            &mut state.frontend,
+        );
         return true;
     }
     false
@@ -516,7 +619,9 @@ pub(super) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) ->
                 state.renderer.render_height(&state.frontend.screen) as i32,
             )
         });
-        if let Some(control) = Layout::new(width, height).hit(page.tab, point) {
+        if let Some(control) =
+            Layout::new(width, height).hit(page.tab, point, page.scroll_top, keyboard)
+        {
             activate(state, control);
         } else if page.recording() {
             state.frontend.controller_dialog.as_mut().unwrap().capture = None;
@@ -524,7 +629,11 @@ pub(super) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) ->
         return true;
     }
     if contains(keyboard_link(keyboard), point.0, point.1) {
-        open(&mut state.platform, state.config.game_config(), &mut state.frontend);
+        open(
+            &mut state.platform,
+            state.config.game_config(),
+            &mut state.frontend,
+        );
         return true;
     }
     false

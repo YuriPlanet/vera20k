@@ -500,6 +500,10 @@ pub(crate) struct PadInput {
     pub sample: PadSample,
     pub pressed: u64,
     pub released: u64,
+    /// Command rows pressed since the app last drained them.
+    pub actions: Vec<&'static str>,
+    /// Command rows active in the previous sample, for edge detection.
+    pub last_commands: Vec<&'static str>,
 }
 
 struct Input {
@@ -597,6 +601,7 @@ impl Input {
             let mut menu = false;
             let mut stick = (0.0, 0.0);
             let mut camera = (0.0, 0.0);
+            let mut active_commands = Vec::new();
             if !self.pad_needs_release && !pad.diagnostic {
                 // Merge mapped and physical keys before computing edges, so a
                 // pad modifier cannot clear the one still held on a keyboard.
@@ -606,6 +611,7 @@ impl Input {
                 if held != 0 {
                     for output in pad.settings.resolve(held) {
                         match output {
+                            Output::Command(id) => active_commands.push(id),
                             Output::Key(41) if ime_allowed => menu = true,
                             Output::Key(key) => merge(key),
                             Output::Speed => {
@@ -618,6 +624,19 @@ impl Input {
                 }
                 stick = (pad.settings.filter(0, lx), -pad.settings.filter(0, ly));
                 camera = (pad.settings.filter(1, rx), -pad.settings.filter(1, ry));
+            }
+            // Diagnostics owns the pad and the release gate swallows the exit
+            // press, so neither may leak a command into the paused game.
+            if self.pad_needs_release || pad.diagnostic || !focused {
+                pad.actions.clear();
+                pad.last_commands.clear();
+            } else {
+                for id in active_commands.iter().copied() {
+                    if !pad.last_commands.contains(&id) {
+                        pad.actions.push(id);
+                    }
+                }
+                pad.last_commands = active_commands;
             }
             (clicks, fast, menu, stick, camera)
         };

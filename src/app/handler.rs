@@ -3879,6 +3879,35 @@ impl ApplicationHandler for App {
             {
                 Self::apply_horizon_touch_pan(state);
                 crate::app::input::controller::poll(state);
+                // Switch command rows: pad chords dispatch the same hotkey
+                // commands as keys. The mapping page suppresses the queue
+                // itself; paused or locked sessions drop the edge just like a
+                // keyboard hotkey would.
+                let actions = state.platform.window.horizon_take_pad_actions();
+                if !actions.is_empty()
+                    && state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
+                    && !state.match_state.local_paused()
+                    && !crate::app::input::campaign_input::is_locked(&state.match_state)
+                {
+                    for id in actions {
+                        let Some(metadata) =
+                            crate::app::input::hotkeys::catalog::registered_commands()
+                                .iter()
+                                .find(|metadata| metadata.ini_name == id)
+                        else {
+                            continue;
+                        };
+                        crate::app::input::dispatch::handle_hotkey_pressed(
+                            state,
+                            crate::app::input::hotkeys::HotkeyResolution::Command(
+                                metadata.command,
+                            ),
+                            // The key only reaches developer chords, which pad
+                            // rows never target; match the HUD's placeholder.
+                            winit::keyboard::KeyCode::F24,
+                        );
+                    }
+                }
             }
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while

@@ -189,6 +189,12 @@ impl PlatformWindow {
     }
 
     #[cfg(target_os = "horizon")]
+    pub(crate) fn horizon_take_pad_actions(&self) -> Vec<&'static str> {
+        self.winit()
+            .map_or_else(Vec::new, |window| window.horizon_take_pad_actions())
+    }
+
+    #[cfg(target_os = "horizon")]
     pub(crate) fn request_ime_open(&self) {
         if let Some(window) = self.winit() {
             window.request_ime_open();

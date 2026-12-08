@@ -41,6 +41,9 @@ pub struct Chord {
 }
 
 impl Chord {
+    /// Saved value for an action the player deliberately left unbound.
+    pub const PROFILE_UNBOUND: &'static str = "none";
+
     pub const fn new(trigger: u8, prefix: Option<u8>) -> Self {
         Self { trigger, prefix }
     }
@@ -55,6 +58,19 @@ impl Chord {
             return None;
         }
         Some(Self::new(trigger, prefix))
+    }
+
+    /// Three-state profile parse: `None` keeps the factory default, while
+    /// `Some(None)` is an explicit unbind written by the settings page.
+    pub fn parse_profile(value: &str) -> Option<Option<Self>> {
+        let value = value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        if value.eq_ignore_ascii_case(Self::PROFILE_UNBOUND) {
+            return Some(None);
+        }
+        Self::parse(value).map(Some)
     }
 
     pub fn profile_value(self) -> String {
@@ -92,27 +108,42 @@ pub enum Output {
     Key(u16),
     Click(u32),
     Speed,
+    /// In-game hotkey command, named by its stable catalog `ini_name`. The app
+    /// dispatches these through the same path as a keyboard hotkey.
+    Command(&'static str),
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Action {
     pub key: &'static str,
-    pub default: Chord,
+    pub default: Option<Chord>,
     pub output: Output,
 }
 
 const fn action(key: &'static str, trigger: u8, prefix: Option<u8>, output: Output) -> Action {
     Action {
         key,
-        default: Chord::new(trigger, prefix),
+        default: Some(Chord::new(trigger, prefix)),
         output,
+    }
+}
+
+const fn command(key: &'static str) -> Action {
+    Action {
+        key,
+        default: None,
+        output: Output::Command(key),
     }
 }
 
 // Chords win over a single action on their trigger. When two prefixes are
 // held, the first matching chord wins. Keep create, select, scatter/guard in
 // this order so the default retains the same simultaneous-button behavior.
-pub const ACTIONS: [Action; 22] = [
+//
+// The retail actions keep their factory chords. The extra command rows start
+// unbound and share the catalog's `ini_name`, so the settings page and the
+// VERA.INI section can name them without depending on table order.
+pub const ACTIONS: [Action; 103] = [
     action("Create1", 0, Some(8), Output::Key(108)),
     action("Create2", 1, Some(8), Output::Key(109)),
     action("Create3", 2, Some(8), Output::Key(110)),
@@ -135,13 +166,102 @@ pub const ACTIONS: [Action; 22] = [
     action("Deploy", 13, None, Output::Key(72)),
     action("AreaGuard", 14, None, Output::Key(107)),
     action("Planning", 15, None, Output::Key(83)),
+    // Camera bookmarks and view control.
+    command("Follow"),
+    command("View1"),
+    command("View2"),
+    command("View3"),
+    command("View4"),
+    command("SetView1"),
+    command("SetView2"),
+    command("SetView3"),
+    command("SetView4"),
+    command("CenterBase"),
+    command("CenterView"),
+    command("CenterOnRadarEvent"),
+    // Sidebar and tabs.
+    command("SidebarUp"),
+    command("SidebarDown"),
+    command("StructureTab"),
+    command("DefenseTab"),
+    command("UnitTab"),
+    command("InfantryTab"),
+    // Unit selection and orders.
+    command("StopObject"),
+    command("AllToCheer"),
+    command("PreviousObject"),
+    command("NextObject"),
+    command("CombatantSelect"),
+    command("HealthNav"),
+    command("VeterancyNav"),
+    command("ToggleAlliance"),
+    command("PlaceBeacon"),
+    // Control groups beyond the four chorded factory slots.
+    command("TeamCreate_5"),
+    command("TeamCreate_6"),
+    command("TeamCreate_7"),
+    command("TeamCreate_8"),
+    command("TeamCreate_9"),
+    command("TeamCreate_10"),
+    command("TeamSelect_5"),
+    command("TeamSelect_6"),
+    command("TeamSelect_7"),
+    command("TeamSelect_8"),
+    command("TeamSelect_9"),
+    command("TeamSelect_10"),
+    command("TeamAddSelect_1"),
+    command("TeamAddSelect_2"),
+    command("TeamAddSelect_3"),
+    command("TeamAddSelect_4"),
+    command("TeamAddSelect_5"),
+    command("TeamAddSelect_6"),
+    command("TeamAddSelect_7"),
+    command("TeamAddSelect_8"),
+    command("TeamAddSelect_9"),
+    command("TeamAddSelect_10"),
+    command("TeamCenter_1"),
+    command("TeamCenter_2"),
+    command("TeamCenter_3"),
+    command("TeamCenter_4"),
+    command("TeamCenter_5"),
+    command("TeamCenter_6"),
+    command("TeamCenter_7"),
+    command("TeamCenter_8"),
+    command("TeamCenter_9"),
+    command("TeamCenter_10"),
+    // Taunts.
+    command("Taunt_1"),
+    command("Taunt_2"),
+    command("Taunt_3"),
+    command("Taunt_4"),
+    command("Taunt_5"),
+    command("Taunt_6"),
+    command("Taunt_7"),
+    command("Taunt_8"),
+    // VERA conveniences.
+    command("SuperweaponTimers"),
+    command("GuardZone"),
+    command("Ferry"),
+    command("FormationLock"),
+    command("RotatePrimary"),
+    command("ConvenienceHelp"),
+    command("ToggleHdArt"),
+    command("RelationColors"),
+    command("TeamColours"),
+    command("AutoLoad"),
+    // Ares enhancements (only take effect when Ares is active).
+    command("TogglePower"),
+    command("FPSCounter"),
+    // Remaining retail actions.
+    command("Delete"),
+    command("ScreenCapture"),
 ];
 
 pub const MAX_DEAD_ZONE: u8 = 60;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PadSettings {
-    bindings: [Chord; ACTIONS.len()],
+    bindings: [Option<Chord>; ACTIONS.len()],
     pub dead_zones: [u8; 2],
 }
 
@@ -155,12 +275,13 @@ impl Default for PadSettings {
 }
 
 impl PadSettings {
-    pub fn binding(&self, action: usize) -> Chord {
+    pub fn binding(&self, action: usize) -> Option<Chord> {
         self.bindings[action]
     }
 
-    /// Exchange the previous owner on collision. An unordered physical pair
-    /// has one owner even when it was recorded in the opposite order.
+    /// Take the chord for `action`, clearing whoever held it before. An
+    /// unordered physical pair has one owner even when it was recorded in the
+    /// opposite order. Returns the displaced action so the page can warn.
     pub fn bind(&mut self, action: usize, chord: Chord) -> Option<usize> {
         let conflict = self
             .bindings
@@ -168,25 +289,39 @@ impl PadSettings {
             .enumerate()
             .find_map(|(index, current)| {
                 (index != action
-                    && (*current == chord
-                        || (current.prefix == Some(chord.trigger)
-                            && chord.prefix == Some(current.trigger))))
+                    && current.is_some_and(|current| {
+                        current == chord
+                            || (current.prefix == Some(chord.trigger)
+                                && chord.prefix == Some(current.trigger))
+                    }))
                 .then_some(index)
             });
         if let Some(index) = conflict {
-            self.bindings[index] = self.bindings[action];
+            self.bindings[index] = None;
         }
-        self.bindings[action] = chord;
+        self.bindings[action] = Some(chord);
         conflict
     }
 
-    /// Apply saved rows together so parsing a valid swap never swaps twice.
-    /// Invalid or duplicate rows fall back through the normal conflict rule.
-    pub fn from_profile(bindings: [Option<Chord>; ACTIONS.len()], dead_zones: [u8; 2]) -> Self {
+    pub fn unbind(&mut self, action: usize) {
+        self.bindings[action] = None;
+    }
+
+    /// Apply saved rows together so parsing a valid displacement never clears
+    /// twice. `None` keeps the factory default, `Some(None)` is an explicit
+    /// unbind, and duplicate rows fall back through the normal conflict rule.
+    pub fn from_profile(
+        bindings: [Option<Option<Chord>>; ACTIONS.len()],
+        dead_zones: [u8; 2],
+    ) -> Self {
         let mut settings = Self::default();
-        for (index, chord) in bindings.into_iter().enumerate() {
-            if let Some(chord) = chord {
-                settings.bind(index, chord);
+        for (index, binding) in bindings.into_iter().enumerate() {
+            match binding {
+                None => {}
+                Some(None) => settings.bindings[index] = None,
+                Some(Some(chord)) => {
+                    settings.bind(index, chord);
+                }
             }
         }
         settings.dead_zones = dead_zones.map(|value| value.min(MAX_DEAD_ZONE));
@@ -201,7 +336,7 @@ impl PadSettings {
 
     pub(crate) fn resolve(&self, held: u64) -> impl Iterator<Item = Output> + '_ {
         // Select the first held chord for each trigger, then fill in remaining
-        // triggers with their single-button mappings.
+        // triggers with their single-button mappings. Unbound actions skip.
         let mut used = 0;
         [true, false]
             .into_iter()
@@ -210,6 +345,7 @@ impl PadSettings {
                     .iter()
                     .zip(ACTIONS)
                     .filter_map(move |(chord, action)| {
+                        let chord = (*chord)?;
                         (chord.prefix.is_some() == chorded && chord.held(held))
                             .then_some((chord.trigger, action.output))
                     })
@@ -230,22 +366,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remapped_chord_and_swapped_button_drive_runtime_outputs() {
+    fn remapped_chord_displaces_the_previous_owner() {
         let mut settings = PadSettings::default();
+        // Bind LeftClick to Up; Deploy held Up and loses it.
         assert_eq!(settings.bind(10, Chord::new(13, None)), Some(19));
+        assert_eq!(settings.binding(10), Some(Chord::new(13, None)));
+        assert_eq!(settings.binding(19), None);
         assert_eq!(
             settings.resolve(1 << 13).collect::<Vec<_>>(),
             [Output::Click(1)]
         );
-        assert_eq!(settings.resolve(1).collect::<Vec<_>>(), [Output::Key(72)]);
+        // A no longer maps to Deploy because the displaced action is unbound.
+        assert!(settings.resolve(1).next().is_none());
         assert_eq!(
             settings.resolve(1 | (1 << 8)).collect::<Vec<_>>(),
             [Output::Key(108)]
         );
-        let saved = settings
-            .bindings
-            .map(|chord| Chord::parse(&chord.profile_value()));
+        let saved = settings.bindings.map(|chord| {
+            Some(chord.map(|chord| Chord::parse(&chord.profile_value()).expect("round trip")))
+        });
         assert_eq!(PadSettings::from_profile(saved, [15, 15]), settings);
+    }
+
+    #[test]
+    fn explicit_unbind_survives_the_profile_round_trip() {
+        let cleared = [Some(None); ACTIONS.len()];
+        let settings = PadSettings::from_profile(cleared, [15, 15]);
+        assert_eq!(settings.binding(0), None);
+        assert!(settings.resolve(BUTTON_MASK).next().is_none());
+        let saved = settings.bindings.map(|chord| {
+            Some(chord.map(|chord| Chord::parse(&chord.profile_value()).expect("round trip")))
+        });
+        assert_eq!(PadSettings::from_profile(saved, [15, 15]), settings);
+    }
+
+    #[test]
+    fn missing_profile_rows_keep_the_factory_defaults() {
+        assert_eq!(
+            PadSettings::from_profile([None; ACTIONS.len()], [15, 15]),
+            PadSettings::default()
+        );
+        assert_eq!(ACTIONS[22].default, None);
     }
 
     #[test]

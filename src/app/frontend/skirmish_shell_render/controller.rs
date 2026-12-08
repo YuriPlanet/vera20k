@@ -1,31 +1,45 @@
-//! Switch input diagnostics. Its layout also owns the pointer hit targets.
-use super::chrome::push_solid_rect;
-use super::in_game_shell::{self, InGameShellFrame, ShellFrameArt, ShellFrameCursor};
+//! Switch input diagnostics, painted with the shell's own control art: the
+//! keyboard page's background and right panel, its MNBTTN buttons, its native
+//! list box and its group and sunken frames. Its layout also owns the pointer
+//! hit targets.
+use super::chrome::{
+    push_ownerdraw_two_pixel_bevel_frame, push_rect_outline, push_right_panel_button_shp,
+    push_solid_rect,
+};
+use super::controls::list_view_controls;
+use super::gui_paint::{
+    FrameArt, SideButtons, TextLook, button_text_rect, push_frame, push_side_button,
+};
+use super::in_game_shell::{
+    self, InGameShellFrame, InGameShellGeometry, ShellFrameArt, ShellFrameCursor,
+};
+use super::{
+    OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68, OWNERDRAW_BEVEL_LIGHT_RGB_FROM_PACKED_00C5BEA7,
+    OWNERDRAW_SELECTED_RGB_FROM_DAT_00AC4604_PACKED_000000FF, SHELL_CONTROL_DEPTH,
+    SHELL_CONTROL_TEXT_DEPTH, SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB,
+};
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::controller::{ControllerPage, Layout, Tab, action_label};
+use crate::app::input::controller::{
+    ControllerPage, Layout, MAPPING_ROWS, MAPPING_VISIBLE, Tab, action_label, keyboard_link,
+};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::i18n::tr;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
+use crate::render::shell_paint::{self, ModalButton, ModalDepths};
 use crate::render::shell_text::{ShellTextDraw, TextRect, draw_in_rect_scaled};
+use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
 use crate::ui::shell::geom::{RectPx, ShellAlign};
+use crate::ui::shell::pause_menu::PauseMenuButtonState;
+use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 use winit::platform::horizon::{ACTIONS, BUTTONS};
-
-const BORDER: [f32; 3] = [0.17, 0.26, 0.30];
-const PANEL: [f32; 3] = [0.035, 0.065, 0.085];
-const BUTTON: [f32; 3] = [0.085, 0.14, 0.17];
-const SELECTED: [f32; 3] = [0.13, 0.32, 0.36];
-const EQUIPMENT: [f32; 3] = [0.07, 0.19, 0.20];
-const MUTED: [f32; 3] = [0.66, 0.74, 0.76];
-const WHITE: [f32; 3] = [0.93, 0.96, 0.96];
-const TEAL: [f32; 3] = [0.31, 0.92, 0.76];
-const AMBER: [f32; 3] = [0.96, 0.73, 0.36];
 
 struct Paint<'a> {
     layout: Layout,
-    atlas: &'a crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
+    atlas: &'a SkirmishShellChromeAtlas,
     font: &'a BitFont,
     controls: Vec<SpriteInstance>,
     texts: Vec<ShellTextDraw>,
@@ -36,145 +50,269 @@ impl Paint<'_> {
         push_solid_rect(&mut self.controls, self.atlas, rect, rgb, depth);
     }
 
-    fn text(&mut self, rect: RectPx, text: &str, color: [f32; 3], centered: bool) {
-        let mut align = ShellAlign::SINGLE_LINE | ShellAlign::V_CENTER;
-        if centered {
-            align = align | ShellAlign::H_CENTER;
-        }
+    fn text(&mut self, rect: RectPx, text: &str, color: [f32; 3], align: ShellAlign) {
         self.texts.push(draw_in_rect_scaled(
             self.font,
             text,
             TextRect::of(rect),
             color,
-            align,
+            align | ShellAlign::SINGLE_LINE | ShellAlign::V_CENTER,
             [0.0; 2],
-            0.2,
+            SHELL_CONTROL_TEXT_DEPTH,
             self.layout.scale.factor(),
         ));
     }
 
-    fn button(&mut self, rect: RectPx, label: &str, active: bool) {
-        self.rect(rect, if active { SELECTED } else { BUTTON }, 0.45);
-        self.text(rect, label, if active { TEAL } else { WHITE }, true);
+    /// An owner-draw type-3 button (MNBTTN) with the in-game dialogs' type-2
+    /// caption, as the keyboard page's Assign and Reset All.
+    fn button(&mut self, rect: RectPx, label: &str, pressed: bool) {
+        let button = ModalButton {
+            rect,
+            pressed,
+            enabled: true,
+        };
+        self.controls.extend(shell_paint::paint_modal_sprites(
+            None,
+            super::type3_button_frames(self.atlas),
+            rect,
+            &[button],
+            self.layout.scale,
+            ModalDepths {
+                background: SHELL_CONTROL_DEPTH,
+                button: SHELL_CONTROL_DEPTH,
+                text: SHELL_CONTROL_TEXT_DEPTH,
+            },
+        ));
+        self.text(
+            button_text_rect(rect, pressed),
+            label,
+            SHELL_LABEL_TEXT_RGB,
+            ShellAlign::H_CENTER,
+        );
+    }
+
+    /// A framed plate with a centred caption, for the buttons the MNBTTN art
+    /// is wider than.
+    fn plate(&mut self, rect: RectPx, label: &str) {
+        self.rect(rect, SHELL_MODAL_PANEL_RGB, SHELL_CONTROL_DEPTH);
+        push_ownerdraw_two_pixel_bevel_frame(
+            &mut self.controls,
+            self.atlas,
+            rect,
+            SHELL_CONTROL_DEPTH,
+        );
+        self.text(rect, label, SHELL_LABEL_TEXT_RGB, ShellAlign::H_CENTER);
     }
 
     fn testing(&mut self, page: &ControllerPage) {
         let l = self.layout;
         for (index, (id, label)) in BUTTONS.iter().enumerate() {
-            let rect = l.rect(
-                56 + (index % 5) as i32 * 138,
-                177 + (index / 5) as i32 * 68,
-                128,
-                56,
-            );
+            let rect = l.test_button(index);
             let mask = 1 << id;
             let held = page.sample.held & mask != 0;
+            // The art itself shows the press; the caption under it keeps the
+            // edge the sample carried.
+            self.button(rect, label, held);
             let edge = if held || (page.pressed & mask != 0 && page.released & mask == 0) {
-                Some(("VERA:PadPressed", TEAL))
+                Some(("VERA:PadPressed", SHELL_LABEL_TEXT_RGB))
             } else if page.released & mask != 0 {
-                Some(("VERA:PadReleased", AMBER))
+                Some((
+                    "VERA:PadReleased",
+                    OWNERDRAW_BEVEL_LIGHT_RGB_FROM_PACKED_00C5BEA7,
+                ))
             } else {
                 None
             };
-            self.rect(rect, if held { SELECTED } else { BUTTON }, 0.45);
-            self.text(
-                RectPx::new(rect.x, rect.y, rect.w, rect.h * 3 / 5),
-                label,
-                WHITE,
-                true,
-            );
             if let Some((status, color)) = edge {
                 self.text(
-                    RectPx::new(rect.x, rect.y + rect.h * 3 / 5, rect.w, rect.h * 2 / 5),
+                    RectPx::new(rect.x, rect.y + rect.h, rect.w, 20),
                     &tr(status),
                     color,
-                    true,
+                    ShellAlign::H_CENTER,
                 );
             }
         }
     }
 
-    fn mapping(&mut self, page: &ControllerPage) {
+    fn mapping(&mut self, page: &ControllerPage, strings: &Strings) {
         let l = self.layout;
-        for index in 0..ACTIONS.len() {
-            let rect = l.row(index);
-            let padding = (10.0 * l.scale.factor()).round() as i32;
-            let key_width = rect.w * 2 / 5;
-            let selected = index == page.selected;
-            self.rect(rect, if selected { SELECTED } else { BUTTON }, 0.45);
+        // The list's own frame and scrollbar, as the keyboard page's command
+        // list; the two columns are its rows, laid out by the page.
+        let geometry = ShellListGeometry::with_visible_rows(
+            l.list(),
+            ACTIONS.len(),
+            MAPPING_VISIBLE,
+            page.scroll_top,
+            ListMetrics::scaled(l.scale),
+        );
+        list_view_controls(
+            &mut self.controls,
+            self.atlas,
+            geometry,
+            (None, page.scroll_top, None),
+            l.scale,
+        );
+        let first = page.scroll_top + 1;
+        let last = (page.scroll_top + MAPPING_VISIBLE).min(ACTIONS.len());
+        self.text(
+            l.range(),
+            &format!("{first}-{last} / {}", ACTIONS.len()),
+            SHELL_LABEL_TEXT_RGB,
+            ShellAlign::H_RIGHT,
+        );
+        let padding = (4.0 * l.scale.factor()).round() as i32;
+        let key_width = l.row(0).w * 2 / 5;
+        for position in 0..MAPPING_VISIBLE {
+            let index = page.scroll_top + position;
+            if index >= ACTIONS.len() {
+                break;
+            }
+            let rect = l.row(position);
+            if index == page.selected {
+                self.rect(
+                    rect,
+                    OWNERDRAW_SELECTED_RGB_FROM_DAT_00AC4604_PACKED_000000FF,
+                    SHELL_CONTROL_DEPTH - 0.00001,
+                );
+            }
             self.text(
                 RectPx::new(
                     rect.x + padding,
                     rect.y,
-                    rect.w - key_width - padding,
+                    rect.w - key_width - 2 * padding,
                     rect.h,
                 ),
-                &action_label(index),
-                WHITE,
-                false,
+                &action_label(index, strings),
+                SHELL_LABEL_TEXT_RGB,
+                ShellAlign::NONE,
             );
-            let binding = if selected && page.recording() {
+            let binding = if index == page.selected && page.recording() {
                 tr("VERA:PadListening")
             } else {
-                page.settings.binding(index).to_string()
+                page.settings
+                    .binding(index)
+                    .map_or_else(|| tr("VERA:PadUnbound"), |chord| chord.to_string())
             };
             self.text(
-                RectPx::new(rect.x + rect.w - key_width, rect.y, key_width, rect.h),
+                RectPx::new(
+                    rect.x + rect.w - key_width,
+                    rect.y,
+                    key_width - padding,
+                    rect.h,
+                ),
                 &binding,
-                if selected { TEAL } else { MUTED },
-                true,
+                SHELL_LABEL_TEXT_RGB,
+                ShellAlign::H_RIGHT,
             );
         }
     }
 
     fn sticks(&mut self, page: &ControllerPage) {
         let l = self.layout;
+        let white = self.atlas.white_pixel;
+        let look = TextLook {
+            align: ShellAlign::NONE,
+            glyph: l.scale.factor(),
+            rgb: SHELL_LABEL_TEXT_RGB,
+        };
         for (stick, side) in ["VERA:PadLeftStick", "VERA:PadRightStick"]
             .into_iter()
             .enumerate()
         {
-            let x = 56 + stick as i32 * 345;
-            self.rect(
-                l.rect(x, 160, 337, 323),
-                if stick == page.selected {
-                    SELECTED
-                } else {
-                    BUTTON
-                },
-                0.48,
+            let group = l.stick_box(stick);
+            let x = 95 + stick as i32 * 265;
+            let caption = tr(side);
+            push_frame(
+                &mut self.controls,
+                &mut self.texts,
+                self.font,
+                white,
+                group,
+                FrameArt::Group,
+                Some((&caption, true)),
+                look,
+                l.scale,
             );
-            self.text(l.rect(x, 165, 337, 26), &tr(side), WHITE, true);
+            if stick == page.selected {
+                push_rect_outline(
+                    &mut self.controls,
+                    self.atlas,
+                    group,
+                    SHELL_LABEL_TEXT_RGB,
+                    SHELL_CONTROL_DEPTH - 0.00002,
+                );
+            }
             let [raw_x, raw_y] = page.sample.sticks[stick];
             let [filtered_x, filtered_y] = [
                 page.settings.filter(stick, raw_x),
                 page.settings.filter(stick, raw_y),
             ];
             let raw = |axis| (f64::from(axis) / 32767.0).clamp(-1.0, 1.0);
-            let (cx, cy, radius) = (x + 168, 282, 82);
-            let dz = i32::from(page.settings.dead_zones[stick]) * radius / 100;
-            self.rect(
-                l.rect(cx - radius, cy - radius, 2 * radius, 2 * radius),
-                PANEL,
-                0.43,
+            let (cx, cy, radius) = (x + 125, 232, 74);
+            let scope = l.rect(cx - radius, cy - radius, 2 * radius, 2 * radius);
+            push_frame(
+                &mut self.controls,
+                &mut self.texts,
+                self.font,
+                white,
+                scope,
+                FrameArt::Plain { outer_light: true },
+                None,
+                look,
+                l.scale,
             );
-            self.rect(l.rect(cx - radius, cy, 2 * radius, 1), BORDER, 0.39);
-            self.rect(l.rect(cx, cy - radius, 1, 2 * radius), BORDER, 0.39);
-            self.rect(l.rect(cx - dz, cy - dz, dz * 2, dz * 2), EQUIPMENT, 0.40);
+            let dark = OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68;
+            self.rect(
+                l.rect(cx - radius, cy, 2 * radius, 1),
+                dark,
+                SHELL_CONTROL_DEPTH,
+            );
+            self.rect(
+                l.rect(cx, cy - radius, 1, 2 * radius),
+                dark,
+                SHELL_CONTROL_DEPTH,
+            );
+            let dz = i32::from(page.settings.dead_zones[stick]) * radius / 100;
+            if dz > 0 {
+                self.rect(
+                    l.rect(cx - dz, cy - dz, dz * 2, dz * 2),
+                    SHELL_MODAL_PANEL_RGB,
+                    SHELL_CONTROL_DEPTH - 0.00001,
+                );
+            }
             let marker = |sx: f64, sy: f64, size: i32| {
                 let dx = (sx * f64::from(radius - 5)).round() as i32;
                 let dy = (sy * f64::from(radius - 5)).round() as i32;
                 l.rect(cx + dx - size / 2, cy - dy - size / 2, size, size)
             };
-            self.rect(marker(raw(raw_x), raw(raw_y), 14), AMBER, 0.33);
-            self.rect(marker(filtered_x, filtered_y, 7), TEAL, 0.30);
+            self.rect(
+                marker(raw(raw_x), raw(raw_y), 12),
+                OWNERDRAW_BEVEL_LIGHT_RGB_FROM_PACKED_00C5BEA7,
+                SHELL_CONTROL_DEPTH - 0.00003,
+            );
+            self.rect(
+                marker(filtered_x, filtered_y, 7),
+                SHELL_LABEL_TEXT_RGB,
+                SHELL_CONTROL_DEPTH - 0.00004,
+            );
             for (row, (key, ax, ay, color)) in [
-                ("VERA:PadRaw", raw(raw_x), raw(raw_y), AMBER),
-                ("VERA:PadFiltered", filtered_x, filtered_y, TEAL),
+                (
+                    "VERA:PadRaw",
+                    raw(raw_x),
+                    raw(raw_y),
+                    OWNERDRAW_BEVEL_LIGHT_RGB_FROM_PACKED_00C5BEA7,
+                ),
+                (
+                    "VERA:PadFiltered",
+                    filtered_x,
+                    filtered_y,
+                    SHELL_LABEL_TEXT_RGB,
+                ),
                 (
                     "VERA:PadPeak",
                     raw(page.peak[stick][0]),
                     raw(page.peak[stick][1]),
-                    MUTED,
+                    OWNERDRAW_BEVEL_LIGHT_RGB_FROM_PACKED_00C5BEA7,
                 ),
             ]
             .into_iter()
@@ -187,20 +325,20 @@ impl Paint<'_> {
                     ay * 100.0
                 );
                 self.text(
-                    l.rect(x, 371 + row as i32 * 20, 337, 20),
+                    l.rect(x, 316 + row as i32 * 20, 250, 20),
                     &label,
                     color,
-                    true,
+                    ShellAlign::H_CENTER,
                 );
             }
-            self.button(l.dead_zone(stick, -1), "−", false);
+            self.plate(l.dead_zone(stick, -1), "\u{2212}");
             self.text(
-                l.rect(x + 143, 440, 99, 34),
+                l.rect(x + 86, 384, 78, 26),
                 &format!("{}%", page.settings.dead_zones[stick]),
-                WHITE,
-                true,
+                SHELL_LABEL_TEXT_RGB,
+                ShellAlign::H_CENTER,
             );
-            self.button(l.dead_zone(stick, 1), "+", false);
+            self.plate(l.dead_zone(stick, 1), "+");
         }
     }
 }
@@ -220,15 +358,33 @@ pub(super) fn render<R>(
     saved_games: &crate::app::saved_games_page::SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
-    shell: Option<(i32, i32)>,
+    shell: Option<InGameShellGeometry>,
     page: &ControllerPage,
+    strings: &Strings,
 ) -> anyhow::Result<()> {
-    let layout = Layout::new(
-        renderer.render_width(&frontend.screen) as i32,
-        renderer.render_height(&frontend.screen) as i32,
+    let (width, height) = shell.map_or(
+        (
+            renderer.render_width(&frontend.screen) as i32,
+            renderer.render_height(&frontend.screen) as i32,
+        ),
+        |shell| (shell.width, shell.height),
     );
-    let layout = shell.map_or(layout, |(w, h)| Layout::new(w, h));
+    let layout = Layout::new(width, height);
     let Some(atlas) = shell_art.skirmish_chrome() else {
+        return Ok(());
+    };
+    let rules =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime);
+    // The keyboard page's own frame: its heading, right panel and Back.
+    let Some(keyboard) = crate::app::input::keyboard::layout(
+        platform,
+        renderer,
+        frontend,
+        shell_layout,
+        match_state,
+        rules,
+        settings,
+    ) else {
         return Ok(());
     };
     let mut paint = Paint {
@@ -238,24 +394,35 @@ pub(super) fn render<R>(
         controls: Vec::new(),
         texts: Vec::new(),
     };
-    paint.rect(layout.rect(39, 41, 720, 536), BORDER, 0.59);
-    paint.rect(layout.rect(41, 43, 716, 532), PANEL, 0.58);
+    // The family page's right-panel title, and the dialog's own heading.
     paint.text(
-        layout.rect(56, 50, 680, 42),
+        keyboard.title,
         &tr("VERA:PadTitle"),
-        WHITE,
-        false,
+        SHELL_LABEL_TEXT_RGB,
+        ShellAlign::PANEL_TITLE,
+    );
+    let tab_label = match page.tab {
+        Tab::Test => "VERA:PadTest",
+        Tab::Mapping => "VERA:PadMapping",
+        Tab::Sticks => "VERA:PadSticks",
+    };
+    paint.text(
+        keyboard.labels[3].1,
+        &format!("{} - {}", tr("VERA:PadTitle"), tr(tab_label)),
+        SHELL_LABEL_TEXT_RGB,
+        ShellAlign::H_CENTER,
     );
     for (index, (tab, label)) in Tab::ALL
         .into_iter()
         .zip(["VERA:PadTest", "VERA:PadMapping", "VERA:PadSticks"])
         .enumerate()
     {
+        // The open tab shows pressed, as a held native button.
         paint.button(layout.tab(index), &tr(label), page.tab == tab);
     }
     match page.tab {
         Tab::Test => paint.testing(page),
-        Tab::Mapping => paint.mapping(page),
+        Tab::Mapping => paint.mapping(page, strings),
         Tab::Sticks => paint.sticks(page),
     }
     let hint = if page.recording() {
@@ -270,17 +437,87 @@ pub(super) fn render<R>(
         };
         tr(label)
     };
-    paint.text(layout.rect(56, 491, 682, 28), &hint, MUTED, false);
+    paint.text(layout.hint(), &hint, SHELL_LABEL_TEXT_RGB, ShellAlign::NONE);
     let reset = if page.tab == Tab::Sticks {
         "VERA:PadResetPeak"
     } else {
         "VERA:PadDefaults"
     };
-    for (index, key) in [reset, "VERA:PadSave", "VERA:PadKeyboard", "VERA:PadBack"]
-        .into_iter()
-        .enumerate()
-    {
+    for (index, key) in [reset, "VERA:PadSave"].into_iter().enumerate() {
         paint.button(layout.footer(index), &tr(key), false);
+    }
+    let mut side = None;
+    let mut art = if let Some(shell) = shell.as_ref() {
+        let Some(sidebar) =
+            crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
+        else {
+            return Ok(());
+        };
+        side = Some(SideButtons {
+            frames: sidebar.in_game_shell.buttons,
+            theme: crate::app::presentation::sidebar_render::current_sidebar_theme(
+                match_state,
+                rules,
+            ),
+            clip: RectPx::new(0, 0, width, height),
+        });
+        in_game_shell::background_instances(
+            renderer,
+            shell_art,
+            shell_layout,
+            match_state,
+            rules,
+            sidebar,
+            shell,
+        )
+    } else {
+        super::launcher_options::launcher_background_instances(
+            atlas,
+            width as u32,
+            height as u32,
+            layout.scale,
+        )
+    };
+    // The right panel's column: the keyboard page's button above Back, in the
+    // same art the keyboard page gives its own.
+    for (rect, label) in [
+        (keyboard_link(keyboard), tr("VERA:PadKeyboard")),
+        (keyboard.back, tr("VERA:PadBack")),
+    ] {
+        if let Some(side) = side {
+            push_side_button(
+                &mut art,
+                &mut paint.texts,
+                paint.font,
+                side,
+                rect,
+                Some(&label),
+                PauseMenuButtonState {
+                    pressed: false,
+                    highlighted: false,
+                    enabled: true,
+                },
+                layout.scale.factor(),
+            );
+        } else {
+            push_right_panel_button_shp(
+                &mut paint.controls,
+                atlas,
+                rect,
+                vera20k_gui::shell::button::ButtonVisual {
+                    pressed: false,
+                    highlighted: false,
+                },
+                false,
+                SHELL_CONTROL_DEPTH,
+            );
+            paint.text(
+                button_text_rect(rect, false),
+                &label,
+                SHELL_LABEL_TEXT_RGB,
+                ShellAlign::H_CENTER,
+            );
+        }
     }
     in_game_shell::render_shell_frame(
         platform,
@@ -298,7 +535,7 @@ pub(super) fn render<R>(
         encoder,
         destination,
         InGameShellFrame {
-            art: Vec::new(),
+            art,
             controls: paint.controls,
             texts: paint.texts,
             label: "Switch Controller",
@@ -306,7 +543,7 @@ pub(super) fn render<R>(
         if shell.is_some() {
             ShellFrameArt::Sidebar
         } else {
-            ShellFrameArt::Clear
+            ShellFrameArt::Launcher
         },
         Default::default(),
         ShellFrameCursor::Visible,

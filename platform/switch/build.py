@@ -27,7 +27,7 @@ WGPU_ARCHIVES = {
     "wgpu-hal": "b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58",
     "wgpu-core-deps-windows-linux-android": "7586165fd5f6d881cb9ce4bb71f40d6caab2c0f1837e3fc1d9788a197fb6004f",
 }
-CLIENT_VERSION = "0.0.30"
+CLIENT_VERSION = "0.1.0"
 PROFILE_TITLE_ID = "0100f5255645c000"
 PROFILE_NRO = "sdmc:/switch/vera20k-profile/vera20k-client-profile.nro"
 os.environ["VERA20K_SWITCH_VERSION"] = CLIENT_VERSION

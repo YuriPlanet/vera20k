@@ -26,6 +26,8 @@ pub(crate) enum SaveMigrationError {
     Convert(#[from] MigrationError),
     #[error("could not write the converted save: {0}")]
     Write(#[source] io::Error),
+    #[error("could not write the converted save: {0}")]
+    WriteNewSlot(#[source] io::Error),
 }
 
 impl From<super::SaveWriteError> for SaveMigrationError {
@@ -62,6 +64,9 @@ impl SaveMigrationError {
                 "VERA:SaveConversionSlotHelp"
             }
             Self::Write(_) => "VERA:SaveConversionWriteFailed",
+            // A new slot has no slot to pick again, so the slot help would
+            // only misdescribe a plain write failure.
+            Self::WriteNewSlot(_) => "VERA:SaveConversionWriteFailed",
             Self::Unsupported | Self::Header(_) | Self::Convert(_) => "VERA:SaveConversionFailed",
         }
     }
@@ -149,7 +154,18 @@ impl SaveRepository {
                     Self::replace_converted_slot(target, &backups.join("replaced"), &id, || {
                         #[cfg(target_os = "horizon")]
                         {
-                            std::fs::rename(stage, target)
+                            let result = std::fs::rename(stage, target);
+                            if result.is_err() {
+                                // `fsdev_translate_error` reports most FS results
+                                // as EIO, so the device's own result is what
+                                // tells a refused rename apart.
+                                super::log_save_failure(
+                                    &format!("rename from {}", stage.display()),
+                                    target,
+                                    0,
+                                );
+                            }
+                            result
                         }
                         #[cfg(not(target_os = "horizon"))]
                         {
@@ -161,13 +177,20 @@ impl SaveRepository {
             }
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             Some(_) => return Err(SaveMigrationError::Unsupported),
-            None => self.write_player_slot(
-                None,
-                Some(&filename_part),
-                header.tick,
-                now.as_secs(),
-                &converted,
-            )?,
+            None => self
+                .write_player_slot(
+                    None,
+                    Some(&filename_part),
+                    header.tick,
+                    now.as_secs(),
+                    &converted,
+                )
+                .map_err(|error| match SaveMigrationError::from(error) {
+                    // The slot help asks for another slot, which only fits an
+                    // overwrite whose target went away.
+                    SaveMigrationError::Write(error) => SaveMigrationError::WriteNewSlot(error),
+                    other => other,
+                })?,
         };
         log::info!(
             "Converted save {} to {}; original backup: {}",

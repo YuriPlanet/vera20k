@@ -507,6 +507,12 @@ impl Window {
         self.window.take_pad_sample()
     }
 
+    /// Command rows pressed since the previous frame, named by catalog
+    /// `ini_name`. Diagnostics mode never fills this queue.
+    pub fn horizon_take_pad_actions(&self) -> Vec<&'static str> {
+        self.window.take_pad_actions()
+    }
+
     /// Create a new [`WindowAttributes`] which allows modifying the window's attributes before
     /// creation.
     #[inline]

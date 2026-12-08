@@ -520,10 +520,16 @@ impl SaveRepository {
             trimmed
                 .chars()
                 .take(64)
-                .map(|ch| match ch {
-                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-                    ch if ch.is_control() => '_',
-                    ch => ch,
+                .filter_map(|ch| match ch {
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => Some('_'),
+                    ch if ch.is_control() => Some('_'),
+                    // The SD card refuses to create a file whose name is not
+                    // ASCII (`0x202` `PathNotFound`), so a Horizon slot keeps
+                    // only ASCII in its name. The description itself stays in
+                    // the save header, which is what the browser displays.
+                    #[cfg(target_os = "horizon")]
+                    ch if !ch.is_ascii() => None,
+                    ch => Some(ch),
                 })
                 .collect(),
         )
@@ -542,7 +548,7 @@ impl SaveRepository {
             self.overwrite_existing(path, bytes)?;
             return Ok(path.to_owned());
         }
-        let filename = match filename_part {
+        let filename = match filename_part.filter(|name| !name.is_empty()) {
             Some(name) => format!("save_{name}_tick{tick}_{timestamp}.bin"),
             None => format!("save_tick{tick}_{timestamp}.bin"),
         };
@@ -592,6 +598,13 @@ impl SaveRepository {
         let bytes = packed.as_deref().unwrap_or(bytes);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let bytes = &self.stored(bytes)?;
+        // Horizon publishes a new slot by creating it directly: the staged
+        // `fsFsRenameFile` on the SD card has published names that neither
+        // this process nor the card itself could see, while a directly created
+        // file is there after one commit, as the migration backups show.
+        #[cfg(target_os = "horizon")]
+        Self::create_stored_file(&path, bytes).map_err(SaveWriteError::write_file)?;
+        #[cfg(not(target_os = "horizon"))]
         crate::util::file_system::write_new(&path, bytes).map_err(SaveWriteError::write_file)?;
         commit_save_storage(&path).map_err(SaveWriteError::write_file)?;
         Ok(path)
@@ -629,25 +642,31 @@ impl SaveRepository {
             // Deflate before writing: a snapshot is mostly terrain grids, so
             // the SD card takes a few MiB instead of 20.
             let packed = container::wrap(bytes).map_err(SaveWriteError::write_file)?;
-            let bytes = packed.as_slice();
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-                .map_err(|source| {
-                    log_save_failure("create_new open", path, bytes.len());
-                    SaveWriteError::write_file(source)
-                })?;
-            // Horizon has no working fsync; its commit makes the save durable.
-            let result = write_save_chunks(&mut file, path, bytes)
-                .and_then(|()| crate::util::file_system::sync_file(&file));
-            drop(file);
-            if let Err(source) = result {
-                let _ = crate::util::file_system::remove_file(path);
-                return Err(SaveWriteError::write_file(source));
-            }
-            Ok(())
+            Self::create_stored_file(path, packed.as_slice()).map_err(SaveWriteError::write_file)
         }
+    }
+
+    /// Create `path` with `create_new` and write already-stored `bytes` in
+    /// journal-sized chunks, removing the partial file when the write fails.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    fn create_stored_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|source| {
+                log_save_failure("create_new open", path, bytes.len());
+                source
+            })?;
+        // Horizon has no working fsync; its commit makes the save durable.
+        let result = write_save_chunks(&mut file, path, bytes)
+            .and_then(|()| crate::util::file_system::sync_file(&file));
+        drop(file);
+        if let Err(source) = result {
+            let _ = crate::util::file_system::remove_file(path);
+            return Err(source);
+        }
+        Ok(())
     }
 
     /// Only an explicit existing repository row can be replaced. Stage the

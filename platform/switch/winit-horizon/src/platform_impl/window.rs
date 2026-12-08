@@ -221,6 +221,8 @@ impl Window {
         pad.sample = Default::default();
         pad.pressed = 0;
         pad.released = 0;
+        pad.actions.clear();
+        pad.last_commands.clear();
     }
 
     pub(crate) fn set_pad_settings(&self, settings: crate::platform::horizon::PadSettings) {
@@ -230,6 +232,11 @@ impl Window {
     pub(crate) fn take_pad_sample(&self) -> (crate::platform::horizon::PadSample, u64, u64) {
         let mut pad = self.shared.pad.lock().unwrap();
         (pad.sample, std::mem::take(&mut pad.pressed), std::mem::take(&mut pad.released))
+    }
+
+    /// Command rows whose chord was pressed since the previous call.
+    pub(crate) fn take_pad_actions(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.shared.pad.lock().unwrap().actions)
     }
 
     pub fn touch_pan(&self) -> TouchPan {
