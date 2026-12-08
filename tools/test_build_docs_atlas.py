@@ -93,6 +93,13 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 "(S.supExt !== 'all' || S.supState !== 'all') && d.pillar === 'i18n'",
                 html,
             )
+            # The default Atlas list is one row per article; translations are
+            # reachable from the i18n pillar or an explicit i18n directory.
+            self.assertIn("if (S.pillar === 'all' && !S.dir && d.pillar === 'i18n') return false;", html)
+            self.assertIn(
+                "forPillars.filter(d => d.pillar !== 'i18n' || Boolean(S.dir)).length",
+                html,
+            )
             self.assertIn("function supportTagHtml", html)
             self.assertIn("data-sup-ext", html)
             self.assertIn("s-implemented", html)
