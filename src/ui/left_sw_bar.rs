@@ -52,6 +52,7 @@ pub struct LeftSwSlotInput {
 }
 
 /// Inputs for one frame of Left Support Powers sidebar layout.
+#[derive(Debug)]
 pub struct LeftSwBarInputs<'a> {
     pub enabled: bool,
     pub expanded: bool,
@@ -60,6 +61,9 @@ pub struct LeftSwBarInputs<'a> {
     pub scale_factor: f32,
     /// Global UI / sidebar scale factor.
     pub ui_scale: f32,
+    /// Minimum X in screen pixels (tactical viewport left edge, non-zero when a
+    /// custom `veraui.ini` docks the right sidebar on the left).
+    pub safe_left_x: f32,
     /// Minimum Y in screen pixels (below top-left HUD / mission messages).
     pub safe_top_y: f32,
     /// Maximum Y in screen pixels (above bottom Command Bar).
@@ -210,7 +214,8 @@ pub fn compute_layout(inputs: &LeftSwBarInputs<'_>) -> LeftSwBarLayout {
         .clamp(safe_top + 56.0, inputs.screen_size.1.max(safe_top + 56.0));
     let safe_h = (safe_bottom - safe_top).max(56.0);
 
-    // Collapsed edge pill on the left margin.
+    // Collapsed edge pill on the tactical viewport's left margin.
+    let panel_x = (inputs.safe_left_x.max(0.0) + 4.0 * ui_scale).round();
     if !inputs.expanded {
         let pill_w = (124.0 * ui_scale).max(inputs.min_pill_width).round();
         let pill_h = (26.0 * ui_scale).round();
@@ -226,7 +231,7 @@ pub fn compute_layout(inputs: &LeftSwBarInputs<'_>) -> LeftSwBarLayout {
             divider_rect: None,
             placed_slots: Vec::new(),
             toggle_rect: Rect {
-                x: (4.0 * ui_scale).round(),
+                x: panel_x,
                 y: pill_y.round(),
                 w: pill_w,
                 h: pill_h,
@@ -252,7 +257,6 @@ pub fn compute_layout(inputs: &LeftSwBarInputs<'_>) -> LeftSwBarLayout {
     let inner_avail_h = (safe_h - pad * 2.0 - header_h - header_gap).max(slot_h);
     let rows_per_col = (((inner_avail_h + gap_y) / (slot_h + gap_y)).floor() as usize).max(1);
 
-    let panel_x = (4.0 * ui_scale).round();
     let mut placed_slots = Vec::with_capacity(total_count);
     let mut zone_headers = Vec::new();
     let mut divider_rect = None;
@@ -549,6 +553,7 @@ mod tests {
             layout_mode: LeftSwLayoutMode::Split,
             scale_factor: 0.75,
             ui_scale: 1.0,
+            safe_left_x: 0.0,
             safe_top_y: 80.0,
             safe_bottom_y: 660.0,
             screen_size: (1280.0, 720.0),
@@ -602,6 +607,7 @@ mod tests {
             layout_mode: LeftSwLayoutMode::Flow,
             scale_factor: 0.75,
             ui_scale: 1.0,
+            safe_left_x: 0.0,
             safe_top_y: 80.0,
             safe_bottom_y: 620.0,
             screen_size: (1280.0, 720.0),
@@ -615,6 +621,7 @@ mod tests {
             layout_mode: LeftSwLayoutMode::Flow,
             scale_factor: 1.0,
             ui_scale: 1.0,
+            safe_left_x: 0.0,
             safe_top_y: 80.0,
             safe_bottom_y: 620.0,
             screen_size: (1280.0, 720.0),
@@ -659,6 +666,7 @@ mod tests {
             layout_mode: LeftSwLayoutMode::Split,
             scale_factor: 0.75,
             ui_scale: 1.0,
+            safe_left_x: 0.0,
             safe_top_y: 80.0,
             safe_bottom_y: 660.0,
             screen_size: (1280.0, 720.0),
@@ -697,6 +705,7 @@ mod tests {
                 layout_mode: mode,
                 scale_factor: 0.75,
                 ui_scale: 1.0,
+                safe_left_x: 0.0,
                 safe_top_y: 80.0,
                 safe_bottom_y: 660.0,
                 screen_size: (1280.0, 720.0),
@@ -737,6 +746,7 @@ mod tests {
             layout_mode: LeftSwLayoutMode::Split,
             scale_factor: 0.75,
             ui_scale: 1.0,
+            safe_left_x: 0.0,
             safe_top_y: 80.0,
             safe_bottom_y: 660.0,
             screen_size: (1280.0, 720.0),
@@ -754,5 +764,38 @@ mod tests {
         let div = layout.divider_rect.expect("split divider");
         assert!(sup_hdr.x + sup_hdr.w < div.x);
         assert!(div.x + div.w < layout.zone_headers[1].rect.x);
+
+        // Left-docked custom sidebar (`safe_left_x = 168`) shifts both expanded
+        // panel and collapsed pill cleanly into the tactical viewport.
+        let shifted = compute_layout(&LeftSwBarInputs {
+            enabled: true,
+            expanded: true,
+            layout_mode: LeftSwLayoutMode::Split,
+            scale_factor: 0.75,
+            ui_scale: 1.0,
+            safe_left_x: 168.0,
+            safe_top_y: 80.0,
+            safe_bottom_y: 660.0,
+            screen_size: (1280.0, 720.0),
+            min_zone_widths: [0.0, 0.0],
+            min_pill_width: 0.0,
+            slots: &slots,
+        });
+        assert_eq!(shifted.panel_rect.x, 172.0);
+        let shifted_pill = compute_layout(&LeftSwBarInputs {
+            enabled: true,
+            expanded: false,
+            layout_mode: LeftSwLayoutMode::Split,
+            scale_factor: 0.75,
+            ui_scale: 1.0,
+            safe_left_x: 168.0,
+            safe_top_y: 80.0,
+            safe_bottom_y: 660.0,
+            screen_size: (1280.0, 720.0),
+            min_zone_widths: [0.0, 0.0],
+            min_pill_width: 0.0,
+            slots: &slots,
+        });
+        assert_eq!(shifted_pill.toggle_rect.x, 172.0);
     }
 }

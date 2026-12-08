@@ -2016,7 +2016,7 @@ pub fn superweapon_views_for_owner(
                         };
                         let shot_display = SuperWeaponDisplay {
                             stage,
-                            draw_progress: !is_ready || inst.is_suspended,
+                            draw_progress: !is_ready,
                             status: if inst.is_suspended {
                                 Some(SuperWeaponStatus::Hold)
                             } else if is_ready {

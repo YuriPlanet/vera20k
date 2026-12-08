@@ -539,6 +539,7 @@ fn refresh_projection(
     let inputs = {
         let Some(frame) = match_state.sim_runtime.frame() else {
             match_state.match_presentation.sidebar_projection.clear();
+            match_state.match_presentation.left_sw_bar.clear_plan();
             return;
         };
         // Only a lent tick's frame can miss a type, one asked after the tick
@@ -548,6 +549,7 @@ fn refresh_projection(
         }
         let Some(inputs) = frame.scene.ui.sidebar() else {
             match_state.match_presentation.sidebar_projection.clear();
+            match_state.match_presentation.left_sw_bar.clear_plan();
             return;
         };
         std::sync::Arc::clone(inputs)
@@ -850,10 +852,11 @@ fn refresh_projection(
         sw.layout = sw_plan.0;
         sw.entries = sw_plan.1;
     }
-    match_state
-        .match_presentation
-        .left_sw_bar
-        .set_plan(left_sw_plan.0, left_sw_plan.1);
+    match_state.match_presentation.left_sw_bar.set_plan(
+        left_sw_plan.0,
+        left_sw_plan.1,
+        left_sw_plan.2,
+    );
 }
 
 /// The view a refresh retains, built from `inputs` and the projection's

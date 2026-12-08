@@ -139,8 +139,16 @@ pub(crate) fn update_sidebar_gadget_state(
         return;
     };
     let owner_iid = sim.interner().get(&owner).unwrap_or_default();
-    let superweapon_views =
-        crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner_iid);
+    let superweapon_views: Vec<_> =
+        crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner_iid)
+            .into_iter()
+            .filter(|view| {
+                !match_state
+                    .match_presentation
+                    .left_sw_bar
+                    .claims_type(sim.interner().resolve(view.type_id))
+            })
+            .collect();
     let ready = sim.interner().get(&owner).map_or([false; 2], |owner| {
         match_state
             .match_presentation

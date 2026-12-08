@@ -272,8 +272,13 @@ fn find_cursor_feedback_kind(
     }
     if match_state
         .match_presentation
-        .left_sw_bar
-        .contains_point(match_state.input.cursor_x, match_state.input.cursor_y)
+        .sidebar_projection
+        .view()
+        .is_some()
+        && match_state
+            .match_presentation
+            .left_sw_bar
+            .contains_point(match_state.input.cursor_x, match_state.input.cursor_y)
     {
         return Some(CursorFeedbackKind::Default);
     }

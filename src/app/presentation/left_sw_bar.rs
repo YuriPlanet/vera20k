@@ -64,6 +64,7 @@ pub(crate) struct LeftSwBarState {
     expanded: bool,
     layout: LeftSwBarLayout,
     entries: Vec<LeftSwRuntimeEntry>,
+    claimed: HashSet<String>,
     huds: LeftSwBarHuds,
 }
 
@@ -73,6 +74,7 @@ impl Default for LeftSwBarState {
             expanded: true,
             layout: LeftSwBarLayout::default(),
             entries: Vec::new(),
+            claimed: HashSet::new(),
             huds: LeftSwBarHuds::default(),
         }
     }
@@ -84,18 +86,31 @@ impl LeftSwBarState {
         self.expanded = true;
         self.layout = LeftSwBarLayout::default();
         self.entries.clear();
+        self.claimed.clear();
     }
 
     /// Clear active geometry when disabled or when no local house is active.
     pub(crate) fn clear_plan(&mut self) {
         self.layout = LeftSwBarLayout::default();
         self.entries.clear();
+        self.claimed.clear();
     }
 
-    /// Install the newly computed layout and slot entries.
-    pub(crate) fn set_plan(&mut self, layout: LeftSwBarLayout, entries: Vec<LeftSwRuntimeEntry>) {
+    /// Install the newly computed layout, slot entries, and claimed superweapon
+    /// section ids.
+    pub(crate) fn set_plan(
+        &mut self,
+        layout: LeftSwBarLayout,
+        entries: Vec<LeftSwRuntimeEntry>,
+        claimed: HashSet<String>,
+    ) {
         self.layout = layout;
         self.entries = entries;
+        self.claimed = claimed;
+    }
+
+    pub(crate) fn claims_type(&self, type_id: &str) -> bool {
+        self.claimed.contains(type_id)
     }
 
     pub(crate) fn is_visible(&self) -> bool {
@@ -132,6 +147,10 @@ impl LeftSwBarState {
 
     pub(crate) fn panel_rect(&self) -> Option<Rect> {
         (self.layout.visible && self.layout.expanded).then_some(self.layout.panel_rect)
+    }
+
+    pub(crate) fn toggle_rect(&self) -> Option<Rect> {
+        self.layout.visible.then_some(self.layout.toggle_rect)
     }
 }
 
@@ -229,7 +248,7 @@ pub(crate) fn expand_views_one_building_per_slot(
                     category,
                     building_id: Some(shot.building_id),
                     silo_index: Some(idx + 1),
-                    is_ready: shot.is_ready,
+                    is_ready: slot_view.can_fire,
                 });
                 expanded_views.push(slot_view);
             }
@@ -241,7 +260,7 @@ pub(crate) fn expand_views_one_building_per_slot(
                 category,
                 building_id,
                 silo_index: None,
-                is_ready: view.is_ready,
+                is_ready: view.can_fire,
             });
             expanded_views.push(view.clone());
         }
@@ -267,14 +286,12 @@ pub(crate) struct LeftSwPlanParams<'a> {
 
 fn zone_header_title(category: LeftSwCategory, count: usize) -> String {
     match category {
-        LeftSwCategory::TacticalSupport => format!(
-            "{} ({count})",
-            crate::i18n::label(None, "VERA:LeftSwSupportZone", "Support"),
-        ),
-        LeftSwCategory::LargeSuperweapon => format!(
-            "{} ({count})",
-            crate::i18n::label(None, "VERA:LeftSwSuperZone", "Super"),
-        ),
+        LeftSwCategory::TacticalSupport => {
+            format!("{} ({count})", crate::i18n::tr("VERA:LeftSwSupportZone"))
+        }
+        LeftSwCategory::LargeSuperweapon => {
+            format!("{} ({count})", crate::i18n::tr("VERA:LeftSwSuperZone"))
+        }
     }
 }
 
@@ -282,17 +299,13 @@ fn collapsed_pill_title(total_count: usize, ready_count: usize) -> String {
     if ready_count > 0 {
         format!(
             "{} {} · {} {} >>",
-            crate::i18n::label(None, "VERA:LeftSwPill", "Powers"),
+            crate::i18n::tr("VERA:LeftSwPill"),
             total_count,
-            crate::i18n::label(None, "VERA:LeftSwReadyShort", "RDY"),
+            crate::i18n::tr("VERA:LeftSwReadyShort"),
             ready_count
         )
     } else {
-        format!(
-            "{} {} >>",
-            crate::i18n::label(None, "VERA:LeftSwPill", "Powers"),
-            total_count
-        )
+        format!("{} {} >>", crate::i18n::tr("VERA:LeftSwPill"), total_count)
     }
 }
 
@@ -317,9 +330,10 @@ pub(crate) fn plan(
     let ui_scale = params.frame.scale();
 
     // Dynamic safe vertical band: stay cleanly below top-left messages/HUD
-    // and strictly above the bottom Command Bar.
+    // and strictly above the bottom Command Bar, anchored inside `tac_x`.
     let msg_bottom = (28.0 + (params.message_rows.min(4) as f32) * 19.0) * ui_scale;
-    let (_, tac_y, _, tac_h) = params.frame.tactical_rect();
+    let (tac_x, tac_y, _, tac_h) = params.frame.tactical_rect();
+    let safe_left_x = tac_x as f32;
     let safe_top_y = ((tac_y as f32) + 70.0 * ui_scale).max((tac_y as f32) + msg_bottom);
     let safe_bottom_y = ((tac_y + tac_h) as f32 - 8.0 * ui_scale).max(safe_top_y + 64.0);
 
@@ -369,6 +383,7 @@ pub(crate) fn plan(
         layout_mode,
         scale_factor,
         ui_scale,
+        safe_left_x,
         safe_top_y,
         safe_bottom_y,
         screen_size: params.screen_size,
@@ -428,8 +443,10 @@ pub(crate) fn refresh_draw_state(
                 continue;
             }
             if view.building_shots.len() >= 2 {
-                ready_total += view.building_shots.iter().filter(|s| s.is_ready).count();
-            } else if view.is_ready {
+                if view.can_fire {
+                    ready_total += view.building_shots.iter().filter(|s| s.is_ready).count();
+                }
+            } else if view.can_fire {
                 ready_total += 1;
             }
         }
@@ -457,7 +474,7 @@ pub(crate) fn refresh_draw_state(
         } else {
             entry.view = live.clone();
         }
-        if entry.view.is_ready {
+        if entry.view.can_fire {
             ready_total += 1;
             match entry.category {
                 LeftSwCategory::TacticalSupport => ready_support += 1,
@@ -844,9 +861,7 @@ pub(crate) fn build_instances(
                         alpha: 1.0,
                         ..Default::default()
                     };
-                    if (entry.view.is_ready && !entry.view.can_afford)
-                        || entry.view.constraints_blocked
-                    {
+                    if !entry.view.sidebar_enabled() {
                         instance.tint = [0.5, 0.5, 0.5];
                     }
                     picture(&mut huds.cameo, instance);
@@ -861,12 +876,6 @@ pub(crate) fn build_instances(
                     )
                 {
                     clock.depth = DEPTH_CLOCK;
-                    // `build_gclock_stage_instance` carries StripClass::Draw's
-                    // native `bf_404` 50% translucency (`TRANSLUCENCY_50`) in
-                    // `draw_state.fx_params[0]`, which only the packed sidebar
-                    // shader reads; mirror it into `alpha` for the RGBA UI pass
-                    // so charging cameos remain clearly visible under the sweep.
-                    clock.alpha = clock.draw_state.fx_params[0];
                     picture(&mut huds.gclock, clock);
                 }
 
@@ -930,7 +939,7 @@ pub(crate) fn build_instances(
                         badge_rect,
                         camera,
                         &tag,
-                        if entry.view.is_ready {
+                        if entry.view.can_fire {
                             pal.ready_glow
                         } else {
                             pal.text_main
@@ -939,10 +948,10 @@ pub(crate) fn build_instances(
                     );
                 }
 
-                // Highlight border: Hover accent or Ready glow.
+                // Highlight border: Hover accent or Ready glow (only when fireable, not on Hold).
                 if hovered {
                     draw_border(&mut huds.badges, slot, camera, pal.accent, 1.5, DEPTH_BADGE);
-                } else if entry.view.is_ready {
+                } else if entry.view.can_fire {
                     draw_border(
                         &mut huds.badges,
                         slot,
@@ -1131,5 +1140,62 @@ mod tests {
         let glyph = hud.glyphs().next().expect("centered text glyph");
         assert!(glyph.position[0] >= rect.x + camera[0]);
         assert!(glyph.position[1] >= rect.y + camera[1]);
+    }
+
+    #[test]
+    fn low_power_hold_suppresses_ready_flag_on_expanded_slots() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n\
+             [SuperWeaponTypes]\n0=NukeSpecial\n\
+             [NukeSpecial]\nType=MultiMissile\nRechargeTime=10\nShowTimer=yes\n",
+        ))
+        .expect("rules");
+        let mut interner = StringInterner::new();
+        let nuke_id = interner.intern("NukeSpecial");
+        let hold_display = SuperWeaponDisplay {
+            stage: 54,
+            draw_progress: false,
+            status: Some(SuperWeaponStatus::Hold),
+        };
+        let views = vec![SuperWeaponView {
+            type_id: nuke_id,
+            use_ai_targeting: false,
+            display_name: "NukeSpecial".to_owned(),
+            progress: 1.0,
+            display: hold_display,
+            is_ready: true,
+            is_online: false,
+            should_flash_tab: false,
+            can_fire: false,
+            can_afford: true,
+            constraints_blocked: false,
+            ares_refusal: None,
+            ready_shots: 2,
+            building_shots: vec![
+                SuperWeaponBuildingShot {
+                    building_id: 201,
+                    progress: 1.0,
+                    display: hold_display,
+                    is_ready: true,
+                    frames_left: 0,
+                },
+                SuperWeaponBuildingShot {
+                    building_id: 202,
+                    progress: 1.0,
+                    display: hold_display,
+                    is_ready: true,
+                    frames_left: 0,
+                },
+            ],
+            ares_show_cameo: true,
+        }];
+        let (slots, expanded_views) =
+            expand_views_one_building_per_slot(&rules, &interner, None, &views);
+        assert_eq!(slots.len(), 2);
+        assert!(
+            slots.iter().all(|s| !s.is_ready),
+            "Low Power Hold must not count as Ready in slot inputs or collapsed pill"
+        );
+        assert!(expanded_views.iter().all(|v| !v.can_fire));
     }
 }

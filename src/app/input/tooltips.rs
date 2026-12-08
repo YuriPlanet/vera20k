@@ -39,8 +39,10 @@ const ID_TACTICAL_TIP: u32 = 500;
 pub(crate) const SW_SIDEBAR_TIP_ID_BASE: u32 = 2000;
 
 /// Experimental Left Support Powers bar cameo tips, one id per visible slot
-/// (`2500+`), plus `2499` for the panel background so units hidden behind the
-/// bar never pop up battlefield tooltips through inter-slot gaps.
+/// (`2500+`), plus silent blockers for the panel background (`2499`) and the
+/// collapse tab / edge pill (`2498`) so units hidden behind the bar never pop
+/// up battlefield tooltips.
+pub(crate) const LEFT_SW_BAR_TOGGLE_TIP_ID: u32 = 2498;
 pub(crate) const LEFT_SW_BAR_PANEL_TIP_ID: u32 = 2499;
 pub(crate) const LEFT_SW_BAR_TIP_ID_BASE: u32 = 2500;
 
@@ -901,6 +903,18 @@ fn in_game_regions(
                 });
             }
         }
+        if let Some(toggle) = left_bar.toggle_rect() {
+            regions.push(TipRegion {
+                id: LEFT_SW_BAR_TOGGLE_TIP_ID,
+                rect: TipRect::new(
+                    toggle.x.round() as i32,
+                    toggle.y.round() as i32,
+                    toggle.w.round() as i32,
+                    toggle.h.round() as i32,
+                ),
+                text: String::new(),
+            });
+        }
     }
     // Set_View_Dimensions4A8960 (registration4A8B50) registers the viewport as
     // dynamic region500. CursorCheat537EF0 toggles its coordinate text at
@@ -1754,6 +1768,11 @@ mod tests {
                 text: String::new(),
             },
             TipRegion {
+                id: LEFT_SW_BAR_TOGGLE_TIP_ID,
+                rect: TipRect::new(124, 150, 16, 42),
+                text: String::new(),
+            },
+            TipRegion {
                 id: ID_TACTICAL_TIP,
                 rect: TipRect::new(0, 0, 1112, 720),
                 text: "Battlefield Tank".to_owned(),
@@ -1772,6 +1791,14 @@ mod tests {
         assert!(
             tips.active().is_none(),
             "panel background must suppress tactical tooltips beneath it"
+        );
+
+        // Hover over collapse tab / edge pill -> toggle blocker suppresses battlefield tip.
+        tips.on_mouse_move(130, 170, 3000);
+        tips.poll(3000 + crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        assert!(
+            tips.active().is_none(),
+            "toggle tab / edge pill must suppress tactical tooltips beneath it"
         );
 
         // Hover outside left bar -> battlefield tip resumes normally.

@@ -77,7 +77,9 @@ pub(crate) use dev_tools::{
     cycle_terrain_cost_speed_type, request_debug_frame_step, toggle_debug_overlay,
     toggle_debug_pause,
 };
-use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
+use hotkey_dispatch::{
+    centre_placement_on_factory, open_pause_menu, press_super_weapon, press_super_weapon_slot,
+};
 pub(crate) use hotkey_dispatch::{
     dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
     place_ready_building_for_tab, run_window_command,
@@ -381,24 +383,51 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    let handled_left_sw = handle_left_sw_bar_pointer(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        left_sw_rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.strings,
-        &mut state.audio.sfx_player,
-        &state.settings,
-        button,
-        pressed,
-    );
+    let handled_left_sw = pressed
+        && handle_left_sw_bar_pointer(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            left_sw_rules_source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio.sfx_player,
+            &state.settings,
+            button,
+            pressed,
+        );
     if !handled_left_sw {
         match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
             ChromeRoute::Tactical => {
+                // On pointer release, chrome/minimap captures already ran above;
+                // swallow non-drag releases over the left bar while letting
+                // active tactical/minimap drags release cleanly.
+                let swallow_left_sw_release = !pressed
+                    && !state.platform.capture.map_picture()
+                    && !state.platform.capture.running()
+                    && state.settings.effective_left_sw_bar()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .sidebar_projection
+                        .view()
+                        .is_some()
+                    && state.match_state.input.captured_cursor().is_none()
+                    && !state.match_state.input.minimap_press_active()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .left_sw_bar
+                        .contains_point(
+                            state.match_state.input.cursor_x,
+                            state.match_state.input.cursor_y,
+                        );
+                if swallow_left_sw_release {
+                    return;
+                }
                 let mut sounds = UiSounds::default();
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,
@@ -513,15 +542,16 @@ fn handle_left_sw_bar_pointer(
     button: MouseButton,
     pressed: bool,
 ) -> bool {
-    if platform.capture.map_picture()
+    if !pressed
+        || platform.capture.map_picture()
         || platform.capture.running()
         || !settings.effective_left_sw_bar()
+        || match_state
+            .match_presentation
+            .sidebar_projection
+            .view()
+            .is_none()
     {
-        return false;
-    }
-    // Let an in-progress tactical drag/pan finish its release cleanly even if
-    // the cursor ended over the left bar.
-    if !pressed && match_state.input.captured_cursor().is_some() {
         return false;
     }
     let x = match_state.input.cursor_x;
@@ -529,9 +559,6 @@ fn handle_left_sw_bar_pointer(
     let Some(hit) = match_state.match_presentation.left_sw_bar.hit_test(x, y) else {
         return false;
     };
-    if !pressed {
-        return true;
-    }
     let mut sounds = UiSounds::default();
     match hit {
         crate::ui::left_sw_bar::LeftSwBarHit::ToggleCollapse => {
@@ -541,15 +568,16 @@ fn handle_left_sw_bar_pointer(
             }
         }
         crate::ui::left_sw_bar::LeftSwBarHit::ClickSlot { slot_index } => {
-            let section = match_state
+            let slot_target = match_state
                 .match_presentation
                 .left_sw_bar
                 .entry(slot_index)
-                .map(|entry| entry.type_id.clone());
-            if let Some(section) = section
+                .map(|entry| (entry.type_id.clone(), entry.building_id));
+            if let Some((section, building_id)) = slot_target
                 && matches!(button, MouseButton::Left | MouseButton::Right)
             {
-                press_super_weapon(
+                let right = button == MouseButton::Right;
+                press_super_weapon_slot(
                     platform,
                     renderer,
                     diag,
@@ -561,7 +589,8 @@ fn handle_left_sw_bar_pointer(
                     &mut sounds,
                     settings,
                     &section,
-                    button == MouseButton::Right,
+                    if right { None } else { building_id },
+                    right,
                     true,
                 );
             }
@@ -2769,6 +2798,72 @@ mod context_click_route_tests {
             ),
             ClickActionRoute::Selection
         );
+    }
+
+    #[test]
+    fn mask_view_for_silo_refuses_charging_silo_while_another_is_ready() {
+        use crate::sim::superweapon::{
+            AresCameoRefusal, SuperWeaponBuildingShot, SuperWeaponDisplay, SuperWeaponStatus,
+            SuperWeaponView,
+        };
+        let base = SuperWeaponView {
+            type_id: crate::sim::intern::InternedId::default(),
+            use_ai_targeting: false,
+            display_name: "Nuclear Strike".to_owned(),
+            progress: 1.0,
+            display: SuperWeaponDisplay {
+                stage: 54,
+                draw_progress: false,
+                status: Some(SuperWeaponStatus::Ready),
+            },
+            is_ready: true,
+            is_online: true,
+            should_flash_tab: true,
+            can_fire: true,
+            can_afford: true,
+            constraints_blocked: false,
+            ares_refusal: None,
+            ready_shots: 1,
+            building_shots: vec![
+                SuperWeaponBuildingShot {
+                    building_id: 101,
+                    progress: 1.0,
+                    display: SuperWeaponDisplay {
+                        stage: 54,
+                        draw_progress: false,
+                        status: Some(SuperWeaponStatus::Ready),
+                    },
+                    is_ready: true,
+                    frames_left: 0,
+                },
+                SuperWeaponBuildingShot {
+                    building_id: 102,
+                    progress: 0.4,
+                    display: SuperWeaponDisplay {
+                        stage: 22,
+                        draw_progress: true,
+                        status: None,
+                    },
+                    is_ready: false,
+                    frames_left: 5400,
+                },
+            ],
+            ares_show_cameo: true,
+        };
+
+        // Clicking ready silo #1 (101) keeps `can_fire == true`.
+        let mut ready_silo = base.clone();
+        hotkey_dispatch::mask_view_for_silo(&mut ready_silo, Some(101), true);
+        assert!(ready_silo.can_fire);
+        assert!(ready_silo.is_ready);
+        assert_eq!(ready_silo.ares_refusal, None);
+
+        // Clicking charging silo #2 (102) refuses instead of firing silo #1.
+        let mut charging_silo = base;
+        hotkey_dispatch::mask_view_for_silo(&mut charging_silo, Some(102), true);
+        assert!(!charging_silo.can_fire);
+        assert!(!charging_silo.is_ready);
+        assert_eq!(charging_silo.ares_refusal, Some(AresCameoRefusal::NotReady));
     }
 }
 
