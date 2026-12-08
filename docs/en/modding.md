@@ -147,9 +147,10 @@ never modified.
 
 In packaged builds (Windows installer, macOS `.app`, Linux AppImage, and Android),
 `config.toml` lives here too (saving your `ra2_dir` and selected `mod`; the Mods menu updates
-it for you). Portable ZIP or from-source launches instead read `config.toml` from the current
-working directory or beside the executable. VERA20k manages everything else itself, including
-`VERA.INI` (options and hotkeys), `saves/`, `replays/`, and `logs/ra2.log`.
+it for you), alongside `VERA.INI` (options and hotkeys), `saves/`, `replays/`, and
+`logs/ra2.log`. Portable ZIP or from-source desktop launches instead read `config.toml` from
+the current working directory or beside the executable, and write `saves/`, `replays/`, and
+`logs/ra2.log` in the current working directory.
 
 > **Don't share your VERA20k folder with anyone** — it contains `Account.json`, your online
 > sign-in. Also note that `rulesmd.ini`, art, and sounds do nothing if placed directly in the
@@ -673,17 +674,17 @@ Multiplayer matches check compatibility before starting so every player stays in
   and local INIs are restored when leaving. Non-INI mod assets (art, sounds, archives, Wasm)
   still need to be installed locally on every machine.
 - **VERA Online rooms:** Online rooms load a maintainer-published official gameplay INI release
-  in memory for everyone (including the host), overriding local `rulesmd.ini`, `artmd.ini`,
-  `aimd.ini`, and stock mode INIs. Map rule overrides and non-INI mod assets/Wasm still apply
-  on top, and every player's mod files must match. To play a full `rulesmd.ini` / `artmd.ini`
-  mod with friends, use a **LAN** room or a direct **`-SPAWN`** launcher session (which uses
-  each player's local mod INIs).
-- **Authored LAN campaigns & `-SPAWN` sessions:** Keep each player's local INI selection, so
-  everyone must hold matching gameplay INIs.
+  in memory for everyone (including the host), overriding local Rules, Art, AI, stock mode,
+  and `langrule.ini` files (including custom `[Files]` roots and RA2 Mode equivalents). Map
+  rule overrides and non-INI mod assets/Wasm still apply on top, and every player's mod files
+  must match. To play a full `rulesmd.ini` / `artmd.ini` mod with friends, use a **LAN** room
+  or a **direct `-SPAWN`** launcher session (which uses each player's local mod INIs).
+- **Authored LAN campaigns & direct `-SPAWN` sessions:** Keep each player's local INI
+  selection, so everyone must hold matching gameplay INIs.
 
 | Category | What it covers |
 | --- | --- |
-| **Must match** | VERA20k version & build, map, effective gameplay INIs (shared by the host on LAN, pinned to the official release in VERA Online rooms, or matched locally in `-SPAWN`/campaigns), active extensions (**Ares**, **Phobos**, **NPatch**, **Kratos**, **RA2 Mode**), `mod.ini` loading declarations, theater INIs & terrain tiles (when using a mod), and every mod file not listed as client-only below (including `.mix` archives, `.wav`/`.aud`/`.opus` audio, `.pal` palettes, `.glb` models, `rules.wasm`, and `ui.wasm`). |
+| **Must match** | VERA20k version & build, map, effective gameplay INIs (shared by the host on LAN, pinned to the official release in VERA Online rooms, or matched locally in direct `-SPAWN`/campaigns), active extensions (**Ares**, **Phobos**, **NPatch**, **Kratos**, **RA2 Mode**), `mod.ini` loading declarations, theater INIs & terrain tiles (when using a mod), and every mod file not listed as client-only below (including `.mix` archives, `.wav`/`.aud`/`.opus` audio, `.pal` palettes, `.glb` models, `rules.wasm`, and `ui.wasm`). |
 | **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, `WasmBudget`, and Wasm client automation. *(**Original AI** is offline-only and never affects network matches; direct `-SPAWN` launches always play without the Building Production Queue.)* |
 | **Client-only** *(ignored in mod comparison)* | Top-level `mod.ini` (display metadata only — keep loading declarations identical!), `veraui.ini`, `mod-files.txt`, `strings.ini`, `strings.<language>.ini`, top-level `hd_art/` folder, OS junk files (`.hidden`, `Thumbs.db`, `desktop.ini`, `__MACOSX`), and ASCII-named presentation/doc files anywhere in the mod: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.webm`, `.vqa`), screen pictures (`.pcx`, `.png`, `.webp`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`), and docs (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). |
 
@@ -698,9 +699,10 @@ Important multiplayer details:
   in the **game folder** are not compared online. Meanwhile, VERA20k's `Picture=`/`Model=`
   drawing keys in `artmd.ini` are excluded from the rules digest while simulation facts (frame
   counts, rubble, bounds) are certified at match start.
-- **Any selected mod is separate from No mod:** Even a picture-only mod counts as a modded
-  game; to play unmodded rooms or Quick Match with custom widescreen art, pick **No mod** and
-  place the PNGs next to `VERA.INI` instead ([widescreen pictures](widescreen.md#playing-with-others)).
+- **Any selected mod differs from No mod:** Even a picture-only mod counts as a selected mod
+  for Quick Match, direct `-SPAWN`, and game-folder terrain/`ares.mix` handling. To use custom
+  widescreen art in Quick Match or keep unmodded behavior in rooms, pick **No mod** and place
+  the PNGs next to `VERA.INI` instead ([widescreen pictures](widescreen.md#playing-with-others)).
 - **Maps:** Guests in an online room who lack the host's map are asked whether to download it;
   LAN rooms transfer maps automatically.
 - **Unmodded terrain & LAN human-only rooms:** Without a mod, terrain files in your game folder
@@ -779,8 +781,8 @@ list still include presentation files). Also keep `mod.ini` loading declarations
 - **Check comment syntax.** `;` starts a comment; `#` does not.
 - **Check file placement.** Loose game files belong directly in `Mods/<YourMod>/`, and loose
   mod-folder maps must end in `.yrm` or `.mpr`.
-- **Read `logs/ra2.log`** in the VERA20k folder for parse errors, skipped lines, and loaded
-  file paths.
+- **Read `logs/ra2.log`** in the VERA20k folder (or the current working directory for portable
+  ZIP and from-source desktop builds) for parse errors, skipped lines, and loaded file paths.
 
 ### If a mod doesn't start
 
