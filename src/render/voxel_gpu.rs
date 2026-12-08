@@ -26,7 +26,7 @@ use crate::render::vxl_raster::shadow::{StencilRaster, stencil_address, stencil_
 use crate::render::vxl_raster::{NativeRaster, RasterParams, VoxelImage, section_voxels};
 
 /// The padding after each page image, which its clear covers too.
-pub(crate) fn shader_source() -> String {
+pub fn shader_source() -> String {
     format!(
         "const PADDING: i32 = {};\n{}",
         crate::render::atlas_growth::SPRITE_PADDING,
@@ -51,7 +51,7 @@ const SKIP_ROW: usize = 2048;
 
 /// A section of a loaded VXL: its body allocation and limb index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct LimbKey(usize, usize);
+pub struct LimbKey(usize, usize);
 
 impl LimbKey {
     fn of(limb: &VxlLimb, index: usize) -> Option<(Self, &Arc<[u8]>)> {
@@ -62,7 +62,7 @@ impl LimbKey {
 
 /// A voxel image drawn into a pose page.
 #[derive(Debug, Clone)]
-pub(crate) enum GpuImage {
+pub enum GpuImage {
     Paint {
         sections: Vec<(LimbKey, RasterParams)>,
         pages: [u8; 256],
@@ -81,20 +81,20 @@ pub(crate) enum GpuImage {
 impl GpuImage {
     /// Check before replaying the program on the shared depth map. A render
     /// order from 1 through the store count must fit the GPU depth key exactly.
-    pub(crate) fn can_buffer([x, y, w, h]: [i32; 4], maximum_stores: usize) -> bool {
+    pub fn can_buffer([x, y, w, h]: [i32; 4], maximum_stores: usize) -> bool {
         crate::render::vxl_raster::crop_fits([0, 0, x, y, w, h])
             && maximum_stores < SEQUENCE_LIMIT as usize
     }
 
     /// A program admitted by `can_buffer`, after replay on the CPU depth map.
-    pub(crate) fn buffered(crop: [i32; 4], stores: Vec<u32>) -> Self {
+    pub fn buffered(crop: [i32; 4], stores: Vec<u32>) -> Self {
         debug_assert!(Self::can_buffer(crop, stores.len()));
         Self::Buffered { crop, stores }
     }
 
     /// The cropped palette bytes for a native body-mask consumer. This is
     /// requested only when that consumer needs the frame-local image on CPU.
-    pub(crate) fn buffered_indices(&self) -> Option<Vec<u8>> {
+    pub fn buffered_indices(&self) -> Option<Vec<u8>> {
         let Self::Buffered {
             crop: [x, y, w, h],
             stores,
@@ -118,11 +118,11 @@ impl GpuImage {
 }
 
 /// An image's place on a page: its corner, and the image.
-pub(crate) type PlacedImage<'a> = ([u32; 2], &'a GpuImage);
+pub type PlacedImage<'a> = ([u32; 2], &'a GpuImage);
 
 /// One page's pass: the page, and the GPU images on it. The pass keeps the
 /// rest of the page.
-pub(crate) struct PagePass<'a> {
+pub struct PagePass<'a> {
     pub target: &'a wgpu::TextureView,
     pub images: Vec<PlacedImage<'a>>,
 }
@@ -150,18 +150,14 @@ struct LimbColumns {
 
 /// The GPU raster's limb data and, once a draw needs them, its pipelines.
 #[derive(Default)]
-pub(crate) struct VoxelGpu {
+pub struct VoxelGpu {
     limbs: HashMap<LimbKey, Limb>,
     raster: Option<Raster>,
 }
 
 impl VoxelGpu {
     /// `image` for the GPU raster, or None where it stays on the CPU.
-    pub(crate) fn admit(
-        &mut self,
-        image: &VoxelImage<'_>,
-        vpl: Option<&VplFile>,
-    ) -> Option<GpuImage> {
+    pub fn admit(&mut self, image: &VoxelImage<'_>, vpl: Option<&VplFile>) -> Option<GpuImage> {
         match image {
             VoxelImage::Cpu(_) => None,
             VoxelImage::Paint { vxl, raster, .. } => {
@@ -262,7 +258,7 @@ impl VoxelGpu {
     /// Draw each `page_size` page's GPU images, each over its cleared
     /// rectangle and padding. `vpl` is the one every admitted paint was lit
     /// with. Once per submission: every draw reads its block from one buffer.
-    pub(crate) fn encode(
+    pub fn encode(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

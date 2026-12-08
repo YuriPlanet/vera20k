@@ -187,6 +187,60 @@ pub(crate) fn facing_update(
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
 ) -> FacingUpdate {
+    let initial_latch = entity_store
+        .turret_rotation_latch(entity.stable_id())
+        .unwrap_or_default();
+    facing_update_with_hot(
+        entity,
+        initial_latch,
+        None,
+        entity_store,
+        terrain_objects,
+        terrain,
+        rules,
+        interner,
+        binary_frame,
+    )
+}
+
+/// Direct-slot [`facing_update`] reading `turret_rotation_latch` and
+/// `last_fire_frame` from `slot` without hashing `entity.stable_id()`.
+pub(crate) fn facing_update_at_slot(
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &GameEntity,
+    entity_store: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    interner: &crate::sim::intern::StringInterner,
+    binary_frame: u32,
+) -> FacingUpdate {
+    let initial_latch = entity_store.turret_rotation_latch_at(slot);
+    let last_fire = Some(entity_store.last_fire_frame_at(slot).frame());
+    facing_update_with_hot(
+        entity,
+        initial_latch,
+        last_fire,
+        entity_store,
+        terrain_objects,
+        terrain,
+        rules,
+        interner,
+        binary_frame,
+    )
+}
+
+fn facing_update_with_hot(
+    entity: &GameEntity,
+    initial_latch: crate::sim::world::unit_post::TurretRotationLatch,
+    last_fire: Option<i64>,
+    entity_store: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    interner: &crate::sim::intern::StringInterner,
+    binary_frame: u32,
+) -> FacingUpdate {
     let entities = entity_store;
     let mut out = FacingUpdate {
         turret_destination: None,
@@ -200,7 +254,7 @@ pub(crate) fn facing_update(
     // --- A. AIM ---------------------------------------------------------
     // The latch is tested before DirectionToTarget, a pure read, so a held
     // arc asks none (VERA-only order, results unchanged).
-    let target_facing: Option<u16> = if entity.turret_rotation_latch.is_set() {
+    let target_facing: Option<u16> = if initial_latch.is_set() {
         None
     } else {
         entity.attack_target.target().and_then(|attack| {
@@ -263,7 +317,13 @@ pub(crate) fn facing_update(
         if !committed_to_an_arc && entity.attack_target.target().is_none() {
             let dwell =
                 i64::from(rules.general.guard_area_targeting_delay) + NATIVE_IDLE_TURRET_DWELL_BIAS;
-            let dwell_elapsed = i64::from(binary_frame) - entity.last_fire_frame.frame() >= dwell;
+            let last_fire = last_fire.unwrap_or_else(|| {
+                entity_store
+                    .last_fire_frame(entity.stable_id())
+                    .unwrap_or_default()
+                    .frame()
+            });
+            let dwell_elapsed = i64::from(binary_frame) - last_fire >= dwell;
             // `+0x2E4` — a tank riding a Battle Bunker holds its aim forever,
             // as does a deployed simple deployer (`0x00736B60..0x00736B78`).
             let bunkered = entity.bunker.link().installed_in().is_some();
@@ -369,7 +429,7 @@ mod tests {
                 .attack_target
                 .set_for_test(Some(TargetKind::Cell(10, 5)));
             let mut sim = crate::sim::world::Simulation::new();
-            *sim.interner = crate::sim::intern::test_interner();
+            sim.interner = crate::sim::intern::test_interner();
             for (mode, turns) in [(0, true), (2, false), (0, true)] {
                 entity.set_gunner_weapon(mode, object, ares_way);
                 assert_eq!(

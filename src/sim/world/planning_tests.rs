@@ -46,6 +46,37 @@ fn corpus() -> &'static Value {
     crate::test_fixture::json("tools/spatial_oracle/planning_mode.json")
 }
 
+/// A destroyed token leaves the registration order; the others keep their
+/// places, an actor without a token changes nothing, and a new token joins
+/// the end.
+#[test]
+fn destroying_a_token_keeps_the_others_in_registration_order() {
+    let mut sim = Simulation::new();
+    for actor in [7, 3, 9, 5] {
+        super::initialize_planning_token(&mut sim.planning, actor);
+    }
+    for actor in [3, 4, 3] {
+        super::destroy_planning_token(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.planning,
+            actor,
+        );
+    }
+    assert_eq!(sim.planning.token_order, [7, 9, 5]);
+    assert_eq!(
+        sim.planning
+            .registered_tokens
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [5, 7, 9]
+    );
+    super::initialize_planning_token(&mut sim.planning, 3);
+    assert_eq!(sim.planning.token_order, [7, 9, 5, 3]);
+}
+
 fn path(pending: i32, loop_start: Option<usize>) -> PlanningPath {
     PlanningPath {
         nodes: vec![0, 1, 2],
@@ -159,7 +190,7 @@ fn edit_append_commit_preserves_missions_and_shares_same_frame_nodes() {
         .iter()
         .all(|view| !view.editing)
     );
-    let session = &mut *sim.session;
+    let session = &mut sim.session;
     session.set_binary_frame_for_test(session.binary_frame() + 1);
     append(&mut sim, &rules, owner, 1, (16, 15));
     assert_eq!(sim.planning.paths[&1].pending, 1);
@@ -298,7 +329,7 @@ fn shared_plan_world() -> (Simulation, RuleSet, InternedId) {
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     )
     .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1]);
     install_control_grants(
@@ -502,7 +533,7 @@ fn guard_commit_consumes_first_node_stages_deliberate_and_retains_next_node() {
     );
     assert_eq!(mission.queued(), crate::sim::mission::MissionId::NONE);
     assert!(take_due_commands(&sim.session, &mut sim.pending_commands).is_empty());
-    let session = &mut *sim.session;
+    let session = &mut sim.session;
     session.set_tick_for_test(session.tick() + 1);
     session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
     let due = take_frame_commands_for_test(
@@ -513,7 +544,7 @@ fn guard_commit_consumes_first_node_stages_deliberate_and_retains_next_node() {
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     );
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].execute_tick, sim.session.tick() + 1);
@@ -526,7 +557,7 @@ fn planning_internal_checkpoint_restores_shared_nodes_loops_current_records_and_
     use crate::sim::snapshot::GameSnapshot;
     let (mut sim, rules, owner) = fixture();
     // Snapshot loading intentionally reseeds the unsaved Scenario RNG to zero.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let empty_hash = sim.state_hash();
     for actor in [1, 2] {
         append(&mut sim, &rules, owner, actor, (12, 15));
@@ -571,7 +602,7 @@ fn ownership_transfer_detaches_path_preserves_generated_event_and_restores_snaps
     use crate::sim::mission::{MissionId, MissionType};
     use crate::sim::snapshot::GameSnapshot;
     let (mut sim, rules, owner) = fixture();
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     for cell in [(12, 15), (16, 15), (20, 15)] {
         append(&mut sim, &rules, owner, 1, cell);
     }
@@ -693,7 +724,7 @@ fn ownership_transfer_detaches_path_preserves_generated_event_and_restores_snaps
     );
     assert!(sim.planning.pending_publication.is_empty());
     assert_eq!(restored.state_hash(), sim.state_hash());
-    let session = &mut *sim.session;
+    let session = &mut sim.session;
     session.set_tick_for_test(session.tick() + 1);
     session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
     let due = take_frame_commands_for_test(
@@ -704,7 +735,7 @@ fn ownership_transfer_detaches_path_preserves_generated_event_and_restores_snaps
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     );
     assert_eq!(due, generated);
     sim.apply_due_commands(
@@ -788,7 +819,7 @@ fn same_batch_commit_precedes_staged_edit_and_next_batch_commit_starts_path() {
     assert_eq!(sim.planning.paths[&1].pending, -1);
     assert!(sim.planning.paths[&1].executing);
     assert!(take_due_commands(&sim.session, &mut sim.pending_commands).is_empty());
-    let session = &mut *sim.session;
+    let session = &mut sim.session;
     session.set_tick_for_test(session.tick() + 1);
     session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
     let due = take_frame_commands_for_test(
@@ -799,7 +830,7 @@ fn same_batch_commit_precedes_staged_edit_and_next_batch_commit_starts_path() {
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     );
     assert_eq!(due.len(), 1);
     assert!(
@@ -874,7 +905,7 @@ fn planning_restore_retains_stale_encounter_entries_after_member_detach() {
     );
     assert_eq!(sim.planning.nodes[&0].member_order, vec![1, 2]);
     let bytes = save_codec::serialize(&sim.planning).unwrap();
-    *sim.planning = save_codec::deserialize(&bytes).unwrap();
+    sim.planning = save_codec::deserialize(&bytes).unwrap();
     let connect = encode_plan_connect_record(
         &sim.substrate.entities,
         &sim.substrate.voxel_anims,
@@ -1407,7 +1438,7 @@ fn connect_rotates_source_loop_suffix_and_preserves_auxiliary_provenance() {
             "connect rewrites only source, preserving native auxiliary provenance"
         );
         let bytes = save_codec::serialize(&sim.planning).unwrap();
-        *sim.planning = save_codec::deserialize(&bytes).unwrap();
+        sim.planning = save_codec::deserialize(&bytes).unwrap();
     }
 }
 
@@ -1597,7 +1628,7 @@ fn planned_force_attack_preserves_admitted_friendly_target_through_native_dispat
     sim.session.set_binary_frame_for_test(4);
     let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
     apply(&mut sim, &rules, commit);
-    let session = &mut *sim.session;
+    let session = &mut sim.session;
     session.set_tick_for_test(session.tick() + 1);
     session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
     let due = take_frame_commands_for_test(
@@ -1608,7 +1639,7 @@ fn planned_force_attack_preserves_admitted_friendly_target_through_native_dispat
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     );
     assert_eq!(due.len(), 1);
     assert!(
@@ -1762,7 +1793,7 @@ fn captured_actor_path_commits_for_current_house_and_preserves_original_issuer()
         matches!(&generated[0].payload, Command::PlanningRecord { record } if record.house_id() == 0)
     );
     let bytes = save_codec::serialize(&sim.planning).unwrap();
-    *sim.planning = save_codec::deserialize(&bytes).unwrap();
+    sim.planning = save_codec::deserialize(&bytes).unwrap();
     validate_planning_references(
         &sim.substrate.entities,
         &sim.session,
@@ -1770,7 +1801,7 @@ fn captured_actor_path_commits_for_current_house_and_preserves_original_issuer()
         &sim.planning,
     )
     .unwrap();
-    let session = &mut *sim.session;
+    let session = &mut sim.session;
     session.set_tick_for_test(session.tick() + 1);
     session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
     let due = take_frame_commands_for_test(
@@ -1781,7 +1812,7 @@ fn captured_actor_path_commits_for_current_house_and_preserves_original_issuer()
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     );
     assert!(sim.apply_command("Americans", &due[0].payload, Some(&rules)));
     assert_eq!(
@@ -1838,7 +1869,7 @@ fn overlapping_connect_delete_removes_each_occurrence_and_restores_graph() {
     apply(&mut sim, &rules, delete);
     assert_eq!(sim.planning.paths[&1].nodes, vec![0, 2]);
     let bytes = save_codec::serialize(&sim.planning).unwrap();
-    *sim.planning = save_codec::deserialize(&bytes).unwrap();
+    sim.planning = save_codec::deserialize(&bytes).unwrap();
 }
 
 #[test]
@@ -1928,7 +1959,7 @@ fn overlapping_connect_consumption_preserves_occurrences_and_loop_first_record()
                 );
             }
             let bytes = save_codec::serialize(&sim.planning).unwrap();
-            *sim.planning = save_codec::deserialize(&bytes).unwrap();
+            sim.planning = save_codec::deserialize(&bytes).unwrap();
             planning_acknowledge(&mut sim.planning, 1);
         }
         if looped {

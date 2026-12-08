@@ -60,7 +60,7 @@ impl Simulation {
     /// Whether turns draw from their own streams
     /// ([`Self::separate_turn_streams`]).
     pub fn turn_streams_separate(&self) -> bool {
-        *self.turn_streams
+        self.turn_streams
     }
 }
 
@@ -84,6 +84,14 @@ pub(super) fn end_turn_streams(rng: &mut SimRng, turn_streams: bool) {
 pub(super) fn enter_turn_stream(rng: &mut SimRng, turn_streams: bool, id: u64) {
     if turn_streams {
         rng.enter_turn(id);
+    }
+}
+
+/// `id`'s ECS phase `phase` begins: its draws come from an independent
+/// per-object, per-phase deterministic stream.
+pub(super) fn enter_turn_stream_phase(rng: &mut SimRng, turn_streams: bool, id: u64, phase: u64) {
+    if turn_streams {
+        rng.enter_turn_phase(id, phase);
     }
 }
 

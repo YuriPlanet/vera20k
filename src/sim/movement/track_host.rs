@@ -289,10 +289,13 @@ pub(crate) fn track_process_prefix(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Result<Option<i32>, String> {
-    let object = substrate
-        .entities
-        .get(invocation.entity_id)
-        .and_then(|e| interner.object_type(e.type_ref(), rules));
+    let (object, mover_facts) = match substrate.entities.get_in_hot_slot(invocation.entity_id) {
+        Some((slot, e)) => (
+            interner.object_type(e.type_ref(), rules),
+            substrate.entities.mover_facts_at(slot),
+        ),
+        None => return Ok(None),
+    };
     let Some(entity) = substrate.entities.get_mut(invocation.entity_id) else {
         return Ok(None);
     };
@@ -305,6 +308,7 @@ pub(crate) fn track_process_prefix(
     let current_grid = map.path_grid.as_deref();
     let (fresh_budget, first_car) = super::track_speed::advance(
         entity,
+        mover_facts,
         object,
         rules,
         houses,
@@ -451,8 +455,8 @@ impl Simulation {
                 call.adjust_terminal_budget(current, stored_head);
                 // Drive4B1FEF/Ship6A1632 restore the Foot occupation enable
                 // before terminal coordinates/Mark, then retire the selector.
+                self.substrate.entities.resume_foot_occupation(id);
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.foot_occupation_enabled.resume();
                     entity.navigation.path_runtime_mut().clear_blockage();
                 }
                 self.track_place(
@@ -570,8 +574,8 @@ impl Simulation {
                 );
                 // The first paid point drops the enable (Drive `0x004B161A`,
                 // Ship `0x006A0CDA`).
+                self.substrate.entities.suspend_foot_occupation(id);
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.foot_occupation_enabled.suspend();
                     entity.navigation.path_runtime_mut().clear_blockage();
                 }
             }
@@ -749,9 +753,7 @@ impl Simulation {
 }
 
 fn track_occupation_enabled(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .is_some_and(|entity| entity.foot_occupation_enabled())
+    entities.foot_occupation_enabled(id)
 }
 
 impl Simulation {
@@ -1251,6 +1253,44 @@ pub(super) fn track_occupation_cleared(
         .collect()
 }
 
+/// Pure RawTrack occupation handoff coordinate for a non-reversed turning track
+/// whose cursor has not yet passed `occupation_handoff_point_index`.
+pub(super) fn track_handoff_coord(
+    family: TrackFamily,
+    state: &TrackProgress,
+    retained_head: DriveCoord,
+    current_z: i32,
+) -> Option<DriveCoord> {
+    if state.reversed() || state.turn_index() == -1 {
+        return None;
+    }
+    let index = usize::try_from(state.turn_index()).ok()?;
+    if family == TrackFamily::Ship && index >= 64 {
+        return None;
+    }
+    let turn = super::drive_track::turn_track_at(index)?;
+    if turn.normal_track == 0 {
+        return None;
+    }
+    let raw = super::drive_track::raw_track_meta(turn.normal_track)?;
+    if raw.occupation_handoff_point_index < 0
+        || state.cursor() >= i32::from(raw.occupation_handoff_point_index)
+    {
+        return None;
+    }
+    let point = super::drive_track::raw_track_points(turn.normal_track)
+        .get(raw.occupation_handoff_point_index as usize)?;
+    let (x, y, _) =
+        super::drive_track::transform_track_point(point.x, point.y, point.facing, turn.flags);
+    Some(DriveCoord {
+        // Transform4B47E2/E5 reloads class head after the crate
+        // receiver; Apply's final mark still uses supplied XYZ.
+        x: retained_head.x.wrapping_add(i32::from(x)),
+        y: retained_head.y.wrapping_add(i32::from(y)),
+        z: current_z,
+    })
+}
+
 impl Simulation {
     /// The coordinates Apply_Track_Occupation_Mode marks or clears for
     /// `supplied`, in its order: the RawTrack handoff point while the turn
@@ -1268,39 +1308,7 @@ impl Simulation {
         if supplied == (DriveCoord { x: 0, y: 0, z: 0 }) {
             return [None, None];
         }
-        let handoff = (!state.reversed() && state.turn_index() != -1)
-            .then(|| {
-                let index = usize::try_from(state.turn_index()).ok()?;
-                if family == TrackFamily::Ship && index >= 64 {
-                    return None;
-                }
-                let turn = super::drive_track::turn_track_at(index)?;
-                if turn.normal_track == 0 {
-                    return None;
-                }
-                let raw = super::drive_track::raw_track_meta(turn.normal_track)?;
-                if raw.occupation_handoff_point_index < 0
-                    || state.cursor() >= i32::from(raw.occupation_handoff_point_index)
-                {
-                    return None;
-                }
-                let point = super::drive_track::raw_track_points(turn.normal_track)
-                    .get(raw.occupation_handoff_point_index as usize)?;
-                let (x, y, _) = super::drive_track::transform_track_point(
-                    point.x,
-                    point.y,
-                    point.facing,
-                    turn.flags,
-                );
-                Some(DriveCoord {
-                    // Transform4B47E2/E5 reloads class head after the crate
-                    // receiver; Apply's final mark still uses supplied XYZ.
-                    x: retained_head.x.wrapping_add(i32::from(x)),
-                    y: retained_head.y.wrapping_add(i32::from(y)),
-                    z: current.z,
-                })
-            })
-            .flatten();
+        let handoff = track_handoff_coord(family, &state, retained_head, current.z);
         [handoff, Some(supplied)]
     }
 
@@ -1357,7 +1365,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
+            &self.substrate.entities, &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1892,6 +1900,7 @@ impl Simulation {
                 effective,
                 unit_idle_guard_pick(
                     &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.team_script_vm,
                     &self.houses,
@@ -2059,6 +2068,7 @@ mod force_tests;
 /// takes the IQ test too.
 fn unit_idle_guard_pick(
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     teams: &TeamScriptVm,
     houses: &Houses,
@@ -2081,7 +2091,7 @@ fn unit_idle_guard_pick(
     if wide
         && teams.team_for_member(id).is_none()
         && entity.seldom.slave.owner().is_none()
-        && entity.slave_manager().is_none()
+        && slave_managers.get(id).is_none()
         && entity.bunker.link().installed_in().is_none()
     {
         MissionType::AreaGuard

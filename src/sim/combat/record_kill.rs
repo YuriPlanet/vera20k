@@ -605,6 +605,18 @@ impl crate::sim::world::Simulation {
         mut context: crate::sim::world::UninitContext<'_>,
     ) {
         let rules = context.rules();
+        if let KillSource::Techno(Some(killer)) = source {
+            // Phobos `TechnoExt::ObjectKilledBy`: a spawned child or missile
+            // credits its SpawnOwner when that owner belongs to the team.
+            let credited = self
+                .substrate
+                .entities
+                .get(killer)
+                .and_then(|entity| entity.seldom.spawn_owner_id.owner())
+                .unwrap_or(killer);
+            self.team_script_vm
+                .record_phobos_team_target_kill(credited, victim_id);
+        }
         if matches!(source, KillSource::Techno(_))
             && self
                 .substrate
@@ -670,6 +682,12 @@ impl crate::sim::world::Simulation {
             .object_type(victim.type_ref(), rules)
             .map_or(0, |object| rules.cost_of(object, victim_house.as_ref()));
         self.record_kill_tag_prefix(victim_id, source, context.reborrow());
+        let witness_terminal = matches!(callback, KillCallback::Terminal)
+            && self
+                .substrate
+                .entities
+                .get(victim_id)
+                .is_some_and(|victim| !victim.seldom.kill_record.is_recorded());
         // The experience each recipient gained, for the Wasm module
         // `ExperienceGained`; nothing is collected without a listener.
         let mut gained = self
@@ -688,6 +706,45 @@ impl crate::sim::world::Simulation {
             rules,
             gained.as_mut(),
         );
+        // The commanders that see the death as itself are found now; inside
+        // the object pass, which of them have it in sight is asked at its
+        // end (`vera_commander::KillWitnesses`), where a commander's object
+        // that dies now still sees the deaths before its own.
+        if witness_terminal {
+            self.kill_witnesses.fall(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                rules,
+                victim_id,
+            );
+        }
+        if witness_terminal
+            && let Some(kill) = crate::sim::vera_commander::kill_seen_by_commanders(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.session,
+                &self.fog,
+                &self.houses,
+                rules,
+                victim_id,
+            )
+            && let Some(kill) = self.kill_witnesses.keep(kill)
+        {
+            crate::sim::vera_commander::credit_witnessed_kills(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.session,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.power_states,
+                rules,
+                std::slice::from_ref(&kill),
+                &[],
+            );
+        }
         // Wasm module `ExperienceGained` on each recipient, `other` the
         // victim, `value` the gain in hundredths of a rank (the
         // `Experience` property's unit), after the award and before the

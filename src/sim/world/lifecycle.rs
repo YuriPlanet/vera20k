@@ -34,6 +34,7 @@ pub(crate) use discovery::discover_techno;
 pub(crate) use discovery::install_watcher;
 pub(crate) use discovery::leave_player_discovery;
 pub(crate) use discovery::leave_techno_discovery;
+pub(crate) use discovery::player_discovery_is_noop;
 pub(crate) use discovery::shared_owned_by_current_house;
 pub(crate) use discovery::techno_discovered_by_viewer;
 pub(crate) use discovery::update_techno_discovery_from_shroud;
@@ -710,14 +711,14 @@ impl Simulation {
     /// ([`Self::spawn_object`]), whose buildings stand like a map's. Native's
     /// other readers of the byte keep the clear byte's answer.
     pub(crate) fn with_buildup_bypass<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
-        let saved = std::mem::replace(&mut *self.buildup_bypass, true);
+        let saved = std::mem::replace(&mut self.buildup_bypass, true);
         let result = operation(self);
-        *self.buildup_bypass = saved;
+        self.buildup_bypass = saved;
         result
     }
 
     pub(crate) fn buildup_bypass_active(&self) -> bool {
-        *self.buildup_bypass
+        self.buildup_bypass
     }
 }
 

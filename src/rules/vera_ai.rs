@@ -243,6 +243,12 @@ pub struct BrainTuning {
     /// island starts, expands with a second MCV to rich remote ore fields, and
     /// places new Refineries and Naval Yards at the best Construction Yard.
     pub expand_bases: bool,
+    /// Coordinates multi-prong flank wings, adaptive siege production and
+    /// standoff (including Siege Chopper deployment and Floating Disc power
+    /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
+    /// infiltration, C4 sabotage, synced airstrikes, and defense-routed
+    /// harvester hunts.
+    pub multi_tactics: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -313,6 +319,7 @@ impl Default for BrainTuning {
             group_forces: true,
             smart_macro: true,
             expand_bases: true,
+            multi_tactics: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -385,6 +392,7 @@ impl BrainTuning {
             group_forces: section.read_bool("GroupForces", default.group_forces),
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
+            multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -415,7 +423,7 @@ pub fn set_tuning_override(text: String) {
 /// --seat-vera-ai-ini SEAT:PATH` gives a computer house VERA AI values of
 /// its own, a whole `vera_ai.ini`, so two settings play each other in one
 /// build. A house reads the one its bench handicap names
-/// ([`crate::sim::house_state::BenchHandicap::vera_seat`]). The game never
+/// (`crate::sim::house_state::BenchHandicap::vera_seat`). The game never
 /// sets it.
 static SEAT_OVERRIDES: std::sync::OnceLock<Vec<VeraAiRules>> = std::sync::OnceLock::new();
 
@@ -431,7 +439,7 @@ pub fn set_seat_overrides(texts: &[String]) {
 }
 
 /// The values [`set_seat_overrides`] installed `index`th, counted from 1.
-pub(crate) fn seat_override(index: u8) -> Option<&'static VeraAiRules> {
+pub fn seat_override(index: u8) -> Option<&'static VeraAiRules> {
     SEAT_OVERRIDES
         .get()?
         .get(usize::from(index).checked_sub(1)?)
@@ -513,19 +521,19 @@ pub(crate) fn mod_scenario_root(root: Cow<'_, IniFile>) -> Cow<'_, IniFile> {
 /// and VERA AI sets the key, else the match's rules.
 #[derive(Clone, Copy)]
 pub struct AiRules<'a> {
-    rules: &'a RuleSet,
+    pub rules: &'a RuleSet,
     vera: Option<&'a VeraAiRules>,
 }
 
 impl<'a> AiRules<'a> {
-    pub(crate) fn new(rules: &'a RuleSet, profile: AiProfile) -> Self {
+    pub fn new(rules: &'a RuleSet, profile: AiProfile) -> Self {
         let vera = (profile == AiProfile::Vera).then(|| rules.vera_ai());
         Self { rules, vera }
     }
 
     /// A VERA AI house's values where `vera` stands for the built-in ones
     /// (a sim-bench seat's own, [`seat_override`]).
-    pub(crate) fn with_vera(rules: &'a RuleSet, vera: &'a VeraAiRules) -> Self {
+    pub fn with_vera(rules: &'a RuleSet, vera: &'a VeraAiRules) -> Self {
         Self {
             rules,
             vera: Some(vera),

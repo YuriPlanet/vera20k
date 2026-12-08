@@ -263,8 +263,11 @@ pub(crate) fn update_unit_simple_deploy(
             .start
             .wrapping_add(config.end)
             .wrapping_sub(if deploying { 1 } else { 2 });
-        let entity = substrate.entities.get_mut(id).expect("same Unit");
-        if entity.native_stage().value() >= threshold {
+        let (entity, stage) = substrate
+            .entities
+            .get_mut_with_stage(id)
+            .expect("same Unit");
+        if stage.value() >= threshold {
             entity.mission_leaf.set_unit_deployed(u8::from(deploying));
             if deploying {
                 entity.mission_leaf.set_unit_deploy_begin_active(0);
@@ -370,8 +373,11 @@ pub(crate) fn update_unit_simple_deploy(
                 .anim_runtime_config(interner.resolve(anim.type_id()))
                 .ok_or("deployment animation type is unbound")?;
             let (start, rate) = (config.start, i32::from(config.rate_logic_frames));
-            let entity = substrate.entities.get_mut(id).expect("same Unit");
-            entity.restart_native_stage(start, session.binary_frame() as i32, rate);
+            let (entity, stage) = substrate
+                .entities
+                .get_mut_with_stage(id)
+                .expect("same Unit");
+            stage.restart(start, session.binary_frame() as i32, rate);
             if deploying {
                 entity.mission_leaf.set_unit_deploy_begin_active(1);
             } else {

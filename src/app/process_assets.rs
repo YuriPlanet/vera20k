@@ -104,7 +104,7 @@ pub(crate) struct ProcessAssets {
         Result<Option<std::sync::Arc<crate::app::mod_additions::MapAdditions>>, String>,
     >,
     /// Frozen manifest and its first resolved names survive a lost asset lease.
-    resources: crate::util::mod_definition::ResourceConfig,
+    resources: crate::assets::mod_definition::ResourceConfig,
     /// The selected mod's folder name in `Mods` (`mods::ActiveMod::folder`):
     /// the rules parts name the mod by it, whatever folder its files were
     /// assembled in (`util::mod_package::ModFolder`).
@@ -285,7 +285,7 @@ impl ProcessAssets {
 
     pub(crate) fn with_resources(
         mut self,
-        resources: crate::util::mod_definition::ResourceConfig,
+        resources: crate::assets::mod_definition::ResourceConfig,
     ) -> Self {
         self.resources = resources;
         self
@@ -514,6 +514,15 @@ impl ProcessAssets {
         if other.iter().any(|name| file.eq_ignore_ascii_case(name)) {
             return false;
         }
+        let replaces_mode = if roots.profile() == crate::util::ini_roots::IniProfile::Ra2 {
+            (1..=8)
+                .filter_map(crate::skirmish_launch::SkirmishLaunchMode::stock_ra2)
+                .any(|mode| file.eq_ignore_ascii_case(&mode.override_file))
+        } else {
+            (1..=9)
+                .filter_map(crate::skirmish_launch::SkirmishLaunchMode::stock)
+                .any(|mode| file.eq_ignore_ascii_case(&mode.override_file))
+        };
         [
             roots.rules(),
             roots.art(),
@@ -524,9 +533,7 @@ impl ProcessAssets {
         ]
         .iter()
         .any(|name| file.eq_ignore_ascii_case(name))
-            || (1..=9)
-                .filter_map(crate::skirmish_launch::SkirmishLaunchMode::stock)
-                .any(|mode| file.eq_ignore_ascii_case(&mode.override_file))
+            || replaces_mode
     }
 
     pub(crate) fn official_online_ini_roots_are_stock(&self) -> bool {
@@ -1947,6 +1954,209 @@ mod tests {
             );
         }
         assert_eq!(digests[0], digests[1]);
+    }
+
+    #[test]
+    fn official_online_ra2_tank_price_overrides_both_personal_copies_and_rejects_yr_client() {
+        use crate::app::frontend::skirmish_session::{
+            MultiplayerShellRuntime, skirmish_global_defaults,
+        };
+        use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::rules::{
+            ini_parser::IniFile,
+            process_owner::NativeScenarioRulesPrefix,
+            room_inis::{BoundRoomInis, OfficialRuleset},
+        };
+        use crate::util::{
+            base64::base64_encode,
+            ini_roots::{IniProfile, IniRootConfig},
+            sha256::sha256_hex,
+        };
+
+        let original_rules = concat!(
+            "[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost=900\n",
+            "[Countries]\n0=Americans\n1=Russians\n",
+            "[Americans]\nName=Official RA2 Allies\n[Russians]\nName=Official RA2 Soviets\n",
+        )
+        .as_bytes();
+        let inputs = [
+            ("rules.ini", original_rules),
+            ("art.ini", &b"[TESTTANK]\nVoxel=yes\n"[..]),
+            ("ai.ini", &b"[AI]\nValue=1\n"[..]),
+            ("mpbattle.ini", &b"[MultiplayerDialogSettings]\nAlliesAllowed=yes\n"[..]),
+        ];
+        let mut files = Vec::new();
+        let mut roots = Vec::new();
+        for (name, bytes) in inputs {
+            files.push(serde_json::json!({
+                "name": name,
+                "source_sha256": sha256_hex(bytes),
+                "byte_length": bytes.len(),
+            }));
+            roots.push(serde_json::json!({ "file": base64_encode(bytes) }));
+        }
+        files.push(serde_json::Value::Null);
+        roots.push(serde_json::Value::Null);
+        let downloaded = format!(
+            "{{\"version\":1,\"names\":[\"rules.ini\",\"art.ini\",\"ai.ini\",\"mpbattle.ini\",\"langrule.ini\"],\"roots\":{},\"includes\":{{}},\"mod_rules\":false}}",
+            serde_json::to_string(&roots).unwrap()
+        )
+        .into_bytes();
+        let official: OfficialRuleset = serde_json::from_value(serde_json::json!({
+            "version": "ra2-1.006-v1",
+            "source_sha256": sha256_hex(&downloaded),
+            "byte_length": downloaded.len(),
+            "files": files,
+        }))
+        .unwrap();
+
+        let launch: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/map_observation.command-bar.example.json",
+        ))
+        .unwrap();
+        let mut digests = Vec::new();
+        for (host, personal_price) in [(true, 321), (false, 777)] {
+            let dir = audio_test_install(if host {
+                "official-ra2-host"
+            } else {
+                "official-ra2-guest"
+            });
+            let mut retail = inputs;
+            if !host {
+                retail[0].1 = b"[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost=444\n";
+            }
+            let local_mix =
+                crate::map::source::test_support::make_new_format_mix_bytes(&retail);
+            let ra2_mix = crate::map::source::test_support::make_new_format_mix_bytes(&[(
+                "local.mix",
+                local_mix.as_slice(),
+            )]);
+            let _ = std::fs::remove_file(dir.path().join("local.mix"));
+            std::fs::write(dir.path().join("ra2.mix"), ra2_mix).unwrap();
+            let personal = format!(
+                "[Countries]\n0=PersonalRa2\n[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost={personal_price}\n"
+            );
+            let personal_path = dir.path().join("rules.ini");
+            std::fs::write(&personal_path, &personal).unwrap();
+            let assets = AssetManager::with_mod(dir.path(), None, MediaArchiveMode::STOCK_DIGITAL)
+                .unwrap()
+                .with_ini_roots(&IniRootConfig {
+                    profile: IniProfile::Ra2,
+                    ..Default::default()
+                })
+                .unwrap();
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+            let (startup_rules, _) = process.initialize_sources_if_needed(&assets).unwrap();
+            let mut shell = crate::app::shell_rules::ShellRules::new(startup_rules);
+            let mut skirmish = crate::ui::skirmish_shell::SkirmishShellState::default();
+            let mut multiplayer = MultiplayerShellRuntime::initialize(
+                7,
+                &mut process,
+                Some(dir.path()),
+                None,
+                shell.rules(),
+                skirmish_global_defaults(&skirmish),
+            );
+            process.return_from_loading(assets);
+            assert!(process.official_online_replaces_loose_file("MPBattle.ini"));
+            assert!(process.official_online_replaces_loose_file("rules.ini"));
+            assert!(!process.official_online_replaces_loose_file("MPModes.ini"));
+            assert!(!process.official_online_replaces_loose_file("expand01.mix"));
+
+            let mut setup: crate::skirmish_launch::SkirmishLaunchSession =
+                serde_json::from_value(launch["launch"].clone()).unwrap();
+            setup.humans[0].slot.country =
+                crate::skirmish_launch::LaunchCountry::from_country_index(1);
+            setup.mode = crate::skirmish_launch::SkirmishLaunchMode::stock_ra2(1).unwrap();
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::Wol);
+            session
+                .accept_network_setup(setup, host, None, false)
+                .unwrap();
+            session.select_official_ruleset(official.clone()).unwrap();
+            assert!(!process.sync_room_inis(session.room_ini_inputs()).unwrap());
+            let local = official
+                .local_pack(process.manager().unwrap(), "MPBattle.ini")
+                .unwrap();
+            assert_eq!(local.is_some(), host);
+            let pack = local.unwrap_or_else(|| {
+                official
+                    .verify_download(&downloaded, "MPBattle.ini")
+                    .unwrap()
+            });
+            let mut tampered = downloaded.clone();
+            tampered[12] ^= 1;
+            assert!(official.verify_download(&tampered, "MPBattle.ini").is_err());
+
+            session.accept_room_inis(std::sync::Arc::new(pack)).unwrap();
+            assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
+            assert!(process.official_start_inputs_active(session.room_ini_inputs()));
+            process.refresh_room_countries(true, &mut shell, &mut skirmish, &mut multiplayer);
+            let resolved = multiplayer
+                .resolve_network_assignments(session.network_setup().unwrap(), &[])
+                .unwrap();
+            multiplayer.validate_network_countries(&resolved).unwrap();
+            assert_eq!(
+                process.multiplayer_countries().collect::<Vec<_>>(),
+                [
+                    ("Americans", Some("Official RA2 Allies")),
+                    ("Russians", Some("Official RA2 Soviets")),
+                ]
+            );
+            digests.push(
+                process
+                    .multiplayer_match_rules_digest("MPBattle.ini", true)
+                    .unwrap(),
+            );
+            let price = |process: &mut ProcessAssets, map: &str| {
+                let owner = process.native_rules_mut_with_tile_cache().0.unwrap();
+                owner.reset_for_network_match().unwrap();
+                let rules = owner
+                    .load_scenario(
+                        NativeScenarioRulesPrefix::NonCampaign(None),
+                        &IniFile::from_str(map),
+                    )
+                    .unwrap();
+                let rules = rules.rules();
+                rules.cost_of(rules.object("TESTTANK").unwrap(), None)
+            };
+            assert_eq!(price(&mut process, ""), 900);
+            assert_eq!(price(&mut process, "[TESTTANK]\nCost=650\n"), 650);
+
+            let recorded = session.record_room_inis().unwrap().unwrap();
+            session.leave_network();
+            assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
+            process.refresh_room_countries(false, &mut shell, &mut skirmish, &mut multiplayer);
+            assert_eq!(price(&mut process, ""), personal_price);
+            assert_eq!(std::fs::read_to_string(&personal_path).unwrap(), personal);
+
+            let mut manager = process.lease_for_loading().unwrap();
+            process
+                .restore_replay_inis(&mut manager, &recorded)
+                .unwrap();
+            process.return_from_loading(manager);
+            assert_eq!(price(&mut process, ""), 900);
+            process.clear_room_inis();
+            assert_eq!(price(&mut process, ""), personal_price);
+            assert_eq!(process.manager().unwrap().ini_roots().rules(), "rules.ini");
+        }
+        assert_eq!(digests[0], digests[1]);
+
+        // A YR client must refuse binding an official RA2 ruleset.
+        let yr_dir = audio_test_install("official-ra2-yr-refusal");
+        let yr_assets =
+            AssetManager::with_mod(yr_dir.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+        assert!(
+            BoundRoomInis::bind_for_room(
+                &yr_assets,
+                &official.manifest(),
+                &downloaded,
+                "MPBattle.ini",
+                true,
+            )
+            .is_err()
+        );
     }
 
     #[test]

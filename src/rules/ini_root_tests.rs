@@ -1,7 +1,7 @@
 //! Test root selection through the retained VFS and actual Rules/AI readers.
 use super::*;
-use crate::map::source::test_support::TestDirectory;
 use crate::rules::rule_policy::RulePolicy;
+use crate::test_fixture::TestDirectory;
 use crate::util::ini_roots::{IniProfile, IniRootConfig};
 
 fn ai(tag: &str) -> Vec<u8> {
@@ -32,7 +32,7 @@ fn custom_config() -> IniRootConfig {
 fn a_network_match_without_computers_reads_the_original_ai_ini() {
     use crate::assets::asset_manager::MediaArchiveMode;
     use crate::assets::asset_manager::test_support::audio_test_install;
-    use crate::map::source::test_support::make_new_format_mix_bytes;
+    use crate::assets::mix_archive::test_support::make_new_format_mix_bytes;
     let dir = audio_test_install("match-ai-file");
     let shipped = ai("ORIGINAL");
     let local = make_new_format_mix_bytes(&[("aimd.ini", shipped.as_slice())]);
@@ -199,7 +199,7 @@ fn ini_roots_custom_selection_stays_frozen_and_auto_requires_stock_sources() {
     // A later mount changes availability, not the frozen selection.
     let mut assets = assets;
     let stock_ai = ai("YR");
-    let payload = crate::map::source::test_support::make_new_format_mix_bytes(&[
+    let payload = crate::assets::mix_archive::test_support::make_new_format_mix_bytes(&[
         ("rulesmd.ini", b"[YR]\nValue=yes\n"),
         ("artmd.ini", b"[TEST]\nVoxel=no\n"),
         ("aimd.ini", &stock_ai),
@@ -246,8 +246,10 @@ fn ini_roots_empty_loose_winner_does_not_fall_through_to_archive_or_yr() {
     write_custom(&dir);
     dir.write("ai-alt.ini", b"");
     dir.write("aimd.ini", &ai("YR"));
-    let payload =
-        crate::map::source::test_support::make_new_format_mix_bytes(&[("ai-alt.ini", &ai("ALT"))]);
+    let payload = crate::assets::mix_archive::test_support::make_new_format_mix_bytes(&[(
+        "ai-alt.ini",
+        &ai("ALT"),
+    )]);
     dir.write("other.mix", &payload);
     let mut assets = AssetManager::from_loose_root_for_test(dir.path());
     assets.load_all_disk_mixes().unwrap();

@@ -172,6 +172,13 @@ impl InfantryRuntime {
         self.fear_level
     }
 
+    /// Decay `fear_level` by one during a pure parallel fear visit
+    /// (`InfantryClass::Update_Panic @ 0x005200CF`).
+    #[inline]
+    pub(crate) fn decrement_fear_level(&mut self) {
+        self.fear_level = self.fear_level.saturating_sub(1);
+    }
+
     /// The man is prone (`+0x6DB`).
     pub fn is_prone(&self) -> bool {
         self.is_prone
@@ -251,7 +258,7 @@ const FIRST_HIT_FEAR: u16 = 100;
 const FEAR_LATCH_CEILING: u16 = 99;
 const REPEATED_RED_ADD: u16 = 50;
 const REPEATED_YELLOW_ADD: u16 = 25;
-const PRONE_THRESHOLD: u16 = 50;
+pub(crate) const PRONE_THRESHOLD: u16 = 50;
 
 /// `InfantryClass::ReceiveDamage @ 0x00517FA0`'s fear gate: InfantryType `+0xEBC`
 /// Fearless, then `HasWeaponAbility(0xD)` (`0x0070D0D0`; `0x00518CC8..0x00518CE3`).
@@ -1164,9 +1171,9 @@ mod tests {
                 input["game_mode_nonzero"].as_bool().unwrap_or(true),
             ),
         );
-        *sim.scenario_rng = SimRng::new(31);
-        *sim.main_rng = SimRng::new(31);
-        *sim.mapgen_rng = SimRng::new(31);
+        sim.scenario_rng = SimRng::new(31);
+        sim.main_rng = SimRng::new(31);
+        sim.mapgen_rng = SimRng::new(31);
         let owner = sim.interner.intern("FearOwner");
         let mut house = HouseState::new(
             owner,
@@ -1218,17 +1225,20 @@ mod tests {
                 .navigation
                 .set_nav_com_for_test(Some(NavTargetRef::cell(4, 4)));
         }
-        actor.install_native_stage_fixture(StageClass::from_native_fixture(
-            before["stage"].as_i64().unwrap() as i32,
-            before["changed"].as_u64().unwrap() as u8,
-            CdTimer::from_raw(
-                before["timer_start"].as_i64().unwrap() as i32,
-                before["timer_duration"].as_i64().unwrap() as i32,
+        let actor_id = sim.substrate.entities.insert(actor);
+        sim.substrate.entities.install_native_stage_fixture(
+            actor_id,
+            StageClass::from_native_fixture(
+                before["stage"].as_i64().unwrap() as i32,
+                before["changed"].as_u64().unwrap() as u8,
+                CdTimer::from_raw(
+                    before["timer_start"].as_i64().unwrap() as i32,
+                    before["timer_duration"].as_i64().unwrap() as i32,
+                ),
+                before["rate"].as_i64().unwrap() as i32,
+                before["increment"].as_i64().unwrap() as i32,
             ),
-            before["rate"].as_i64().unwrap() as i32,
-            before["increment"].as_i64().unwrap() as i32,
-        ));
-        sim.substrate.entities.insert(actor);
+        );
         (sim, rules)
     }
 
@@ -1256,7 +1266,7 @@ mod tests {
             "{name}: Doing"
         );
         assert_eq!(
-            serde_json::to_value(actor.native_stage()).unwrap(),
+            serde_json::to_value(entities.stage(actor.stable_id()).unwrap()).unwrap(),
             json!({
                 "value": expected["stage"], "changed": expected["changed"],
                 "timer": {"start_frame": expected["timer_start"], "duration": expected["timer_duration"]},

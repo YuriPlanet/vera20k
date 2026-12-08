@@ -8,7 +8,7 @@
 /// byte of the argument and signed division toward zero, not an arithmetic
 /// shift. Shared by Laser550C21, PlanNode635830/635A40/635C10 and the
 /// Tactical superweapon targeting ring caller at 0x006DC329.
-pub(crate) fn interpolate_rgb8(source: [u8; 3], target: [u8; 3], amount: u32) -> [u8; 3] {
+pub fn interpolate_rgb8(source: [u8; 3], target: [u8; 3], amount: u32) -> [u8; 3] {
     let amount = i32::from(amount as u8);
     std::array::from_fn(|channel| {
         let source = i32::from(source[channel]);
@@ -53,7 +53,7 @@ pub const RGB555: DirectDrawPixelFormat = DirectDrawPixelFormat {
 
 impl DirectDrawPixelFormat {
     /// Pack native component losses/shifts without display expansion.
-    pub(crate) fn pack_rgb8(self, rgb: [u8; 3]) -> u16 {
+    pub fn pack_rgb8(self, rgb: [u8; 3]) -> u16 {
         ((u16::from(rgb[0]) >> self.red_loss) << self.red_shift)
             | ((u16::from(rgb[1]) >> self.green_loss) << self.green_shift)
             | ((u16::from(rgb[2]) >> self.blue_loss) << self.blue_shift)
@@ -61,7 +61,7 @@ impl DirectDrawPixelFormat {
 
     /// Native packed-word extraction (House50B840 and WriteSurfaceAsPCX7B05C0).
     /// Channel losses are zero-filled; display expansion is a later operation.
-    pub(crate) fn unpack_rgb8(self, word: u16) -> [u8; 3] {
+    pub fn unpack_rgb8(self, word: u16) -> [u8; 3] {
         [
             ((u32::from(word) >> self.red_shift) << self.red_loss) as u8,
             ((u32::from(word) >> self.green_shift) << self.green_loss) as u8,
@@ -74,7 +74,7 @@ impl DirectDrawPixelFormat {
     /// `second` at 0, masked halves at 50, and `first` otherwise; both 25 and
     /// 75 clear two low bits per channel of `first` without using `second`.
     /// Masks follow original DirectDraw startup `0x004BAA73..0x004BAB06`.
-    pub(crate) fn mix_packed_rgb16(self, first: u16, second: u16, amount: u32) -> u16 {
+    pub fn mix_packed_rgb16(self, first: u16, second: u16, amount: u32) -> u16 {
         let component_mask = |top: u16| {
             ((top >> self.red_loss) << self.red_shift)
                 | ((top >> self.green_loss) << self.green_shift)
@@ -118,7 +118,7 @@ impl NativeSurfacePresentationProfile {
     /// active DirectDraw word. Non-key pixels retain their incoming alpha.
     ///
     /// Retail provenance: packed flag-image transparency — `OwnerDraw_Static_006153E0` @ `0x006153E0`.
-    pub(crate) fn apply_packed_color_key_rgba8(self, rgba: &mut [u8], transparent_rgb: [u8; 3]) {
+    pub fn apply_packed_color_key_rgba8(self, rgba: &mut [u8], transparent_rgb: [u8; 3]) {
         assert_eq!(rgba.len() % 4, 0, "RGBA8 input must contain whole pixels");
         let transparent_word = self.format.pack_rgb8(transparent_rgb);
         for pixel in rgba.as_chunks_mut::<4>().0 {
@@ -131,7 +131,7 @@ impl NativeSurfacePresentationProfile {
     /// Present the bitwise NOT of `rgba`'s packed word, as native inverts a
     /// pixel word before plotting it (the radar combat flash, `0x00656042`).
     /// Alpha is kept.
-    pub(crate) fn invert_rgba8(self, rgba: [u8; 4]) -> [u8; 4] {
+    pub fn invert_rgba8(self, rgba: [u8; 4]) -> [u8; 4] {
         let [r, g, b] = self
             .format
             .unpack_rgb8(!self.format.pack_rgb8([rgba[0], rgba[1], rgba[2]]));
@@ -142,7 +142,7 @@ impl NativeSurfacePresentationProfile {
     /// round trip: discarded low bits are zero-filled, not replicated.
     ///
     /// Retail provenance: RandMap.img packed-surface RGB extraction — `WriteSurfaceAsPCX` @ `0x007B05C0`.
-    pub(crate) fn storage_roundtrip_rgb8(self, rgb: [u8; 3]) -> [u8; 3] {
+    pub fn storage_roundtrip_rgb8(self, rgb: [u8; 3]) -> [u8; 3] {
         [
             (rgb[0] >> self.format.red_loss) << self.format.red_loss,
             (rgb[1] >> self.format.green_loss) << self.format.green_loss,
@@ -151,7 +151,7 @@ impl NativeSurfacePresentationProfile {
     }
 
     /// Flatten the exact codebooks for the read-only shader buffer.
-    pub(crate) fn shader_words(self) -> [u32; 96] {
+    pub fn shader_words(self) -> [u32; 96] {
         let mut words = [0; 96];
         for (destination, source) in words[..32].iter_mut().zip(self.five_bit) {
             *destination = u32::from(source);

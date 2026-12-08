@@ -2450,8 +2450,12 @@ pub(super) fn destroy_planning_token(
 ) {
     planning_detach_actor(entities, session, houses, planning, actor);
     planning.paths.remove(&actor);
-    planning.registered_tokens.remove(&actor);
-    planning.token_order.retain(|id| *id != actor);
+    // The order holds a registered token once, and no other.
+    if planning.registered_tokens.remove(&actor)
+        && let Some(place) = planning.token_order.iter().position(|id| *id == actor)
+    {
+        planning.token_order.remove(place);
+    }
 }
 
 /// ChangeOwner638840 runs `PlanningTokenClass::Clear @ 0x00636120`'s
@@ -2475,6 +2479,10 @@ pub(super) fn prune_invalid_planning_nodes(
     terrain: Option<&ResolvedTerrainGrid>,
     planning: &mut crate::sim::world::planning::PlanningState,
 ) {
+    // Only a token with a path has a node to prune.
+    if planning.paths.is_empty() {
+        return;
+    }
     // Walked by index: the prune changes paths and node members, never
     // the token order.
     for slot in 0..planning.token_order.len() {

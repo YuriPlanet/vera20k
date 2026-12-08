@@ -103,6 +103,7 @@ fn choose_garrison_exit_cell(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &crate::sim::intern::StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -131,7 +132,7 @@ fn choose_garrison_exit_cell(
                     object_placement_scope_depth,
                     occupancy,
                     raw_occupation,
-                    entities,
+                    entities, slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -256,7 +257,7 @@ fn place_garrison_passenger_at_cell(
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &mut sim.substrate.entities,
+        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -385,7 +386,7 @@ fn eject_garrison_passengers_at_edges(
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -908,9 +909,7 @@ pub(crate) mod tests {
             assert!(
                 sim.substrate
                     .entities
-                    .get(building_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(building_id)
                     .is_some()
             );
         }
@@ -1000,11 +999,10 @@ pub(crate) mod tests {
         let building_id = 9;
         insert_garrison_building(&mut sim.substrate.entities, &mut sim.interner, building_id);
         let before = &row["rng_full_before"];
-        *sim.scenario_rng =
+        sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(before["scenario"].as_str().unwrap());
-        *sim.main_rng = SimRng::from_native_state_hex_for_test(before["main"].as_str().unwrap());
-        *sim.mapgen_rng =
-            SimRng::from_native_state_hex_for_test(before["mapgen"].as_str().unwrap());
+        sim.main_rng = SimRng::from_native_state_hex_for_test(before["main"].as_str().unwrap());
+        sim.mapgen_rng = SimRng::from_native_state_hex_for_test(before["mapgen"].as_str().unwrap());
         let (_, draws) = crate::sim::rng::trace_draws(|| {
             sim.with_object_placement_scope(|sim| {
                 for &id in ids.iter().rev() {
@@ -1147,7 +1145,7 @@ pub(crate) mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -1183,7 +1181,7 @@ pub(crate) mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -1225,7 +1223,7 @@ pub(crate) mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -1257,7 +1255,7 @@ pub(crate) mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -1395,9 +1393,9 @@ pub(crate) mod tests {
                 );
                 occupants.push(id);
             }
-            *sim.scenario_rng = SimRng::new(seed);
-            *sim.main_rng = SimRng::new(seed);
-            *sim.mapgen_rng = SimRng::new(seed);
+            sim.scenario_rng = SimRng::new(seed);
+            sim.main_rng = SimRng::new(seed);
+            sim.mapgen_rng = SimRng::new(seed);
             let warhead = sim.interner.intern(&rules.bridge_warheads.c4_name);
             // Building Update440345's lethal C4 receiver bypasses the health
             // threshold which would eject occupants on an earlier nonfatal hit.

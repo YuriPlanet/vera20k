@@ -104,6 +104,27 @@ pub fn install_water_repair_test_catalog(grid: &mut ResolvedTerrainGrid) {
     install_repair_test_catalog(grid, (11, 0), (9, 0), false);
 }
 
+/// Like [`install_water_repair_test_catalog`], but binds `rules` instead of the
+/// all-passable placeholder speeds so `LandType::Water` rejects ground units.
+pub fn install_water_repair_test_catalog_with_rules(
+    grid: &mut ResolvedTerrainGrid,
+    rules: &TerrainRules,
+) {
+    let theater = synthetic_theater_from_ini(
+        b"[TileSet0000]\nTilesInSet=2\nFileName=source\nSetName=Plain\n",
+    );
+    let first = gsi_04_02_last_tiles_tmp_bytes(11, [0; 3], [0; 3]);
+    let second = gsi_04_02_last_tiles_tmp_bytes(9, [0; 3], [0; 3]);
+    let (_directory, assets) = gsi_04_02_asset_manager_with_loose_tmps(&[
+        ("source01.tem", &first),
+        ("source02.tem", &second),
+    ]);
+    grid.bridge_recalc_catalog = Some(Arc::new(
+        BridgeRecalcCatalog::for_tiles(&theater, &assets, rules, false, 0, [0, 1])
+            .with_fixture_files(0, &assets, &["source01.tem"], [0; 64]),
+    ));
+}
+
 /// Clear ground (TMP terrain type 0) for scenes whose native map is Clear:
 /// tile0 is flat and tile1 has ramp type `ramp`, so the Recalc(-1) a Mark
 /// runs keeps a Cell's Clear land and a ramp on tile1.
@@ -718,4 +739,39 @@ fn saved_variant_beyond_registered_files_restores_with_first_file() {
     let catalog = grid.bridge_recalc_catalog.clone().unwrap();
     grid.bind_saved_damaged_radar(&catalog)
         .expect("the saved baseline binds");
+}
+
+#[test]
+fn recalc_resident_bridge_cell_is_noop_matches_fixed_point_and_clone() {
+    let mut grid = bridge_constructor_terrain();
+    let registry = OverlayTypeRegistry::empty();
+    let overlay = FinalizedOverlayCell::default();
+    let interior = grid.index(16, 16).unwrap();
+    let edge = grid.index(12, 12).unwrap();
+
+    // Edge of allocated 12..=20 diamond touches shared_cell_dummy: never clean.
+    assert!(
+        !grid.recalc_resident_bridge_cell_is_noop(edge, overlay, &registry, None),
+        "edge cell touching shared_cell_dummy must not report recalc no-op"
+    );
+
+    // Reconcile interior cell once; afterwards read-only check must report no-op,
+    // remain identical across Clone (where transient memo resets), and flip to
+    // false if the cell diverges from its reconciled state.
+    grid.recalc_resident_bridge_cell(interior, overlay, -1, &registry, None)
+        .expect("reconcile interior cell");
+    assert!(
+        grid.recalc_resident_bridge_cell_is_noop(interior, overlay, &registry, None),
+        "reconciled interior cell must report recalc no-op"
+    );
+    let cloned = grid.clone();
+    assert!(
+        cloned.recalc_resident_bridge_cell_is_noop(interior, overlay, &registry, None),
+        "clone with cold TrackRecalcClean must return identical read-only no-op answer"
+    );
+    grid.cells[interior].slope_type = 5;
+    assert!(
+        !grid.recalc_resident_bridge_cell_is_noop(interior, overlay, &registry, None),
+        "mutated cell must immediately report recalc needed"
+    );
 }

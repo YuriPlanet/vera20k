@@ -327,13 +327,7 @@ fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
         (pending.timer.start_frame(), pending.timer.duration()),
         (planted as i32, 26)
     );
-    let flash = sim
-        .substrate
-        .entities
-        .get(building)
-        .unwrap()
-        .flashing
-        .frames();
+    let flash = sim.substrate.entities.flashing(building).unwrap().frames();
     assert!((12..=13).contains(&flash), "flash {flash}");
     let planter = sim.substrate.entities.get(tanya).unwrap();
     assert_eq!(planter.seldom.rearm_timer.start_frame(), planted as i32);
@@ -421,13 +415,12 @@ fn a_second_planter_leaves_the_first_charge_alone() {
         .unwrap()
         .building
         .pending_c4_detonation;
-    let session = &mut *sim.session;
+    let session = &mut sim.session;
     session.set_binary_frame_for_test(session.binary_frame() + 5);
     sim.substrate
         .entities
-        .get_mut(building)
+        .flashing_mut_for_test(building)
         .unwrap()
-        .flashing
         .start(0);
     stand_in(&mut sim, second, building);
     let (rof, after) = expected_draws(&sim, true);
@@ -440,7 +433,11 @@ fn a_second_planter_leaves_the_first_charge_alone() {
 
     let target = sim.substrate.entities.get(building).unwrap();
     assert_eq!(target.building.pending_c4_detonation, charge);
-    assert_eq!(target.flashing.frames(), 0, "no second flash");
+    assert_eq!(
+        sim.substrate.entities.flashing(building).unwrap().frames(),
+        0,
+        "no second flash"
+    );
     let planter = sim.substrate.entities.get(second).unwrap();
     assert_eq!(
         (
@@ -493,7 +490,11 @@ fn a_sold_or_curtained_building_takes_no_charge() {
             target.building.pending_c4_detonation.pending().is_none(),
             "curtained {curtained}"
         );
-        assert_eq!(target.flashing.frames(), 0, "curtained {curtained}");
+        assert_eq!(
+            sim.substrate.entities.flashing(building).unwrap().frames(),
+            0,
+            "curtained {curtained}"
+        );
         let planter = sim.substrate.entities.get(tanya).unwrap();
         assert_eq!(planter.seldom.rearm_timer.duration(), rof);
         assert_eq!(sim.scenario_rng.logical_state(), after);

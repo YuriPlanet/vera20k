@@ -5,6 +5,7 @@
 use std::hash::Hash;
 
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::phobos_switch::phobos_read;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
@@ -50,7 +51,7 @@ impl ProductionRules {
     /// (`0x0066EB5B..0x0066EBC9`), then `BuildSpeed=` (`0x00670D23`) and
     /// `WallBuildSpeedCoefficient=` (`0x0067187F`). An absent section skips
     /// them all (the section test `0x00526810` jumps to `0x00671E8E`).
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let mut rules = Self::default();
         let Some(general) = ini.section("General") else {
             return rules;
@@ -132,7 +133,7 @@ pub struct DifficultyRules {
     pub build_delay: f64,
     /// `DestroyWalls=` (`+0x49`, ReadBool `0x0066D374..0x0066D385`, default
     /// yes): a computer house at this difficulty lets its passive scan pick
-    /// an enemy wall ([`crate::sim::combat::greatest_threat`]'s wall
+    /// an enemy wall (`crate::sim::combat::greatest_threat`'s wall
     /// fallback, `0x006F8C10`). Retail RULESMD sets `no` on all three rows.
     pub destroy_walls: bool,
 }
@@ -159,7 +160,7 @@ impl DifficultyRules {
     /// default, independent of the preceding Process pass. Native key order:
     /// RepairDelay, BuildDelay, BuildSlowdown, BuildTime, DestroyWalls,
     /// ContentScan.
-    pub(crate) fn read_pass(section: &crate::rules::ini_parser::IniSection) -> Self {
+    pub fn read_pass(section: &crate::rules::ini_parser::IniSection) -> Self {
         let firepower = section.read_double("FirePower", 1.0);
         let ground_speed = section.read_double("Groundspeed", 1.0);
         let air_speed = section.read_double("Airspeed", 1.0);
@@ -314,7 +315,7 @@ impl Default for DetailRules {
 }
 
 impl DetailRules {
-    pub(crate) fn read_pass(self, audio_visual: &IniSection) -> Self {
+    pub fn read_pass(self, audio_visual: &IniSection) -> Self {
         Self {
             min_frame_rate_normal: audio_visual
                 .read_int("DetailMinFrameRateNormal", self.min_frame_rate_normal),
@@ -372,7 +373,7 @@ impl PrismSupportRules {
     /// ftol (`0x007C5F00`), under the game's masked chop control word, which
     /// also chops ReadDouble's own percent product: a modded `35%` reads 34.
     /// Ares fixes the default's units before that read (see below).
-    pub(crate) fn read_pass(self, general: &crate::rules::ini_parser::IniSection) -> Self {
+    pub fn read_pass(self, general: &crate::rules::ini_parser::IniSection) -> Self {
         use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
         let current = f64::from(self.modifier);
         // Ares RulesClass_Addition_General_PrismSupportModifier @ 0x1005D040,
@@ -452,6 +453,10 @@ pub struct GarrisonRules {
     /// InRange adds it, shifted to leptons, for an open-topped passenger
     /// (`0x006F72C8`).
     pub open_topped_range_bonus: i32,
+    /// Phobos `RulesExt::Global()->OpenTransport_DamageMultiplier`
+    /// (`[CombatDamage] OpenTransport.DamageMultiplier=`), default 1.0. The
+    /// passenger type's `OpenTransport.DamageMultiplier=` overrides it.
+    pub open_transport_damage_multiplier: f32,
 }
 
 impl Default for GarrisonRules {
@@ -465,6 +470,7 @@ impl Default for GarrisonRules {
             bunker_weapon_range_bonus: 2,
             open_topped_damage_multiplier: 1.0,
             open_topped_range_bonus: 2,
+            open_transport_damage_multiplier: 1.0,
         }
     }
 }
@@ -507,7 +513,7 @@ impl Default for ElevationModel {
 }
 
 impl ElevationModel {
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let section = ini.section_or_empty("ElevationModel");
         let d = Self::default();
         Self {
@@ -519,7 +525,7 @@ impl ElevationModel {
 }
 
 impl GarrisonRules {
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         // The multipliers are float fields (`FSTP dword` after each ReadDouble,
         // `0x0066C68A..0x0066C75C`).
         let section = ini.section_or_empty("CombatDamage");
@@ -542,6 +548,12 @@ impl GarrisonRules {
             ),
             open_topped_range_bonus: section
                 .read_int("OpenToppedRangeBonus", d.open_topped_range_bonus),
+            open_transport_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_float(
+                    "OpenTransport.DamageMultiplier",
+                    d.open_transport_damage_multiplier,
+                )
+            }),
         }
     }
 }
@@ -588,7 +600,7 @@ impl Default for BridgeRules {
 }
 
 impl BridgeRules {
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         // Rules ctor6675DA sets1000; ReadCombatDamage66CD66..66CD86 retains
         // the current signed dword as ReadInteger's default, with no clamp.
         let strength = ini
@@ -653,41 +665,32 @@ pub struct RadiationRules {
     /// Phobos `[Radiation] UseGlobalRadApplicationDelay` (default true): when
     /// true every radiation type shares the global `RadApplicationDelay`
     /// gate, and the per-type delay is not consulted.
-    #[cfg(feature = "phobos")]
     pub use_global_rad_application_delay: bool,
     /// Phobos `[Radiation] RadApplicationDelay.Building` (default 0). Above 0
-    /// it enables radiation damage to buildings; the building damage chain is
-    /// not implemented, so the value is retained only.
-    #[cfg(feature = "phobos")]
+    /// it enables radiation damage to buildings.
     pub application_delay_building: i32,
     /// Phobos `[Radiation] RadBuildingDamageMaxCount` (default -1: no limit).
-    /// Retained only, like the building delay above.
-    #[cfg(feature = "phobos")]
+    /// Phobos' building hook tests a per-site counter it never increments, so
+    /// the key is retained without an observable effect.
     pub building_damage_max_count: i32,
     /// Phobos `[Radiation] RadSiteWarhead.Detonate` (default false): makes
-    /// `RadSiteWarhead` detonate on affected objects. Retained only.
-    #[cfg(feature = "phobos")]
+    /// `RadSiteWarhead` detonate on affected objects.
     pub site_warhead_detonate: bool,
     /// Phobos `[Radiation] RadSiteWarhead.Detonate.Full` (default true): full
-    /// warhead detonation instead of area damage when detonating. Retained
-    /// only.
-    #[cfg(feature = "phobos")]
+    /// warhead detonation instead of area damage when detonating.
     pub site_warhead_detonate_full: bool,
     /// Phobos `[Radiation] RadHasOwner` (default false): radiation damage
-    /// counts as dealt by the house that fired the projectile. Retained only.
-    #[cfg(feature = "phobos")]
+    /// counts as dealt by the house that fired the projectile.
     pub has_owner: bool,
     /// Phobos `[Radiation] RadHasInvoker` (default false): radiation damage
     /// counts as dealt by the firing TechnoType and grants it experience.
-    /// Retained only.
-    #[cfg(feature = "phobos")]
     pub has_invoker: bool,
     /// Phobos `[RadiationTypes]` catalog with the default `Radiation` entry,
-    /// read per Rules pass by the ordered Process owner. Empty in builds
-    /// without the capability. Reached through
-    /// [`crate::rules::phobos_radiation::effective_radiation`], never directly.
-    #[cfg(feature = "phobos")]
-    pub(crate) radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog,
+    /// read per Rules pass by the ordered Process owner. Always present; a
+    /// game without the Phobos switch resolves its sites through the globals.
+    /// Reached through [`crate::rules::phobos_radiation::effective_radiation`],
+    /// never directly.
+    pub radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog,
 }
 
 impl Default for RadiationRules {
@@ -706,34 +709,38 @@ impl Default for RadiationRules {
             color: (0, 0, 0),
             site_warhead: String::new(),
             // Phobos [Radiation] globals (RulesExt::Global() defaults).
-            #[cfg(feature = "phobos")]
             use_global_rad_application_delay: true,
-            #[cfg(feature = "phobos")]
             application_delay_building: 0,
-            #[cfg(feature = "phobos")]
             building_damage_max_count: -1,
-            #[cfg(feature = "phobos")]
             site_warhead_detonate: false,
-            #[cfg(feature = "phobos")]
             site_warhead_detonate_full: true,
-            #[cfg(feature = "phobos")]
             has_owner: false,
-            #[cfg(feature = "phobos")]
             has_invoker: false,
-            #[cfg(feature = "phobos")]
             radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog::default(),
         }
     }
 }
 
 impl RadiationRules {
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let d = Self::default();
         let Some(section) = ini.section("Radiation") else {
             return d;
         };
         let [red, green, blue] =
             section.read_color_rgb("RadColor", [d.color.0, d.color.1, d.color.2], None);
+        let use_global_rad_application_delay =
+            phobos_read(|| section.read_bool("UseGlobalRadApplicationDelay", true));
+        let application_delay_building =
+            phobos_read(|| section.read_int("RadApplicationDelay.Building", 0));
+        let building_damage_max_count =
+            phobos_read(|| section.read_int("RadBuildingDamageMaxCount", -1));
+        let site_warhead_detonate =
+            phobos_read(|| section.read_bool("RadSiteWarhead.Detonate", false));
+        let site_warhead_detonate_full =
+            phobos_read(|| section.read_bool("RadSiteWarhead.Detonate.Full", true));
+        let has_owner = phobos_read(|| section.read_bool("RadHasOwner", false));
+        let has_invoker = phobos_read(|| section.read_bool("RadHasInvoker", false));
         Self {
             duration_multiple: section.read_int("RadDurationMultiple", d.duration_multiple),
             // Delays are used as divisors/modulo periods — clamp to >= 1 so a
@@ -756,22 +763,13 @@ impl RadiationRules {
             color: (red, green, blue),
             // Only the ordered Process owner reads it (`RulesTypeReferences`).
             site_warhead: d.site_warhead,
-            #[cfg(feature = "phobos")]
-            use_global_rad_application_delay: section
-                .read_bool("UseGlobalRadApplicationDelay", true),
-            #[cfg(feature = "phobos")]
-            application_delay_building: section.read_int("RadApplicationDelay.Building", 0),
-            #[cfg(feature = "phobos")]
-            building_damage_max_count: section.read_int("RadBuildingDamageMaxCount", -1),
-            #[cfg(feature = "phobos")]
-            site_warhead_detonate: section.read_bool("RadSiteWarhead.Detonate", false),
-            #[cfg(feature = "phobos")]
-            site_warhead_detonate_full: section.read_bool("RadSiteWarhead.Detonate.Full", true),
-            #[cfg(feature = "phobos")]
-            has_owner: section.read_bool("RadHasOwner", false),
-            #[cfg(feature = "phobos")]
-            has_invoker: section.read_bool("RadHasInvoker", false),
-            #[cfg(feature = "phobos")]
+            use_global_rad_application_delay,
+            application_delay_building,
+            building_damage_max_count,
+            site_warhead_detonate,
+            site_warhead_detonate_full,
+            has_owner,
+            has_invoker,
             radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog::default(),
         }
     }

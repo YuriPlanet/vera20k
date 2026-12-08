@@ -21,7 +21,8 @@ use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 /// The world's body-frame tick: the predicate answers, then the counter
 /// advances on that answer.
 fn tick_body_frame(
-    entity: &mut GameEntity,
+    entity: &GameEntity,
+    counter: &mut BodyFrameCounter,
     rules: SpeedRules<'_>,
     cadence: FootBodyCadence,
     hover_attack: bool,
@@ -40,7 +41,7 @@ fn tick_body_frame(
         terrain,
         binary_frame,
     );
-    tick_foot_body_frame_counter(entity, due);
+    tick_foot_body_frame_counter(counter, due);
 }
 
 /// Helper: create a SequenceDef for tests.
@@ -191,14 +192,12 @@ fn stock_slot(facing: u8) -> i32 {
 #[ignore = "slow; CI runs it"]
 fn retail_drone_firing_counter_and_frames_match_original() {
     let native = crate::test_fixture::json("tools/spatial_oracle/unit_shp_fire_frames.json");
-    let mut entity = gsi_13_06_active_shp_unit("DRON", LocomotorKind::Drive);
+    let mut counter = crate::sim::animation::UnitFiringCounter::default();
     for row in native["counter_steps"].as_array().unwrap() {
-        entity
-            .unit_firing_counter
-            .set_for_test(i32::try_from(row["before"].as_i64().unwrap()).unwrap());
-        tick_unit_firing_counter(&mut entity);
+        counter.set_for_test(i32::try_from(row["before"].as_i64().unwrap()).unwrap());
+        tick_unit_firing_counter(&mut counter);
         assert_eq!(
-            i64::from(entity.unit_firing_counter.get()),
+            i64::from(counter.get()),
             row["after"].as_i64().unwrap(),
             "native counter input {}",
             row["before"]
@@ -367,8 +366,11 @@ fn assert_infantry_pose(
 ) {
     let actor = sim.substrate.entities.get(id).unwrap();
     assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), doing);
-    assert_eq!(actor.native_stage().value(), stage);
-    assert_eq!(actor.infantry_sprite_pose(), Some((doing, stage)));
+    assert_eq!(sim.substrate.entities.stage(id).unwrap().value(), stage);
+    assert_eq!(
+        sim.substrate.entities.infantry_sprite_pose(id),
+        Some((doing, stage))
+    );
     assert_eq!(
         crate::rules::infantry_sequence::action_kind(doing),
         Some(kind)
@@ -455,15 +457,21 @@ fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
     // Nothing switches the generic sequence: the Unit SHP draw asks
     // Is_Moving itself.
     for sequence in [SequenceKind::Stand, SequenceKind::Walk] {
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        assert!(actor.is_voxel());
-        actor.body_frame_counter.set_for_test(17);
-        actor.animation = Some(Animation {
-            sequence,
-            frame_index: 3,
-            elapsed_frames: 2,
-            finished: false,
-        });
+        sim.substrate
+            .entities
+            .body_frame_counter_mut_for_test(id)
+            .unwrap()
+            .set_for_test(17);
+        assert!(sim.substrate.entities.get(id).unwrap().is_voxel());
+        sim.substrate.entities.set_animation_for_test(
+            id,
+            Some(Animation {
+                sequence,
+                frame_index: 3,
+                elapsed_frames: 2,
+                finished: false,
+            }),
+        );
         for now in [0, 4, 100] {
             assert!(
                 tick_animations(
@@ -486,7 +494,7 @@ fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
                 (sequence, 3, 2)
             );
             assert_eq!(
-                actor.body_frame_counter.get(),
+                sim.substrate.entities.body_frame_counter(id).unwrap().get(),
                 17,
                 "only the reached Foot AI owns this counter"
             );
@@ -632,9 +640,8 @@ fn unit_body_counter_matches_original_foot_cadence() {
         }) {
             let mut entity = gsi_13_06_active_shp_unit("DRON", LocomotorKind::Drive);
             entity.set_is_voxel_for_test(voxel);
-            entity
-                .body_frame_counter
-                .set_for_test(input["counter"].as_u64().unwrap_or(0) as u32);
+            let mut body_frame_counter = crate::sim::animation::BodyFrameCounter::default();
+            body_frame_counter.set_for_test(input["counter"].as_u64().unwrap_or(0) as u32);
             entity
                 .foot_speed
                 .set_speed_fraction(SimFixed::from_num(i32::from(flag("moving"))));
@@ -671,7 +678,8 @@ fn unit_body_counter_matches_original_foot_cadence() {
                 )));
             }
             tick_body_frame(
-                &mut entity,
+                &entity,
+                &mut body_frame_counter,
                 speed.rules(),
                 FootBodyCadence {
                     walk_rate: integer("walk_rate", 1),
@@ -684,7 +692,7 @@ fn unit_body_counter_matches_original_foot_cadence() {
                 integer("frame", 0) as u32,
             );
             assert_eq!(
-                u64::from(entity.body_frame_counter.get()),
+                u64::from(body_frame_counter.get()),
                 row["counter"].as_u64().unwrap(),
                 "{input}, voxel={voxel}, {layer:?}"
             );
@@ -761,9 +769,8 @@ fn foot_body_counter_matches_original_concrete_classes() {
                 entity
             }
         };
-        entity
-            .body_frame_counter
-            .set_for_test(integer("counter", 0) as u32);
+        let mut body_frame_counter = crate::sim::animation::BodyFrameCounter::default();
+        body_frame_counter.set_for_test(integer("counter", 0) as u32);
         if flag("target") {
             entity
                 .attack_target
@@ -783,7 +790,8 @@ fn foot_body_counter_matches_original_concrete_classes() {
             )));
         }
         tick_body_frame(
-            &mut entity,
+            &entity,
+            &mut body_frame_counter,
             speed.rules(),
             FootBodyCadence {
                 walk_rate: integer("walk_rate", 1),
@@ -796,7 +804,7 @@ fn foot_body_counter_matches_original_concrete_classes() {
             integer("frame", 0) as u32,
         );
         assert_eq!(
-            u64::from(entity.body_frame_counter.get()),
+            u64::from(body_frame_counter.get()),
             row["counter"].as_u64().unwrap(),
             "{input}"
         );

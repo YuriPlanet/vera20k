@@ -27,7 +27,7 @@ fn fixture(topology: &Value) -> (Simulation, InternedId, InternedId) {
     let mut sim = Simulation::with_seed(31);
     // The native fixture explicitly seeds all three streams with31;
     // production Simulation::with_seed leaves MapGen at its own default.
-    *sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
+    sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
     let player = sim.interner.intern("Player");
     let other = sim.interner.intern("Other");
     sim.session.set_current_house_for_test(Some(player));
@@ -53,7 +53,7 @@ fn fixture(topology: &Value) -> (Simulation, InternedId, InternedId) {
         &mut sim.map.ice_cracks,
         terrain,
     );
-    *sim.fog = fog;
+    sim.fog = fog;
     (sim, player, other)
 }
 
@@ -1017,7 +1017,7 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
             crate::map::resolved_terrain::test_flat_cell,
         ),
     );
-    *sim.fog = crate::sim::vision::FogState::new(side, side);
+    sim.fog = crate::sim::vision::FogState::new(side, side);
     install_playfield_from_map_header(
         &mut sim.playfield_bounds,
         &mut sim.playfield_size_height,
@@ -1122,7 +1122,7 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
         let computer = sim.interner.get("Russians").unwrap();
-        *sim.fog = vision::FogState::new(64, 64);
+        sim.fog = vision::FogState::new(64, 64);
         let id = sim
             .spawn_object("SPYP", "Americans", 40, 40, 0, &rules)
             .unwrap();
@@ -1230,7 +1230,7 @@ fn initial_house_sight_matches_original_update_tail() {
         )
         .expect("supplied source rules and art");
         let (rules, mut sim, player) = world_with(rules, 64, &[]);
-        *sim.fog = vision::FogState::new(64, 64);
+        sim.fog = vision::FogState::new(64, 64);
         let other = sim.interner.get("Russians").unwrap();
         sim.houses
             .get_mut(&other)
@@ -1405,7 +1405,7 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
             .register(HouseState::new(owner, 0, None, true, 0, 10));
     }
     sim.session.set_current_house_for_test(Some(player));
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     for consumed in [false, true] {
         if consumed {
             update_initial_house_sight(
@@ -1549,7 +1549,7 @@ fn a_rejected_owner_still_enters_the_client_map_once() {
             .register(HouseState::new(owner, 0, None, human, 0, 10));
     }
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    *sim.fog = crate::sim::vision::FogState::new(32, 32);
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
     let id = sim
         .spawn_object("TANK", "Enemy", 8, 8, 0, &rules)
         .expect("the computer house's tank");

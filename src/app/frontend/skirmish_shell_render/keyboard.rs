@@ -114,8 +114,15 @@ pub(crate) fn render_keyboard_shell<R>(
     } else {
         // Heading and status line are the family statics: their reveals
         // start when the entry slide ends.
+        let heading = strings.text(crate::ui::shell::keyboard::KEYBOARD_PAGE.title_key);
         (!sliding)
-            .then(|| frontend.shell_page_title.paint(now))
+            .then(|| {
+                crate::app::frontend::menu_page_render::paint_shell_page_title(
+                    &mut frontend.shell_page_title,
+                    &heading,
+                    now,
+                )
+            })
             .flatten()
     };
     let layout = crate::app::input::keyboard::sync(
@@ -316,6 +323,8 @@ pub(crate) fn render_keyboard_shell<R>(
         reveal_of: Some(&reveal_of),
         combos: ComboArt::Beveled,
         side,
+        in_game_menu: active,
+        status_strip: shell.map(|shell| shell.layout.closed_status_strip()),
         ..Default::default()
     };
     let root = dialog.ui.root_in(KEYBOARD_PAGE.dialog);
@@ -403,6 +412,7 @@ pub(crate) fn render_keyboard_shell<R>(
         strings,
         [None, status],
         layout.scale,
+        super::super::menu_page_render::family_status_strip(layout.scale, width, height),
     ));
     let overlay = ShellFrameOverlay {
         controls: popup,

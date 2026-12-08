@@ -157,6 +157,7 @@ impl SpeedCostProfile {
         winged: Some(NativeF32Bits::POSITIVE_ZERO),
     };
 
+    #[inline]
     pub fn cost_for_speed_type(&self, speed_type: SpeedType) -> Option<NativeF32Bits> {
         match speed_type {
             SpeedType::Invalid => None,
@@ -173,11 +174,31 @@ impl SpeedCostProfile {
 
     /// Drive4B3CA3 / Ship6A32F2 widen the stored binary32 row. Keep its
     /// fraction and sign; FootSetSpeedFraction4D3710 owns the later zero floor.
+    #[inline]
     pub fn native_speed_multiplier_for(&self, speed_type: SpeedType) -> NativeF64Bits {
-        let value = X::load_f32(
-            self.cost_for_speed_type(speed_type)
-                .unwrap_or(NativeF32Bits::ONE),
-        );
+        let bits = self
+            .cost_for_speed_type(speed_type)
+            .unwrap_or(NativeF32Bits::ONE);
+        let f = f32::from_bits(bits.bits());
+        if f.is_finite() {
+            let clamped = if f > 1.0f32 {
+                NativeF64Bits::ONE
+            } else {
+                NativeF64Bits::from_bits((f as f64).to_bits())
+            };
+            #[cfg(debug_assertions)]
+            {
+                let value = X::load_f32(bits);
+                let slow = if X::compare(value, X::load_i32(1)) == MaskedX87Ordering::Greater {
+                    NativeF64Bits::ONE
+                } else {
+                    X::store_f64_masked_chop(value)
+                };
+                debug_assert_eq!(clamped, slow);
+            }
+            return clamped;
+        }
+        let value = X::load_f32(bits);
         if X::compare(value, X::load_i32(1)) == MaskedX87Ordering::Greater {
             NativeF64Bits::ONE
         } else {
@@ -198,7 +219,7 @@ impl SpeedCostProfile {
 /// Shared native 1% comparison in RecalcZoneType483D57, RMG classification
 /// and UnitWhatAction7400A1. The double at7E3808 differs from a stored 1% f32.
 /// Callers retain their own strict or inclusive branch, including unordered.
-pub(crate) fn compare_speed_to_one_percent(speed: NativeF32Bits) -> MaskedX87Ordering {
+pub fn compare_speed_to_one_percent(speed: NativeF32Bits) -> MaskedX87Ordering {
     X::compare(
         X::load_f32(speed),
         X::load_f64(NativeF64Bits::from_bits(0x3f84_7ae1_47ae_147b)),
@@ -218,6 +239,7 @@ pub struct LandTypeSemantics {
 }
 
 impl LandTypeSemantics {
+    #[inline]
     pub fn cost_for_speed_type(&self, speed_type: SpeedType) -> Option<NativeF32Bits> {
         self.speed_costs.cost_for_speed_type(speed_type)
     }
@@ -267,7 +289,7 @@ impl TerrainRules {
     /// replaces the whole row using literal defaults; absent sections retain.
     /// TypeReset6686C0 leaves the process table alive. SaveMisc67F87D and
     /// LoadMisc67FAF1 serialize it independently of RulesClass and type arrays.
-    pub(crate) fn apply_pass(&mut self, ini: &IniFile) {
+    pub fn apply_pass(&mut self, ini: &IniFile) {
         for land in LandType::ALL {
             if let Some(section) = ini.section(land.section_name()) {
                 self.rows[usize::from(land.as_index())] = build_semantics(land, section);
@@ -295,12 +317,14 @@ impl TerrainRules {
     }
 
     /// The row of `land_type`: its section's, or the zero row.
+    #[inline]
     pub fn row(&self, land_type: LandType) -> &LandTypeSemantics {
         &self.rows[usize::from(land_type.as_index())]
     }
 
     /// [`Self::row`] for a `CellClass+0xEC` value; `None` only for a value
     /// outside the twelve land types.
+    #[inline]
     pub fn semantics_for_land_type(&self, land_type: u8) -> Option<&LandTypeSemantics> {
         LandType::from_index(land_type).map(|land_type| self.row(land_type))
     }
@@ -367,7 +391,7 @@ fn parse_cost(section: &IniSection, key: &str) -> Option<NativeF32Bits> {
 /// Synthetic cell fixtures go through the same native numeric reader; they
 /// do not maintain a second percent-to-binary32 conversion.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_speed_percent(percent: impl std::fmt::Display) -> NativeF32Bits {
+pub fn test_speed_percent(percent: impl std::fmt::Display) -> NativeF32Bits {
     let mut section = IniSection::new("fixture".into());
     section.set("speed", &format!("{percent}%"));
     parse_cost(&section, "speed").unwrap()
@@ -678,5 +702,36 @@ mod tests {
             clear.speed_costs.speed_multiplier_for(SpeedType::Foot),
             SimFixed::from_num(0),
         );
+    }
+
+    #[test]
+    fn native_speed_multiplier_fast_path_matches_masked_x87_edge_bits() {
+        let cases: &[u32] = &[
+            0x0000_0000, // +0.0
+            0x8000_0000, // -0.0
+            0x0000_0001, // smallest positive subnormal
+            0x8000_0001, // smallest negative subnormal
+            0x007f_ffff, // largest subnormal
+            0x3f80_0000, // 1.0
+            0x3f80_0001, // 1.0 + ulp (clamped to 1.0)
+            0xbf80_0000, // -1.0
+            0x7f80_0000, // +Inf (clamped to 1.0)
+            0xff80_0000, // -Inf
+            0x7fc0_0000, // qNaN
+            0x7f80_0001, // sNaN
+        ];
+        for &raw in cases {
+            let bits = NativeF32Bits::from_bits(raw);
+            let mut profile = SpeedCostProfile::ZERO;
+            profile.track = Some(bits);
+            let actual = profile.native_speed_multiplier_for(SpeedType::Track);
+            let value = X::load_f32(bits);
+            let expected = if X::compare(value, X::load_i32(1)) == MaskedX87Ordering::Greater {
+                NativeF64Bits::ONE
+            } else {
+                X::store_f64_masked_chop(value)
+            };
+            assert_eq!(actual, expected, "raw f32 bits 0x{raw:08x}");
+        }
     }
 }

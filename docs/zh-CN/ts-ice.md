@@ -16,7 +16,7 @@ lang: zh-CN
 
 Firestorm 的雪地地图上有会塌陷的冰。重型单位驶上冰面会发出声响并压出裂纹；更重的单位、或驶上已经开裂的冰的单位，会把冰压破并沉下去，站在那里的其他载具也一并下沉。过一段时间裂纹会重新冻结，地图标为冰面的开阔水域也会长回冰。尤里的复仇仍会读取这些规则键，但没有冰的实现。想在遭遇战里体验可破碎的冰，选**冰湖**。那两张基地隔着一条封冻的捷径对峙：灰熊会压裂新冰，犀牛与天启会直接压穿，两岸都有绕湖的干燥路线。
 
-遭遇战里还有**北极圈 16 - 冰雪通道**。它的 30 个起始位置与公路桥取自 *Arctic Circle 16*，由 LingGuGu 上传到 VERA 地图库。冰面变体给三座中央宝石岛各加了一条南北通道，并在西北、东南两翼加了过口。两张地图都能用原版 YR 游戏数据离线运行。Windows 安装程序把[北极圈地图](../../maps/Arctic_Circle_16_Ice_Passages.map)放进 `VERA20k/Maps`；macOS 与 Linux 上，游戏首次启动时会把它从应用内复制到配置档的 `Maps` 文件夹。你可以编辑或删除该文件。在遭遇战中选中该地图即可走冰面过口——地图会自动启用它们。
+遭遇战里还有**北极圈 16 - 冰雪通道**。它的 30 个起始位置与公路桥取自 *Arctic Circle 16*，由 LingGuGu 上传到 VERA 地图库。冰面变体给三座中央宝石岛各加了一条南北通道，并在西北、东南两翼加了过口。两张地图都能用原版 YR 游戏数据离线运行。Windows 安装程序把[北极圈地图](../../data/Maps/Arctic_Circle_16_Ice_Passages.map)放进 `VERA20k/Maps`；macOS 与 Linux 上，游戏首次启动时会把它从应用内复制到配置档的 `Maps` 文件夹。你可以编辑或删除该文件。在遭遇战中选中该地图即可走冰面过口——地图会自动启用它们。
 
 <a id="use-the-bundled-ice-in-a-map"></a>
 ## 在地图里使用自带的冰
@@ -52,8 +52,8 @@ IceBreakingWeight=4.0
 
 在 World-Altering Editor 中使用尤里的复仇配置档：
 
-1. 用一个能访问你 YR 文件的独立编辑器数据目录。把 [vera_ice.mix](../../Terrain/vera_ice.mix) 复制到配置档 `FileManagerConfig.ini` 所列的某个搜索目录里，在 `[MIXFiles]` 下加一行 `N=vera_ice.mix`，把 `N` 换成下一个未使用的编号。
-2. 从原版 `SNOWMD.INI` 的编辑器专用副本开始。把它现有 `[General]` 节里的四个 ice 条目替换为 [vera_ice_tiles.ini](../../Terrain/vera_ice_tiles.ini) 中的值，再把同一文件里的 `[TileSet0083]` 到 `[TileSet0087]` 五个节追加进去。原版雪地使用图块 0–963，新增的第一个节负责占到 4096 的这段空隙。
+1. 用一个能访问你 YR 文件的独立编辑器数据目录。把 [vera_ice.mix](../../data/Terrain/vera_ice.mix) 复制到配置档 `FileManagerConfig.ini` 所列的某个搜索目录里，在 `[MIXFiles]` 下加一行 `N=vera_ice.mix`，把 `N` 换成下一个未使用的编号。
+2. 从原版 `SNOWMD.INI` 的编辑器专用副本开始。把它现有 `[General]` 节里的四个 ice 条目替换为 [vera_ice_tiles.ini](../../data/Terrain/vera_ice_tiles.ini) 中的值，再把同一文件里的 `[TileSet0083]` 到 `[TileSet0087]` 五个节追加进去。原版雪地使用图块 0–963，新增的第一个节负责占到 4096 的这段空隙。
 3. 重开编辑器并加载一张雪地地图。在图块浏览器里选 **VERA Ice 1**、**VERA Ice 2**、**VERA Ice 3** 或 **VERA Ice Shore**，用上面的键保存地图。想检查配置是否正确，可以打开冰湖样例：它中央的过口应当在两岸都显示冰，而远离中间的池面应当是开阔水面。
 4. 把完成的地图放进 VERA 的 `Maps` 文件夹，只把地图文件分享给其他玩家——加载地图时由 VERA 提供图块美术。[游戏文件声明](../../LEGAL.md#game-files)涵盖这些自带图块美术。
 

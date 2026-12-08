@@ -14,9 +14,9 @@ use crate::sim::game_options::{GameOptions, RoomBans};
 use crate::sim::rng::SimRng;
 use crate::skirmish_modes::SkirmishGameMode;
 
-/// `MPModesMD.ini` `[Battle] 1=`, the mode every fixed developer and capture
-/// launch selects.
-pub const BATTLE_MODE_ID: i32 = 1;
+// The mode every fixed developer and capture launch selects, the skirmish
+// modes' own.
+pub use crate::skirmish_modes::BATTLE_MODE_ID;
 pub const SKIRMISH_PLAYER_SLOT_COUNT: usize = 8;
 pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 /// VERA seats up to thirty players in a network room: its rooms page their
@@ -25,22 +25,9 @@ pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
 // Each player of an online room is one of its relay's sources.
 const _: () = assert!(NETWORK_PLAYER_SLOT_COUNT <= vera20k_relay_protocol::MAX_PEERS as usize);
-/// VERA offline extension: the most player rows a Skirmish map may seat.
-///
-/// The full House roster is split into three bands, all inside the native
-/// signed-byte positive half (0..=127) and the 128-bit reservation word:
-///
-/// - `0..SKIRMISH_MAX_SLOT_COUNT` — the player rows (120).
-/// - the next two — the Neutral and Special Houses (see
-///   `SKIRMISH_NEUTRAL_HOUSE_COUNT`).
-/// - the remaining `SKIRMISH_RESERVED_HOUSE_COUNT` — intentionally unused,
-///   kept for mods and future special Houses.
-///
-/// Nothing widens the on-the-wire House id: it stays the native signed byte,
-/// so command bytes, replay hashes and lockstep traffic are unchanged.
-/// Network rooms keep [`NETWORK_PLAYER_SLOT_COUNT`]: their protocol counts
-/// sources in a `u32` mask.
-pub const SKIRMISH_MAX_SLOT_COUNT: usize = 120;
+// The most player rows a Skirmish map may seat. The rules own it: their House
+// selectors (`<Player @ A>` and on) count one per row.
+pub use crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT;
 /// Neutral and Special — the two non-player Houses native always constructs.
 pub const SKIRMISH_NEUTRAL_HOUSE_COUNT: usize = 2;
 /// Slots reserved for mods/future use. They exist in the 128-wide House space
@@ -281,6 +268,36 @@ impl SkirmishLaunchMode {
             7 => (ManBattle, "MeatGrind", "MPMeatMD.ini", "meatgrind", false, true, false),
             8 => (ManBattle, "NavalWar", "MPNavalMD.ini", "navalwar", false, true, false),
             9 => (Battle, "TeamGame", "MPTeamMD.ini", "teamgame", false, true, true),
+            _ => return None,
+        };
+        Some(Self {
+            class,
+            id,
+            ui_name_key: format!("GUI:{name}"),
+            tooltip_key: format!("STT:Mode{name}"),
+            override_file: override_file.to_owned(),
+            map_filter: map_filter.to_owned(),
+            random_maps_allowed: random_maps,
+            allies_allowed: allies,
+            must_ally,
+        })
+    }
+
+    /// Stock classic Red Alert 2 `MPModes.ini` row `id` after its override INI.
+    pub fn stock_ra2(id: i32) -> Option<Self> {
+        use crate::skirmish_modes::MpModeClass::{
+            Battle, Cooperative, FreeForAll, ManBattle, Unholy,
+        };
+        #[rustfmt::skip]
+        let (class, name, override_file, map_filter, random_maps, allies, must_ally) = match id {
+            1 => (Battle, "Battle", "MPBattle.ini", "standard", true, true, false),
+            2 => (FreeForAll, "FreeForAll", "MPFreeForAll.ini", "standard", true, true, false),
+            3 => (Cooperative, "Cooperative", "MPCoop.ini", "cooperative", false, false, false),
+            4 => (Unholy, "UnholyAlliance", "MPUnholy.ini", "standard", false, true, false),
+            5 => (ManBattle, "Megawealth", "MPMW.ini", "megawealth", false, true, false),
+            6 => (ManBattle, "Duel", "MPDuel.ini", "duel", false, true, false),
+            7 => (ManBattle, "MeatGrind", "MPMeat.ini", "meatgrind", false, true, false),
+            8 => (ManBattle, "NavalWar", "MPNaval.ini", "navalwar", false, true, false),
             _ => return None,
         };
         Some(Self {
@@ -539,6 +556,15 @@ pub struct SkirmishLaunchOptions {
     /// that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_harvester_auto_attack: bool,
+    /// VERA's Upgrade Crate Limit ([`GameOptions::upgrade_crate_limit`]), 0
+    /// for gamemd's own. Left out at 0, so a room without it sends the
+    /// options it sent before the option.
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub upgrade_crate_limit: u16,
+    /// VERA's Extra Upgrade Crates ([`GameOptions::extra_upgrade_crates`]).
+    /// Left out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra_upgrade_crates: bool,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -651,6 +677,10 @@ fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
+pub fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
 /// The Teams counts a VERA room offers besides Off: up to 15, two seats a
 /// team at 30 seats, as the lobby takes them.
 pub const ROOM_TEAMS: std::ops::RangeInclusive<u8> = 2..=15;
@@ -687,6 +717,8 @@ impl Default for SkirmishLaunchOptions {
             multi_engineer: defaults.multi_engineer,
             harvester_truce: defaults.harvester_truce,
             no_harvester_auto_attack: defaults.no_harvester_auto_attack,
+            upgrade_crate_limit: defaults.upgrade_crate_limit,
+            extra_upgrade_crates: defaults.extra_upgrade_crates,
             ally_change_allowed: defaults.ally_change_allowed,
             bans: RoomBans::default(),
             teams: None,
@@ -725,6 +757,8 @@ impl SkirmishLaunchOptions {
             multi_engineer: options.multi_engineer,
             harvester_truce: options.harvester_truce,
             no_harvester_auto_attack: options.no_harvester_auto_attack,
+            upgrade_crate_limit: options.upgrade_crate_limit,
+            extra_upgrade_crates: options.extra_upgrade_crates,
             ally_change_allowed: options.ally_change_allowed,
             bans: options.bans,
             teams: None,
@@ -749,6 +783,8 @@ impl SkirmishLaunchOptions {
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
             no_harvester_auto_attack: self.no_harvester_auto_attack,
+            upgrade_crate_limit: self.upgrade_crate_limit,
+            extra_upgrade_crates: self.extra_upgrade_crates,
             ally_change_allowed: self.ally_change_allowed,
             bans: self.bans,
             starting_credits: self.starting_credits,
@@ -787,6 +823,10 @@ pub struct SessionOptions {
     pub harvester_truce: bool,
     /// VERA's; no rules key seeds it ([`GameOptions::no_harvester_auto_attack`]).
     pub no_harvester_auto_attack: bool,
+    /// VERA's Upgrade Crate Limit ([`GameOptions::upgrade_crate_limit`]).
+    pub upgrade_crate_limit: u16,
+    /// VERA's Extra Upgrade Crates ([`GameOptions::extra_upgrade_crates`]).
+    pub extra_upgrade_crates: bool,
 }
 
 /// C2's Short Game click (`Dialog0xC2__DlgProc`, `0x0078FB8D..0x0078FBB0`):
@@ -839,6 +879,8 @@ impl SkirmishLaunchOptions {
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
             no_harvester_auto_attack: self.no_harvester_auto_attack,
+            upgrade_crate_limit: self.upgrade_crate_limit,
+            extra_upgrade_crates: self.extra_upgrade_crates,
         }
     }
 
@@ -849,6 +891,8 @@ impl SkirmishLaunchOptions {
         self.multi_engineer = session.multi_engineer;
         self.harvester_truce = session.harvester_truce;
         self.no_harvester_auto_attack = session.no_harvester_auto_attack;
+        self.upgrade_crate_limit = session.upgrade_crate_limit;
+        self.extra_upgrade_crates = session.extra_upgrade_crates;
     }
 }
 
@@ -2080,14 +2124,26 @@ mod tests {
         assert!(a.house_roster_is_consistent());
     }
 
+    /// Every mode lets players share a start, Cooperative's two partners
+    /// too; a player on Random shares none.
     #[test]
     fn shares_start_follows_mode_policy_shared_start_positions() {
+        use crate::skirmish_modes::MpModeClass;
         let mut session = random_test_session();
         session.local_slot_mut().start_position = LaunchStartPosition::Position(2);
-        let battle_human = session.humans[0].clone();
-
-        assert!(session.shares_start(&battle_human));
-        session.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
-        assert!(!session.shares_start(&battle_human));
+        let human = session.humans[0].clone();
+        for class in [
+            MpModeClass::Battle,
+            MpModeClass::ManBattle,
+            MpModeClass::Siege,
+            MpModeClass::Unholy,
+            MpModeClass::FreeForAll,
+            MpModeClass::Cooperative,
+        ] {
+            session.mode.class = class;
+            assert!(session.shares_start(&human), "{}", class.section());
+        }
+        session.local_slot_mut().start_position = LaunchStartPosition::Auto;
+        assert!(!session.shares_start(&session.humans[0]));
     }
 }

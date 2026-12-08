@@ -41,7 +41,7 @@ fn a_commander_only_recognizes_detected_enemies_in_sight() {
         .acquire(0, Some(infantry), Some(owner));
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let seen = |sim: &Simulation| {
-        let view = view::View::read(sim, &rules, &profiles, owner, true).unwrap();
+        let view = view::View::read(sim, &rules, &profiles, owner, true, false).unwrap();
         view.seen
             .into_iter()
             .map(|object| object.id)
@@ -79,7 +79,7 @@ fn a_spy_satellite_cannot_expose_an_enemy_inside_a_gap() {
         .spawn_object("E1", "Americans", 29, 16, 0, &rules)
         .unwrap();
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     assert!(view.seen.iter().any(|object| object.id == exposed));
     assert!(view.seen.iter().all(|object| object.id != covered));
 }
@@ -1280,7 +1280,7 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
                 &sim.interner,
-                &sim.houses,
+                &mut sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &mut sim.ext_modules,
                 sim.session.binary_frame(),
@@ -1460,17 +1460,17 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         sim.spawn_object("E1", "Russians", 6 + i, 12, 0, &rules).unwrap();
     }
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
 
     // After Radar + Battle Lab stand, SmartMacro wants GAOREP (OrePurifier).
     let gaorep_idx = rules.object("GAOREP").unwrap().base_plan_type_index;
     assert_eq!(
-        wanted_building(&sim, &rules, &view, false, true, true),
+        wanted_building(&sim, &rules, &view, false, true, true, false, false, 0),
         Some(gaorep_idx),
         "SmartMacro=yes should select GAOREP (OrePurifier) once Battle Lab stands"
     );
     assert_eq!(
-        wanted_building(&sim, &rules, &view, false, true, false),
+        wanted_building(&sim, &rules, &view, false, true, false, false, false, 0),
         None,
         "SmartMacro=no keeps legacy wanted_building without OrePurifier"
     );
@@ -2066,7 +2066,7 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
     }
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let mut army_state = army::ArmyState::default();
     army_state.ore.push((48, 32));
     let memory = view::Memory::default();
@@ -2329,7 +2329,7 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
 
     // All-land map with no water zone: coastal_mcv_site returns None immediately.
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let yard_ty = rules.object("NACNST").unwrap();
     assert_eq!(
         army::expand::coastal_mcv_site(
@@ -2377,5 +2377,2048 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
         sim.substrate.entities.get(mcv).unwrap().mission.queued().known(),
         Some(MissionType::Hunt),
         "Original AI must keep native no_factory all_to_hunt behavior"
+    );
+}
+
+#[test]
+fn multi_tactics_is_gated_by_profile_and_ini_and_roundtrips_state() {
+    assert!(
+        !BrainTuning::default().multi_tactics,
+        "BrainTuning::default() must keep MultiTactics off for legacy saves and default configs"
+    );
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::empty()).unwrap();
+    assert!(
+        rules.vera_ai().brain_tuning().multi_tactics,
+        "built-in vera_ai.ini must enable MultiTactics=yes for Brutal VERA AI"
+    );
+
+    // Older serialized CommanderState JSON without new MultiTactics fields must deserialize cleanly.
+    let default_state = CommanderState::default();
+    let json = serde_json::to_string(&default_state).unwrap();
+    let roundtrip: CommanderState = serde_json::from_str(&json).unwrap();
+    assert_eq!(default_state, roundtrip);
+
+    // Populated MultiTactics state (using existing hunt + raiders fields, zero
+    // ArmyState wire-layout change) roundtrips and produces deterministic hashes.
+    let mut populated = CommanderState::default();
+    populated.army.hunt = Some(groups::Hunt {
+        units: vec![1, 2, 3],
+        target: 99,
+        cell: (40, 20),
+        frame: 500,
+    });
+    populated.army.hunt_fails.push(((40, 20), 2300));
+    populated.army.raiders.insert(7, 88);
+    populated.army.raiders.insert(8, 88);
+    populated.army.raiders.insert(9, 88);
+    let json2 = serde_json::to_string(&populated).unwrap();
+    let back: CommanderState = serde_json::from_str(&json2).unwrap();
+    assert_eq!(populated, back);
+}
+
+#[test]
+fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::superweapon::SuperWeaponInstance;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [Russians]\nSide=Nod\n[Americans]\nSide=GDI\n\
+         [SuperWeaponTypes]\n0=IronCurtainSpecial\n\
+         [IronCurtainSpecial]\nType=IronCurtain\nRechargeTime=1\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=80\nROF=40\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [VehicleTypes]\n0=APOC\n\
+         [APOC]\nStrength=800\nCost=1750\nSpeed=4\nPrimary=Gun\n\
+         [InfantryTypes]\n0=E2\n\
+         [E2]\nStrength=125\nCost=100\nSpeed=4\nPrimary=Gun\n\
+         [BuildingTypes]\n0=NACNST\n1=GAPOWR\n\
+         [NACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 48);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(48, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+
+    let owner = sim.interner.get("Russians").unwrap();
+    let enemy = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 10)));
+    }
+    let ic_id = sim.interner.get("IronCurtainSpecial").unwrap();
+    let mut ic = SuperWeaponInstance::new(ic_id, owner, 0);
+    ic.set_is_active_for_test(true);
+    ic.set_is_ready_for_test(true);
+    sim.super_weapons
+        .map_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(ic_id, ic);
+
+    let _yard = sim.spawn_object("NACNST", "Russians", 10, 10, 0, &rules).unwrap();
+    let t1 = sim.spawn_object("APOC", "Russians", 24, 24, 0, &rules).unwrap();
+    let t2 = sim.spawn_object("APOC", "Russians", 25, 24, 0, &rules).unwrap();
+    let e_powr = sim.spawn_object("GAPOWR", "Americans", 30, 24, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+
+    // Case 1: Friendly infantry standing inside the 3x3 box MUST block Iron Curtain.
+    let inf = sim.spawn_object("E2", "Russians", 24, 25, 0, &rules).unwrap();
+    let mut state = CommanderState::default();
+    state.army.mode = army::Mode::Advance;
+    state.army.target = Some(e_powr);
+    state.army.target_cell = (30, 24);
+    state.army.wave = vec![t1, t2];
+    state.memory.objects.insert(
+        e_powr,
+        view::Remembered {
+            owner: enemy,
+            type_id: sim.interner.get("GAPOWR").unwrap(),
+            cell: (30, 24),
+            hp: 600,
+            seen: 100,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let groups_with_inf = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !groups_with_inf
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::LaunchSuperWeapon { .. })),
+        "Iron Curtain must NEVER fire on a 3x3 cell containing friendly infantry"
+    );
+
+    // Case 2: Remove the friendly infantry -> Iron Curtain fires on the advancing Apocalypse pair!
+    sim.substrate.entities.remove(inf);
+    let groups_clear = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        groups_clear.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::LaunchSuperWeapon { sw_type_id, .. } if sw_type_id == ic_id
+        )),
+        "Iron Curtain must fire on advancing heavy armor once friendly infantry is clear"
+    );
+
+    // Case 3: Wasm DOMAIN_SUPER_WEAPONS claim suppresses commander superweapon launch.
+    assert_eq!(
+        crate::sim::ext_modules::claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            "Russians",
+            vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS as u8,
+            &rules,
+        ),
+        vera20k_wasm_ext::Status::Ok
+    );
+    let groups_wasm = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !groups_wasm
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::LaunchSuperWeapon { .. })),
+        "Wasm DOMAIN_SUPER_WEAPONS claim must suppress commander superweapon launches"
+    );
+}
+
+#[test]
+fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::superweapon::SuperWeaponInstance;
+    use crate::sim::world::FrameEffects;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Water]\nFloat=100%\n\
+         [SuperWeaponTypes]\n0=Dummy0\n1=Dummy1\n2=Dummy2\n3=ChronoSphereSpecial\n4=ChronoWarpSpecial\n\
+         [Dummy0]\nType=NoEffect\n[Dummy1]\nType=NoEffect\n[Dummy2]\nType=NoEffect\n\
+         [ChronoSphereSpecial]\nType=ChronoSphere\nRechargeTime=1\nPreClick=yes\n\
+         [ChronoWarpSpecial]\nType=ChronoWarp\nRechargeTime=1\nPostClick=yes\nPreDependent=ChronoSphere\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=80\nROF=40\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Gun\n\
+         [VehicleTypes]\n0=MTNK\n1=APOC\n\
+         [MTNK]\nStrength=400\nCost=900\nSpeed=7\nSight=12\nPrimary=Gun\n\
+         [APOC]\nStrength=800\nCost=1750\nSpeed=4\nPrimary=Gun\n\
+         [BuildingTypes]\n0=GACNST\n1=NACNST\n\
+         [GACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n\
+         [NACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 48);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(48, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+
+    let owner = sim.interner.get("Americans").unwrap();
+    let enemy = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 10)));
+    }
+    let sphere_id = sim.interner.get("ChronoSphereSpecial").unwrap();
+    let warp_id = sim.interner.get("ChronoWarpSpecial").unwrap();
+    let arm_chrono = |sim: &mut Simulation| {
+        for sw_id in [sphere_id, warp_id] {
+            let mut inst = SuperWeaponInstance::new(sw_id, owner, 0);
+            inst.set_is_active_for_test(true);
+            inst.set_is_ready_for_test(true);
+            sim.super_weapons
+                .map_mut_for_test()
+                .entry(owner)
+                .or_default()
+                .insert(sw_id, inst);
+        }
+    };
+    arm_chrono(&mut sim);
+
+    let _own_yard = sim.spawn_object("GACNST", "Americans", 10, 10, 0, &rules).unwrap();
+    let t1 = sim.spawn_object("MTNK", "Americans", 14, 14, 0, &rules).unwrap();
+    let _t2 = sim.spawn_object("MTNK", "Americans", 15, 14, 0, &rules).unwrap();
+    let _t3 = sim.spawn_object("MTNK", "Americans", 14, 15, 0, &rules).unwrap();
+    let e_yard = sim.spawn_object("NACNST", "Russians", 28, 28, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    state.memory.explored_width = 7;
+    state.memory.explored = vec![u64::MAX; 4];
+    state.memory.objects.insert(
+        e_yard,
+        view::Remembered {
+            owner: enemy,
+            type_id: sim.interner.get("NACNST").unwrap(),
+            cell: (28, 28),
+            hp: 1000,
+            seen: 100,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+
+    // Case A: Friendly infantry inside the 3x3 source box MUST refuse friendly Chrono drop.
+    let inf = sim.spawn_object("E1", "Americans", 15, 15, 0, &rules).unwrap();
+    let groups_with_inf = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !groups_with_inf
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::LaunchSuperWeapon { .. })),
+        "Chronosphere must NEVER warp a 3x3 box containing friendly infantry"
+    );
+
+    // Case B: Remove friendly infantry -> emits [ChronoSphere, ChronoWarp] AND live execution succeeds!
+    sim.substrate.entities.remove(inf);
+    let groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    let sw_launches: Vec<(InternedId, (u16, u16))> = groups
+        .iter()
+        .flatten()
+        .filter_map(|env| match env.payload {
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx,
+                target_ry,
+            } => Some((sw_type_id, (target_rx, target_ry))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sw_launches.len(),
+        2,
+        "Chronosphere must emit both ChronoSphere and ChronoWarp commands"
+    );
+    assert_eq!(sw_launches[0].0, sphere_id);
+    assert_eq!(sw_launches[1].0, warp_id);
+    assert_eq!(
+        state.army.raiders.len(),
+        3,
+        "Chrono-dropped tanks must be tracked in state.army.raiders"
+    );
+
+    // Prove live same-frame two-step execution through apply_house_order_groups!
+    let mut effects = FrameEffects::default();
+    sim.apply_house_order_groups(groups, &rules, &mut effects);
+    assert!(
+        !sim.super_weapons
+            .get(&owner)
+            .and_then(|sws| sws.get(&sphere_id))
+            .is_some_and(|inst| inst.is_ready()),
+        "ChronoSphereSpecial must discharge when ChronoSphere + ChronoWarp execute in sequence"
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(t1)
+            .is_some_and(|e| e.chrono_warp().is_some()),
+        "warped friendly tank must enter active chrono_warp state"
+    );
+
+    // Case C: Enemy armor water-sink when explored water exists and enemy armor cluster is visible.
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        48,
+        (0..48).flat_map(|y| (36..48).map(move |x| (x, y))),
+    );
+    arm_chrono(&mut sim);
+    let _spotter = sim.spawn_object("MTNK", "Americans", 20, 12, 0, &rules).unwrap();
+    let _e1 = sim.spawn_object("APOC", "Russians", 22, 16, 0, &rules).unwrap();
+    let _e2 = sim.spawn_object("APOC", "Russians", 23, 16, 0, &rules).unwrap();
+    let mut sink_state = CommanderState::default();
+    sink_state.memory.explored_width = 7;
+    sink_state.memory.explored = vec![u64::MAX; 4];
+    let sink_groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut sink_state,
+        Dice::new(2),
+        true,
+    );
+    let sink_launches: Vec<(InternedId, (u16, u16))> = sink_groups
+        .iter()
+        .flatten()
+        .filter_map(|env| match env.payload {
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx,
+                target_ry,
+            } => Some((sw_type_id, (target_rx, target_ry))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sink_launches.len(), 2, "Chrono-sink must emit sphere + warp");
+    assert_eq!(sink_launches[0].0, sphere_id);
+    assert_eq!(sink_launches[1].0, warp_id);
+    assert!(
+        sink_launches[1].1.0 >= 36,
+        "Chrono-sink destination {:?} must lie in deep water (x >= 36)",
+        sink_launches[1].1
+    );
+}
+
+#[test]
+fn multi_tactics_production_boosts_siege_under_pressure_and_queues_spy() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Warheads]\n0=AP\n1=Snap\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Snap]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\nMakesDisguise=yes\n\
+         [ShortGun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [LongPrism]\nDamage=100\nROF=45\nRange=10\nWarhead=AP\nProjectile=SHELL\n\
+         [MakeupKit]\nDamage=1\nROF=100\nRange=-2\nWarhead=Snap\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=E1\n1=SPY\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nOwner=Americans\nPrerequisite=GAPILE\nTechLevel=1\nPrimary=ShortGun\n\
+         [SPY]\nStrength=100\nCost=1000\nSpeed=4\nOwner=Americans\nPrerequisite=GAPILE\nTechLevel=1\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nPermaDisguise=yes\nPrimary=MakeupKit\n\
+         [VehicleTypes]\n0=MTNK\n1=SREF\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nOwner=Americans\nPrerequisite=GAWEAP\nTechLevel=1\nPrimary=ShortGun\n\
+         [SREF]\nStrength=180\nCost=1200\nSpeed=4\nOwner=Americans\nPrerequisite=GAWEAP\nTechLevel=1\nPrimary=LongPrism\n\
+         [BuildingTypes]\n0=GAPILE\n1=GAWEAP\n2=ATESLA\n3=GAPOWR\n\
+         [GAPILE]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Americans\nTechLevel=1\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nOwner=Americans\nTechLevel=1\n\
+         [ATESLA]\nStrength=600\nCost=1500\nIsBaseDefense=yes\nPrimary=ShortGun\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\nSpyable=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 40);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(3000);
+    }
+    sim.spawn_object("GAPILE", "Americans", 10, 10, 0, &rules).unwrap();
+    sim.spawn_object("GAWEAP", "Americans", 14, 10, 0, &rules).unwrap();
+    for i in 0..4u16 {
+        sim.spawn_object("MTNK", "Americans", 10 + i, 14, 0, &rules).unwrap();
+    }
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = production::Factories::of(&view, &profiles, &rules, &sim);
+    let tesla = sim.interner.get("ATESLA").unwrap();
+    let tesla_p = profiles.get(tesla).unwrap();
+    let mut enemy_static = model::Force::default();
+    for _ in 0..4 {
+        enemy_static.add(tesla, tesla_p, tesla_p.hp);
+    }
+    let mtnk = sim.interner.get("MTNK").unwrap();
+    let mtnk_p = profiles.get(mtnk).unwrap();
+    let mut enemy_units = model::Force::default();
+    enemy_units.add(mtnk, mtnk_p, mtnk_p.hp);
+    let mut enemy_all = enemy_units.clone();
+    enemy_all.merge(&enemy_static);
+
+    let situation = production::Situation {
+        enemy: enemy_all,
+        enemy_units,
+        enemy_static,
+        land_reach: true,
+        balance: true,
+        siege_pressure: true,
+        wants_spy: true,
+        ..production::Situation::default()
+    };
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+    let (plan, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    // Spy (index 1 in InfantryTypes) must be in the lead infantry slot.
+    assert_eq!(plan.infantry.first().copied(), Some(1), "Spy must be queued first when wants_spy");
+    assert!(plan.lead[2] >= 1);
+    // Long-range Prism Tank (index 1 in VehicleTypes) must be preferred against heavy static defenses.
+    assert_eq!(
+        plan.unit.first().copied(),
+        Some(1),
+        "siege_pressure must prioritize long-range Prism Tank against heavy base defenses"
+    );
+}
+
+#[test]
+fn multi_tactics_disabled_preserves_spy_classification_and_skips_unbuildable_spy() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    // Retail MakeupKit has Damage=1 and Verses=100%, so without MultiTactics=yes
+    // SPY stays Kind::Infantry; with MultiTactics=yes View::read maps it to Kind::Other.
+    // Russians cannot build Owner=Americans SPY, so wants_spy must not bypass InfantryCredits.
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [MakeupKit]\nDamage=1\nROF=100\nRange=-2\nWarhead=AP\nProjectile=SHELL\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=E1\n1=SPY\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAPILE\nPrimary=Gun\n\
+         [SPY]\nStrength=100\nCost=1000\nSpeed=4\nTechLevel=1\nOwner=Americans\nPrerequisite=GAPILE\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nPrimary=MakeupKit\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=400\nCost=900\nSpeed=7\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=Gun\n\
+         [BuildingTypes]\n0=GAPILE\n1=GAWEAP\n2=GAPOWR\n\
+         [GAPILE]\nStrength=600\nCost=500\nFactory=InfantryType\nTechLevel=1\nOwner=Americans,Russians\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nTechLevel=1\nOwner=Americans,Russians\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\nSpyable=yes\nTechLevel=1\nOwner=Americans,Russians\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 36);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let allies = sim.interner.get("Americans").unwrap();
+    let russians = sim.interner.get("Russians").unwrap();
+    for h in [allies, russians] {
+        if let Some(house) = sim.houses.get_mut(&h) {
+            house.set_difficulty_for_test(HouseDifficulty::Hard);
+            house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+            house.economy_mut().add_credits(1600);
+        }
+    }
+    let spy_id = sim.spawn_object("SPY", "Americans", 8, 8, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+
+    let view_off = view::View::read(&sim, &rules, &profiles, allies, false, false).unwrap();
+    assert_eq!(
+        view_off.own.iter().find(|u| u.id == spy_id).unwrap().kind,
+        model::Kind::Infantry,
+        "MultiTactics=no must keep SPY as Kind::Infantry"
+    );
+    let view_on = view::View::read(&sim, &rules, &profiles, allies, false, true).unwrap();
+    assert_eq!(
+        view_on.own.iter().find(|u| u.id == spy_id).unwrap().kind,
+        model::Kind::Other,
+        "MultiTactics=yes must classify own SPY as Kind::Other"
+    );
+
+    // MultiTactics=no think must leave hunt and raiders untouched.
+    let mut state_off = CommanderState::default();
+    let tuning_off = BrainTuning::default();
+    assert!(!tuning_off.multi_tactics);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning_off,
+        allies,
+        &mut state_off,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        state_off.army.hunt.is_none() && state_off.army.raiders.is_empty(),
+        "MultiTactics=no must leave hunt and raiders empty"
+    );
+
+    // Russians cannot build Owner=Americans SPY: even with MultiTactics=yes,
+    // inside the periodic Spy window (frame 4500), known spyable enemy GAPOWR,
+    // army >= 5000, and money=1600 (< InfantryCredits=2000), wants_spy must be
+    // false so infantry queue waits for InfantryCredits.
+    sim.session.set_binary_frame_for_test(4500);
+    sim.spawn_object("GAPILE", "Russians", 20, 20, 0, &rules).unwrap();
+    sim.spawn_object("GAWEAP", "Russians", 24, 20, 0, &rules).unwrap();
+    for i in 0..7u16 {
+        sim.spawn_object("MTNK", "Russians", 20 + i, 24, 0, &rules).unwrap();
+    }
+    sim.spawn_object("GAPOWR", "Americans", 12, 12, 0, &rules).unwrap();
+    let mut state_ru = CommanderState::default();
+    let tuning_on = BrainTuning {
+        multi_tactics: true,
+        infantry_credits: 2000,
+        ..BrainTuning::default()
+    };
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning_on,
+        russians,
+        &mut state_ru,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        state_ru.plan.infantry.is_empty(),
+        "non-Allied house unable to build SPY must not bypass InfantryCredits via wants_spy"
+    );
+}
+
+#[test]
+fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n0=ENGINEER\n\
+         [BuildingTypes]\n0=GAPILE\n1=CAOILD\n\
+         [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=GAPILE\nEngineer=yes\nTechLevel=1\n\
+         [GAPILE]\nStrength=600\nCost=500\nOwner=Americans,Russians\nFactory=InfantryType\nSight=50\nTechLevel=1\n\
+         [CAOILD]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 91, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    // Split the 64x64 map with a full vertical cliff at x=31..=32 so x<31 and x>32
+    // are disconnected Infantry zones.
+    let (w, h) = (64u16, 64u16);
+    let mut cells = Vec::with_capacity(usize::from(w) * usize::from(h));
+    for y in 0..h {
+        for x in 0..w {
+            let mut cell = ResolvedTerrainCell::clear_for_test(x, y);
+            let cliff = x == 31 || x == 32;
+            cell.zone_type = if cliff {
+                zone_class::IMPASSABLE
+            } else {
+                zone_class::GROUND
+            };
+            cell.land_type = if cliff {
+                LandType::Rock.as_index()
+            } else {
+                LandType::Clear.as_index()
+            };
+            cell.ground_walk_blocked = cliff;
+            cells.push(cell);
+        }
+    }
+    let terrain = ResolvedTerrainGrid::from_cells(w, h, cells);
+    let path_grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.zone_grid = Some(zones.into());
+
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(1_000);
+    }
+    sim.spawn_object("GAPILE", "Americans", 12, 12, 0, &rules).unwrap();
+    // Unreachable oil derrick on the far side of the cliff (distance 28 <= 65, but different zone).
+    sim.spawn_object("CAOILD", "Russians", 40, 12, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let tuning = BrainTuning {
+        smart_macro: true,
+        infantry_credits: 5_000, // high so only wants_engineer bypasses it
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    let _ = think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+    let eng_idx = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER")
+        .unwrap();
+    assert!(
+        !state.plan.infantry.contains(&eng_idx),
+        "unreachable tech building across cliff must not trigger engineer production"
+    );
+
+    // Add a reachable oil derrick on the home side: now wants_tech_engineer queues ENGINEER.
+    let home_oil = sim.spawn_object("CAOILD", "Russians", 20, 12, 0, &rules).unwrap();
+    let mut state_reach = CommanderState::default();
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state_reach,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        state_reach.plan.infantry.contains(&eng_idx),
+        "reachable safe tech building must trigger engineer production"
+    );
+
+    // Once that tech building is shunned (hut_fails), engineer production stops again.
+    state_reach.army.hut_fails.push((home_oil, 0));
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state_reach,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !state_reach.plan.infantry.contains(&eng_idx),
+        "shunned tech building must not trigger engineer production"
+    );
+}
+
+#[test]
+fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n0=E1\n1=ENGINEER\n\
+         [BuildingTypes]\n0=GAPILE\n1=CAOILD\n2=GAP\n\
+         [E1]\nStrength=100\nCost=100\nSpeed=4\nSight=6\nOwner=Americans,Russians\n\
+         [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nSight=4\nOwner=Americans,Russians\nEngineer=yes\n\
+         [GAPILE]\nStrength=600\nCost=500\nSight=6\nOwner=Americans,Russians\nFactory=InfantryType\n\
+         [CAOILD]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\n\
+         [GAP]\nStrength=300\nGapGenerator=yes\nGapRadiusInCells=5\nPowered=no\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 92, 64);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    }
+    sim.spawn_object("GAPILE", "Americans", 10, 10, 0, &rules).unwrap();
+    let oil_id = sim.spawn_object("CAOILD", "Russians", 36, 10, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let mut memory = view::Memory::default();
+
+    // Unexplored oil derrick outside sight must NOT appear in view.tech.
+    sim.session.set_binary_frame_for_test(50);
+    let v0 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+        .unwrap();
+    assert!(v0.tech.is_empty(), "unexplored oil derrick must stay hidden");
+
+    // Scout walks next to the oil derrick at frame 100, spots it, and memory records it.
+    sim.session.set_binary_frame_for_test(100);
+    let scout_id = sim.spawn_object("E1", "Americans", 34, 10, 0, &rules).unwrap();
+    let v1 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+        .unwrap();
+    assert_eq!(v1.tech, vec![(oil_id, (36, 10))]);
+    let _ = v1.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(memory.seen_frame((36, 10)), 100);
+
+    // Scout dies/leaves: at frame 500 under standard shroud (!fog_of_war), the
+    // explored oil derrick remains known in view.tech, AND `remember` must NOT
+    // refresh `seen_frame((36, 10))` while out of sight (so re-scouting still works).
+    sim.substrate.entities.remove(scout_id);
+    sim.session.set_binary_frame_for_test(500);
+    let v2 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+        .unwrap();
+    assert_eq!(
+        v2.tech,
+        vec![(oil_id, (36, 10))],
+        "explored tech building must stay in view.tech after scout leaves under shroud"
+    );
+    let _ = v2.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(
+        memory.seen_frame((36, 10)),
+        100,
+        "remembering an out-of-sight explored tech building must not refresh seen_at"
+    );
+
+    // When `explore_again` clears `memory.explored`, `seen_at` still preserves
+    // the explored tech building under standard shroud.
+    memory.explored.clear();
+    let v_reexplore =
+        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
+    assert_eq!(
+        v_reexplore.tech,
+        vec![(oil_id, (36, 10))],
+        "clearing memory.explored for explore_again must not forget explored tech buildings"
+    );
+
+    // A hostile Gap Generator covering the out-of-sight explored oil derrick hides it again.
+    let gap_id = sim.spawn_object("GAP", "Russians", 36, 11, 0, &rules).unwrap();
+    let v_gapped =
+        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
+    assert!(
+        v_gapped.tech.is_empty(),
+        "hostile Gap Generator must re-shroud out-of-sight explored tech buildings"
+    );
+    sim.substrate.entities.remove(gap_id);
+
+    // Under Fog of War, out-of-sight tech buildings must NOT be re-exposed by
+    // memory, and an active engineer trip must move safely toward the cell (never
+    // issuing CaptureBuilding while unseen) and not be hijacked by a secondary tech.
+    sim.session.game_options_mut_for_test().fog_of_war = true;
+    let v3 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+        .unwrap();
+    assert!(
+        v3.tech.is_empty(),
+        "under fog of war, out-of-sight tech building must not be re-exposed"
+    );
+
+    let eng_id = sim.spawn_object("ENGINEER", "Americans", 12, 10, 0, &rules).unwrap();
+    // Spawn a second visible oil derrick near base to verify it does not hijack
+    // the engineer already mid-trip to the fogged `oil_id`.
+    let _oil2_id = sim.spawn_object("CAOILD", "Russians", 14, 10, 0, &rules).unwrap();
+    let mut fog_state = CommanderState::default();
+    fog_state.memory = memory;
+    fog_state.army.hut_trips.insert(
+        eng_id,
+        army::HutTrip {
+            hut: oil_id,
+            cell: (36, 10),
+            since: 100,
+            nearest: 24 * 24,
+            nearer_at: 100,
+        },
+    );
+    let tuning = BrainTuning::default();
+    let groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut fog_state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        fog_state.army.hut_trips.get(&eng_id).map(|t| t.hut),
+        Some(oil_id),
+        "under fog of war, an active engineer trip must not abort or be hijacked before seeing the target"
+    );
+    assert!(
+        groups.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::Move { entity_id, .. } if entity_id == eng_id
+        )),
+        "engineer on active fogged trip must receive Move orders while target is unseen"
+    );
+    assert!(
+        !groups.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::CaptureBuilding { engineer_id, .. } if engineer_id == eng_id
+        )),
+        "engineer on active fogged trip must NOT emit CaptureBuilding on an unseen target"
+    );
+
+    // If `oil_id` is destroyed while fogged and the house gets sight of (36, 10),
+    // `think` immediately sees it is gone and terminates the trip (no 1800-frame freeze).
+    sim.substrate.entities.remove(oil_id);
+    sim.spawn_object("E1", "Americans", 34, 11, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(600);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut fog_state,
+        Dice::new(1),
+        true,
+    );
+    assert_ne!(
+        fog_state.army.hut_trips.get(&eng_id).map(|t| t.hut),
+        Some(oil_id),
+        "once engineer gets sight of destroyed fogged target, trip must terminate immediately"
+    );
+}
+
+#[test]
+fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::combat::{KillCallback, KillSource};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::world::UninitContext;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AI]\nBuildRefinery=YAREFN\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=SLAV\n\
+         [SLAV]\nStrength=125\nCost=10\nSpeed=4\nOwner=Americans\nSlaved=yes\nDontScore=yes\n\
+         [VehicleTypes]\n0=MTNK\n1=SMIN\n2=AMCV\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\nPrimary=Gun\n\
+         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nSight=5\nOwner=Americans\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\n\
+         [AMCV]\nStrength=1000\nCost=3000\nSpeed=4\nSight=6\nOwner=Americans\nDeploysInto=GACNST\n\
+         [BuildingTypes]\n0=GAPILE\n1=YAREFN\n2=GACNST\n3=GAGAP\n\
+         [GAPILE]\nStrength=500\nCost=500\nSight=8\nOwner=Americans,Russians\n\
+         [YAREFN]\nStrength=1000\nCost=1500\nSight=5\nOwner=Americans\nRefinery=yes\nUndeploysInto=SMIN\n\
+         [GACNST]\nStrength=1000\nCost=2500\nSight=6\nOwner=Americans\nConstructionYard=yes\n\
+         [GAGAP]\nStrength=600\nCost=1000\nSight=5\nPower=-100\nOwner=Americans\nGapGenerator=yes\nGapRadiusInCells=8\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 73, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let enemy = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.plays_commander());
+    }
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    assert!(
+        profiles
+            .get(sim.interner.get("YAREFN").unwrap())
+            .is_some_and(|p| p.mobile_refinery),
+        "YAREFN must be classified as mobile_refinery"
+    );
+
+    // Observer at (20, 20) with Sight=8 and an advancing wave tank at (22, 20).
+    let _observer = sim.spawn_object("GAPILE", "Russians", 20, 20, 0, &rules).unwrap();
+    let wave_tank = sim.spawn_object("MTNK", "Russians", 22, 20, 0, &rules).unwrap();
+    {
+        let cmd = sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap();
+        cmd.army.mode = army::Mode::Advance;
+        cmd.army.wave = vec![wave_tank];
+        cmd.army.progress_frame = 50;
+    }
+
+    let remember_once = |sim: &mut Simulation| {
+        let mut memory = sim.houses[&owner].vera_commander().unwrap().memory.clone();
+        let view = view::View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let _ = view.remember(sim, &profiles, &mut memory, 9000, &mut Vec::new());
+        sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().memory = memory;
+    };
+
+    // 1. Visible terminal kill via record_the_kill_by_warhead credits destroyed & destroyed_units,
+    //    removes from memory.objects, updates advance progress_frame, and ignores duplicate calls.
+    let tank1 = sim.spawn_object("MTNK", "Americans", 24, 20, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(100);
+    remember_once(&mut sim);
+    assert!(sim.houses[&owner].vera_commander().unwrap().memory.objects.contains_key(&tank1));
+
+    sim.session.set_binary_frame_for_test(115);
+    sim.record_the_kill_by_warhead(
+        tank1,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    // Second terminal callback on already-recorded victim must NOT double-credit.
+    sim.record_the_kill_by_warhead(
+        tank1,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(tank1);
+    {
+        let cmd = sim.houses[&owner].vera_commander().unwrap();
+        assert_eq!(cmd.memory.destroyed, 700, "visible terminal kill must credit once");
+        assert_eq!(cmd.memory.destroyed_units, 700);
+        assert!(!cmd.memory.objects.contains_key(&tank1));
+        assert_eq!(
+            cmd.army.progress_frame, 115,
+            "visible kill near advancing wave must refresh progress_frame"
+        );
+    }
+
+    // 2. Unit seen at range 7 leaves sight into fog and dies in fog -> ZERO leak & ZERO credit,
+    //    even if cell (27, 20) is still watched or re-seen within 30..90 frames.
+    let tank2 = sim.spawn_object("MTNK", "Americans", 27, 20, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(200);
+    remember_once(&mut sim);
+    sim.substrate
+        .entities
+        .get_mut(tank2)
+        .unwrap()
+        .position
+        .put_world_xy([50 * 256 + 128, 50 * 256 + 128]);
+    sim.session.set_binary_frame_for_test(210);
+    sim.record_the_kill_by_warhead(
+        tank2,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(tank2);
+    sim.session.set_binary_frame_for_test(230);
+    remember_once(&mut sim);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        700,
+        "unit that left sight into fog and died must NOT leak through entities.get(id) == None"
+    );
+
+    // 3. Spy Satellite active: death inside hostile Gap Generator MUST NOT credit;
+    //    death outside hostile Gap Generator DOES credit.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_spy_sat_active_for_test(true);
+    let _gap = sim.spawn_object("GAGAP", "Americans", 50, 50, 0, &rules).unwrap();
+    let tank_gapped = sim.spawn_object("MTNK", "Americans", 52, 50, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(260);
+    sim.record_the_kill_by_warhead(
+        tank_gapped,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(tank_gapped);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        700,
+        "death inside hostile Gap Generator must NOT be credited under Spy Satellite"
+    );
+
+    let tank_sat = sim.spawn_object("MTNK", "Americans", 10, 55, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(270);
+    sim.record_the_kill_by_warhead(
+        tank_sat,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(tank_sat);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        1400,
+        "un-gapped death under Spy Satellite must credit"
+    );
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_spy_sat_active_for_test(false);
+
+    // 4. Enemy MCV deploying in sight (removed without record_the_kill) -> ZERO fake +3000 credit.
+    let mcv = sim.spawn_object("AMCV", "Americans", 25, 20, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(300);
+    remember_once(&mut sim);
+    sim.substrate.entities.remove(mcv);
+    let _cnst = sim.spawn_object("GACNST", "Americans", 25, 24, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(330);
+    remember_once(&mut sim);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        1400,
+        "MCV deploying into ConYard must NOT fake-credit +3000 destroyed"
+    );
+
+    // 5. Real YAREFN kill next to enemy SLAVs and another SMIN -> MUST credit +1500!
+    let _slav = sim.spawn_object("SLAV", "Americans", 23, 21, 0, &rules).unwrap();
+    let other_smin = sim.spawn_object("SMIN", "Americans", 24, 21, 0, &rules).unwrap();
+    let yarefn_real = sim.spawn_object("YAREFN", "Americans", 23, 22, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(400);
+    remember_once(&mut sim);
+    sim.record_the_kill_by_warhead(
+        yarefn_real,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(yarefn_real);
+    sim.session.set_binary_frame_for_test(430);
+    remember_once(&mut sim);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        2900,
+        "destroying a real YAREFN next to SLAVs/SMINs must credit +1500"
+    );
+
+    // 6. Real SMIN kill next to another YAREFN -> MUST credit +1500!
+    let yarefn_pack = sim.spawn_object("YAREFN", "Americans", 16, 22, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(450);
+    remember_once(&mut sim);
+    sim.record_the_kill_by_warhead(
+        other_smin,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(other_smin);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        4400,
+        "destroying a real SMIN near another YAREFN must credit +1500"
+    );
+
+    // 7. Packing up YAREFN -> SMIN (no record_the_kill): forgotten WITHOUT fake +1500 credit.
+    sim.substrate.entities.remove(yarefn_pack);
+    sim.session.set_binary_frame_for_test(480);
+    remember_once(&mut sim);
+    {
+        let mem = &sim.houses[&owner].vera_commander().unwrap().memory;
+        assert_eq!(
+            mem.destroyed, 4400,
+            "packing up YAREFN without terminal kill must NOT fake-credit +1500"
+        );
+        assert!(!mem.objects.contains_key(&yarefn_pack));
+    }
+
+    // 8. Temporary mind-control (OwnerChange -> revert -> real kill): forgets while controlled
+    //    WITHOUT crediting, then credits ONCE on actual death (zero double-counting).
+    let tank_mc = sim.spawn_object("MTNK", "Americans", 23, 18, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(500);
+    remember_once(&mut sim);
+    sim.record_the_kill_by_warhead(
+        tank_mc,
+        KillSource::Techno(None),
+        KillCallback::OwnerChange,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.change_owner(tank_mc, owner);
+    sim.session.set_binary_frame_for_test(530);
+    remember_once(&mut sim);
+    {
+        let mem = &sim.houses[&owner].vera_commander().unwrap().memory;
+        assert_eq!(
+            mem.destroyed, 4400,
+            "temporary mind control must NOT permanently credit destroyed"
+        );
+        assert!(
+            !mem.objects.contains_key(&tank_mc),
+            "mind-controlled unit must be dropped from enemy memory while we control it"
+        );
+    }
+    // Revert to enemy, then actually kill it -> credits +700 exactly once.
+    sim.substrate.entities.change_owner(tank_mc, enemy);
+    sim.session.set_binary_frame_for_test(560);
+    remember_once(&mut sim);
+    sim.record_the_kill_by_warhead(
+        tank_mc,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(tank_mc);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        5100,
+        "reverted mind-controlled unit killed later must credit once"
+    );
+
+    // 9. Building sale (suppress_building_sale_loss) is skipped by witness_kill.
+    let sold_rax = sim.spawn_object("GAPILE", "Americans", 16, 18, 0, &rules).unwrap();
+    sim.substrate
+        .entities
+        .get_mut(sold_rax)
+        .unwrap()
+        .suppress_building_sale_loss();
+    sim.record_the_kill_by_warhead(
+        sold_rax,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        5100,
+        "building sale must be skipped by witness_kill"
+    );
+}
+
+#[test]
+fn smart_macro_superweapon_staging_and_reserve_rules() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AI]\nBuildRefinery=YAREFN\nBuildWeapons=YAWEAP\nBuildRadar=NAPSIS\nBuildTech=YATECH\n\
+         [Countries]\n0=Russians\n1=Americans\n\
+         [Russians]\nSide=ThirdSide\n[Americans]\nSide=GDI\n\
+         [SuperWeaponTypes]\n0=GeneticMutatorSpecial\n1=PsychicDominatorSpecial\n2=ForceShieldSpecial\n3=PsychicRevealSpecial\n\
+         [GeneticMutatorSpecial]\nType=GeneticConverter\nRechargeTime=5\n\
+         [PsychicDominatorSpecial]\nType=PsychicDominator\nRechargeTime=10\n\
+         [ForceShieldSpecial]\nType=ForceShield\nRechargeTime=5\n\
+         [PsychicRevealSpecial]\nType=PsychicReveal\nRechargeTime=3\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+         [BuildingTypes]\n0=YACNST\n1=YAPOWR\n2=YAREFN\n3=YAWEAP\n4=NAPSIS\n5=YATECH\n6=YAGNTC\n7=YAPPET\n\
+         [YACNST]\nStrength=1000\nCost=2500\nOwner=Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [YAPOWR]\nStrength=600\nCost=600\nPower=250\nOwner=Russians\nTechLevel=1\n\
+         [YAREFN]\nStrength=900\nCost=1500\nOwner=Russians\nRefinery=yes\nUndeploysInto=SMIN\nTechLevel=1\n\
+         [YAWEAP]\nStrength=1000\nCost=2000\nOwner=Russians\nFactory=UnitType\nTechLevel=1\n\
+         [NAPSIS]\nStrength=600\nCost=1000\nOwner=Russians\nSuperWeapon=PsychicRevealSpecial\nTechLevel=1\n\
+         [YATECH]\nStrength=600\nCost=2000\nOwner=Russians\nSuperWeapon=ForceShieldSpecial\nTechLevel=1\n\
+         [YAGNTC]\nStrength=800\nCost=2500\nOwner=Russians\nPrerequisite=YATECH\nSuperWeapon=GeneticMutatorSpecial\nTechLevel=1\n\
+         [YAPPET]\nStrength=1000\nCost=5000\nOwner=Russians\nPrerequisite=YATECH\nSuperWeapon=PsychicDominatorSpecial\nTechLevel=1\n\
+         [VehicleTypes]\n0=SMIN\n1=LTNK\n\
+         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nOwner=Russians\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\nTechLevel=1\n\
+         [LTNK]\nStrength=400\nCost=1000\nSpeed=7\nOwner=Russians\nPrimary=Gun\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 75, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.session.game_options_mut_for_test().super_weapons = true;
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(6_000);
+    }
+    sim.spawn_object("YACNST", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("YAREFN", "Russians", 10, 6, 0, &rules).unwrap();
+    sim.spawn_object("YAWEAP", "Russians", 14, 6, 0, &rules).unwrap();
+    sim.spawn_object("NAPSIS", "Russians", 18, 6, 0, &rules).unwrap();
+    sim.spawn_object("YATECH", "Russians", 22, 6, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let yagntc_idx = rules.object("YAGNTC").unwrap().base_plan_type_index;
+    let yappet_idx = rules.object("YAPPET").unwrap().base_plan_type_index;
+    let yapowr_idx = rules.object("YAPOWR").unwrap().base_plan_type_index;
+    let yatech_idx = rules.object("YATECH").unwrap().base_plan_type_index;
+
+    // 1. Tactical superweapons now include GeneticConverter (YAGNTC).
+    assert_eq!(
+        wanted_building(&sim, &rules, &view, false, true, true, true, false, 0),
+        Some(yagntc_idx),
+        "tactical superweapons must select GeneticConverter (YAGNTC)"
+    );
+
+    // 2. Once YAGNTC stands, offensive_superweapons=true selects YAPPET; false returns None.
+    sim.spawn_object("YAGNTC", "Russians", 26, 6, 0, &rules).unwrap();
+    let view_with_gntc = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert_eq!(
+        wanted_building(&sim, &rules, &view_with_gntc, false, true, true, true, false, 0),
+        None,
+        "offensive_superweapons=false must not stage YAPPET"
+    );
+    assert_eq!(
+        wanted_building(&sim, &rules, &view_with_gntc, false, true, true, true, true, 0),
+        Some(yappet_idx),
+        "offensive_superweapons=true must stage YAPPET once Battle Lab stands"
+    );
+
+    // 3. plan.reserve under SmartMacro=yes:
+    //    - 0 for superweapons (YAPPET), so War Factories never freeze for $5000.
+    //    - 0 for non-power buildings (YATECH) when war_factories > 0, refineries >= first, army < 4000.
+    //    - non-zero (cost) for power plants (YAPOWR) and when SmartMacro=no.
+    let mut state = CommanderState::default();
+    let smart_tuning = BrainTuning {
+        smart_macro: true,
+        ..BrainTuning::default()
+    };
+    let legacy_tuning = BrainTuning {
+        smart_macro: false,
+        ..BrainTuning::default()
+    };
+
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yappet_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        0,
+        "SmartMacro must not reserve 5000 credits for a superweapon"
+    );
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &legacy_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        5000,
+        "SmartMacro=no preserves legacy full-cost reserve"
+    );
+
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yatech_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        0,
+        "SmartMacro must not freeze combat production for non-power buildings while army < 4000"
+    );
+
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yapowr_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        600,
+        "SmartMacro still reserves credits for power plants even when army < 4000"
+    );
+
+    // With standing army >= 4000 (5x LTNK = 5000), a Battle Lab with retail
+    // SuperWeapon=ForceShieldSpecial STILL reserves its 2000 cost, whereas
+    // true tactical/offensive superweapons (YAPPET/YAGNTC) still reserve 0.
+    for i in 0..5u16 {
+        sim.spawn_object("LTNK", "Russians", 6 + i, 12, 0, &rules).unwrap();
+    }
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yatech_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        2000,
+        "SmartMacro must keep reserving credits for retail Battle Lab (ForceShield) once army >= 4000"
+    );
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yagntc_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        0,
+        "SmartMacro must still reserve 0 for tactical superweapon (YAGNTC) even when army >= 4000"
+    );
+}
+
+#[test]
+fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=ThirdSide\n[Russians]\nSide=Nod\n\
+         [Warheads]\n0=AP\n1=ChaosWH\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [ChaosWH]\nVerses=100%,100%,100%,100%,100%,0%,0%,0%,0%,0%,0%\n\
+         [ShortGun]\nDamage=55\nROF=45\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [DiskLaser]\nDamage=75\nROF=55\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [DiskDrain]\nDamage=1\nROF=50\nRange=2\nWarhead=AP\nProjectile=SHELL\nDrainWeapon=yes\n\
+         [ChaosGas]\nDamage=60\nROF=40\nRange=5\nWarhead=ChaosWH\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=INIT\n\
+         [INIT]\nStrength=125\nCost=150\nSpeed=4\nOwner=Americans\nTechLevel=1\nPrimary=ShortGun\n\
+         [VehicleTypes]\n0=LTNK\n1=DISK\n2=CAOS\n\
+         [LTNK]\nStrength=300\nCost=700\nSpeed=7\nOwner=Americans\nTechLevel=1\nPrimary=ShortGun\n\
+         [DISK]\nStrength=500\nCost=1750\nSpeed=8\nJumpJet=yes\nOwner=Americans\nTechLevel=1\nPrimary=DiskLaser\nSecondary=DiskDrain\n\
+         [CAOS]\nStrength=250\nCost=600\nSpeed=7\nOwner=Americans\nTechLevel=1\nPrimary=ChaosGas\n\
+         [BuildingTypes]\n0=YABRCK\n1=YAWEAP\n2=TESLA\n\
+         [YABRCK]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Americans\nTechLevel=1\n\
+         [YAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nOwner=Americans\nTechLevel=1\n\
+         [TESLA]\nStrength=600\nCost=1500\nArmor=steel\nIsBaseDefense=yes\nPrimary=ShortGun\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 79, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(10_000);
+    }
+    sim.spawn_object("YABRCK", "Americans", 8, 8, 0, &rules).unwrap();
+    sim.spawn_object("YAWEAP", "Americans", 12, 8, 0, &rules).unwrap();
+    for i in 0..4u16 {
+        sim.spawn_object("LTNK", "Americans", 8 + i, 12, 0, &rules).unwrap();
+    }
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let disk_id = sim.interner.get("DISK").unwrap();
+    let caos_id = sim.interner.get("CAOS").unwrap();
+    assert!(profiles.get(disk_id).is_some_and(|p| p.drains_buildings && p.rate_vs_buildings() > 0));
+    assert!(profiles.get(caos_id).is_some_and(|p| p.rate_vs_buildings() == 0 && !p.hits_air()));
+
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = production::Factories::of(&view, &profiles, &rules, &sim);
+    let tesla = sim.interner.get("TESLA").unwrap();
+    let tesla_p = profiles.get(tesla).unwrap();
+    let mut enemy_static = model::Force::default();
+    for _ in 0..4 {
+        enemy_static.add(tesla, tesla_p, tesla_p.hp);
+    }
+    let ltnk = sim.interner.get("LTNK").unwrap();
+    let ltnk_p = profiles.get(ltnk).unwrap();
+    let mut enemy_units = model::Force::default();
+    enemy_units.add(ltnk, ltnk_p, ltnk_p.hp);
+    let mut enemy_all = enemy_units.clone();
+    enemy_all.merge(&enemy_static);
+
+    let situation = production::Situation {
+        enemy: enemy_all,
+        enemy_units,
+        enemy_static,
+        land_reach: true,
+        balance: true,
+        siege_pressure: true,
+        ..production::Situation::default()
+    };
+    let tuning = BrainTuning {
+        smart_macro: true,
+        multi_tactics: true,
+        rich_infantry_credits: 3000,
+        ..BrainTuning::default()
+    };
+    let (plan, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    let disk_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "DISK").unwrap();
+    let caos_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "CAOS").unwrap();
+    assert_eq!(
+        plan.unit.first().copied(),
+        Some(disk_idx),
+        "siege_pressure against heavy static defenses must prioritize draining Floating Disc"
+    );
+    let disk_pos = plan.unit.iter().position(|&idx| idx == disk_idx).unwrap();
+    let caos_pos = plan.unit.iter().position(|&idx| idx == caos_idx).unwrap();
+    assert!(
+        disk_pos < caos_pos,
+        "non-building support (CAOS) must rank below siege-breaker DISK under siege_pressure"
+    );
+
+    // RichInfantryCredits bypass under SmartMacro=yes stops once infantry_share >= 45%.
+    // Currently 4x LTNK = 2800. Spawn 20x INIT = 3000 -> infantry_share = 3000/5800 = 51%.
+    for i in 0..20u16 {
+        sim.spawn_object("INIT", "Americans", 10 + (i % 5), 14 + (i / 5), 0, &rules)
+            .unwrap();
+    }
+    let view_inf = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let (plan_smart, _) =
+        production::plan(&sim, &rules, &view_inf, &profiles, &factories, &situation, &tuning);
+    assert!(
+        plan_smart.infantry.is_empty(),
+        "SmartMacro must cap RichInfantryCredits bypass once infantry_share >= 45%"
+    );
+    let legacy_tuning = BrainTuning {
+        smart_macro: false,
+        rich_infantry_credits: 3000,
+        ..BrainTuning::default()
+    };
+    let (plan_legacy, _) = production::plan(
+        &sim,
+        &rules,
+        &view_inf,
+        &profiles,
+        &factories,
+        &situation,
+        &legacy_tuning,
+    );
+    assert!(
+        !plan_legacy.infantry.is_empty(),
+        "SmartMacro=no preserves legacy RichInfantryCredits bypass"
+    );
+}
+
+/// `witnesses_with_sight`'s one walk, and a [`SightIndex`] of several
+/// deaths' witnesses, answer each witness as a walk of the objects for that
+/// witness alone did: a live object of its own outside limbo whose `Sight=`
+/// reaches the death cell, and nothing else. The index finds sources across
+/// its buckets' edges and corners, and those that see further than a bucket.
+#[test]
+fn sight_walks_and_indexes_answer_as_a_walk_per_witness() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [VehicleTypes]\n0=MTNK\n1=BLND\n2=SPYV\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\n\
+         [BLND]\nStrength=300\nCost=700\nSpeed=7\nSight=0\nOwner=Americans,Russians\n\
+         [SPYV]\nStrength=300\nCost=700\nSpeed=7\nSight=20\nOwner=Americans,Russians\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 91, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let russians = sim.interner.get("Russians").unwrap();
+    let americans = sim.interner.get("Americans").unwrap();
+
+    // Russians: a tank eight cells north of (30, 30), its Sight= reaching it
+    // exactly, and a blind tank beside it. Americans: a dead tank and a tank
+    // in limbo beside (30, 30), a blind tank on it, and a live tank nine
+    // cells east.
+    let _ = sim
+        .spawn_object("MTNK", "Russians", 30, 22, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("BLND", "Russians", 31, 30, 0, &rules)
+        .unwrap();
+    let dead = sim
+        .spawn_object("MTNK", "Americans", 29, 30, 0, &rules)
+        .unwrap();
+    let limbo = sim
+        .spawn_object("MTNK", "Americans", 30, 31, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("BLND", "Americans", 30, 30, 0, &rules)
+        .unwrap();
+    let far = sim
+        .spawn_object("MTNK", "Americans", 39, 30, 0, &rules)
+        .unwrap();
+    // For the index: an American that sees 20 cells, further than its
+    // buckets' side, and a Russian tank by the corner of four buckets.
+    let _ = sim
+        .spawn_object("SPYV", "Americans", 10, 55, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("MTNK", "Russians", 33, 47, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(dead)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    sim.substrate
+        .entities
+        .get_mut(limbo)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(true);
+
+    let sees_alone = |sim: &Simulation, owner: InternedId, cell: (u16, u16)| {
+        sim.substrate.entities.values().any(|entity| {
+            if !entity.is_alive() || entity.in_limbo() || entity.owner() != owner {
+                return false;
+            }
+            let sight = sim
+                .interner
+                .object_type(entity.type_ref(), &rules)
+                .map_or(0, |ty| ty.sight.max(0));
+            sight > 0
+                && model::distance_sq((entity.position.rx(), entity.position.ry()), cell)
+                    <= sight * sight
+        })
+    };
+    let cells = [
+        (30, 30),
+        (39, 30),
+        (47, 30),
+        (30, 22),
+        (5, 5),
+        (25, 45),
+        (30, 55),
+        (31, 55),
+        (29, 49),
+        (40, 47),
+        (0, 0),
+        (63, 63),
+    ];
+    let check = |sim: &Simulation| {
+        for witnesses in [
+            vec![russians, americans],
+            vec![americans, russians],
+            vec![americans],
+            vec![russians],
+        ] {
+            // One index for every cell's death, as at a pass's end.
+            let kills: Vec<WitnessedKill> = cells
+                .iter()
+                .map(|&cell| WitnessedKill {
+                    victim: 0,
+                    cell,
+                    cost: 1,
+                    building: false,
+                    witnesses: witnesses.clone(),
+                    fallen_before: 0,
+                })
+                .collect();
+            let index = SightIndex::of(&sim.substrate.entities, &sim.interner, &rules, &kills);
+            for cell in cells {
+                let sees = witnesses_with_sight(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &rules,
+                    &witnesses,
+                    cell,
+                );
+                let alone: Vec<bool> = witnesses
+                    .iter()
+                    .map(|&owner| sees_alone(sim, owner, cell))
+                    .collect();
+                assert_eq!(sees, alone, "cell {cell:?}, witnesses {witnesses:?}");
+                let indexed: Vec<bool> = witnesses
+                    .iter()
+                    .map(|&owner| index.sees(owner, cell))
+                    .collect();
+                assert_eq!(
+                    indexed, alone,
+                    "indexed: cell {cell:?}, witnesses {witnesses:?}"
+                );
+            }
+            for owner in [russians, americans] {
+                if !witnesses.contains(&owner) {
+                    assert!(
+                        cells.iter().all(|&cell| !index.sees(owner, cell)),
+                        "the index answers for its witnesses only"
+                    );
+                }
+            }
+        }
+    };
+    let both = |sim: &Simulation, cell| {
+        witnesses_with_sight(
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            &[americans, russians],
+            cell,
+        )
+    };
+    check(&sim);
+    // The cases are the ones meant: only the far tank sees for the
+    // Americans, at its own cell and eight cells east, and the Russians'
+    // tank sees (30, 30) at its Sight='s edge. The far-seeing American sees
+    // (30, 55) at its edge and not a cell further, and the Russian tank by
+    // the buckets' corner sees across it.
+    assert_eq!(both(&sim, (39, 30)), vec![true, false]);
+    assert_eq!(both(&sim, (47, 30)), vec![true, false]);
+    assert_eq!(both(&sim, (30, 30)), vec![false, true]);
+    assert_eq!(both(&sim, (30, 55)), vec![true, false]);
+    assert_eq!(both(&sim, (31, 55)), vec![false, false]);
+    assert_eq!(both(&sim, (29, 49)), vec![true, true]);
+    assert_eq!(both(&sim, (40, 47)), vec![false, true]);
+    sim.substrate
+        .entities
+        .get_mut(far)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    check(&sim);
+    assert_eq!(both(&sim, (39, 30)), vec![false, false]);
+    assert_eq!(both(&sim, (30, 30)), vec![false, true]);
+}
+
+/// Three commanders witness the same deaths, each by its own lights: one by an
+/// object of its own in sight, one by its spy satellite unless an enemy's gap
+/// covers the cell, and one with neither not at all.
+#[test]
+fn witness_kill_answers_each_commander_by_its_own_sight() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::combat::{KillCallback, KillSource};
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+    use crate::sim::world::UninitContext;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=Confederation\n3=Africans\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Confederation]\nSide=Nod\n[Africans]\nSide=Nod\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\n\
+         Owner=Americans,Russians,Confederation,Africans\n\
+         [BuildingTypes]\n0=GAGAP\n\
+         [GAGAP]\nStrength=600\nCost=1000\nSight=5\nPower=-100\nOwner=Americans\n\
+         GapGenerator=yes\nGapRadiusInCells=8\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 73, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    for name in ["Confederation", "Africans"] {
+        let id = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(id, 1, None, false, 0, 10));
+    }
+    let [sighted, satellite, blind] =
+        ["Russians", "Confederation", "Africans"].map(|name| sim.interner.get(name).unwrap());
+    for owner in [sighted, satellite, blind] {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.plays_commander());
+    }
+    sim.houses
+        .get_mut(&satellite)
+        .unwrap()
+        .set_spy_sat_active_for_test(true);
+    // The Russians' tank sees (52, 50) at its Sight='s edge, inside the
+    // Americans' gap; (10, 55) is far from it and from the gap.
+    let watcher = sim
+        .spawn_object("MTNK", "Russians", 52, 42, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("GAGAP", "Americans", 50, 50, 0, &rules)
+        .unwrap();
+    let destroyed = |sim: &Simulation| {
+        [sighted, satellite, blind].map(|owner| {
+            sim.houses[&owner]
+                .vera_commander()
+                .unwrap()
+                .memory
+                .destroyed
+        })
+    };
+    let kill = |sim: &mut Simulation, cell: (u16, u16), frame: u32| {
+        let tank = sim
+            .spawn_object("MTNK", "Americans", cell.0, cell.1, 0, &rules)
+            .unwrap();
+        sim.session.set_binary_frame_for_test(frame);
+        sim.record_the_kill_by_warhead(
+            tank,
+            KillSource::Techno(None),
+            KillCallback::Terminal,
+            -1,
+            UninitContext::new(&rules),
+        );
+        sim.substrate.entities.remove(tank);
+    };
+
+    kill(&mut sim, (52, 50), 100);
+    assert_eq!(
+        destroyed(&sim),
+        [700, 0, 0],
+        "in the gap: only the commander whose tank sees the death counts it"
+    );
+    kill(&mut sim, (10, 55), 110);
+    assert_eq!(
+        destroyed(&sim),
+        [700, 700, 0],
+        "out of sight and gap: only the commander with a spy satellite counts it"
+    );
+    // Inside the object pass two such deaths, on cells beside those, wait
+    // for its end, and then count as they did one at a time, from one walk
+    // of the witnesses' objects.
+    sim.kill_witnesses.begin();
+    kill(&mut sim, (52, 49), 120);
+    kill(&mut sim, (11, 55), 130);
+    assert_eq!(
+        destroyed(&sim),
+        [700, 700, 0],
+        "nothing counts before the end"
+    );
+    let (kills, fallen) = sim.kill_witnesses.take();
+    assert_eq!(kills.len(), 2);
+    assert!(fallen.is_empty());
+    credit_witnessed_kills(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.session,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &rules,
+        &kills,
+        &fallen,
+    );
+    assert_eq!(destroyed(&sim), [1400, 1400, 0]);
+    kill(&mut sim, (52, 48), 140);
+    assert_eq!(
+        destroyed(&sim),
+        [2100, 1400, 0],
+        "after the pass a death counts as it happens"
+    );
+    // The Russians' tank sees a death in the pass and then falls itself: it
+    // saw that death from where it fell, and not the one after its own.
+    sim.kill_witnesses.begin();
+    kill(&mut sim, (52, 47), 150);
+    sim.session.set_binary_frame_for_test(155);
+    sim.record_the_kill_by_warhead(
+        watcher,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(watcher);
+    kill(&mut sim, (52, 46), 160);
+    let (kills, fallen) = sim.kill_witnesses.take();
+    assert_eq!(fallen.len(), 1, "the Russians' tank fell in the pass");
+    credit_witnessed_kills(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.session,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &rules,
+        &kills,
+        &fallen,
+    );
+    assert_eq!(
+        destroyed(&sim)[0],
+        2800,
+        "the fallen tank saw the death before its own and not the one after"
+    );
+}
+
+/// The rival arena with a second computer, Germans, in its third house, and
+/// its rules. [`seat_commander`] seats a house's Brutal commander.
+fn commander_arena() -> (RuleSet, Simulation) {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseState;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=Germans\n[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nSight=8\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 7);
+    // A second computer, in the arena's third house.
+    let germans = sim.interner.intern("Germans");
+    let mut house = HouseState::new(germans, 0, None, false, 0, 10);
+    house.set_current_iq_for_test(rules.general.max_iq_levels);
+    sim.houses.register(house);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    (rules, sim)
+}
+
+/// Seats `owner`'s Brutal commander in its house, as the launch does.
+fn seat_commander(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let index = sim.houses.order().iter().position(|&o| o == owner).unwrap() as i32;
+    let frame = sim.session.binary_frame() as i32;
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, rules, index, frame);
+}
+
+fn think_frames(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> u32 {
+    let tuning = sim.houses[&owner]
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .cloned()
+        .unwrap_or_default();
+    tuning.think_frames as u32
+}
+
+#[test]
+fn a_commander_first_thinks_its_house_index_of_frames_on() {
+    use crate::rules::vera_ai::AiProfile;
+
+    crate::test_fixture::on_game_stack(|| {
+        let (rules, mut sim) = commander_arena();
+        let owner = sim.interner.get("Russians").unwrap();
+        seat_commander(&mut sim, &rules, owner);
+        let think = think_frames(&sim, &rules, owner) as i32;
+        assert!(
+            think > 7,
+            "the cases below need a period of more than 7 frames"
+        );
+        let house = sim.houses.get_mut(&owner).unwrap();
+        for (index, frame, first) in [
+            (0, 0, 0),
+            (1, 0, 1),
+            (7, 100, 107),
+            (think, 0, 0),
+            (think + 1, 5, 6),
+            (-1, 0, think - 1),
+        ] {
+            house.keep_team_ai();
+            house.play_ai_profile(AiProfile::Vera, &rules, index, frame);
+            assert_eq!(
+                house.vera_commander().unwrap().next_think,
+                first as u32,
+                "house {index} seated at frame {frame}"
+            );
+        }
+        // A commander already seated keeps its time.
+        house.play_ai_profile(AiProfile::Vera, &rules, 3, 50);
+        assert_eq!(
+            house.vera_commander().unwrap().next_think,
+            (think - 1) as u32
+        );
+    });
+}
+
+#[test]
+fn a_matchs_commanders_think_on_frames_of_their_own_from_one_profile_table() {
+    crate::test_fixture::on_game_stack(|| {
+        let (rules, mut sim) = commander_arena();
+        let owners = [
+            sim.interner.get("Russians").unwrap(),
+            sim.interner.get("Germans").unwrap(),
+        ];
+        for owner in owners {
+            seat_commander(&mut sim, &rules, owner);
+        }
+        let think = think_frames(&sim, &rules, owners[0]);
+        let start = sim.session.binary_frame();
+        let next =
+            |sim: &Simulation, owner| sim.houses[&owner].vera_commander().unwrap().next_think;
+        // The frame of each think, from the next one it sets.
+        let mut thought: [Vec<u32>; 2] = Default::default();
+        let run = |sim: &mut Simulation, ticks: u32, thought: &mut [Vec<u32>; 2]| {
+            for _ in 0..ticks {
+                let before = owners.map(|owner| next(&*sim, owner));
+                sim.advance_tick(&[], Some(&rules), None, None, 33);
+                for (seen, (&owner, was)) in thought.iter_mut().zip(owners.iter().zip(before)) {
+                    let now = next(&*sim, owner);
+                    if now != was {
+                        seen.push(now - think);
+                    }
+                }
+            }
+        };
+        run(&mut sim, 2 * think + 3, &mut thought);
+        // Russians in house 0 think at once, Germans in house 2 two frames on.
+        assert_eq!(thought[0], [start, start + think, start + 2 * think]);
+        let two_on: Vec<u32> = thought[0].iter().map(|frame| frame + 2).collect();
+        assert_eq!(thought[1], two_on);
+        assert_eq!(
+            sim.commander_profiles.builds_for_test(),
+            1,
+            "every think takes the one table"
+        );
+
+        sim.interner.intern("A NAME NO TYPE HAS");
+        let mut later: [Vec<u32>; 2] = Default::default();
+        run(&mut sim, think, &mut later);
+        assert_eq!(later.map(|frames| frames.len()), [1, 1]);
+        assert_eq!(
+            sim.commander_profiles.builds_for_test(),
+            1,
+            "a name that names no type keeps the table"
+        );
+    });
+}
+
+#[test]
+fn a_kept_profile_table_stands_while_its_rules_and_named_types_do() {
+    use crate::sim::intern::StringInterner;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n1=E2\n[E1]\nStrength=125\n[E2]\nStrength=100\n",
+    ))
+    .unwrap();
+    let mut interner = StringInterner::new();
+    interner.intern("E1");
+    let mut cache = ProfilesCache::default();
+    // Whether a think's table profiles E1 and E2, and how many tables the
+    // cache has built.
+    let mut think = |interner: &StringInterner, rules: &RuleSet| {
+        let kept = cache.take(interner, rules);
+        let profiled = ["E1", "E2"].map(|name| {
+            interner
+                .get(name)
+                .is_some_and(|id| kept.table.get(id).is_some())
+        });
+        cache.keep(kept);
+        (profiled, cache.builds_for_test())
+    };
+    assert_eq!(think(&interner, &rules), ([true, false], 1));
+    assert_eq!(think(&interner, &rules), ([true, false], 1), "nothing new");
+    interner.intern("A NAME NO TYPE HAS");
+    assert_eq!(
+        think(&interner, &rules),
+        ([true, false], 1),
+        "a name that names no type keeps the table"
+    );
+    interner.intern("e2");
+    assert_eq!(
+        think(&interner, &rules),
+        ([true, true], 2),
+        "a type's name makes a new table"
+    );
+    assert_eq!(think(&interner, &rules), ([true, true], 2));
+    let copy = interner.clone();
+    assert_eq!(
+        think(&copy, &rules),
+        ([true, true], 3),
+        "another interner makes a new table"
+    );
+    let other_rules = rules.clone().with_fresh_serial();
+    assert_eq!(
+        think(&copy, &other_rules),
+        ([true, true], 4),
+        "other rules make a new table"
     );
 }

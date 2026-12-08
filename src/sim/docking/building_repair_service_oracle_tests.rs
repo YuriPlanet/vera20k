@@ -201,7 +201,7 @@ impl Scene {
             "frame": self.sim.session.binary_frame(),
             "unit_coordinate": [at.x,at.y,at.z],
             "health": unit.health.current(),
-            "estimate": unit.estimated_health.get(),
+            "estimate": self.sim.substrate.entities.estimated_health(unit.stable_id()).unwrap().get(),
             "balance": house.economy().credits(),
             "spent": house.economy().spent_credits(),
             "unit_mission": unit.mission.current().raw(),
@@ -271,8 +271,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     let bounds = crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
         16, local[0], local[1], local[2], local[3],
     );
-    *sim.playfield_bounds = Some(bounds);
-    *sim.playfield_size_height = Some(16);
+    sim.playfield_bounds = Some(bounds);
+    sim.playfield_size_height = Some(16);
     sim.session.set_map_width_for_test(16);
     sim.session.set_map_height_for_test(16);
     let mut terrain = test_flat_ground_grid(32);
@@ -284,7 +284,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         }
     }
     let path = PathGrid::from_resolved_terrain(&terrain);
-    *sim.map.zone_grid = Some(
+    sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
             &path,
             &terrain,
@@ -294,8 +294,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         )
         .into(),
     );
-    *sim.map.path_grid = Some(Arc::new(path));
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    sim.map.path_grid = Some(Arc::new(path));
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -474,7 +474,6 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             );
         }
         unit.health.set_for_test(int(&before["health"]));
-        unit.estimated_health = EstimatedHealth::from_raw(int(&before["estimate"]));
         let at = &before["unit_coordinate"];
         unit.position.set_rx_for_test((int(&at[0]) / 256) as u16);
         unit.position.set_ry_for_test((int(&at[1]) / 256) as u16);
@@ -525,6 +524,10 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             unit.locomotor.as_mut().unwrap().power_on();
         }
     }
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(tank)
+        .unwrap() = EstimatedHealth::from_raw(int(&before["estimate"]));
     {
         let building = sim.substrate.entities.get_mut(depot).unwrap();
         building
@@ -555,7 +558,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     house
         .economy_mut()
         .set_spent_for_test(int(&before["spent"]));
-    *sim.scenario_rng = if let Some(hex) = row["rng_before"]["scenario"].as_str() {
+    sim.scenario_rng = if let Some(hex) = row["rng_before"]["scenario"].as_str() {
         SimRng::from_native_state_hex_for_test(hex)
     } else {
         SimRng::new(case["seed"].as_u64().unwrap_or(1))

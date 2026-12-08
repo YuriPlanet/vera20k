@@ -674,7 +674,6 @@ impl RulesPassProcessor {
     /// Phobos `RadTypeClass::LoadFromINIList` + each type's `LoadFromINI`,
     /// reached on every Rules pass: the pass's `[RadiationTypes]` list
     /// appends entries and every retained type re-reads its own section.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_radiation_types(&mut self, pass: &IniFile) {
         if let Some(catalog) = self.phobos_radiation_types.as_mut() {
             catalog.apply_pass(pass);
@@ -682,8 +681,10 @@ impl RulesPassProcessor {
     }
 
     /// Phobos `ShieldTypeClass::LoadFromINIList` + each type's `LoadFromINI`.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_shield_types(&mut self, pass: &IniFile) {
+        if pass.section("ShieldTypes").is_some() && self.phobos_shield_types.is_none() {
+            self.phobos_shield_types = Some(Default::default());
+        }
         if let Some(catalog) = self.phobos_shield_types.as_mut() {
             catalog.apply_pass(pass);
         }
@@ -700,8 +701,12 @@ impl RulesPassProcessor {
 
     /// Phobos `DigitalDisplayTypeClass::LoadFromINIList` + each type's
     /// `LoadFromINI`, reached on every Rules pass.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_digital_display_types(&mut self, pass: &IniFile) {
+        if pass.section("DigitalDisplayTypes").is_some()
+            && self.phobos_digital_display_types.is_none()
+        {
+            self.phobos_digital_display_types = Some(Default::default());
+        }
         if let Some(catalog) = self.phobos_digital_display_types.as_mut() {
             catalog.apply_pass(pass);
         }
@@ -710,7 +715,6 @@ impl RulesPassProcessor {
     /// The `Read<true>` type factories of `AttachEffectTypeClass::LoadFromINI`
     /// (`ExpireWeapon`, `RevengeWeapon`, `ReflectDamage.Warhead`), run ahead of
     /// the type-body pass so those types are constructed and read this pass.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_attach_effect_references(&mut self, pass: &IniFile) {
         let Some(list) = pass.section("AttachEffectTypes") else {
             return;
@@ -741,7 +745,6 @@ impl RulesPassProcessor {
 
     /// Phobos `AttachEffectTypeClass::LoadFromINIList` + each type's
     /// `LoadFromINI`, reached on every Rules pass.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_attach_effect_types(&mut self, pass: &IniFile) {
         let Some(mut catalog) = self.phobos_attach_effect_types.take() else {
             return;

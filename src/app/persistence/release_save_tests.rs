@@ -67,6 +67,13 @@ released_saves! {
     derelict_manager_stores: "derelict-manager-stores", 0xE4D8_B70C, Skirmish;
     ra2_ai_4a3b3ab31: "ra2-ai-4a3b3ab31", 0xAF52_7369, Skirmish;
     main_4ffbf189b5: "main-4ffbf189b5", 0xFA6F_5E61, Skirmish;
+    main_a91ae1cbb3: "main-a91ae1cbb3", 0x9F61_3D16, Skirmish;
+    main_9b32d6cbd2: "main-9b32d6cbd2", 0x914E_4CE9, Skirmish;
+    main_f5624a8ba: "main-f5624a8ba", 0x84A0_D500, Skirmish;
+    main_2fa56e65b: "main-2fa56e65b", 0xE22F_31C7, Skirmish;
+    main_ccccbcf1d: "main-ccccbcf1d", 0xECEB_F24E, Skirmish;
+    main_26715e34e: "main-26715e34e", 0xCC5E_136F, Skirmish;
+    main_5c39b4800: "main-5c39b4800", 0xB868_EF26, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -508,8 +515,7 @@ fn check_released_transit() {
         assert_eq!((unit.position.rx(), unit.position.ry()), (2, 0));
         let exit = sim.occupancy().get(2, 0).expect("APC occupies the exit");
         assert_eq!(
-            exit.occupants
-                .iter()
+            exit.iter()
                 .filter(|object| object.entity_id == 1)
                 .count(),
             1,
@@ -608,7 +614,9 @@ pub(super) fn resume_player_file(
         ) {
             // Both newly saved flags default to false in historical worlds,
             // as the ice timer, cracks, sinking flag, pending dent, limpets and
-            // debris sounds read as none.
+            // debris sounds read as none. The AutoDeath and PassengerDeletion
+            // clocks convert unstarted, so their start frame, -1, inserts 0xFF
+            // bytes, and no other new field does.
             // Every original body byte survives in order, including any
             // animation-listener flag already present in the eb05f451e layout.
             // The manager-store writer drops the six entity caches and appends
@@ -634,12 +642,35 @@ pub(super) fn resume_player_file(
             }
             surviving.extend_from_slice(&original_body[cursor..]);
             let mut source = surviving.iter().copied().peekable();
+            let mut inserted_ff = 0;
             for byte in converted_body {
                 if source.next_if_eq(byte).is_none() {
-                    assert_eq!(*byte, 0, "conversion changed the historical world");
+                    assert!(
+                        matches!(*byte, 0 | 0xFF),
+                        "conversion changed the historical world: inserted {byte:#04X}"
+                    );
+                    inserted_ff += usize::from(*byte == 0xFF);
                 }
             }
             assert!(source.next().is_none(), "conversion truncated the world");
+            // Each new field reads as zeros or as a whole unstarted clock, and
+            // the world gains exactly those clocks' 0xFF bytes.
+            let unstarted: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+            let mut clock_ff = 0;
+            for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
+                if fill == unstarted {
+                    clock_ff += 4;
+                } else {
+                    assert!(
+                        fill.iter().all(|&byte| byte == 0),
+                        "conversion inserted {fill:02X?}"
+                    );
+                }
+            }
+            assert_eq!(
+                inserted_ff, clock_ff,
+                "conversion inserted 0xFF bytes outside an unstarted clock"
+            );
         }
         assert!(
             repository

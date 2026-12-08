@@ -112,12 +112,12 @@ sccache --show-stats                  # hits, misses, cache location
 
 ## 高清地图预览
 
-地图列表先绘制自己的缩略图，直到所选地图更清晰的图片到达，与桌面版一致。在 Android 上，隐藏的 `--map-picture` 运行无法按桌面方式启动：`current_exe()` 是 `/system/bin/app_process64`，而裸 app_process 会以 `Error changing dalvik-cache ownership` 中止。因此该运行放在自己的进程里。
+在所选地图更清晰的图片到达之前，预览框在地图自身缩略图的位置显示黑色，与桌面版一致。在 Android 上，隐藏的 `--map-picture` 运行无法按桌面方式启动：`current_exe()` 是 `/system/bin/app_process64`，而裸 app_process 会以 `Error changing dalvik-cache ownership` 中止。因此该运行放在自己的进程里。
 
 1. 菜单写入 `files/tmp/mappic-request`：桌面运行会收到的参数，一行一个，包括地图、其 SHA-256、PNG 路径、游戏的 mod 与 RA2 模式（`map_picture::start_helper`、`MapPictureRequest::run_args`）。只有上一个的进程结束后才会启动新的辅助进程，这释放了它对 `files/tmp/mappic.lock` 持有的锁（`map_picture::helper_ended`）：若启动时撞上仍在结束的进程，该运行会在那里执行并随它一起丢失。
 2. `util::mappic::start` 到达 `VeraActivity.startMapPicture`，在 `:mappic` 进程中启动 `MapPictureService`。用服务而不是活动：启动活动会暂停游戏自己的活动，winit 会丢掉表面与音频，一张图片就会让菜单冻结数秒。
 3. 服务加载 `libvera20k_mappic.so`；其 JNI 入口取服务的 files 目录，作为数据文件夹，日志写到 `files/logs/map-picture.log`，并在 8 MiB 线程上调用 `app::run_map_picture_helper`。它像桌面运行接收参数那样接收请求的版本与 mod，在同样的时限后自行结束（`map_picture::watch_lifetime`），并把同一套会话——真实渲染器、地图自己的预览位置、起始标记——画进离屏 GPU 帧（`GpuContext::new_offscreen`、`PlatformWindow::headless`）而不是窗口，完成后进程被杀，下一张图片从干净的地图开始。
-4. 菜单轮询 PNG（`app::map_picture::pictures::poll_helper`），图片落地后丢弃缓存的缩略图。辅助进程在拿到锁后删除请求（`map_picture::take_request_file`），因此没有出图就结束的会在下次轮询时被发现（`map_picture::helper_done_with_request`），挂起的则像桌面运行一样超时；两种情况都把该地图记为失败。对局开始或取消勾选高清地图预览时仍在绘制的辅助进程会在自己的进程里完成：菜单不再等它，下一个辅助进程在它结束后启动。请求进行中，预览框显示 `VERA:MapPictureRendering`（“正在渲染高清地图图片……”），用外壳的黄色写在半透明底板上。
+4. 菜单轮询 PNG（`app::map_picture::pictures::poll_helper`），图片落地后取代黑色。辅助进程在拿到锁后删除请求（`map_picture::take_request_file`），因此没有出图就结束的会在下次轮询时被发现（`map_picture::helper_done_with_request`），挂起的则像桌面运行一样超时；两种情况都把该地图记为失败。对局开始或取消勾选高清地图预览时仍在绘制的辅助进程会在自己的进程里完成：菜单不再等它，下一个辅助进程在它结束后启动。请求进行中，预览框显示 `VERA:MapPictureRendering`（“正在渲染高清地图图片……”），用外壳的黄色写在半透明底板上。
 
 辅助进程是客户端的第二份拷贝，因此通过 `ui-fonts` 特性省掉 Noto/Unifont 后备字体（27.3 MB）；其起始标记的数字来自原版 GAME.FNT。只有 Android 构建读取该特性：其他构建无论特性如何都有字体，而游戏库会打开它（`android/lib_main/Cargo.toml`）。它不进入联网构建检查。辅助进程保留 Wasm 引擎：该运行会像对局一样加载地图与 mod 的 Wasm 模块，没有它们就无法加载这类地图。
 
@@ -156,6 +156,8 @@ adb shell am start -n org.vera20k/org.vera20k.VeraActivity `
 
 - `res/mipmap-*/ic_launcher_vera*.png`：来自 macOS 标题栏标志的 VERA 徽标（`src/app/title_bar_logo@2x.png` 左侧 40 x 44 像素），衬在安静的雷达上。它是默认值，因为 `[VERA] VeraIcon` 仅在 Android 上默认开启，它也是设置里与固定 mod 快捷方式上的应用图标。
 - `res/mipmap-*/ic_launcher_retail*.png`：来自 `.github/release/icon.png`，即发布包已带的红星，取消勾选 VERA Icon 框时选用。
+
+生成的 `ic_launcher_vera*.png` 文件与 `res/drawable-nodpi/splash_hero.jpg` 属于独立的 VERA20K 品牌美术资源，保留所有权利（All Rights Reserved），不采用 GPLv3 授权（参见 [`LEGAL.md`](../../LEGAL.md#vera20k-branding)）。
 
 红星是游戏美术，不是我们的：Command & Conquer、Red Alert 与 Yuri's Revenge 是 Electronic Arts Inc. 的商标，程序图标是 Red Alert 2 的红星，归 Electronic Arts 所有。VERA20k 与 Electronic Arts 无隶属关系，也未获其背书。`.github/release/README.txt.in` 与 Windows 版本资源对发布包作同样声明。
 
@@ -257,7 +259,7 @@ BACK 永远交给游戏；活动绝不因它结束任务。对局把它当作 Es
 
 开启[触摸控制](#touch-controls)时，点 **Chat**、输入一行、点 **Send**。关闭时，长按消息栏打开其编辑框，点栏发送。该编辑框的文本经 `util::android_ime` 来自平台输入法：winit 0.30 的 Android 后端不投递 `WindowEvent::Ime`，因此桥每帧读取平台文本状态，用聚焦的编辑框播种，并把变化交给该屏幕自己的输入路径。正在进行的组合由 GUI 库绘制：`GuiStyle::ime`（默认 `true`）为页面聚焦的 `Edit` 绘制，涵盖选择器的搜索行与设置房间的聊天。只有对局内消息栏——GUI 树之外的唯一编辑框——仍自绘。库的 `ImeEvent`（`Preedit`/`Commit`/`Enabled`、`focus_rect`）已规定但引擎尚未使用，待其所有者接线后将取代本桥。
 
-这些编辑框属于 GUI 库（`gui/`、`docs/en/gui-library-api.md`）：每个外壳页面把自己的 `Edit` 节点保存在 `vera20k_gui` 树中——外壳唯一的 `DialogController`、WOL 大厅自己的树、设置页与已存种子浏览器、已存游戏浏览器——因此桥向当前页面拥有的树询问聚焦编辑框，并从中取用于播种平台缓冲的文本与光标、候选窗口所需的节点矩形，以及输入法密码标志所需的 `Prop::Password`。完成的文本与每次退格回到该屏幕自己的按键入口（`handle_wol_key`、`shell_lan::key_press`、`multiplayer_setup::key_press`、`choose_map_search_text`、已存游戏浏览器的），即桌面端键入字符所走的路径。没有屏幕自持 IME 状态；对局内消息栏是 GUI 树之外的唯一编辑框，保留它一直有的桥。
+这些编辑框属于 GUI 库（`crates/gui/`、`docs/en/gui-library-api.md`）：每个外壳页面把自己的 `Edit` 节点保存在 `vera20k_gui` 树中——外壳唯一的 `DialogController`、WOL 大厅自己的树、设置页与已存种子浏览器、已存游戏浏览器——因此桥向当前页面拥有的树询问聚焦编辑框，并从中取用于播种平台缓冲的文本与光标、候选窗口所需的节点矩形，以及输入法密码标志所需的 `Prop::Password`。完成的文本与每次退格回到该屏幕自己的按键入口（`handle_wol_key`、`shell_lan::key_press`、`multiplayer_setup::key_press`、`choose_map_search_text`、已存游戏浏览器的），即桌面端键入字符所走的路径。没有屏幕自持 IME 状态；对局内消息栏是 GUI 树之外的唯一编辑框，保留它一直有的桥。
 
 键盘为玩家点按的编辑框升起。落在 GUI `Edit` 上的按压会武装它（`util::android_ime::arm`，由外壳对话框控制器记录），因为页面打开时就给编辑框聚焦：没有这次点按，进入局域网大厅、设置房间或选择地图会把键盘压在页面上。WOL 大厅与存档命名提示无需点按就请求键盘。
 
@@ -296,9 +298,39 @@ Android 上战场填满窗口，因此屏幕的挖孔与圆角弧覆盖游戏绘
 
 单指在战场上拖动框选，双击自己的某个单位选中同类型的可见单位，按住单位查看。双指拖动移图，捏合缩放；无论鼠标滚轮缩放是否开启，捏合都缩放。左下的摇杆也能移动镜头且不改变选择。打开 **Teams**：按住队伍编号分配当前选择，再点按召回。
 
-**Orders** 提供攻击移动、强制攻击与其他键盘命令；按住攻击移动或强制攻击可让其保持待发。点 **Base** 或 **Alert** 居中地图。触摸控制在游戏内菜单前让位，鼠标与触控笔仍保留各自的战场输入。
+**Orders** 提供攻击移动、强制攻击与其他键盘命令；按住攻击移动或强制攻击可让其保持待发。点 **Base** 或 **Alert** 图标居中地图。触摸控制在游戏内菜单前让位，鼠标与触控笔仍保留各自的战场输入。
 
-在宽屏设备上（`smallestScreenWidthDp >= 600`，折叠屏展开合盖与分屏缩放时动态重算），底部分类栏左侧会显示拖动手柄（`⋮⋮`，`DockLayout.kt`）：长按 250 ms 即可以手柄中心为锚点拖动分类栏，松手在上半屏或下半屏时分别吸附到顶部信息栏下方或右下角默认位置（偏好保存在 `SharedPreferences`），分类栏贴靠顶部时生产抽屉同步下移至其下方。手机端保持底部固定并隐藏手柄；观战与回放模式同样隐藏手柄，瞄准、菜单或手势取消会中止拖动。在 API 31+ 上，`TouchHud.kt` 会同时查询 `displayCutout` 与 `WindowInsets.getRoundedCorner`：宽屏避开四角圆角，手机端仅在左右避开圆角而垂直方向保持原挖孔内边距，避免圆角挤压抽屉行数。布局完成后，覆盖层以窗口比例上报打开的 `drawer`、`dock` 与完整 `safe` 安全区（`{"c":"drawer"}`、`{"c":"dock"}`、`{"c":"safe"}`，在菜单与回放期间照常放行、关闭触摸控制时清零），供 `app::presentation::super_timers` 将超武计时条保持在打开抽屉的左侧、底部分类栏的上方，或贴顶分类栏下方的安全区右下角；未上报矩形的覆盖层（如浏览器触摸 HUD）回退到 52 dp 底部抬升，紧凑计时条的折叠行数上限与各平台保持一致。
+在宽屏设备上（`smallestScreenWidthDp >= 600`，折叠屏展开合盖与分屏缩放时动态重算），底部分类栏左侧会显示拖动手柄（`⋮⋮`，`DockLayout.kt`）：长按 250 ms 即可以手柄中心为锚点拖动分类栏，松手在上半屏或下半屏时分别吸附到顶部信息栏下方或右下角默认位置（偏好保存在 `SharedPreferences`），分类栏贴靠顶部时生产抽屉同步下移至其下方。手机端保持底部固定并隐藏手柄；观战、回放与实时观战模式同样隐藏手柄，瞄准、菜单或手势取消会中止拖动。在 API 31+ 上，`TouchHud.kt` 会同时查询 `displayCutout` 与 `WindowInsets.getRoundedCorner`：宽屏避开四角圆角，手机端仅在左右避开圆角而垂直方向保持原挖孔内边距，避免圆角挤压抽屉行数。布局完成后，覆盖层以窗口比例上报打开的 `drawer`、`dock` 与完整 `safe` 安全区（`{"c":"drawer"}`、`{"c":"dock"}`、`{"c":"safe"}`，在菜单与回放期间照常放行、关闭触摸控制时清零），供 `app::presentation::super_timers` 将超武计时条保持在打开抽屉的左侧、底部分类栏的上方，或贴顶分类栏下方的安全区右下角；未上报矩形的覆盖层（如浏览器触摸 HUD）回退到 52 dp 底部抬升，紧凑计时条的折叠行数上限与各平台保持一致。
+
+顶部栏、分类栏与 **Base**、**Alert** 按钮采用 44 dp 的 Material Symbols 矢量图标，建造抽屉的生产标签页则采用 44 dp 的 RA2 风格实心矢量图标（`ic_hud_*.xml`），全部随当前阵营配色板着色并保留本地化的无障碍标签（`contentDescription` 与 `tooltipText`）。资金与电力拆分为独立图标块（盟军用 `ic_hud_money`，苏军与尤里用 `ic_hud_ruble`，资金按区域格式显示；电力用 `ic_hud_power` 显示 `out / drain`，低电时切为警告色），**Repair** 与 **Sell** 也置于分类栏中各分类切换键旁。在回放播放与实时观战期间（`"replay"` / `"watching"`），**Chat**、分类栏与抽屉都会隐藏，右上角 **Menu** 图标切为 **Close**（`ic_hud_close`），命令过滤器仅放行 `Menu`、`CloseInfo`、`Pan`、`Base`、`Event` 及布局矩形上报；点按 **Close** 会在 `app::mobile_hud` 中记下 `LeaveRequest`（`Replay` 或 `Watching`），由 `frame.rs` 消费以返回回放列表（`ReturnToReplays`）或退出实时观战（`keep_running_for_exit`）。
+
+当建筑、防御或在线超级武器就绪可放置或释放时，`app::mobile_hud` 会发布 `"factoryReady"` 与 `"superReady"`，`TouchHud.kt` 按固定 1.33 秒周期（亮 665 ms、暗 665 ms，基于 `SystemClock.uptimeMillis()`，不受模拟倍速影响）在 `PanelColor` 与 `ActiveColor` 之间闪烁对应控件。抽屉关闭时，分类栏中的建造（`ic_hud_factory`）或超武（`ic_hud_powers`）键闪烁；建造抽屉打开时，就绪的建筑/防御行闪烁自身背景框，若就绪项在另一标签页则对应未激活标签页闪烁；超武抽屉打开时，每个就绪的超武行闪烁。
+
+| 区域 | 图标资源 | 对应功能 |
+|---|---|---|
+| 顶部栏 | `ic_hud_money.xml` | 盟军资金显示块（按当前语言区域格式化整数）。 |
+| 顶部栏 | `ic_hud_ruble.xml` | 苏军与尤里资金显示块（按当前语言区域格式化整数）。 |
+| 顶部栏 | `ic_hud_power.xml` | 电力显示块（`out / drain`，低电时切换警告色；无电力数据时隐藏）。 |
+| 顶部栏 | `ic_hud_chat.xml` | 打开对局内聊天对话框（回放播放与实时观战期间隐藏）。 |
+| 顶部栏 | `ic_hud_menu.xml` | 正常对局中打开暂停菜单（`{"c":"menu"}`）。 |
+| 顶部栏 | `ic_hud_close.xml` | 在回放播放与实时观战期间替换 `ic_hud_menu.xml`，用于返回回放列表或退出实时观战。 |
+| 地图工具 | `ic_hud_base.xml` | 将镜头居中到己方基地（`{"c":"base"}`）。 |
+| 地图工具 | `ic_hud_alert.xml` | 将镜头居中到最近的雷达警报（`{"c":"event"}`）；仅在警报存在时显示。 |
+| 分类栏 | `ic_hud_repair.xml` | 切换建筑维修模式（`{"c":"repair"}`，激活时高亮）。 |
+| 分类栏 | `ic_hud_sell.xml` | 切换建筑变卖模式（`{"c":"sell"}`，激活时高亮）。 |
+| 分类栏 | `ic_hud_factory.xml` | 打开/关闭 **Build** 生产抽屉；抽屉关闭且有建筑或防御就绪时闪烁。 |
+| 分类栏 | `ic_hud_orders.xml` | 打开/关闭 **Orders** 命令抽屉（攻击移动、强制攻击、单位指令、维修/变卖及选中建筑操作）。 |
+| 分类栏 | `ic_hud_teams.xml` | 打开/关闭 **Teams** 编队抽屉（长按分配 1–5 队，点按召回）。 |
+| 分类栏 | `ic_hud_units.xml` | 打开/关闭 **Units** 单位抽屉（已选单位统计、按兵种选中作战单位、取消选择）。 |
+| 分类栏 | `ic_hud_powers.xml` | 存在超级武器时打开/关闭 **Powers** 超武抽屉；抽屉关闭且有超武就绪时闪烁。 |
+| 建造标签页 | `ic_hud_structures.xml` | 切换到建筑生产标签页（`tab: 0`）；未激活且有建筑就绪时闪烁。 |
+| 建造标签页 | `ic_hud_defences.xml` | 切换到防御生产标签页（`tab: 1`）；未激活且有防御就绪时闪烁。 |
+| 建造标签页 | `ic_hud_infantry.xml` | 切换到步兵生产标签页（`tab: 2`）。 |
+| 建造标签页 | `ic_hud_vehicles.xml` | 切换到载具生产标签页（`tab: 3`；四栏模式下同时包含空军与海军，六栏模式下仅含载具）。 |
+| 建造标签页 | `ic_hud_aircraft.xml` | 切换到飞行器生产标签页（`tab: 4`，六栏模式开启时显示）。 |
+| 建造标签页 | `ic_hud_naval.xml` | 切换到海军生产标签页（`tab: 5`，六栏模式开启时显示）。 |
+
+`DrawerWidth.kt`（`drawerWidthPx`）按本局已显示过的最宽行标题或详情测量抽屉宽度，四栏模式下限 184 dp（四个 44 dp 图标标签页加内边距），开启实验性六栏模式（`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`，建造抽屉在四栏与六栏间实时切换）时下限 272 dp，软上限 240 dp（随 `fontScale` 缩放且不超过可用安全宽度）。同页中的 **六栏模式非生产抽屉保持四栏宽**（`[VERA] TouchHudCompactDrawers=`，默认开启）可让命令、编队、单位与超武抽屉在六栏模式下继续沿用四栏宽度规则（184 dp 下限 / 240 dp 软上限，并与建造抽屉分开单调测量）以减少战场遮挡；取消勾选则全部抽屉保持统一的六栏宽度。宽度单调增长，翻页或解锁新项目时抽屉不会突然变窄，并在新对局、配置变化、标签数量/紧凑选项变化或语言切换时重置；较长的行标题最多折成两行（均衡换行并启用常规连字符），而不是突破软上限拉宽抽屉。全部 49 条触摸 HUD 字符串（`touch_hud.xml`）已提供 13 种语言本地化（`en`、`zh-CN`、`zh-TW`、`de`、`es`、`pt-BR`、`ru`、`ko`、`sv`、`tr`、`ar`、`th`、`vi`）。由于引擎所选语言可与 Android 系统语言不同且能在对局暂停菜单中实时切换，`app::mobile_hud` 会发布 `"lang"`（`i18n::selected_language()`），`TouchHud.kt` 据此构建本地化 `Context`（`createConfigurationContext`），无需重启即可即时刷新 `layoutDirection`（阿拉伯语切为 RTL）、所有按钮文本、图标说明、镜头摇杆标签、聊天对话框、资金数字格式与抽屉宽度。在 Android 上，于启动器选项页选择语言还会立即将选项配置落盘（`persist_options_profile`），外壳页面标题、缓存的选项标签、语言下拉项以及对局内游戏速度/音量标题也随之实时刷新（按返回键/Escape 会先关闭打开的启动器选项下拉列表）。
 
 残留：
 

@@ -14,7 +14,7 @@ use super::*;
 /// when one of six neighbours, probed in this order and stopping at the first
 /// hit, stands at least four levels above it. `level_at` reads a neighbour's
 /// signed level, a missing cell's through the shared Dummy.
-pub(crate) fn is_behind_cliff(
+pub fn is_behind_cliff(
     x: i16,
     y: i16,
     level: i8,
@@ -39,7 +39,7 @@ pub(crate) fn is_behind_cliff(
 /// `behind_cliff` runs only when the selected branch and gate need the probe,
 /// so an early overlay does not read the tile block and a disabled reclass
 /// does not probe neighbours.
-pub(crate) fn recalc_land_decision(
+pub fn recalc_land_decision(
     terrain: u8,
     early_land: Option<u8>,
     cliff_back_impassability: u8,
@@ -68,7 +68,7 @@ pub(crate) fn recalc_land_decision(
 /// both whole-cell sweeps observe the mutations made by earlier calls. The
 /// animation latch is the load-local analogue of `CellClass+0x140 & 0x20000`;
 /// it is deliberately not stored in the cloneable final terrain projection.
-pub(crate) struct LoadCellRecalcState<'a> {
+pub struct LoadCellRecalcState<'a> {
     theater_data: Option<&'a TheaterData>,
     asset_manager: Option<&'a crate::assets::asset_manager::AssetManager>,
     resident_bridge: Option<&'a BridgeRecalcCatalog>,
@@ -86,7 +86,7 @@ pub(crate) struct LoadCellRecalcState<'a> {
 }
 
 impl<'a> LoadCellRecalcState<'a> {
-    pub(crate) fn for_authored_load(
+    pub fn for_authored_load(
         map: &MapFile,
         theater_data: &'a TheaterData,
         asset_manager: &'a crate::assets::asset_manager::AssetManager,
@@ -121,7 +121,7 @@ impl<'a> LoadCellRecalcState<'a> {
     /// authored loading must use `for_authored_load` so missing theater/TMP
     /// authority cannot silently become heuristic metadata.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn synthetic(overlay_types: &'a OverlayTypeRegistry, cell_count: usize) -> Self {
+    pub fn synthetic(overlay_types: &'a OverlayTypeRegistry, cell_count: usize) -> Self {
         Self {
             theater_data: None,
             asset_manager: None,
@@ -142,7 +142,7 @@ impl<'a> LoadCellRecalcState<'a> {
     /// load Recalc. Native `InitCellAttributes(0)` interleaves this write with
     /// the anti-diagonal sweep; clearing the whole vector ahead of the sweep
     /// would expose future cells too early.
-    pub(crate) fn clear_terrain_anim_latch(&mut self, index: usize) -> bool {
+    pub fn clear_terrain_anim_latch(&mut self, index: usize) -> bool {
         let latched = self
             .terrain_anim_latched
             .get_mut(index)
@@ -272,13 +272,13 @@ impl<'a> LoadCellRecalcState<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AutomaticTubeRequest {
-    pub(crate) cell: (u16, u16),
-    pub(crate) direction: u8,
+pub struct AutomaticTubeRequest {
+    pub cell: (u16, u16),
+    pub direction: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AutomaticTubeAllocation {
+pub enum AutomaticTubeAllocation {
     /// Native's failed allocation; only test hosts answer it.
     #[cfg(any(test, feature = "test-support"))]
     AllocationNull,
@@ -291,7 +291,7 @@ pub(crate) enum AutomaticTubeAllocation {
     },
 }
 
-pub(crate) trait LoadCellRecalcEffects {
+pub trait LoadCellRecalcEffects {
     type Error;
 
     /// Model the outer allocation and shared native-ID assignment. Registry
@@ -312,7 +312,7 @@ pub(crate) trait LoadCellRecalcEffects {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum LoadCellRecalcError<E> {
+pub enum LoadCellRecalcError<E> {
     #[error("runtime Recalc has no resident bridge inputs")]
     MissingResidentInputs,
     #[error(transparent)]
@@ -328,8 +328,8 @@ pub(crate) enum LoadCellRecalcError<E> {
 }
 
 #[derive(Debug)]
-pub(crate) struct LoadCellRecalcOutcome {
-    pub(crate) finalized: FinalizedOverlayCell,
+pub struct LoadCellRecalcOutcome {
+    pub finalized: FinalizedOverlayCell,
     pub(crate) zone_before: u8,
     pub(crate) zone_after: u8,
 }
@@ -342,7 +342,7 @@ impl ResolvedTerrainGrid {
     /// consumes the current identity, mutates the one live terrain cell, sees
     /// earlier neighbor mutations, and may synchronously construct exactly one
     /// terrain-attached Anim before latching the cell.
-    pub(crate) fn recalc_authored_load_cell<E: LoadCellRecalcEffects>(
+    pub fn recalc_authored_load_cell<E: LoadCellRecalcEffects>(
         &mut self,
         state: &mut LoadCellRecalcState<'_>,
         index: usize,
@@ -381,10 +381,16 @@ impl ResolvedTerrainGrid {
         level_override: i32,
         effects: &mut E,
     ) -> Result<LoadCellRecalcOutcome, LoadCellRecalcError<E::Error>> {
-        let Some(snapshot) = self.cells.get(index).cloned() else {
+        // The stored cell keeps its value until the shadow ends, so it
+        // answers for the cell as the recalc found it.
+        let Some(before) = self.cells.before_recalc(index) else {
             return Err(LoadCellRecalcError::CellIndexOutOfBounds { index });
         };
-        let zone_before = snapshot.zone_type;
+        let zone_before = before.zone_type;
+        let base_land_before = before.base_land_type;
+        let height_before = before.height_in_pixels;
+        let (tile_before, sub_tile_before) = (before.final_tile_index, before.final_sub_tile);
+        let slope_before = before.slope_type;
         let source_overlay_id = match overlay.identity() {
             NO_OVERLAY_IDENTITY => None,
             identity @ 0..=254 => Some(identity as u8),
@@ -405,14 +411,14 @@ impl ResolvedTerrainGrid {
         let mut finalized = overlay;
         let mut current_land_ground_blocked;
         let mut current_cliff_eligible;
-        let mut base_cliff_eligible = cliff_back_normal_reclass_applies(snapshot.base_land_type);
+        let mut base_cliff_eligible = cliff_back_normal_reclass_applies(base_land_before);
         let run_lat;
         let mut anim_request = None;
         let mut animation_tile_id = None;
         let mut animation_sub_tile = 0;
         let mut valid_entry = false;
         let mut sparse_entry = false;
-        let mut retained_height_in_pixels = snapshot.height_in_pixels;
+        let mut retained_height_in_pixels = height_before;
 
         if let Some(flags) = early_flags {
             apply_load_land_to_cell(
@@ -429,11 +435,11 @@ impl ResolvedTerrainGrid {
             // cached receiver byte.
             let refreshed_slope = state
                 .registered_tile_metadata(
-                    snapshot.final_tile_index,
-                    snapshot.final_sub_tile,
-                    &snapshot,
+                    tile_before,
+                    sub_tile_before,
+                    self.cells.before_recalc(index).expect("read above"),
                 )?
-                .map_or(snapshot.slope_type, |metadata| metadata.slope_type);
+                .map_or(slope_before, |metadata| metadata.slope_type);
             {
                 let cell = &mut self.cells[index];
                 cell.slope_type = refreshed_slope;
@@ -460,10 +466,13 @@ impl ResolvedTerrainGrid {
             }
             run_lat = true;
         } else {
-            let current_tile = snapshot.final_tile_index;
-            let current_sub_tile = snapshot.final_sub_tile;
-            let registered =
-                state.registered_tile_metadata(current_tile, current_sub_tile, &snapshot)?;
+            let current_tile = tile_before;
+            let current_sub_tile = sub_tile_before;
+            let registered = state.registered_tile_metadata(
+                current_tile,
+                current_sub_tile,
+                self.cells.before_recalc(index).expect("read above"),
+            )?;
             sparse_entry = registered
                 .as_ref()
                 .is_some_and(|metadata| metadata.subtile_entry_valid == Some(false));
@@ -497,7 +506,7 @@ impl ResolvedTerrainGrid {
                 apply_pristine_load_metadata(cell, &metadata, accepts_smudge, allows_tiberium);
                 // Invalid/sparse paths preserve11D; the valid path updates it
                 // only after its possible automatic Tube constructor.
-                cell.height_in_pixels = snapshot.height_in_pixels;
+                cell.height_in_pixels = height_before;
                 restore_load_base_land(cell);
             }
             base_cliff_eligible = if sparse_entry {
@@ -688,6 +697,289 @@ impl ResolvedTerrainGrid {
         })
     }
 
+    /// Whether every cardinal (LAT/slope) and cliff-back neighbor of `index` is
+    /// a real allocated cell, guaranteeing `RecalcAttributes` never reads or
+    /// stamps `shared_cell_dummy`.
+    #[inline]
+    pub fn recalc_neighbors_are_real(&self, index: usize) -> bool {
+        let Some(cell) = self.cells.get(index) else {
+            return false;
+        };
+        let x = cell.rx as i16;
+        let y = cell.ry as i16;
+        const OFFSETS: [(i16, i16); 8] = [
+            (0, -1),
+            (1, 0),
+            (0, 1),
+            (-1, 0),
+            (2, 2),
+            (1, 1),
+            (-1, 1),
+            (1, -1),
+        ];
+        OFFSETS.into_iter().all(|(dx, dy)| {
+            self.native_fixed_cell_index(x.wrapping_add(dx), y.wrapping_add(dy))
+                .is_some()
+        })
+    }
+
+    /// Pure read-only check returning `true` iff `recalc_resident_bridge_cell`
+    /// at `index` with `overlay` and `level_override = -1` is a guaranteed
+    /// fixed point: every neighbor is real (no `shared_cell_dummy` stamp or
+    /// read), no tube or terrain-anim effect fires, `finalized == overlay`, and
+    /// every recalc field matches the stored cell. Because this reads only live
+    /// state, it is 100% history-independent across save/load, clone, and
+    /// thread counts.
+    pub(super) fn recalc_resident_cell_is_noop(
+        &self,
+        state: &mut LoadCellRecalcState<'_>,
+        index: usize,
+        overlay: FinalizedOverlayCell,
+    ) -> bool {
+        if !self.recalc_neighbors_are_real(index) {
+            return false;
+        }
+        let Some(stored) = self.cells.get(index) else {
+            return false;
+        };
+        let mut local = stored.clone();
+        let base_land_before = stored.base_land_type;
+        let height_before = stored.height_in_pixels;
+        let (tile_before, sub_tile_before) = (stored.final_tile_index, stored.final_sub_tile);
+        let slope_before = stored.slope_type;
+        let source_overlay_id = match overlay.identity() {
+            NO_OVERLAY_IDENTITY => None,
+            identity @ 0..=254 => Some(identity as u8),
+            _ => return false,
+        };
+        let source_flags = match source_overlay_id {
+            Some(overlay_id) => match state.overlay_types.flags(overlay_id) {
+                Some(flags) => Some(flags),
+                None => return false,
+            },
+            None => None,
+        };
+        let early_flags = source_flags.filter(|&flags| uses_early_recalc_land_branch(flags));
+        let early_overlay_branch = early_flags.is_some();
+        let mut finalized = overlay;
+        let mut current_land_ground_blocked;
+        let mut current_cliff_eligible;
+        let mut base_cliff_eligible = cliff_back_normal_reclass_applies(base_land_before);
+        let run_lat;
+        let mut animation_tile_id = None;
+        let mut animation_sub_tile = 0;
+        let mut valid_entry = false;
+        let mut sparse_entry = false;
+        let mut retained_height_in_pixels = height_before;
+
+        let behind_cliff = |cell: &ResolvedTerrainCell| {
+            is_behind_cliff(
+                cell.rx as i16,
+                cell.ry as i16,
+                cell.level as i8,
+                |nx, ny| {
+                    let neighbor_index = self
+                        .native_fixed_cell_index(nx, ny)
+                        .expect("verified real neighbor");
+                    self.cells[neighbor_index].level as i8
+                },
+            )
+        };
+
+        if let Some(flags) = early_flags {
+            apply_load_land_to_cell(
+                &mut local,
+                flags.land,
+                flags.land_speed_costs,
+                flags.land_ground_blocked,
+            );
+            current_land_ground_blocked = flags.land_ground_blocked;
+            let Ok(registered) = state.registered_tile_metadata::<()>(tile_before, sub_tile_before, stored)
+            else {
+                return false;
+            };
+            let refreshed_slope = registered.map_or(slope_before, |metadata| metadata.slope_type);
+            local.slope_type = refreshed_slope;
+            local.has_ramp = refreshed_slope != 0;
+            local.canonical_ramp = canonical_ramp_from_slope_type(refreshed_slope);
+            if clears_tiberium_on_slope(flags, refreshed_slope) {
+                finalized = FinalizedOverlayCell::default();
+            }
+            current_cliff_eligible = true;
+            if state.cliff_back_impassability == 2 && behind_cliff(&local) {
+                let rock = land_row(state.terrain_rules, LandType::Rock);
+                if let Some(ground_blocked) = write_cliff_back_rock_to_cell(
+                    &mut local,
+                    &rock,
+                    base_cliff_eligible,
+                    current_cliff_eligible,
+                ) {
+                    current_land_ground_blocked = ground_blocked;
+                }
+            }
+            run_lat = true;
+        } else {
+            let Ok(registered) =
+                state.registered_tile_metadata::<()>(tile_before, sub_tile_before, stored)
+            else {
+                return false;
+            };
+            sparse_entry = registered
+                .as_ref()
+                .is_some_and(|metadata| metadata.subtile_entry_valid == Some(false));
+            valid_entry = registered.is_some() && !sparse_entry;
+            let metadata = match registered {
+                Some(metadata) if valid_entry => metadata,
+                _ => state.clear_land_metadata(),
+            };
+            let tile_id = u16::try_from(tile_before).ok();
+            if valid_entry {
+                animation_tile_id = tile_id;
+                animation_sub_tile = sub_tile_before;
+                retained_height_in_pixels = metadata.height_in_pixels;
+            }
+            let permissions = state
+                .current_permissions(tile_before)
+                .unwrap_or((false, false));
+            let accepts_smudge = valid_entry && permissions.0;
+            let allows_tiberium = valid_entry && permissions.1;
+            if !valid_entry {
+                local.final_tile_index = 0xFFFF;
+                if sparse_entry {
+                    local.final_sub_tile = 0;
+                }
+            }
+            apply_pristine_load_metadata(&mut local, &metadata, accepts_smudge, allows_tiberium);
+            local.height_in_pixels = height_before;
+            restore_load_base_land(&mut local);
+            base_cliff_eligible = if sparse_entry {
+                local.base_land_type == LandType::Clear.as_index()
+            } else {
+                cliff_back_normal_reclass_applies(local.base_land_type)
+            };
+            current_cliff_eligible = if sparse_entry {
+                local.land_type == LandType::Clear.as_index()
+            } else {
+                cliff_back_normal_reclass_applies(local.land_type)
+            };
+            current_land_ground_blocked = local.base_ground_walk_blocked;
+            run_lat = valid_entry;
+        }
+
+        if run_lat {
+            let x = local.rx as i16;
+            let y = local.ry as i16;
+            let tile = local.final_tile_index;
+            let slope = local.slope_type;
+            let cardinal_coords = [
+                (x, y.wrapping_sub(1)),
+                (x.wrapping_add(1), y),
+                (x, y.wrapping_add(1)),
+                (x.wrapping_sub(1), y),
+            ];
+            let lat_tile = state.lat_config.as_deref().map_or(tile, |lat_config| {
+                lat::lat_fixed_tile_live(tile, lat_config, || {
+                    cardinal_coords.map(|(nx, ny)| {
+                        let neighbor_index = self
+                            .native_fixed_cell_index(nx, ny)
+                            .expect("verified real neighbor");
+                        self.cells[neighbor_index].final_tile_index
+                    })
+                })
+            });
+            local.final_tile_index = state.slope_config.map_or(lat_tile, |slope_config| {
+                lat::slope_fixed_tile_live(lat_tile, slope, slope_config, |slot| {
+                    let (nx, ny) = cardinal_coords[slot];
+                    let neighbor_index = self
+                        .native_fixed_cell_index(nx, ny)
+                        .expect("verified real neighbor");
+                    self.cells[neighbor_index].slope_type
+                })
+            });
+        }
+
+        if let Some(permissions) = state.current_permissions(local.final_tile_index) {
+            (local.accepts_smudge, local.allows_tiberium) = permissions;
+        }
+
+        if !early_overlay_branch {
+            let refreshed_slope = local.slope_type;
+            if valid_entry
+                && let Some(flags) = source_flags
+                && clears_tiberium_on_slope(flags, refreshed_slope)
+            {
+                finalized = FinalizedOverlayCell::default();
+            }
+            let live_flags = finalized
+                .overlay_id()
+                .and_then(|overlay_id| state.overlay_types.flags(overlay_id));
+            let retained_land = live_flags.and_then(|flags| {
+                if valid_entry {
+                    retained_overlay_land(flags, refreshed_slope)
+                } else if sparse_entry {
+                    None
+                } else {
+                    Some(flags.land)
+                }
+            });
+            if let (Some(flags), Some(land)) = (live_flags, retained_land) {
+                apply_load_land_to_cell(
+                    &mut local,
+                    land,
+                    flags.land_speed_costs,
+                    flags.land_ground_blocked,
+                );
+                current_land_ground_blocked = flags.land_ground_blocked;
+            } else {
+                current_land_ground_blocked = local.base_ground_walk_blocked;
+            }
+            base_cliff_eligible = if sparse_entry {
+                local.base_land_type == LandType::Clear.as_index()
+            } else {
+                cliff_back_normal_reclass_applies(local.base_land_type)
+            };
+            current_cliff_eligible = if sparse_entry {
+                local.land_type == LandType::Clear.as_index()
+            } else {
+                cliff_back_normal_reclass_applies(local.land_type)
+            };
+
+            if valid_entry {
+                if local.land_type == LandType::Tunnel.as_index()
+                    && self.native_tube_indices[index]
+                        .admits_automatic_construction(self.tube_facts.len())
+                    && state.automatic_tube_direction(local.final_tile_index).is_some()
+                {
+                    return false;
+                }
+                local.height_in_pixels = retained_height_in_pixels;
+                if !state.terrain_anim_is_latched(index)
+                    && live_flags.is_none_or(|flags| !uses_early_recalc_land_branch(flags))
+                    && let (Some(theater), Some(tile_id)) = (state.theater_data, animation_tile_id)
+                    && let Some(anim) = theater.lookup.tile_anim(tile_id)
+                    && anim.attaches_to == i32::from(animation_sub_tile)
+                {
+                    return false;
+                }
+            }
+        }
+
+        if !early_overlay_branch && state.cliff_back_impassability == 2 && behind_cliff(&local) {
+            let rock = land_row(state.terrain_rules, LandType::Rock);
+            if let Some(ground_blocked) = write_cliff_back_rock_to_cell(
+                &mut local,
+                &rock,
+                base_cliff_eligible,
+                current_cliff_eligible,
+            ) {
+                current_land_ground_blocked = ground_blocked;
+            }
+        }
+
+        finish_cell_projection_on(&mut local, state, finalized, current_land_ground_blocked);
+        finalized == overlay && super::terrain_cells::recalc_fields_eq(&local, stored)
+    }
+
     pub(super) fn apply_authored_load_lat_slope(
         &mut self,
         state: &LoadCellRecalcState<'_>,
@@ -785,11 +1077,7 @@ impl ResolvedTerrainGrid {
     /// projection runs no tile pass. In the early overlay branch that pass
     /// follows this test, so where it reads a missing neighbour gamemd leaves
     /// the Dummy there instead.
-    pub(crate) fn read_cliff_back_neighbours(
-        &self,
-        (rx, ry): (u16, u16),
-        cliff_back_impassability: u8,
-    ) {
+    pub fn read_cliff_back_neighbours(&self, (rx, ry): (u16, u16), cliff_back_impassability: u8) {
         if cliff_back_impassability != 0
             && let Some(index) = self.index(rx, ry)
         {
@@ -816,11 +1104,11 @@ impl ResolvedTerrainGrid {
     /// 0x0047D2B0` (`0x0047DB59..0x0047DD2A`, then RecalcZoneType at
     /// `0x0047DD36`) for a runtime tile stamp whose other attributes are
     /// already written ([`recalc_dynamic_tile_attributes`]).
-    pub(super) fn reclass_cell_behind_cliff(&mut self, index: usize, rock: &LandTypeSemantics) {
+    pub(super) fn reclass_cell_behind_cliff(&mut self, index: usize, rock: &LandTypeSemantics) -> bool {
         if !cliff_back_normal_reclass_applies(self.cells[index].land_type)
             || !self.authored_load_cell_is_behind_cliff(index)
         {
-            return;
+            return false;
         }
         self.write_cliff_back_rock(index, rock, true, true);
         let cell = &mut self.cells[index];
@@ -833,6 +1121,7 @@ impl ResolvedTerrainGrid {
             cell.speed_costs.wheel,
             cell.terrain_object_occupation,
         );
+        true
     }
 
     fn write_cliff_back_rock(
@@ -842,18 +1131,7 @@ impl ResolvedTerrainGrid {
         apply_base: bool,
         apply_current: bool,
     ) -> Option<bool> {
-        let cell = &mut self.cells[index];
-        if apply_base {
-            cell.base_land_type = LandType::Rock.as_index();
-            cell.base_speed_costs = rock.speed_costs;
-            cell.base_ground_walk_blocked = rock.ground_blocked;
-            cell.base_build_blocked = !rock.buildable;
-        }
-        if apply_current {
-            cell.land_type = LandType::Rock.as_index();
-            cell.speed_costs = rock.speed_costs;
-        }
-        apply_current.then_some(rock.ground_blocked)
+        write_cliff_back_rock_to_cell(&mut self.cells[index], rock, apply_base, apply_current)
     }
 
     fn finish_authored_load_cell_projection(
@@ -863,44 +1141,12 @@ impl ResolvedTerrainGrid {
         finalized: FinalizedOverlayCell,
         land_ground_blocked: bool,
     ) {
-        let overlay_id = finalized.overlay_id();
-        let flags = overlay_id.and_then(|overlay_id| state.overlay_types.flags(overlay_id));
-        let overlay_zone_type = overlay_reduced_zone_type(flags);
-        let overlay_blocks = matches!(
-            overlay_zone_type,
-            Some(zone_class::WALL) | Some(zone_class::IMPASSABLE)
+        finish_cell_projection_on(
+            &mut self.cells[index],
+            state,
+            finalized,
+            land_ground_blocked,
         );
-        let cell = &mut self.cells[index];
-        cell.overlay_zone_type = overlay_zone_type;
-        cell.overlay_blocks = overlay_blocks;
-        cell.bridge_layer = overlay_id
-            .filter(|&overlay_id| crate::rules::overlay_types::is_bridge_overlay_index(overlay_id))
-            .map(|overlay_id| BridgeLayer::for_overlay(overlay_id, cell.level));
-        let identity_bridge = cell.bridge_layer.is_some();
-        let structural_bridge = cell.bridge_facts.has_structural_bridge();
-        cell.has_bridge_deck = identity_bridge || structural_bridge;
-        cell.refresh_current_height_projection();
-        cell.bridge_walkable =
-            structural_bridge && !cell.terrain_object_blocks && !cell.overlay_blocks;
-        cell.bridge_transition = cell.bridge_facts.has_transition_flag();
-        cell.ground_walk_blocked =
-            land_ground_blocked || cell.terrain_object_blocks || cell.overlay_blocks;
-        cell.outside_playfield = state.playfield.is_some_and(|playfield| {
-            !playfield.contains_height_aware_packed(
-                i32::from(cell.rx),
-                i32::from(cell.ry),
-                cell.level as i8,
-                cell.slope_type,
-            )
-        });
-        cell.zone_type = recalc_zone_type(
-            cell.outside_playfield,
-            cell.overlay_zone_type,
-            cell.land_type,
-            cell.speed_costs.wheel,
-            cell.terrain_object_occupation,
-        );
-        cell.is_wood_bridge_repair_tile = state.wood_bridge_repair_tile(cell.final_tile_index);
     }
 
     /// Recompute the playfield-derived part of every live CellClass cache.
@@ -912,10 +1158,7 @@ impl ResolvedTerrainGrid {
     /// `outside_playfield` and the reduced `zone_type` that consumes it.
     /// Other RecalcAttributes inputs did not change, so rewriting them would
     /// manufacture unrelated runtime behavior.
-    pub(crate) fn recalc_playfield_attributes(
-        &mut self,
-        bounds: PlayfieldBounds,
-    ) -> Vec<(u16, u16)> {
+    pub fn recalc_playfield_attributes(&mut self, bounds: PlayfieldBounds) -> Vec<(u16, u16)> {
         let (cells, native_allocated) = (&mut self.cells, &self.native_allocated);
         let mut refreshed = Vec::with_capacity(cells.len());
         for (index, cell) in cells.iter_mut().enumerate() {
@@ -941,6 +1184,74 @@ impl ResolvedTerrainGrid {
             );
             refreshed.push((cell.rx, cell.ry));
         }
+        // Every allocated cell's `zone_type` was just recomputed from current
+        // playfield bounds, overlays, and land types, so cleared post-load
+        // bytes no longer remain on the grid.
+        self.zone_types_cleared_by_user_load = false;
         refreshed
     }
+}
+
+fn write_cliff_back_rock_to_cell(
+    cell: &mut ResolvedTerrainCell,
+    rock: &LandTypeSemantics,
+    apply_base: bool,
+    apply_current: bool,
+) -> Option<bool> {
+    if apply_base {
+        cell.base_land_type = LandType::Rock.as_index();
+        cell.base_speed_costs = rock.speed_costs;
+        cell.base_ground_walk_blocked = rock.ground_blocked;
+        cell.base_build_blocked = !rock.buildable;
+    }
+    if apply_current {
+        cell.land_type = LandType::Rock.as_index();
+        cell.speed_costs = rock.speed_costs;
+    }
+    apply_current.then_some(rock.ground_blocked)
+}
+
+fn finish_cell_projection_on(
+    cell: &mut ResolvedTerrainCell,
+    state: &LoadCellRecalcState<'_>,
+    finalized: FinalizedOverlayCell,
+    land_ground_blocked: bool,
+) {
+    let overlay_id = finalized.overlay_id();
+    let flags = overlay_id.and_then(|overlay_id| state.overlay_types.flags(overlay_id));
+    let overlay_zone_type = overlay_reduced_zone_type(flags);
+    let overlay_blocks = matches!(
+        overlay_zone_type,
+        Some(zone_class::WALL) | Some(zone_class::IMPASSABLE)
+    );
+    cell.overlay_zone_type = overlay_zone_type;
+    cell.overlay_blocks = overlay_blocks;
+    cell.bridge_layer = overlay_id
+        .filter(|&overlay_id| crate::rules::overlay_types::is_bridge_overlay_index(overlay_id))
+        .map(|overlay_id| BridgeLayer::for_overlay(overlay_id, cell.level));
+    let identity_bridge = cell.bridge_layer.is_some();
+    let structural_bridge = cell.bridge_facts.has_structural_bridge();
+    cell.has_bridge_deck = identity_bridge || structural_bridge;
+    cell.refresh_current_height_projection();
+    cell.bridge_walkable =
+        structural_bridge && !cell.terrain_object_blocks && !cell.overlay_blocks;
+    cell.bridge_transition = cell.bridge_facts.has_transition_flag();
+    cell.ground_walk_blocked =
+        land_ground_blocked || cell.terrain_object_blocks || cell.overlay_blocks;
+    cell.outside_playfield = state.playfield.is_some_and(|playfield| {
+        !playfield.contains_height_aware_packed(
+            i32::from(cell.rx),
+            i32::from(cell.ry),
+            cell.level as i8,
+            cell.slope_type,
+        )
+    });
+    cell.zone_type = recalc_zone_type(
+        cell.outside_playfield,
+        cell.overlay_zone_type,
+        cell.land_type,
+        cell.speed_costs.wheel,
+        cell.terrain_object_occupation,
+    );
+    cell.is_wood_bridge_repair_tile = state.wood_bridge_repair_tile(cell.final_tile_index);
 }

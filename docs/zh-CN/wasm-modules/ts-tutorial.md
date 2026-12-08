@@ -63,11 +63,11 @@ TypeScript 源码不会进游戏。SDK 先用 [AssemblyScript](https://www.assem
 
 ### 2.2 获取 SDK
 
-SDK 在 VERA20K 源码的 `sdk/typescript` 里。`@vera20k/sdk` 包发布到 npm 之前，先从源码使用它：
+SDK 在 wasm-sdk 仓库的 `typescript` 里。`@vera20k/sdk` 包发布到 npm 之前，先从仓库使用它：
 
 ```sh
-git clone https://github.com/YuriPlanet/vera20k.git
-cd vera20k/sdk/typescript
+git clone https://github.com/YuriPlanet/wasm-sdk.git
+cd wasm-sdk/typescript
 npm install          # SDK 自己用的编译器 AssemblyScript 0.28.20
 cd ../..
 ```
@@ -76,31 +76,35 @@ cd ../..
 
 | 路径 | 内容 |
 | --- | --- |
-| `sdk/typescript` | TypeScript SDK 和它的 `vera20k` 命令 |
-| `sdk/typescript/examples/` | 示例模块；本教程的完整代码是 `tutorial-bounty` |
+| `typescript` | TypeScript SDK 和它的 `vera20k` 命令 |
+| `examples/typescript/` | 示例模块；本教程的完整代码是 `tutorial-bounty` |
 
 ### 2.3 `asset` 工具（可选）
 
-`asset` 工具用来对模块跑一遍游戏的加载检查，以及把模块嵌进地图。只有做这两件事时才需要它；最常见的错误 `vera20k build` 自己就会拦下。它随 VERA20K 源码提供，需要 Rust 编译一次（<https://rustup.rs>）：
+`asset` 工具用来对模块跑一遍游戏的加载检查，以及把模块嵌进地图。只有做这两件事时才需要它；最常见的错误 `vera20k build` 自己就会拦下。它从 VERA20K 源码编译，需要 Rust 编译一次（<https://rustup.rs>）：
 
 ```sh
+git clone https://github.com/YuriPlanet/vera20k.git
+cd vera20k
 cargo build --release --bin asset
-# 编译好的程序在 target/release/asset（Windows 上是 asset.exe）
+# 编译好的程序在 vera20k/target/release/asset（Windows 上是 asset.exe）
+cd ..
 ```
 
 ## 3. 第一个模块：在聊天栏说一句话
 
 ### 3.1 建项目
 
-在 VERA20K 文件夹里用 `vera20k init` 新建项目并安装：
+在 wasm-sdk 文件夹里用 `vera20k init` 新建项目并安装：
 
 ```sh
-node sdk/typescript/bin/vera20k.js init my-bounty
+cd wasm-sdk
+node typescript/bin/vera20k.js init my-bounty
 cd my-bounty
 npm install
 ```
 
-项目可以放在任何地方；`init` 会让它依赖你这份源码里的 SDK。`@vera20k/sdk` 发布以后，用 `npx -p @vera20k/sdk vera20k init my-bounty` 就能做同样的事，不需要源码。
+项目可以放在任何地方；`init` 会让它依赖你这份仓库里的 SDK。`@vera20k/sdk` 发布以后，用 `npx -p @vera20k/sdk vera20k init my-bounty` 就能做同样的事，不需要这份仓库。
 
 项目结构：
 
@@ -211,7 +215,7 @@ npm run build -- --out "<VERA20K 文件夹>/Mods/MyBounty/rules.wasm"
 
 ## 5. 做一个真正的玩法：击杀悬赏
 
-目标：谁打死美国大兵（`E1`）或动员兵（`E2`），谁就得到 200 块。把 `src/index.ts` 换成下面的代码；同样的代码在 `sdk/typescript/examples/tutorial-bounty/src/index.ts`：
+目标：谁打死美国大兵（`E1`）或动员兵（`E2`），谁就得到 200 块。把 `src/index.ts` 换成下面的代码；同样的代码在 `wasm-sdk/examples/typescript/tutorial-bounty/src/index.ts`：
 
 ```ts
 import {
@@ -259,7 +263,7 @@ onScenarioStart((): void => {
 
 编译，复制（或者用 `--out` 直接编译过去），再开一局：每打死一个大兵或动员兵，聊天栏出现 `Bounty: +200 credits`，钱也跟着涨。
 
-> 同样玩法的 Rust 版本在 `sdk/examples/tutorial-bounty`，两份代码调用的游戏接口完全相同。如果你在对局里看到的效果不一样，请反馈给我们。
+> 同样玩法的 Rust 版本在 `wasm-sdk/examples/rust/tutorial-bounty`，两份代码调用的游戏接口完全相同。如果你在对局里看到的效果不一样，请反馈给我们。
 
 ### 想再加点什么？
 
@@ -661,7 +665,7 @@ Strength=300
 Demo.Shield=HeavyShield
 ```
 
-INI 触发器用 `Event=Wasm:Demo.ShieldBroken` 使用这个模块事件；代码用 `Action.raiseEvent` 触发它，用 `Trigger.onModuleEvent` 监听它。值是合并后的规则原文，游戏不做检查：用 `Ini.int`、`Ini.ints`、`Ini.yesNo`、`Ini.split` 解析，值不对时用 `fail(...)` 停下，并写明是哪个段、哪个键。见[模块指南](guide.md#模块注册的-ini-名称)，完整的 mod 见 `sdk/typescript/examples/ini-counter`。
+INI 触发器用 `Event=Wasm:Demo.ShieldBroken` 使用这个模块事件；代码用 `Action.raiseEvent` 触发它，用 `Trigger.onModuleEvent` 监听它。值是合并后的规则原文，游戏不做检查：用 `Ini.int`、`Ini.ints`、`Ini.yesNo`、`Ini.split` 解析，值不对时用 `fail(...)` 停下，并写明是哪个段、哪个键。见[模块指南](guide.md#模块注册的-ini-名称)，完整的 mod 见 `wasm-sdk/examples/typescript/ini-counter`。
 
 ### 把模块嵌进地图
 
@@ -752,4 +756,4 @@ asset wasm-check 新地图.map                               # 检查地图里�
 - [模块指南](guide.md)：模块放在哪、INI 语法、限制和调试
 - [Rust 版教程](rust-tutorial.md)：用 Rust 做同一个 mod
 - [RFC 0001](../rfcs/0001-wasm-extension-modules.md)：设计说明，TypeScript SDK 的约定在第 5a 节；[附录](../rfcs/0001-wasm-extension-modules-api.md)：全部接口、事件、动作、属性
-- `sdk/typescript/examples/` 里的示例：Rust 示例的移植版；`tutorial-bounty` 就是本教程的代码。
+- wasm-sdk 仓库 `examples/typescript/` 里的示例：Rust 示例的移植版；`tutorial-bounty` 就是本教程的代码。

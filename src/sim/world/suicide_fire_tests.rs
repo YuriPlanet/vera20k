@@ -157,7 +157,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
     let source = sim.substrate.entities.get(scene.source).unwrap();
     let target = sim.substrate.entities.get(scene.target).unwrap();
     let location = crate::sim::movement::ground_pose::position_world_coord(&source.position);
-    let stage = source.native_stage();
+    let stage = sim.substrate.entities.stage(scene.source).unwrap();
     let actual = json!({
         "frame": sim.session.binary_frame(),
         "health": source.health.current(),
@@ -175,7 +175,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
         "sequence": {"start":stage.timer().start_frame(), "duration":stage.timer().duration(), "rate":stage.rate()},
         "rearm": {"start":source.seldom.rearm_timer.start_frame(), "duration":source.seldom.rearm_timer.duration()},
         "burst": source.seldom.weapon_burst.index(),
-        "last_fire": source.last_fire_frame.frame(),
+        "last_fire": sim.substrate.entities.last_fire_frame(source.stable_id()).unwrap().frame(),
         "target_health": target.health.current(),
         "target_alive": u8::from(target.lifecycle.object_alive()),
     });
@@ -228,11 +228,11 @@ fn stock_terror_suicide_short_circuits_normal_fire() {
         }
         // Original constructor/Unlimbo owns placement. Only the three measured
         // stream priors are imported; the real Rust RNG produces every word.
-        *scene.sim.main_rng =
+        scene.sim.main_rng =
             SimRng::from_native_state_hex_for_test(initial["rng"]["main"].as_str().unwrap());
-        *scene.sim.scenario_rng =
+        scene.sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(initial["rng"]["scenario"].as_str().unwrap());
-        *scene.sim.mapgen_rng =
+        scene.sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(initial["rng"]["mapgen"].as_str().unwrap());
         let (_, draws) = crate::sim::rng::trace_draws(|| {
             compare_native_phase(&scene, initial);
@@ -343,8 +343,9 @@ fn stock_terror_suicide_short_circuits_normal_fire() {
                     .advance_live_object_turn(scene.source, &scene.rules, &mut ai)
                     .unwrap();
                 let source = scene.sim.substrate.entities.get(scene.source).unwrap();
+                let source_stage = scene.sim.substrate.entities.stage(scene.source).unwrap();
                 compare_native_fields(
-                    &serde_json::json!({"health":source.health.current(),"alive":u8::from(source.lifecycle.object_alive()),"logic":scene.sim.live_object_order_snapshot().contains(&scene.source),"doing":source.mission_leaf.as_infantry().unwrap().doing(),"stage":source.native_stage().value()}),
+                    &serde_json::json!({"health":source.health.current(),"alive":u8::from(source.lifecycle.object_alive()),"logic":scene.sim.live_object_order_snapshot().contains(&scene.source),"doing":source.mission_leaf.as_infantry().unwrap().doing(),"stage":source_stage.value()}),
                     visit,
                     "death visit",
                 );
@@ -424,14 +425,19 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
     let source = scene.sim.substrate.entities.get(scene.source).unwrap();
     let owner = source.owner();
     let rearm = source.seldom.rearm_timer;
-    let last_fire = source.last_fire_frame;
+    let last_fire = scene
+        .sim
+        .substrate
+        .entities
+        .last_fire_frame(scene.source)
+        .unwrap();
     queue_command(
         &scene.sim.session,
         &mut scene.sim.pending_commands,
         &scene.sim.local_commands,
         &scene.sim.dispatch_reserved_slots,
         &mut scene.sim.frame_command_admissions,
-        *scene.sim.replaying_recorded_commands,
+        scene.sim.replaying_recorded_commands,
         CommandEnvelope::new(
             owner,
             1,
@@ -473,7 +479,16 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                 assert!(!source.death.is_dying() && source.lifecycle.object_alive());
                 assert_eq!(source.mission_leaf.as_infantry().unwrap().doing(), 12);
                 assert_eq!(source.seldom.rearm_timer, rearm);
-                assert_eq!(source.last_fire_frame.frame(), last_fire.frame());
+                assert_eq!(
+                    scene
+                        .sim
+                        .substrate
+                        .entities
+                        .last_fire_frame(scene.source)
+                        .unwrap()
+                        .frame(),
+                    last_fire.frame()
+                );
                 assert!(source.attack_target.target().is_none());
             }
             Some(source) => assert_eq!(source.health.current(), 75),
@@ -615,7 +630,7 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
         &scene.sim.local_commands,
         &scene.sim.dispatch_reserved_slots,
         &mut scene.sim.frame_command_admissions,
-        *scene.sim.replaying_recorded_commands,
+        scene.sim.replaying_recorded_commands,
         CommandEnvelope::new(
             owner,
             1,

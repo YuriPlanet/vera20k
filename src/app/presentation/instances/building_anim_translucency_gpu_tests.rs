@@ -337,9 +337,12 @@ impl SlotScene {
                 actor.navigation,
                 actor.locomotor,
                 actor.seldom.rearm_timer,
-                actor.last_fire_frame.frame(),
+                sim.entities()
+                    .last_fire_frame(actor.stable_id())
+                    .unwrap_or_default()
+                    .frame(),
                 actor.body_facing_byte(sim.session().binary_frame()),
-                actor.infantry_sprite_pose()
+                sim.entities().infantry_sprite_pose(actor.stable_id())
             );
         }
     }

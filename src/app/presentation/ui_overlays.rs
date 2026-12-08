@@ -25,6 +25,7 @@ use crate::render::bit_font::BitFont;
 use crate::rules::house_colors::{HouseColorRamps, NO_REMAP};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, Position};
+use crate::sim::self_heal::{SelfHealArm, gain_arm, has_positive_contributor};
 use crate::ui::main_menu_dialogs::options::HealthBarMode;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -211,28 +212,29 @@ impl HudFacts {
                 // holds any.
                 images: sim.bomb_images(id, rules).to_vec(),
             }),
-            #[cfg(feature = "phobos")]
-            digital_values: object
-                .filter(|object| !object.digital_display_disable())
-                .map_or_else(Vec::new, |object| {
-                    rules
-                        .digital_display_indices(object)
-                        .map(|index| {
-                            let display = &rules.digital_display_types().types()[index];
-                            crate::sim::digital_display::values_for_display(
-                                sim,
-                                entity,
-                                object,
-                                rules,
-                                display.info_type,
-                                display.info_index,
-                                at.observer_id,
-                            )
-                        })
-                        .collect()
-                }),
-            #[cfg(not(feature = "phobos"))]
-            digital_values: Vec::new(),
+            digital_values: if rules.phobos() {
+                object
+                    .filter(|object| !object.digital_display_disable())
+                    .map_or_else(Vec::new, |object| {
+                        rules
+                            .digital_display_indices(object)
+                            .map(|index| {
+                                let display = &rules.digital_display_types().types()[index];
+                                crate::sim::digital_display::values_for_display(
+                                    sim,
+                                    entity,
+                                    object,
+                                    rules,
+                                    display.info_type,
+                                    display.info_index,
+                                    at.observer_id,
+                                )
+                            })
+                            .collect()
+                    })
+            } else {
+                Vec::new()
+            },
             // A tick's worth of countdowns, read here rather than at draw time:
             // the label is per-frame text like DrawExtraInfo's, and the
             // simulation may move on before the frame reaches the screen.
@@ -312,7 +314,6 @@ impl HudFacts {
     }
 
     /// Its digital displays' values, in `digital_display_indices` order.
-    #[cfg(feature = "phobos")]
     pub(crate) fn digital_values(&self) -> &[Option<(i32, i32)>] {
         self.more().map_or(&[], |more| &more.digital_values)
     }
@@ -521,7 +522,7 @@ fn health_strip_widened(
 /// Reuse the body admission owner for lifecycle/cloak instead of adding another
 /// fog interpretation here. Native dispatch controls: health_hover.json.
 /// `ares` is the game's `RuleSet::ares` ([`health_strip_visibility`]).
-#[cfg(any(test, feature = "phobos"))]
+#[cfg(test)]
 pub(crate) fn health_bar_drawable(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
@@ -529,8 +530,21 @@ pub(crate) fn health_bar_drawable(
     local_owner: Option<&str>,
     ares: bool,
 ) -> bool {
+    health_bar_drawable_with_permanent(sim, entity, hovered_id, local_owner, false, ares)
+}
+
+/// [`health_bar_drawable`] with Phobos' `HealthBar.Permanent=` admission: an
+/// idle object keeps its health bar and digital displays.
+pub(crate) fn health_bar_drawable_with_permanent(
+    sim: &crate::sim::world::Simulation,
+    entity: &ObjectRecord,
+    hovered_id: Option<u64>,
+    local_owner: Option<&str>,
+    permanent: bool,
+    ares: bool,
+) -> bool {
     let player = local_owner.and_then(|owner| sim.interner().get(owner));
-    health_bar_drawable_for(sim, entity, hovered_id, player, ares)
+    health_bar_drawable_for(sim, entity, hovered_id, player, permanent, ares)
 }
 
 /// [`health_bar_drawable`] for the local player's interned id `player`.
@@ -539,9 +553,11 @@ fn health_bar_drawable_for(
     entity: &ObjectRecord,
     hovered_id: Option<u64>,
     player: Option<crate::sim::intern::InternedId>,
+    permanent: bool,
     ares: bool,
 ) -> bool {
-    let (_, draw_pips) = health_strip_visibility(sim, entity, hovered_id, player, false, ares);
+    let (_, draw_pips) =
+        health_strip_visibility(sim, entity, hovered_id, player, false, permanent, ares);
     draw_pips && admitted_techno_observer(sim, entity, player).is_some()
 }
 
@@ -549,14 +565,15 @@ fn health_bar_drawable_for(
 /// unselected object disguised to the player with no house behind it draws no
 /// bar (`0x006F5E37..0x006F5E87`: +C8, then +D0(1) NULL), as for an enemy
 /// Mirage worn as terrain. `widened` ([`health_strip_widened`]) counts as
-/// hovered, so VERA's modes cannot give that Mirage away either. `ares` is
-/// the game's `RuleSet::ares`.
+/// hovered, so VERA's modes cannot give that Mirage away either. `permanent`
+/// is Phobos' `HealthBar.Permanent=`, which keeps the bar on while idle.
 fn health_strip_visibility(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
     hovered_id: Option<u64>,
     player: Option<crate::sim::intern::InternedId>,
     widened: bool,
+    permanent: bool,
     ares: bool,
 ) -> (bool, bool) {
     let selected = entity.selection.is_selected();
@@ -580,7 +597,20 @@ fn health_strip_visibility(
     // `player` is the frame's local player, whom `seen` answers for.
     let hovered = (widened || hovered_id == Some(entity.stable_id()))
         && (selected || !(player.is_some() && entity.seen.disguise_hides_house));
-    status_visibility(selected, hovered)
+    // Phobos' permanent hook still refuses a shrouded coordinate
+    // (`Hooks.Pips.cpp:28..31`, `!MapClass::IsLocationShrouded`). It tests the
+    // shroud, not current sight, so reveal-only cells keep the bar under fog.
+    let permanent = permanent
+        && player.is_none_or(|player| {
+            sim.fog().shows_objects_to(
+                player,
+                entity.position.rx(),
+                entity.position.ry(),
+                false,
+                sim.resolved_terrain(),
+            )
+        });
+    status_visibility(selected, hovered || permanent)
 }
 
 /// A building's health-bar geometry. BuildingType464AF0 owns Foundation*256
@@ -595,7 +625,6 @@ pub(crate) struct BuildingBarGeometry {
     /// Both upper projections carry the same Z; it cancels in 6F65BC..CF.
     pub(crate) num_pips: i32,
     /// Fixed ART Height*104, in leptons.
-    #[cfg(feature = "phobos")]
     pub(crate) height_leptons: i32,
 }
 
@@ -610,7 +639,6 @@ impl BuildingBarGeometry {
             edge: (ax, ay),
             upper_y: ay - crate::util::native_x87::adjust_for_z_standard(z),
             num_pips: (ay - by) / 2,
-            #[cfg(feature = "phobos")]
             height_leptons: z,
         }
     }
@@ -628,7 +656,6 @@ impl BuildingBarGeometry {
 /// Phobos `TechnoExt::GetFootSelectBracketPosition`'s rectangle at screen
 /// point `(sx, sy)`: the 8-pip Infantry or 17-pip mobile bracket, as
 /// `[x, y, width, height]`.
-#[cfg(feature = "phobos")]
 pub(crate) fn foot_select_bracket(sx: f32, sy: f32, infantry: bool) -> [f32; 4] {
     let length = (if infantry {
         UNIT_PIPS_INFANTRY
@@ -751,11 +778,26 @@ fn entity_status_pips_drawable(
     let Some(current_house_id) = current_house_id else {
         return false;
     };
+    let object = rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules));
+    let permanent = object.is_some_and(|object| object.health_bar_permanent());
+    if object.is_some_and(|object| object.health_bar_hide()) {
+        return false;
+    }
+    // The permanent pip-scale hook also suppresses the scale row and group
+    // number while idle unless `HealthBar.Permanent.PipScale=` keeps them.
+    if permanent
+        && !object.is_some_and(|object| object.health_bar_permanent_pip_scale())
+        && !entity.selection.is_selected()
+        && hovered_entity_id != Some(entity.stable_id())
+    {
+        return false;
+    }
     if !health_bar_drawable_for(
         sim,
         entity,
         hovered_entity_id,
         Some(current_house_id),
+        permanent,
         rules.is_some_and(RuleSet::ares),
     ) {
         return false;
@@ -1574,6 +1616,104 @@ pub(crate) fn self_heal_pip(
     (count > 0).then_some(arm)
 }
 
+/// Phobos `TechnoExt::DrawSelfHealPips`: the pip frame and screen point for an
+/// object whose type selects a house self-heal arm. `building_edge` is the
+/// projected foundation edge (`BuildingBarGeometry::edge`), the location
+/// Phobos' building arm receives.
+fn phobos_self_heal_placement(
+    category: EntityCategory,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+    arm: SelfHealArm,
+    sx: f32,
+    sy: f32,
+    delta: f32,
+    building_edge: Option<(i32, i32)>,
+) -> Option<(usize, (f32, f32))> {
+    let (frames, x, y) = match category {
+        EntityCategory::Structure => {
+            let (ax, ay) = building_edge?;
+            // Phobos adds half the foundation width to X and, to Y,
+            // `-CellHeight/2 * foundationHeight - ART Height * CellHeight/2`.
+            const CELL_WIDTH_PX: i32 = 60;
+            const CELL_HEIGHT_PX: i32 = 30;
+            let foundation_height = i32::from(object.foundation.dimensions().1);
+            let height = rules.building_dimensions(object)[2]
+                / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+            let offset = rules.general.self_heal_pips_buildings_offset;
+            let y_adjust = -CELL_HEIGHT_PX / 2;
+            (
+                rules.general.self_heal_pips_buildings,
+                sx + ax as f32 + offset[0] as f32 + (CELL_WIDTH_PX / 2 * foundation_height) as f32,
+                sy + ay as f32
+                    + offset[1] as f32
+                    + (y_adjust * foundation_height + height * y_adjust) as f32,
+            )
+        }
+        EntityCategory::Unit | EntityCategory::Aircraft => {
+            let offset = rules.general.self_heal_pips_units_offset;
+            (
+                rules.general.self_heal_pips_units,
+                sx + offset[0] as f32,
+                sy + delta + offset[1] as f32,
+            )
+        }
+        EntityCategory::Infantry => {
+            let offset = rules.general.self_heal_pips_infantry_offset;
+            (
+                rules.general.self_heal_pips_infantry,
+                sx + offset[0] as f32,
+                sy + delta + offset[1] as f32,
+            )
+        }
+    };
+    let frame = match arm {
+        SelfHealArm::Infantry => frames[0],
+        SelfHealArm::Units => frames[1],
+    };
+    Some((usize::try_from(frame).ok()?, (x, y)))
+}
+
+fn phobos_self_heal_marker(
+    sim: &crate::sim::world::Simulation,
+    entity: &ObjectRecord,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+    sx: f32,
+    sy: f32,
+    delta: f32,
+    building_edge: Option<(i32, i32)>,
+) -> Option<(usize, (f32, f32), u8)> {
+    let arm = gain_arm(object)?;
+    if !has_positive_contributor(
+        sim.interner(),
+        sim.session(),
+        sim.houses(),
+        sim.house_alliances(),
+        entity.owner(),
+        arm,
+        rules,
+    ) {
+        return None;
+    }
+    let (frame, point) = phobos_self_heal_placement(
+        entity.category(),
+        object,
+        rules,
+        arm,
+        sx,
+        sy,
+        delta,
+        building_edge,
+    )?;
+    let period = arm.frames(rules);
+    let remainder = (sim.session().binary_frame() as i32)
+        .checked_rem(period)
+        .unwrap_or(i32::MAX);
+    let selector = u8::from(remainder <= 5 && entity.health.current() < object.strength);
+    Some((frame, point, selector))
+}
+
 // DEFERRED members of this row's overlay set, recorded with what a follow-up
 // needs. None of them requires new texture infrastructure — pips.shp and
 // pips2.shp are both already loaded, and `DrawPipScalePips` swaps the shape
@@ -1648,9 +1788,9 @@ pub(crate) struct TechnoExtras {
     pub scale: Vec<SpriteInstance>,
     /// Existing House-owned self-heal marker, between scale and group text.
     pub self_heal: Option<SpriteInstance>,
-    /// Phobos DigitalDisplay text, one backing+glyph set per list entry, after
-    /// the control-group label and drawn in list order.
-    pub digital_text: Vec<StatusTextOverlayInstances>,
+    /// Phobos DigitalDisplay text, `(catalog index, backing+glyph set)` per
+    /// list entry; its index orders it against `digital_shapes`.
+    pub digital_text: Vec<(u32, StatusTextOverlayInstances)>,
     /// Phobos DigitalDisplay custom-SHP glyphs: catalog index + sprite.
     pub digital_shapes: Vec<(u32, SpriteInstance)>,
     /// VERA detailed status rows (reload/unit repair), one backing+glyph set
@@ -1685,6 +1825,7 @@ impl TechnoExtras {
         let labels = self
             .digital_text
             .iter_mut()
+            .map(|(_, text)| text)
             .chain(&mut self.info_text)
             .chain(std::iter::once(&mut self.group))
             .flat_map(|label| label.text.iter_mut().chain(&mut label.rectangles));
@@ -1804,7 +1945,6 @@ fn unit_strip_middle(strip: &TechnoExtras, first_pip: usize, pips: u32) -> Optio
 /// Phobos `ShieldClass::DrawShieldBar_Pip`: the entry's own triplet when its
 /// X is set, otherwise the global `[AudioVisual] Pips.Shield*` triplet, then
 /// the native 5 (building) / 16 (mobile) fallback.
-#[cfg(feature = "phobos")]
 fn shield_pip_frame(
     building: bool,
     hp: i32,
@@ -1835,7 +1975,6 @@ fn shield_pip_frame(
 /// Phobos `DrawShieldBar_Building`/`DrawShieldBar_Other` sprite commands.
 /// `bracket` is the native bracket anchor after the class fixed offsets;
 /// `bracket_delta` is the shield's own `BracketDelta` (foot only).
-#[cfg(feature = "phobos")]
 fn shield_bar_instances(
     entity: &ObjectRecord,
     rules: &RuleSet,
@@ -2548,12 +2687,31 @@ pub(crate) fn techno_extras_for_parent(
         observer_id,
         viewport.ignore_visibility,
     );
-    let (draw_background, draw_health) =
-        health_strip_visibility(sim, entity, hovered_id, observer_id, widened, ares);
+    let permanent = object.is_some_and(|object| object.health_bar_permanent());
+    let (draw_background, draw_health) = health_strip_visibility(
+        sim,
+        entity,
+        hovered_id,
+        observer_id,
+        widened,
+        permanent,
+        ares,
+    );
     if !draw_health {
         return strip;
     }
-    // Both6F65D7 and6F697C use Object5F5C60 then multiply/ftol7C5F00.
+    // Phobos `HealthBar.Hide=` skips the native health draw, shield bar
+    // included; the object's marks and DigitalDisplay are separate families.
+    if object.is_some_and(|object| object.health_bar_hide()) {
+        return strip;
+    }
+    // Phobos `HealthBar.Permanent.PipScale=`: an idle permanent bar keeps
+    // only its health pips unless this is set (0x6F67E8 / 0x6F6A58).
+    let show_pip_scale = !permanent
+        || entity.selection.is_selected()
+        || hovered_id == Some(entity.stable_id())
+        || object.is_some_and(|object| object.health_bar_permanent_pip_scale());
+    // Both 6F65D7 and 6F697C use Object5F5C60 then multiply/ftol 7C5F00.
     // Keep the shared health/numeric owners and the signed [1,N] clamp.
     let filled_count = |strength: i32, count: i32| {
         use crate::util::native_x87::MaskedX87Chop53 as X87;
@@ -2595,7 +2753,6 @@ pub(crate) fn techno_extras_for_parent(
         // Phobos `TechnoClass_DrawHealthBar_Buildings 0x6F65D1` ->
         // `DrawShieldBar_Building(length, bound)`, before the native health
         // fill. The building bracket is the Top anchor minus (6,3).
-        #[cfg(feature = "phobos")]
         {
             let top = geometry.first_pip(sx, sy);
             let bracket = (top.0 - 6.0, top.1 - 3.0);
@@ -2630,17 +2787,19 @@ pub(crate) fn techno_extras_for_parent(
         //6F6658..6774: filled first, then empty frame0, walking [-4,+2].
         // Building PIPS600 bypasses A and Z; the replay owner preserves both
         // original first-Extras and late-Extras positions around the body.
-        health_templates::bar(
-            HealthClass::Building,
-            false,
-            Some((band, filled, num_pips)),
-            start,
-            |pip| {
-                strip
-                    .fills
-                    .extend(instance(shape, pip.frame, pip.point, 0.0006))
-            },
-        );
+        if !object.health_bar_hide_pips() {
+            health_templates::bar(
+                HealthClass::Building,
+                false,
+                Some((band, filled, num_pips)),
+                start,
+                |pip| {
+                    strip
+                        .fills
+                        .extend(instance(shape, pip.frame, pip.point, 0.0006))
+                },
+            );
+        }
         if pip_zoom < 1.0 {
             keep_health_strip_screen_size(&mut strip, start, pip_zoom);
         }
@@ -2650,12 +2809,26 @@ pub(crate) fn techno_extras_for_parent(
         //the shared709A90 owner. Building rows use PIPS, (+6,-1), step(4,2).
         //Garrison and passenger arms restart at that origin independently.
         // The built-in scale template lays the row out (`health_templates`).
-        health_templates::scale_pips(
-            HealthClass::Building,
-            scale_pip_draws(sim, entity, hovered_id, local_owner_id, rules),
-            (sx + ax as f32, sy + ay as f32),
-            |frame, point| strip.fills.extend(instance(shape, frame, point, 0.0006)),
-        );
+        if show_pip_scale {
+            health_templates::scale_pips(
+                HealthClass::Building,
+                scale_pip_draws(sim, entity, hovered_id, local_owner_id, rules),
+                (sx + ax as f32, sy + ay as f32),
+                |frame, point| strip.fills.extend(instance(shape, frame, point, 0.0006)),
+            );
+        }
+        // Phobos DrawSelfHealPips building arm, after the stock health/scale
+        // rows and before the strip's viewport cull.
+        if rules.phobos()
+            && let Some((frame, point, selector)) =
+                phobos_self_heal_marker(sim, entity, object, rules, sx, sy, 0.0, Some((ax, ay)))
+        {
+            strip.self_heal = instance(shape, frame, point, 0.0004).map(|mut instance| {
+                instance.draw_state =
+                    crate::render::draw_state::DrawState::from_native_selector(0, selector);
+                instance
+            });
+        }
         strip.cull_health_to_viewport(viewport);
         return strip;
     }
@@ -2688,7 +2861,6 @@ pub(crate) fn techno_extras_for_parent(
     // `DrawShieldBar_Other`, before the native health fill. The foot bracket
     // is the (Left, Top) anchor minus (1,0); the shield's own `BracketDelta`
     // adds the object bracket delta and the type's offset -3.
-    #[cfg(feature = "phobos")]
     {
         let [left, top, _, _] = foot_select_bracket(sx, sy, infantry);
         let bracket = (left - 1.0, top);
@@ -2727,71 +2899,91 @@ pub(crate) fn techno_extras_for_parent(
     } else {
         HealthBand::Green
     };
-    strip.fills.reserve(filled as usize);
-    // After any Phobos shield pips.
+    // Phobos `HealthBar.HidePips=` (`0x6F683C` at `0x6F6A58`) skips the
+    // mobile health pips after the shield bar and DigitalDisplay have drawn.
+    let hide_pips = object.health_bar_hide_pips();
     let first_pip = strip.fills.len();
-    health_templates::bar(
-        class,
-        false,
-        Some((band, filled as i32, num_pips as i32)),
-        anchor,
-        |pip| {
-            strip
-                .fills
-                .extend(instance(shape, pip.frame, pip.point, 0.0005))
-        },
-    );
+    if !hide_pips {
+        strip.fills.reserve(filled as usize);
+        // After any Phobos shield pips.
+        health_templates::bar(
+            class,
+            false,
+            Some((band, filled as i32, num_pips as i32)),
+            anchor,
+            |pip| {
+                strip
+                    .fills
+                    .extend(instance(shape, pip.frame, pip.point, 0.0005))
+            },
+        );
+    }
     //709B0F/6F6A8E: nonbuilding scale starts at health anchor(-15,+10),
     //with the Infantry-only+11 X. The shared draw owner retains each arm's
     //origin independently, cargo and native relationship admission.
     // `0x006F6A8E..0x006F6AB0` passes the draw point itself, without the
     // Type+3E0 PixelSelectionBracketDelta that moves the health bar.
     if let Some(art) = overlay.scale_pips() {
-        health_templates::scale_pips(
-            class,
-            scale_pip_draws(sim, entity, hovered_id, local_owner_id, rules),
-            (sx, sy),
-            |frame, point| strip.scale.extend(instance(art, frame, point, 0.0004)),
-        );
+        if show_pip_scale {
+            health_templates::scale_pips(
+                class,
+                scale_pip_draws(sim, entity, hovered_id, local_owner_id, rules),
+                (sx, sy),
+                |frame, point| strip.scale.extend(instance(art, frame, point, 0.0004)),
+            );
+        }
     }
     //70A50C..6BB: House admission precedes signed frame division, even for
     //a healthy object. Damaged remainder<=5 uses601 destination-halving;
     //otherwise the same icon/frame uses ordinary600. Native controls:
     //procedural_drawing_oracle/self_heal_status. No render timer is retained.
     if entity_status_pips_drawable(sim, entity, hovered_id, observer_id, Some(rules)) {
-        let (infantry_heal, unit_heal) =
-            sim.houses().get(&entity.owner()).map_or((0, 0), |house| {
-                (house.self_heal_infantry(), house.self_heal_units())
-            });
-        if let Some(arm) =
-            self_heal_pip(entity.category(), object.organic, infantry_heal, unit_heal)
-        {
-            let period = match arm {
-                SelfHealPip::Organic => rules.general.self_heal_infantry_frames,
-                SelfHealPip::Units => rules.general.self_heal_unit_frames,
-            };
-            let frame = sim.session().binary_frame() as i32;
-            // A zero period traps in gamemd (IDIV at 0x0070A549 / 0x0070A5B5)
-            // and never heals in VERA, so the marker stays on its steady
-            // frame.
-            let remainder = frame.checked_rem(period).unwrap_or(i32::MAX);
-            let selector = u8::from(remainder <= 5 && entity.health.current() < object.strength);
-            //70A5EC places the marker by RTTI, independently of the icon
-            // frame; its built-in template has each class's place.
-            strip.self_heal = health_templates::mark(Mark::SelfHeal, Some(class), arm.frame())
-                .and_then(|(frame, offset)| {
-                    instance(
-                        shape,
-                        frame,
-                        health_templates::shifted((sx, sy), offset),
-                        0.0004,
-                    )
-                })
-                .map(|mut instance| {
+        if rules.phobos() {
+            if let Some((frame, point, selector)) =
+                phobos_self_heal_marker(sim, entity, object, rules, sx, sy, delta, None)
+            {
+                strip.self_heal = instance(shape, frame, point, 0.0004).map(|mut instance| {
                     instance.draw_state =
                         crate::render::draw_state::DrawState::from_native_selector(0, selector);
                     instance
                 });
+            }
+        } else {
+            let (infantry_heal, unit_heal) =
+                sim.houses().get(&entity.owner()).map_or((0, 0), |house| {
+                    (house.self_heal_infantry(), house.self_heal_units())
+                });
+            if let Some(arm) =
+                self_heal_pip(entity.category(), object.organic, infantry_heal, unit_heal)
+            {
+                let period = match arm {
+                    SelfHealPip::Organic => rules.general.self_heal_infantry_frames,
+                    SelfHealPip::Units => rules.general.self_heal_unit_frames,
+                };
+                let frame = sim.session().binary_frame() as i32;
+                // A zero period traps in gamemd (IDIV at 0x0070A549 / 0x0070A5B5)
+                // and never heals in VERA, so the marker stays on its steady
+                // frame.
+                let remainder = frame.checked_rem(period).unwrap_or(i32::MAX);
+                let selector =
+                    u8::from(remainder <= 5 && entity.health.current() < object.strength);
+                //70A5EC places the marker by RTTI, independently of the icon
+                // frame; its built-in template has each class's place.
+                strip.self_heal = health_templates::mark(Mark::SelfHeal, Some(class), arm.frame())
+                    .and_then(|(frame, offset)| {
+                        instance(
+                            shape,
+                            frame,
+                            health_templates::shifted((sx, sy), offset),
+                            0.0004,
+                        )
+                    })
+                    .map(|mut instance| {
+                        instance.draw_state =
+                            crate::render::draw_state::DrawState::from_native_selector(0, selector);
+                        instance
+                    });
+            }
         }
     }
     // Only health is deferred to the final frame. PIPS2 scale and both
@@ -3496,6 +3688,81 @@ mod mind_control_pip_tests;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
+    /// Phobos `TechnoExt::DrawSelfHealPips`: the frame pair is per class, an
+    /// Aircraft's Infantry arm uses the Units pair's X frame, and a building
+    /// adds half its foundation cell size and its Art height.
+    #[test]
+    fn phobos_self_heal_pips_use_class_frames_offsets_and_building_geometry() {
+        use crate::map::entities::EntityCategory;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::self_heal::SelfHealArm;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\n\
+             Pips.SelfHeal.Infantry=31,32\n\
+             Pips.SelfHeal.Units=41,42\n\
+             Pips.SelfHeal.Buildings=51,52\n\
+             Pips.SelfHeal.Infantry.Offset=25,-35\n\
+             Pips.SelfHeal.Units.Offset=33,-32\n\
+             Pips.SelfHeal.Buildings.Offset=15,10\n\
+             [InfantryTypes]\n0=E1\n[E1]\nStrength=125\n\
+             [AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=200\nSelfHealGainType=infantry\n\
+             [BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=750\nSelfHealGainType=units\n",
+        ))
+        .expect("minimal Phobos rules");
+
+        let e1 = rules.object("E1").expect("infantry");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Infantry,
+            e1,
+            &rules,
+            SelfHealArm::Infantry,
+            100.0,
+            200.0,
+            7.0,
+            None,
+        )
+        .expect("infantry placement");
+        assert_eq!(frame, 31);
+        assert_eq!(point, (125.0, 172.0), "infantry offset plus bracket delta");
+
+        let orca = rules.object("ORCA").expect("aircraft");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Aircraft,
+            orca,
+            &rules,
+            SelfHealArm::Infantry,
+            100.0,
+            200.0,
+            7.0,
+            None,
+        )
+        .expect("aircraft placement");
+        assert_eq!(frame, 41, "the Units pair's X frame");
+        assert_eq!(point, (133.0, 175.0), "an Aircraft keeps the Units offset");
+
+        let power = rules.object("GAPOWR").expect("building");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Structure,
+            power,
+            &rules,
+            SelfHealArm::Units,
+            100.0,
+            200.0,
+            0.0,
+            Some((10, 20)),
+        )
+        .expect("building placement");
+        assert_eq!(frame, 52);
+        assert_eq!(
+            point,
+            (155.0, 185.0),
+            "foundation edge + half width, then the 1x1 foundation and Art height 2"
+        );
+    }
+
     /// RA2's PIPS2.SHP lacks the magenta pip YR inserts at frame 12, so the
     /// filled Ammo magazine sits one slot earlier than in YR. Using YR's 13
     /// on RA2's strip selects the dark empty magazine and a loaded aircraft
@@ -3702,11 +3969,17 @@ mod tests {
     /// One full-health tank on cell (20,20) and one viewer's fog plane. The
     /// revealed case has `is_cell_revealed` without `is_cell_visible`, the
     /// state `MapRevealProjection::Transient` leaves after a trigger reveal.
-    fn widened_strip(owner_name: &str, viewer_name: &str, revealed: bool, passive: bool) -> bool {
+    fn strip_with(
+        owner_name: &str,
+        viewer_name: &str,
+        revealed: bool,
+        passive: bool,
+        mode: crate::ui::main_menu_dialogs::options::HealthBarMode,
+        permanent: bool,
+    ) -> bool {
         use crate::sim::{
             combat::Health, game_entity::GameEntity, house_state::HouseState, world::Simulation,
         };
-        use crate::ui::main_menu_dialogs::options::HealthBarMode::Always;
         let mut sim = Simulation::new();
         let viewer = sim.intern(viewer_name);
         let owner = sim.intern(owner_name);
@@ -3743,8 +4016,21 @@ mod tests {
             .set_current_house_for_test(Some(viewer));
         let frame = frame_of(&sim);
         let entity = frame.object(1).unwrap();
-        let widened = health_strip_widened(&sim, entity, Always, true, Some(viewer), false);
-        health_strip_visibility(&sim, entity, None, Some(viewer), widened, false).1
+        let widened = health_strip_widened(&sim, entity, mode, true, Some(viewer), false);
+        health_strip_visibility(&sim, entity, None, Some(viewer), widened, permanent, false).1
+    }
+
+    fn widened_strip(owner_name: &str, viewer_name: &str, revealed: bool, passive: bool) -> bool {
+        use crate::ui::main_menu_dialogs::options::HealthBarMode::Always;
+        strip_with(owner_name, viewer_name, revealed, passive, Always, false)
+    }
+
+    #[test]
+    fn a_permanent_health_bar_shows_while_idle() {
+        use crate::ui::main_menu_dialogs::options::HealthBarMode::Vanilla;
+        assert!(!strip_with("Player", "Player", true, false, Vanilla, false));
+        assert!(strip_with("Player", "Player", true, false, Vanilla, true));
+        assert!(!strip_with("Player", "Player", false, false, Vanilla, true));
     }
 
     #[test]

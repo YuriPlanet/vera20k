@@ -74,9 +74,9 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
         }
         assert_eq!(building.passenger_role().occupants().ids(), [2, 3]);
         world.substrate.entities.insert(building);
-        *world.interner = test_interner();
+        world.interner = test_interner();
         crate::sim::arena_fixture::flat_arena(&mut world, &rules);
-        *world.scenario_rng = crate::sim::rng::SimRng::new(31);
+        world.scenario_rng = crate::sim::rng::SimRng::new(31);
         assert_eq!(world.scenario_rng.native_state_hex(), golden["rng_before"]);
 
         let building = world.substrate.entities.get(1).unwrap();
@@ -351,16 +351,20 @@ fn ra2_garrison_fires_building_gun_without_yr_fields() {
         object.occupants_fire(),
         "GetFireError's B1 reads the same answer"
     );
-    let mut building = GameEntity::test_default_of_category(
-        1, "HOUSE", "Test", 10, 10, EntityCategory::Structure,
-    );
+    let mut building =
+        GameEntity::test_default_of_category(1, "HOUSE", "Test", 10, 10, EntityCategory::Structure);
     building
         .passenger_role_mut_for_test()
         .occupants_mut()
         .add_for_test(2);
     let mut entities = EntityStore::new();
     entities.insert(GameEntity::test_default_of_category(
-        2, "E1", "Test", 10, 10, EntityCategory::Infantry,
+        2,
+        "E1",
+        "Test",
+        10,
+        10,
+        EntityCategory::Infantry,
     ));
     let interner = test_interner();
 

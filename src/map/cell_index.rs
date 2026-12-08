@@ -45,6 +45,7 @@ impl CellGrid {
         }
     }
 
+    #[inline]
     pub const fn for_extent(width: u16, height: u16) -> Self {
         if width > CELL_ROW_STRIDE as u16 || height > CELL_ROW_STRIDE as u16 {
             Self::Extended
@@ -53,6 +54,7 @@ impl CellGrid {
         }
     }
 
+    #[inline]
     pub const fn shift(self) -> u32 {
         match self {
             Self::Retail => 9,
@@ -60,14 +62,17 @@ impl CellGrid {
         }
     }
 
+    #[inline]
     pub const fn side(self) -> u16 {
         1u16 << self.shift()
     }
 
+    #[inline]
     pub const fn is_extended(self) -> bool {
         matches!(self, Self::Extended)
     }
 
+    #[inline]
     pub fn linear_index(self, x: i32, y: i32) -> Option<i64> {
         let (x, y) = packed_cell_coord(x, y);
         let side = i64::from(self.side());
@@ -75,6 +80,7 @@ impl CellGrid {
         (0..side * side).contains(&index).then_some(index)
     }
 
+    #[inline]
     pub fn coord_from_index(self, index: i64) -> Option<(u16, u16)> {
         let shift = self.shift();
         let side = 1i64 << shift;
@@ -83,6 +89,7 @@ impl CellGrid {
             .then_some(((index & (side - 1)) as u16, (index >> shift) as u16))
     }
 
+    #[inline]
     pub fn canonical_coord(self, x: i32, y: i32) -> Option<(u16, u16)> {
         self.linear_index(x, y)
             .and_then(|index| self.coord_from_index(index))
@@ -92,7 +99,7 @@ impl CellGrid {
 /// Cell coordinates cross the native seam as packed 16-bit words. Normalize at
 /// that seam so the Rust-facing `i32` parameters cannot retain non-native high
 /// bits.
-pub(crate) const fn packed_cell_coord(x: i32, y: i32) -> (i32, i32) {
+pub const fn packed_cell_coord(x: i32, y: i32) -> (i32, i32) {
     (x as i16 as i32, y as i16 as i32)
 }
 
@@ -106,17 +113,14 @@ pub fn cell_linear_index(x: i32, y: i32) -> Option<i64> {
 }
 
 /// Canonical real slot selected by the packed fixed-stride Map lookup.
-pub(crate) fn canonical_cell_coord(x: i32, y: i32) -> Option<(u16, u16)> {
+pub fn canonical_cell_coord(x: i32, y: i32) -> Option<(u16, u16)> {
     CellGrid::Retail.canonical_coord(x, y)
 }
 
 /// Number of square rings, starting with ring zero, that cover a loaded
 /// cell rectangle `[left, top, width, height]`. The last ring touches its
 /// farthest edge. Map extents and cell coordinates fit signed 32-bit math.
-pub(crate) fn square_rings_covering_rect(
-    (x, y): (i32, i32),
-    [left, top, width, height]: [i32; 4],
-) -> i32 {
+pub fn square_rings_covering_rect((x, y): (i32, i32), [left, top, width, height]: [i32; 4]) -> i32 {
     if width <= 0 || height <= 0 {
         return 0;
     }
@@ -139,7 +143,7 @@ pub(crate) fn square_rings_covering_rect(
 /// stream, which decides ties and candidate counts, so it is not deduplicated.
 /// `TechnoClass::Greatest_Threat @ 0x006F8DF0` walks its rings this way, and so
 /// does the nearby-cell search ([`crate::sim::find_nearby_cell`]).
-pub(crate) fn square_ring_cells(center: (i32, i32), r: i32) -> impl Iterator<Item = (i32, i32)> {
+pub fn square_ring_cells(center: (i32, i32), r: i32) -> impl Iterator<Item = (i32, i32)> {
     let (x, y) = center;
     let rows = (-r..=r).flat_map(move |d| [(x + d, y - r), (x + d, y + r)]);
     let columns = (1 - r..r).flat_map(move |e| [(x - r, y + e), (x + r, y + e)]);

@@ -19,6 +19,7 @@
 //! - `super_actions`: the superweapon script actions 55 and 57.
 //! - `orders`: the member virtuals team code calls.
 //! - `team_array`: the live teams, with the index of the objects they name.
+//! - `definitions`: the TeamTypes, TaskForces and ScriptTypes by name.
 //!
 //! Each submodule lists its residuals. The TeamType's Tag (`+0xD0`, created
 //! by the constructor `0x006E4DE0`) is not ported; no retail TeamType names
@@ -40,11 +41,13 @@ use crate::util::lookup_hash::LookupMap;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
 mod actions;
+mod definitions;
 mod follow_friendlies;
 #[cfg(all(test, tests_sim_t_z))]
 mod follow_friendlies_tests;
 mod membership;
 mod orders;
+mod parallel_team;
 mod registry_install;
 mod reinforcements;
 mod super_actions;
@@ -56,6 +59,7 @@ pub(crate) use actions::team_assign_mission_target;
 pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_leader;
 pub(crate) use actions::team_scan_limit;
+use definitions::Definitions;
 pub(crate) use membership::destroy_team;
 pub(crate) use membership::leave_team;
 pub(crate) use membership::suspend_teams_for_base_defense;
@@ -638,9 +642,51 @@ pub struct TeamScriptState {
     /// one (`0x006E940F..0x006E942F`).
     #[serde(default)]
     retarget: bool,
+    /// Phobos `TeamExt::WaitNoTargetAttempts`: the retries action 12000
+    /// leaves for the next attack action (negative is unlimited).
+    #[serde(default)]
+    phobos_wait_no_target_attempts: i32,
+    /// Phobos `TeamExt::WaitNoTargetCounter`: non-zero while a no-target
+    /// action is parked for the timer below.
+    #[serde(default)]
+    phobos_wait_no_target_counter: i32,
+    /// Phobos `TeamExt::WaitNoTargetTimer`: the 30-frame pause after an
+    /// attack found no target.
+    #[serde(default)]
+    phobos_wait_no_target_timer: CdTimer,
+    /// Phobos `TeamExt::IdxSelectedObjectFromAIList`: the `[AITargetTypes]`
+    /// entry a `RandomAttackType…` action drew, kept until a no-target scan
+    /// or a plain list action clears it.
+    #[serde(default)]
+    phobos_attack_item: Option<usize>,
+    /// Phobos `TeamExt::LastKillWasTeamTarget`: set by a member's kill when
+    /// the victim was the team focus, consumed by the next attack action.
+    #[serde(default)]
+    phobos_last_kill_was_team_target: bool,
+    /// Phobos `TeamExt::CloseEnough`, in cells. `None` is the native
+    /// constructor's -1 and asks for `[General] CloseEnough=`; a set value
+    /// keeps the native double's exact bits so the save round-trip preserves it.
+    #[serde(default)]
+    phobos_move_close_enough: Option<NativeF64Bits>,
+    /// Phobos `TeamExt::MoveMissionEndMode`: 0 leader, 1 any member, 2 all
+    /// members. Native starts at 0; 12002 only accepts 0..=2.
+    #[serde(default)]
+    phobos_move_mission_end_mode: i32,
 }
 
 impl TeamScriptState {
+    /// The saved `TeamExt::CloseEnough` bits; `None` means use the rules.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn phobos_move_close_enough(&self) -> Option<NativeF64Bits> {
+        self.phobos_move_close_enough
+    }
+
+    /// The saved `MoveMissionEndMode`: 0 leader, 1 any member, 2 all members.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn phobos_move_mission_end_mode(&self) -> i32 {
+        self.phobos_move_mission_end_mode
+    }
+
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -870,15 +916,15 @@ pub(crate) const TASK_FORCE_SLOTS: usize = 6;
 /// state.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TeamScriptVm {
-    scripts: BTreeMap<InternedId, TeamScriptDefinition>,
+    scripts: Definitions<TeamScriptDefinition>,
     #[serde(default)]
     script_order: Vec<InternedId>,
-    task_forces: BTreeMap<InternedId, TeamTaskForceDefinition>,
+    task_forces: Definitions<TeamTaskForceDefinition>,
     #[serde(default)]
     task_force_order: Vec<InternedId>,
-    team_types: BTreeMap<InternedId, TeamTypeDefinition>,
+    team_types: Definitions<TeamTypeDefinition>,
     #[serde(default)]
-    team_type_ini: BTreeMap<InternedId, TeamTypeIniMetadata>,
+    team_type_ini: Definitions<TeamTypeIniMetadata>,
     #[serde(default)]
     ai_triggers: BTreeMap<InternedId, TeamAiTriggerDefinition>,
     #[serde(default)]
@@ -950,7 +996,8 @@ impl TeamScriptVm {
     }
 
     pub fn register_team_type(&mut self, definition: TeamTypeDefinition) {
-        self.team_type_ini.entry(definition.id).or_default();
+        self.team_type_ini
+            .get_or_insert_with(definition.id, TeamTypeIniMetadata::default);
         self.team_types.insert(definition.id, definition);
     }
 
@@ -1196,6 +1243,28 @@ impl TeamScriptVm {
     /// `entity_id`'s team (`FootClass+0x5D4`).
     pub(crate) fn team_of(&self, entity_id: u64) -> Option<u64> {
         self.member_team.get(&entity_id).copied()
+    }
+
+    /// Phobos `TechnoExt::ObjectKilledBy`: a kill by a team member of the
+    /// team's focus sets `LastKillWasTeamTarget` on that team.
+    pub(crate) fn record_phobos_team_target_kill(&mut self, killer: u64, victim: u64) {
+        let Some(team_id) = self.team_of(killer) else {
+            return;
+        };
+        let Some(team) = self.teams.get_mut(&team_id) else {
+            return;
+        };
+        if team.focus == Some(TeamTarget::Object(victim)) {
+            team.phobos_last_kill_was_team_target = true;
+        }
+    }
+
+    /// Consume Phobos' `LastKillWasTeamTarget`; the attack action tests it
+    /// before its no-target/leader arms.
+    pub(crate) fn take_phobos_last_kill_was_team_target(&mut self, team_id: u64) -> bool {
+        self.teams
+            .get_mut(&team_id)
+            .is_some_and(|team| std::mem::take(&mut team.phobos_last_kill_was_team_target))
     }
 
     /// `entity_id`'s team (`FootClass+0x5D4`) and whether its TeamType is
@@ -1514,6 +1583,13 @@ impl TeamScriptState {
             focus: None,
             guard_timer: CdTimer::started(current_frame, 0),
             retarget: false,
+            phobos_wait_no_target_attempts: 0,
+            phobos_wait_no_target_counter: 0,
+            phobos_wait_no_target_timer: CdTimer::default(),
+            phobos_attack_item: None,
+            phobos_last_kill_was_team_target: false,
+            phobos_move_close_enough: None,
+            phobos_move_mission_end_mode: 0,
         }
     }
 
@@ -1680,6 +1756,32 @@ impl TeamScriptVm {
                 team.mission_target.hash(hasher);
                 team.focus.hash(hasher);
                 team.guard_timer.remaining(current_frame).hash(hasher);
+            }
+            if team.phobos_wait_no_target_attempts != 0
+                || team.phobos_wait_no_target_counter != 0
+                || team.phobos_wait_no_target_timer.remaining(current_frame) != 0
+            {
+                b"team-phobos-wait-v1".hash(hasher);
+                team.phobos_wait_no_target_attempts.hash(hasher);
+                team.phobos_wait_no_target_counter.hash(hasher);
+                team.phobos_wait_no_target_timer
+                    .remaining(current_frame)
+                    .hash(hasher);
+            }
+            if team.phobos_attack_item.is_some() {
+                b"team-phobos-attack-item-v1".hash(hasher);
+                team.phobos_attack_item.hash(hasher);
+            }
+            if team.phobos_last_kill_was_team_target {
+                b"team-phobos-last-kill-v1".hash(hasher);
+            }
+            if let Some(close) = team.phobos_move_close_enough {
+                b"team-phobos-move-close-v1".hash(hasher);
+                close.hash(hasher);
+            }
+            if team.phobos_move_mission_end_mode != 0 {
+                b"team-phobos-move-end-mode-v1".hash(hasher);
+                team.phobos_move_mission_end_mode.hash(hasher);
             }
         }
         if self.teams.values().any(|team| team.retarget) {
@@ -1996,6 +2098,26 @@ mod tests {
             None,
             "a negative cursor is a huge unsigned index"
         );
+    }
+
+    /// Phobos `LastKillWasTeamTarget` is armed only when the killer's team
+    /// focus is the victim, and the attack action consumes it once.
+    #[test]
+    fn phobos_last_kill_flag_checks_the_team_focus_and_is_consumed() {
+        let mut vm = TeamScriptVm::default();
+        let script = InternedId::from_index(7);
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![action(2, 0)],
+        });
+        let team = vm.create_team(InternedId::from_index(1), script, vec![50], 0);
+        vm.teams.get_mut(&team).unwrap().focus = Some(TeamTarget::Object(60));
+        vm.record_phobos_team_target_kill(50, 61);
+        assert!(!vm.take_phobos_last_kill_was_team_target(team));
+        vm.record_phobos_team_target_kill(50, 60);
+        assert!(vm.take_phobos_last_kill_was_team_target(team));
+        assert!(!vm.take_phobos_last_kill_was_team_target(team));
     }
 
     fn state_hash_at(vm: &TeamScriptVm, current_frame: i32) -> u64 {

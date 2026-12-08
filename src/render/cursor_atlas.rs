@@ -27,7 +27,7 @@ use std::collections::HashMap;
 /// `Tactical::DrawWaypointPaths`, whose YR paths are always empty (see
 /// `sim::world::planning`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum CursorId {
+pub enum CursorId {
     Default,
     Select,
     Move,
@@ -158,7 +158,7 @@ pub(crate) enum CursorId {
 }
 
 /// The cursor sequences and source artwork for a menu or battlefield.
-pub(crate) struct SoftwareCursor {
+pub struct SoftwareCursor {
     sequences: HashMap<CursorId, SoftwareCursorSequence>,
     /// PlanNode63D630 reuses the loaded mouse shape, rows76/77, through the
     /// same mouse palette. CPU logical pixels preserve its interleaving with
@@ -174,44 +174,44 @@ pub(crate) struct SoftwareCursor {
     art_id: u64,
 }
 
-pub(crate) struct PlanningBadge {
-    pub(crate) width: i32,
-    pub(crate) height: i32,
-    pub(crate) rgba: Vec<u8>,
+pub struct PlanningBadge {
+    pub width: i32,
+    pub height: i32,
+    pub rgba: Vec<u8>,
 }
 
 impl SoftwareCursor {
     /// Frames 433/434 are rows 76/77's `StartFrame`, which the planning draw
     /// reads through `MouseClass::GetCursorBaseFrame` (`0x005BDB90`, small
     /// flag 0) from `0x00731CE0`/`0x00731CD0`.
-    pub(crate) fn planning_badge(&self, frame: usize) -> Option<&PlanningBadge> {
+    pub fn planning_badge(&self, frame: usize) -> Option<&PlanningBadge> {
         self.planning_badges.get(frame.checked_sub(433)?)?.as_ref()
     }
     /// The cursor and frame a planning node shows while hovered:
     /// PlanMgr63AC41..4E asks row 0 with the small flag, so the static small
     /// arrow, `Default`'s second packed frame. Through the Ares list it is
     /// row 0's radar set (`MouseClass_UpdateCursor @ 10007AC0`).
-    pub(crate) fn planning_arrow(&self) -> (CursorId, usize) {
+    pub fn planning_arrow(&self) -> (CursorId, usize) {
         if self.ares {
             return (CursorId::DefaultMini, 0);
         }
         (CursorId::Default, 1)
     }
 
-    pub(crate) fn art_id(&self) -> u64 {
+    pub fn art_id(&self) -> u64 {
         self.art_id
     }
 
     /// `frame` of `id` for the window system, `scale` window pixels to a
     /// mouse.sha pixel.
-    pub(crate) fn os_image(&self, id: CursorId, frame: usize, scale: f32) -> Option<OsCursorImage> {
+    pub fn os_image(&self, id: CursorId, frame: usize, scale: f32) -> Option<OsCursorImage> {
         let sequence = self.get(id)?;
         let shp_frame = sequence.frames.get(frame)?.shp_frame;
         self.art.os_image(shp_frame, sequence.hotspot, scale)
     }
 
     /// Look up a cursor sequence by id, falling back to Default if not found.
-    pub(crate) fn get(&self, id: CursorId) -> Option<&SoftwareCursorSequence> {
+    pub fn get(&self, id: CursorId) -> Option<&SoftwareCursorSequence> {
         if self.ares {
             return ares::lookup(&self.sequences, id);
         }
@@ -222,27 +222,27 @@ impl SoftwareCursor {
 }
 
 #[derive(Clone)]
-pub(crate) struct SoftwareCursorFrame {
+pub struct SoftwareCursorFrame {
     /// Its frame of mouse.sha.
     shp_frame: usize,
-    pub(crate) texture: BatchTexture,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
+    pub texture: BatchTexture,
+    pub width: f32,
+    pub height: f32,
 }
 
-pub(crate) struct SoftwareCursorSequence {
-    pub(crate) frames: Vec<SoftwareCursorFrame>,
-    pub(crate) interval_ms: u64,
-    pub(crate) hotspot: [f32; 2],
+pub struct SoftwareCursorSequence {
+    pub frames: Vec<SoftwareCursorFrame>,
+    pub interval_ms: u64,
+    pub hotspot: [f32; 2],
 }
 
 /// A cursor frame as the window system takes it.
-pub(crate) struct OsCursorImage {
+pub struct OsCursorImage {
     /// Straight-alpha RGBA, `width * height * 4` bytes.
-    pub(crate) rgba: Vec<u8>,
-    pub(crate) width: u16,
-    pub(crate) height: u16,
-    pub(crate) hotspot: (u16, u16),
+    pub rgba: Vec<u8>,
+    pub width: u16,
+    pub height: u16,
+    pub hotspot: (u16, u16),
 }
 
 /// A number no other mouse.sha load has (`SoftwareCursor::art_id`).
@@ -291,13 +291,13 @@ enum CursorHotspot {
 /// The cursor animation clock is wall-clock milliseconds shifted right by four,
 /// so one clock unit is 16 ms. Rates in the compiled cursor table are counted in
 /// these units, not in display frames.
-pub(crate) const CURSOR_TIMER_UNIT_MS: u64 = 16;
+pub const CURSOR_TIMER_UNIT_MS: u64 = 16;
 
 /// Every animated row of the compiled cursor table carries a rate of 4 clock
 /// units, so an animated cursor advances one frame every 64 ms. The previous
 /// 133 ms here came from a display-FPS guess and ran every animated cursor at
 /// roughly half speed.
-pub(crate) const ANIM_RATE_UNITS: u64 = 4;
+pub const ANIM_RATE_UNITS: u64 = 4;
 const ANIM_INTERVAL_MS: u64 = ANIM_RATE_UNITS * CURSOR_TIMER_UNIT_MS;
 
 /// Complete cursor definition table. Frame ranges and rates are compiled into
@@ -767,7 +767,7 @@ fn mouse_art_with_palette(asset_manager: &AssetManager, shp: ShpFile) -> Option<
 
 /// The cursors' canvas (every cursor's size and hotspot: mouse.sha's, or
 /// the picture's game size), frame count and pixels.
-pub(crate) struct MouseArt {
+pub struct MouseArt {
     canvas: [u32; 2],
     frames: usize,
     pixels: MousePixels,
@@ -862,7 +862,7 @@ impl MouseArt {
 }
 
 /// `sizes` gives `mouse.png`'s `PictureSize=` (`render::interface_picture`).
-pub(crate) fn build_software_cursor(
+pub fn build_software_cursor(
     gpu: &GpuContext,
     batch: &BatchRenderer,
     asset_manager: &AssetManager,
@@ -932,7 +932,7 @@ fn load_ra2_shell_art(
 
 /// game.exe 0x511F7D..0x511FBB installs MOUSE.SHP frame zero at (0, 0).
 /// The match loads its action sequences separately.
-pub(crate) fn build_ra2_shell_cursor(
+pub fn build_ra2_shell_cursor(
     gpu: &GpuContext,
     batch: &BatchRenderer,
     assets: &AssetManager,
@@ -955,7 +955,7 @@ pub(crate) fn build_ra2_shell_cursor(
     })
 }
 
-pub(crate) use ares::{build_ares_software_cursor, vanilla_row};
+pub use ares::{build_ares_software_cursor, vanilla_row};
 
 #[path = "cursor_atlas_ares.rs"]
 mod ares;

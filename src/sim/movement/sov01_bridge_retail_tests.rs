@@ -57,7 +57,7 @@ fn sov01_transport_crosses_water_below_golden_gate() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,

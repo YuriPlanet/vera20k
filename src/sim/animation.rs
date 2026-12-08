@@ -403,20 +403,17 @@ impl UnitDeathCounter {
 
 /// Admitted Unit7363C9..7363DE, before Hunt/Ready/Foot AI. Entry lifecycle,
 /// Tube and Temporal gates belong to the existing Unit AI caller.
-pub(crate) fn tick_unit_firing_counter(entity: &mut crate::sim::game_entity::GameEntity) {
-    entity.unit_firing_counter.advance();
+pub(crate) fn tick_unit_firing_counter(counter: &mut UnitFiringCounter) {
+    counter.advance();
 }
 
 /// Successful Unit741410..741421, after the base FireAt/LimboLaunch tail.
 /// Stock DRON retains native FiringSyncFrame0/1=-1. The sync-gated primary
 /// arm remains unrepresented with the existing fire-error reader; this writer
 /// covers the represented, unsynchronized Unit types, not that dormant arm.
-pub(crate) fn commit_unit_firing_counter(
-    entity: &mut crate::sim::game_entity::GameEntity,
-    firing_frames: i8,
-) {
+pub(crate) fn commit_unit_firing_counter(counter: &mut UnitFiringCounter, firing_frames: i8) {
     if firing_frames > 0 {
-        entity.unit_firing_counter.value = i32::from(firing_frames) * 2 - 1;
+        counter.value = i32::from(firing_frames) * 2 - 1;
     }
 }
 
@@ -432,12 +429,9 @@ pub(crate) fn commit_unit_firing_counter(
 /// Aircraft414DA3. Only the HoverAttack arm asks for a Unit; the ordinary
 /// moving/idle/DeployToLand arms serve every Foot. Original concrete-class
 /// controls: tools/spatial_oracle/unit_simple_deploy.json.
-pub(crate) fn tick_foot_body_frame_counter(
-    entity: &mut crate::sim::game_entity::GameEntity,
-    due: bool,
-) {
+pub(crate) fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
     if due {
-        entity.body_frame_counter.advance();
+        counter.advance();
     }
 }
 
@@ -460,13 +454,39 @@ pub(crate) fn foot_body_frame_due(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     binary_frame: u32,
 ) -> bool {
+    foot_body_frame_due_cached(
+        entity,
+        rules,
+        cadence,
+        hover_attack,
+        deploy_to_land,
+        air_rate,
+        terrain,
+        binary_frame,
+    )
+    .0
+}
+
+/// [`foot_body_frame_due`] also returning `is_moving_now` when evaluated so
+/// the immediately following `plan_move_sound_with_facts` never re-evaluates it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn foot_body_frame_due_cached(
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: crate::sim::movement::SpeedRules<'_>,
+    cadence: FootBodyCadence,
+    hover_attack: bool,
+    deploy_to_land: bool,
+    air_rate: i32,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+) -> (bool, Option<bool>) {
     if !entity.category().is_foot()
         || entity.death.is_dying()
         || !entity.lifecycle.object_alive()
         || entity.lifecycle.in_limbo()
         || entity.is_falling_down()
     {
-        return false;
+        return (false, None);
     }
 
     if entity.locomotor.is_none()
@@ -474,14 +494,14 @@ pub(crate) fn foot_body_frame_due(
         || entity.is_warped_out()
         || entity.is_warping_in()
     {
-        return false;
+        return (false, None);
     }
     // Ares 3.0 FootClass_Update_AnimRate (100493D0, hook 0x4DA8B2), past the
     // same warp and locomotor-swap refusals: a nonzero `AirRate` alone
     // decides an airborne (GetHeight > 0) Foot's step.
     if air_rate != 0 && crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0
     {
-        return (binary_frame as i32).wrapping_rem(air_rate) == 0;
+        return ((binary_frame as i32).wrapping_rem(air_rate) == 0, None);
     }
     // Foot4DA886..4DAA01: the same+538 feeds SHP and voxel drawing.
     // HoverAttack is Type+390, not TurretSpins. Native deploy6E0 only
@@ -493,8 +513,11 @@ pub(crate) fn foot_body_frame_due(
     {
         // Neither cadence arm can advance the counter, so the moving and
         // HoverAttack reads cannot change the answer.
-        return deploy_to_land
-            && crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0;
+        return (
+            deploy_to_land
+                && crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0,
+            None,
+        );
     }
     let moving = crate::sim::movement::motion_query::is_moving_now(entity, rules, binary_frame);
     let walking = moving
@@ -502,11 +525,12 @@ pub(crate) fn foot_body_frame_due(
             && entity.attack_target.target().is_some()
             && hover_attack
             && !entity.is_fully_deployed());
-    (walking && (binary_frame as i32) % cadence.walk_rate == 0)
+    let due = (walking && (binary_frame as i32) % cadence.walk_rate == 0)
         || (cadence.idle_rate != 0 && !moving && (binary_frame as i32) % cadence.idle_rate == 0)
         // GetHeight (vt+0x1C8) at `0x004DA9CD`.
         || (deploy_to_land
-            && crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0)
+            && crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0);
+    (due, Some(moving))
 }
 
 /// The facing bucket an SHP Unit's body draws (`UnitClass::Draw_Body_And_Turret`
@@ -671,9 +695,11 @@ fn tick_animations_impl(
                 .all(|entity| entity.animation.is_none()),
         "a Structure holds an Animation the frame-end step would not advance"
     );
-    entities.for_each_entry_mut(
-        |category| tick_dying || animated(category),
-        |entry| {
+    #[cfg(debug_assertions)]
+    if !tick_dying {
+        entities.debug_assert_animation_column_matches(animated);
+    }
+    let visit = |entry: crate::sim::entity_store::EntryMut<'_>| {
             let id = entry.id();
             let entity = entry.get();
             if entity.death.is_dying() && !tick_dying {
@@ -758,8 +784,12 @@ fn tick_animations_impl(
                 }
                 anim.switch_to(next);
             }
-        },
-    );
+    };
+    if tick_dying {
+        entities.for_each_entry_mut(|_| true, visit);
+    } else {
+        entities.for_each_animated_entry_mut(animated, visit);
+    }
 
     dying_finished
 }

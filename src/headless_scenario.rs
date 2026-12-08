@@ -1066,7 +1066,7 @@ mod retail_construction_tests {
         };
         let mut sim = ScenarioBootstrapRng::new(descriptor.seed).into_simulation(&descriptor);
         // This synthetic fixture omits the production native Rules prefix.
-        *sim.native_unique_ids =
+        sim.native_unique_ids =
             Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
         let resolved = {
             let (mut scenario_fill_rng, variant_main_rng) = sim.terrain_load_draws();
@@ -1646,6 +1646,117 @@ mod retail_construction_tests {
             .collect();
         assert_eq!(computers.len(), opponents.len());
         (scenario, computers)
+    }
+
+    /// Idle sleep changes no result (`world::idle_sleep`): in a retail
+    /// skirmish with the scale battle's switches on, every frame matches with
+    /// sleep on and off.
+    #[test]
+    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
+    fn retail_skirmish_plays_the_same_frames_with_idle_sleep_off() {
+        let drive = |sleep: bool| {
+            let (mut scenario, _) = retail_skirmish();
+            let sim = &mut scenario.runtime.simulation;
+            sim.batch_path_searches();
+            sim.batch_target_scans();
+            sim.separate_turn_streams(true);
+            sim.sleep_idle_objects(sleep);
+            let hashes: Vec<u64> = (0..300)
+                .map(|_| {
+                    scenario.tick();
+                    scenario.sim().state_hash()
+                })
+                .collect();
+            let sim = scenario.sim();
+            (hashes, sim.steady_ai_visits() + sim.idle_sleep_counts().1)
+        };
+        let (asleep, counted) = drive(true);
+        assert!(counted > 300, "{counted} visits counted with sleep on");
+        let (awake, none) = drive(false);
+        assert_eq!(none, 0, "no visit counted with sleep off");
+        let first_apart = asleep.iter().zip(&awake).position(|(a, b)| a != b);
+        assert_eq!(first_apart, None, "the first frame that differs");
+    }
+
+    /// A computer House's yard deploy, in its MCV's movement turn, queues a
+    /// Move for its whole starting force (`HouseClass::MoveGroundForcesToBase
+    /// @ 0x0050C920`, from `UnitClass::Deploy` at `0x00739926`). An
+    /// infantryman whose Phase 1 visit that frame was counted asleep still
+    /// takes his post-movement turn and commences the Move there
+    /// (`0x0051BF03`), as he does awake
+    /// (`parallel_ai::counted_infantry_candidate`): every frame matches with
+    /// sleep on and off.
+    #[test]
+    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
+    fn a_computer_yard_regroup_plays_the_same_frames_with_idle_sleep_off() {
+        use crate::map::entities::EntityCategory;
+        use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
+
+        let ra2 = std::path::PathBuf::from(
+            std::env::var("RA2_DIR").expect("set RA2_DIR to the retail RA2/YR install directory"),
+        );
+        let drive = |sleep: bool| {
+            let map = "XMP03T4.MAP";
+            let mut launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+            launch.local_slot_mut().start_position = LaunchStartPosition::Position(1);
+            launch.opponents[0].start_position = LaunchStartPosition::Position(2);
+            launch.options.unit_count = 10;
+            launch.options.bases = true;
+            launch.options.crates = false;
+            launch.options.shroud = false;
+            let mut scenario =
+                load_session(&ra2, map, 0x1234_5678, launch).expect("a stock battle loads");
+            let sim = &mut scenario.runtime.simulation;
+            sim.batch_path_searches();
+            sim.batch_target_scans();
+            sim.separate_turn_streams(true);
+            sim.sleep_idle_objects(sleep);
+            let sim = scenario.sim();
+            let owner = sim.interner.get("Computer1").expect("the computer house");
+            let mcv = sim
+                .entities()
+                .iter_sorted()
+                .find(|(_, entity)| {
+                    entity.owner() == owner && sim.interner.resolve(entity.type_ref()) == "SMCV"
+                })
+                .expect("the computer's MCV")
+                .0;
+            let mut hashes = Vec::new();
+            // The deploy's frame and how many of the House's infantry slept
+            // as it began.
+            let mut deploy = None;
+            for _ in 0..150 {
+                let sim = scenario.sim();
+                let asleep = sim
+                    .entities()
+                    .iter_sorted()
+                    .filter(|&(id, entity)| {
+                        entity.owner() == owner
+                            && entity.category() == EntityCategory::Infantry
+                            && sim.entities().sleeps_until(id).is_some()
+                    })
+                    .count();
+                let waiting = sim.entities().contains(mcv);
+                scenario.tick();
+                let sim = scenario.sim();
+                hashes.push(sim.state_hash());
+                if waiting && !sim.entities().contains(mcv) {
+                    deploy = Some((sim.session.binary_frame(), asleep));
+                }
+            }
+            (hashes, deploy)
+        };
+        let (asleep, deploy) = drive(true);
+        assert!(
+            deploy.is_some_and(|(_, sleepers)| sleepers > 0),
+            "infantry sleep as the yard comes up: {deploy:?}"
+        );
+        let (awake, _) = drive(false);
+        let first_apart = asleep.iter().zip(&awake).position(|(a, b)| a != b);
+        assert_eq!(
+            first_apart, None,
+            "the first frame that differs; deploy {deploy:?}"
+        );
     }
 
     /// Whether `entity` aims at an object of another house.

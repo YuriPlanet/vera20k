@@ -21,7 +21,7 @@ pub enum TeamTool {
 
 impl TeamTool {
     /// Its value in the room's Quick Team Setup list, whose caption is 0.
-    pub(crate) fn code(self) -> i32 {
+    pub fn code(self) -> i32 {
         match self {
             Self::Starts => 1,
             Self::Colors => 2,
@@ -31,7 +31,7 @@ impl TeamTool {
             Self::Preset(TeamPreset::AiTeams(count)) => 10 + i32::from(count),
         }
     }
-    pub(crate) fn from_code(code: i32) -> Option<Self> {
+    pub fn from_code(code: i32) -> Option<Self> {
         [Self::Starts, Self::Colors, Self::Balance]
             .into_iter()
             .chain(PRESETS.map(Self::Preset))
@@ -88,7 +88,7 @@ pub enum Seat {
 /// deals them in seat order onto `count` teams of near equal size, from
 /// Team A; the players keep theirs, sharing a team with its AIs. Free-for-all
 /// takes every seat off its team, which a mode that must ally refuses.
-pub(crate) fn preset_teams(
+pub fn preset_teams(
     preset: TeamPreset,
     seats: &[Seat],
     must_ally: bool,
@@ -148,11 +148,7 @@ pub(crate) fn preset_teams(
 /// Teams differ in size by one at most. Two teams of up to 16 seats have
 /// every split tried; more go strongest first, each to the weakest team that
 /// still has room.
-pub(crate) fn balance_teams(
-    ratings: &[u32],
-    current: &[Option<usize>],
-    count: usize,
-) -> Vec<usize> {
+pub fn balance_teams(ratings: &[u32], current: &[Option<usize>], count: usize) -> Vec<usize> {
     let seats = ratings.len();
     if count == 0 {
         return Vec::new();
@@ -234,13 +230,13 @@ impl SeatAction {
         Self::RemoveAi,
     ];
     /// Its value in the room's Bulk Seat Actions list, whose caption is 0.
-    pub(crate) fn code(self) -> i32 {
+    pub fn code(self) -> i32 {
         Self::ALL
             .iter()
             .position(|action| *action == self)
             .map_or(0, |index| index as i32 + 1)
     }
-    pub(crate) fn from_code(code: i32) -> Option<Self> {
+    pub fn from_code(code: i32) -> Option<Self> {
         Self::ALL.into_iter().find(|action| action.code() == code)
     }
 }
@@ -258,7 +254,7 @@ pub struct SeatCounts {
 
 /// Bulk Seat Actions' items with whether each is offered: filling and
 /// closing for open seats, opening for closed ones, removing for AIs.
-pub(crate) fn seat_actions(counts: SeatCounts) -> Vec<(SeatAction, bool)> {
+pub fn seat_actions(counts: SeatCounts) -> Vec<(SeatAction, bool)> {
     let mut items = Vec::new();
     if counts.open > 0 {
         let fill = [
@@ -282,7 +278,7 @@ pub(crate) fn seat_actions(counts: SeatCounts) -> Vec<(SeatAction, bool)> {
 }
 
 /// A difficulty for Fill with AI's random choice, from `bits`.
-pub(crate) fn drawn_difficulty(bits: u8) -> AiDifficulty {
+pub fn drawn_difficulty(bits: u8) -> AiDifficulty {
     match bits % 3 {
         0 => AiDifficulty::Easy,
         1 => AiDifficulty::Normal,
@@ -291,16 +287,16 @@ pub(crate) fn drawn_difficulty(bits: u8) -> AiDifficulty {
 }
 
 /// The menus' captions.
-pub(crate) const TEAM_MENU_KEY: &str = "VERA:QuickTeamSetup";
-pub(crate) const SEAT_MENU_KEY: &str = "VERA:BulkSeatActions";
+pub const TEAM_MENU_KEY: &str = "VERA:QuickTeamSetup";
+pub const SEAT_MENU_KEY: &str = "VERA:BulkSeatActions";
 
 /// The heading over the quick teams.
-pub(crate) fn presets_heading() -> String {
+pub fn presets_heading() -> String {
     crate::i18n::tr("VERA:QuickTeams")
 }
 
 /// A Quick Team Setup item's text, with why it is not offered after it.
-pub(crate) fn team_tool_text(tool: TeamTool, refusal: Option<ToolRefusal>) -> String {
+pub fn team_tool_text(tool: TeamTool, refusal: Option<ToolRefusal>) -> String {
     let text = match tool {
         TeamTool::Starts => crate::i18n::tr("VERA:TeamStarts"),
         TeamTool::Colors => crate::i18n::tr("VERA:TeamColors"),
@@ -327,7 +323,7 @@ pub(crate) fn team_tool_text(tool: TeamTool, refusal: Option<ToolRefusal>) -> St
 }
 
 /// A Bulk Seat Actions item's text.
-pub(crate) fn seat_action_text(action: SeatAction) -> String {
+pub fn seat_action_text(action: SeatAction) -> String {
     let fill = |key: &str| crate::i18n::tr_fill("VERA:FillWithAi", &[("d", &crate::i18n::tr(key))]);
     match action {
         SeatAction::FillAi(Some(AiDifficulty::Easy)) => fill("VERA:DifficultyEasy"),
@@ -342,7 +338,7 @@ pub(crate) fn seat_action_text(action: SeatAction) -> String {
 
 /// The colours a lobby lists ([`crate::rules::skirmish_colors::SkirmishColorMode`]),
 /// YR's eight first, each with the hue of its `[Colors]` entry.
-pub(crate) fn listed_hues(rules: &RuleSet) -> Vec<(u8, u8)> {
+pub fn listed_hues(rules: &RuleSet) -> Vec<(u8, u8)> {
     let colors = rules.skirmish_colors();
     colors
         .lobby_priorities()
@@ -367,7 +363,7 @@ const HUES: i32 = 255;
 /// list. A team with more players than its range takes the free colours
 /// nearest it, and once none is free, teammates share. `None` is a seat on
 /// none of the `count` teams, or a lobby without colours.
-pub(crate) fn colors_by_team(listed: &[(u8, u8)], teams: &[u8], count: u8) -> Vec<Option<u8>> {
+pub fn colors_by_team(listed: &[(u8, u8)], teams: &[u8], count: u8) -> Vec<Option<u8>> {
     let count = usize::from(count);
     let mut players = vec![0; count];
     for &team in teams {

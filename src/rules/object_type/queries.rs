@@ -8,6 +8,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
+use super::SelfHealGainType;
 use super::WEAPON_SLOT_PRIMARY;
 #[cfg(any(test, feature = "test-support"))]
 use super::WEAPON_SLOT_SECONDARY;
@@ -15,7 +16,26 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
-    pub(crate) fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
+    /// Phobos `TechnoTypeExt::SelfHealGainType`, resolved to the stock arm it
+    /// replaces. An absent key keeps the original class default: Infantry and
+    /// organic Units use the infantry arm; other Units use the unit arm;
+    /// Buildings and Aircraft get no house self-heal. `NoHeal` refuses both.
+    #[inline]
+    pub fn self_heal_gain_type(&self) -> Option<SelfHealGainType> {
+        match self.self_heal_gain_type {
+            Some(SelfHealGainType::NoHeal) => None,
+            Some(kind @ (SelfHealGainType::Infantry | SelfHealGainType::Units)) => Some(kind),
+            None => match self.category {
+                ObjectCategory::Infantry => Some(SelfHealGainType::Infantry),
+                ObjectCategory::Vehicle if self.organic => Some(SelfHealGainType::Infantry),
+                ObjectCategory::Vehicle => Some(SelfHealGainType::Units),
+                ObjectCategory::Aircraft | ObjectCategory::Building => None,
+            },
+        }
+    }
+
+    #[inline]
+    pub fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.threat_coefficients
     }
 
@@ -55,23 +75,62 @@ impl ObjectType {
     }
 
     /// GetFLH6F3B28 after GetWeapon has qualified the base or elite record.
+    #[inline]
     pub fn weapon_flh(&self, index: i32, use_elite: bool) -> crate::rules::flh::Flh {
         self.weapon_offsets.weapon(index, use_elite)
     }
 
     /// The Kratos crawling offsets retained by this type.
-    pub(crate) fn kratos_crawling(&self) -> crate::rules::kratos_crawling_flh::CrawlingFlh<'_> {
+    pub fn kratos_crawling(&self) -> crate::rules::kratos_crawling_flh::CrawlingFlh<'_> {
         self.weapon_offsets.kratos_crawling()
     }
 
     /// Kratos' frozen status inputs for this type (`kratos_freeze`).
-    pub(crate) fn kratos_freeze(&self) -> &crate::rules::kratos_freeze::FreezeRules {
+    #[inline]
+    pub fn kratos_freeze(&self) -> &crate::rules::kratos_freeze::FreezeRules {
         &self.kratos_freeze
     }
 
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
     pub fn alternate_fire_flh(&self, port: usize) -> crate::rules::flh::Flh {
         self.weapon_offsets.alternate(port)
+    }
+
+    /// Phobos `AlternateFLH5=`, the sixth port; `None` keeps the stock five.
+    pub(crate) fn alternate_fire_flh_five(&self) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.alternate5()
+    }
+
+    /// Phobos UnitType `ExtraTurretCount=`.
+    pub fn extra_turret_count(&self) -> i32 {
+        self.weapon_offsets.extra_turret_count()
+    }
+
+    /// Phobos UnitType `ExtraTurretOffsetN=`.
+    pub fn extra_turret_offset(&self, index: usize) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.extra_turret_offset(index)
+    }
+
+    /// The numbered offsets actually read, for the simulation config digest.
+    pub fn extra_turret_offsets(&self) -> &[(usize, [i32; 3])] {
+        self.weapon_offsets.extra_turret_offsets()
+    }
+
+    /// Phobos UnitType `BurstPerTurret=`.
+    pub fn burst_per_turret(&self) -> i32 {
+        self.weapon_offsets.burst_per_turret()
+    }
+
+    /// Phobos ART `AlternateFLH.OnTurret=` (`Ext/TechnoType/Body.cpp:1365`);
+    /// `None` asks the `[General]` fallback.
+    pub fn alternate_flh_on_turret(&self) -> Option<bool> {
+        self.weapon_offsets.alternate_flh_on_turret()
+    }
+
+    /// Phobos ART `AlternateFLH.ApplyVehicle=` (`Ext/TechnoType/Body.cpp:1366`);
+    /// `None` asks the `[General]` fallback.
+    pub fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
+        self.weapon_offsets.alternate_flh_apply_vehicle()
     }
 
     /// Native TechnoType `PitchSpeed` double used by the normal Fly draw gate.
@@ -125,7 +184,7 @@ impl ObjectType {
         self.voxel_image_load.as_deref()
     }
 
-    pub(crate) fn additional_super_weapons(&self) -> &[String] {
+    pub fn additional_super_weapons(&self) -> &[String] {
         &self.additional_super_weapons
     }
 
@@ -144,20 +203,20 @@ impl ObjectType {
     pub(crate) fn project_ore_gathering(&mut self, gathering: &PhobosOreGathering) {
         self.ore_gathering = gathering.clone();
     }
-    pub(crate) fn emp_rules(&self) -> Option<&crate::rules::ares_emp::EmpTypeRules> {
+    #[inline]
+    pub fn emp_rules(&self) -> Option<&crate::rules::ares_emp::EmpTypeRules> {
         self.emp.as_ref()
     }
-    pub(crate) fn promotion_abilities(
-        &self,
-    ) -> Option<&crate::rules::ares_abilities::PromotionAbilities> {
+    #[inline]
+    pub fn promotion_abilities(&self) -> Option<&crate::rules::ares_abilities::PromotionAbilities> {
         self.promotion_abilities.as_ref()
     }
-    pub(crate) fn self_attach_effect(
-        &self,
-    ) -> Option<&crate::rules::ares_warhead::AttachEffectRules> {
+    #[inline]
+    pub fn self_attach_effect(&self) -> Option<&crate::rules::ares_warhead::AttachEffectRules> {
         self.self_attach_effect.as_ref()
     }
-    pub(crate) fn cloak_allowed(&self) -> bool {
+    #[inline]
+    pub fn cloak_allowed(&self) -> bool {
         self.cloak_allowed
     }
     pub(crate) fn bind_ares_spotlight(
@@ -169,15 +228,15 @@ impl ObjectType {
         self.spotlight = options;
     }
 
-    pub(crate) fn spotlight_rules(&self) -> crate::rules::ares_spotlight::SpotlightTypeRules {
+    pub fn spotlight_rules(&self) -> crate::rules::ares_spotlight::SpotlightTypeRules {
         self.spotlight
     }
 
-    pub(crate) fn driver_rules(&self) -> &crate::rules::ares_driver::DriverTypeRules {
+    pub fn driver_rules(&self) -> &crate::rules::ares_driver::DriverTypeRules {
         &self.driver
     }
 
-    pub(crate) fn bounty_rules(&self) -> &crate::rules::ares_bounty::BountyTypeRules {
+    pub fn bounty_rules(&self) -> &crate::rules::ares_bounty::BountyTypeRules {
         &self.bounty
     }
 
@@ -200,16 +259,16 @@ impl ObjectType {
         self.aircraft_trailer.clone_from(trailer);
     }
 
-    pub(crate) fn aircraft_crashable_override(&self) -> Option<bool> {
+    pub fn aircraft_crashable_override(&self) -> Option<bool> {
         self.aircraft_crashable
     }
 
     /// Ares `IronCurtain.Modifier` and `ForceShield.Modifier`, in that order.
-    pub(crate) fn ares_curtain_modifiers(&self) -> [NativeF64Bits; 2] {
+    pub fn ares_curtain_modifiers(&self) -> [NativeF64Bits; 2] {
         self.curtain_modifiers
     }
 
-    pub(crate) fn crew_rules(&self) -> &crate::rules::ares_crew::CrewTypeRules {
+    pub fn crew_rules(&self) -> &crate::rules::ares_crew::CrewTypeRules {
         &self.crew
     }
 
@@ -218,7 +277,8 @@ impl ObjectType {
     }
 
     /// The type's TechnoTypeExt combat and movement keys.
-    pub(crate) fn techno_combat(&self) -> &crate::rules::ares_techno_type::AresTechnoTypeRules {
+    #[inline]
+    pub fn techno_combat(&self) -> &crate::rules::ares_techno_type::AresTechnoTypeRules {
         &self.techno_combat
     }
 
@@ -226,7 +286,7 @@ impl ObjectType {
     /// (list 0, also `Prerequisite.List0=`), then `Prerequisite.List1=` on.
     /// A human needs any one of them on the map (`PrerequisitesMet @
     /// 10021CA0`); the planner any one among its types (`10021C50`).
-    pub(crate) fn ares_prerequisite_lists(
+    pub fn ares_prerequisite_lists(
         &self,
     ) -> impl Iterator<Item = &[crate::rules::prerequisite::Prerequisite]> {
         std::iter::once(self.prerequisite.as_slice()).chain(
@@ -245,7 +305,7 @@ impl ObjectType {
         self.techno_combat = rules.clone();
     }
 
-    pub(crate) fn cloak_power(&self) -> &crate::rules::ares_cloak_power::CloakPowerTypeRules {
+    pub fn cloak_power(&self) -> &crate::rules::ares_cloak_power::CloakPowerTypeRules {
         &self.cloak_power
     }
 
@@ -271,7 +331,7 @@ impl ObjectType {
 
     /// The cloak (`false`) or decloak (`true`) sound override, `None` when
     /// unset. Hooks70380A/70375B use it before their Rules fallbacks.
-    pub(crate) fn cloak_sound_override(&self, decloak: bool) -> Option<Option<&str>> {
+    pub fn cloak_sound_override(&self, decloak: bool) -> Option<Option<&str>> {
         self.cloak_sounds[usize::from(decloak)]
             .as_ref()
             .map(|cue| cue.as_deref())
@@ -290,7 +350,7 @@ impl ObjectType {
 
     /// Installed Ares GetSelectionGroupID1003DB30: an empty override uses
     /// the type's stored ID, not its localized name or another type's group.
-    pub(crate) fn type_selection_key(&self) -> &str {
+    pub fn type_selection_key(&self) -> &str {
         if self.selection_group.is_empty() {
             &self.id
         } else {
@@ -319,9 +379,7 @@ impl ObjectType {
         }
     }
 
-    pub(crate) fn script_conversion(
-        &self,
-    ) -> Option<&crate::rules::superweapon_type::DeliveryType> {
+    pub fn script_conversion(&self) -> Option<&crate::rules::superweapon_type::DeliveryType> {
         self.convert_script.as_ref()
     }
 
@@ -331,7 +389,7 @@ impl ObjectType {
     }
 
     /// Ares conversion1004380E..10043839 selects the optional secondary ROT.
-    pub(crate) fn secondary_turn_rate(&self) -> i32 {
+    pub fn secondary_turn_rate(&self) -> i32 {
         self.turret_rot_override.unwrap_or(self.turret_rot)
     }
 
@@ -353,23 +411,23 @@ impl ObjectType {
     }
 
     /// TechnoTypeExt `Chronoshift.Allow`/`.IsVehicle`/`.Crushable`.
-    pub(crate) fn ares_chronoshift(&self) -> crate::rules::superweapon_influence::ChronoshiftRules {
+    pub fn ares_chronoshift(&self) -> crate::rules::superweapon_influence::ChronoshiftRules {
         self.chronoshift
     }
 
-    pub(crate) fn hunter_seeker_ignored(&self) -> bool {
+    pub fn hunter_seeker_ignored(&self) -> bool {
         self.hunter_seeker_ignore
     }
 
-    pub(crate) fn designator_range(&self) -> Option<i32> {
+    pub fn designator_range(&self) -> Option<i32> {
         self.designator_range
     }
 
-    pub(crate) fn inhibitor_range(&self) -> Option<i32> {
+    pub fn inhibitor_range(&self) -> Option<i32> {
         self.inhibitor_range
     }
 
-    pub(crate) fn surface_conversion(
+    pub fn surface_conversion(
         &self,
         water: bool,
     ) -> Option<&crate::rules::superweapon_type::DeliveryType> {
@@ -423,13 +481,11 @@ impl ObjectType {
     }
 
     /// Ares `Saboteur=` ([`Self::saboteur`] field doc).
-    pub(crate) const fn saboteur(&self) -> bool {
+    pub const fn saboteur(&self) -> bool {
         self.saboteur
     }
 
-    pub(crate) fn infiltration_rules(
-        &self,
-    ) -> &crate::rules::ares_infiltration::InfiltrationTypeRules {
+    pub fn infiltration_rules(&self) -> &crate::rules::ares_infiltration::InfiltrationTypeRules {
         &self.infiltration
     }
 
@@ -446,9 +502,8 @@ impl ObjectType {
     }
 
     /// Ares BuildingTypeExt rubble and repair keys (`rules::ares_building_type`).
-    pub(crate) fn building_type_ext(
-        &self,
-    ) -> &crate::rules::ares_building_type::BuildingTypeExtRules {
+    #[inline]
+    pub fn building_type_ext(&self) -> &crate::rules::ares_building_type::BuildingTypeExtRules {
         &self.building_type_ext
     }
 
@@ -483,7 +538,7 @@ impl ObjectType {
     }
 
     /// Ares Experience.*/Promote.* (`rules::ares_veterancy`).
-    pub(crate) fn ares_veterancy(&self) -> &crate::rules::ares_veterancy::VeterancyTypeRules {
+    pub fn ares_veterancy(&self) -> &crate::rules::ares_veterancy::VeterancyTypeRules {
         &self.veterancy
     }
 
@@ -495,7 +550,7 @@ impl ObjectType {
     }
 
     /// The EVA cue a promotion to veteran or elite queues, `None` silent.
-    pub(crate) fn promotion_eva(&self, elite: bool) -> Option<&str> {
+    pub fn promotion_eva(&self, elite: bool) -> Option<&str> {
         self.promotion_eva[usize::from(elite)].as_deref()
     }
 
@@ -504,7 +559,7 @@ impl ObjectType {
     }
 
     /// Ares BuildingTypeExt `LostEvaEvent`.
-    pub(crate) fn lost_eva(&self) -> Option<&str> {
+    pub fn lost_eva(&self) -> Option<&str> {
         self.lost_eva.as_deref()
     }
 
@@ -533,18 +588,18 @@ impl ObjectType {
     /// Ares TechnoTypeExt `EVA.Lost`: `Some(None)` is the silent -1, `None`
     /// rules read without the EVA catalog, where Initialize's seed applies
     /// (`EVA_UnitLost` for a non-building, -1 for a building).
-    pub(crate) fn unit_lost_eva(&self) -> Option<Option<&str>> {
+    pub fn unit_lost_eva(&self) -> Option<Option<&str>> {
         self.techno_combat.unit_lost_eva()
     }
 
     /// Ares BuildingTypeExt Academy.* (`rules::ares_veterancy`).
-    pub(crate) fn academy(&self) -> &crate::rules::ares_veterancy::AcademyTypeRules {
+    pub fn academy(&self) -> &crate::rules::ares_veterancy::AcademyTypeRules {
         &self.academy
     }
 
     /// Ares BuildTime.*, FactoryPlant.Multiplier and cloning
     /// (`rules::ares_production`).
-    pub(crate) fn ares_production(&self) -> &crate::rules::ares_production::ProductionTypeRules {
+    pub fn ares_production(&self) -> &crate::rules::ares_production::ProductionTypeRules {
         &self.production
     }
 
@@ -667,6 +722,7 @@ impl ObjectType {
         self.explicit_factory.clone_from(state);
     }
 
+    #[inline]
     pub fn armor_id(&self) -> crate::rules::armor::ArmorId {
         self.armor_id
     }
@@ -676,85 +732,136 @@ impl ObjectType {
     }
 
     /// Phobos `ShieldType=`: the bound `[ShieldTypes]` entry name.
-    #[cfg(feature = "phobos")]
-    pub(crate) fn shield_type(&self) -> Option<&str> {
+    pub fn shield_type(&self) -> Option<&str> {
         self.shield_type.as_deref()
     }
 
     /// Phobos `TechnoTypeExt::ImmuneToCrit`.
-    #[cfg(feature = "phobos")]
     pub fn immune_to_crit(&self) -> bool {
         self.immune_to_crit
     }
 
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
-    #[cfg(feature = "phobos")]
     pub fn veteran_crit_chance(&self) -> Option<f64> {
         self.veteran_crit_chance
     }
 
     /// Phobos extension rank abilities (`ReadAdditionalAbilities`).
-    #[cfg(feature = "phobos")]
+    #[inline]
     pub fn phobos_abilities(&self) -> &crate::rules::phobos_crit::PhobosAbilityFlags {
         &self.phobos_abilities
     }
 
     /// Phobos `DigitalDisplayTypes=`, in authored list order.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_types(&self) -> &[String] {
         &self.digital_display_types
     }
 
+    /// Phobos `PassengerDeletion.*`; `None` when the merged section configures
+    /// no positive rate.
+    pub fn phobos_passenger_deletion(
+        &self,
+    ) -> Option<&crate::rules::phobos_passenger_deletion::PassengerDeletionSettings> {
+        self.phobos_passenger_deletion.as_ref()
+    }
+
+    /// Phobos `AutoDeath.*`; `Behavior=` absent disables the mechanism.
+    #[inline]
+    pub fn phobos_auto_death(&self) -> &crate::rules::phobos_auto_death::AutoDeathTypeSettings {
+        &self.phobos_auto_death
+    }
+
+    /// Phobos `HealthBar.Permanent=`.
+    pub fn health_bar_permanent(&self) -> bool {
+        self.health_bar_permanent
+    }
+
+    /// Phobos `HealthBar.Hide=`.
+    pub fn health_bar_hide(&self) -> bool {
+        self.health_bar_hide
+    }
+
+    /// Phobos `HealthBar.HidePips=`.
+    pub fn health_bar_hide_pips(&self) -> bool {
+        self.health_bar_hide_pips
+    }
+
+    /// Phobos `HealthBar.Permanent.PipScale=`.
+    pub fn health_bar_permanent_pip_scale(&self) -> bool {
+        self.health_bar_permanent_pip_scale
+    }
     /// Phobos `AttachEffect.AttachTypes`, in authored list order.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_attach_types(&self) -> &[String] {
         &self.attach_effect_attach_types
     }
 
     /// Phobos `AttachEffect.DurationOverrides`, paired by index with
     /// [`Self::attach_effect_attach_types`]; the last value covers the rest.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_duration_overrides(&self) -> &[i32] {
         &self.attach_effect_duration_overrides
     }
 
     /// Phobos `AttachEffect.Delays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_delays(&self) -> &[i32] {
         &self.attach_effect_delays
     }
 
     /// Phobos `AttachEffect.InitialDelays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_initial_delays(&self) -> &[i32] {
         &self.attach_effect_initial_delays
     }
 
     /// Phobos `AttachEffect.RecreationDelays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_recreation_delays(&self) -> &[i32] {
         &self.attach_effect_recreation_delays
     }
 
     /// Phobos `DigitalDisplay.Disable=`.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_disable(&self) -> bool {
         self.digital_display_disable
     }
 
     /// Phobos `TechnoTypeExt::OpenTopped_UseTransportRangeModifiers`;
     /// `None` inherits `[General] OpenTopped.UseTransportRangeModifiers`.
-    #[cfg(feature = "phobos")]
     pub fn open_topped_use_transport_range_modifiers(&self) -> Option<bool> {
         self.open_topped_use_transport_range_modifiers
     }
 
+    /// Phobos `TechnoTypeExt::OpenTopped_CheckTransportDisableWeapons`;
+    /// `None` inherits `[General] OpenTopped.CheckTransportDisableWeapons`.
+    pub fn open_topped_check_transport_disable_weapons(&self) -> Option<bool> {
+        self.open_topped_check_transport_disable_weapons
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingOccupyDamageMult`; `None` inherits
+    /// `[CombatDamage] OccupyDamageMultiplier=`.
+    pub fn occupy_damage_multiplier(&self) -> Option<f32> {
+        self.occupy_damage_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingBunkerDamageMult`; `None` inherits
+    /// `[CombatDamage] BunkerDamageMultiplier=`.
+    pub fn bunker_damage_multiplier(&self) -> Option<f32> {
+        self.bunker_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`; `None` inherits
+    /// `[CombatDamage] OpenToppedDamageMultiplier=`.
+    pub fn open_topped_damage_multiplier(&self) -> Option<f32> {
+        self.open_topped_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTransport_DamageMultiplier`; `None` inherits
+    /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
+    pub fn open_transport_damage_multiplier(&self) -> Option<f32> {
+        self.open_transport_damage_multiplier
+    }
+
     /// Phobos `DigitalDisplay.Health.FakeAtDisguise=`, `None` when inheriting.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_health_fake_at_disguise(&self) -> Option<bool> {
         self.digital_display_health_fake_at_disguise
     }
@@ -808,7 +915,7 @@ impl ObjectType {
         self.voxel_shadow_index
     }
 
-    pub(crate) fn set_voxel_shadow_index(&mut self, index: i32) {
+    pub fn set_voxel_shadow_index(&mut self, index: i32) {
         self.voxel_shadow_index = index;
     }
 
@@ -820,7 +927,7 @@ impl ObjectType {
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`, unset when the key is
     /// absent.
     #[cfg(feature = "phobos")]
-    pub(crate) const fn infantry_auto_deploy(&self) -> Option<bool> {
+    pub const fn infantry_auto_deploy(&self) -> Option<bool> {
         self.infantry_auto_deploy
     }
 
@@ -837,12 +944,12 @@ impl ObjectType {
     }
 
     /// Phobos `TechnoTypeExt::LaserTargetColor`, unset when the key is absent.
-    pub(crate) const fn laser_target_color(&self) -> Option<i32> {
+    pub const fn laser_target_color(&self) -> Option<i32> {
         self.laser_target_color
     }
 
     /// Phobos `TechnoTypeExt::AirstrikeLineColor`, unset when the key is absent.
-    pub(crate) const fn airstrike_line_color(&self) -> Option<[u8; 3]> {
+    pub const fn airstrike_line_color(&self) -> Option<[u8; 3]> {
         self.airstrike_line_color
     }
 
@@ -868,7 +975,7 @@ impl ObjectType {
         self.building_upgrade = upgrade;
     }
 
-    pub(crate) const fn carries_crate(&self) -> bool {
+    pub const fn carries_crate(&self) -> bool {
         self.carries_crate
     }
 
@@ -907,26 +1014,26 @@ impl ObjectType {
     }
 
     #[cfg(feature = "phobos")]
-    pub(crate) const fn power_plant_enhancer_amount(&self) -> i32 {
+    pub const fn power_plant_enhancer_amount(&self) -> i32 {
         self.power_plant_enhancer_amount
     }
 
     #[cfg(feature = "phobos")]
-    pub(crate) const fn power_plant_enhancer_factor(&self) -> f32 {
+    pub const fn power_plant_enhancer_factor(&self) -> f32 {
         self.power_plant_enhancer_factor
     }
 
     /// Signed `PowerPlantEnhancer.MaxCount`; a non-positive value means no
     /// per-type limit.
     #[cfg(feature = "phobos")]
-    pub(crate) const fn power_plant_enhancer_max_count(&self) -> i32 {
+    pub const fn power_plant_enhancer_max_count(&self) -> i32 {
         self.power_plant_enhancer_max_count
     }
 
     /// `PowerPlant.DamageFactor`, the multiplier on the health-driven output
     /// loss; 1.0 is the stock curve.
     #[cfg(feature = "phobos")]
-    pub(crate) const fn power_plant_damage_factor(&self) -> f64 {
+    pub const fn power_plant_damage_factor(&self) -> f64 {
         self.power_plant_damage_factor
     }
 
@@ -1072,7 +1179,7 @@ impl ObjectType {
             .filter(move |sound| i32::from(sound.action) == action)
     }
 
-    pub(crate) fn project_infantry_infiltration(&mut self, flags: InfantryInfiltration) {
+    pub fn project_infantry_infiltration(&mut self, flags: InfantryInfiltration) {
         self.infiltrate = flags.infiltrate;
         self.c4 = flags.c4;
         self.engineer = flags.engineer;
@@ -1174,7 +1281,7 @@ impl ObjectType {
         FactoryType::from_rtti(self.factory_rtti)
     }
 
-    pub(crate) fn target_coord_offset(&self) -> [i32; 3] {
+    pub fn target_coord_offset(&self) -> [i32; 3] {
         self.target_coord_offset
     }
 
@@ -1253,7 +1360,7 @@ impl ObjectType {
     }
 
     /// Ares `VoiceRepair`, see [`Self::ares_voice_repair`]'s field.
-    pub(crate) fn ares_voice_repair(&self) -> Option<&str> {
+    pub fn ares_voice_repair(&self) -> Option<&str> {
         self.ares_voice_repair.as_deref()
     }
 
@@ -1288,7 +1395,7 @@ impl ObjectType {
         &self.secret_lab
     }
 
-    pub(crate) fn set_secret_lab(&mut self, rules: crate::rules::secret_lab::SecretLabRules) {
+    pub fn set_secret_lab(&mut self, rules: crate::rules::secret_lab::SecretLabRules) {
         self.secret_lab = rules;
     }
 
@@ -1346,19 +1453,19 @@ impl ObjectType {
         }
     }
 
-    pub(crate) fn promotion_sound_override(&self, elite: bool) -> Option<Option<&str>> {
+    pub fn promotion_sound_override(&self, elite: bool) -> Option<Option<&str>> {
         self.promotion_sounds[usize::from(elite)]
             .as_ref()
             .map(|cue| cue.as_deref())
     }
 
-    pub(crate) fn vehicle_thief_sound(&self, leaving: bool) -> Option<&str> {
+    pub fn vehicle_thief_sound(&self, leaving: bool) -> Option<&str> {
         self.vehicle_thief_sounds[usize::from(leaving)].as_deref()
     }
 
     /// Every sound name this type's own fields hold, for the set's
     /// sound-name table (`RuleSet::rebuild_sound_names`).
-    pub(crate) fn sound_names(&self) -> impl Iterator<Item = &str> {
+    pub fn sound_names(&self) -> impl Iterator<Item = &str> {
         let lists = [
             &self.voice_select,
             &self.voice_select_enslaved,
@@ -1443,6 +1550,7 @@ impl ObjectType {
     /// `WEAPON_SLOT_COUNT`. Ares TechnoTypeClass_LoadFromINI_Weapons1
     /// (10042570, hook 0x7128C0) replaces the stock WeaponN block with
     /// LoadWeapons 10040020, which `native_processing::WeaponSlots` ports.
+    #[inline]
     pub fn weapon_record_count(&self) -> usize {
         self.weapon_list.len()
     }
@@ -1453,11 +1561,13 @@ impl ObjectType {
     /// `Primary=` to the same `+0x898`, so the `TurretCount` branch is decided
     /// while Rules are processed (`native_processing::WeaponSlots`); no reader
     /// has to know which INI keys a type authored.
+    #[inline]
     pub fn weapon_at(&self, index: usize) -> Option<&str> {
         self.weapon_list.get(index).and_then(|slot| slot.as_deref())
     }
 
     /// `EliteWeapon[index]` (`TechnoTypeClass+0xA94 + index*0x1C`).
+    #[inline]
     pub fn elite_weapon_at(&self, index: usize) -> Option<&str> {
         self.elite_weapon_list
             .get(index)
@@ -1470,6 +1580,7 @@ impl ObjectType {
     /// `native_processing::WeaponSlots`. Read it as the native field, not as
     /// "the `Primary=` key": for `[SREF]` and `[YAGGUN]` it holds the
     /// `Weapon1=` weapon even though neither section authors a live `Primary=`.
+    #[inline]
     pub fn primary(&self) -> Option<&str> {
         self.weapon_at(WEAPON_SLOT_PRIMARY)
     }
@@ -1567,12 +1678,12 @@ impl ObjectType {
     /// ReadOwners4750D0 / Type reader714531: absent/empty ReadString keeps
     /// the constructor's -1 (711633), but nonempty comma-only input writes0.
     /// CanBuild4F79E4 and FirstBuildable505230 both test this raw mask.
-    pub(crate) fn required_houses_mask(&self, rules: &crate::rules::ruleset::RuleSet) -> u32 {
+    pub fn required_houses_mask(&self, rules: &crate::rules::ruleset::RuleSet) -> u32 {
         self.house_masks(rules).required
     }
 
     /// `ForbiddenHouses=` as a House-type mask (CanBuild4F7A7D).
-    pub(crate) fn forbidden_houses_mask(&self, rules: &crate::rules::ruleset::RuleSet) -> u32 {
+    pub fn forbidden_houses_mask(&self, rules: &crate::rules::ruleset::RuleSet) -> u32 {
         self.house_masks(rules).forbidden
     }
 
@@ -1596,7 +1707,7 @@ impl ObjectType {
     /// The type's weapon records as its RuleSet resolved them; reads go
     /// through `RuleSet::resolved_weapon`, which checks the resolving set.
     #[inline]
-    pub(crate) fn resolved_weapons(&self) -> &crate::rules::ruleset::TypeWeapons {
+    pub fn resolved_weapons(&self) -> &crate::rules::ruleset::TypeWeapons {
         &self.resolved_weapons
     }
 
@@ -1612,16 +1723,13 @@ impl ObjectType {
     }
 
     /// Store `debris_types` resolved against the current `[VoxelAnims]`.
-    pub(crate) fn project_resolved_debris(
-        &mut self,
-        debris: crate::rules::ruleset::ResolvedDebris,
-    ) {
+    pub fn project_resolved_debris(&mut self, debris: crate::rules::ruleset::ResolvedDebris) {
         self.resolved_debris = debris;
     }
 
     /// The ART `SiloDamage=` [`crate::rules::ruleset::RuleSet`] projected;
     /// debug builds compare it with a fresh resolution against `rules`' ART.
-    pub(crate) fn silo_damage(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+    pub fn silo_damage(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         debug_assert!(
             !crate::util::debug_checks::live_read_check_enabled()
                 || self.silo_damage == self.art_silo_damage(rules.art()),
@@ -1634,13 +1742,15 @@ impl ObjectType {
     /// Whether occupants fire from this building: `CanOccupyFire=`
     /// (`+0x157C`), or in RA2 Mode, which has no such key, always
     /// ([`Self::ra2_occupy_fire`]). `IsOccupied` and GetFireError's B1 read it.
-    pub(crate) fn occupants_fire(&self) -> bool {
+    #[inline]
+    pub fn occupants_fire(&self) -> bool {
         self.can_occupy_fire || self.ra2_occupy_fire
     }
 
     /// An infantry garrison built as a base defense. The stock YR rules
     /// give this combination to the Soviet Battle Bunker.
-    pub(crate) fn is_battle_bunker(&self) -> bool {
+    #[inline]
+    pub fn is_battle_bunker(&self) -> bool {
         self.is_base_defense
             && self.can_be_occupied
             && self.can_occupy_fire
@@ -1686,7 +1796,7 @@ impl ObjectType {
 
     /// BuildingType::ReadINI at 0x0046108A negates a negative `Power=`
     /// into the signed drain dword. INT_MIN stays negative on x86.
-    pub(crate) fn power_drain(&self) -> i32 {
+    pub fn power_drain(&self) -> i32 {
         if self.power < 0 {
             self.power.wrapping_neg()
         } else {

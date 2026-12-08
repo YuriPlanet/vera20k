@@ -51,7 +51,7 @@ pub const CELL_CENTER_LEPTON_I32: i32 = 128;
 /// It is load-bearing that both helpers carry it: pulling the tile helper down
 /// to the original's absolute row without pulling this one down in the same
 /// edit re-opens the half-tile bug this constant was added to close.
-pub(crate) const WORLD_ROW_BIAS_PX: i32 = 15;
+pub const WORLD_ROW_BIAS_PX: i32 = 15;
 
 /// Raw-bit scale of the I16F16 sub-cell representation.
 const SIM_FIXED_SCALE: i64 = 1 << 16;
@@ -118,7 +118,7 @@ pub const fn lepton_to_cell_packed(v: i32) -> i16 {
 /// The remainder is signed too: -257 is cell -1 plus -1 lepton, not cell0+255.
 /// The packed word intentionally wraps outside the native signed-cell domain;
 /// callers retaining an arbitrary absolute coordinate must keep that coordinate.
-pub(crate) fn split_lepton_axis(leptons: i32) -> (u16, SimFixed) {
+pub fn split_lepton_axis(leptons: i32) -> (u16, SimFixed) {
     let cell = lepton_to_cell(leptons);
     (
         cell as i16 as u16,
@@ -198,6 +198,7 @@ const GROUND_SLOPE_RECORDS: [(i32, i32, i32, i32, i32); 21] =
 ///
 /// Residual kept outside this pure evaluator: the conditional placed-TMP
 /// lifecycle that applies per-subtile `+0x28` to CellClass Level.
+#[inline]
 pub fn ground_height_leptons(
     level_byte: u8,
     slope: u8,
@@ -322,7 +323,7 @@ pub fn absolute_leptons_to_screen(
 /// Compose a native signed CellStruct word and subcell offset before chopping
 /// fractional leptons. This is the shared inverse for packed cell packets;
 /// the original absolute coordinate remains authoritative when one is retained.
-pub(crate) fn absolute_lepton_axis(cell: u16, sub_cell: SimFixed) -> i32 {
+pub fn absolute_lepton_axis(cell: u16, sub_cell: SimFixed) -> i32 {
     let absolute_fixed =
         i64::from(cell as i16) * 256 * SIM_FIXED_SCALE + i64::from(sub_cell.to_bits());
     (absolute_fixed / SIM_FIXED_SCALE) as i32

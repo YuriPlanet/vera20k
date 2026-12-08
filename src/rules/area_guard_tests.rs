@@ -46,7 +46,7 @@ pub fn voice_overrides(case: &Value) -> IniFile {
     IniFile::from_str(&text)
 }
 
-pub(crate) fn fixture_rules(corpus: &Value, case: &Value) -> RuleSet {
+pub fn fixture_rules(corpus: &Value, case: &Value) -> RuleSet {
     let mut layers = physical_layers(corpus);
     layers.push(RulesLayerKind::Scenario, voice_overrides(case));
     project(&layers, &catalog(corpus))
@@ -90,7 +90,7 @@ fn physical_layers(corpus: &Value) -> RulesLayerStack {
     layers
 }
 
-fn assert_voices(rules: &RuleSet, type_name: &str, expected: &Value, context: &str) {
+pub fn assert_voices(rules: &RuleSet, type_name: &str, expected: &Value, context: &str) {
     let actual = &rules.object(type_name).unwrap().voice_special_attack;
     assert_eq!(json!(actual.len()), expected["count"], "{context}");
     assert_eq!(json!(actual), expected["names"], "{context}");
@@ -191,54 +191,6 @@ fn guard_sound_reader_matches_native_registered_name_and_failed_lookup_retention
             row["after"]["name"],
             "{context}"
         );
-    }
-}
-
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn area_guard_sound_inputs_match_full_retail_battle_production_reader() {
-    let Some(retail) = super::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let corpus = native();
-    let last = corpus["retail"]["layers"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap();
-    assert_eq!(
-        json!(retail.rules.general.guard_sound),
-        last["guard"]["name"]
-    );
-    for name in ["MTNK", "E1"] {
-        assert_voices(
-            &retail.rules,
-            name,
-            &last["voices"][name],
-            "Hills/Battle production reader",
-        );
-    }
-    let Some((_, assets)) = super::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    for (name, hash) in [
-        ("RULESMD.INI", &corpus["retail"]["layers"][0]["sha256"]),
-        ("SOUNDMD.INI", &corpus["retail"]["sound_registry"]["sha256"]),
-    ] {
-        let bytes = assets.load_file_from_mix(name).unwrap().bytes;
-        assert_eq!(
-            crate::util::sha256::sha256_hex(&bytes),
-            hash.as_str().unwrap(),
-            "{name}"
-        );
-    }
-    let audio = super::audio_sources::AudioDefinitions::select(&assets);
-    for sound in corpus["retail"]["sound_registry"]["rows"]
-        .as_array()
-        .unwrap()
-    {
-        let definition = audio.sounds().get(sound["name"].as_str().unwrap()).unwrap();
-        assert_eq!(json!(definition.sounds), sound["samples"]);
     }
 }
 

@@ -26,7 +26,7 @@ pub(crate) enum PrismForwardingMode {
 /// `Intensity` -2, `ChargeDelay` 1, both support weapon slots -1 and the
 /// Nullable limits and modifier unset.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PrismForwardingRules {
+pub struct PrismForwardingRules {
     /// Initialize ran (it seeds once, at the type's first reached read).
     initialized: bool,
     mode: PrismForwardingMode,
@@ -93,7 +93,7 @@ impl PrismForwardingRules {
     /// `targets` the Find-only read of `PrismForwarding.Targets`. Answers
     /// whether the tower is enabled, which gates the support weapon reads
     /// that follow (`10010726`).
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         type_id: &str,
@@ -154,7 +154,7 @@ impl PrismForwardingRules {
     }
 
     /// The slot `PrismForwarding.[Elite]SupportWeapon` was written to.
-    pub(crate) fn support_weapon_index(&self, elite: bool) -> i32 {
+    pub fn support_weapon_index(&self, elite: bool) -> i32 {
         if elite {
             self.elite_support_weapon_index
         } else {
@@ -171,7 +171,7 @@ impl PrismForwardingRules {
     }
 
     /// `CanAttack`: a `yes` or `attack` tower.
-    pub(crate) fn can_attack(&self) -> bool {
+    pub fn can_attack(&self) -> bool {
         matches!(
             self.mode,
             PrismForwardingMode::Yes | PrismForwardingMode::Attack
@@ -179,7 +179,7 @@ impl PrismForwardingRules {
     }
 
     /// `CanForward`: a `yes` or `forward` tower.
-    pub(crate) fn can_forward(&self) -> bool {
+    pub fn can_forward(&self) -> bool {
         matches!(
             self.mode,
             PrismForwardingMode::Yes | PrismForwardingMode::Forward
@@ -187,48 +187,48 @@ impl PrismForwardingRules {
     }
 
     /// Whether this tower may support a tower of `target_type`.
-    pub(crate) fn targets(&self, target_type: &str) -> bool {
+    pub fn targets(&self, target_type: &str) -> bool {
         self.targets
             .iter()
             .any(|target| target.eq_ignore_ascii_case(target_type))
     }
 
     /// `GetMaxFeeds`, over `PrismSupportMax=`.
-    pub(crate) fn max_feeds(&self, prism_support_max: i32) -> i32 {
+    pub fn max_feeds(&self, prism_support_max: i32) -> i32 {
         self.max_feeds.unwrap_or(prism_support_max)
     }
 
     /// `GetMaxNetworkSize`, over `PrismSupportMax=`.
-    pub(crate) fn max_network_size(&self, prism_support_max: i32) -> i32 {
+    pub fn max_network_size(&self, prism_support_max: i32) -> i32 {
         self.max_network_size.unwrap_or(prism_support_max)
     }
 
-    pub(crate) fn max_chain_length(&self) -> i32 {
+    pub fn max_chain_length(&self) -> i32 {
         self.max_chain_length
     }
 
     /// `GetSupportModifier`, over `PrismSupportModifier=`.
-    pub(crate) fn support_modifier(&self, prism_support_modifier: i32) -> i32 {
+    pub fn support_modifier(&self, prism_support_modifier: i32) -> i32 {
         self.support_modifier.unwrap_or(prism_support_modifier)
     }
 
-    pub(crate) fn damage_add(&self) -> i32 {
+    pub fn damage_add(&self) -> i32 {
         self.damage_add
     }
 
-    pub(crate) fn intensity(&self) -> i32 {
+    pub fn intensity(&self) -> i32 {
         self.intensity
     }
 
-    pub(crate) fn charge_delay(&self) -> i32 {
+    pub fn charge_delay(&self) -> i32 {
         self.charge_delay
     }
 
-    pub(crate) fn to_allies(&self) -> bool {
+    pub fn to_allies(&self) -> bool {
         self.to_allies
     }
 
-    pub(crate) fn break_support(&self) -> bool {
+    pub fn break_support(&self) -> bool {
         self.break_support
     }
 }

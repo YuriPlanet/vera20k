@@ -53,14 +53,22 @@ pub(super) struct EmpState {
     sparkle: Option<u64>,
     last_mission: i32,
 }
+const DEFAULT_EMP_STATE: EmpState = EmpState {
+    remaining: 0,
+    sparkle: None,
+    last_mission: -1,
+};
+
 impl Default for EmpState {
     fn default() -> Self {
         // Installed TechnoExt constructor10042D20/10042D27.
-        Self {
-            remaining: 0,
-            sparkle: None,
-            last_mission: -1,
-        }
+        DEFAULT_EMP_STATE
+    }
+}
+
+impl crate::util::sparse::SparseDefault for EmpState {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_EMP_STATE
     }
 }
 impl GameEntity {
@@ -71,11 +79,14 @@ impl GameEntity {
     /// vt+0x37C IsUnderEMP: Techno `0x0070EFD0` reads `+0x504 > 0`, and the
     /// Unit override `0x00746C90` also answers yes while the Unit's death
     /// counter (`+0x6D8`) runs.
-    pub fn is_under_emp(&self) -> bool {
+    pub fn is_under_emp(
+        &self,
+        unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    ) -> bool {
         Self::under_emp(
             self.emp.remaining,
             (self.category() == crate::map::entities::EntityCategory::Unit)
-                .then_some(self.unit_death_counter.get()),
+                .then_some(unit_death_counter.get()),
         )
     }
     /// Firestorm 2.0 `Is_Immobilized` (vt+0x2A4), the ancestor of vt+0x37C:
@@ -83,8 +94,12 @@ impl GameEntity {
     /// (`+0x370`) runs, else the Techno body `0x006321A0` (EMP). Only the
     /// Firestorm consumers read it: Can_Fire, Can_Player_Move/Fire, the
     /// deploy admissions, Walk's step, recloaking and the lead-object ranker.
-    pub fn is_immobilized(&self, frame: i32) -> bool {
-        self.is_under_emp() || self.is_webbed(frame)
+    pub fn is_immobilized(
+        &self,
+        frame: i32,
+        unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    ) -> bool {
+        self.is_under_emp(unit_death_counter) || self.is_webbed(frame)
     }
     /// [`Self::is_under_emp`] from the raw counters: `+0x504` and, for a
     /// Unit, `+0x6D8`.
@@ -93,7 +108,9 @@ impl GameEntity {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_emp_remaining_for_test(&mut self, remaining: i32) {
-        self.emp.remaining = remaining;
+        if self.emp.remaining != remaining {
+            self.emp.remaining = remaining;
+        }
     }
     pub(crate) fn emp_sparkle(&self) -> Option<u64> {
         self.emp.sparkle
@@ -119,7 +136,9 @@ impl GameEntity {
     }
     /// EnableEMPEffect2 saves the mission DisableEMPEffect2 restores.
     pub(crate) fn remember_emp_last_mission(&mut self, raw: i32) {
-        self.emp.last_mission = raw;
+        if self.emp.last_mission != raw {
+            self.emp.last_mission = raw;
+        }
     }
     /// Installed IsDeactivationAdvisable10062D60, shared by the EMP and
     /// PoweredBy (`sim::powered_by`) deactivations.
@@ -127,7 +146,7 @@ impl GameEntity {
         receiver::advisable(self)
     }
     pub(crate) fn hash_emp_state<H: Hasher>(&self, hasher: &mut H) {
-        if self.emp != EmpState::default() {
+        if self.emp.is_stored() && *self.emp != DEFAULT_EMP_STATE {
             b"techno-emp-v1".hash(hasher);
             self.emp.hash(hasher);
         }
@@ -600,12 +619,14 @@ mod receiver {
                     }
                 })
                 .map(str::to_owned);
-            self.substrate
-                .entities
-                .get_mut(target)
-                .expect("live EMP target")
-                .emp
-                .remaining = remaining;
+            if remaining != old {
+                self.substrate
+                    .entities
+                    .get_mut(target)
+                    .expect("live EMP target")
+                    .emp
+                    .remaining = remaining;
+            }
             if old > 0 && remaining == 0 {
                 disable_ares_emp(
                     self.playfield_bounds(),
@@ -1588,7 +1609,9 @@ mod receiver {
         let Some(target) = substrate.entities.get_mut(unit) else {
             return;
         };
-        target.emp.remaining = remaining;
+        if remaining != 0 || target.emp.remaining != 0 {
+            target.emp.remaining = remaining;
+        }
         // getSparkleAnimType: the Type override, else General
         // EMPulseSparkles.
         let name = specific.or_else(|| {
@@ -1627,7 +1650,7 @@ mod receiver {
 
     fn retire_ares_emp_sparkle(entities: &mut EntityStore, anims: &mut AnimStore, target: u64) {
         let anim = entities
-            .get_mut(target)
+            .get_mut_if(target, |entity| entity.emp.sparkle.is_some())
             .and_then(|entity| entity.emp.sparkle.take());
         if let Some(anim) = anim.and_then(|id| anims.get_mut(id)) {
             anim.end_loops();
@@ -2138,7 +2161,7 @@ mod receiver {
                     assert_eq!(
                         [
                             victim.mission.dispatch_timer().start_frame(),
-                            victim.mission.ai_counter() as i32,
+                            sim.entities().mission_ai_counter(target).unwrap() as i32,
                             victim.mission.dispatch_timer().delay()
                         ],
                         [
@@ -2364,7 +2387,7 @@ mod receiver {
                 assert_eq!(
                     [
                         mission.dispatch_timer().start_frame(),
-                        mission.ai_counter() as i32,
+                        sim.substrate.entities.mission_ai_counter(target).unwrap() as i32,
                         mission.dispatch_timer().delay()
                     ],
                     [

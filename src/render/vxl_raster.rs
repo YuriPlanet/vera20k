@@ -15,7 +15,7 @@ use glam::{Mat3, Mat4, Vec3, Vec4};
 use crate::assets::hva_file::HvaFile;
 use crate::assets::vpl_file::VplFile;
 use crate::assets::vxl_file::{VxlFile, VxlLimb};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::map::voxel_pose::voxel_tilt_applies;
 use crate::map::voxel_pose::{
     VxlSlopeBlend, compute_slope_blend_rotation, compute_slope_rotation,
@@ -23,7 +23,7 @@ use crate::map::voxel_pose::{
     normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
 };
 use crate::render::vxl_normals;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes;
 use crate::util::native_affine as affine;
 
@@ -31,9 +31,9 @@ use crate::util::native_affine as affine;
 mod native;
 
 #[path = "vxl_shadow.rs"]
-pub(crate) mod shadow;
+pub mod shadow;
 
-pub(crate) use native::{
+pub use native::{
     BufferedVoxelRaster, NativeRaster, PreparedDraw, RasterParams, crop_fits, section_voxels,
 };
 
@@ -41,7 +41,7 @@ pub(crate) use native::{
 /// shared `depth` map when depth-tested (None draws on a clear one). Preview
 /// magnification and constructed models without encoded spans keep their
 /// explicitly separate legacy renderer.
-pub(crate) fn prepare_native_draw(
+pub fn prepare_native_draw(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
@@ -245,13 +245,13 @@ pub struct GroundPose {
     pub tunnel_tilt: Option<f32>,
     pub body_facing: u8,
     pub slope_blend: Option<VxlSlopeBlend>,
-    pub turret_offset: i32,
+    pub turret_offset: [i32; 3],
 }
 
 /// Unit73BA4C..73BC11's uncached body/turret/barrel matrices, each before
 /// HVA and after the shared camera. Secondary facing is relative to the
 /// already tilted hull, and barrel pitch retains the translated pivot.
-pub(crate) fn ground_unit_pose_matrices(
+pub fn ground_unit_pose_matrices(
     slope_type: u8,
     pose: GroundPose,
     half_sizes: [f32; 2],
@@ -271,7 +271,14 @@ pub(crate) fn ground_unit_pose_matrices(
             half_sizes,
         ),
     };
-    let translated = affine::translate_axis(body, 0, turret_offset_units(pose.turret_offset));
+    let translated = affine::translate(
+        body,
+        [
+            turret_offset_units(pose.turret_offset[0]),
+            turret_offset_units(pose.turret_offset[1]),
+            turret_offset_units(pose.turret_offset[2]),
+        ],
+    );
     let relative = i32::from(voxel_facing_step(turret_facing))
         - i32::from(voxel_facing_step(pose.body_facing));
     let (sin, cos) = crate::util::native_trig::native_sin_cos_by_step(relative)
@@ -357,7 +364,7 @@ fn projectile_voxel_angles(
     Some([heading, pitch])
 }
 
-pub(crate) fn projectile_voxel_matrix(
+pub fn projectile_voxel_matrix(
     velocity: crate::sim::projectile::ProjectileVelocity,
 ) -> Option<Mat4> {
     let [heading, pitch] = projectile_voxel_angles(velocity)?;
@@ -400,7 +407,7 @@ fn voxel_params_draw_rotation(params: &VxlRenderParams, step: u8) -> Mat4 {
 /// VERA-only, experimental (`docs/en/picture-model-art.md`): the camera-space
 /// draw matrix a body drawn through `params` takes, every locomotor arm
 /// included, for a declared model's parts.
-pub(crate) fn body_draw_matrix(params: &VxlRenderParams) -> Mat4 {
+pub fn body_draw_matrix(params: &VxlRenderParams) -> Mat4 {
     voxel_params_draw_rotation(params, voxel_facing_step(params.facing))
 }
 
@@ -479,7 +486,7 @@ fn turret_offset_units(turret_offset_leptons: i32) -> f32 {
 /// how `render_vxl` projects a voxel: `x * scale` and `-y * scale`.
 #[cfg(test)]
 pub fn turret_pivot_screen_offset(
-    turret_offset_leptons: i32,
+    turret_offset_leptons: [i32; 3],
     body_facing: u8,
     slope_type: u8,
     scale: f32,
@@ -498,18 +505,22 @@ pub fn turret_pivot_screen_offset(
 /// so a separated turret/barrel pivot cannot lead the hull to its destination
 /// slope during an in-progress transition.
 pub fn turret_pivot_screen_offset_for_slope_state(
-    turret_offset_leptons: i32,
+    turret_offset_leptons: [i32; 3],
     body_facing: u8,
     slope_type: u8,
     slope_blend: Option<VxlSlopeBlend>,
     scale: f32,
 ) -> (f32, f32) {
-    if turret_offset_leptons == 0 {
+    if turret_offset_leptons == [0; 3] {
         return (0.0, 0.0);
     }
     let chain =
         voxel_draw_rotation_for_state(slope_type, slope_blend, voxel_facing_step(body_facing));
-    let offset = Vec3::new(turret_offset_units(turret_offset_leptons), 0.0, 0.0);
+    let offset = Vec3::new(
+        turret_offset_units(turret_offset_leptons[0]),
+        turret_offset_units(turret_offset_leptons[1]),
+        turret_offset_units(turret_offset_leptons[2]),
+    );
     let disp: Vec3 = chain.transform_vector3(offset);
     (disp.x * scale, -disp.y * scale)
 }
@@ -523,14 +534,14 @@ pub fn turret_pivot_screen_offset_for_slope_state(
 /// `t`). So a barrel on an offset turret also moves by the turret rotation of
 /// `Ry * t - t`; without an offset it pitches in place.
 pub fn barrel_pivot_screen_offset(
-    turret_offset_leptons: i32,
+    turret_offset_leptons: [i32; 3],
     body_facing: u8,
     turret_facing: u8,
     slope_type: u8,
     slope_blend: Option<VxlSlopeBlend>,
     barrel_pitch: i8,
 ) -> (f32, f32) {
-    if turret_offset_leptons == 0 || barrel_pitch == 0 {
+    if turret_offset_leptons == [0; 3] || barrel_pitch == 0 {
         return (0.0, 0.0);
     }
     let slope = slope_blend.map_or_else(
@@ -540,9 +551,9 @@ pub fn barrel_pivot_screen_offset(
     let hull = affine::matrix_product(slope, voxel_body_facing(voxel_facing_step(body_facing)))
         .expect("finite voxel rotation");
     let t = hull.transform_vector3(Vec3::new(
-        turret_offset_units(turret_offset_leptons),
-        0.0,
-        0.0,
+        turret_offset_units(turret_offset_leptons[0]),
+        turret_offset_units(turret_offset_leptons[1]),
+        turret_offset_units(turret_offset_leptons[2]),
     ));
     let pitched = voxel_barrel_pitch(Mat4::IDENTITY, barrel_pitch).transform_vector3(t);
     let turret =
@@ -561,7 +572,7 @@ pub fn barrel_pivot_screen_offset(
 /// native matrices in tools/voxel_oracle/building_barrel.json bound the
 /// separate float projection to less than 0.0001 pixel roundoff.
 pub fn building_gun_screen_offsets(
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     facing: u8,
     barrel_pitch: i8,
     recoil: [f32; 2],
@@ -576,12 +587,16 @@ pub fn building_gun_screen_offsets(
 /// [`building_gun_screen_offsets`] before the camera: the B8 turret's and C0
 /// barrel's translations in voxel space, `yaw` being the facing's matrix.
 fn building_gun_translations(
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     yaw: Mat4,
     barrel_pitch: i8,
     recoil: [f32; 2],
 ) -> [Vec3; 2] {
-    let translation = yaw.transform_vector3(Vec3::new((turret_offset / 8) as f32, 0.0, 0.0));
+    let translation = yaw.transform_vector3(Vec3::new(
+        (turret_offset[0] / 8) as f32,
+        (turret_offset[1] / 8) as f32,
+        (turret_offset[2] / 8) as f32,
+    ));
     let turret = translation - yaw.x_axis.truncate() * recoil[0];
     let pitched = voxel_barrel_pitch(Mat4::IDENTITY, barrel_pitch).transform_vector3(translation);
     let barrel = translation + yaw.transform_vector3(pitched - translation)
@@ -596,8 +611,8 @@ fn building_gun_translations(
 /// ([`voxel_pitched_draw_rotation`] on level ground), each moved by
 /// [`building_gun_translations`]. A C0-only building (`has_turret` false)
 /// translates nothing, as its VXL draw does.
-pub(crate) fn building_gun_draw_matrices(
-    turret_offset: i32,
+pub fn building_gun_draw_matrices(
+    turret_offset: [i32; 3],
     facing: u8,
     barrel_pitch: i8,
     recoil: [f32; 2],
@@ -1139,7 +1154,7 @@ pub fn render_vxl_shadow(
     render_legacy_vxl_shadow(vxl, hva, params)
 }
 
-pub(crate) fn render_legacy_vxl_shadow(
+pub fn render_legacy_vxl_shadow(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
@@ -1325,7 +1340,7 @@ pub fn render_vxl(
 
 /// A voxel image rasterized on the CPU, or one for the GPU raster
 /// ([`crate::render::voxel_gpu`]) to draw where it lands.
-pub(crate) enum VoxelImage<'a> {
+pub enum VoxelImage<'a> {
     Cpu(VxlSprite),
     /// An ordinary draw: the VXL, what a CPU raster of it needs, and the
     /// native raster the GPU executes.
@@ -1373,7 +1388,7 @@ impl VoxelImage<'_> {
 
 /// [`render_vxl`] as an image for the GPU raster wherever the native raster
 /// draws it; `hd` is the CPU raster's elsewhere.
-pub(crate) fn voxel_image<'a>(
+pub fn voxel_image<'a>(
     vxl: &'a VxlFile,
     hva: Option<&'a HvaFile>,
     params: &VxlRenderParams,
@@ -1393,7 +1408,7 @@ pub(crate) fn voxel_image<'a>(
 
 /// [`render_vxl`] on the shared `depth` map when depth-tested; None draws on
 /// a clear one. The legacy fallback ignores it, and makes no HD picture.
-pub(crate) fn render_vxl_on(
+pub fn render_vxl_on(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
@@ -1695,13 +1710,23 @@ mod tests {
     }
 
     #[test]
+    fn turret_pivot_uses_all_three_axes() {
+        let x = turret_pivot_screen_offset([50, 0, 0], 0, 0, 1.0);
+        let y = turret_pivot_screen_offset([0, 50, 0], 0, 0, 1.0);
+        let z = turret_pivot_screen_offset([0, 0, 50], 0, 0, 1.0);
+        assert_ne!(x, y, "the lateral axis moves the pivot");
+        assert_ne!(x, z, "the height axis moves the pivot");
+        assert_ne!(y, z);
+    }
+
+    #[test]
     fn test_turret_pivot_rides_the_hull_tilt() {
         // The original translates the body matrix along its own X column, so
         // the pivot is a point on the tilted hull. A fixed screen-space nudge
         // cannot reproduce that: on a ramp the pivot has to move with the hull
         // it is bolted to.
-        let flat = turret_pivot_screen_offset(50, 0, 0, 1.0);
-        let ramp = turret_pivot_screen_offset(50, 0, 4, 1.0);
+        let flat = turret_pivot_screen_offset([50, 0, 0], 0, 0, 1.0);
+        let ramp = turret_pivot_screen_offset([50, 0, 0], 0, 4, 1.0);
         assert!(
             (flat.0 - ramp.0).abs() > 0.05 || (flat.1 - ramp.1).abs() > 0.05,
             "turret pivot must shift on a ramp; flat={:?} ramp={:?}",
@@ -1721,11 +1746,11 @@ mod tests {
         assert_eq!(flat, (expected_x, expected_y));
 
         // Negative offsets (stock artmd.ini ships -100 and -80) mirror the pivot.
-        let back = turret_pivot_screen_offset(-40, 0, 0, 1.0);
-        let fwd = turret_pivot_screen_offset(40, 0, 0, 1.0);
+        let back = turret_pivot_screen_offset([-40, 0, 0], 0, 0, 1.0);
+        let fwd = turret_pivot_screen_offset([40, 0, 0], 0, 0, 1.0);
         assert!((back.0 + fwd.0).abs() < 1e-4 && (back.1 + fwd.1).abs() < 1e-4);
 
-        assert_eq!(turret_pivot_screen_offset(0, 0, 0, 1.0), (0.0, 0.0));
+        assert_eq!(turret_pivot_screen_offset([0, 0, 0], 0, 0, 1.0), (0.0, 0.0));
     }
 
     /// A native row-major 3x4 matrix from its twelve binary32 words, bottom
@@ -1968,13 +1993,6 @@ mod tests {
     }
 }
 
-#[cfg(all(
-    test,
-    any(
-        tests_render_s_z,
-        tests_app_presentation_instances,
-        tests_app_presentation_render
-    )
-))]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "ship_pose_tests.rs"]
-pub(crate) mod ship_pose_tests;
+pub mod ship_pose_tests;

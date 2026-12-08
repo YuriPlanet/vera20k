@@ -111,7 +111,6 @@ fn create_overlap(rules: &RuleSet, count: usize, dog_cell: (u16, u16)) -> (Simul
 /// once, then converts/scales it for one direct receiver call. The native
 /// two-site boundary here emits 11 damage; scaling the two sites separately
 /// loses a point. Both fields come from real deployed DESO Guard/Bullet AI.
-#[cfg(not(feature = "phobos"))]
 #[test]
 fn overlapping_stock_fields_apply_one_combined_damage_packet() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -142,7 +141,6 @@ fn overlapping_stock_fields_apply_one_combined_damage_packet() {
 /// RadSiteClass::Load @ 0x0065B3F7..0x0065B40F retains the saved field
 /// and source but restarts both decay clocks with duration zero. The first
 /// ordinary resumed frame must therefore apply a level and light step.
-#[cfg(not(feature = "phobos"))]
 #[test]
 fn saved_deso_fields_decay_on_the_first_resumed_frame() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -167,7 +165,7 @@ fn saved_deso_fields_decay_on_the_first_resumed_frame() {
         &mut loaded.bridge_explosions,
         &mut loaded.metallic_debris,
         &mut loaded.terrain_speed_config,
-        (*sim.map.resolved_terrain).clone().unwrap(),
+        sim.map.resolved_terrain.clone().unwrap(),
         sim.terrain_speed_config().clone(),
         &rules,
     );
@@ -194,6 +192,7 @@ fn saved_deso_fields_decay_on_the_first_resumed_frame() {
         .iter()
         .filter_map(|event| match event {
             crate::sim::light_sources::LightingEvent::Radiation {
+                site: _,
                 center,
                 source: Some(_),
             } => Some(*center),
@@ -224,7 +223,6 @@ fn saved_deso_fields_decay_on_the_first_resumed_frame() {
 }
 
 #[test]
-#[cfg(not(feature = "phobos"))]
 fn stock_dog_survives_first_pulse_from_three_real_deso_fields() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -328,9 +326,9 @@ fn overlapping_stock_fields_preserve_serialized_bits_hash_and_decay() {
     let (scene, _) = create_overlap(&rules, 3, DOG_CELL);
     let bytes = save_codec::serialize(&scene.radiation).unwrap();
     let mut reference = Simulation::with_seed(0);
-    *reference.radiation = (*scene.radiation).clone();
+    reference.radiation = scene.radiation.clone();
     let mut restored = Simulation::with_seed(0);
-    *restored.radiation = save_codec::deserialize(&bytes).unwrap();
+    restored.radiation = save_codec::deserialize(&bytes).unwrap();
     assert_eq!(restored.state_hash(), reference.state_hash());
     let before_decay = reference.radiation.cell_level(DOG_CELL).to_bits();
     let initial_hash = reference.state_hash();

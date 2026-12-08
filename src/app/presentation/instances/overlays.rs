@@ -369,6 +369,7 @@ fn plan_effect_body(
     objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
     observations: &mut Option<Vec<super::particles::ParticleDrawObservation>>,
+    mut stats: Option<&mut super::particles::ParticleBuildStats>,
 ) {
     use crate::app::presentation::display_members::EffectKind;
     let (sim, id) = (input.sim, member.id);
@@ -382,13 +383,23 @@ fn plan_effect_body(
             }
         }
         EffectKind::ParticleSystem(_) => {
+            #[cfg(any(test, feature = "perf"))]
+            let started = stats.is_some().then(crate::util::time::Instant::now);
             if let Some(system) = sim.particle_systems().get(id) {
                 super::particles::build_particle_system_instance(
                     input, system, context, objects, order,
                 );
             }
+            #[cfg(any(test, feature = "perf"))]
+            if let (Some(stats), Some(started)) = (stats, started) {
+                stats.build_time += started.elapsed();
+            }
+            #[cfg(not(any(test, feature = "perf")))]
+            let _ = &mut stats;
         }
         EffectKind::Particle(place, _) => {
+            #[cfg(any(test, feature = "perf"))]
+            let started = stats.is_some().then(crate::util::time::Instant::now);
             if let Some((system, particle)) = sim.particle_systems().display_particle_at(id, place)
             {
                 super::particles::build_particle_instance(
@@ -399,7 +410,12 @@ fn plan_effect_body(
                     objects,
                     order,
                     observations,
+                    stats.as_deref_mut(),
                 );
+            }
+            #[cfg(any(test, feature = "perf"))]
+            if let (Some(stats), Some(started)) = (stats, started) {
+                stats.build_time += started.elapsed();
             }
         }
     }
@@ -428,7 +444,7 @@ fn passed_by_effect_plans_nothing(
     }
     let mut scratch =
         crate::app::presentation::render::draw_plan_lowering::PlannedObjects::default();
-    plan_effect_body(input, member, context, &mut scratch, order, &mut None);
+    plan_effect_body(input, member, context, &mut scratch, order, &mut None, None);
     scratch.is_empty()
 }
 
@@ -437,11 +453,28 @@ fn passed_by_effect_plans_nothing(
 /// native admission when the unsigned minimum/buffer arithmetic wraps.
 /// Prepared building slots keep their binding/light owner, but query and append
 /// only at their own encounter, even when preparation produced no visible piece.
+#[cfg(test)]
 pub(crate) fn build_display_effect_instances(
     input: &DisplayEffectInputs<'_>,
     ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
     prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
+) -> Option<Vec<super::particles::ParticleDrawObservation>> {
+    build_display_effect_instances_with_stats(
+        input,
+        ground_objects,
+        ground_order,
+        prepared_building_anims,
+        None,
+    )
+}
+
+pub(crate) fn build_display_effect_instances_with_stats(
+    input: &DisplayEffectInputs<'_>,
+    ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
+    ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
+    prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
+    mut particle_stats: Option<&mut super::particles::ParticleBuildStats>,
 ) -> Option<Vec<super::particles::ParticleDrawObservation>> {
     // The building slot anims planned ahead, each taken at its own encounter.
     let (prepared, prepared_sprites) = prepared_building_anims.into_parts();
@@ -512,6 +545,7 @@ pub(crate) fn build_display_effect_instances(
                 ground_objects,
                 ground_order,
                 &mut observations,
+                particle_stats.as_deref_mut(),
             );
             continue;
         };
@@ -726,7 +760,6 @@ pub(crate) fn build_display_effect_instances(
         // DrawIt's location takes the effect's accumulated
         // `Animation.DrawOffsetN` after admission, so the sort row and the
         // admission point keep the anim's own coordinate.
-        #[cfg(feature = "phobos")]
         let (center_x, center_y) = {
             let offset = attach_effect_draw_offset(input.frame, input.rules, anim);
             (center_x + offset[0], center_y + offset[1])
@@ -787,7 +820,20 @@ pub(crate) fn build_display_effect_instances(
         }
     }
     // Ares hook 0x6D9427: its particle records after the Air layer.
-    super::particles::build_ares_particle_draws(input, &context, ground_objects);
+    #[cfg(any(test, feature = "perf"))]
+    let ares_started = particle_stats
+        .is_some()
+        .then(crate::util::time::Instant::now);
+    super::particles::build_ares_particle_draws(
+        input,
+        &context,
+        ground_objects,
+        particle_stats.as_deref_mut(),
+    );
+    #[cfg(any(test, feature = "perf"))]
+    if let (Some(stats), Some(started)) = (particle_stats, ares_started) {
+        stats.build_time += started.elapsed();
+    }
     observations
 }
 
@@ -924,7 +970,6 @@ pub(super) fn presentation_anim_frame_count(
 /// animation: identify the effect instance that owns the anim, then sum every
 /// `Animation.DrawOffsetN` rule whose `RequiredTypes` set is satisfied. Zero
 /// for every other animation. Read only.
-#[cfg(feature = "phobos")]
 fn attach_effect_draw_offset(
     frame: &crate::app::presentation::frame::PresentationFrame,
     rules: &crate::rules::ruleset::RuleSet,
@@ -1676,7 +1721,6 @@ mod tests {
     /// Phobos `UpdateConditionalAnimDrawingLogic` accumulates every
     /// `Animation.DrawOffsetN` rule whose `RequiredTypes` is satisfied; the
     /// renderer adds that offset only to an attach-effect animation.
-    #[cfg(feature = "phobos")]
     #[test]
     fn attach_effect_draw_offset_accumulates_the_matching_rules() {
         use crate::rules::art_data::ArtRegistry;

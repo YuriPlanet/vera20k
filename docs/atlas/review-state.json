@@ -1,0 +1,415 @@
+{
+  "version": 2,
+  "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
+  "generated": "2026-12-06",
+  "files": {
+    "en/npatch.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "be1e2e84c13db3a00eafca44d45fa46f1099a125d7ba77089ba2b4763e045786",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-features.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "489d8645a4bd71241bee19135e10d6dd3462e3c5fc5f8d2f3b25b13863e1cd86",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-buildings.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "595bd2f96d7b7b7d839cef743b5d833b634c7580c86faa7ed6ec6f29650347e6",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-combat.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "ed53e1b856e9da0f251fbef98dc49827c9b8a77c4291ebe211e27ce5a9017480",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-movement-control.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "65ce19acae2b2d44a3fbd99e834edede072bb0f86ca47fabd3900e972c5d393c",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-rules-ai.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "7b55d2a7b8fe1bb94d9fe965927bfce802a43df4d3fb3f72874f48d40a9ebf02",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-ui.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "d6db9988831a316ed8df2e30b5aa31d27a4a676f8973b6311ed5ddcdc61fb7c6",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-airstrike-flare.md": {
+      "status": "ok",
+      "note": "AI review after migrating Phobos support status to front matter",
+      "hash": "7f7a54743acfc0ab1a5e88a4f87863b7af62f0fca1381e2cf2bb6bc825b5060e",
+      "updated": "2026-12-06T15:53:50Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-airstrike-targets.md": {
+      "status": "ok",
+      "note": "AI review after migrating Phobos support status to front matter",
+      "hash": "7168e55c692d93fe542b79ba90b24700be930e90b059641ab5f84cc3623ae379",
+      "updated": "2026-12-06T15:53:50Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "f07dfa9ae94f4d4954da389594cbeaecabd4cdb856b718548f8d0ab9f0d9cf8b",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-features.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "e77a495433f82fc337227df242487a5a014add08269d2a096b1f08c5b0555673",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-buildings.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "1a7578d99c1e142dc45b20a4627e6857bd6a5e0a7e3e68087b688b3b4c393f48",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-combat.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "3451a200c2eccfbd6c2307f070bb0f992d28f52427a467f5b31725d4e42b6bad",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-movement-control.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "c22a6df759dcda0d91c683b847adf6f64e6ec44b812f8927665ab64ee1841ff6",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-rules-ai.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "dc00ead460c9a67d126ad5f24b9203cb455020b2058b2ef7edbbf20ea117a917",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-ui.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "408a6ab71d59af7a5f6c26080f38fd67534f19d589e9bde07f7caf56b1b024cf",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "23ea2b6b53f77455b8b686e5db20075bad8ff3753eb0b324132b9dc9bcb736df",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-features.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "2db678b97dde81cf0d963fa4f15d6b70029ee6971bf7052cb1366d43d748c001",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-buildings.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "8bac126172033907f825a29c5d8e1715dfcf2dd31d25c790151fe99fdbcdad1d",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-combat.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "446f4cd5202b81678549a41e34678c5a1fe58d58b3e20d66b53eda99424647d0",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-movement-control.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "554997001d774441a923aedbae58c7a3e48aa42ea8f03d16fb9257b495568465",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-rules-ai.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "1e7f736c83f3f0a5baf4878ac71e494ca312dadea24a5bed19d6555b384c7b38",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-ui.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "103f6aea9f5e422664159a0ab0ec911f8a2cf9a878a47a1a39b052482e04c423",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-custom-radiation.md": {
+      "status": "ok",
+      "note": "AI review after Phobos custom radiation implementation and front matter support status",
+      "hash": "c31c0868b488a11091c9a98294a892d1384e8b3f30fecb576dbd0901743bd62c",
+      "updated": "2026-12-06T15:53:50Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-ai-dehardcode.md": {
+      "status": "ok",
+      "note": "AI review after Phobos AI dehardcoding implementation",
+      "hash": "f9f9b2dfe40ed26f384ae9fe62fbf7ab925cb6a1076760ab6230ab0153952d92",
+      "updated": "2026-12-06T16:01:13Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-parallel-ai-queues.md": {
+      "status": "ok",
+      "note": "AI review after Phobos per-category AI clone limits implementation",
+      "hash": "549439023a6c2cdb13c22c5a7f3905b7f442372d996b1aa918f6acb7876ebaf3",
+      "updated": "2026-12-06T16:08:54Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-self-heal.md": {
+      "status": "ok",
+      "note": "AI review after Phobos building-provided self-heal implementation",
+      "hash": "33adbd396873a8555ec0eabb59df2283582dbc3143fd91697d3f20b15f7b331c",
+      "updated": "2026-12-06T16:11:59Z",
+      "ai": true,
+      "human": false
+    },
+    "en/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI review against sim/crates, GameOptions, LAN options and save paths; front matter added and healing/LAN wording clarified",
+      "hash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first disclaimer kept",
+      "hash": "67b0b09f7f9c4a8aab04d70691a83fb175def2dc963e7fadcd442521cee43cf9",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first disclaimer kept",
+      "hash": "049b0f95badbd8f503e55e9e7cff6c3466a8c412530d204acde8b3ba27a2a370",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI review against sim/crates, the limit clamp and LAN/save paths; front matter added and LAN wording limited to the room box",
+      "hash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "5c501f10de5fc8aa7b9b4a0774446ee050262f2a910b59870a671281635ecec3",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "fd8795b11f211fd89d34dc1615cd36daa6c78df80ddaef0593c83b3cf2c94a75",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/webm-movies.md": {
+      "status": "ok",
+      "note": "AI review against webm_file parsing, movie lookup, playback lookahead, browser gating and the movies_webm tool; front matter added",
+      "hash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/webm-movies.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "766d4b3d7ae041fde2c5774a8cbaec925b9a463f5c3884c070d356c695398856",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/webm-movies.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "b38c3398fd41ee2c49a9e69e17f87ba3885e277ccd3cf54225cd3641b898846f",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/guard-zone.md": {
+      "status": "ok",
+      "note": "AI review against guard_zone input, support powers, targeting, render rings and hotkeys; front matter added",
+      "hash": "433e952dec5396ea2e0bbcd651a18307cd5e2193d437d1982e5c8feef04c684a",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/guard-zone.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "fbf3529ee2a3596b76f33944e89517a3e67a3d20689d1e4837141562db6e53fe",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/guard-zone.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "2ccd9ed100d20e409860749a1472c14d4563f0e53fc5a424012736fa85c193d8",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/no-harvester-auto-attack.md": {
+      "status": "ok",
+      "note": "AI review against greatest_threat, hunter_seeker, vehicle_theft, combat_aoe and ScenarioSession; front matter added",
+      "hash": "806a3c3bfcfbdcfded7bd779ccd8e1f6f4f552bcd5d61778798bee92b33ef901",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/no-harvester-auto-attack.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "c2f99d244621c582f9a33e490c5f530c16acfd3ac6a616989ca0876fb9683406",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/no-harvester-auto-attack.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "9f854201d806311035ad10a68ab32e785f428c32a4f850063a2ecb4ed7aed1f9",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/lightning-storm-concurrency.md": {
+      "status": "ok",
+      "note": "AI review against lightning_storm instances and cap, superweapon fire, AI targeting and general rules reader; front matter added",
+      "hash": "81f219f08e671ec6fa8954fded65150ced803876e4af1f3ecf76dd69a4557244",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/lightning-storm-concurrency.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "7cf5c70a56d16e114dde842fd6535073643fd517bc7ab5ea7cff51555aabc143",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/lightning-storm-concurrency.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "6dc6b855b9e68d4c51b16795d28be8c29a826e3f4b1a626e1d2ba937994b89b2",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/replay-video.md": {
+      "status": "ok",
+      "note": "AI review against the replay-video CLI, encoder, watermark, audio capture and endpoint verification; front matter added and watermark/verification wording corrected",
+      "hash": "5e36316d9cfb5366d356f1797bb6b2de2195dc2b3eccefa7f420a72f4ce20bc8",
+      "updated": "2026-12-08T15:18:45Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/replay-video.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "ed52055351fc42c3be003a6955183d1836314dd81f733511512b9c5ab5251db5",
+      "updated": "2026-12-08T15:18:45Z",
+      "ai": true,
+      "human": false
+    },
+    "de/replay-video.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "09054867030b44a4d15f54e8fa97aaa24e4980217feca99a111ee44f90d0d9d8",
+      "updated": "2026-12-08T15:18:45Z",
+      "ai": true,
+      "human": false
+    },
+    "en/ai-mass-team-phase.md": {
+      "status": "ok",
+      "note": "AI review against HouseState::set_difficulty, team_phase, AI activation and retail TeamDelays tests; front matter added and phase/production wording clarified",
+      "hash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
+      "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/ai-mass-team-phase.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "143932ffce738da3fbd4aa4c6328079a06b2f7eda719a115a7d76f648b5e86df",
+      "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/ai-mass-team-phase.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4",
+      "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    }
+  }
+}

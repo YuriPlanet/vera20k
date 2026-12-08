@@ -373,19 +373,22 @@ fn original_unit_fire_update_rows() {
             .expect("spawn GTNK");
         {
             let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.gattling = GattlingState::from_fields(
+            *entity.gattling = GattlingState::from_fields(
                 i32_of(&field("unit", "stage")),
                 i32_of(&field("unit", "value")),
                 int(&field("unit", "latch")) != 0,
             );
-            entity
-                .turret_anim_frame
-                .set_for_test(i32_of(&field("unit", "turret_anim")));
+            let id = entity.stable_id();
             if elite_of(&field("unit", "veterancy")) {
                 entity.veterancy.set_elite();
             }
+            sim.substrate
+                .entities
+                .turret_anim_frame_mut_for_test(id)
+                .unwrap()
+                .set_for_test(i32_of(&field("unit", "turret_anim")));
         }
-        *sim.main_rng = SimRng::new(0x2A61);
+        sim.main_rng = SimRng::new(0x2A61);
         sim.sound_events.clear_for_test();
         let mut probe = SimRng::new(0x2A61);
         sim.unit_fire_update_tail(
@@ -411,7 +414,13 @@ fn original_unit_fire_update_rows() {
             "{name}: latch"
         );
         assert_eq!(
-            i64::from(entity.turret_anim_frame.frame()),
+            i64::from(
+                sim.substrate
+                    .entities
+                    .turret_anim_frame(entity.stable_id())
+                    .unwrap()
+                    .frame()
+            ),
             int(&row["turret_anim"]),
             "{name}: +0x148"
         );
@@ -559,7 +568,7 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
     );
     {
         let tank = spin.sim.substrate.entities.get_mut(spin.tank).unwrap();
-        tank.gattling = GattlingState::from_fields(2, 600, true);
+        *tank.gattling = GattlingState::from_fields(2, 600, true);
         tank.navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(hover)));
         tank.mission.set_current_for_test(
@@ -608,7 +617,8 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
 #[test]
 fn gattling_state_round_trips_and_is_hashed() {
     let mut spin = Spin::new();
-    spin.sim
+    *spin
+        .sim
         .substrate
         .entities
         .get_mut(spin.tank)
@@ -625,7 +635,7 @@ fn gattling_state_round_trips_and_is_hashed() {
     assert_eq!((tank.gattling.stage(), tank.gattling.value()), (1, 321));
     assert!(!tank.gattling.report_latch());
     let hashed = restored.state_hash();
-    restored
+    *restored
         .substrate
         .entities
         .get_mut(spin.tank)
@@ -678,7 +688,8 @@ fn npatch_sale_stops_a_looping_gattling_report() {
     let id = sim
         .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
         .expect("spawn GTNK");
-    sim.substrate.entities.get_mut(id).unwrap().gattling = GattlingState::from_fields(1, 600, true);
+    *sim.substrate.entities.get_mut(id).unwrap().gattling =
+        GattlingState::from_fields(1, 600, true);
     gattling_stop_sale_loop(&mut sim.substrate.entities, &mut sim.sound_events, id);
     assert!(
         !sim.substrate
@@ -693,4 +704,80 @@ fn npatch_sale_stops_a_looping_gattling_report() {
         crate::sim::world::SimSoundEvent::GattlingLoopRelease { owner }
             if *owner == crate::sim::combat::gattling::gattling_sound_owner(id)
     )));
+}
+
+/// VERA improvement (`[General] StopSoldGattlingSound=`, default true) and
+/// NPatch (#2970): `begin_selling` releases a latched Gatling report loop by
+/// default, leaves it latched when `StopSoldGattlingSound=no`, and still
+/// releases it when `NPatch=yes` overrides `=no`.
+#[test]
+fn gattling_sale_switch_controls_immediate_report_loop_release() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::building_construction::BuildingDown;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::production::begin_selling;
+
+    let run = |general_line: &str, npatch: bool| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n{general_line}\
+             [BuildingTypes]\n0=YAGNTC\n\
+             [YAGNTC]\nStrength=600\nIsGattling=yes\nWeaponCount=2\n\
+             Weapon1=GattGun\nWeapon2=GattGun\nWeaponStages=1\n\
+             Stage1=100\nRateUp=1\nRateDown=1\n\
+             [GattGun]\nDamage=10\nROF=10\nRange=5\n"
+        )))
+        .expect("gatling building rules");
+        if npatch {
+            rules.set_npatch_fixes_for_test(true);
+        }
+        let mut sim = crate::sim::world::Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, true, 0, 10));
+        let id = sim
+            .spawn_object("YAGNTC", "Americans", 10, 10, 0, &rules)
+            .expect("spawn YAGNTC");
+        *sim.substrate.entities.get_mut(id).unwrap().gattling =
+            GattlingState::from_fields(1, 600, true);
+        sim.sound_events.clear_for_test();
+        begin_selling(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &rules,
+            id,
+            BuildingDown::commenced(0, false),
+        );
+        let latched = sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .gattling
+            .report_latched();
+        let released = sim.sound_events.iter().any(|event| {
+            matches!(
+                event,
+                crate::sim::world::SimSoundEvent::GattlingLoopRelease { owner }
+                    if *owner == crate::sim::combat::gattling::gattling_sound_owner(id)
+            )
+        });
+        (latched, released)
+    };
+
+    assert_eq!(run("", false), (false, true), "default stops loop on sale");
+    assert_eq!(
+        run("StopSoldGattlingSound=no\n", false),
+        (true, false),
+        "StopSoldGattlingSound=no keeps stock loop latched until limbo"
+    );
+    assert_eq!(
+        run("StopSoldGattlingSound=no\n", true),
+        (false, true),
+        "NPatch=yes still stops loop even with StopSoldGattlingSound=no"
+    );
 }

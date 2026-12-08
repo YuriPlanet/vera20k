@@ -150,7 +150,7 @@ fn posed_voxel_models_honor_the_explicit_draw_style() {
         tunnel_tilt: None,
         body_facing: 8,
         slope_blend: None,
-        turret_offset: 0,
+        turret_offset: [0; 3],
     });
     let pixels = |style| {
         plain

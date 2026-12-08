@@ -252,6 +252,31 @@ impl PlannedObjects {
         }
     }
 
+    /// The emitted ordinary body of a building, not its bib, shadow or buildup.
+    pub(crate) fn building_body(&self, object: &PlannedObjectInstance) -> Option<&SpriteInstance> {
+        let ParentSprites::Building(span) = object.sprites else {
+            return None;
+        };
+        self.sprites.building_pieces[span.range()]
+            .iter()
+            .find(|piece| piece.kind == BuildingPieceKind::Body)
+            .map(|piece| &piece.instance)
+    }
+
+    /// Adjust prepared object sprites without moving their retained Display slots.
+    pub(crate) fn visit_object_pieces_mut(
+        &mut self,
+        mut visit: impl FnMut(DrawId, &mut ObjectPieceInstance),
+    ) {
+        for object in &self.objects {
+            if let ParentSprites::Object(span) = object.sprites {
+                for piece in &mut self.sprites.pieces[span.range()] {
+                    visit(object.parent.id, piece);
+                }
+            }
+        }
+    }
+
     /// The parents, each with its own sprites, for a test to read or plan
     /// again.
     #[cfg(test)]
@@ -425,7 +450,7 @@ pub(crate) enum ObjectExtrasRun {
         group_text: std::ops::Range<u32>,
         /// Phobos digital display text: per-entry backing/glyph ranges in
         /// list order (rectangles, then glyphs).
-        digital_text: Vec<(std::ops::Range<u32>, std::ops::Range<u32>)>,
+        digital_text: Vec<(u32, std::ops::Range<u32>, std::ops::Range<u32>)>,
         /// Phobos digital display custom-SHP glyphs: catalog index and the
         /// uploaded instance index, in emission order.
         digital_shapes: Vec<(u32, u32)>,
@@ -772,13 +797,29 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                 // text: the same GAME.FNT material, drawn in list order.
                 let mut digital_text =
                     Vec::with_capacity(strip.digital_text.len() + strip.info_text.len());
-                for text in strip.digital_text.into_iter().chain(strip.info_text) {
+                for (catalog, text) in strip.digital_text {
                     let rectangles_start = lowered.extras_instances.len() as u32;
                     lowered.extras_instances.extend(text.rectangles);
                     let rectangles_end = lowered.extras_instances.len() as u32;
                     lowered.extras_instances.extend(text.text);
                     let text_end = lowered.extras_instances.len() as u32;
-                    digital_text.push((rectangles_start..rectangles_end, rectangles_end..text_end));
+                    digital_text.push((
+                        catalog,
+                        rectangles_start..rectangles_end,
+                        rectangles_end..text_end,
+                    ));
+                }
+                for text in strip.info_text {
+                    let rectangles_start = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.extend(text.rectangles);
+                    let rectangles_end = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.extend(text.text);
+                    let text_end = lowered.extras_instances.len() as u32;
+                    digital_text.push((
+                        u32::MAX,
+                        rectangles_start..rectangles_end,
+                        rectangles_end..text_end,
+                    ));
                 }
                 let digital_shapes = strip
                     .digital_shapes

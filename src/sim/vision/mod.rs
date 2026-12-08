@@ -910,6 +910,15 @@ pub struct FogState {
     /// re-admission allocate no footprint. Never saved or hashed.
     #[serde(skip)]
     spare_footprint: Vec<(u16, u16)>,
+    /// VERA-only: whether `sight_source_viewers_seen` is a complete superset of
+    /// every viewer currently present in `sight_sources`. Never saved or hashed.
+    #[serde(skip)]
+    sight_source_viewers_seeded: bool,
+    /// VERA-only: distinct viewer ids inserted into `sight_sources` since seeding,
+    /// allowing `release_viewers` to skip `sight_sources.range(source_keys(id))`
+    /// when every seen viewer is already in `clients`. Never saved or hashed.
+    #[serde(skip)]
+    sight_source_viewers_seen: Vec<InternedId>,
 }
 
 impl FogState {
@@ -1269,17 +1278,47 @@ impl FogState {
         source_owner: InternedId,
         source: impl Into<SightSource>,
     ) -> bool {
-        if self.source_sight_is_latched(id, viewer) {
-            return false;
+        if !self.sight_source_viewers_seeded && self.sight_sources.is_empty() {
+            self.sight_source_viewers_seeded = true;
+            self.sight_source_viewers_seen.clear();
         }
-        // The native cache has source geometry; ordinary ReReveal takes its
-        // House gate from the source owner, even when UpdateReveal's explicit
-        // alternate House received the actual map contribution (70B0CB..B12C).
-        let mut source = source.into();
-        source.owner = source_owner;
-        self.note_sight(id, viewer);
-        self.sight_sources.insert((id, viewer), source);
-        true
+        if self.journal.is_some() {
+            if self.source_sight_is_latched(id, viewer) {
+                return false;
+            }
+            let mut source = source.into();
+            source.owner = source_owner;
+            self.note_sight(id, viewer);
+            if self.sight_source_viewers_seeded && !self.sight_source_viewers_seen.contains(&viewer)
+            {
+                self.sight_source_viewers_seen.push(viewer);
+            }
+            self.sight_sources.insert((id, viewer), source);
+            return true;
+        }
+        // Single BTreeMap search when not journaling (the hot path on cell arrival).
+        match self.sight_sources.entry((id, viewer)) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                if entry.get().latched {
+                    return false;
+                }
+                let mut source = source.into();
+                source.owner = source_owner;
+                entry.insert(source);
+                true
+            }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                if self.sight_source_viewers_seeded
+                    && !self.sight_source_viewers_seen.contains(&viewer)
+                {
+                    self.sight_source_viewers_seen.push(viewer);
+                }
+                let mut source = source.into();
+                source.owner = source_owner;
+                entry.insert(source);
+                true
+            }
+        }
     }
 
     /// Native ReReveal clears this logical client's +0x250 before its final
@@ -1342,6 +1381,9 @@ impl FogState {
         id: u64,
         viewer: InternedId,
     ) -> Option<SightAdmission> {
+        if self.journal.is_none() && self.sight_admissions.is_empty() {
+            return None;
+        }
         self.note_sight(id, viewer);
         self.sight_admissions.remove(&(id, viewer))
     }
@@ -1355,6 +1397,19 @@ impl FogState {
             &admission.cells,
             None,
         );
+    }
+
+    /// Whether every viewer currently holding any entry in `sight_sources` is
+    /// guaranteed to be in `clients`, letting `release_viewers` skip the
+    /// `BTreeMap::range` scan on `sight_sources`.
+    #[inline]
+    pub(crate) fn all_source_sight_viewers_in(&self, clients: &[InternedId]) -> bool {
+        self.sight_sources.is_empty()
+            || (self.sight_source_viewers_seeded
+                && self
+                    .sight_source_viewers_seen
+                    .iter()
+                    .all(|viewer| clients.contains(viewer)))
     }
 
     /// The logical clients holding a source cache for `id`, ascending.
@@ -2332,7 +2387,7 @@ impl FogState {
 /// The settings a reveal reads, from the rules, the map and the game
 /// ([`VisionConfig::new`]; production builds it in
 /// `Simulation::sight_reveal_config`).
-#[derive(PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VisionConfig {
     /// When true, Techno reveal/update readers require the canonical stored
     /// TechnoClass+0x3D5 membership byte. Headless fixtures without live
@@ -2364,7 +2419,7 @@ pub struct VisionConfig {
 /// The `MultiplayPassive=` houses, in house order. A config is read for every
 /// cell arrival, so the first [`Self::INLINE`] are held inline; only a map
 /// or mod with more passive houses than that puts the rest on the heap.
-#[derive(Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct PassiveOwners {
     inline: [Option<InternedId>; Self::INLINE],
     more: Vec<InternedId>,
@@ -2563,6 +2618,8 @@ impl FogState {
             self.gap_sources.clear();
             self.sight_admissions.clear();
             self.sight_sources.clear();
+            self.sight_source_viewers_seeded = true;
+            self.sight_source_viewers_seen.clear();
             self.alternate_sight_admissions.clear();
             self.whole_map_revealed_owners.clear();
             self.fogged_object_cells.clear();
@@ -2573,6 +2630,15 @@ impl FogState {
             self.width = width;
             self.height = height;
         } else {
+            if !self.sight_source_viewers_seeded {
+                self.sight_source_viewers_seen.clear();
+                for &(_, viewer) in self.sight_sources.keys() {
+                    if !self.sight_source_viewers_seen.contains(&viewer) {
+                        self.sight_source_viewers_seen.push(viewer);
+                    }
+                }
+                self.sight_source_viewers_seeded = true;
+            }
             // Hot path: clear visible flags, preserve revealed.
             for (&viewer, vis) in self.by_owner.iter_mut() {
                 if !vis.clear_frame_sight() {
@@ -2993,23 +3059,63 @@ pub(crate) fn sight_border_cells(
     radius: i32,
     inner_height: i32,
 ) -> Vec<(u16, u16)> {
+    let mut cells = Vec::new();
+    sight_border_into(origin, radius, inner_height, &mut cells);
+    cells
+}
+
+/// [`sight_border_cells`] written over `cells`, and their bounds
+/// ([`CellBounds::of`]). The bounds come from the rings' extents
+/// ([`REVEAL_RING_EXTENTS`]) when no cell wraps round the coordinates,
+/// which keeps each cell at its centre plus its offset.
+fn sight_border_into(
+    origin: (u16, u16, i32),
+    radius: i32,
+    inner_height: i32,
+    cells: &mut Vec<(u16, u16)>,
+) -> Option<CellBounds> {
     let center = height_shifted_cell_origin(origin);
     let center = (center.0 as i16, center.1 as i16);
-    let end = REVEAL_RING_SIZES[radius.clamp(3, 11) as usize];
-    let start = if inner_height <= 0 {
+    let last_ring = radius.clamp(3, 11) as usize;
+    let first_ring = if inner_height <= 0 {
         0
     } else {
-        REVEAL_RING_SIZES[inner_height.min(8) as usize - 1]
+        inner_height.min(8) as usize
     };
-    REVEAL_SPIRAL[start..end]
-        .iter()
-        .map(|&(x, y)| {
+    let start = first_ring
+        .checked_sub(1)
+        .map_or(0, |ring| REVEAL_RING_SIZES[ring]);
+    let entries = &REVEAL_SPIRAL[start..REVEAL_RING_SIZES[last_ring]];
+    cells.clear();
+    cells.extend(entries.iter().map(|&(x, y)| {
+        (
+            center.0.wrapping_add(i16::from(x)) as u16,
+            center.1.wrapping_add(i16::from(y)) as u16,
+        )
+    }));
+    if entries.is_empty() {
+        return None;
+    }
+    let (min, max) = REVEAL_RING_EXTENTS[first_ring..=last_ring].iter().fold(
+        ((i8::MAX, i8::MAX), (i8::MIN, i8::MIN)),
+        |(min, max), &(ring_min, ring_max)| {
             (
-                center.0.wrapping_add(i16::from(x)) as u16,
-                center.1.wrapping_add(i16::from(y)) as u16,
+                (min.0.min(ring_min.0), min.1.min(ring_min.1)),
+                (max.0.max(ring_max.0), max.1.max(ring_max.1)),
             )
-        })
-        .collect()
+        },
+    );
+    let span = |at: i16, low: i8, high: i8| {
+        let (low, high) = (
+            i32::from(at) + i32::from(low),
+            i32::from(at) + i32::from(high),
+        );
+        (low >= 0 && high <= i32::from(i16::MAX)).then_some((low as u16, high as u16))
+    };
+    match (span(center.0, min.0, max.0), span(center.1, min.1, max.1)) {
+        (Some(x), Some(y)) => Some(CellBounds::from_corners((x.0, y.0), (x.1, y.1))),
+        _ => CellBounds::of(cells),
+    }
 }
 
 /// One Map567DA0 disc, in its original spiral order (duplicates included).
@@ -3107,6 +3213,39 @@ const REVEAL_SPIRAL: [(i8, i8); 369] = [
 ///
 /// RevealArea clamps at10; the shared Border567DA0 traversal reaches11.
 const REVEAL_RING_SIZES: [usize; 12] = [1, 9, 21, 37, 61, 89, 121, 161, 205, 253, 309, 369];
+
+/// Each ring's extent in [`REVEAL_SPIRAL`]: the least and the greatest
+/// `(dx, dy)` of its entries, ring 0 being the centre.
+const REVEAL_RING_EXTENTS: [((i8, i8), (i8, i8)); 12] = reveal_ring_extents();
+
+const fn reveal_ring_extents() -> [((i8, i8), (i8, i8)); 12] {
+    let mut extents = [((0, 0), (0, 0)); 12];
+    let (mut ring, mut start) = (0, 0);
+    while ring < REVEAL_RING_SIZES.len() {
+        let (mut min, mut max) = (REVEAL_SPIRAL[start], REVEAL_SPIRAL[start]);
+        let mut entry = start;
+        while entry < REVEAL_RING_SIZES[ring] {
+            let (x, y) = REVEAL_SPIRAL[entry];
+            if x < min.0 {
+                min.0 = x;
+            }
+            if y < min.1 {
+                min.1 = y;
+            }
+            if x > max.0 {
+                max.0 = x;
+            }
+            if y > max.1 {
+                max.1 = y;
+            }
+            entry += 1;
+        }
+        extents[ring] = (min, max);
+        start = REVEAL_RING_SIZES[ring];
+        ring += 1;
+    }
+    extents
+}
 
 /// Mirror/direction table for height-based LOS checks (RevealByHeight).
 ///

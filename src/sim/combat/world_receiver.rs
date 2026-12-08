@@ -7,6 +7,7 @@
 use super::world_fire::{object_get_coords, retaliation_reaches};
 use super::*;
 use crate::rules::ruleset::SoundName;
+use crate::sim::combat::combat_aoe::AreaDamageReceiver;
 use crate::sim::credit_income;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::modifiers::Immunity::Radiation;
@@ -28,6 +29,7 @@ mod web_burst;
 
 #[path = "receiver_radiation.rs"]
 mod receiver_radiation;
+pub(crate) use receiver_radiation::foot_radiation_globally_possible;
 
 #[path = "receiver_death.rs"]
 mod receiver_death;
@@ -35,23 +37,14 @@ mod receiver_death;
 #[path = "receiver_fixture_gates.rs"]
 mod receiver_fixture_gates;
 
-#[cfg(test)]
-use receiver_fixture_gates::append_fixture_tiberium;
-use receiver_fixture_gates::receiver_tick;
-pub(super) use receiver_fixture_gates::{
-    callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
-};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::ares_firestorm::ares_firestorm_absorbs_damage;
 use crate::sim::ares_garrison::ares_eval_raid_status;
 use crate::sim::ares_tiberium::ares_area_damage_chain_reaction;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::apply_unkillable_clamp;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::attach_effect_armor_multiplier;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_damage;
 use crate::sim::bomb::ares_ivan_bomb_detonation;
 use crate::sim::bomb::bomb_attach;
@@ -126,10 +119,16 @@ use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
-#[cfg(feature = "phobos")]
+#[cfg(test)]
+use receiver_fixture_gates::append_fixture_tiberium;
+use receiver_fixture_gates::receiver_tick;
+pub(super) use receiver_fixture_gates::{
+    callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
+};
 pub(crate) use receiver_radiation::apply_building_radiation;
 pub(crate) use receiver_radiation::apply_foot_radiation;
-#[cfg(not(feature = "phobos"))]
+pub(crate) use receiver_radiation::foot_radiation_could_apply;
+pub(crate) use receiver_radiation::radiation_reaches_building;
 pub(crate) use receiver_radiation::radiation_reaches_foot;
 
 impl Simulation {
@@ -150,6 +149,7 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.bombs,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -180,6 +180,7 @@ fn respond_to_base_attack(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -227,7 +228,7 @@ fn respond_to_base_attack(
         playfield_bounds,
         playfield_size_height,
         occupancy,
-        entities,
+        entities, slave_managers,
         bombs,
         call_follow_ups,
         voxel_anims,
@@ -495,6 +496,7 @@ pub(crate) fn apply_area_damage(
         warhead,
         affects_tiberium,
         origin,
+        None,
         &mut pings,
     );
     let navigation = run.finish();
@@ -523,39 +525,48 @@ pub(crate) struct AreaDamageApply {
 /// C4 at `0x0071BABF`, a dying carrier's bomb at `0x0070267F`): the receivers
 /// commit in `run`, then area rocking and bridge damage. Their effects go
 /// back to the receiver that set the area off, their pings onto `pings` in
-/// order.
-pub(crate) fn apply_area_damage_in_run(
-    world: &mut Simulation,
-    run: &mut ReceiverRun,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    impact: ProjectileCoord,
-    damage: i32,
-    warhead: &WarheadType,
-    affects_tiberium: bool,
-    origin: (u64, Option<InternedId>, InternedId),
-    pings: &mut Vec<UnderAttackEvent>,
-) -> (DeathEffects, bool, AreaDamageResult) {
-    apply_area_damage_in_run_with_target(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        impact,
-        damage,
-        warhead,
-        affects_tiberium,
-        origin,
-        None,
-        pings,
-    )
-}
-
-/// [`apply_area_damage_in_run`] with Phobos `WarheadTypeExt::DamageAreaWithTarget`'s
+/// order. `area_target` is Phobos `WarheadTypeExt::DamageAreaWithTarget`'s
 /// `DamageAreaTarget` (`WarheadType/Body.cpp:137..146`): the target the
 /// per-target pass of a warhead without `CellSpread` visits. Stock never
 /// reads it.
-pub(crate) fn apply_area_damage_in_run_with_target(
+/// `DamageAreaWithTarget` keeps the intended target for the no-`CellSpread`
+/// per-target pass. Add its receiver only when collection omitted it, so a
+/// normal zero-spread cell hit is not damaged twice.
+fn ensure_area_target_receiver(
+    receivers: &mut Vec<AreaDamageReceiver>,
+    area_target: Option<u64>,
+    damage: i32,
+    origin: (u64, Option<InternedId>, InternedId),
+) {
+    let Some(target) = area_target else {
+        return;
+    };
+    if receivers.iter().any(|receiver| {
+        matches!(
+            receiver,
+            AreaDamageReceiver::Entity(event) if event.target_id == target
+        )
+    }) {
+        return;
+    }
+    receivers.insert(
+        0,
+        AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
+            target,
+            damage,
+            0,
+            origin.0,
+            origin.1,
+            origin.2,
+            ReceiverCallFlags {
+                ignore_defenses: false,
+                arg6: true,
+            },
+        )),
+    );
+}
+
+pub(crate) fn apply_area_damage_in_run(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     rules: &RuleSet,
@@ -568,7 +579,7 @@ pub(crate) fn apply_area_damage_in_run_with_target(
     area_target: Option<u64>,
     pings: &mut Vec<UnderAttackEvent>,
 ) -> (DeathEffects, bool, AreaDamageResult) {
-    let area = collect_area_at(
+    let mut area = collect_area_at(
         world,
         rules,
         overlay_registry,
@@ -591,28 +602,32 @@ pub(crate) fn apply_area_damage_in_run_with_target(
     effects
         .cell_target_detaches
         .extend(area.aoe.cell_target_detaches);
+    // `DamageAreaWithTarget` stores the intended target for the no-`CellSpread`
+    // per-target pass. Whether or not the Phobos switch runs the per-target
+    // crit/AE pass, the target must not be dropped when the area collector
+    // cannot see it (a zero-spread impact at its exact point).
+    ensure_area_target_receiver(&mut area.aoe.receivers, area_target, damage, origin);
     // Phobos `MapClass_DamageArea @ 0x489286`: a direct `DamageArea` caller's
     // per-target pass runs before the native area damage, exactly like the
     // bullet path.
-    #[cfg(feature = "phobos")]
-    let crit_active = super::crit::detonate(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        warhead,
-        origin.2,
-        origin.0,
-        origin.1,
-        impact,
-        area_target,
-        &area.aoe.receivers,
-        &mut effects,
-    );
-    #[cfg(not(feature = "phobos"))]
-    let _ = area_target;
-    #[cfg(not(feature = "phobos"))]
-    let crit_active = false;
+    let crit_active = if rules.phobos() {
+        super::crit::detonate(
+            world,
+            run,
+            rules,
+            overlay_registry,
+            warhead,
+            origin.2,
+            origin.0,
+            origin.1,
+            impact,
+            area_target,
+            &area.aoe.receivers,
+            &mut effects,
+        )
+    } else {
+        false
+    };
     let (nested, area_result) = commit_area_with_dispatch(
         world,
         run,
@@ -807,7 +822,6 @@ pub(crate) struct ReceiverRun<'a> {
     /// Phobos `WarheadTypeExt::InApplyCrit`: the warhead types whose crit is
     /// currently applying, so a nested detonation of the same warhead cannot
     /// re-enter. Transaction-local and never saved.
-    #[cfg(feature = "phobos")]
     pub(crate) crit_warheads: Vec<InternedId>,
     effects: FrameEffects<'a>,
 }
@@ -1177,6 +1191,7 @@ pub(crate) fn commit_terrain(
             c4_warhead,
             true,
             (RAD_NO_ATTACKER, None, c4_id),
+            None,
             pings,
         );
         effects.append(nested);
@@ -1536,7 +1551,6 @@ fn commit_entity(
         // before gamemd's receiver body and replaces `args->Damage` with the
         // surviving damage. The stage owns the mutation here, before the
         // otherwise-immutable resolver is entered.
-        #[cfg(feature = "phobos")]
         let shield_receipt = {
             let warhead = world.interner.warhead_type(event.warhead_ref, rules);
             let target = world.substrate.entities.get(target_id);
@@ -1567,11 +1581,9 @@ fn commit_entity(
                 _ => None,
             }
         };
-        #[cfg(feature = "phobos")]
         if let Some(receipt) = &shield_receipt {
             caller_damage.write(&mut world.voxel_type_damage, rules, receipt.remaining);
         }
-        #[cfg(feature = "phobos")]
         if shield_receipt
             .as_ref()
             .is_some_and(|receipt| receipt.shield_damage_positive)
@@ -1595,23 +1607,17 @@ fn commit_entity(
             );
         }
 
-        #[cfg(feature = "phobos")]
         let ares_initially_positive = shield_receipt
             .as_ref()
             .map_or(event.damage > 0, |receipt| receipt.remaining > 0);
-        #[cfg(not(feature = "phobos"))]
-        let ares_initially_positive = event.damage > 0;
         // Wasm module `DamageIncoming` (RFC 0001 appendix 4.5, preview):
         // after the infantry head, Foot's parasite prefix and the Phobos
         // shield, before the Unkillable arm (death prevention), the subject
         // armor divides and their minimum of 1. Without Phobos this is the
         // same point: the receiver body's entry.
-        #[cfg(feature = "phobos")]
         let incoming = shield_receipt
             .as_ref()
             .map_or(event.damage, |receipt| receipt.remaining);
-        #[cfg(not(feature = "phobos"))]
-        let incoming = event.damage;
         let decided_incoming = super::damage_incoming::damage_incoming_ask(
             &world.substrate.entities,
             &world.interner,
@@ -1629,11 +1635,9 @@ fn commit_entity(
         if let Some(decided) = decided_incoming {
             caller_damage.write(&mut world.voxel_type_damage, rules, decided);
         }
-        #[cfg(feature = "phobos")]
         let post_shield_input = decided_incoming.unwrap_or(incoming);
         // The Phobos wrapper's Unkillable arm runs after the shield and
         // before the original ReceiveDamage body.
-        #[cfg(feature = "phobos")]
         let unkillable_clamp = apply_unkillable_clamp(
             &mut world.substrate.entities,
             &world.interner,
@@ -1645,14 +1649,12 @@ fn commit_entity(
             post_shield_input,
             rules,
         );
-        #[cfg(feature = "phobos")]
         if unkillable_clamp {
             caller_damage.write(&mut world.voxel_type_damage, rules, 0);
         }
         // Phobos TechnoClass_ReceiveDamage_ArmorMultiplier (0x00701966): the
         // effects' armor chances belong to the positive, defended divide on
         // the post-shield damage. `None` keeps the cached unrestricted product.
-        #[cfg(feature = "phobos")]
         let receiver_ae_armor = {
             if !event.receiver_flags.ignore_defenses
                 && post_shield_input >= 0
@@ -1685,7 +1687,7 @@ fn commit_entity(
                     &mut world.waves,
                     &world.houses,
                     &mut world.map.resolved_terrain,
-                    &world.map.shared_cell_dummy,
+                    &mut world.map.shared_cell_dummy,
                     &mut world.map.overlay_grid,
                     &mut world.map.smudge_grid,
                     &mut world.dirty_cells,
@@ -1699,20 +1701,17 @@ fn commit_entity(
                 None
             }
         };
-        #[cfg(feature = "phobos")]
-        let (receiver_input, skip_low_damage_check) = if unkillable_clamp {
-            (0, true)
+        let receiver_input = if unkillable_clamp {
+            0
         } else {
-            (
-                post_shield_input,
-                // A module's 0 suppresses the minimum as the shield's does.
-                decided_incoming == Some(0)
-                    || shield_receipt
-                        .as_ref()
-                        .is_some_and(|receipt| receipt.remaining == 0),
-            )
+            post_shield_input
         };
-        #[cfg(feature = "phobos")]
+        // A module's 0 suppresses the minimum as the shield's does.
+        let skip_low_damage_check = unkillable_clamp
+            || decided_incoming == Some(0)
+            || shield_receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.remaining == 0);
         let receiver_outcome = resolve_receive_damage_with_input(
             event,
             &world.substrate.entities,
@@ -1726,39 +1725,7 @@ fn commit_entity(
             receiver_input,
             skip_low_damage_check,
             receiver_ae_armor,
-        );
-        // A module's incoming damage enters as the shield's surviving damage
-        // does; its 0 suppresses the minimum.
-        #[cfg(not(feature = "phobos"))]
-        let receiver_outcome = match decided_incoming {
-            Some(decided) => resolve_receive_damage_with_input(
-                event,
-                &world.substrate.entities,
-                rules,
-                &world.interner,
-                &world.houses,
-                &world.house_alliances,
-                scenario_no_damage,
-                current_tick,
-                world.map.resolved_terrain.as_ref(),
-                decided,
-                decided == 0,
-                None,
-            ),
-            None => resolve_receive_damage(
-                event,
-                &world.substrate.entities,
-                rules,
-                &world.interner,
-                &world.houses,
-                &world.house_alliances,
-                scenario_no_damage,
-                current_tick,
-                world.map.resolved_terrain.as_ref(),
-                None,
-            ),
-        };
-        // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
+        ); // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
         // when those gates suppress the HP write. It also runs for healing
         // and IgnoreDefenses; only the earlier receiver exits skip it.
         if let Some(damage) =
@@ -1823,7 +1790,6 @@ fn commit_entity(
             uncloak_after_damage,
             house_threat_delta,
             psychedelic,
-            #[cfg(feature = "phobos")]
             object_packet,
         }) = receiver_health::commit_receiver_health(
             event,
@@ -1854,7 +1820,6 @@ fn commit_entity(
         // here after the additive anger update at `0x00701E68`. A null source
         // house would fault in the count's `IsNeutral`; VERA reads the
         // attacker's owner instead.
-        #[cfg(feature = "phobos")]
         if attacker_id != RAD_NO_ATTACKER
             && let Some(damage) = object_packet
             && damage > 0
@@ -2152,6 +2117,7 @@ fn commit_entity(
                 let native = combat_targeting::should_retaliate(
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.substrate.slave_managers,
                     &world.bombs,
                     &world.substrate.voxel_anims,
                     &world.interner,
@@ -3323,6 +3289,7 @@ fn continue_area_damage(
                 c4,
                 true,
                 (RAD_NO_ATTACKER, context.source_house, reference),
+                None,
                 pings,
             );
             death.append(nested);
@@ -3684,7 +3651,12 @@ fn ares_damage_occupants(
             damage,
             0,
             current.source_id,
-            detonation_source_house(&world.substrate.entities, &world.projectiles, &current),
+            detonation_source_house(
+                &world.substrate.entities,
+                &world.projectiles,
+                &current,
+                rules.phobos(),
+            ),
             current.payload.warhead,
             ReceiverCallFlags {
                 ignore_defenses: false,
@@ -3769,12 +3741,20 @@ fn emit_detonation_receivers<'r>(
                 rad_type: weapon.rad_type.clone(),
                 // Phobos `CreateInstance(owner, invoker)`: the round's house
                 // and firer, kept only when the bound type asks for them.
-                firing_house: world
+                // `BulletExt::FirerHouse` / the simulated detonation's
+                // `pFiringHouse` stand in after the source Techno expires.
+                firing_house: detonation_source_house(
+                    &world.substrate.entities,
+                    &world.projectiles,
+                    detonation,
+                    rules.phobos(),
+                ),
+                invoker: world
                     .substrate
                     .entities
                     .get(detonation.source_id)
-                    .map(|entity| entity.owner()),
-                invoker: (detonation.source_id != 0).then_some(detonation.source_id),
+                    .is_some()
+                    .then_some(detonation.source_id),
             });
     }
 
@@ -3982,8 +3962,12 @@ fn emit_detonation_receivers<'r>(
 
             // `0x00469A69..0x00469A75`: the bullet's live Owner's house;
             // Phobos keeps `BulletExt::FirerHouse` once the owner is gone.
-            let source_house =
-                detonation_source_house(&world.substrate.entities, &world.projectiles, detonation);
+            let source_house = detonation_source_house(
+                &world.substrate.entities,
+                &world.projectiles,
+                detonation,
+                rules.phobos(),
+            );
             let area = collect_area_at(
                 world,
                 rules,
@@ -4015,7 +3999,6 @@ fn emit_detonation_receivers<'r>(
             // per-target pass (AttachEffect lists, crit) runs before the
             // native area damage, so a target it kills is skipped by the
             // dispatch gates below.
-            #[cfg(feature = "phobos")]
             let crit_active = super::crit::detonate(
                 world,
                 run,
@@ -4033,8 +4016,6 @@ fn emit_detonation_receivers<'r>(
                 &area.aoe.receivers,
                 &mut out.effects,
             );
-            #[cfg(not(feature = "phobos"))]
-            let crit_active = false;
             out.damage_events.extend(area.aoe.receivers);
 
             (Some(area.continuation), crit_active)
@@ -4455,8 +4436,12 @@ fn emit_detonation_anim(
                 );
             }
         } else if let Some(selection) = selection {
-            let invoker_house =
-                detonation_source_house(&substrate.entities, &*projectiles, detonation);
+            let invoker_house = detonation_source_house(
+                &substrate.entities,
+                &*projectiles,
+                detonation,
+                rules.phobos(),
+            );
             for effect in detonation_anim::bullet_effects(
                 playfield_bounds,
                 playfield_size_height,
@@ -4916,26 +4901,20 @@ fn detonation_source_house(
     entities: &EntityStore,
     projectiles: &ProjectileStore,
     detonation: &ProjectileDetonation,
+    phobos: bool,
 ) -> Option<InternedId> {
-    #[cfg(not(feature = "phobos"))]
-    let _ = projectiles;
     entities
         .get(detonation.source_id)
         .map(|source| source.owner())
         .or_else(|| {
-            #[cfg(feature = "phobos")]
-            {
+            phobos.then(|| {
                 detonation.payload.source_house().or_else(|| {
                     projectiles
                         .get(detonation.projectile_id)
                         .filter(|projectile| projectile.source_id() == detonation.source_id)
                         .and_then(|projectile| projectile.phobos_firer_house())
                 })
-            }
-            #[cfg(not(feature = "phobos"))]
-            {
-                None
-            }
+            })?
         })
 }
 
@@ -4951,6 +4930,6 @@ mod nuke_maker_tests;
 #[path = "building_hit_fire_tests.rs"]
 mod building_hit_fire_tests;
 
-#[cfg(all(test, tests_sim_combat_d_z, feature = "phobos"))]
+#[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "phobos_bullet_init_tests.rs"]
 mod phobos_bullet_init_tests;

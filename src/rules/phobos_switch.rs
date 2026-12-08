@@ -18,7 +18,23 @@
 //! airstrike flare colours (`[AudioVisual] AirstrikeLineColor`,
 //! `AirstrikeLineZAdjust`, and a TechnoType's `LaserTargetColor` and
 //! `AirstrikeLineColor`), and airstrike target eligibility (a TechnoType's
-//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`).
+//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
+//! alternate fire FLH space/carrier gates (`[General]` and a TechnoType's
+//! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the
+//! building-provided self-heal caps, sharing switches, pip frames/offsets and
+//! a TechnoType's `SelfHealGainType`, and DigitalDisplay
+//! (`[DigitalDisplayTypes]`, the `[AudioVisual]` default lists and
+//! `DigitalDisplay.Health.FakeAtDisguise`, and a TechnoType's
+//! `DigitalDisplayTypes`, `DigitalDisplay.Disable`,
+//! `DigitalDisplay.Health.FakeAtDisguise`, `HealthBar.Permanent`,
+//! `HealthBar.Hide`, `HealthBar.HidePips` and
+//! `HealthBar.Permanent.PipScale`), and Phobos Shields (`[ShieldTypes]`, a
+//! TechnoType's `ShieldType=`, the shield globals and the warhead shield
+//! keys), and AttachEffects and critical hits (`[AttachEffectTypes]`, the
+//! attach/remove lists and blocks on a TechnoType, WarheadType and WeaponType,
+//! and a WarheadType's `Crit.*` block with `[CombatDamage]`'s crit globals),
+//! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
+//! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! Retail data holds none of these keys, so a retail game plays as gamemd.
 //!
@@ -53,7 +69,7 @@ use crate::util::phobos_launch::PhobosSetting;
 /// reader's, so its key turns Phobos on (see the module notes). The scope is
 /// noted by the reader recorder both switches share
 /// (`ares_switch::phobos_reads`).
-pub(crate) fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
+pub fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
     let _phobos = crate::rules::ares_switch::phobos_reads();
     read()
 }
@@ -64,7 +80,7 @@ pub(crate) fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
 /// rules: saved with them, a loaded game decides the same answer from the same
 /// files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PhobosInputs {
+pub struct PhobosInputs {
     /// `(section, key)` pairs only a Phobos reader of the passes found. A save
     /// made with this PR's master switches also carries
     /// [`Self::CURRENT_SAVE_KEY`], so a save from before them (whose missing
@@ -94,7 +110,7 @@ impl PhobosInputs {
         (section, key) == Self::CURRENT_SAVE_KEY
     }
 
-    pub(crate) fn from_passes(reads: &KeyReads, setting: PhobosSetting) -> Self {
+    pub fn from_passes(reads: &KeyReads, setting: PhobosSetting) -> Self {
         let mut keys: BTreeSet<(String, String)> = reads
             .phobos_only()
             .map(|(section, key)| (section.to_owned(), key.to_owned()))
@@ -118,7 +134,7 @@ impl PhobosInputs {
     /// reads: the launch's setting when it says, else `[General] Phobos=`, else
     /// a key only Phobos readers found in either. The deciding input goes to
     /// the log, so a modder can see why.
-    pub(crate) fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
+    pub fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
         let key = || {
             self.keys
                 .iter()

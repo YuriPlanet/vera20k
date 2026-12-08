@@ -27,7 +27,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "version_check",
- "zerocopy",
+ "zerocopy 0.8.40",
 ]
 
 [[package]]
@@ -151,6 +151,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "assert_matches"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b34d609dfbaf33d6889b2b7106d3ca345eacad44200913df5ba02bfd31d2ba9"
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -166,6 +172,26 @@ name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+
+[[package]]
+name = "atomig"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd0f41f4bb89f5c6450325e283fb78c4a3d042181b54f3855ee2f872919f9863"
+dependencies = [
+ "atomig-macro",
+]
+
+[[package]]
+name = "atomig-macro"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49c98dba06b920588de7d63f6acc23f1e6a9fade5fd6198e564506334fb5a4f5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+]
 
 [[package]]
 name = "autocfg"
@@ -282,6 +308,12 @@ dependencies = [
  "quote",
  "syn 2.0.117",
 ]
+
+[[package]]
+name = "byteorder"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "byteorder-lite"
@@ -1251,6 +1283,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8babf46d4c1c9d92deac9f7be466f76dfc4482b6452fc5024b5e8daf6ffeb3ee"
 
 [[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
 name = "glow"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1294,7 +1332,7 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "num-traits",
- "zerocopy",
+ "zerocopy 0.8.40",
 ]
 
 [[package]]
@@ -1786,6 +1824,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libwebp-sys"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54cd30df7c7165ce74a456e4ca9732c603e8dc5e60784558c1c6dc047f876733"
+dependencies = [
+ "cc",
+ "glob",
+]
+
+[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1950,6 +1998,16 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "rustc-hash 1.1.0",
+]
+
+[[package]]
+name = "nasm-rs"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "706bf8a5e8c8ddb99128c3291d31bd21f4bcde17f0f4c20ec678d85c74faa149"
+dependencies = [
+ "jobserver",
+ "log",
 ]
 
 [[package]]
@@ -2552,6 +2610,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "paste"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2789,6 +2853,36 @@ name = "range-alloc"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
+
+[[package]]
+name = "rav1d"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1932f060d5e7bd49dc9f8b272c1dc5e9ce0ffe141c28be900265d3989b36c9ed"
+dependencies = [
+ "assert_matches",
+ "atomig",
+ "bitflags 2.11.0",
+ "cc",
+ "cfg-if",
+ "libc",
+ "nasm-rs",
+ "parking_lot",
+ "paste",
+ "raw-cpuid",
+ "strum",
+ "to_method",
+ "zerocopy 0.7.35",
+]
+
+[[package]]
+name = "raw-cpuid"
+version = "11.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "498cd0dc59d73224351ee52a95fee0f1a617a2eae0e7d9d720cc622c73a54186"
+dependencies = [
+ "bitflags 2.11.0",
+]
 
 [[package]]
 name = "raw-window-handle"
@@ -3375,6 +3469,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "strum"
+version = "0.26.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06"
+dependencies = [
+ "strum_macros",
+]
+
+[[package]]
+name = "strum_macros"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c6bee85a5a24955dc440386795aa378cd9cf82acd5f764469152d2270e581be"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "rustversion",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3571,6 +3687,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "to_method"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7c4ceeeca15c8384bbc3e011dbd8fccb7f068a440b752b7d9b32ceb0ca0e2e8"
+
+[[package]]
 name = "toml_datetime"
 version = "0.7.5+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3732,7 +3854,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vera20k"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3743,7 +3865,6 @@ dependencies = [
  "console_log",
  "getrandom 0.3.4",
  "glam",
- "icu_locale_core",
  "icu_plurals",
  "image",
  "js-sys",
@@ -3766,13 +3887,17 @@ dependencies = [
  "sha1 0.10.6",
  "smol_str",
  "swash",
- "sys-locale",
  "tempfile",
  "thiserror 2.0.18",
  "tungstenite",
  "ureq",
+ "vera20k-asset-tools",
+ "vera20k-audio",
  "vera20k-core",
  "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
  "vera20k-wasm-ext",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3789,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "vera20k-android"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "android-activity",
  "anyhow",
@@ -3802,8 +3927,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-asset-tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "image",
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-core",
+ "vera20k-render",
+ "vera20k-wasm-ext",
+]
+
+[[package]]
+name = "vera20k-assets"
+version = "0.1.0"
+dependencies = [
+ "image-webp",
+ "libc",
+ "libm",
+ "libwebp-sys",
+ "log",
+ "memmap2",
+ "num-bigint",
+ "opus-pure",
+ "png",
+ "rav1d",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-audio"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "log",
+ "rodio",
+ "serde",
+ "serde_json",
+ "vera20k-core",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "vera20k-core"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "anyhow",
  "bitflags 2.11.0",
@@ -3817,18 +3992,13 @@ dependencies = [
  "half",
  "hashbrown 0.16.1",
  "hashbrown 0.17.1",
- "image-webp",
  "js-sys",
  "libc",
  "libm",
  "log",
- "memmap2",
  "miniz_oxide",
- "num-bigint",
  "num-traits",
  "once_cell",
- "opus-pure",
- "png",
  "rayon",
  "rustix 1.1.6",
  "serde",
@@ -3840,14 +4010,17 @@ dependencies = [
  "thiserror 2.0.18",
  "typenum",
  "unicode-ident",
+ "vera20k-assets",
+ "vera20k-map",
  "vera20k-relay-protocol",
+ "vera20k-rules",
+ "vera20k-util",
  "vera20k-wasm-ext",
  "wasm-bindgen",
  "wasm_sync",
  "wat",
  "web-time",
  "windows-sys 0.61.2",
- "zip",
 ]
 
 [[package]]
@@ -3858,8 +4031,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-i18n"
+version = "0.1.0"
+dependencies = [
+ "icu_locale_core",
+ "icu_plurals",
+ "log",
+ "sys-locale",
+ "vera20k-assets",
+ "vera20k-core",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-map"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "libc",
+ "libm",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "vera20k-rules",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-mappic"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "anyhow",
  "jni 0.21.1",
@@ -3889,6 +4092,88 @@ dependencies = [
  "sha2",
  "thiserror 2.0.18",
  "zeroize",
+]
+
+[[package]]
+name = "vera20k-render"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "image",
+ "js-sys",
+ "log",
+ "naga",
+ "objc2 0.6.4",
+ "parley",
+ "rayon",
+ "serde",
+ "serde_json",
+ "smol_str",
+ "swash",
+ "thiserror 2.0.18",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-ui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+ "windows",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-rules"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "glam",
+ "log",
+ "num-bigint",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "vera20k-assets",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-ui"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-util"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fixed",
+ "flate2",
+ "glam",
+ "js-sys",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "wasm_sync",
+ "web-time",
+ "zip",
 ]
 
 [[package]]
@@ -5122,11 +5407,32 @@ checksum = "6df3dc4292935e51816d896edcd52aa30bc297907c26167fec31e2b0c6a32524"
 
 [[package]]
 name = "zerocopy"
+version = "0.7.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b9b4fd18abc82b8136838da5d50bae7bdea537c574d8dc1a34ed098d6c166f0"
+dependencies = [
+ "byteorder",
+ "zerocopy-derive 0.7.35",
+]
+
+[[package]]
+name = "zerocopy"
 version = "0.8.40"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a789c6e490b576db9f7e6b6d661bcc9799f7c0ac8352f56ea20193b2681532e5"
 dependencies = [
- "zerocopy-derive",
+ "zerocopy-derive 0.8.40",
+]
+
+[[package]]
+name = "zerocopy-derive"
+version = "0.7.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa4f8080344d4671fb4e831a13ad1e68092748387dfc4f55e356242fae12ce3e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

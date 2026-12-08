@@ -386,8 +386,8 @@ where
         // gamemd reads the saved ScenarioClass Random at +0x218, then
         // immediately reseeds it. MapGen starts at Seed(0) until the live
         // process cursor, if present, is bound during player-load admission.
-        *simulation.scenario_rng = crate::sim::rng::SimRng::new(0);
-        *simulation.mapgen_rng = crate::sim::rng::SimRng::new(0);
+        simulation.scenario_rng = crate::sim::rng::SimRng::new(0);
+        simulation.mapgen_rng = crate::sim::rng::SimRng::new(0);
     }
     Ok(simulation)
 }
@@ -1054,6 +1054,7 @@ impl GameSnapshot {
         simulation.restore_after_snapshot_load()?;
         crate::sim::production::validate_restored_factory_state(
             &simulation.substrate.entities,
+            &simulation.substrate.slave_managers,
             &simulation.interner,
             &simulation.production,
             rules,
@@ -1074,6 +1075,14 @@ impl GameSnapshot {
             PlayerSaveCells::FixtureBaseline => simulation
                 .restore_map_authority_after_snapshot_load(rules, overlay_registry, None)?,
         };
+        // A save from before the Phobos radiation types keeps its fields in
+        // stock cell totals, which a Phobos game neither damages from nor
+        // decays. With the map attached, they become per-site levels. A
+        // custom-session continuation converts too: no world this build
+        // writes under the Phobos switch holds such a field.
+        simulation
+            .radiation
+            .adopt_stock_fields_for_phobos(rules, simulation.map.resolved_terrain.as_ref());
         // Older headless saves may omit types that had never spawned. Add
         // those canonical names without changing any saved ID, then build
         // the handle table; a missing name must never become sidebar ID zero.
@@ -1105,6 +1114,9 @@ impl GameSnapshot {
                 overlay_registry,
             )?;
         }
+        // VERA-only (RFC 0001 6i): a seat whose map an older save lacks
+        // takes it now, before the continuation publishes the saved Dummy.
+        simulation.admit_unmapped_module_seats(rules);
         if let Some(continuation) = self.continuation {
             continuation.restore(&mut simulation)?;
         }
@@ -1159,6 +1171,7 @@ impl GameSnapshot {
     pub(crate) fn load_unchecked(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         let _ = Self::read_header(bytes)?;
         crate::sim::game_entity::clear_legacy_bomb_decode();
+        crate::sim::game_entity::clear_legacy_slave_manager_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
@@ -1191,6 +1204,26 @@ impl GameSnapshot {
             &mut removed,
         )?;
         Ok(removed)
+    }
+
+    /// The fields a historical writer did not store: the absolute offset
+    /// conversion inserts each at, with the bytes it reads as.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inserted_field_fills(
+        bytes: &[u8],
+        layout: u32,
+    ) -> Result<Vec<(usize, &'static [u8])>, SnapshotError> {
+        let Some(previous) = migration::previous_layout(layout) else {
+            return Ok(Vec::new());
+        };
+        let mut inserted = Vec::new();
+        let _: (GameSnapshot, &[u8]) = save_codec::deserialize_previous_with_removals(
+            bytes,
+            previous,
+            &mut inserted,
+            &mut Vec::new(),
+        )?;
+        Ok(inserted)
     }
 
     /// Put the saved manager tables into the stores and rebuild every entity
@@ -1274,6 +1307,7 @@ impl GameSnapshot {
 
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         crate::sim::game_entity::clear_legacy_bomb_decode();
+        crate::sim::game_entity::clear_legacy_slave_manager_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();

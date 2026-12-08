@@ -285,7 +285,7 @@ fn flat_sim() -> Simulation {
         off_104: 80,
         off_108: 41,
     }));
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         WIDTH,
         HEIGHT,
         flat_terrain_cell,
@@ -609,7 +609,7 @@ fn missile_flight_speed_uses_the_ra2_conversion() {
     };
     let mut fastest: f64 = 0.0;
     for _ in 0..240 {
-        let session = &mut *sim.session;
+        let session = &mut sim.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
         sim.process_rocket(
             child_id,
@@ -645,7 +645,10 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
             .unwrap();
         let aircraft = sim.substrate.entities.get_mut(child).unwrap();
         aircraft.health.set_for_test(1);
-        aircraft.estimated_health = crate::sim::estimated_health::EstimatedHealth::from_raw(-123);
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(child)
+            .unwrap() = crate::sim::estimated_health::EstimatedHealth::from_raw(-123);
         let strength = rules.object("HORNET").unwrap().strength;
 
         spawn_manager_ai(
@@ -657,7 +660,14 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
 
         let aircraft = sim.substrate.entities.get(child).unwrap();
         assert_eq!(aircraft.health.current(), strength);
-        assert_eq!(aircraft.estimated_health.get(), strength);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .estimated_health(child)
+                .unwrap()
+                .get(),
+            strength
+        );
         let manager = sim
             .substrate
             .entities

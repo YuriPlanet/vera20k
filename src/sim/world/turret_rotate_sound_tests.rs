@@ -287,7 +287,7 @@ fn turret_events(rules: &RuleSet, sim: &Simulation, id: u64) -> Vec<String> {
 }
 
 fn latch(entities: &crate::sim::entity_store::EntityStore, id: u64) -> bool {
-    entities.get(id).unwrap().turret_rotate_latch.is_armed()
+    entities.turret_rotate_latch(id).unwrap().is_armed()
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet) {
@@ -338,16 +338,14 @@ fn the_latch_is_hashed_state_and_load_rebuilds_the_handle() {
     let live = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(id)
+        .turret_rotate_latch_mut_for_test(id)
         .unwrap()
-        .turret_rotate_latch
         .set_for_test(true);
     assert_ne!(sim.state_hash(), live, "the loop's latch is hashed");
     sim.substrate
         .entities
-        .get_mut(id)
+        .turret_rotate_latch_mut_for_test(id)
         .unwrap()
-        .turret_rotate_latch
         .set_for_test(false);
     assert_eq!(sim.state_hash(), live);
 
@@ -359,9 +357,8 @@ fn the_latch_is_hashed_state_and_load_rebuilds_the_handle() {
         !restored
             .substrate
             .entities
-            .get(id)
+            .turret_rotate_latch(id)
             .unwrap()
-            .turret_rotate_latch
             .is_armed(),
         "the saved bit itself round-trips"
     );
@@ -373,9 +370,8 @@ fn the_latch_is_hashed_state_and_load_rebuilds_the_handle() {
         !restored
             .substrate
             .entities
-            .get(id)
+            .turret_rotate_latch(id)
             .unwrap()
-            .turret_rotate_latch
             .is_armed(),
         "Load must preserve the saved unarmed latch"
     );
@@ -416,7 +412,7 @@ struct TurretBoundary {
 impl SoundBoundary for TurretBoundary {
     fn consume(&mut self, sim: ClientWorld<'_>, _rules: &RuleSet, events: &[SimSoundEvent]) {
         assert_eq!(
-            sim.entities().get(self.id).unwrap().mission.ai_counter(),
+            sim.entities().mission_ai_counter(self.id).unwrap(),
             self.ai_counter
         );
         let owner = turret_rotate_sound_owner(self.id);
@@ -459,7 +455,7 @@ fn voice_precedes_turret_controls_and_each_control_reaches_its_native_boundary()
         delivered: Cell::new(0),
         batches: RefCell::default(),
         id,
-        ai_counter: sim.substrate.entities.get(id).unwrap().mission.ai_counter(),
+        ai_counter: sim.substrate.entities.mission_ai_counter(id).unwrap(),
     };
     let effects = FrameEffects::for_sound(&mut boundary);
     sim.object_ai_visit_one_with_effects(
@@ -480,7 +476,7 @@ fn voice_precedes_turret_controls_and_each_control_reaches_its_native_boundary()
     boundary.delivered.set(0);
     boundary.batches.borrow_mut().clear();
     let mut release = TurretBoundary {
-        ai_counter: sim.substrate.entities.get(id).unwrap().mission.ai_counter(),
+        ai_counter: sim.substrate.entities.mission_ai_counter(id).unwrap(),
         ..boundary
     };
     sim.uninit_with_context(
@@ -546,9 +542,8 @@ fn turret_rotate_sound_matches_native_control_corpus() {
         entity.position.set_exact_z_leptons_for_test(Some(z));
         sim.substrate
             .entities
-            .get_mut(id)
+            .turret_rotate_latch_mut_for_test(id)
             .unwrap()
-            .turret_rotate_latch
             .set_for_test(history["initial_latch"].as_bool().unwrap());
         for visit in history["visits"].as_array().unwrap() {
             let prior = latch(sim.entities(), id);
@@ -557,7 +552,7 @@ fn turret_rotate_sound_matches_native_control_corpus() {
                 delivered: Cell::new(0),
                 batches: RefCell::default(),
                 id,
-                ai_counter: sim.substrate.entities.get(id).unwrap().mission.ai_counter(),
+                ai_counter: sim.substrate.entities.mission_ai_counter(id).unwrap(),
             };
             visit_turret_rotate_sound(
                 &mut sim.substrate.entities,

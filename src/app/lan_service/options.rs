@@ -298,6 +298,10 @@ struct StockRoomSettings {
     harvester_truce: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     no_harvester_auto_attack: bool,
+    #[serde(default, skip_serializing_if = "crate::skirmish_launch::is_zero_u16")]
+    upgrade_crate_limit: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    extra_upgrade_crates: bool,
     ally_change_allowed: bool,
     #[serde(
         default,

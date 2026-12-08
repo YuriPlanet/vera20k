@@ -574,8 +574,8 @@ impl Simulation {
         out: &mut HoverProcessOutcome,
         effects: &mut FrameEffects<'_>,
     ) -> Result<Arrival, FrameAdvanceError> {
+        self.substrate.entities.resume_foot_occupation(id);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.foot_occupation_enabled.resume();
             entity.navigation.path_runtime_mut().clear_blockage();
             if let Some(hover) = runtime_mut(entity) {
                 hover.pushed = false;
@@ -735,9 +735,13 @@ fn hover_step(
     };
     //514775..5147DF: the first moving frame releases the Location's
     //claim; +6B6 then keeps AddContent from marking until arrival.
-    let release = substrate.entities.get(id).is_some_and(|entity| {
-        entity.foot_occupation_enabled() && runtime(entity).is_some_and(|h| h.head.is_some())
-    });
+    let release = substrate
+        .entities
+        .get_in_hot_slot(id)
+        .is_some_and(|(slot, entity)| {
+            substrate.entities.foot_occupation_enabled_at(slot)
+                && runtime(entity).is_some_and(|h| h.head.is_some())
+        });
     if release {
         Simulation::track_raw_mark_at(
             &mut *substrate,
@@ -748,8 +752,8 @@ fn hover_step(
             false,
             rules.ares_form(),
         );
+        substrate.entities.suspend_foot_occupation(id);
         if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.foot_occupation_enabled.suspend();
             entity.navigation.path_runtime_mut().clear_blockage();
         }
     }
@@ -1359,7 +1363,7 @@ fn hover_found_path(
             object_placement_scope_depth,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities,
+            &substrate.entities, &substrate.slave_managers,
             &*interner,
             terrain_objects,
             session,
@@ -1748,6 +1752,7 @@ fn hover_can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -1791,7 +1796,7 @@ fn hover_can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -2032,7 +2037,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
+            &self.substrate.entities, &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,

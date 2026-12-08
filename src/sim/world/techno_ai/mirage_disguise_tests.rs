@@ -18,7 +18,7 @@ fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
     .expect("rules");
     rules.general.default_mirage_disguises = vec!["TREE01".to_string()];
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(16));
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(16));
     let mut entity = GameEntity::test_default(1, "MGTK", "Americans", 5, 5);
     entity.set_category_for_test(EntityCategory::Unit);
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
@@ -33,7 +33,7 @@ fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
             ))
     );
     sim.substrate.entities.insert(entity);
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     (sim, rules)
 }
 
@@ -346,12 +346,6 @@ fn whole_unit_fixture(
                     signed(&foot["dispatch"][1]),
                 ),
             });
-            entity
-                .passive_scan
-                .set_passive_scan_timer_for_test(MissionTimer::armed(
-                    signed(&foot["targeting_timer"][0]) as u32,
-                    signed(&foot["targeting_timer"][2]) as u32,
-                ));
             entity.set_on_bridge(foot["on_bridge"] != 0);
             entity.body_facing.snap(
                 signed(&foot["body_facing_words"][0]) as u16,
@@ -374,6 +368,19 @@ fn whole_unit_fixture(
             entity.infantry = Some(InfantryRuntime::new());
         }
         fixture.sim.substrate.entities.insert(entity);
+        if before["limbo"] == 0 {
+            let foot = &first["before"];
+            fixture
+                .sim
+                .substrate
+                .entities
+                .passive_scan_mut_for_test(id)
+                .unwrap()
+                .set_passive_scan_timer_for_test(MissionTimer::armed(
+                    signed(&foot["targeting_timer"][0]) as u32,
+                    signed(&foot["targeting_timer"][2]) as u32,
+                ));
+        }
         if before["limbo"] == 0 {
             fixture.sim.substrate.occupancy.add(
                 rx,
@@ -454,13 +461,13 @@ fn whole_unit_fixture(
         .set_binary_frame_for_test(first["frame"].as_u64().unwrap() as u32);
     // Setup is a supplied-state boundary. Restore the recorded complete streams
     // after constructor/registration transport; none of their draws is modeled.
-    *fixture.sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+    fixture.sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
         first["rng_before"]["scenario"].as_str().unwrap(),
     );
-    *fixture.sim.main_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+    fixture.sim.main_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
         first["rng_before"]["main"].as_str().unwrap(),
     );
-    *fixture.sim.mapgen_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+    fixture.sim.mapgen_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
         first["rng_before"]["mapgen"].as_str().unwrap(),
     );
     fixture

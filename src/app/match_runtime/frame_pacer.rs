@@ -288,6 +288,23 @@ impl OnlinePacer {
             && self.receipt.clock_epoch == receipt.clock_epoch
     }
 
+    fn max_reserve(&self) -> Duration {
+        // Absorb real arrival jitter and single-turn piggyback repairs (~67 ms
+        // at 30-90 Hz) without adding latency on clean links (where learned
+        // reserve stays near zero and decays at 1 ms/s).
+        Duration::from_millis(80).min(self.span(self.turn().max(2)))
+    }
+
+    /// Number of frames intentionally buffered by `self.reserve` at the active
+    /// tick rate, so `decide` does not mistake reserve-held turns for backlog.
+    fn reserve_frames(&self) -> u32 {
+        (self
+            .reserve
+            .as_nanos()
+            .saturating_mul(u128::from(self.receipt.frames_per_second))
+            .div_ceil(1_000_000_000)) as u32
+    }
+
     /// A confirmed relay resume starts a new clock at its socket receipt.
     /// Retain only the bounded jitter estimate, never paused-time debt or an
     /// underrun from the intentionally closed frontier.
@@ -298,7 +315,7 @@ impl OnlinePacer {
         let (underruns, underrun_wait, max_underrun_wait) =
             (self.underruns, self.underrun_wait, self.max_underrun_wait);
         *self = Self::new(receipt, now);
-        self.reserve = reserve.min(Duration::from_millis(20)).min(self.span(1));
+        self.reserve = reserve.min(self.max_reserve());
         self.underruns = underruns;
         self.underrun_wait = underrun_wait;
         self.max_underrun_wait = max_underrun_wait;
@@ -340,7 +357,7 @@ impl OnlinePacer {
     }
 
     fn learn(&mut self, required: Duration, now: Instant) {
-        let required = required.min(Duration::from_millis(20)).min(self.span(1));
+        let required = required.min(self.max_reserve());
         if required > self.reserve {
             self.reserve = required;
             self.decay_at = now;
@@ -420,11 +437,12 @@ impl OnlinePacer {
             self.max_underrun_wait = self.max_underrun_wait.max(wait);
             self.learn(wait, now);
         }
-        // A whole turn waiting is on time; two frames beyond it, or one
-        // beyond it two frames late, is a backlog.
+        // A whole turn plus the frames intentionally buffered by `self.reserve`
+        // waiting is on time; two frames beyond that, or more than a turn when
+        // already two frames past its reserve-aware deadline, is a backlog.
         let turn = self.turn();
         if !self.catching_up
-            && (available >= turn + 2
+            && (available >= turn + self.reserve_frames() + 2
                 || (available > turn
                     && now.saturating_duration_since(self.deadline(next_frame)) > self.span(2)))
         {
@@ -1049,6 +1067,16 @@ impl LocalFramePacer {
         self.last_frame_start_ms = Some(frame_start_ms as u32);
     }
 
+    /// The start [`Self::record_admitted_frame`] or [`Self::reanchor`] last
+    /// recorded, on the full millisecond clock `now_ms` reads: the paced start
+    /// of the last Main_Tick, from which its audio pump measures its gate
+    /// (`sim_tick::pump_audio_service`). `None` before the first frame and
+    /// after [`Self::reset_for_immediate_frame`].
+    pub(crate) fn last_frame_start(&self, now_ms: u64) -> Option<u64> {
+        self.last_frame_start_ms
+            .map(|start| now_ms.wrapping_sub(u64::from((now_ms as u32).wrapping_sub(start))))
+    }
+
     /// Give the newly committed picture its own interval. Local frames use
     /// the timer Main_Tick armed before Logic; online frames use their
     /// existing playout deadline, even if a whole turn arrived at once.
@@ -1336,6 +1364,107 @@ mod tests {
     }
 
     #[test]
+    fn jitter_reserve_absorbs_turn_scale_jitter_without_adding_clean_link_delay() {
+        let start = Instant::now();
+        let turn = Duration::from_nanos(3 * 1_000_000_000 / 45);
+        let mut pacer = LocalFramePacer::new();
+
+        // Clean on-time delivery keeps reserve at zero.
+        pacer.online_frame_decision(start, 1, 3, push_receipt(start, 3), false, false);
+        let clean = push_receipt(start + turn, 6);
+        pacer.online_frame_decision(clean.received_at, 4, 6, clean, false, false);
+        assert_eq!(pacer.online_pacing_status().unwrap().reserve_micros, 0);
+
+        // 45 ms jitter on a lossy/jittery link is learned past the old 20 ms cap.
+        let jittered = push_receipt(start + turn * 2 + Duration::from_millis(45), 9);
+        pacer.online_frame_decision(jittered.received_at, 7, 9, jittered, false, false);
+        assert_eq!(pacer.online_pacing_status().unwrap().reserve_micros, 45_000);
+
+        // Extreme spikes still bound at one turn (~66.7 ms at 45 Hz) / 80 ms.
+        let huge = push_receipt(start + turn * 3 + Duration::from_millis(120), 12);
+        pacer.online_frame_decision(huge.received_at, 10, 12, huge, false, false);
+        assert_eq!(
+            pacer.online_pacing_status().unwrap().reserve_micros,
+            turn.as_micros() as u32
+        );
+    }
+
+    #[test]
+    fn multi_turn_playout_with_learned_reserve_does_not_oscillate_or_catch_up() {
+        for fps in [30u16, 45, 60, 90] {
+            let turn_frames = crate::net::live_commands::turn_frames(fps);
+            let turn_span = Duration::from_nanos(u64::from(turn_frames) * 1_000_000_000 / u64::from(fps));
+            let receipt_at = |at: Instant, frame: u32| SequencedTiming {
+                frame,
+                received_at: at,
+                frames_per_second: fps,
+                clock_epoch: 0,
+                turn_frames,
+            };
+
+            let start = Instant::now();
+            let mut pacer = LocalFramePacer::new();
+            let mut next_frame = 1u32;
+            let mut frontier = turn_frames;
+            let mut latest = receipt_at(start, frontier);
+
+            // Simulate 12 consecutive turns: Turn 2 arrives 50 ms late (learning
+            // reserve > 1 frame at every rate), Turn 5 drops and arrives together
+            // with Turn 6 as a single-turn piggyback repair, and all other turns
+            // arrive on schedule.
+            let mut arrivals = Vec::new();
+            for turn_idx in 1..12u32 {
+                let frame_end = (turn_idx + 1) * turn_frames;
+                let nominal = start + turn_span * turn_idx;
+                let arrived = match turn_idx {
+                    1 => nominal + Duration::from_millis(50),
+                    4 => continue, // dropped turn, repaired by turn 5 piggyback
+                    _ => nominal,
+                };
+                arrivals.push((arrived, frame_end));
+            }
+
+            let mut arrival_idx = 0usize;
+            let mut now = start;
+            let end_time = start + turn_span * 13;
+            while now <= end_time {
+                while arrival_idx < arrivals.len() && arrivals[arrival_idx].0 <= now {
+                    let (at, frame_end) = arrivals[arrival_idx];
+                    frontier = frame_end;
+                    latest = receipt_at(at, frame_end);
+                    arrival_idx += 1;
+                }
+                loop {
+                    match pacer.online_frame_decision(now, next_frame, frontier, latest, false, false)
+                    {
+                        OnlineFrameDecision::Run => {
+                            next_frame += 1;
+                        }
+                        OnlineFrameDecision::CatchUp => {
+                            panic!(
+                                "fps={fps} turn={turn_frames} frame={next_frame} frontier={frontier} \
+                                 reserve={}us triggered spurious CatchUp oscillation",
+                                pacer.online_pacing_status().unwrap().reserve_micros
+                            );
+                        }
+                        OnlineFrameDecision::HoldUntil(_)
+                        | OnlineFrameDecision::WaitingForCanonical => break,
+                    }
+                }
+                now += Duration::from_millis(2);
+            }
+            assert!(
+                next_frame > frontier,
+                "fps={fps}: expected all frames played smoothly (next={next_frame}, frontier={frontier})"
+            );
+            assert!(
+                pacer.online_pacing_status().unwrap().reserve_micros >= 35_000,
+                "fps={fps}: test must actually exercise reserve > 1 frame"
+            );
+        }
+    }
+
+    #[test]
     fn scenario_elapsed_clock_excludes_explicit_modal_time() {
         let mut clock = ScenarioElapsedClock::new();
         clock.start(10 << 4);
@@ -1480,5 +1609,70 @@ mod tests {
                 input.name
             );
         }
+    }
+
+    /// Main_Tick's audio pump measures its `> 33 ms` gate at the tick's paced
+    /// start (`sim_tick::pump_audio_service`). At Fast, `Main::ThrottleFrame
+    /// @ 0x0055E160` starts ticks 32 ms apart, so `AudioSystem::Pump @
+    /// 0x00406F70` passes on every other tick, 64 ms apart, on any display.
+    /// The pass that takes a threaded tick back follows the display, and
+    /// measured there the gate also passes sooner.
+    #[test]
+    fn paced_tick_starts_pass_the_audio_gate_every_other_tick_at_fast() {
+        use crate::audio::arbiter::AudioServiceClock;
+        let gaps = |pumps: &[u64]| pumps.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
+        for refresh_hz in [60, 75, 120, 144] {
+            let mut pacer = LocalFramePacer::new();
+            let (mut tick_gate, mut pass_gate) =
+                (AudioServiceClock::default(), AudioServiceClock::default());
+            let (mut tick_pumps, mut pass_pumps) = (Vec::new(), Vec::new());
+            let mut tick_out = false;
+            // Ten seconds of display passes.
+            for pass in 0..10 * refresh_hz {
+                let now_ms = 1_000 + pass * 1_000 / refresh_hz;
+                // A pass first takes back the tick the last one admitted.
+                if std::mem::take(&mut tick_out) {
+                    let start = pacer.last_frame_start(now_ms).unwrap();
+                    if tick_gate.admit(start) {
+                        tick_pumps.push(start);
+                    }
+                    if pass_gate.admit(now_ms) {
+                        pass_pumps.push(now_ms);
+                    }
+                }
+                if pacer.should_admit(now_ms, 2, None, false) {
+                    let start = pacer.admitted_frame_start_ms(now_ms, 2, None);
+                    pacer.record_admitted_frame(start);
+                    tick_out = true;
+                }
+            }
+            // The first tick starts off a bucket boundary, the rest on one.
+            let tick_gaps = gaps(&tick_pumps[1..]);
+            assert!(tick_gaps.len() > 100, "{refresh_hz} Hz");
+            assert!(
+                tick_gaps.iter().all(|&gap| gap == 64),
+                "{refresh_hz} Hz: {tick_gaps:?}"
+            );
+            assert!(
+                gaps(&pass_pumps).iter().any(|&gap| gap < 64),
+                "{refresh_hz} Hz"
+            );
+        }
+    }
+
+    /// The pacer keeps a start's low 32-bit word, as Main_Tick does; the
+    /// pump's gate reads it back on the full clock, across the word's wrap.
+    #[test]
+    fn last_frame_start_reads_the_recorded_word_on_the_full_clock() {
+        let mut pacer = LocalFramePacer::new();
+        assert_eq!(pacer.last_frame_start(5_000), None);
+        let start = (1u64 << 32) - 8;
+        pacer.record_admitted_frame(start);
+        assert_eq!(pacer.last_frame_start(start), Some(start));
+        assert_eq!(pacer.last_frame_start(start + 40), Some(start));
+        pacer.reanchor(start + 100);
+        assert_eq!(pacer.last_frame_start(start + 120), Some(start + 100));
+        pacer.reset_for_immediate_frame();
+        assert_eq!(pacer.last_frame_start(start + 140), None);
     }
 }

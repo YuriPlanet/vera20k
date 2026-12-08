@@ -105,7 +105,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
-use crate::sim::world::foot_can_enter;
+use crate::sim::world::foot_can_enter_with_facts;
 use crate::sim::world::gated::DebugTools;
 use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEVELS, GROUND_LEVEL_HEIGHT_LEPTONS};
@@ -131,9 +131,10 @@ impl ProcessMovementArgs {
         force_single: false,
     };
 
-    /// The request a batched no-queue arm with these arguments waits as: the
+    /// The request a batched no-queue arm with these arguments makes: the
     /// outer call's (1, 0), a retry recursion's (0, 0), or the second stage's
-    /// code-4/5 re-entry (argument 2, 1); see `path_batch`.
+    /// code-4/5 re-entry's (argument 2, 1), all of which wait in the next
+    /// frame's batch unless heading for the Foot's own cell; see `path_batch`.
     fn waiting_request(self) -> WaitingRequest {
         match self {
             Self {
@@ -295,16 +296,12 @@ impl Simulation {
             return Ok(false);
         }
         let destination = track_destination(actor).ok_or("no-queue arm without destination")?;
-        // A batched request waits for the next frame's batch as if the timer
-        // still ran (`path_batch`, a sim-scale deviation). So does a
-        // recursion's, unless it is the Foot's first request in a frame the
-        // batch answered: a retry's (Drive 0x4B397F, 0x4B4480 and the 0x4B4541
-        // tail at 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC, 0x6A3B7E) and the second
-        // stage's code-4/5 re-entry, which clears the path (Drive 0x4B41F7,
-        // Ship 0x6A3823). A recursion's request registers as that recursion,
-        // and the request that takes its answer resumes with the recursion's
-        // arguments, as the recursion runs. A request for the Foot's own cell
-        // never waits.
+        // A batched request (outer no-queue, retry recursion, or second-stage
+        // code-4/5 re-entry) waits for the next frame's batch as if the timer
+        // still ran (`path_batch`, a sim-scale deviation), unless it heads for
+        // the Foot's own cell. A recursion registers as that recursion, and
+        // the request that takes its answer resumes with the recursion's
+        // arguments.
         let resumed = answered_recursion(self.path_batch.as_ref(), id)
             .and_then(ProcessMovementArgs::of_recursion);
         if Self::defer_path_search(
@@ -454,7 +451,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
+                &self.substrate.entities, &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -514,7 +511,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
+                &self.substrate.entities, &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1109,7 +1106,7 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
+                    &self.substrate.entities, &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1405,12 +1402,13 @@ fn track_fresh_finalize(
 }
 
 /// The live Unit+1AC answer for one candidate, arguments (cell, dir, h, 0, 1).
-fn track_can_enter(
+pub(super) fn track_can_enter(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -1428,14 +1426,67 @@ fn track_can_enter(
     direction: u8,
     height: i32,
 ) -> Result<u8, String> {
-    let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
-    let native_cell = terrain.native_cell_identity(cell);
-    foot_can_enter(
+    track_can_enter_with_facts(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        rules,
+        cell,
+        direction,
+        height,
+        None,
+    )
+}
+
+/// [`track_can_enter`] reading shared [`crate::sim::world::EntryFacts`] during
+/// a parallel batch over an unchanged world snapshot.
+pub(super) fn track_can_enter_with_facts(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+    cell: (i16, i16),
+    direction: u8,
+    height: i32,
+    facts: Option<&crate::sim::world::EntryFacts>,
+) -> Result<u8, String> {
+    let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
+    let native_cell = terrain.native_cell_identity(cell);
+    foot_can_enter_with_facts(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1455,10 +1506,11 @@ fn track_can_enter(
             previous_cell: None,
         },
         rules,
+        facts,
     )
 }
 
-fn track_object<'r>(
+pub(super) fn track_object<'r>(
     entities: &EntityStore,
     interner: &StringInterner,
     id: u64,
@@ -1471,7 +1523,7 @@ fn track_object<'r>(
 }
 
 /// Cell+44, the overlay index of a Cell (the shared dummy has its own).
-fn track_overlay(
+pub(super) fn track_overlay(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     cell: (i16, i16),
@@ -1486,7 +1538,10 @@ fn track_overlay(
 }
 
 /// OverlayType +22D (Crushable) and +2A8 (Wall).
-fn overlay_flags(registry: Option<&OverlayTypeRegistry>, overlay: u8) -> Option<(bool, bool)> {
+pub(super) fn overlay_flags(
+    registry: Option<&OverlayTypeRegistry>,
+    overlay: u8,
+) -> Option<(bool, bool)> {
     registry
         .and_then(|registry| registry.flags(overlay))
         .map(|flags| (flags.crushable, flags.wall))
@@ -2024,10 +2079,36 @@ impl crate::sim::world::ObjectSubstrate {
         queue.terminate_at(slot);
         true
     }
+    /// Read-only check matching [`ObjectSubstrate::trim_path_for_object_navcom`].
+    pub(super) fn trim_path_for_object_navcom_needed(
+        entities: &EntityStore,
+        actor: &GameEntity,
+        destination: DriveCoord,
+    ) -> bool {
+        let object = match actor.navigation.nav_com() {
+            Some(NavTargetRef::Object { id: object }) => object,
+            _ => return false,
+        };
+        if !entities.get(object).is_some_and(|nav| {
+            matches!(
+                nav.category(),
+                EntityCategory::Unit | EntityCategory::Infantry
+            )
+        }) {
+            return false;
+        }
+        let location = ground_pose::position_world_coord(&actor.position);
+        let distance = crate::util::native_x87::distance_3d_leptons(
+            [location.x, location.y, location.z],
+            [destination.x, destination.y, destination.z],
+        );
+        crate::util::lepton::lepton_to_cell(distance) < 24
+    }
+
     /// 0x4B3607 then 0x4B3AA1..0x4B3C81 for a code other than 2/4/5/7: clear
     /// the head; Foot+68A = 0 and the selector retires. This is a silent
     /// exit, distinct from the code7 sound/retry corridor.
-    fn track_first_rejected_tail(&mut self, id: u64) {
+    pub(super) fn track_first_rejected_tail(&mut self, id: u64) {
         self.clear_track_head_of(id);
         if let Some(actor) = self.entities.get_mut(id) {
             actor.navigation.path_runtime_mut().clear_scold_latch();
@@ -2194,7 +2275,7 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -2286,7 +2367,7 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,

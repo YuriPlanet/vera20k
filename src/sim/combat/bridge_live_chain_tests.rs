@@ -115,6 +115,7 @@ fn restore_saved_scenario(
         .expect("saved object identities restore");
     crate::sim::production::validate_restored_factory_state(
         &restored.substrate.entities,
+        &restored.substrate.slave_managers,
         &restored.interner,
         &restored.production,
         &resources.rules,

@@ -37,7 +37,7 @@ fn self_deploy_is_blocked(
         && object.deployer
         && object.undeploy_delay > -1
         && entity
-            .infantry_sprite_pose()
+            .infantry_sprite_pose(Default::default())
             .is_some_and(|(doing, _)| (27..=31).contains(&doing)))
         || (entity.category() == EntityCategory::Unit
             && object.passengers > 0
@@ -147,7 +147,7 @@ pub(in crate::app::input) fn ares_emp_deployer_refuses_itself(
         && actor == target
         && sim.entities().get(actor).is_some_and(|entity| {
             entity.category() == EntityCategory::Infantry
-                && entity.is_under_emp()
+                && sim.entities().is_under_emp(actor)
                 && sim
                     .interner()
                     .object_type(entity.type_ref(), rules)

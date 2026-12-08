@@ -365,10 +365,13 @@ pub fn initialize_skirmish_launch_houses(
     // before the houses existed, so their claims are given here.
     seat_mod_ai_houses(
         &sim.interner,
-        &sim.houses,
+        &mut sim.houses,
         &mut sim.ext_modules,
         &session.mod_ai_house_names(),
     );
+    // Each seat keeps its sight map from here on (RFC 0001 6i "Seat
+    // sight"): no object exists yet, so its objects reveal on it as they
+    // unlimbo, and the scenario's first sight walk visits it.
 }
 
 /// VERA shared control: when players share Houses, record which House each
@@ -610,12 +613,19 @@ fn apply_resolved_skirmish_launch_session(
             (starts, assignment)
         }
     };
+    let cooperative_human_spots =
+        (session.mode.class == crate::skirmish_modes::MpModeClass::Cooperative).then(|| {
+            let mut header = crate::map::preview::ScenarioStartHeader::default();
+            header.read_ini(&map_data.ini);
+            header.coop_human_start_spots().max(0) as usize
+        });
     project_pre_fill_start_assignment(
         &mut sim.interner,
         &mut sim.session,
         &mut sim.houses,
         &slots,
         &start_assignment,
+        cooperative_human_spots,
     );
     let assignments = &start_assignment.placements;
     let mut spawned_mcvs = 0;
@@ -795,12 +805,14 @@ fn apply_resolved_skirmish_launch_session(
 /// Project the already-resolved start table and base centers. This boundary is
 /// intentionally incapable of drawing: the selected-mode chooser completed in
 /// the pre-Fill plan, while starting Technos and the force tail remain later.
+/// `cooperative_human_spots` is a Cooperative map's NumCoopHumanStartSpots.
 pub(super) fn project_pre_fill_start_assignment(
     interner: &mut StringInterner,
     session: &mut ScenarioSession,
     houses: &mut crate::sim::houses::Houses,
     slots: &[NormalizedSkirmishSlot],
     start_assignment: &NativeStartAssignment,
+    cooperative_human_spots: Option<usize>,
 ) {
     // Session start-slot -> house table: filled after the random-assignment
     // draws, before tick 0 — lockstep state (hashed + serialized).
@@ -813,6 +825,19 @@ pub(super) fn project_pre_fill_start_assignment(
             continue;
         };
         table.push((start_idx as u32, interner.intern(&slot.owner_name)));
+    }
+    // VERA shared control: Cooperative partners who share a House play each
+    // of their human roles. Each partner past its leader takes the lowest
+    // human start spot nobody holds, so the map's `<Player @X>` gifts and
+    // reinforcements for that spot reach their House.
+    if let Some(spots) = cooperative_human_spots {
+        let held: Vec<u32> = table.iter().map(|(start, _)| *start).collect();
+        let mut free = (0..spots as u32).filter(|spot| !held.contains(spot));
+        for slot in slots.iter().filter(|slot| slot.is_human && !slot.observer) {
+            let roles = slot.controllers.len().saturating_sub(1);
+            let owner = interner.intern(&slot.owner_name);
+            table.extend(free.by_ref().take(roles).map(|spot| (spot, owner)));
+        }
     }
     session.install_start_slot_houses(table);
     assign_launch_base_centers(&*interner, houses, slots, &start_assignment.placements);

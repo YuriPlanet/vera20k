@@ -147,11 +147,7 @@ fn explicit_solo_outcomes_advance_and_reach_the_shared_ready_query() {
             sim.session.set_binary_frame_for_test(tick as u32);
             check_defeat_now(&mut sim, None);
             assert_eq!(
-                termination_frame_requested(
-                    &sim.session,
-                    *sim.quit_requested,
-                    *sim.connection_lost
-                ),
+                termination_frame_requested(&sim.session, sim.quit_requested, sim.connection_lost),
                 tick == 3
             );
             assert_eq!(

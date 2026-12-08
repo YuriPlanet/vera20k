@@ -568,9 +568,12 @@ impl Simulation {
                 .entities
                 .get(stable_id)
                 .is_some_and(|entity| entity.attack_target.target() != None);
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+            if let Some((entity, passive_scan)) =
+                self.substrate.entities.get_mut_with_passive_scan(stable_id)
+            {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
+                    passive_scan,
                     None,
                     context.rules.ares_form(),
                     context.rules.npatch_fixes(),

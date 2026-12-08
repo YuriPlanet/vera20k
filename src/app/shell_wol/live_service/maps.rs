@@ -105,9 +105,7 @@ impl LiveService {
             http::MapIo::OfficialRulesPack {
                 pin: Box::new(pin.clone()),
                 mode: setup.mode.override_file.clone(),
-                directory: config
-                    .game_config()
-                    .map(|game| game.paths.settings_dir().join("OfficialRules")),
+                directory: crate::app::spawn_room::official_rules_cache(config.game_config()),
                 downloaded,
             },
         )
@@ -612,6 +610,27 @@ impl Transfers {
         }
         changed
     }
+    fn try_local_official_rules(
+        &self,
+        session: &mut MatchSession,
+        process_assets: &ProcessAssets,
+    ) -> Result<bool> {
+        let pin = session
+            .official_ruleset()
+            .ok_or_else(|| anyhow!("the lobby has no official ruleset"))?;
+        let mode = &session
+            .network_setup()
+            .ok_or_else(|| anyhow!("no setup"))?
+            .mode
+            .override_file;
+        if session.verified_room_inis().is_some() {
+            process_assets.check_official_roots(pin)?;
+        } else if let Some(local) = process_assets.local_official_pack(pin, mode)? {
+            session.accept_room_inis(Arc::new(local))?;
+        }
+        Ok(session.verified_room_inis().is_some())
+    }
+
     fn begin_resource(
         &mut self,
         frontend: &mut FrontendState,
@@ -632,24 +651,7 @@ impl Transfers {
         let key = self.key.as_ref().expect("transfer key");
         let (digest, total) = key.asset(resource);
         if resource == TransferResource::Rules {
-            let session = &mut match_state.session;
-            let pin = session
-                .official_ruleset()
-                .ok_or_else(|| anyhow!("the lobby has no official ruleset"))?;
-            let mode = &session
-                .network_setup()
-                .ok_or_else(|| anyhow!("no setup"))?
-                .mode
-                .override_file;
-            if session.verified_room_inis().is_none() {
-                let assets = process_assets
-                    .manager()
-                    .ok_or_else(|| anyhow!("room assets are loading"))?;
-                if let Some(local) = pin.local_pack(assets, mode)? {
-                    session.accept_room_inis(Arc::new(local))?;
-                }
-            }
-            if session.verified_room_inis().is_some() {
+            if self.try_local_official_rules(&mut match_state.session, process_assets)? {
                 self.next_resource = Some(if key.random.is_some() {
                     TransferResource::Seed
                 } else {
@@ -658,7 +660,13 @@ impl Transfers {
                 return Ok(());
             }
             let active = Arc::new(());
-            service.request_official_pack(self.generation, &active, session, config, None)?;
+            service.request_official_pack(
+                self.generation,
+                &active,
+                &match_state.session,
+                config,
+                None,
+            )?;
             let now = Instant::now();
             self.transfer = Some(Transfer {
                 active,
@@ -1960,6 +1968,146 @@ mod tests {
             transfers.stop_failed(Some("map")),
             Some(FailureNotice::Notice("VERA:OfficialInisUnavailable"))
         ));
+    }
+
+    #[test]
+    fn official_rules_lookup_fails_fast_when_room_edition_differs_from_client() {
+        use crate::assets::asset_manager::{
+            AssetManager, MediaArchiveMode, test_support::audio_test_install,
+        };
+        use crate::rules::room_inis::OfficialRuleset;
+        use crate::util::{
+            base64::base64_encode,
+            ini_roots::{IniProfile, IniRootConfig},
+            sha256::sha256_hex,
+        };
+
+        let make_pin = |edition_ra2: bool| {
+            let (version, mode_name, entries): (&str, &str, [(&str, &[u8]); 4]) = if edition_ra2 {
+                (
+                    "ra2-1.006-v1",
+                    "MPBattle.ini",
+                    [
+                        ("rules.ini", b"[General]\nBuildSpeed=.7\n"),
+                        ("art.ini", b"[Art]\nA=1\n"),
+                        ("ai.ini", b"[AI]\nA=1\n"),
+                        ("mpbattle.ini", b"[MultiplayerDialogSettings]\nAlliesAllowed=yes\n"),
+                    ],
+                )
+            } else {
+                (
+                    "yr-1.001-v1",
+                    "MPBattleMD.ini",
+                    [
+                        ("rulesmd.ini", b"[General]\nBuildSpeed=.7\n"),
+                        ("artmd.ini", b"[Art]\nA=1\n"),
+                        ("aimd.ini", b"[AI]\nA=1\n"),
+                        ("mpbattlemd.ini", b"[MultiplayerDialogSettings]\nAlliesAllowed=yes\n"),
+                    ],
+                )
+            };
+            let mut files = Vec::new();
+            let mut roots = Vec::new();
+            let mut names = Vec::new();
+            for (name, bytes) in entries {
+                names.push(name.to_owned());
+                files.push(serde_json::json!({
+                    "name": name,
+                    "source_sha256": sha256_hex(bytes),
+                    "byte_length": bytes.len(),
+                }));
+                roots.push(serde_json::json!({ "file": base64_encode(bytes) }));
+            }
+            names.push("langrule.ini".to_owned());
+            files.push(serde_json::Value::Null);
+            roots.push(serde_json::Value::Null);
+            let bytes = format!(
+                "{{\"version\":1,\"names\":{},\"roots\":{},\"includes\":{{}},\"mod_rules\":false}}",
+                serde_json::to_string(&names).unwrap(),
+                serde_json::to_string(&roots).unwrap(),
+            )
+            .into_bytes();
+            let pin: OfficialRuleset = serde_json::from_value(serde_json::json!({
+                "version": version,
+                "source_sha256": sha256_hex(&bytes),
+                "byte_length": bytes.len(),
+                "files": files,
+            }))
+            .unwrap();
+            (pin, mode_name)
+        };
+
+        let fixture = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
+        let setup_for = |edition_ra2: bool| {
+            let mut launch: crate::skirmish_launch::SkirmishLaunchSession =
+                serde_json::from_value(fixture["launch"].clone()).unwrap();
+            launch.mode = if edition_ra2 {
+                crate::skirmish_launch::SkirmishLaunchMode::stock_ra2(1).unwrap()
+            } else {
+                crate::skirmish_launch::SkirmishLaunchMode::stock(1).unwrap()
+            };
+            let (pin, _) = make_pin(edition_ra2);
+            let mut session = MatchSession::default();
+            session.enter_network(crate::app::match_runtime::session::NetworkReturnContext::Wol);
+            session
+                .accept_network_setup(launch, false, None, false)
+                .unwrap();
+            session.select_official_ruleset(pin).unwrap();
+            session
+        };
+
+        let yr_dir = audio_test_install("official-edition-yr");
+        let yr_assets =
+            AssetManager::with_mod(yr_dir.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+        let mut yr_process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        yr_process.return_from_loading(yr_assets);
+
+        let ra2_dir = audio_test_install("official-edition-ra2");
+        let local_mix = crate::map::source::test_support::make_new_format_mix_bytes(&[
+            ("rules.ini", b"[General]\nBuildSpeed=.7\n"),
+            ("art.ini", b"[Art]\nA=1\n"),
+            ("ai.ini", b"[AI]\nA=1\n"),
+            ("mpbattle.ini", b"[MultiplayerDialogSettings]\nAlliesAllowed=yes\n"),
+        ]);
+        let ra2_mix = crate::map::source::test_support::make_new_format_mix_bytes(&[(
+            "local.mix",
+            local_mix.as_slice(),
+        )]);
+        let _ = std::fs::remove_file(ra2_dir.path().join("local.mix"));
+        std::fs::write(ra2_dir.path().join("ra2.mix"), ra2_mix).unwrap();
+        let ra2_assets =
+            AssetManager::with_mod(ra2_dir.path(), None, MediaArchiveMode::STOCK_DIGITAL)
+                .unwrap()
+                .with_ini_roots(&IniRootConfig {
+                    profile: IniProfile::Ra2,
+                    ..Default::default()
+                })
+                .unwrap();
+        let mut ra2_process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        ra2_process.return_from_loading(ra2_assets);
+
+        let transfers = Transfers::default();
+        // YR client refuses RA2 room without requesting a download.
+        let mut ra2_session = setup_for(true);
+        assert!(
+            transfers
+                .try_local_official_rules(&mut ra2_session, &yr_process)
+                .is_err()
+        );
+        // RA2 client refuses YR room without requesting a download.
+        let mut yr_session = setup_for(false);
+        assert!(
+            transfers
+                .try_local_official_rules(&mut yr_session, &ra2_process)
+                .is_err()
+        );
+        // Matching RA2 client assembles the official RA2 package locally.
+        assert!(
+            transfers
+                .try_local_official_rules(&mut ra2_session, &ra2_process)
+                .unwrap()
+        );
+        assert!(ra2_session.verified_room_inis().is_some());
     }
 
     #[test]

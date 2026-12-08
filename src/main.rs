@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! VERA20k — entry point.
 //!
 //! Runs the CLI-only switches (replay verification, retail data check, language
@@ -33,6 +37,10 @@ fn main() -> Result<ExitCode> {
 }
 
 fn run() -> Result<i32> {
+    // The launcher's sign-in ticket leaves the environment before
+    // anything else runs, so no process this game starts inherits it.
+    // SAFETY: nothing has started a thread yet; the worker pool starts below.
+    unsafe { vera20k::util::launch_ticket::take_from_env() };
     // Before any switch below simulates: the pool's workers take simulation
     // items and need the game's stack (`sim::parallel::worker_pool`).
     #[cfg(not(target_arch = "wasm32"))]

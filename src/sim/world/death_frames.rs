@@ -60,8 +60,8 @@ pub(crate) fn defer_unit_death(
     if unit_death_art(&*entities, interner, id, rules)?.death_frames() <= 0 {
         return None;
     }
+    let started = entities.unit_death_counter_mut(id)?.start();
     let entity = entities.get_mut(id)?;
-    let started = entity.unit_death_counter.start();
     entity.health.set(1);
     entity.lifecycle.restore_alive();
     Some(started)
@@ -80,8 +80,8 @@ impl Simulation {
         if !self
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|entity| entity.unit_death_counter.running())
+            .unit_death_counter(id)
+            .is_some_and(|counter| counter.running())
         {
             return false;
         }
@@ -91,8 +91,8 @@ impl Simulation {
         let ended = self
             .substrate
             .entities
-            .get_mut(id)
-            .is_some_and(|entity| entity.unit_death_counter.advance(max));
+            .unit_death_counter_mut(id)
+            .is_some_and(|counter| counter.advance(max));
         if !ended {
             return false;
         }

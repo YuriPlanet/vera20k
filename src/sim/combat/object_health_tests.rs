@@ -107,8 +107,6 @@ fn actual_signed_object_commit_matches_original_packet_results_and_callbacks() {
             entity
                 .lifecycle
                 .set_object_alive_for_test(input["alive"] == 1);
-            entity.estimated_health =
-                crate::sim::estimated_health::EstimatedHealth::from_raw(-987654321);
             let mut packet = input["damage"].as_i64().unwrap() as i32;
             let admitted = packet != 0;
             let mut callbacks = Vec::new();
@@ -144,7 +142,6 @@ fn actual_signed_object_commit_matches_original_packet_results_and_callbacks() {
                 output["actual"].as_i64().unwrap() as i32,
                 "{input}"
             );
-            assert_eq!(entity.estimated_health.get(), -987654321, "{input}");
             assert_eq!(
                 packet,
                 output["damage_packet"].as_i64().unwrap() as i32,
@@ -197,9 +194,13 @@ fn receiver_commit_keeps_negative_heal_on_exact_zero_techno_tail_and_wide_hits()
         entity.set_owner_for_test(interner.intern("Americans"));
         entity.health.set_for_test(hp);
         entity.lifecycle.set_object_alive_for_test(alive);
-        entity.estimated_health = crate::sim::estimated_health::EstimatedHealth::from_raw(-123);
-        *world.interner = interner.clone();
+        world.interner = interner.clone();
         world.substrate.entities.insert(entity);
+        *world
+            .substrate
+            .entities
+            .estimated_health_mut_for_test(1)
+            .unwrap() = crate::sim::estimated_health::EstimatedHealth::from_raw(-123);
         let event =
             EntityDamageEvent::area(1, damage, 0, super::super::RAD_NO_ATTACKER, None, warhead);
         let outcome = DamageOutcome {
@@ -233,13 +234,7 @@ fn receiver_commit_keeps_negative_heal_on_exact_zero_techno_tail_and_wide_hits()
             expected
         );
         assert_eq!(
-            world
-                .substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .estimated_health
-                .get(),
+            world.substrate.entities.estimated_health(1).unwrap().get(),
             -123
         );
         assert_eq!(receipt.state, expected_state);

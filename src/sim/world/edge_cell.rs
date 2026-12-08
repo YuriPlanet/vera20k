@@ -400,7 +400,7 @@ mod tests {
         sim.set_playfield_bounds_for_test(Some(PlayfieldBounds::from_normalized_local_size(
             64, 2, 4, 60, 50,
         )));
-        *sim.map.zone_grid = None;
+        sim.map.zone_grid = None;
         let water = sim
             .map
             .resolved_terrain

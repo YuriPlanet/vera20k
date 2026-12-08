@@ -195,7 +195,7 @@ pub struct KeyboardCommandRow {
 }
 #[derive(Debug)]
 pub struct KeyboardState {
-    pub(crate) title: super::static_reveal::PresentedKind1Static,
+    pub title: super::static_reveal::PresentedKind1Static,
     pub parent: KeyboardParent,
     pub commands: Vec<KeyboardCommandRow>,
     pub categories: Vec<String>,

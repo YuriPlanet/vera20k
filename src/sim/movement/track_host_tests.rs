@@ -57,9 +57,9 @@ fn fixture(family: TrackFamily, budget: i32) -> (Simulation, TrackInvocation, i3
             )
         }
     }
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     sim.substrate.entities.insert(entity);
-    *sim.substrate.occupancy =
+    sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     (
         sim,
@@ -184,17 +184,17 @@ fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
                 })
                 .collect(),
         );
-        *sim.map.path_grid = Some(std::sync::Arc::new(
+        sim.map.path_grid = Some(std::sync::Arc::new(
             crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain),
         ));
-        *sim.map.resolved_terrain = Some(terrain);
+        sim.map.resolved_terrain = Some(terrain);
         // Supplied Passive=true exercises the admitted native arm; this is
         // not an assertion that stock MTNK can accept an in-call chain.
         let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
             "[VehicleTypes]\n0=MTNK\n[MTNK]\nPassive=yes\n",
         ))
         .unwrap();
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
         let selected = drive_track::select_drive_track(32, 64, false).unwrap();
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         if family == TrackFamily::Ship {
@@ -284,8 +284,10 @@ fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
 fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
     for family in [TrackFamily::Drive, TrackFamily::Ship] {
         let (mut sim, _, _) = fixture(family, 0);
+        sim.substrate
+            .entities
+            .set_foot_occupation_enabled_for_test(1, false);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.set_foot_occupation_enabled(false);
         assert!(
             entity
                 .locomotor
@@ -330,13 +332,7 @@ fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
                 & 0x20,
             0x20
         );
-        assert!(
-            !sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .foot_occupation_enabled()
-        );
+        assert!(!sim.substrate.entities.foot_occupation_enabled(1));
     }
 }
 
@@ -423,7 +419,7 @@ fn per_cell_partner_fixture(
     producer.lifecycle.set_cell_marked_for_test(true);
     producer.mission.apply_test_fixture(guard);
     sim.substrate.entities.insert(producer);
-    *sim.substrate.occupancy =
+    sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     assert_eq!(
         transmit(
@@ -470,7 +466,8 @@ fn per_cell_factory_clearance_starts_a_slave_miners_hunt() {
     let slave_type = sim.intern("SLAV");
     let unit = sim.substrate.entities.get_mut(1).unwrap();
     unit.set_archive_target(Some(TargetKind::Cell(12, 10)));
-    unit.install_slave_manager(Box::new(SlaveManager::new(slave_type, [None; 0], 0, 0, 0)));
+    sim.substrate
+        .install_slave_manager_record(1, SlaveManager::new(slave_type, [None; 0], 0, 0, 0));
     sim.per_cell_process(
         1,
         super::super::PerCellReason::Arrival,
@@ -487,7 +484,7 @@ fn per_cell_factory_clearance_starts_a_slave_miners_hunt() {
     );
     let unit = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
-        unit.slave_manager().unwrap().state(),
+        sim.substrate.slave_managers.get(1).unwrap().state(),
         ManagerState::Scanning
     );
     assert_eq!(unit.navigation.nav_com(), None, "no archive destination");
@@ -571,7 +568,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             "frame": sim.session.binary_frame(),
             "unit_coordinate": [at.x,at.y,at.z],
             "health": unit.health.current(),
-            "estimate": unit.estimated_health.get(),
+            "estimate": sim.substrate.entities.estimated_health(unit.stable_id()).unwrap().get(),
             "balance": house.economy().credits(),
             "spent": house.economy().spent_credits(),
             "unit_mission": unit.mission.current().raw(),
@@ -694,7 +691,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         sim.session.set_map_width_for_test(16);
         sim.session.set_map_height_for_test(16);
         let terrain = test_flat_ground_grid(32);
-        *sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(&terrain)));
+        sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(&terrain)));
         sim.install_resolved_terrain_for_new_map(terrain);
         let owner = sim.intern("Russians");
         sim.houses
@@ -796,7 +793,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         unit.position
             .set_exact_z_leptons_for_test(Some(coordinate.z));
         unit.health.set_for_test(integer(&before["health"]));
-        unit.estimated_health = EstimatedHealth::from_raw(integer(&before["estimate"]));
+        let unit_id = unit.stable_id();
         unit.navigation.set_nav_com_for_test(
             before["unit_nav"]
                 .is_string()
@@ -834,6 +831,10 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         if integer(&before["locomotor_powered"]) == 0 {
             unit.locomotor.as_mut().unwrap().power_off();
         }
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(unit_id)
+            .unwrap() = EstimatedHealth::from_raw(integer(&before["estimate"]));
         let building = sim.substrate.entities.get_mut(depot).unwrap();
         building
             .mission_leaf
@@ -855,9 +856,9 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         house
             .economy_mut()
             .set_spent_for_test(integer(&before["spent"]));
-        *sim.substrate.occupancy =
+        sim.substrate.occupancy =
             crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
         assert!(
             track_survives(&sim.substrate.entities, tank),
             "{context}: admitted live Unit"
@@ -981,7 +982,7 @@ fn idle_base_fixture(category: EntityCategory) -> Simulation {
         _ => panic!("the idle base fixture supplies only Foot categories"),
     };
     let mut actor = GameEntity::test_default_of_category(1, type_id, "Americans", 10, 10, category);
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     // Original fixture end=none, +687=0 and no planning/Archive work. No
     // active controller or class tail is supplied by this comparison.
     actor.locomotor = None;
@@ -1007,7 +1008,7 @@ fn inherited_foot_idle_latch_roundtrips_and_hashes_for_every_foot_category() {
         let mut sim = idle_base_fixture(category);
         // The production deserializer resets Scenario RNG; isolate this byte
         // by normalizing that independent load behavior before whole hashes.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let clear_hash = sim.state_hash();
         assert_eq!(
             sim.substrate
@@ -1115,12 +1116,14 @@ fn drive_crush_fixture(
             }
         }
     }
-    *sim.map.overlay_grid = Some(overlays);
+    sim.map.overlay_grid = Some(overlays);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(1)
+        .unwrap()
+        .set_drive_accelerates_for_test(input["accelerates"].as_bool().unwrap());
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     actor.health = crate::sim::combat::Health::new(300);
-    actor
-        .mover_facts
-        .set_drive_accelerates_for_test(input["accelerates"].as_bool().unwrap());
     actor.foot_speed.set_speed_fraction(SIM_ONE);
     actor
         .foot_speed
@@ -1128,7 +1131,7 @@ fn drive_crush_fixture(
     let mut rocking = crate::sim::rocking::RockingState::default();
     rocking.set_angles_native_for_test([0.0, f32::from_bits(0x3e99_999a)]);
     rocking.set_vel_forwards_native(NativeF32Bits::from_bits(0x3d23_d70a));
-    actor.rocking = Some(rocking);
+    actor.rocking = Some(Box::new(rocking));
     let loco = actor.locomotor.as_mut().unwrap();
     loco.store_drive_straight(input["straight"].as_bool().unwrap());
     loco.store_track_target_fraction(TrackFamily::Drive, SIM_ONE);
@@ -1148,7 +1151,7 @@ fn assert_crush_history_state(actor: &GameEntity, expected: &serde_json::Value) 
         expected["crush_flag"] == 1
     );
     assert_eq!(
-        actor.rocking.unwrap().native_bits(),
+        actor.rocking.as_deref().unwrap().native_bits(),
         [
             word(&expected["rocking_bits"][0]),
             word(&expected["rocking_bits"][1]),
@@ -1255,8 +1258,10 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
         assert!(marked);
         assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["pre_entry"]);
         let advance_speed = |sim: &mut Simulation| {
+            let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
             super::super::track_speed::advance(
                 sim.substrate.entities.get_mut(1).unwrap(),
+                mover_facts,
                 rules.object("MTNK"),
                 &rules,
                 &sim.houses,
@@ -1326,8 +1331,8 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
 fn crush_slowdown_is_foot_owned_saved_and_hashed() {
     use crate::sim::snapshot::GameSnapshot;
     let mut sim = Simulation::new();
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.interner = crate::sim::intern::test_interner();
     sim.substrate
         .entities
         .insert(GameEntity::test_default(1, "BFRT", "Americans", 10, 10));
@@ -1382,8 +1387,10 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     actor.set_type_ref_for_test(type_ref);
     actor.health = crate::sim::combat::Health::new(object.strength);
-    actor
-        .mover_facts
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(1)
+        .unwrap()
         .set_drive_accelerates_for_test(object.accelerates);
     // The paid fixture supplies only track admission/budget. Type gates and
     // speed parameters below are read through the stock production reader.
@@ -1391,6 +1398,7 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
         sim.run_track_points(invocation, 8, Some(&rules), Some(&registry)),
         1
     );
+    let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     assert!(actor.foot_speed.crush_slowdown());
     assert_eq!(
@@ -1400,6 +1408,7 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
     );
     super::super::track_speed::advance(
         actor,
+        mover_facts,
         Some(object),
         &rules,
         &sim.houses,

@@ -324,9 +324,11 @@ pub(crate) enum ShpDraw<'a> {
     /// The Unit a Carryall carries, which `AircraftClass::Draw_It` draws
     /// before the Carryall's own shadow and body (`0x0041461D..0x00414653`)
     /// at the Carryall's body point `carrier`: its pieces join the Carryall's
-    /// ([`super::units::unit_visitor`]).
+    /// ([`super::units::unit_visitor`]). It is lit at `light_at`, where a
+    /// smoothed Carryall is drawn (`None`: at its own points).
     Carried {
         carrier: [f32; 2],
+        light_at: Option<crate::sim::components::DriveCoord>,
         pieces: &'a mut Vec<ObjectPieceInstance>,
     },
 }
@@ -426,9 +428,11 @@ pub(crate) fn shp_visitor<'a>(
     let mut building_pieces = Vec::new();
     move |mut draw: ShpDraw<'_>, entity: &crate::app::presentation::frame::ObjectRecord| {
         let stable_id = entity.stable_id();
-        let carrier = match &draw {
-            ShpDraw::Carried { carrier, .. } => Some(*carrier),
-            ShpDraw::Member(_) => None,
+        let (carrier, carried_light_at) = match &draw {
+            ShpDraw::Carried {
+                carrier, light_at, ..
+            } => (Some(*carrier), *light_at),
+            ShpDraw::Member(_) => (None, None),
         };
         // Only a Unit is lifted (`Simulation::carryall_tote_target`).
         if carrier.is_some() && entity.category() != EntityCategory::Unit {
@@ -803,7 +807,7 @@ pub(crate) fn shp_visitor<'a>(
         // reads them with one read of the file
         // (`render/sprite_atlas_budget.rs`). Those already on a page, or
         // already asked for, cost a map lookup each.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         if is_building_up && let Some(make) = &make_type_id {
             let total = atlas
                 .make_frame_counts
@@ -932,8 +936,20 @@ pub(crate) fn shp_visitor<'a>(
             }
         };
         let depth: f32 = base_depth;
-        let extra_light = crate::app::presentation::lighting::body_extra_light(
+        // A smoothed shape reads its light where it is drawn
+        // (`lighting::body_extra_light_at`), a carried one where its smoothed
+        // Carryall is: it has the Carryall's Location (AircraftClass::AI,
+        // SetLocation vt+0x1B4 at `0x004151AA`).
+        let drawn = placement
+            .as_ref()
+            .map(|placement| {
+                let [x, y, z] = placement.coord;
+                crate::sim::components::DriveCoord { x, y, z }
+            })
+            .or(carried_light_at);
+        let extra_light = crate::app::presentation::lighting::body_extra_light_at(
             entity,
+            drawn,
             &runtime.resources.rules,
             sim,
             cells.as_ref(),
@@ -943,8 +959,9 @@ pub(crate) fn shp_visitor<'a>(
         // does not change it: the active locomotor's head/null-current
         // projection (or Tube exit) owns this read. A Phobos Jumpjet
         // Infantry takes GetLevelIntensity's physical GetMapCoords Cell
-        // instead. Physical position still owns shroud, depth and the extra's
-        // side/ground/height queries.
+        // instead. Physical position still owns shroud, depth and the
+        // extra's side/ground/height queries; on a smoothed frame depth and
+        // those queries read the drawn point.
         let light_cell = match (entity.category(), entity.scene.radar.navigation_cell_words) {
             (EntityCategory::Infantry, Some((x, y)))
                 if !crate::app::presentation::lighting::phobos_jumpjet_level_light(
@@ -954,7 +971,7 @@ pub(crate) fn shp_visitor<'a>(
             {
                 (x as u16, y as u16)
             }
-            _ => (pos.rx(), pos.ry()),
+            _ => crate::app::presentation::lighting::body_light_cell((pos.rx(), pos.ry()), drawn),
         };
         let tint = shp_body_tint(input.lighting, light_cell, entity.category(), extra_light);
         // Asked only where it is used: a building's body takes its own
@@ -1476,7 +1493,8 @@ pub(crate) fn shp_visitor<'a>(
                         turret_facing: render_pose.body,
                         barrel_elevation: render_pose.barrel,
                         recoil: render_pose.recoil.0,
-                        turret_offset: art_entry.map_or(0, |art| art.turret_offset),
+                        turret_offset: art_entry
+                            .map_or([0; 3], |art| art.effective_turret_offset(rules.phobos())),
                         anchor: [
                             sx + rules_obj.turret_anim_x as f32,
                             sy + rules_obj.turret_anim_y as f32,
@@ -1501,7 +1519,9 @@ pub(crate) fn shp_visitor<'a>(
                 && building_voxel_turret_visible(entity, rules_obj.artillary)
                 && let Some(unit_atlas) = input.unit_atlas
             {
-                let turret_offset = art_entry.map_or(0, |art| art.turret_offset);
+                let turret_offset = art_entry.map_or([0; 3], |art| {
+                    art.effective_turret_offset(rules.is_some_and(|rules| rules.phobos()))
+                });
                 // TechnoClass::Draw's curtain arm (`0x0070678D..0x007067E2`)
                 // and BuildingClass::Draw's colour word (`0x0043DC1C..
                 // 0x0043DDF1`, DrawBody's) on the voxel cache blit.
@@ -2001,7 +2021,7 @@ fn emit_building_turret_vxl(
     barrel_elevation: u16,
     frame_counter: i32,
     (recoil, recoil_active): ([f32; 2], bool),
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     building_sx: f32,
     building_sy: f32,
     lift_px: i32,
@@ -3349,8 +3369,7 @@ mod tests {
             EntityCategory::Unit,
         );
         entity.body_facing = crate::sim::movement::FacingClass::new(0x4000, 0);
-        entity.set_native_stage_value(7);
-        let record = ObjectRecord::of_test(&entity);
+        let record = ObjectRecord::of_test_with_stage_value(&entity, 7);
         let art = IniFile::from_str("[LIMPET]\nVoxel=no\nFacings=8\n");
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str(

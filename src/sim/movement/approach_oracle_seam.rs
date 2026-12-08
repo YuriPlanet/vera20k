@@ -28,6 +28,11 @@ pub(crate) fn finish_approach_returns() -> usize {
     APPROACH_RETURNS.with(|answers| std::mem::take(&mut *answers.borrow_mut()).len())
 }
 
+/// Whether a test replay currently has queued Approach return overrides.
+pub(crate) fn has_approach_returns() -> bool {
+    APPROACH_RETURNS.with(|answers| !answers.borrow().is_empty())
+}
+
 /// The declared answer for one Approach call; None when the row supplies no
 /// answer for it, and the real body runs.
 pub(crate) fn take_approach_return() -> Option<i32> {

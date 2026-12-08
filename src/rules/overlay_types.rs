@@ -286,6 +286,11 @@ pub struct OverlayTypeRegistry {
     /// The Rock row when that byte is 2, which the Recalc then writes on an
     /// overlay cell behind a cliff (`0x0047D53E`).
     cliff_back_rock: Option<crate::rules::terrain_rules::LandTypeSemantics>,
+    /// Bitset over `0..256` marking overlay IDs with `flags.wall == true`.
+    wall_mask: [u64; 4],
+    /// Bitset over `0..256` marking overlay IDs that are walls, crates, or
+    /// unregistered (`flags(id).is_none_or(|f| f.wall || f.crate_type)`).
+    wall_or_crate_mask: [u64; 4],
 }
 
 impl OverlayTypeRegistry {
@@ -455,6 +460,7 @@ impl OverlayTypeRegistry {
             names.len(),
             max_index,
         );
+        let (wall_mask, wall_or_crate_mask) = Self::build_masks(&flags);
         OverlayTypeRegistry {
             names,
             flags,
@@ -463,7 +469,33 @@ impl OverlayTypeRegistry {
             cliff_back_impassability,
             cliff_back_rock: (cliff_back_impassability == 2)
                 .then(|| *terrain_rules.row(LandType::Rock)),
+            wall_mask,
+            wall_or_crate_mask,
         }
+    }
+
+    fn build_masks(flags: &[OverlayTypeFlags]) -> ([u64; 4], [u64; 4]) {
+        let mut wall_mask = [0u64; 4];
+        let mut wall_or_crate_mask = [0u64; 4];
+        for id in 0..256usize {
+            let word = id >> 6;
+            let bit = 1u64 << (id & 63);
+            match flags.get(id) {
+                Some(f) => {
+                    if f.wall {
+                        wall_mask[word] |= bit;
+                        wall_or_crate_mask[word] |= bit;
+                    } else if f.crate_type {
+                        wall_or_crate_mask[word] |= bit;
+                    }
+                }
+                None => {
+                    // Unregistered overlay IDs conservatively fall back in `PlainCell::of`.
+                    wall_or_crate_mask[word] |= bit;
+                }
+            }
+        }
+        (wall_mask, wall_or_crate_mask)
     }
 
     /// OverlayRead5FE928, InitTheater5FE620 and saved Load5FEAF0's
@@ -511,20 +543,32 @@ impl OverlayTypeRegistry {
             images: Vec::new(),
             cliff_back_impassability: 0,
             cliff_back_rock: None,
+            wall_mask: [0u64; 4],
+            wall_or_crate_mask: [u64::MAX; 4],
         }
+    }
+
+    /// 256-bit mask of overlay IDs with `wall == true`.
+    #[inline]
+    pub fn wall_mask(&self) -> &[u64; 4] {
+        &self.wall_mask
+    }
+
+    /// 256-bit mask of overlay IDs that are walls, crates, or unregistered.
+    #[inline]
+    pub fn wall_or_crate_mask(&self) -> &[u64; 4] {
+        &self.wall_or_crate_mask
     }
 
     /// The scenario's `CliffBackImpassability=` byte, which gates the
     /// CliffBack neighbour reads of every RecalcAttributes.
-    pub(crate) fn cliff_back_impassability(&self) -> u8 {
+    pub fn cliff_back_impassability(&self) -> u8 {
         self.cliff_back_impassability
     }
 
     /// The Rock row the early overlay branch of RecalcAttributes writes behind
     /// a cliff, when `CliffBackImpassability=2`.
-    pub(crate) fn cliff_back_rock(
-        &self,
-    ) -> Option<&crate::rules::terrain_rules::LandTypeSemantics> {
+    pub fn cliff_back_rock(&self) -> Option<&crate::rules::terrain_rules::LandTypeSemantics> {
         self.cliff_back_rock.as_ref()
     }
 
@@ -542,6 +586,7 @@ impl OverlayTypeRegistry {
     }
 
     /// Look up the rendering flags for an overlay ID.
+    #[inline]
     pub fn flags(&self, overlay_id: u8) -> Option<&OverlayTypeFlags> {
         self.flags.get(overlay_id as usize)
     }
@@ -788,12 +833,12 @@ fn parse_land_type(value: &str) -> Option<LandType> {
 }
 
 /// Exact predicate for RecalcAttributes' early overlay-Land branch.
-pub(crate) fn uses_early_recalc_land_branch(flags: &OverlayTypeFlags) -> bool {
+pub fn uses_early_recalc_land_branch(flags: &OverlayTypeFlags) -> bool {
     flags.land == LandType::Wall || flags.land == LandType::Railroad || flags.no_use_tile_land_type
 }
 
 /// Whether RecalcAttributes removes this resource overlay object/index/data.
-pub(crate) fn clears_tiberium_on_slope(flags: &OverlayTypeFlags, slope_type: u8) -> bool {
+pub fn clears_tiberium_on_slope(flags: &OverlayTypeFlags, slope_type: u8) -> bool {
     flags.tiberium && slope_type != 0 && (uses_early_recalc_land_branch(flags) || slope_type >= 5)
 }
 
@@ -802,7 +847,7 @@ pub(crate) fn clears_tiberium_on_slope(flags: &OverlayTypeFlags, slope_type: u8)
 /// The early branch copies overlay Land before it removes a sloped resource,
 /// so that invocation keeps the copied land even though the overlay pointer is
 /// gone. A normal/nonclaiming resource removed on slope 5+ restores tile land.
-pub(crate) fn retained_overlay_land(flags: &OverlayTypeFlags, slope_type: u8) -> Option<LandType> {
+pub fn retained_overlay_land(flags: &OverlayTypeFlags, slope_type: u8) -> Option<LandType> {
     let uses_early_branch = uses_early_recalc_land_branch(flags);
     if clears_tiberium_on_slope(flags, slope_type) && !uses_early_branch {
         return None;

@@ -19,7 +19,6 @@ use crate::sim::combat::gattling::gattling_limbo;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
-#[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_limbo;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
@@ -801,7 +800,6 @@ impl Simulation {
         // therefore precedes the hooks inside that body; the Ares extension's
         // relative position is unobserved and kept as the AttachEffect branch
         // had it.
-        #[cfg(feature = "phobos")]
         self.limbo_phobos_attach_effects(
             stable_id,
             context.rules(),
@@ -923,7 +921,6 @@ impl Simulation {
             );
             self.apply_call_follow_ups(context.rules(), context.effects());
             // 6F6BD1: Removed_From_Game, also only on the first Limbo.
-            #[cfg(feature = "phobos")]
             phobos_tracking_before_limbo(
                 &self.substrate.entities,
                 &self.substrate.phobos_limbo_control,

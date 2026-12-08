@@ -1031,8 +1031,22 @@ pub struct HouseState {
     /// incremental rounding/clamping and diplomacy history.
     #[serde(default)]
     spatial_threat: crate::sim::house_threat::HouseSpatialThreat,
+    /// Transient monotonic counter bumped on every `spatial_threat` mutation
+    /// so pass-scoped `ThreatPrecheckMemo` caches invalidate automatically.
+    /// Never saved or hashed.
+    #[serde(skip)]
+    spatial_threat_generation: u64,
     #[serde(default)]
     super_weapon_targets: HouseSuperWeaponTargets,
+    /// Phobos `HouseExt::ForceOnlyTargetHouseEnemyMode`: `None` is native
+    /// `-1` (disabled), `Some(0..=2)` forces false/true/random for Phobos'
+    /// attack actions. Appended after the legacy save fields so old saves
+    /// default both values.
+    #[serde(default)]
+    force_only_target_house_enemy_mode: Option<i32>,
+    /// The resolved boolean of the mode above; mode 2 stores its draw.
+    #[serde(default)]
+    force_only_target_house_enemy: bool,
 }
 
 /// The super weapon targeting state a House keeps: where its nuclear missile flies
@@ -1156,6 +1170,31 @@ impl HouseState {
         self.enemy_house = None;
     }
 
+    /// Phobos `HouseExt::SetForceOnlyTargetHouseEnemy`: invalid modes disable
+    /// the force; mode 2 stores the caller's random draw.
+    pub(crate) fn set_force_only_target_house_enemy(
+        &mut self,
+        mode: Option<i32>,
+        random_value: bool,
+    ) {
+        let mode = mode.filter(|mode| (0..=2).contains(mode));
+        self.force_only_target_house_enemy_mode = mode;
+        self.force_only_target_house_enemy = match mode {
+            Some(0) => false,
+            Some(1) => true,
+            Some(2) => random_value,
+            _ => false,
+        };
+    }
+
+    pub const fn force_only_target_house_enemy_mode(&self) -> Option<i32> {
+        self.force_only_target_house_enemy_mode
+    }
+
+    pub const fn force_only_target_house_enemy(&self) -> bool {
+        self.force_only_target_house_enemy
+    }
+
     /// UpdateAngerNodes' node update: `delta` joins the peer's grudge,
     /// creating the node unless `delta` is zero.
     pub(crate) fn add_anger(&mut self, peer: InternedId, delta: i32) {
@@ -1196,6 +1235,12 @@ impl HouseState {
     /// `MOV byte ptr [ECX+0x242], 1` at `0x0073E911`: a harvester found no ore.
     pub(crate) fn note_harvester_no_ore(&mut self) {
         self.harvester_no_ore = true;
+    }
+
+    /// VERA improvement: a VERA AI computer's rescan found ore in reach again
+    /// (`miner::no_ore_rescan`). The original game never clears the latch.
+    pub(crate) fn clear_harvester_no_ore(&mut self) {
+        self.harvester_no_ore = false;
     }
 
     /// MPlayer_Defeated's Defeated flag (`+0x1F5`, `0x004FC0C2`).
@@ -1725,6 +1770,33 @@ impl HouseState {
         }
     }
 
+    /// [`Self::select_vera_commander`] at `frame` for the house at
+    /// `array_index`: a commander seated here first thinks `array_index`
+    /// frames on, wrapping at its `ThinkFrames=`
+    /// ([`CommanderState::delay_first_think`]). One already seated keeps its
+    /// time.
+    ///
+    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
+    fn seat_vera_commander(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
+    ) {
+        let seated = self.vera_commander.is_some();
+        self.select_vera_commander(rules);
+        if !seated && self.vera_commander.is_some() {
+            let tuning = self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .cloned()
+                .unwrap_or_default();
+            if let Some(commander) = self.vera_commander_mut() {
+                commander.delay_first_think(frame, array_index, tuning.think_frames);
+            }
+        }
+    }
+
     /// Resume the VERA team controller used before the Brutal commander.
     pub(crate) fn keep_team_ai(&mut self) {
         self.vera_commander = None;
@@ -1735,12 +1807,16 @@ impl HouseState {
         self.bench_handicap
     }
 
-    /// Puts `handicap` on this house for a sim-bench run, and takes its
-    /// income cut from the credits it starts with.
+    /// Puts `handicap` on this house, at `array_index`, for a sim-bench run
+    /// at `frame`, and takes its income cut from the credits it starts with.
+    /// A commander it seats first thinks as the launch's do
+    /// ([`Self::seat_vera_commander`]).
     pub(crate) fn set_bench_handicap(
         &mut self,
         handicap: BenchHandicap,
         rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
     ) {
         let handicap = BenchHandicap {
             income_cut: handicap.income_cut.min(100),
@@ -1753,7 +1829,7 @@ impl HouseState {
         // started with less.
         self.economy.add_credits(-cut);
         self.bench_handicap = handicap;
-        self.select_vera_commander(rules);
+        self.seat_vera_commander(rules, array_index, frame);
     }
 
     /// VERA AI's commander state (docs/en/vera-ai.md).
@@ -1788,7 +1864,11 @@ impl HouseState {
     /// `TeamDelays=` plus the house's team phase, as SetDifficulty arms it
     /// from the rules' (`0x004F7102..0x004F712D`), and takes its own
     /// `RepairDelay=` in place of the difficulty row's (House+1C0). Original
-    /// AI keeps what SetDifficulty stored.
+    /// AI keeps what SetDifficulty stored. A commander seated here first
+    /// thinks `array_index` frames on, wrapping at its `ThinkFrames=`
+    /// ([`CommanderState::delay_first_think`]).
+    ///
+    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
     pub(crate) fn play_ai_profile(
         &mut self,
         profile: crate::rules::vera_ai::AiProfile,
@@ -1797,7 +1877,7 @@ impl HouseState {
         frame: i32,
     ) {
         self.ai_profile = profile;
-        self.select_vera_commander(rules);
+        self.seat_vera_commander(rules, array_index, frame);
         if profile == crate::rules::vera_ai::AiProfile::Original {
             return;
         }
@@ -2808,6 +2888,7 @@ impl HouseState {
 
     pub(crate) fn configure_spatial_threat_grid(&mut self, grid: crate::map::cell_index::CellGrid) {
         self.spatial_threat.configure(grid);
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
 
     pub(crate) fn spatial_threat_values(&self) -> &[i32] {
@@ -2823,19 +2904,24 @@ impl HouseState {
         self.spatial_threat.at_padded_index(index)
     }
 
+    /// Monotonic counter bumped on every `spatial_threat` mutation on this
+    /// House (transient, never saved or hashed).
+    #[inline]
+    pub(crate) fn spatial_threat_generation(&self) -> u64 {
+        self.spatial_threat_generation
+    }
+
     /// `ares` is the caller's `rules.ares_form()`, for the index the writers
-    /// take (`HouseSpatialThreat::caller_index`).
-    pub(crate) fn adjust_spatial_threat(
-        &mut self,
-        cell: (i16, i16),
-        delta: i32,
-        ares: bool,
-    ) -> Result<(), String> {
-        self.spatial_threat.adjust(cell, delta, ares)
+    /// take (`HouseSpatialThreat::caller_index`). An off-grid kernel is
+    /// skipped ([`crate::sim::house_threat::HouseSpatialThreat`]'s `adjust`).
+    pub(crate) fn adjust_spatial_threat(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
+        self.spatial_threat.adjust(cell, delta, ares);
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
 
     pub(crate) fn clear_spatial_threat(&mut self) {
         self.spatial_threat.clear();
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
     /// The HouseType this House was made from (HouseClass `+0x34`): its
     /// `Country=`, else its own name, which a map House shares with its type.
@@ -3313,6 +3399,8 @@ impl HouseState {
             grudge_scores: BTreeMap::new(),
             scouted_houses: BTreeSet::new(),
             enemy_house: None,
+            force_only_target_house_enemy_mode: None,
+            force_only_target_house_enemy: false,
             waypoint_edge: 0,
             stats: MatchStatistics::default(),
             building_capture_notified: false,
@@ -3341,6 +3429,7 @@ impl HouseState {
             repair_start_latch: false,
             repair_latch_timer: CdTimer::started(0, 0),
             spatial_threat: Default::default(),
+            spatial_threat_generation: 0,
             super_weapon_targets: HouseSuperWeaponTargets::default(),
         }
     }

@@ -48,10 +48,9 @@ fn coord(value: &Value) -> DriveCoord {
 }
 
 fn install_rng(sim: &mut Simulation, native: &Value) {
-    *sim.main_rng = SimRng::from_native_state_hex_for_test(native["main"].as_str().unwrap());
-    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(native["mapgen"].as_str().unwrap());
-    *sim.scenario_rng =
-        SimRng::from_native_state_hex_for_test(native["scenario"].as_str().unwrap());
+    sim.main_rng = SimRng::from_native_state_hex_for_test(native["main"].as_str().unwrap());
+    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(native["mapgen"].as_str().unwrap());
+    sim.scenario_rng = SimRng::from_native_state_hex_for_test(native["scenario"].as_str().unwrap());
 }
 
 fn assert_rng(sim: &Simulation, native: &Value, boundary: &str) {
@@ -221,23 +220,27 @@ impl Fixture {
             sim.house_alliances_mut_for_test()
                 .insert("SECOND".into(), ["AMERICANS".into()].into_iter().collect());
         }
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(999));
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(999));
         let building = sim
             .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
             .unwrap();
         let before = &route["arrivals"][0]["before"]["building"];
         {
-            let entity = sim.substrate.entities.get_mut(building).unwrap();
-            entity.finish_building_construction_for_test();
+            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
+            entity.finish_building_construction_for_test(stage);
             entity.position.put_location(coord(&before["position"]));
             entity.health.set_for_test(int(&before["actual_hp"]));
-            entity.estimated_health.reset(int(&before["estimated_hp"]));
             entity
                 .building
                 .repairing
                 .set_for_test(before["paid_repair"] == 1);
             entity.sample_building_health_for_power();
         }
+        sim.substrate
+            .entities
+            .estimated_health_mut_for_test(building)
+            .unwrap()
+            .reset(int(&before["estimated_hp"]));
         set_building_anim_slot(
             sim.object_placement_scope_depth(),
             &mut sim.substrate,
@@ -298,7 +301,7 @@ impl Fixture {
             true,
             &rules,
         );
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1));
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1));
         let mut engineers = Vec::new();
         for (index, command) in route["commands"].as_array().unwrap().iter().enumerate() {
             let id = sim
@@ -357,7 +360,7 @@ impl Fixture {
                 Some(&registry),
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let entity = sim.substrate.entities.get_mut(building).unwrap();
+            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
             entity
                 .building
                 .repairing
@@ -365,7 +368,7 @@ impl Fixture {
             entity.building.has_been_captured.set_for_test(false);
             // The preceding fixture transfer is supplied setup, not this
             // arrival. Consume its identical idle request through the owner.
-            entity.apply_queued_building_body(0, sim.session.game_options());
+            entity.apply_queued_building_body(stage, 0, sim.session.game_options());
         }
         if name == "enemy_selling_refusal" {
             let entity = sim.substrate.entities.get_mut(building).unwrap();
@@ -490,7 +493,12 @@ impl Fixture {
             "{boundary}: actual HP"
         );
         assert_eq!(
-            entity.estimated_health.get(),
+            self.sim
+                .substrate
+                .entities
+                .estimated_health(entity.stable_id())
+                .unwrap()
+                .get(),
             int(&native["estimated_hp"]),
             "{boundary}: estimated HP"
         );

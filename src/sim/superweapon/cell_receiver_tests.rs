@@ -78,7 +78,7 @@ fn fixture_with_art(extra: &str, art: Option<&IniFile>) -> (Simulation, RuleSet)
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 50_000, 10));
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(16, 16, |x, y| {
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(16, 16, |x, y| {
         test_terrain_cell(x, y)
     }));
     sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
@@ -244,6 +244,7 @@ fn held_infantry_survives_launch(name: &str) {
     );
     production::validate_restored_factory_state(
         &sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.production,
         &rules,
@@ -277,7 +278,10 @@ fn animated_mutation_victim_retires(explosion: bool) {
         .spawn_object_at_height("E1", "Americans", 5, 5, 0, 0, &rules)
         .unwrap();
     let object = sim.substrate.entities.get(victim).unwrap();
-    assert_eq!(object.infantry_sprite_pose(), Some((-1, 0)));
+    assert_eq!(
+        sim.substrate.entities.infantry_sprite_pose(victim),
+        Some((-1, 0))
+    );
     assert!(object.animation.is_none(), "Doing owns the Infantry pose");
     assert!(object.lifecycle.cell_marked() && object.seldom.in_logic_vector.is_member());
     launch_command(&mut sim, &rules, "GM", 5, 5);
@@ -360,16 +364,12 @@ fn retained_zero_count_death_retires_at_the_native_boundary() {
         .unwrap();
     // The original corpus supplies this retained Doing/Stage. This is not
     // a claim that Do_Action can admit a zero-count death from Ready.
-    let object = sim.substrate.entities.get_mut(victim).unwrap();
+    let (object, stage) = sim.substrate.entities.get_mut_with_stage(victim).unwrap();
     object.mission_leaf.set_infantry_doing_verified(11).unwrap();
-    object.set_native_stage_value(0);
+    stage.set_value(0);
     launch_command(&mut sim, &rules, "IC", 5, 5);
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(victim)
-            .unwrap()
-            .infantry_sprite_pose(),
+        sim.substrate.entities.infantry_sprite_pose(victim),
         Some((11, 0))
     );
     sim.advance_tick(&[], Some(&rules), None, None, 100);
@@ -552,7 +552,7 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         true,
         1,
     );
-    *sim.map.bridge_state = Some(state);
+    sim.map.bridge_state = Some(state);
     // Older deck recipient is visited only after the newer Infantry's callback.
     let tank = sim
         .construct_object_limbo_at_height(

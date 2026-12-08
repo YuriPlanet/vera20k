@@ -43,9 +43,11 @@ const UNCOMPARED: [&str; 3] = [
 /// [`name_key`]: neither compared nor listed (`collect_files`).
 const HD_ART_FOLDER: &str = "HD_ART";
 /// `name`, a file in a mod's folder itself, is one that players need not
-/// share ([`UNCOMPARED`]).
+/// share ([`UNCOMPARED`]), or one of the mod's text files,
+/// `strings.ini` and `strings.<tag>.ini`, which only change what one player
+/// reads (`i18n::is_mod_strings_file`).
 pub(crate) fn uncompared(name: &str) -> bool {
-    UNCOMPARED.contains(&name_key(name).as_str())
+    UNCOMPARED.contains(&name_key(name).as_str()) || crate::i18n::is_mod_strings_file(name)
 }
 
 /// Kinds of file, by the ending of their [`name_key`], that players of one
@@ -73,9 +75,9 @@ pub(crate) fn uncompared(name: &str) -> bool {
 /// WAV is there (`rules::theme_ini`), and whether a palette loads decides a
 /// building's death animation (`rules::effect_asset_catalog`). An archive
 /// can hold any file, so every archive counts whatever it is named for.
-const SHOWN_KINDS: [&str; 19] = [
-    "CSF", "FNT", "BIK", "VQA", "PCX", "PNG", "JPG", "JPEG", "BMP", "GIF", "ICO", "TXT", "MD",
-    "PDF", "RTF", "HTM", "HTML", "URL", "LOG",
+const SHOWN_KINDS: [&str; 21] = [
+    "CSF", "FNT", "BIK", "WEBM", "VQA", "PCX", "PNG", "WEBP", "JPG", "JPEG", "BMP", "GIF", "ICO",
+    "TXT", "MD", "PDF", "RTF", "HTM", "HTML", "URL", "LOG",
 ];
 /// The mouse pointer's shapes, which only the screen draws: the one file
 /// among [`SHOWN_KINDS`] known by its whole name.
@@ -146,7 +148,7 @@ impl FileList {
         collect_files(dir, ("", ""), FILES_DEPTH, &mut files)?;
         let mut entries = Vec::with_capacity(files.len());
         for (path, key, at) in files {
-            if UNCOMPARED.contains(&key.as_str()) {
+            if !key.contains('/') && uncompared(&key) {
                 continue;
             }
             if stop.load(Ordering::Relaxed) {
@@ -615,6 +617,19 @@ mod tests {
         write("Two/.DS_Store", b"x");
         write("Two/veraui.ini", b"[Layouts]\n");
         write("Two/Mod-Files.txt", b"anything");
+        // And the mod's text for every language, or for one.
+        write(
+            "Two/strings.ini",
+            b"[Strings]
+GUI:Ok=Fine
+",
+        );
+        write(
+            "Two/Strings.th.ini",
+            b"[Strings]
+GUI:Ok=OK
+",
+        );
         let digest = |folder: &str| checked(&root.join(folder)).found.digest();
         assert_eq!(digest("One"), digest("Two"));
 
@@ -649,9 +664,11 @@ mod tests {
         for path in [
             "game.fnt",
             "intro.bik",
+            "intro.webm",
             "Movies/ending.VQA",
             "glsl.pcx",
             "Resources/logo.png",
+            "Resources/logo.webp",
             "Mouse.sha",
             "Readme.TXT",
             "debug.log",
@@ -661,7 +678,7 @@ mod tests {
         let found = |folder: &str| checked(&root.join(folder)).found;
         assert_eq!(found("One").digest(), found("Two").digest());
         assert_eq!(found("One").code(), found("Two").code());
-        assert_eq!((found("One").len(), found("Two").len()), (2, 10));
+        assert_eq!((found("One").len(), found("Two").len()), (2, 12));
 
         for path in ["Two/theme.wav", "Two/unittem.pal", "Two/tank.sha"] {
             write(path, b"read");

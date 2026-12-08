@@ -126,7 +126,6 @@ impl AresPrismForwarding {
     }
 
     /// The tower this one feeds.
-    #[cfg(test)]
     pub(crate) fn support_target(&self) -> Option<u64> {
         self.support_target
     }
@@ -206,7 +205,7 @@ fn weapon0_flh(
             &fire_coord::FireSource::of_entity(entity),
             object,
             0,
-            (entity.seldom.weapon_burst.index() & 1) as u8,
+            entity.seldom.weapon_burst.index(),
             crate::rules::flh::Flh::default(),
         )
         .coord,

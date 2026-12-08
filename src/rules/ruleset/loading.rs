@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::rules::combat_damage::CombatDamageDefaults;
 use crate::rules::crate_rules::CrateRules;
 use crate::rules::error::RulesError;
-use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::ini_value::NPATCH_ACTION_NAMES;
 use crate::rules::mission_data::MissionControl;
 use crate::rules::native_processing::{
@@ -69,6 +69,20 @@ impl RuleSet {
         rules.ares = processed.ares_inputs().decide(ares_global, &reads);
         rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        if rules.phobos
+            && !rules
+                .warheads
+                .contains_key(crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID)
+        {
+            let id = crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID;
+            rules
+                .warhead_types
+                .push(WarheadType::from_ini_section(id, IniSection::empty()));
+            rules.warheads.insert(
+                id.to_owned(),
+                WarheadHandle(rules.warhead_types.len() as u32 - 1),
+            );
+        }
         rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
@@ -110,7 +124,7 @@ impl RuleSet {
 
     /// Test-only: play this game in RA2 Mode, or not, as a load would decide.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_ra2_for_test(&mut self, ra2: bool) {
+    pub fn set_ra2_for_test(&mut self, ra2: bool) {
         self.apply_ra2(ra2);
     }
 
@@ -924,7 +938,7 @@ impl RuleSet {
     }
 
     /// Set the ordered list and its per-building membership together.
-    pub(in crate::rules) fn set_build_const_types(&mut self, ids: &[String]) {
+    pub fn set_build_const_types(&mut self, ids: &[String]) {
         self.build_const_types = self.ids_with_objects(ids, ObjectCategory::Building);
         for object in &mut self.object_list {
             object.build_const_eligible = false;
@@ -1560,7 +1574,6 @@ impl RuleSet {
         let insignia_types = processed.insignia_types().cloned().unwrap_or_default();
         #[cfg(feature = "phobos")]
         let phobos_draw_globals = crate::rules::insignia_type::PhobosDrawGlobals::from_ini(ini);
-        #[cfg(feature = "phobos")]
         let (shield_types, shield_globals) = {
             let shield_types = processed.shield_types().cloned().unwrap_or_default();
             log::info!(
@@ -1572,7 +1585,6 @@ impl RuleSet {
                 crate::rules::phobos_shields::ShieldGlobals::from_ini(ini),
             )
         };
-        #[cfg(feature = "phobos")]
         let (digital_display_types, digital_display_globals) = {
             let digital_display_types = processed
                 .digital_display_types()
@@ -1587,7 +1599,6 @@ impl RuleSet {
                 crate::rules::digital_display::DigitalDisplayGlobals::from_ini(ini),
             )
         };
-        #[cfg(feature = "phobos")]
         let (attach_effect_types, attach_effect_globals) = {
             let attach_effect_types = processed.attach_effect_types().cloned().unwrap_or_default();
             log::info!(
@@ -1602,7 +1613,6 @@ impl RuleSet {
         #[cfg(feature = "phobos")]
         let placement_preview_globals =
             crate::rules::phobos_placement_preview::PlacementPreviewGlobals::from_ini(ini);
-        #[cfg(feature = "phobos")]
         let radiation = {
             let mut radiation = radiation;
             radiation.radiation_types = processed.radiation_types().cloned().unwrap_or_default();
@@ -1812,6 +1822,10 @@ impl RuleSet {
                 log::trace!("Warhead '{}' referenced but has no section", warhead_id);
             }
         }
+        // Phobos' `Nullable<WarheadTypeClass*>::Read<true>` turns an unknown
+        // `RadSiteWarhead=` into a constructor-default WarheadType. The
+        // switch-on path registers one reserved entry after deciding
+        // `rules.phobos`, so stock rules keep their exact warhead registry.
 
         // Step 4: Collect projectile IDs referenced by weapons and parse them.
         let mut projectiles: LookupMap<String, ProjectileHandle> = LookupMap::default();
@@ -1985,6 +1999,26 @@ impl RuleSet {
             &parse_registry(ini, "AIPersonalities"),
         );
 
+        // Phobos `RulesExt::Read` (`Ext/Rules/Body.cpp`): `[AITargetTypes]`
+        // keys in INI order, each a comma-separated type-name list. A value
+        // with no names contributes an empty list and admits no target.
+        let ai_target_types = ini
+            .section("AITargetTypes")
+            .map(|section| {
+                section
+                    .raw_entries()
+                    .map(|(_, value)| {
+                        value
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let mut rules = RuleSet {
             object_list,
             object_index,
@@ -2030,6 +2064,7 @@ impl RuleSet {
             side_extensions: country_side_registry.side_extensions,
             side_indices: country_side_registry.side_indices,
             country_sides: country_side_registry.country_sides,
+            ai_target_types,
             color_schemes,
             enemy_team_palette,
             house_color_ramps,
@@ -2111,15 +2146,12 @@ impl RuleSet {
             elevation_model,
             radiation,
             radiation_site_warhead: None,
-            #[cfg(feature = "phobos")]
             shield_types,
             #[cfg(feature = "phobos")]
             insignia_types,
             #[cfg(feature = "phobos")]
             phobos_draw_globals,
-            #[cfg(feature = "phobos")]
             shield_globals,
-            #[cfg(feature = "phobos")]
             crit_globals: crate::rules::phobos_crit::CritGlobals::from_ini(ini),
             #[cfg(feature = "phobos")]
             invulnerability_globals:
@@ -2127,13 +2159,9 @@ impl RuleSet {
             #[cfg(feature = "phobos")]
             phobos_warhead_anim:
                 crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals::from_ini(ini),
-            #[cfg(feature = "phobos")]
             digital_display_types,
-            #[cfg(feature = "phobos")]
             digital_display_globals,
-            #[cfg(feature = "phobos")]
             attach_effect_types,
-            #[cfg(feature = "phobos")]
             attach_effect_globals,
             #[cfg(feature = "phobos")]
             placement_preview_globals,
@@ -2227,7 +2255,7 @@ fn parse_registry(ini: &IniFile, section_name: &str) -> Vec<String> {
 }
 
 struct ProjectedCountrySideRegistry {
-    rules: HashMap<String, CountryRules>,
+    pub rules: HashMap<String, CountryRules>,
     country_ids: Vec<String>,
     country_indices: LookupMap<String, CountryIdx>,
     country_name_indices: LookupMap<String, CountryIdx>,

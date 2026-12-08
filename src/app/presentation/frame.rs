@@ -289,14 +289,23 @@ struct Answers {
     is_power_plant_enhancer_active: bool,
     emp_remaining: i32,
     is_under_emp: bool,
-    #[cfg(feature = "phobos")]
+    /// Boxed for the few objects that have a Phobos shield or active
+    /// AttachEffects, keeping both behind one pointer in `ObjectRecord`.
+    phobos: Option<Box<PhobosAnswers>>,
+}
+
+#[derive(Clone, Debug)]
+struct PhobosAnswers {
     shield: Option<crate::sim::shield::ShieldState>,
-    #[cfg(feature = "phobos")]
-    phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
+    attach_effects: crate::sim::attach_effect::AttachEffectList,
 }
 
 impl Answers {
-    fn of(entity: &GameEntity) -> Self {
+    fn of(
+        entity: &GameEntity,
+        unit_death_counter: crate::sim::animation::UnitDeathCounter,
+        stage: crate::sim::StageClass,
+    ) -> Self {
         Self {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
@@ -306,23 +315,26 @@ impl Answers {
             is_falling_down: entity.is_falling_down(),
             is_warped_out: entity.is_warped_out(),
             is_warping_in: entity.is_warping_in(),
-            construction_stage_value: entity.construction_stage_value(),
+            construction_stage_value: stage.value(),
             building_construction_control: entity.built_construction_control(),
             building_up: entity.building_up(),
             building_down: entity.building_down(),
             in_construction_bstate: entity.in_construction_bstate(),
-            infantry_sprite_pose: entity.infantry_sprite_pose(),
+            infantry_sprite_pose: entity.infantry_sprite_pose(stage),
             building_online: entity.building_online(),
             building_cloak_stage: entity.building_cloak_stage(),
             driver_killed: entity.driver_killed(),
             #[cfg(feature = "phobos")]
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
             emp_remaining: entity.emp_remaining(),
-            is_under_emp: entity.is_under_emp(),
-            #[cfg(feature = "phobos")]
-            shield: entity.shield().cloned(),
-            #[cfg(feature = "phobos")]
-            phobos_attach_effects: entity.phobos_attach_effects().clone(),
+            is_under_emp: entity.is_under_emp(unit_death_counter),
+            phobos: (entity.shield().is_some() || !entity.phobos_attach_effects().is_empty())
+                .then(|| {
+                    Box::new(PhobosAnswers {
+                        shield: entity.shield().cloned(),
+                        attach_effects: entity.phobos_attach_effects().clone(),
+                    })
+                }),
         }
     }
 }
@@ -527,6 +539,10 @@ impl StructureArt {
             ],
             current_body_frame: building_art::current_body_frame(
                 entity,
+                at.sim
+                    .entities()
+                    .construction_stage_value(entity.stable_id())
+                    .unwrap_or(0),
                 object,
                 rules,
                 at.sim.object_tech_level(object),
@@ -740,8 +756,18 @@ impl Seen {
 
 impl ObjectRecord {
     fn capture(entity: &GameEntity, at: &Capture<'_>) -> Self {
-        let pose = RenderPose::read(entity, at.binary_frame, at.high_terrain);
-        let answers = Answers::of(entity);
+        let hot = at
+            .sim
+            .entities()
+            .hot_of(entity.stable_id())
+            .expect("captured entity is stored");
+        let pose = RenderPose::read(
+            entity,
+            hot.ion_blast_lift_pixels(),
+            at.binary_frame,
+            at.high_terrain,
+        );
+        let answers = Answers::of(entity, hot.unit_death_counter(), hot.stage());
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.
         let location =
@@ -761,20 +787,20 @@ impl ObjectRecord {
             owner: entity.owner(),
             is_voxel: entity.is_voxel(),
             on_bridge: entity.on_bridge(),
-            ion_blast_lift: entity.ion_blast_lift_pixels(),
+            ion_blast_lift: hot.ion_blast_lift_pixels(),
             position: entity.position,
             body_facing: entity.body_facing,
-            body_frame_counter: entity.body_frame_counter,
-            unit_firing_counter: entity.unit_firing_counter,
-            unit_death_counter: entity.unit_death_counter,
-            foot_occupation_enabled: entity.foot_occupation_enabled(),
+            body_frame_counter: hot.body_frame_counter(),
+            unit_firing_counter: hot.unit_firing_counter(),
+            unit_death_counter: hot.unit_death_counter(),
+            foot_occupation_enabled: hot.foot_occupation_enabled_flag(),
             on_carryall: entity.is_on_carryall(),
             parasite_infested: entity.parasite.is_infested(),
-            turret_anim_frame: entity.turret_anim_frame,
+            turret_anim_frame: hot.turret_anim_frame(),
             health: entity.health,
             veterancy: entity.veterancy,
             flashing: Flashing {
-                frames: entity.flashing.frames(),
+                frames: hot.flashing().frames(),
             },
             deactivated: Deactivated {
                 offline: entity.deactivated.is_offline(),
@@ -793,7 +819,7 @@ impl ObjectRecord {
             navigation: Navigation {
                 nav_com: entity.navigation.nav_com(),
             },
-            last_fire_frame: entity.last_fire_frame,
+            last_fire_frame: hot.last_fire_frame(),
             // The frame owns what it draws: the simulation moves on before
             // the frame reaches the screen. Only a Structure holds art.
             building_art: entity.building_art.clone(),
@@ -819,7 +845,7 @@ impl ObjectRecord {
                 docked: manager.count_docked_spawns(),
             }),
             invulnerability: entity.invulnerability,
-            airstrike_tint: entity.airstrike_tint,
+            airstrike_tint: hot.airstrike_tint(),
             temporal: Temporal {
                 warped: entity.temporal.is_warped(),
             },
@@ -983,9 +1009,11 @@ impl ObjectRecord {
         self.answers.is_under_emp
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.answers.shield.as_ref()
+        self.answers
+            .phobos
+            .as_deref()
+            .and_then(|phobos| phobos.shield.as_ref())
     }
 
     /// The simulation module's tint and intensity.
@@ -1013,9 +1041,11 @@ impl ObjectRecord {
             .and_then(|module| module.status.as_ref())
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn phobos_attach_effects(&self) -> &crate::sim::attach_effect::AttachEffectList {
-        &self.answers.phobos_attach_effects
+        match self.answers.phobos.as_deref() {
+            Some(phobos) => &phobos.attach_effects,
+            None => <crate::sim::attach_effect::AttachEffectList as crate::util::sparse::SparseDefault>::sparse_default(),
+        }
     }
 }
 
@@ -1784,6 +1814,33 @@ impl ObjectRecord {
             None,
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
+    }
+
+    /// The record of a test-built `entity` alone in an empty world under
+    /// empty rules, with `stage_value` installed in the dense `StageClass`
+    /// column before presentation capture.
+    pub(crate) fn of_test_with_stage_value(entity: &GameEntity, stage_value: i32) -> Self {
+        let mut sim = Simulation::new();
+        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+        let needed = entity.type_ref().index().max(entity.owner().index()) as usize + 1;
+        let interner = sim.interner_mut_for_test();
+        while interner.len() < needed {
+            let filler = interner.len();
+            interner.intern(&format!("TEST-FILLER-{filler}"));
+        }
+        sim.entities_mut_for_test().insert(entity.clone());
+        sim.entities_mut_for_test()
+            .set_native_stage_value_for_test(entity.stable_id(), stage_value);
+        PresentationFrame::of_test(&sim, &crate::rules::ruleset::RuleSet::empty_for_test())
+            .object(entity.stable_id())
+            .cloned()
+            .expect("the inserted entity has a record")
+    }
+
+    /// Inject a flash countdown into a test record without an `EntityStore`.
+    pub(crate) fn with_flashing_frames_for_test(mut self, frames: i32) -> Self {
+        self.flashing = Flashing { frames };
+        self
     }
 
     /// Inject the simulation module's tint into a test record, as a module

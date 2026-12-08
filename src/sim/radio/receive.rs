@@ -468,12 +468,11 @@ fn building_object_arms(
         // Original43CD01: Begin_Mode(IDLE) precedes the common teardown.
         // Human PLACE reaches this while the child's body is Construction0.
         RadioMessage::Break => {
-            if let Some(entity) = substrate.entities.get_mut(building) {
-                entity.begin_building_body(
-                    crate::sim::building_construction::BuildingBodyMode::Idle,
-                    binary_frame as i32,
-                );
-            }
+            substrate.entities.begin_building_body(
+                building,
+                crate::sim::building_construction::BuildingBodyMode::Idle,
+                binary_frame as i32,
+            );
             let _ = techno_object_arms(
                 substrate,
                 interner,
@@ -1826,11 +1825,15 @@ fn unit_docking(
         rules,
         effects,
     );
-    let Some(transport) = sim.substrate.entities.get(unit) else {
+    let Some((transport_slot, transport)) = sim.substrate.entities.get_in_hot_slot(unit) else {
         return RadioResponse::Roger;
     };
     if crate::sim::movement::motion_query::is_moving(transport) == Some(true)
-        || transport.turret_rotation_latch.is_set()
+        || sim
+            .substrate
+            .entities
+            .turret_rotation_latch_at(transport_slot)
+            .is_set()
         || transport.seldom.tether.partner().is_some()
     {
         return RadioResponse::Roger;
@@ -2038,12 +2041,17 @@ fn unit_prepare_to_dock(
     );
     let frame = sim.session.binary_frame();
     let facing = dock_unload_facing(&sim.substrate.entities, &sim.interner, unit, rules);
+    let turret_latched = sim
+        .substrate
+        .entities
+        .turret_rotation_latch(unit)
+        .is_some_and(|latch| latch.is_set());
     let Some(entity) = sim.substrate.entities.get_mut(unit) else {
         return RadioResponse::Roger;
     };
     // Ares 3.0 10014970 (hook 0x007376D9) compares and turns to the dock's
     // DockUnloadFacing ([`dock_unload_facing`]).
-    if !entity.turret_rotation_latch.is_set() && entity.body_facing_current(frame) != facing {
+    if !turret_latched && entity.body_facing_current(frame) != facing {
         crate::sim::movement::drive_do_turn(entity, facing, frame);
         return RadioResponse::Roger;
     }
@@ -3041,16 +3049,26 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
         );
     }
     // 0x004D90A5..0x004D90C6.
-    if sim.substrate.entities.get(foot).is_some_and(|entity| {
-        !entity.turret_rotation_latch.is_set() && entity.navigation.nav_com().is_none()
-    }) && let Err(cause) = sim.scatter(
-        foot,
-        None,
-        ScatterFlags::new(true, true),
-        rules,
-        Some(rules.overlay_registry()),
-        effects,
-    ) {
+    if sim
+        .substrate
+        .entities
+        .get_in_hot_slot(foot)
+        .is_some_and(|(slot, entity)| {
+            !sim.substrate
+                .entities
+                .turret_rotation_latch_at(slot)
+                .is_set()
+                && entity.navigation.nav_com().is_none()
+        })
+        && let Err(cause) = sim.scatter(
+            foot,
+            None,
+            ScatterFlags::new(true, true),
+            rules,
+            Some(rules.overlay_registry()),
+            effects,
+        )
+    {
         log::debug!("RUN_AWAY foot {foot} did not scatter: {cause}");
     }
 }
@@ -3451,8 +3469,10 @@ fn techno_repair_tick(
         return RadioResponse::None;
     };
     entity.health.heal(heal);
-    entity.estimated_health.add_repair(heal);
     let eater = entity.parasite.eater();
+    if let Some(est) = substrate.entities.estimated_health_mut(techno) {
+        est.add_repair(heal);
+    }
     if let Some(eater) = eater {
         crate::sim::combat::parasite::parasite_force_release(
             &mut substrate.entities,
@@ -3479,7 +3499,9 @@ fn techno_repair_tick(
     };
     if entity.health.is_full(strength) {
         entity.health.set(strength);
-        entity.estimated_health.reset(strength);
+        if let Some(est) = substrate.entities.estimated_health_mut(techno) {
+            est.reset(strength);
+        }
         RadioResponse::RepairComplete
     } else {
         RadioResponse::Roger

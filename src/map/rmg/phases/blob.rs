@@ -62,7 +62,7 @@ pub(crate) type CellHeap = NativeHeap<(f32, (i32, i32))>;
 
 /// The floods' order: the f32 key alone, compared as native's `FCOMP` does
 /// for finite floats.
-pub(crate) fn by_key(a: &(f32, (i32, i32)), b: &(f32, (i32, i32))) -> bool {
+pub fn by_key(a: &(f32, (i32, i32)), b: &(f32, (i32, i32))) -> bool {
     a.0 < b.0
 }
 

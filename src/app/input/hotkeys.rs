@@ -148,6 +148,12 @@ pub(crate) enum HotkeyCommand {
     /// In a match: the selected factories of one kind take turns being the
     /// primary (`input::primary_rotation`). It comes with a default key.
     RotatePrimary,
+    /// VERA six tabs: the aircraft tab. In the `vera20k` keyboard category
+    /// without a default key; R reaches it by cycling (`UnitTab`).
+    AircraftTab,
+    /// VERA six tabs: the naval tab. In the `vera20k` keyboard category
+    /// without a default key; R reaches it by cycling (`UnitTab`).
+    NavalTab,
     /// VERA: toggle the convenience help rows (repair/reload countdowns and
     /// more) above friendly buildings and units. Ctrl+Alt+H by default. Saved
     /// in `[VERA] ConvenienceHelp=`. Pure presentation; match only.
@@ -230,6 +236,7 @@ pub(crate) enum HotkeyFallback {
     ArrowUp,
     ArrowRight,
     ArrowDown,
+    UnitTabBackward,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,7 +311,7 @@ impl HotkeyFallback {
             Self::ArrowUp => Some(KeyCode::ArrowUp),
             Self::ArrowRight => Some(KeyCode::ArrowRight),
             Self::ArrowDown => Some(KeyCode::ArrowDown),
-            Self::DiplomacyDialog => None,
+            Self::DiplomacyDialog | Self::UnitTabBackward => None,
         }
     }
 }
@@ -559,6 +566,15 @@ impl HotkeyBindings {
             .copied()
         {
             return HotkeyResolution::Command(command);
+        }
+        // VERA six tabs: Shift with UnitTab's key, when Shift+key is bound to
+        // nothing, steps the unit tabs backwards (dispatch drops it without
+        // the six tabs). Using a distinct fallback keeps an explicit Shift+<key>
+        // binding on `UnitTab` working normally in 4-tab and 6-tab modes.
+        if modifier_bits(modifiers) == SHIFT_BIT
+            && self.by_key.get(&virtual_key) == Some(&HotkeyCommand::UnitTab)
+        {
+            return HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward);
         }
         // ProcessCommand55E079 opens Options only after both binding lookups
         // fail, including when A3 reload533D20 has removed the startup binding.
@@ -1114,6 +1130,35 @@ mod tests {
 
     fn character(value: &str) -> Key {
         Key::Character(value.into())
+    }
+
+    /// Shift with UnitTab's key steps the six tabs backwards only while
+    /// Shift+key is free: a player's own Shift+R keeps its command.
+    #[test]
+    fn shift_with_the_unit_tab_key_yields_to_its_own_binding() {
+        let (r, shift) = (character("r"), ModifiersState::SHIFT);
+        let mut bindings = HotkeyBindings::default();
+        bindings.assign(HotkeyCommand::UnitTab, 0x52).unwrap();
+        assert_eq!(
+            bindings.resolve_event(&r, KeyLocation::Standard, shift),
+            HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward)
+        );
+        bindings
+            .assign(HotkeyCommand::StopObject, 0x52 | SHIFT_BIT)
+            .unwrap();
+        assert_eq!(
+            bindings.resolve_event(&r, KeyLocation::Standard, shift),
+            HotkeyResolution::Command(HotkeyCommand::StopObject)
+        );
+        // Rebinding UnitTab itself to a Shift-modified chord resolves directly
+        // as Command(UnitTab) so stock 4-tab mode still honors it.
+        bindings
+            .assign(HotkeyCommand::UnitTab, 0x52 | SHIFT_BIT)
+            .unwrap();
+        assert_eq!(
+            bindings.resolve_event(&r, KeyLocation::Standard, shift),
+            HotkeyResolution::Command(HotkeyCommand::UnitTab)
+        );
     }
 
     /// Ares' CommandClassCallback_Register (hook `0x533058`) registers

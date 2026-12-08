@@ -150,6 +150,13 @@ pub struct AnimObject {
     /// independent drawing and admits451B40, even after the slot is cleared.
     #[serde(default)]
     pub(super) building_anim: bool,
+    /// Phobos `AnimExt::Invoker` (`Ext/Anim/Body.h:28`): the Techno whose
+    /// `SetInvoker` named this anim.
+    #[serde(default)]
+    pub(super) invoker: Option<u64>,
+    /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
+    #[serde(default)]
+    pub(super) invoker_house: Option<InternedId>,
     /// Derived reverse index of Building+5C8's damage-fire slot, rebuilt on
     /// load. It survives owner expiry until the Anim's own UnInit broadcast.
     #[serde(skip)]
@@ -343,6 +350,18 @@ impl AnimObject {
         self.runtime.temporal_paused = true;
     }
 
+    /// Phobos `AttachedAnimFlag::Temporal` writes only `AnimClass+11A`
+    /// (`UnderTemporal`), unlike a building slot's erase, which also makes the
+    /// anim translucent; clearing it leaves +119 alone.
+    pub(crate) fn pause_attach_effect_anim_for_temporal(&mut self) {
+        self.runtime.temporal_paused = true;
+    }
+
+    /// The AttachEffect leaves temporal: clear +11A without touching +119.
+    pub(crate) fn clear_attach_effect_anim_temporal(&mut self) {
+        self.runtime.temporal_paused = false;
+    }
+
     /// A building writes the anim's current frame: a slot successor keeps
     /// its predecessor's frame, and SiloDamage (`0x00450D81`) shows the
     /// storage tier.
@@ -357,6 +376,32 @@ impl AnimObject {
     pub(crate) fn hold_at_frame(&mut self, frame: i32) {
         self.runtime.current_frame = frame;
         self.runtime.frame_step = 0;
+    }
+
+    /// Phobos `AnimExt::ChangeAnimType(..., resetLoops=false, restart=false)`:
+    /// keep the percentage through the old `End`, install the new type and rate,
+    /// zero `Accum`, and take the new type's direction. The remaining loops are
+    /// kept.
+    pub(crate) fn change_type_preserving_progress(
+        &mut self,
+        type_id: InternedId,
+        effective_end: i32,
+        effective_loop_end: i32,
+        rate_reload: u16,
+        frame_timer: CdTimer,
+        reverse: bool,
+    ) {
+        let old_end = self.effective_end.max(1);
+        let percent = f64::from(self.runtime.current_frame) / f64::from(old_end);
+        self.type_id = type_id;
+        self.effective_end = effective_end;
+        self.effective_loop_end = effective_loop_end;
+        self.runtime.current_frame = (f64::from(effective_end) * percent) as i32;
+        self.runtime.frame_step = if reverse { -1 } else { 1 };
+        self.runtime.constructor_reverse = reverse;
+        self.runtime.rate_reload = rate_reload;
+        self.runtime.frame_timer = frame_timer;
+        self.damage_accumulator = NativeF64Bits::POSITIVE_ZERO;
     }
 
     /// Hold the current loop until the owning effect explicitly destroys it.
@@ -522,6 +567,8 @@ impl AnimObject {
             owner_entity: None,
             building_slot: None,
             building_anim: false,
+            invoker: None,
+            invoker_house: None,
             damage_fire_slot: None,
             completed: false,
             start_sound_active: false,
@@ -547,6 +594,16 @@ impl AnimObject {
     #[cfg(test)]
     pub fn owner_house(&self) -> Option<InternedId> {
         self.owner_house
+    }
+
+    /// Phobos `AnimExt::Invoker` (`Ext/Anim/Body.h:28`).
+    pub fn invoker(&self) -> Option<u64> {
+        self.invoker
+    }
+
+    /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
+    pub fn invoker_house(&self) -> Option<InternedId> {
+        self.invoker_house
     }
 
     /// The bullet whose expiry ends this anim (`AnimClass+0x17C`).
@@ -608,6 +665,11 @@ impl AnimObject {
             b"anim-owner-house-bullet-v1".hash(hasher);
             self.owner_house.hash(hasher);
             self.attached_bullet.hash(hasher);
+        }
+        if self.invoker.is_some() || self.invoker_house.is_some() {
+            b"anim-invoker-v1".hash(hasher);
+            self.invoker.hash(hasher);
+            self.invoker_house.hash(hasher);
         }
         if let Some(state) = &self.flaming_guy {
             b"anim-flaming-guy-v1".hash(hasher);

@@ -28,7 +28,13 @@
   a:hover { color: var(--lilac); }
   code { font: 12.5px var(--mono); color: var(--lilac); }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  canvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; outline: none; background: var(--black); }
+  /* The game fills the browser window and follows it. winit writes the window's launch size and
+     placement onto the canvas as inline styles (with_inner_size, request_inner_size,
+     set_outer_position), which would pin it at 1024x768 or the saved shell size; the page owns
+     the canvas box instead, and the game sizes its surface from what winit's ResizeObserver
+     reports. The inline min-width and min-height (640x480) still apply. */
+  canvas { position: fixed; inset: 0 !important; display: block; width: 100vw !important; height: 100vh !important;
+    outline: none; background: var(--black); }
 
   /* A storm-violet glow fills the page behind the wordmark; the panel docks on the right. */
   #launcher { position: fixed; inset: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) 400px; transition: opacity .35s;

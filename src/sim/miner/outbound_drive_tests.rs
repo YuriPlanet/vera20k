@@ -186,8 +186,8 @@ fn install_world(
     // Map-load authority retains Size height beside the bounds (the shared
     // Foot zone precheck reads both).
     sim.set_playfield_size_height_for_test(Some(i32::from(terrain.height())));
-    *sim.map.resolved_terrain = Some(terrain);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(GRID_SIZE, GRID_SIZE));
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.overlay_grid = Some(OverlayGrid::new(GRID_SIZE, GRID_SIZE));
     for &(rx, ry) in ore_cells {
         sim.map
             .overlay_grid
@@ -197,7 +197,7 @@ fn install_world(
     }
     // Map load publishes the canonical PathGrid the frame and the Drive
     // destination search read.
-    *sim.map.path_grid = Some(std::sync::Arc::new(grid.clone()));
+    sim.map.path_grid = Some(std::sync::Arc::new(grid.clone()));
     if install_zones {
         rebuild_zone_grid(
             sim.playfield_bounds(),
@@ -210,7 +210,7 @@ fn install_world(
         );
         assert!(sim.map.zone_grid.is_some());
     } else {
-        *sim.map.zone_grid = None;
+        sim.map.zone_grid = None;
     }
     for &(rx, ry) in ore_cells {
         let cell = sim
@@ -389,15 +389,15 @@ fn arm_full_ore_return(sim: &mut Simulation, entity_id: u64, rules: &RuleSet) {
 }
 
 fn arm_search(sim: &mut Simulation, entity_id: u64) {
-    let entity = sim
+    let (entity, stage) = sim
         .substrate
         .entities
-        .get_mut(entity_id)
+        .get_mut_with_stage(entity_id)
         .expect("miner entity");
     entity
         .mission
         .set_handler_state(MinerState::SearchOre.cursor());
-    entity.restart_native_stage(0, 0, 0);
+    stage.restart(0, 0, 0);
 }
 
 fn advance(sim: &mut Simulation, oracle: &OutboundContractOracle, grid: &PathGrid) {
@@ -775,7 +775,7 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
                 .expect("Drive runtime")
                 .clone(),
             miner.cargo.clone(),
-            *entity.native_stage(),
+            sim.substrate.entities.stage(entity_id).unwrap(),
             (*entity.seldom.radio_contacts).clone(),
             entity.seldom.tether.partner(),
         )
@@ -805,7 +805,7 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
 
     let entity = sim.substrate.entities.get(entity_id).expect("HARV");
     let miner = entity.miner().expect("miner");
-    let timers_after = *entity.native_stage();
+    let timers_after = sim.substrate.entities.stage(entity_id).unwrap();
     assert_eq!(entity.miner_state().unwrap(), MinerState::ReturnToRefinery);
     assert_eq!(entity.navigation.nav_com(), nav_before);
     assert_eq!(

@@ -24,6 +24,7 @@ const POOL_ENTRIES: &[&str] = &[
     "par_select",
     "par_map",
     "par_filter_map",
+    "par_filter_map_of_owners",
     "rayon",
     "thread",
 ];
@@ -68,16 +69,36 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          stamp the Dummy enter the pool",
     ),
     (
+        "sim/anim_class/parallel_anim.rs",
+        1,
+        "never looks a cell up: Phase 4b pure Anim evaluation reads only AnimStore, \
+         PendingDeleteQueue, and AnimTypeRuntimeConfig, deferring cell/world anims",
+    ),
+    (
         "sim/combat/greatest_threat.rs",
         1,
         "detached: `flat_scores` scores each candidate inside `detached_stamps` and \
          scores the list again one by one when any candidate stamped",
     ),
     (
+        "sim/combat/parallel_bullets.rs",
+        1,
+        "detached: Phase 4a projectile flight and collision probing wraps every task \
+         in `detached_stamps` and defers any bullet that stamped or targeted DummyCell",
+    ),
+    (
+        "sim/combat/parallel_fire.rs",
+        1,
+        "detached: fused Phase 2 post-movement cadence/sound and Phase 3 firing/facing/\
+         action/sleep evaluation wraps every task in `detached`/`detached_stamps` and \
+         defers any task that stamped",
+    ),
+    (
         "sim/entity_store.rs",
-        7,
-        "defines `par_select`, `par_map` and `par_filter_map`, whose closures are \
-         their callers' (pinned here); its own debug check reads held Anims only",
+        9,
+        "defines `par_select`, `par_map`, `par_filter_map` and \
+         `par_filter_map_of_owners`, whose closures are their callers' (pinned \
+         here); its own debug check reads held Anims only",
     ),
     (
         "sim/house_threat.rs",
@@ -92,6 +113,18 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     ("sim/mod.rs", 1, "declares the `parallel` module"),
     (
+        "sim/movement/foot_approach.rs",
+        1,
+        "detached: parallel `ApproachBatch` ring-search precompute wraps every task \
+         in `detached_stamps` and drops any task that stamped",
+    ),
+    (
+        "sim/movement/parallel_pass.rs",
+        1,
+        "detached: movement compute wraps every task in `detached_stamps` and defers \
+         any task that stamped",
+    ),
+    (
         "sim/movement/path_batch.rs",
         1,
         "detached: each batched search runs inside `detached`; outside it a task \
@@ -100,7 +133,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/parallel.rs",
-        13,
+        16,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
     (
@@ -131,6 +164,26 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: digests of the items its callers hash",
     ),
     (
+        "sim/team_script_vm/parallel_team.rs",
+        2,
+        "detached: team center precomputation wraps every task in `detached_stamps` \
+         and drops any team that stamped; recruit candidate indexing never looks a cell up",
+    ),
+    (
+        "sim/vera_commander/mod.rs",
+        2,
+        "never looks a cell up: a VERA commander's witness walk and the sight \
+         index a pass's deaths share read each object's owner, life, limbo, \
+         its type's Sight and its position",
+    ),
+    (
+        "sim/vera_commander/view.rs",
+        1,
+        "never looks a cell up: the parallel non-owner visibility scan reads \
+         each entity's owner, position, profile, fog, and alliances without \
+         calling `NativeCellQuery`",
+    ),
+    (
         "sim/vision/planes.rs",
         1,
         "never looks a cell up: a plane's waiting writes are interior ones, \
@@ -153,6 +206,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          searches or by themselves. Each scan runs inside `detached_stamps`, one \
          that stamped is dropped for its turn, and the due check before it reads \
          the object (`techno_ai::scan_batch`)",
+    ),
+    (
+        "sim/world/parallel_ai.rs",
+        1,
+        "detached: Phase 1 pre-movement sleep/steady evaluation wraps every task in \
+         `detached_stamps` and defers any task that stamped",
     ),
     (
         "sim/world/sim_construction.rs",
@@ -361,6 +420,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded bombs before play",
     ),
     (
+        "sim/game_entity/legacy_slave_wire.rs",
+        6,
+        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded managers before play",
+    ),
+    (
         "sim/intern.rs",
         2,
         "a process-unique serial per interner, never hashed or saved",
@@ -386,7 +450,7 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/pathfinding/zone_hierarchy.rs",
-        7,
+        6,
         "the precheck memo path-batch workers share, whose answers are exact whatever \
          order fills it, and this thread's precheck scratch",
     ),
@@ -405,9 +469,27 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        8,
-        "a path batch's facts table, each entry kept once and read by every worker; \
-         emptied each batch, never saved or hashed",
+        6,
+        "a path batch's generation-stamped lock-free facts table, each entry kept once \
+         and read by every worker; reset in O(1) each batch, never saved or hashed",
+    ),
+    (
+        "sim/world/hash_profile.rs",
+        6,
+        "the opt-in `unit-ai-split` benchmark counters for `fold_state`, read only by \
+         `sim-bench`; wall time that no simulation state reads",
+    ),
+    (
+        "sim/world/per_cell_profile.rs",
+        10,
+        "the opt-in `unit-ai-split` benchmark counters for `per_cell_process`, read \
+         only by `sim-bench`; wall time and call counts that no simulation state reads",
+    ),
+    (
+        "sim/world/unit_ai_profile.rs",
+        6,
+        "the opt-in `unit-ai-split` benchmark counters for per-object AI visits, read \
+         only by `sim-bench`; wall time that no simulation state reads",
     ),
 ];
 
@@ -478,11 +560,6 @@ const DEREF_TYPES: &[(&str, &str, &str)] = &[
         "HumanPlayerClients",
         "sim/world/shroud_refresh.rs",
         "no client, one or a shared list, read as one slice of clients",
-    ),
-    (
-        "Forked",
-        "util/forked.rs",
-        "a copy-on-write world field: `deref_mut` notes the write and gives a fork its own copy",
     ),
     (
         "ModFolder",

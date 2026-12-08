@@ -21,7 +21,6 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
 use crate::sim::bomb::{BombList, bomb_detachable};
 use crate::sim::capture_manager::can_capture;
@@ -147,6 +146,57 @@ impl<'a> FireSubject<'a> {
         self.fire_error_with(&self.firer_part(), check_range)
     }
 
+    /// GetFireError when the caller already holds the firer's [`EntitySlot`]
+    /// and/or preselected weapon `(index, weapon)` from `select_weapon_against`.
+    pub(crate) fn fire_error_with_hint(
+        &self,
+        firer_slot: Option<crate::sim::entity_store::EntitySlot>,
+        preselected: Option<(i32, &'a WeaponType)>,
+        check_range: bool,
+    ) -> FireError {
+        let firer = self.firer_part_with_slot(firer_slot);
+        let mut query = WorldQuery::new_with_hints(self, None, preselected);
+        let facts = self.facts(&firer, query.target);
+        super::fire_error::get_fire_error(&facts, &mut query, check_range)
+    }
+
+    /// [`Self::fire_error_with`] when the caller already resolved the entity
+    /// target reference (avoiding a hash lookup in `entities.get`).
+    pub(crate) fn fire_error_with_entity_target(
+        &self,
+        firer: &FirerPart,
+        target_entity: &'a GameEntity,
+        target_obj: Option<&'a ObjectType>,
+        check_range: bool,
+    ) -> FireError {
+        debug_assert!(
+            !live_read_check_enabled() || *firer == self.firer_part(),
+            "the firer part of {} went stale",
+            self.firer.stable_id()
+        );
+        debug_assert_eq!(
+            self.target,
+            Some(TargetKind::Entity(target_entity.stable_id())),
+            "resolved entity target disagrees with FireSubject::target"
+        );
+        debug_assert!(
+            target_obj.map(std::ptr::from_ref)
+                == self
+                    .interner
+                    .object_type(target_entity.type_ref(), self.rules)
+                    .map(std::ptr::from_ref),
+            "resolved target ObjectType disagrees with target entity type_ref"
+        );
+        let resolved = ResolvedTarget {
+            entity: Some(target_entity),
+            terrain: None,
+            obj: target_obj,
+        };
+        let mut query = WorldQuery::new_with_hints(self, Some(resolved), None);
+        let facts = self.facts(firer, query.target);
+        super::fire_error::get_fire_error(&facts, &mut query, check_range)
+    }
+
     /// [`Self::fire_error`] with the firer's half of the facts already read
     /// ([`Self::firer_part`]): a target scan reads it once for all its
     /// candidates, since nothing a scan does changes the firer.
@@ -167,10 +217,17 @@ impl<'a> FireSubject<'a> {
     }
 
     /// `GetWeaponDamageValue(-1) @ 0x006F3970` through this subject's
-    /// GetWeapon, so an occupied building reads its occupant's weapon.
-    pub(crate) fn weapon_damage_value(&self) -> i32 {
+    /// GetWeapon, so an occupied building reads its occupant's weapon; the
+    /// firer's half of the facts read already, as for
+    /// [`Self::fire_error_with`].
+    pub(crate) fn weapon_damage_value_with(&self, firer: &FirerPart) -> i32 {
+        debug_assert!(
+            !live_read_check_enabled() || *firer == self.firer_part(),
+            "the firer part of {} went stale",
+            self.firer.stable_id()
+        );
         let mut query = WorldQuery::new(self);
-        let facts = self.facts(&self.firer_part(), query.target);
+        let facts = self.facts(firer, query.target);
         super::fire_error::weapon_value(&facts, &mut query)
     }
 
@@ -283,6 +340,13 @@ impl<'a> FireSubject<'a> {
     /// The firer's half of the facts, which reads nothing of the target: the
     /// links GetFireError compares with the target keep their ids.
     pub(crate) fn firer_part(&self) -> FirerPart {
+        self.firer_part_with_slot(None)
+    }
+
+    fn firer_part_with_slot(
+        &self,
+        firer_slot_hint: Option<crate::sim::entity_store::EntitySlot>,
+    ) -> FirerPart {
         let firer = self.firer;
         let obj = self.obj;
         let frame = self.frame();
@@ -307,6 +371,10 @@ impl<'a> FireSubject<'a> {
             .radio_contacts
             .slot(0)
             .and_then(|id| self.entities.get(id));
+        let firer_slot = self
+            .entities
+            .resolve_slot(firer_slot_hint, firer.stable_id())
+            .expect("firer is stored");
         let firer_facts = FirerFacts {
             enslaved: firer.seldom.slave.owner().is_some(),
             warped_out: firer.is_warped_out(),
@@ -321,9 +389,34 @@ impl<'a> FireSubject<'a> {
                     .ares_disable_weapons
                     .remaining(frame as i32)
                     > 0,
-            module_weapons_disabled: firer.module_weapons_disabled(),
+            module_weapons_disabled: firer.module_weapons_disabled()
+                || firer.phobos_disable_weapons(),
+            transporter_weapons_disabled: self.rules.phobos()
+                && transport.is_some_and(|transport| {
+                    let check = self
+                        .interner
+                        .object_type(transport.type_ref(), self.rules)
+                        .and_then(|object| object.open_topped_check_transport_disable_weapons())
+                        .unwrap_or_else(|| {
+                            self.rules
+                                .attach_effect_globals()
+                                .open_topped_check_transport_disable_weapons
+                        });
+                    check
+                        && (transport.module_weapons_disabled()
+                            || transport.phobos_disable_weapons()
+                            || (self.rules.ares()
+                                && transport.seldom.ares.ares_disable_weapons.start_frame()
+                                    != crate::sim::timer::PAUSED_START_FRAME
+                                && transport
+                                    .seldom
+                                    .ares
+                                    .ares_disable_weapons
+                                    .remaining(frame as i32)
+                                    > 0))
+                }),
             emp_remaining: firer.emp_remaining(),
-            death_frame_counter: firer.unit_death_counter.get(),
+            death_frame_counter: self.entities.unit_death_counter_at(firer_slot).get(),
             webbed: firer.is_webbed(frame as i32),
             on_bridge: firer.on_bridge(),
             z: self.terrain().map_or(0, |terrain| {
@@ -367,9 +460,9 @@ impl<'a> FireSubject<'a> {
                 .remaining(self.session.binary_frame() as i32)
                 != 0,
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
-            firing_frame: firer.unit_firing_counter.get(),
+            firing_frame: self.entities.unit_firing_counter_at(firer_slot).get(),
             cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),
-            current_weapon: combat_weapon::attacker_facts(firer, obj).current_weapon_number,
+            current_weapon: firer.current_weapon_number(),
             draining_me: firer.drain.draining_me().is_some(),
             // [`FirerPart::facts`] links these to the target.
             drain_target: Link::None,
@@ -432,7 +525,7 @@ impl<'a> FireSubject<'a> {
             // `+0x6AF` as it stood before this frame's `Facing_Update`: Unit AI
             // runs `Fire_At_Target @ 0x007365E1` first, and VERA commits the
             // new latch in `apply_unit_facing` after the fire phase.
-            turret_rotation_latch: firer.turret_rotation_latch.is_set(),
+            turret_rotation_latch: self.entities.turret_rotation_latch_at(firer_slot).is_set(),
             sequence: firer
                 .mission_leaf
                 .as_infantry()
@@ -619,23 +712,6 @@ impl<'a> FireSubject<'a> {
         firer.facts(self.target, self.weapon_index, target, target_type)
     }
 
-    /// The target's coordinates in leptons (a building's foundation center).
-    fn target_point(
-        &self,
-    ) -> Option<(
-        u16,
-        u16,
-        crate::util::fixed_math::SimFixed,
-        crate::util::fixed_math::SimFixed,
-    )> {
-        super::resolve_target_coords(
-            &self.target?,
-            self.entities,
-            self.terrain_objects,
-            self.terrain,
-        )
-    }
-
     /// Native receives an already resolved Cell pointer. TargetKind stores the
     /// coordinate used to resolve it; recover allocation identity without an
     /// extra lookup before GetFireError's first native map query at 0x006FC197.
@@ -644,7 +720,17 @@ impl<'a> FireSubject<'a> {
     }
 }
 
+/// A slot index, its GetWeapon and that weapon's facts, as [`WorldQuery::slot`]
+/// keeps them.
+type WeaponSlot<'a> = (i32, Option<&'a WeaponType>, Option<WeaponFacts>);
+
 /// The owners' answers, asked by [`super::fire_error::get_fire_error`].
+///
+/// A question asks some answers more than once, and nothing it does changes
+/// them, so it keeps them (VERA-only cost): each weapon slot's, and the
+/// flight heights and cells of the firer and the target that read only real
+/// cells. A lookup that met the shared Dummy is made again each time, so its
+/// stamps keep their order.
 struct WorldQuery<'s, 'a> {
     subject: &'s FireSubject<'a>,
     cells: Option<NativeCellQuery<'s>>,
@@ -653,16 +739,86 @@ struct WorldQuery<'s, 'a> {
     target_center_cell: Option<NativeCellIdentity>,
     /// The subject's target, resolved once for all the questions.
     target: ResolvedTarget<'a>,
+    /// The flight heights, and what InRange reads of the firer and target.
+    range: in_range::RangeMemo,
+    /// GetWeapon of each slot asked, with its facts ([`Self::slot`]).
+    weapons: [Option<WeaponSlot<'a>>; 4],
+    /// [`FireQuery::target_cell`] and [`FireQuery::firer_cell`], when kept.
+    target_cell: Option<Option<CellFacts>>,
+    firer_cell: Option<FirerCell>,
 }
 
 impl<'s, 'a> WorldQuery<'s, 'a> {
     fn new(subject: &'s FireSubject<'a>) -> Self {
+        Self::new_with_hints(subject, None, None)
+    }
+
+    fn new_with_hints(
+        subject: &'s FireSubject<'a>,
+        resolved_target: Option<ResolvedTarget<'a>>,
+        preselected: Option<(i32, &'a WeaponType)>,
+    ) -> Self {
+        let target = resolved_target.unwrap_or_else(|| subject.resolve_target());
+        let mut weapons = [None; 4];
+        if let Some((index, weapon)) = preselected {
+            debug_assert!(
+                !live_read_check_enabled()
+                    || subject
+                        .weapon_at(index)
+                        .is_some_and(|w| std::ptr::eq(w, weapon)),
+                "preselected weapon disagrees with FireSubject::weapon_at({index})"
+            );
+            let facts = subject.weapon_facts(weapon, target.obj);
+            weapons[0] = Some((index, Some(weapon), Some(facts)));
+        }
         Self {
             subject,
             cells: subject.terrain().map(NativeCellQuery::canonical),
             target_center_cell: None,
-            target: subject.resolve_target(),
+            target,
+            range: in_range::RangeMemo::default(),
+            weapons,
+            target_cell: None,
+            firer_cell: None,
         }
+    }
+
+    /// GetWeapon of `index` ([`FireSubject::weapon_at`]) and its facts
+    /// against the target, read once per question.
+    fn slot(&mut self, index: i32) -> (Option<&'a WeaponType>, Option<WeaponFacts>) {
+        if let Some((_, weapon, facts)) = self
+            .weapons
+            .iter()
+            .flatten()
+            .find(|(slot, ..)| *slot == index)
+        {
+            return (*weapon, *facts);
+        }
+        let subject = self.subject;
+        let weapon = subject.weapon_at(index);
+        let facts = weapon.map(|weapon| subject.weapon_facts(weapon, self.target.obj));
+        if let Some(free) = self.weapons.iter_mut().find(|entry| entry.is_none()) {
+            *free = Some((index, weapon, facts));
+        }
+        (weapon, facts)
+    }
+
+    /// The target's coordinates in leptons (a building's foundation center),
+    /// from the target resolved once ([`super::resolve_target_coords`]).
+    fn target_point(
+        &self,
+    ) -> Option<(
+        u16,
+        u16,
+        crate::util::fixed_math::SimFixed,
+        crate::util::fixed_math::SimFixed,
+    )> {
+        super::resolved_target_coords(
+            self.subject.target?,
+            self.target.entity,
+            self.target.terrain,
+            self.subject.terrain,
+        )
     }
 }
 
@@ -698,65 +854,52 @@ impl FireQuery for WorldQuery<'_, '_> {
     }
 
     fn weapon_ammo_cost(&mut self, index: i32) -> i32 {
-        self.subject
-            .weapon_at(index)
-            .map_or(1, WeaponType::ammo_cost)
+        self.slot(index).0.map_or(1, WeaponType::ammo_cost)
     }
 
     fn weapon(&mut self, index: i32) -> Option<WeaponFacts> {
-        let subject = self.subject;
-        subject
-            .weapon_at(index)
-            .map(|weapon| subject.weapon_facts(weapon, self.target.obj))
+        self.slot(index).1
     }
 
     /// Phobos `TechnoClass_CanFire` (`0x6FC339`): the cell arm gates the firer
     /// with `AttachEffect.CheckOnFirer`, and the techno arm asks the target's
     /// (or, with the same key, the firer's) effects.
     fn attach_effect_gate(&mut self, weapon_index: i32) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            let subject = self.subject;
-            let Some(weapon) = subject.weapon_at(weapon_index) else {
-                return true;
-            };
-            if !weapon.has_attach_effect_gates() {
-                return true;
-            }
-            let firer = Some(subject.firer);
-            if weapon.attach_effect_check_on_firer
-                && !weapon_attach_effects_allow(
-                    subject.interner,
-                    subject.alliances,
-                    subject.houses,
-                    weapon,
-                    Some(subject.firer),
-                    firer,
-                    subject.rules,
-                )
-            {
-                return false;
-            }
-            if let Some(target) = self.target.entity
-                && !weapon_attach_effects_allow(
-                    subject.interner,
-                    subject.alliances,
-                    subject.houses,
-                    weapon,
-                    Some(target),
-                    firer,
-                    subject.rules,
-                )
-            {
-                return false;
-            }
-            true
+        let subject = self.subject;
+        let Some(weapon) = subject.weapon_at(weapon_index) else {
+            return true;
+        };
+        if !weapon.has_attach_effect_gates() {
+            return true;
         }
-        #[cfg(not(feature = "phobos"))]
+        let firer = Some(subject.firer);
+        if weapon.attach_effect_check_on_firer
+            && !weapon_attach_effects_allow(
+                subject.interner,
+                subject.alliances,
+                subject.houses,
+                weapon,
+                Some(subject.firer),
+                firer,
+                subject.rules,
+            )
         {
-            let _ = (weapon_index, self.subject.alliances);
-            true
+            return false;
         }
+        if let Some(target) = self.target.entity
+            && !weapon_attach_effects_allow(
+                subject.interner,
+                subject.alliances,
+                subject.houses,
+                weapon,
+                Some(target),
+                firer,
+                subject.rules,
+            )
+        {
+            return false;
+        }
+        true
     }
 
     fn in_range(&mut self) -> bool {
@@ -764,10 +907,10 @@ impl FireQuery for WorldQuery<'_, '_> {
         let Some(target) = subject.target else {
             return false;
         };
-        let Some(weapon) = subject.weapon_at(subject.weapon_index) else {
+        let Some(weapon) = self.slot(subject.weapon_index).0 else {
             return false;
         };
-        if subject.target_point().is_none() {
+        if self.target_point().is_none() {
             return false;
         }
         let firer = subject.firer;
@@ -799,37 +942,49 @@ impl FireQuery for WorldQuery<'_, '_> {
                 )
                 .unwrap_or(false)
             }
-            Some(terrain) => in_range::fire_source_coords(
-                firer,
-                &target,
-                weapon,
-                subject.entities,
-                subject.terrain_objects,
-                terrain,
-                (subject.rules, subject.interner),
-            )
-            .is_some_and(|source| {
-                in_range::compute_in_range(
+            // `fire_source_coords` and `compute_in_range` with the target
+            // resolved once.
+            Some(_) => {
+                let Some(cells) = self.cells.as_ref() else {
+                    return false;
+                };
+                let target = match (self.target.entity, self.target.terrain) {
+                    (Some(entity), _) => in_range::RangeTarget::Techno(entity),
+                    (None, Some(terrain)) => in_range::RangeTarget::Terrain(terrain),
+                    (None, None) => in_range::RangeTarget::Missing,
+                };
+                let range = &mut self.range;
+                in_range::fire_source_for_target(
                     firer,
-                    source,
-                    &target,
+                    target,
                     weapon,
-                    subject.rules,
-                    subject.interner,
-                    subject.entities,
-                    subject.terrain_objects,
-                    terrain,
-                    &line_of_fire::LineOfFireInputs {
-                        overlay_grid: subject.overlays,
-                        overlay_registry: Some(subject.rules.overlay_registry()),
-                        alliances: subject.fog.map(|fog| fog.alliances),
-                        buildings: Some(line_of_fire::CellBuildings::of(
-                            subject.occupancy,
-                            subject.entities,
-                        )),
-                    },
+                    cells,
+                    (subject.rules, subject.interner),
+                    range,
                 )
-            }),
+                .is_some_and(|source| {
+                    in_range::compute_range_target(
+                        firer,
+                        source,
+                        target,
+                        weapon,
+                        subject.rules,
+                        subject.interner,
+                        cells,
+                        &line_of_fire::LineOfFireInputs {
+                            overlay_grid: subject.overlays,
+                            overlay_registry: Some(subject.rules.overlay_registry()),
+                            alliances: subject.fog.map(|fog| fog.alliances),
+                            buildings: Some(line_of_fire::CellBuildings::of(
+                                subject.occupancy,
+                                subject.entities,
+                            )),
+                        },
+                        Some(subject.entities),
+                        range,
+                    )
+                })
+            }
             None => {
                 let target = match self.target.entity {
                     Some(entity) => in_range::MaplessTarget::Techno(entity),
@@ -908,10 +1063,11 @@ impl FireQuery for WorldQuery<'_, '_> {
     fn high_flying(&mut self) -> bool {
         // CellClass vt+0x54 (`0x00410530`) is constant false.
         if let Some(target) = self.target.entity {
-            crate::sim::movement::air_movement::is_high_flying(
+            self.range.target_flies(
                 target,
-                self.subject.terrain(),
-                Some((self.subject.rules, self.subject.interner)),
+                self.cells.as_ref(),
+                (self.subject.rules, self.subject.interner),
+                true,
             )
         } else {
             self.target
@@ -922,10 +1078,11 @@ impl FireQuery for WorldQuery<'_, '_> {
 
     fn low_flying(&mut self) -> bool {
         if let Some(target) = self.target.entity {
-            crate::sim::movement::air_movement::is_low_flying(
+            self.range.target_flies(
                 target,
-                self.subject.terrain(),
-                Some((self.subject.rules, self.subject.interner)),
+                self.cells.as_ref(),
+                (self.subject.rules, self.subject.interner),
+                false,
             )
         } else {
             self.target
@@ -935,10 +1092,11 @@ impl FireQuery for WorldQuery<'_, '_> {
     }
 
     fn firer_high_flying(&mut self) -> bool {
-        crate::sim::movement::air_movement::is_high_flying(
+        self.range.attacker_flies(
             self.subject.firer,
-            self.subject.terrain(),
-            Some((self.subject.rules, self.subject.interner)),
+            self.cells.as_ref(),
+            (self.subject.rules, self.subject.interner),
+            true,
         )
     }
 
@@ -959,7 +1117,11 @@ impl FireQuery for WorldQuery<'_, '_> {
         )
     }
 
+    /// Kept when the cell is real: both lookups found it, stamping nothing.
     fn target_cell(&mut self) -> Option<CellFacts> {
+        if let Some(facts) = self.target_cell {
+            return facts;
+        }
         let cells = self.cells.as_ref()?;
         let point = if let Some(target) = self.target.entity {
             position_world_coord(&target.position)
@@ -972,28 +1134,41 @@ impl FireQuery for WorldQuery<'_, '_> {
             }
         };
         let cell = query_object_cell(cells, point);
-        Some(CellFacts {
+        let facts = Some(CellFacts {
             land_type: cells.land_type(cell),
             flags: cells.flags(cell),
-        })
+        });
+        if matches!(cell, NativeCellIdentity::Real(_)) {
+            self.target_cell = Some(facts);
+        }
+        facts
     }
 
+    /// Kept when the firer's cell is real, as [`Self::target_cell`].
     fn firer_cell(&mut self) -> FirerCell {
+        if let Some(answer) = self.firer_cell {
+            return answer;
+        }
         let Some(cells) = self.cells.as_ref() else {
             return FirerCell::None;
         };
         let own = query_object_cell(cells, position_world_coord(&self.subject.firer.position));
-        if self
+        let answer = if self
             .subject
             .cell_target_identity()
             .is_some_and(|target| own == target)
         {
-            return FirerCell::Target;
+            FirerCell::Target
+        } else {
+            FirerCell::Cell(CellFacts {
+                land_type: cells.land_type(own),
+                flags: cells.flags(own),
+            })
+        };
+        if matches!(own, NativeCellIdentity::Real(_)) {
+            self.firer_cell = Some(answer);
         }
-        FirerCell::Cell(CellFacts {
-            land_type: cells.land_type(own),
-            flags: cells.flags(own),
-        })
+        answer
     }
 
     fn sensor(&mut self) -> bool {
@@ -1011,7 +1186,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             (Some(_), _) => return false,
             // Legacy headless fixtures have no native map allocation domain.
             (None, _) => {
-                let Some((rx, ry, _, _)) = subject.target_point() else {
+                let Some((rx, ry, _, _)) = self.target_point() else {
                     return false;
                 };
                 (rx, ry)
@@ -1187,7 +1362,7 @@ impl WorldQuery<'_, '_> {
                 .unwrap_or(0)
             });
         }
-        subject.target_point().map_or(0, |(rx, ry, sub_x, sub_y)| {
+        self.target_point().map_or(0, |(rx, ry, sub_x, sub_y)| {
             crate::sim::movement::turret::facing_toward_lepton(
                 firer.position.rx(),
                 firer.position.ry(),
@@ -1281,7 +1456,7 @@ mod terrain_target_tests {
         assert_eq!(facts.target.kind, FireTargetKind::Object);
         assert_eq!(facts.target.health.current(), tree.health());
         assert_eq!(
-            subject.target_point(),
+            WorldQuery::new(&subject).target_point(),
             super::super::resolve_target_coords(
                 &target,
                 &world.substrate.entities,

@@ -14,7 +14,7 @@ use crate::sim::projectile::{
 #[cfg(all(test, tests_sim_world_p_s))]
 use crate::sim::terrain_object::TerrainObjectStore;
 
-pub(super) struct ProjectileCollisionWorld<'a> {
+pub(crate) struct ProjectileCollisionWorld<'a> {
     pub terrain: Option<&'a ResolvedTerrainGrid>,
     pub dummy: &'a SharedCellDummy,
     pub occupancy: &'a OccupancyGrid,
@@ -704,7 +704,7 @@ impl ProjectileCollisionWorld<'_> {
     /// Bullet AI466B95 uses Object+A4 for guidance (Building4500A0), while
     /// Fire468707, shared Flak and final snap467CA9..467E4D retain their own queries.
     /// Native building inputs/getter evidence: tools/projectile_oracle/shipyard_offsets.json.
-    pub(super) fn target_coordinate(
+    pub(crate) fn target_coordinate(
         &self,
         target: ProjectileTarget,
         query: ProjectileTargetQuery,
@@ -1099,10 +1099,10 @@ mod tests {
             }
             let mut terrain = ResolvedTerrainGrid::from_cells(8, 8, cells);
             terrain.test_set_native_allocated_cells(&allocated);
-            terrain.bind_shared_cell_dummy((*sim.map.shared_cell_dummy).clone());
+            terrain.bind_shared_cell_dummy(sim.map.shared_cell_dummy.clone());
             terrain.set_projectile_water_set_base(row["water_base"].as_i64().unwrap_or(100) as i32);
-            *sim.map.resolved_terrain = Some(terrain);
-            *sim.map.overlay_grid = Some(overlays);
+            sim.map.resolved_terrain = Some(terrain);
+            sim.map.overlay_grid = Some(overlays);
             if row["source"].as_bool().unwrap_or(true) {
                 place(
                     &mut sim,
@@ -1635,7 +1635,7 @@ mod tests {
                 &mut sim.map.ice_cracks,
                 terrain_template.clone(),
             );
-            *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+            sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
                 terrain_template.width(),
                 terrain_template.height(),
             ));
@@ -1977,7 +1977,7 @@ mod tests {
             if overlay >= 0 {
                 let mut grid = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
                 grid.place_overlay(2, 2, overlay as u8, 0);
-                *sim.map.overlay_grid = Some(grid);
+                sim.map.overlay_grid = Some(grid);
             }
             if row["source"].as_bool().unwrap_or(true) {
                 place(

@@ -95,7 +95,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
         &sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
         CommandEnvelope::new(
             owner,
             1,
@@ -159,7 +159,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
         ),
         sim.entities().get(tank).unwrap().attack_target.target(),
         sim.entities().get(tank).unwrap().barrel_facing,
-        sim.entities().get(tank).unwrap().turret_rotation_latch,
+        sim.entities().turret_rotation_latch(tank).unwrap(),
     );
     assert!(
         bullet,
@@ -383,7 +383,7 @@ fn a_tire_bouncing_onto_an_ammo_crate_hits_without_a_warhead() {
     let health = sim.entities().get(neighbour).unwrap().health.current();
     let tire = rules.voxel_anim_type_id_by_name("TIRE").unwrap();
     assert!(rules.voxel_anim_type(tire).warhead.is_none());
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(2906);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(2906);
     // Native constructor 7494EE..749824 launches at (6, 0, 32).
     // On visit 45 its 74A8A9 contact reaches the neighbouring crate's exact XY.
     emit_debris_voxel(
@@ -527,11 +527,11 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
     assert!(sim.voxel_anims().is_empty());
     // Isolated snapshot continuation: the native full-load RNG reset remains
     // separate; restore the supplied pre-save cursor for this equality check.
-    let rng = (*sim.scenario_rng).clone();
+    let rng = sim.scenario_rng.clone();
     let expected_hash = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "shared Voxel damage", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    *restored.scenario_rng = rng;
+    restored.scenario_rng = rng;
     restored.restore_after_snapshot_load().unwrap();
     rebuild_caches_after_load(
         &mut restored.interner,
@@ -542,7 +542,7 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
         sim.resolved_terrain().unwrap().clone(),
-        (*sim.terrain_speed_config).clone(),
+        sim.terrain_speed_config.clone(),
         &rules,
     );
     resolve_type_handles(&mut restored.interner, &mut restored.rule_handles, &rules);

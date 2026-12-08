@@ -714,7 +714,7 @@ pub struct TheaterData {
     /// First tiles of `[General] Ice1Set`/`Ice2Set`/`Ice3Set`, the Firestorm
     /// ice chain's three families (docs/en/ts-ice.md). `None` keeps ice off.
     pub ice_sets: Option<[u16; 3]>,
-    pub(crate) terrain_files: TerrainFiles,
+    pub terrain_files: TerrainFiles,
 }
 
 impl TheaterData {
@@ -1372,7 +1372,7 @@ fn resolve_contiguous_variant_chains(lookup: &mut TilesetLookup, asset_manager: 
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn resolve_contiguous_variant_chains_for_test(
+pub fn resolve_contiguous_variant_chains_for_test(
     lookup: &mut TilesetLookup,
     asset_manager: &AssetManager,
 ) {
@@ -1389,7 +1389,7 @@ fn resolve_tileset_start(lookup: &TilesetLookup, ordinal: i32) -> Option<u16> {
         .map(|bounds| bounds.start)
 }
 
-pub(crate) fn resolve_rmg_tile_keys(
+pub fn resolve_rmg_tile_keys(
     lookup: &TilesetLookup,
     general: Option<&IniSection>,
     slope_set_pieces: Option<u16>,
@@ -1514,6 +1514,16 @@ fn apply_lunar_global_zeroing(
 /// in HighBridgeRimTiles and must not be reconstructed from this view.
 fn read_general_u16(general: Option<&IniSection>, key: &str) -> Option<u16> {
     u16::try_from(general?.read_int(key, -1)).ok()
+}
+
+/// The iso, unit and theater (ore) palette file names of `theater_name`.
+pub fn theater_palette_names(theater_name: &str) -> Option<[&'static str; 3]> {
+    let def = theater_def(theater_name)?;
+    Some([
+        def.iso_palette_name,
+        def.unit_palette_name,
+        def.theater_palette_name,
+    ])
 }
 
 /// The theater's unit and iso palettes, by their exact names: the one choice

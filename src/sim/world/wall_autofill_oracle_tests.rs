@@ -41,9 +41,9 @@ fn stream<'a>(corpus: &'a Value, state: &Value, name: &str) -> &'a str {
 }
 
 fn restore_rng(sim: &mut Simulation, corpus: &Value, state: &Value) {
-    *sim.main_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "main"));
-    *sim.scenario_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "scenario"));
-    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "mapgen"));
+    sim.main_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "main"));
+    sim.scenario_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "scenario"));
+    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "mapgen"));
 }
 
 fn assert_rng(sim: &Simulation, corpus: &Value, state: &Value, label: &str) {
@@ -88,7 +88,7 @@ impl Scene {
         intern_rule_type_ids(&mut sim.interner, &rules);
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let bounds = &control["input"]["map"]["coordinate_bounds"];
-        *sim.playfield_bounds = Some(
+        sim.playfield_bounds = Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
                 int(&control["input"]["map"]["size"][0]),
                 int(&bounds[0]),
@@ -130,7 +130,7 @@ impl Scene {
             visibility.mark_visible(x, y);
         }
         sim.fog.by_owner_mut_for_test().insert(owner, visibility);
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(3));
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(3));
         let wall_type = sim.interner.get("GAWALL").unwrap();
         Some(Self {
             sim,
@@ -326,10 +326,16 @@ impl Scene {
                 u8::from(entity.lifecycle.cell_marked()),
                 int(&native["marked"]) as u8
             );
+            let passive = self
+                .sim
+                .substrate
+                .entities
+                .passive_scan(entity.stable_id())
+                .unwrap();
             assert_eq!(
                 [
-                    entity.passive_scan.timer().start_frame() as i32,
-                    entity.passive_scan.timer().duration() as i32
+                    passive.timer().start_frame() as i32,
+                    passive.timer().duration() as i32
                 ],
                 [
                     int(&native["passive_scan_timer"][0]),

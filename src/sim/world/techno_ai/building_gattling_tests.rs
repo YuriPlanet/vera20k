@@ -264,7 +264,7 @@ fn prepare(sim: &mut Simulation, id: u64, input: &Value) {
         dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
     });
     entity.mission_leaf.set_building_ready_latch(0);
-    entity.gattling = GattlingState::from_fields(
+    *entity.gattling = GattlingState::from_fields(
         int("stage", 0) as i32,
         int("value", 0) as i32,
         int("latch", 0) == 1,
@@ -272,11 +272,15 @@ fn prepare(sim: &mut Simulation, id: u64, input: &Value) {
     if state["veterancy"].as_f64().unwrap_or(0.0) >= 2.0 {
         entity.veterancy.set_rank_for_test(RANK_ELITE_U16);
     }
-    entity
-        .last_fire_frame
+    sim.substrate
+        .entities
+        .last_fire_frame_mut_for_test(id)
+        .unwrap()
         .set_for_test(int("last_fire_frame", -100));
-    entity
-        .turret_anim_frame
+    sim.substrate
+        .entities
+        .turret_anim_frame_mut_for_test(id)
+        .unwrap()
         .set_for_test(int("turret_count", 0) as i32);
 }
 
@@ -391,12 +395,18 @@ fn assert_gattling(sim: &Simulation, rules: &RuleSet, id: u64, row: &Value, stag
         "{name} latch"
     );
     assert_eq!(
-        i64::from(entity.mission.ai_counter()),
+        i64::from(sim.substrate.entities.mission_ai_counter(id).unwrap()),
         native["counter"].as_i64().unwrap(),
         "{name} +0xC4"
     );
     assert_eq!(
-        i64::from(entity.turret_anim_frame.frame()),
+        i64::from(
+            sim.substrate
+                .entities
+                .turret_anim_frame(id)
+                .unwrap()
+                .frame()
+        ),
         native["turret_count"].as_i64().unwrap(),
         "{name} +0x148"
     );
@@ -647,7 +657,7 @@ fn gattling_guard_matches_the_original() {
         }
         // An unseeded oracle row draws from the fixture's state, whose first
         // draw is 1 like seed 1's.
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
         let stage_before = sim
             .substrate
             .entities
@@ -734,10 +744,12 @@ fn gattling_idle_decay_matches_the_original() {
         let (mut sim, building, _) = fixture(&rules, kind(input), (8, 5));
         prepare(&mut sim, building, input);
         let since = input["since"].as_i64().unwrap();
-        let entity = sim.substrate.entities.get_mut(building).unwrap();
-        entity
-            .last_fire_frame
+        sim.substrate
+            .entities
+            .last_fire_frame_mut_for_test(building)
+            .unwrap()
             .set_for_test(i64::from(FRAME) - since);
+        let entity = sim.substrate.entities.get_mut(building).unwrap();
         if input["dead"] == true {
             entity.health.set_for_test(0);
             // The native oracle clears Object+90, not just Health+6C.
@@ -839,7 +851,7 @@ fn gattling_cadence_matches_the_original() {
                 (event[0].as_u64().unwrap(), kind)
             })
             .collect();
-        *sim.main_rng = SimRng::new(input["main_seed"].as_u64().unwrap_or(1));
+        sim.main_rng = SimRng::new(input["main_seed"].as_u64().unwrap_or(1));
         let mut scenario_draws = 0;
         // The object pass of the frame `advance_tick` commits as `start + k`
         // runs at `base + k`, the frame its timers record.
@@ -892,7 +904,7 @@ fn gattling_cadence_matches_the_original() {
             for _ in 0..scenario_draws {
                 scenario.next_range_u32_inclusive(0, 2);
             }
-            *sim.scenario_rng = scenario;
+            sim.scenario_rng = scenario;
             let native_events = frame["events"].as_array().unwrap();
             scenario_draws += count(native_events, "rng", Some("scenario_ranged"));
             let mut main = sim.main_rng.clone();
@@ -913,7 +925,11 @@ fn gattling_cadence_matches_the_original() {
             let native = &frame["gattling"];
             let lff = native["last_fire_frame"].as_i64().unwrap();
             assert_eq!(
-                entity.last_fire_frame.frame(),
+                sim.substrate
+                    .entities
+                    .last_fire_frame(building)
+                    .unwrap()
+                    .frame(),
                 if lff == -100 {
                     -100
                 } else {

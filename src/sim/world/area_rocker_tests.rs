@@ -67,7 +67,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x489b49, 64);
     // The arena supplies terrain/navigation; establish this visibility
     // domain before Unlimbo can create source and border viewer planes.
-    *sim.fog = crate::sim::vision::FogState::new(64, 64);
+    sim.fog = crate::sim::vision::FogState::new(64, 64);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     resolve_rule_animation_lists(
@@ -138,7 +138,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
         &sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
         CommandEnvelope::new(
             owner,
             1,
@@ -170,7 +170,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
         &sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
         CommandEnvelope::new(owner, tick, Command::Stop { entity_id: kirov }),
     );
     queue_command(
@@ -179,7 +179,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
         &sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
         CommandEnvelope::new(
             owner,
             tick,
@@ -495,6 +495,7 @@ impl AreaScene {
                 warhead,
                 true,
                 origin,
+                None,
                 &mut Vec::new(),
             );
         } else {
@@ -677,7 +678,7 @@ fn real_wall_routing_still_reaches_the_area_rocker_continuation() {
         .overlays
         .id_for_name("GAWALL")
         .expect("retail concrete wall");
-    *scene.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    scene.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
     scene
         .sim
         .map
@@ -756,7 +757,7 @@ fn primary_wall_route_reads_the_fixed_stride_alias_before_the_real_wall_is_remov
         return;
     };
     let wall = scene.overlays.id_for_name("GAWALL").unwrap();
-    *scene.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    scene.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
     scene
         .sim
         .map

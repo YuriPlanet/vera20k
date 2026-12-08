@@ -167,7 +167,7 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, any(tests_sim_t_z, tests_sim_production)))]
 pub(crate) use claims::claim_for_test;
 pub(crate) use claims::module_claims;
 pub(crate) use claims::seat_mod_ai_houses;
@@ -648,17 +648,6 @@ impl Clone for ExtModules {
 }
 
 impl ExtModules {
-    /// What a fork of the world holds (`world::fork`): no module. A live
-    /// instance cannot be copied, so a turn on a fork must not call one; the
-    /// forked object pass runs only while no module is loaded.
-    pub(crate) fn fork_empty(&self) -> Self {
-        debug_assert!(
-            self.slots.is_empty(),
-            "a world with Wasm modules was forked"
-        );
-        Self::default()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
@@ -1793,6 +1782,7 @@ const READABLE: &[&str] = &[
     "Destination",
     "WeaponReady",
     "Deployed",
+    "OnMap",
     "UnderConstruction",
     "Parasite",
     // Objects past the first set (props.rs).
@@ -2213,9 +2203,9 @@ impl Reader<'_> {
         };
         let centre = match query.area {
             Area::Map => None,
-            Area::Circle { cell, .. } | Area::Rect { cell, .. } => match decode_ref(cell)? {
-                Some(Ref::Cell { x, y }) => Some((x, y)),
-                _ => return Err(Invalid(format!("{cell:#x} is not a cell reference"))),
+            Area::Circle { cell, .. } | Area::Rect { cell, .. } => match self.area_cell(cell)? {
+                Some((x, y)) => Some((x as u16, y as u16)),
+                None => return Ok((FindPage::default(), Status::NotFound)),
             },
         };
         let after = u64::try_from(query.after).unwrap_or(0);
@@ -2786,6 +2776,11 @@ pub(crate) fn restore_ext_modules(
     ext_modules
         .modifiers
         .refresh_all(&mut *entities, &mut *houses);
+    // The seats follow the saved claims; their sight maps are in the fog.
+    // A save older than seat sight holds no map for a claimed house: the
+    // end of the load admits it (`Simulation::admit_unmapped_module_seats`),
+    // once the map and the objects are back.
+    claims::sync_module_seats(houses, &ext_modules.claims);
     if !ext_modules.slots.is_empty() {
         triggers.set_client_forwarding(true);
     }
@@ -3138,6 +3133,9 @@ fn disable_ext_module(
     slot.orders.clear();
     let source = slot.source;
     // Its house domain claims; the native AI takes them back (RFC 6i).
+    // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
+    // not change here; a house claimed earlier in this object pass is
+    // seated, with its sight, at the pass's end (`settle_module_seats`).
     ext_modules.claims.release(source);
     // Its waiting client messages.
     ext_modules.messages.clear(source);
@@ -3205,8 +3203,16 @@ mod claim_tests;
 mod drive_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
+#[path = "ext_modules_waypoint_tests.rs"]
+mod waypoint_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_order_tests.rs"]
 mod order_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "ext_modules_on_map_tests.rs"]
+mod on_map_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_control_tests.rs"]

@@ -5,7 +5,7 @@ use crate::rules::ini_parser::IniSection;
 use crate::util::native_x87::NativeF64Bits;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresWarheadRules {
+pub struct AresWarheadRules {
     duration: i32,
     cap: i32,
     sparkles: Option<String>,
@@ -38,13 +38,13 @@ impl Default for AresWarheadRules {
     }
 }
 impl AresWarheadRules {
-    pub(crate) fn duration(&self) -> i32 {
+    pub fn duration(&self) -> i32 {
         self.duration
     }
-    pub(crate) fn cap(&self) -> i32 {
+    pub fn cap(&self) -> i32 {
         self.cap
     }
-    pub(crate) fn can_affect_house(
+    pub fn can_affect_house(
         &self,
         source_exists: bool,
         same_owner: bool,
@@ -61,30 +61,30 @@ impl AresWarheadRules {
                 self.affects_enemies
             }
     }
-    pub(crate) fn sparkles(&self) -> Option<&str> {
+    pub fn sparkles(&self) -> Option<&str> {
         self.sparkles.as_deref()
     }
-    pub(crate) fn attach_effect(&self) -> &AttachEffectRules {
+    pub fn attach_effect(&self) -> &AttachEffectRules {
         &self.attach_effect
     }
     #[cfg(all(test, tests_rules_a_n))]
-    pub(crate) fn affects_enemies(&self) -> bool {
+    pub fn affects_enemies(&self) -> bool {
         self.affects_enemies
     }
     #[cfg(all(test, tests_rules_a_n))]
-    pub(crate) fn affects_owner(&self) -> Option<bool> {
+    pub fn affects_owner(&self) -> Option<bool> {
         self.affects_owner
     }
-    pub(crate) fn kill_driver(&self) -> &KillDriverRules {
+    pub fn kill_driver(&self) -> &KillDriverRules {
         &self.kill_driver
     }
-    pub(crate) fn effects_require_damage(&self) -> bool {
+    pub fn effects_require_damage(&self) -> bool {
         self.effects_require_damage
     }
-    pub(crate) fn effects_require_verses(&self) -> bool {
+    pub fn effects_require_verses(&self) -> bool {
         self.effects_require_verses
     }
-    pub(crate) fn combat(&self) -> &WarheadCombatRules {
+    pub fn combat(&self) -> &WarheadCombatRules {
         &self.combat
     }
     /// The two NullableIdx<Voc> overrides bind against the fixed sound
@@ -92,7 +92,7 @@ impl AresWarheadRules {
     pub(crate) fn combat_mut(&mut self) -> &mut WarheadCombatRules {
         &mut self.combat
     }
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         sparkle: Option<Option<String>>,
@@ -125,7 +125,7 @@ fn default_effects_require_verses() -> bool {
 /// matches the same eight names. The selector's random permission is a
 /// consumer input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) enum HouseSelector {
+pub enum HouseSelector {
     Default,
     Invoker,
     Killer,
@@ -137,7 +137,7 @@ pub(crate) enum HouseSelector {
 }
 
 impl HouseSelector {
-    pub(crate) fn read(self, section: &IniSection, key: &str) -> Self {
+    pub fn read(self, section: &IniSection, key: &str) -> Self {
         let _ares = crate::rules::ares_switch::ares_reads();
         const VALUES: [(&str, HouseSelector); 8] = [
             ("default", HouseSelector::Default),
@@ -161,7 +161,7 @@ impl HouseSelector {
 /// WarheadExt+5D..74, constructor1005194B/1005194E/10051A70/10051A77.
 /// ReadINI1005207E..100520D8 uses the exact full keys, without clamps.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct KillDriverRules {
+pub struct KillDriverRules {
     enabled: bool,
     kill_below_percent: NativeF64Bits,
     chance: NativeF64Bits,
@@ -192,19 +192,19 @@ impl KillDriverRules {
         self.remove_veterancy =
             section.read_ares_bool("KillDriver.RemoveVeterancy", self.remove_veterancy);
     }
-    pub(crate) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.enabled
     }
-    pub(crate) fn kill_below_percent(&self) -> NativeF64Bits {
+    pub fn kill_below_percent(&self) -> NativeF64Bits {
         self.kill_below_percent
     }
-    pub(crate) fn chance(&self) -> NativeF64Bits {
+    pub fn chance(&self) -> NativeF64Bits {
         self.chance
     }
-    pub(crate) fn owner(&self) -> HouseSelector {
+    pub fn owner(&self) -> HouseSelector {
         self.owner
     }
-    pub(crate) fn remove_veterancy(&self) -> bool {
+    pub fn remove_veterancy(&self) -> bool {
         self.remove_veterancy
     }
 }
@@ -212,7 +212,7 @@ impl KillDriverRules {
 /// The RulesExt keys the warhead hooks read: LoadBeforeTypeData 1002AB60
 /// reads both with the Valueable<bool> reader on every Rules pass.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct WarheadGlobalRules {
+pub struct WarheadGlobalRules {
     /// RulesExt+0x111 `[General] DamageAirConsiderBridges`, constructor false.
     damage_air_consider_bridges: bool,
     /// RulesExt+0x14D `[AudioVisual] IronCurtainFlash`, constructor true.
@@ -229,7 +229,7 @@ impl Default for WarheadGlobalRules {
 }
 
 impl WarheadGlobalRules {
-    pub(crate) fn read_before_type_data(&mut self, pass: &crate::rules::ini_parser::IniFile) {
+    pub fn read_before_type_data(&mut self, pass: &crate::rules::ini_parser::IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(section) = pass.section("General") {
             self.damage_air_consider_bridges = section
@@ -240,10 +240,10 @@ impl WarheadGlobalRules {
                 section.read_ares_bool("IronCurtainFlash", self.iron_curtain_flash);
         }
     }
-    pub(crate) fn damage_air_consider_bridges(&self) -> bool {
+    pub fn damage_air_consider_bridges(&self) -> bool {
         self.damage_air_consider_bridges
     }
-    pub(crate) fn iron_curtain_flash(&self) -> bool {
+    pub fn iron_curtain_flash(&self) -> bool {
         self.iron_curtain_flash
     }
 }
@@ -251,7 +251,7 @@ impl WarheadGlobalRules {
 /// Victim kinds of WarheadTypeExt::GetRelativeDamage (installed 10051C50),
 /// in RelativeDamage.* field order (+E4..+F4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RelativeDamageKind {
+pub enum RelativeDamageKind {
     Buildings,
     Aircraft,
     Infantry,
@@ -266,7 +266,7 @@ pub(crate) enum RelativeDamageKind {
 /// observable; `IonCannon` and the other effect keys this struct lacks are
 /// not read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct WarheadCombatRules {
+pub struct WarheadCombatRules {
     /// +0x08 `MindControl.Permanent` (detail::read<bool>).
     #[serde(default)]
     mind_control_permanent: bool,
@@ -393,7 +393,7 @@ impl WarheadCombatRules {
     /// `death_weapon_suppress` its `DeathWeapon.Suppress` list
     /// (ValueableVector 1000EDD0: a reached read replaces, unknown names are
     /// skipped).
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         temporal_warp_away: Option<Option<String>>,
@@ -501,17 +501,17 @@ impl WarheadCombatRules {
     }
 
     /// `NukeFlash.Duration`, unset or a frame count.
-    pub(crate) fn nuke_flash_duration(&self) -> Option<i32> {
+    pub fn nuke_flash_duration(&self) -> Option<i32> {
         self.nuke_flash_duration
     }
 
     /// `PreImpactAnim`, none for index -1.
-    pub(crate) fn pre_impact_anim(&self) -> Option<&str> {
+    pub fn pre_impact_anim(&self) -> Option<&str> {
         self.pre_impact_anim.as_deref()
     }
 
     /// `PreImpactAnim.Moves`.
-    pub(crate) fn pre_impact_anim_moves(&self) -> bool {
+    pub fn pre_impact_anim_moves(&self) -> bool {
         self.pre_impact_anim_moves
     }
 
@@ -528,69 +528,69 @@ impl WarheadCombatRules {
             section.and_then(|section| sounds.read_ares_reference(section, "VoiceDie.Override"));
     }
 
-    pub(crate) fn mind_control_permanent(&self) -> bool {
+    pub fn mind_control_permanent(&self) -> bool {
         self.mind_control_permanent
     }
     /// `IronCurtain.Duration` and `IronCurtain.Cap`.
-    pub(crate) fn iron_curtain(&self) -> (i32, i32) {
+    pub fn iron_curtain(&self) -> (i32, i32) {
         (self.iron_curtain_duration, self.iron_curtain_cap)
     }
-    pub(crate) fn inf_death_anim(&self) -> Option<&str> {
+    pub fn inf_death_anim(&self) -> Option<&str> {
         self.inf_death_anim.as_deref()
     }
-    pub(crate) fn sonar_duration(&self) -> i32 {
+    pub fn sonar_duration(&self) -> i32 {
         self.sonar_duration
     }
-    pub(crate) fn disable_weapons_duration(&self) -> i32 {
+    pub fn disable_weapons_duration(&self) -> i32 {
         self.disable_weapons_duration
     }
-    pub(crate) fn ion_cannon(&self) -> &IonCannonRules {
+    pub fn ion_cannon(&self) -> &IonCannonRules {
         &self.ion_cannon
     }
     /// The pass reads the three type references of the group first.
     pub(crate) fn ion_cannon_mut(&mut self) -> &mut IonCannonRules {
         &mut self.ion_cannon
     }
-    pub(crate) fn iron_curtain_flash(&self) -> Option<bool> {
+    pub fn iron_curtain_flash(&self) -> Option<bool> {
         self.iron_curtain_flash
     }
-    pub(crate) fn temporal_health_factor(&self) -> NativeF64Bits {
+    pub fn temporal_health_factor(&self) -> NativeF64Bits {
         self.temporal_health_factor
     }
     /// The erase anim: the Nullable's value, else `[General] WarpAway=`.
-    pub(crate) fn temporal_warp_away<'a>(&'a self, rules_warp_away: &'a str) -> Option<&'a str> {
+    pub fn temporal_warp_away<'a>(&'a self, rules_warp_away: &'a str) -> Option<&'a str> {
         match &self.temporal_warp_away {
             Some(anim) => anim.as_deref(),
             None => Some(rules_warp_away),
         }
     }
-    pub(crate) fn deployed_damage(&self) -> NativeF64Bits {
+    pub fn deployed_damage(&self) -> NativeF64Bits {
         self.deployed_damage
     }
-    pub(crate) fn malicious(&self) -> bool {
+    pub fn malicious(&self) -> bool {
         self.malicious
     }
-    pub(crate) fn prevent_scatter(&self) -> bool {
+    pub fn prevent_scatter(&self) -> bool {
         self.prevent_scatter
     }
     /// DamageArea_BridgeAbsoluteDestroyer 10053880: the Nullable defaults to
     /// "this warhead is `[CombatDamage] IonCannonWarhead`".
-    pub(crate) fn bridge_absolute_destroyer(&self, is_ion_cannon_warhead: bool) -> bool {
+    pub fn bridge_absolute_destroyer(&self, is_ion_cannon_warhead: bool) -> bool {
         self.bridge_absolute_destroyer
             .unwrap_or(is_ion_cannon_warhead)
     }
-    pub(crate) fn cell_spread_max_affect(&self) -> i32 {
+    pub fn cell_spread_max_affect(&self) -> i32 {
         self.cell_spread_max_affect
     }
-    pub(crate) fn damage_air_threshold(&self) -> i32 {
+    pub fn damage_air_threshold(&self) -> i32 {
         self.damage_air_threshold
     }
-    pub(crate) fn unit_lost_suppress(&self) -> bool {
+    pub fn unit_lost_suppress(&self) -> bool {
         self.unit_lost_suppress
     }
     /// TechnoClass_ReceiveDamage_SuppressDeathWeapon (hook 0x702669): Units
     /// by the vehicle flag, Infantry by the infantry flag, any type listed.
-    pub(crate) fn suppresses_death_weapon(
+    pub fn suppresses_death_weapon(
         &self,
         category: crate::rules::object_type::ObjectCategory,
         type_id: &str,
@@ -606,7 +606,7 @@ impl WarheadCombatRules {
     /// kind's value, positive as a percentage of the type's Strength,
     /// negative of the current Health (32-bit products, C division toward
     /// zero); 0 for a zero value, another kind (`None`) or no type.
-    pub(crate) fn relative_damage(
+    pub fn relative_damage(
         &self,
         kind: Option<RelativeDamageKind>,
         health: i32,
@@ -622,20 +622,20 @@ impl WarheadCombatRules {
             value => strength.map_or(0, |strength| strength.wrapping_mul(value) / 100),
         })
     }
-    pub(crate) fn flash_duration(&self) -> i32 {
+    pub fn flash_duration(&self) -> i32 {
         self.flash_duration
     }
-    pub(crate) fn allow_zero_damage(&self) -> bool {
+    pub fn allow_zero_damage(&self) -> bool {
         self.allow_zero_damage
     }
-    pub(crate) fn die_sound_override(&self) -> Option<Option<&str>> {
+    pub fn die_sound_override(&self) -> Option<Option<&str>> {
         self.die_sound_override.as_ref().map(Option::as_deref)
     }
-    pub(crate) fn voice_die_override(&self) -> Option<Option<&str>> {
+    pub fn voice_die_override(&self) -> Option<Option<&str>> {
         self.voice_die_override.as_ref().map(Option::as_deref)
     }
     /// Promotable<int>::Get for a rank index (Rookie 0, Veteran 1, Elite 2).
-    pub(crate) fn culling(&self, rank: usize) -> (i32, i32) {
+    pub fn culling(&self, rank: usize) -> (i32, i32) {
         (self.culling_below_health[rank], self.culling_chance[rank])
     }
 }
@@ -644,7 +644,7 @@ impl WarheadCombatRules {
 /// `Ripple.Radius` warhead raises (applyRipples 10051AE0) and what its first
 /// frame builds (IonBlastClass_Update_Beam 10053F10).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct IonCannonRules {
+pub struct IonCannonRules {
     /// +0x104 Valueable<bool> `IonCannon`, constructor false.
     enabled: bool,
     /// +0x105 Valueable<bool> `IonCannon.Rock`, constructor true.
@@ -679,7 +679,7 @@ impl Default for IonCannonRules {
 impl IonCannonRules {
     /// The ReadINI 10051D80 reads, given the pass's resolved references
     /// (`None` where the read failed and the field retains).
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         blast: Option<Option<String>>,
@@ -702,21 +702,21 @@ impl IonCannonRules {
         }
         self.damage = section.read_ares_nullable_int("IonCannon.Damage", self.damage);
     }
-    pub(crate) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.enabled
     }
-    pub(crate) fn rock(&self) -> bool {
+    pub fn rock(&self) -> bool {
         self.rock
     }
     /// applyRipples 10051AE0 raises a blast for `IonCannon=yes` or a
     /// positive `Ripple.Radius`.
-    pub(crate) fn raises_blast(&self) -> bool {
+    pub fn raises_blast(&self) -> bool {
         self.enabled || self.ripple_radius.unwrap_or(0) > 0
     }
     /// IonBlastClass_Update_Duration (100541B0): the blast lives while its
     /// Lifetime is below `Ripple.Radius + 1` (default 79 for an ion cannon,
     /// else 0), at most 79.
-    pub(crate) fn blast_lifetime(&self) -> i32 {
+    pub fn blast_lifetime(&self) -> i32 {
         let radius = self
             .ripple_radius
             .unwrap_or(if self.enabled { 79 } else { 0 });
@@ -724,16 +724,16 @@ impl IonCannonRules {
     }
     /// The Nullables' value, else the given `[General]`/`[CombatDamage]`
     /// default.
-    pub(crate) fn blast<'a>(&'a self, rules_default: &'a str) -> Option<&'a str> {
+    pub fn blast<'a>(&'a self, rules_default: &'a str) -> Option<&'a str> {
         nullable_name(&self.blast, rules_default)
     }
-    pub(crate) fn beam<'a>(&'a self, rules_default: &'a str) -> Option<&'a str> {
+    pub fn beam<'a>(&'a self, rules_default: &'a str) -> Option<&'a str> {
         nullable_name(&self.beam, rules_default)
     }
-    pub(crate) fn warhead<'a>(&'a self, rules_default: &'a str) -> Option<&'a str> {
+    pub fn warhead<'a>(&'a self, rules_default: &'a str) -> Option<&'a str> {
         nullable_name(&self.warhead, rules_default)
     }
-    pub(crate) fn damage(&self, rules_default: i32) -> i32 {
+    pub fn damage(&self, rules_default: i32) -> i32 {
         self.damage.unwrap_or(rules_default)
     }
 }
@@ -767,7 +767,7 @@ fn read_promotable_int(
 /// TechnoTypeExt+290 (constructor1003CA84). Both call ReadINI10058A50;
 /// TechnoType does so at1003E8D4. Instances live in TechnoExt+20.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AttachEffectRules {
+pub struct AttachEffectRules {
     duration: i32,
     cumulative: bool,
     animation: Option<String>,
@@ -779,7 +779,7 @@ pub(crate) struct AttachEffectRules {
     firepower: NativeF64Bits,
     armor: NativeF64Bits,
     rof: NativeF64Bits,
-    speed: NativeF64Bits,
+    pub speed: NativeF64Bits,
     cloakable: bool,
     delay: i32,
     initial_delay: i32,
@@ -806,54 +806,54 @@ impl Default for AttachEffectRules {
     }
 }
 impl AttachEffectRules {
-    pub(crate) fn duration(&self) -> i32 {
+    pub fn duration(&self) -> i32 {
         self.duration
     }
-    pub(crate) fn animation(&self) -> Option<&str> {
+    pub fn animation(&self) -> Option<&str> {
         self.animation.as_deref()
     }
-    pub(crate) fn cumulative(&self) -> bool {
+    pub fn cumulative(&self) -> bool {
         self.cumulative
     }
-    pub(crate) fn anim_reset_on_reapply(&self) -> bool {
+    pub fn anim_reset_on_reapply(&self) -> bool {
         self.anim_reset_on_reapply
     }
-    pub(crate) fn discard_on_entry(&self) -> bool {
+    pub fn discard_on_entry(&self) -> bool {
         self.discard_on_entry
     }
-    pub(crate) fn force_decloak(&self) -> bool {
+    pub fn force_decloak(&self) -> bool {
         self.force_decloak
     }
-    pub(crate) fn penetrates_iron_curtain(&self) -> bool {
+    pub fn penetrates_iron_curtain(&self) -> bool {
         self.penetrates_iron_curtain
     }
-    pub(crate) fn speed_multiplier(&self) -> NativeF64Bits {
+    pub fn speed_multiplier(&self) -> NativeF64Bits {
         self.speed
     }
-    pub(crate) fn firepower_multiplier(&self) -> NativeF64Bits {
+    pub fn firepower_multiplier(&self) -> NativeF64Bits {
         self.firepower
     }
-    pub(crate) fn armor_multiplier(&self) -> NativeF64Bits {
+    pub fn armor_multiplier(&self) -> NativeF64Bits {
         self.armor
     }
-    pub(crate) fn rof_multiplier(&self) -> NativeF64Bits {
+    pub fn rof_multiplier(&self) -> NativeF64Bits {
         self.rof
     }
-    pub(crate) fn cloakable(&self) -> bool {
+    pub fn cloakable(&self) -> bool {
         self.cloakable
     }
-    pub(crate) fn delay(&self) -> i32 {
+    pub fn delay(&self) -> i32 {
         self.delay
     }
-    pub(crate) fn initial_delay(&self) -> i32 {
+    pub fn initial_delay(&self) -> i32 {
         self.initial_delay
     }
     /// Warhead and self effects share the stat/cloak aggregates. Temporal
     /// animation visibility remains a separate mechanism.
-    pub(crate) fn visual_combat_path(&self) -> bool {
+    pub fn visual_combat_path(&self) -> bool {
         !self.temporal_hides_anim
     }
-    pub(crate) fn read_pass(&mut self, section: &IniSection, animation: Option<Option<String>>) {
+    pub fn read_pass(&mut self, section: &IniSection, animation: Option<Option<String>>) {
         let _ares = crate::rules::ares_switch::ares_reads();
         // Exact 10058A59..10058B3A read order. Missing keys retain the live
         // constructor/prior-layer value; existing scalar readers own parsing.

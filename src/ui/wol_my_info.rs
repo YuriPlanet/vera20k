@@ -19,44 +19,44 @@ use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSp
 use crate::ui::shell::page;
 use crate::ui::skirmish_shell::{COMBO_DROPDOWN_ROW_H, COMBO_FACE_H};
 
-pub(crate) const DIALOG: DialogResourceId = DialogResourceId(0x0114);
-pub(crate) const BACK: u16 = 0x0686;
-pub(crate) const PLAY_BUDDY: u16 = 0x0687;
-pub(crate) const CLAN: u16 = 0x0688;
-pub(crate) const TOURNAMENT: u16 = 0x07A3;
-pub(crate) const FORGET: u16 = 0x06EB;
-pub(crate) const MANAGE: u16 = 0x06EC;
-pub(crate) const NICKNAME: u16 = 0x0628;
-pub(crate) const SERVER: u16 = 0x0629;
-pub(crate) const LOCALE: u16 = 0x062A;
-pub(crate) const COUNTRY: u16 = 0x06A1;
-pub(crate) const COLOR: u16 = 0x06A2;
-pub(crate) const AUTO_LOGIN: u16 = 0x06FF;
-pub(crate) const MATCH_SAME_RES: u16 = 0x0773;
-pub(crate) const HEADING: u16 = 0x06EF;
-pub(crate) const WINS: u16 = 0x06F0;
-pub(crate) const LOSSES: u16 = 0x06F1;
-pub(crate) const DISCONNECTS: u16 = 0x0701;
-pub(crate) const RANK: u16 = 0x06F4;
-pub(crate) const POINTS: u16 = 0x06F5;
-pub(crate) const UPDATE: u16 = 0x0797;
+pub const DIALOG: DialogResourceId = DialogResourceId(0x0114);
+pub const BACK: u16 = 0x0686;
+pub const PLAY_BUDDY: u16 = 0x0687;
+pub const CLAN: u16 = 0x0688;
+pub const TOURNAMENT: u16 = 0x07A3;
+pub const FORGET: u16 = 0x06EB;
+pub const MANAGE: u16 = 0x06EC;
+pub const NICKNAME: u16 = 0x0628;
+pub const SERVER: u16 = 0x0629;
+pub const LOCALE: u16 = 0x062A;
+pub const COUNTRY: u16 = 0x06A1;
+pub const COLOR: u16 = 0x06A2;
+pub const AUTO_LOGIN: u16 = 0x06FF;
+pub const MATCH_SAME_RES: u16 = 0x0773;
+pub const HEADING: u16 = 0x06EF;
+pub const WINS: u16 = 0x06F0;
+pub const LOSSES: u16 = 0x06F1;
+pub const DISCONNECTS: u16 = 0x0701;
+pub const RANK: u16 = 0x06F4;
+pub const POINTS: u16 = 0x06F5;
+pub const UPDATE: u16 = 0x0797;
 
 /// The five combos in template order.
-pub(crate) const COMBOS: [u16; 5] = [NICKNAME, SERVER, LOCALE, COUNTRY, COLOR];
+pub const COMBOS: [u16; 5] = [NICKNAME, SERVER, LOCALE, COUNTRY, COLOR];
 
 /// `0x628`'s first row and its item data (`0x00799910..`).
-pub(crate) const DEFAULT_KEY: &str = "GUI:Default";
+pub const DEFAULT_KEY: &str = "GUI:Default";
 /// `0x7896A0`'s single row with one server record (narrow literal
 /// `0x0084B800`, added with `0x4BC`).
-pub(crate) const NO_SERVERS: &str = "GUI:NoServersAvailable";
+pub const NO_SERVERS: &str = "GUI:NoServersAvailable";
 /// `0x799080`'s nickname rows: slots 1..32 (`0x00799A1A CMP EAX,0x20`).
-pub(crate) const NICKNAME_SLOTS: std::ops::RangeInclusive<u32> = 1..=32;
+pub const NICKNAME_SLOTS: std::ops::RangeInclusive<u32> = 1..=32;
 
 /// RT_DIALOG `0x114`: Play Buddy, Clan, Tournament, Forget Account
 /// (template-disabled, still counted) and Manage Account stacked by their
 /// template tops, Back on the bottom row. Help keys from the executed
 /// `0x006040B0`.
-pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
+pub const PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DIALOG,
     title_key: "GUI:MyInformation",
     stacked: &[
@@ -73,7 +73,7 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
 
 /// The right-aligned captions of the combos and the statistics, in
 /// template order (ids `0xFF00..`; their rects are `shell_layout.ini`'s).
-pub(crate) const LABELS: [&str; 10] = [
+pub const LABELS: [&str; 10] = [
     "GUI:LoginName",
     "GUI:PreferredServer",
     "GUI:Locale",
@@ -87,17 +87,17 @@ pub(crate) const LABELS: [&str; 10] = [
 ];
 
 /// The statistics' group box (template static `0xFFFF#10`).
-pub(crate) const GROUP_BOX: u16 = 0xFF0A;
+pub const GROUP_BOX: u16 = 0xFF0A;
 
 /// The statistics' value statics (left aligned), in template order.
-pub(crate) const STATS: [u16; 5] = [WINS, LOSSES, DISCONNECTS, RANK, POINTS];
+pub const STATS: [u16; 5] = [WINS, LOSSES, DISCONNECTS, RANK, POINTS];
 
-pub(crate) const AUTO_LOGIN_KEY: &str = "GUI:AutoLogin";
-pub(crate) const MATCH_SAME_RES_KEY: &str = "GUI:MatchSameRes";
-pub(crate) const UNKNOWN_STATS_KEY: &str = "GUI:UnknownStats";
+pub const AUTO_LOGIN_KEY: &str = "GUI:AutoLogin";
+pub const MATCH_SAME_RES_KEY: &str = "GUI:MatchSameRes";
+pub const UNKNOWN_STATS_KEY: &str = "GUI:UnknownStats";
 
 /// Status help of `0x114`'s children (executed `0x006040B0`).
-pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
+pub fn tooltip_key(control: u16) -> Option<&'static str> {
     Some(match control {
         NICKNAME => "STT:WOLMyInformationName",
         SERVER => "STT:WOLMyInformationServer",
@@ -117,14 +117,14 @@ pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
 
 /// One combo row: its text, item data and colour swatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MyInfoRow {
-    pub(crate) text: String,
-    pub(crate) data: i32,
-    pub(crate) swatch: Option<usize>,
+pub struct MyInfoRow {
+    pub text: String,
+    pub data: i32,
+    pub swatch: Option<usize>,
 }
 
 impl MyInfoRow {
-    pub(crate) fn text(text: impl Into<String>, data: i32) -> Self {
+    pub fn text(text: impl Into<String>, data: i32) -> Self {
         Self {
             text: text.into(),
             data,
@@ -135,18 +135,18 @@ impl MyInfoRow {
 
 /// What `0x114`'s init and refreshes read from a persona record.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MyInfoPersona {
-    pub(crate) server: String,
-    pub(crate) locale: i32,
-    pub(crate) country: i32,
-    pub(crate) color: i32,
-    pub(crate) match_by_res: bool,
+pub struct MyInfoPersona {
+    pub server: String,
+    pub locale: i32,
+    pub country: i32,
+    pub color: i32,
+    pub match_by_res: bool,
 }
 
 /// The persona write or account change a control asks for; the app owner
 /// runs it at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MyInfoAction {
+pub enum MyInfoAction {
     /// `0x628` CBN_SELCHANGE (`0x007991C7`): the slot's nickname (none for
     /// -1) becomes `[0xB73E40]` and the page refreshes from its persona.
     Nickname { slot: i32 },
@@ -176,12 +176,12 @@ pub(crate) enum MyInfoAction {
 /// Dialog `0x114` while it exists: its combos' rows and its texts. Its
 /// widgets hold the selections, the enables and the boxes.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolMyInfoPage {
+pub struct WolMyInfoPage {
     /// [`COMBOS`] order.
-    pub(crate) combos: [Vec<MyInfoRow>; 5],
+    pub combos: [Vec<MyInfoRow>; 5],
     /// The heading, the five statistics and the update line by control id
     /// (`0x77A9F0`).
-    pub(crate) texts: Vec<(u16, String)>,
+    pub texts: Vec<(u16, String)>,
     /// A text never written keeps its template `GUI:UnknownStats`.
     unknown: String,
 }
@@ -192,16 +192,16 @@ fn combo_index(control: u16) -> Option<usize> {
 
 /// The rows of one init (`0x00799910..0x00799B41`).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct MyInfoRows {
+pub struct MyInfoRows {
     /// Stored nicknames with their slots, in slot order.
-    pub(crate) nicknames: Vec<MyInfoRow>,
-    pub(crate) default_text: String,
+    pub nicknames: Vec<MyInfoRow>,
+    pub default_text: String,
     /// `None`: one server record, so `0x629` holds the disabled
     /// [`NO_SERVERS`] row.
-    pub(crate) servers: Option<Vec<String>>,
-    pub(crate) locales: Vec<MyInfoRow>,
-    pub(crate) countries: Vec<MyInfoRow>,
-    pub(crate) colors: Vec<MyInfoRow>,
+    pub servers: Option<Vec<String>>,
+    pub locales: Vec<MyInfoRow>,
+    pub countries: Vec<MyInfoRow>,
+    pub colors: Vec<MyInfoRow>,
 }
 
 fn set_flag(gui: &mut Gui, root: NodeId, ids: &[u16], prop: Prop, on: bool) {
@@ -211,7 +211,7 @@ fn set_flag(gui: &mut Gui, root: NodeId, ids: &[u16], prop: Prop, on: bool) {
 }
 
 /// Combo `control`'s selected row.
-pub(crate) fn selected(gui: &Gui, root: NodeId, control: u16) -> Option<usize> {
+pub fn selected(gui: &Gui, root: NodeId, control: u16) -> Option<usize> {
     usize::try_from(page::int(gui, root, control, Prop::Selected)?).ok()
 }
 
@@ -221,7 +221,7 @@ impl WolMyInfoPage {
     /// nickname fill and the enables by slot alone. The colour and country
     /// start at row 0 (`0x14E` 0); `0x7896A0`'s server pick is redone by
     /// `0x77A9F0`. `unknown` is `GUI:UnknownStats`.
-    pub(crate) fn open(
+    pub fn open(
         gui: &mut Gui,
         root: NodeId,
         rows: MyInfoRows,
@@ -315,7 +315,7 @@ impl WolMyInfoPage {
     /// `0x77A9F0` without the nickname: the server by name (none when
     /// absent), the locale, country and colour by item data, MatchSameRes
     /// and the texts.
-    pub(crate) fn refresh(
+    pub fn refresh(
         &mut self,
         gui: &mut Gui,
         root: NodeId,
@@ -345,13 +345,7 @@ impl WolMyInfoPage {
     }
 
     /// API+0xD0's count fills `0x62A` (`0x00798F50`) and selects `locale`.
-    pub(crate) fn fill_locales(
-        &mut self,
-        gui: &mut Gui,
-        root: NodeId,
-        rows: Vec<MyInfoRow>,
-        locale: i32,
-    ) {
+    pub fn fill_locales(&mut self, gui: &mut Gui, root: NodeId, rows: Vec<MyInfoRow>, locale: i32) {
         self.combos[2] = rows;
         self.fill(gui, root, LOCALE);
         page::set(gui, root, LOCALE, Prop::Selected, Value::Int(-1));
@@ -359,7 +353,7 @@ impl WolMyInfoPage {
     }
 
     /// Combo `control`'s selected row's item data, or `none` without one.
-    pub(crate) fn data_or(&self, gui: &Gui, root: NodeId, control: u16, none: i32) -> i32 {
+    pub fn data_or(&self, gui: &Gui, root: NodeId, control: u16, none: i32) -> i32 {
         let rows = combo_index(control).map_or(&[][..], |index| &self.combos[index]);
         selected(gui, root, control)
             .and_then(|row| rows.get(row))
@@ -367,14 +361,14 @@ impl WolMyInfoPage {
     }
 
     /// The nickname combo's item data, -1 without a stored row.
-    pub(crate) fn slot(&self, gui: &Gui, root: NodeId) -> i32 {
+    pub fn slot(&self, gui: &Gui, root: NodeId) -> i32 {
         self.data_or(gui, root, NICKNAME, -1)
     }
 
     /// `0x628`'s handler after the app changed `[0xB73E40]` and loaded its
     /// persona: AutoLogin by slot, then Forget and Play Buddy by slot and a
     /// nonempty nickname. The combo itself is not refilled.
-    pub(crate) fn nickname_changed(
+    pub fn nickname_changed(
         &mut self,
         gui: &mut Gui,
         root: NodeId,
@@ -392,7 +386,7 @@ impl WolMyInfoPage {
     }
 
     /// A drop-list row was picked: CBN_SELCHANGE.
-    pub(crate) fn select(&self, control: u16, row: usize) -> Option<MyInfoAction> {
+    pub fn select(&self, control: u16, row: usize) -> Option<MyInfoAction> {
         let picked = self.combos[combo_index(control)?].get(row)?;
         let data = picked.data;
         Some(match control {
@@ -405,7 +399,7 @@ impl WolMyInfoPage {
     }
 
     /// A box flipped (BS_AUTOCHECKBOX).
-    pub(crate) fn toggle(control: u16, checked: bool) -> Option<MyInfoAction> {
+    pub fn toggle(control: u16, checked: bool) -> Option<MyInfoAction> {
         match control {
             AUTO_LOGIN => Some(MyInfoAction::AutoLogin(checked)),
             MATCH_SAME_RES => Some(MyInfoAction::MatchSameRes(checked)),
@@ -414,12 +408,7 @@ impl WolMyInfoPage {
     }
 
     /// A released button.
-    pub(crate) fn activate(
-        &mut self,
-        gui: &mut Gui,
-        root: NodeId,
-        control: u16,
-    ) -> Option<MyInfoAction> {
+    pub fn activate(&mut self, gui: &mut Gui, root: NodeId, control: u16) -> Option<MyInfoAction> {
         match control {
             BACK | PLAY_BUDDY => Some(MyInfoAction::Close(control)),
             CLAN => Some(MyInfoAction::Browser("Battleclans")),
@@ -456,7 +445,7 @@ impl WolMyInfoPage {
 /// five combos (their drop lists of [`visible_rows`]), the two boxes (each
 /// toggled on its icon's press), and the heading, update line and
 /// statistics (the statistics with status help).
-pub(crate) fn spec() -> NodeSpec {
+pub fn spec() -> NodeSpec {
     let align = |a: ShellAlign| Value::Int(i32::from(a.0));
     let help = |node: NodeSpec, id: u16| match tooltip_key(id) {
         Some(key) => node.id(id.into()).tooltip(key),
@@ -504,7 +493,7 @@ pub(crate) fn spec() -> NodeSpec {
 /// The drop list's rows: country `0x4DE(0, 7)` (`0x004E3A36`), colour
 /// `0x4DE(0, 9)` (`0x004E45E5`); the others as many as the template's
 /// 143-DLU window holds below the face.
-pub(crate) fn visible_rows(control: u16) -> usize {
+pub fn visible_rows(control: u16) -> usize {
     match control {
         COUNTRY => 7,
         COLOR => 9,
@@ -519,19 +508,19 @@ pub(crate) fn visible_rows(control: u16) -> usize {
 /// `0x114` at the current screen: the family right panel and status line,
 /// the left children at their template places (`0x0060B950`).
 #[derive(Debug, Clone)]
-pub(crate) struct WolMyInfoLayout {
-    pub(crate) page: MenuPageLayout,
-    pub(crate) rects: RectTable,
+pub struct WolMyInfoLayout {
+    pub page: MenuPageLayout,
+    pub rects: RectTable,
 }
 
 impl WolMyInfoLayout {
-    pub(crate) fn new(width: i32, height: i32, scale: ShellScale) -> Self {
+    pub fn new(width: i32, height: i32, scale: ShellScale) -> Self {
         let (page, rects) = layout_data::menu_page(&PAGE, "0x114", scale, width, height);
         Self { page, rects }
     }
 
     /// Where control `id` sits (a combo: its closed face).
-    pub(crate) fn rect_of(&self, id: u16) -> Option<RectPx> {
+    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         self.rects.get(id).or_else(|| self.page.button_rect(id))
     }
 }

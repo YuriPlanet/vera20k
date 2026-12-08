@@ -360,7 +360,7 @@ impl Simulation {
                 &FireSource::of_entity(source),
                 obj,
                 0,
-                (source.seldom.weapon_burst.index() & 1) as u8,
+                source.seldom.weapon_burst.index(),
                 Default::default(),
             )
             .coord;

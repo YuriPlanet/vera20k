@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "VERA 20 000 LAUNCHER",
+  "version": "0.1.0",
+  "identifier": "org.yuriplanet.vera20k.desktop-launcher",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "VERA 20 000 LAUNCHER",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "center": true,
+        "backgroundColor": "#02050c"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' tauri: http://tauri.localhost; script-src 'self' tauri: http://tauri.localhost; style-src 'self' tauri: http://tauri.localhost 'unsafe-inline'; img-src 'self' tauri: http://tauri.localhost data: blob: https: http://127.0.0.1:* http://localhost:* http://[::1]:*; media-src 'self' tauri: http://tauri.localhost blob: data:; font-src 'self' tauri: http://tauri.localhost data:; connect-src 'self' tauri: http://tauri.localhost ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'",
+      "devCsp": "default-src 'self' tauri: http://tauri.localhost; script-src 'self' tauri: http://tauri.localhost 'unsafe-inline'; style-src 'self' tauri: http://tauri.localhost 'unsafe-inline'; img-src 'self' tauri: http://tauri.localhost data: blob: https: http://127.0.0.1:* http://localhost:* http://[::1]:*; media-src 'self' tauri: http://tauri.localhost blob: data:; font-src 'self' tauri: http://tauri.localhost data:; connect-src 'self' tauri: http://tauri.localhost ipc: http://ipc.localhost ws://localhost:1420 ws://127.0.0.1:1420 ws://[::1]:1420 ws://localhost:1421 ws://127.0.0.1:1421 ws://[::1]:1421 http://localhost:1420 http://127.0.0.1:1420 http://[::1]:1420; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "license": "GPL-3.0-only",
+    "homepage": "https://vera20k.org",
+    "category": "Game",
+    "shortDescription": "Native desktop multiplayer launcher for VERA20k",
+    "resources": {
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../../../LEGAL.md": "LEGAL.md",
+      "../../../LICENSE-GPL": "LICENSE-GPL"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["vera20k"]
+      }
+    }
+  }
+}

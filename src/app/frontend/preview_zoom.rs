@@ -12,7 +12,8 @@
 //! It shows the box's own picture (`shell_art::SkirmishPreviewTexture`):
 //! VERA's picture of the map when one is kept,
 //! which the menus draw up to eight times the box's size
-//! (`map_picture::canvas::MAX_PICTURE`), else the map's own preview.
+//! (`map_picture::canvas::MAX_PICTURE`), else the map's own preview. The
+//! black the box shows while that picture is drawn does not enlarge.
 
 use vera20k_gui::{InputEvent, Key, MouseButton, NodeKind, NodeSpec, Prop, Value};
 use winit::event::KeyEvent;
@@ -45,9 +46,9 @@ pub(crate) struct PreviewZoom {
 }
 
 /// Whether a press on the preview box would enlarge it: the box shows a
-/// picture.
+/// picture, not the black that waits for one.
 fn available(shell_art: &ShellArt) -> bool {
-    shell_art.map_preview().is_some()
+    (shell_art.map_preview()).is_some_and(|preview| !preview.awaits_picture())
 }
 
 /// Whether the pointer is on `dialog`'s preview static `0x468`, as its

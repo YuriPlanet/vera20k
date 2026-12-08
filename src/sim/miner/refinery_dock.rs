@@ -189,6 +189,11 @@ pub(crate) fn mission_unload(
     // B 0x0073DF56: the hull must sit in the 8-bit East window
     // (raw 0x3F80..=0x407F); otherwise turn (unless the turret is mid-swing).
     let raw = entity.body_facing_current(now);
+    let turret_latched = sim
+        .substrate
+        .entities
+        .turret_rotation_latch(id)
+        .is_some_and(|latch| latch.is_set());
     if rules.ares_form() {
         // Ares 3.0 10014910 (hook 0x0073DF66): the hull must face the dock's
         // DockUnloadFacing exactly, and a mid-swing turret counts as facing it.
@@ -198,16 +203,14 @@ pub(crate) fn mission_unload(
             id,
             rules,
         );
-        if raw != facing && !entity.turret_rotation_latch.is_set() {
+        if raw != facing && !turret_latched {
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
                 crate::sim::movement::drive_do_turn(entity, facing, now);
             }
             return 5;
         }
     } else if (((u32::from(raw) >> 7) + 1) & 0x1FE) != 0x80 {
-        if !entity.turret_rotation_latch.is_set()
-            && let Some(entity) = sim.substrate.entities.get_mut(id)
-        {
+        if !turret_latched && let Some(entity) = sim.substrate.entities.get_mut(id) {
             crate::sim::movement::drive_do_turn(entity, UNLOAD_FACING, now);
         }
         return 5;
@@ -215,9 +218,9 @@ pub(crate) fn mission_unload(
     // C 0x0073DFBD: the first pass arms the stage and the latch.
     let unloading = entity.miner().is_some_and(|miner| miner.unload_active);
     if !unloading {
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
-            entity.restart_native_stage(0, now as i32, 1);
-        }
+        sim.substrate
+            .entities
+            .restart_native_stage(id, 0, now as i32, 1);
         set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, true);
         if let Some(building) = unload_building(
             &sim.substrate.occupancy,
@@ -391,8 +394,8 @@ fn unload_dumping(
     };
     let stage = substrate
         .entities
-        .get(id)
-        .map_or(0, |entity| entity.native_stage().value());
+        .stage(id)
+        .map_or(0, |stage| stage.value());
     // 0x0073E355..0x0073E374: `HarvesterDumpRate × 900 <= Value`. The
     // integer stage crosses at ceil(rate × 900) (`GeneralRules`).
     if stage >= i32::from(rules.general.harvester_dump_frames) {
@@ -437,10 +440,8 @@ fn unload_dumping(
                 slot,
                 bales,
             );
-            if let Some(entity) = substrate.entities.get_mut(id) {
-                // `Unit+0xF8 = 0` (`0x0073E493`).
-                entity.set_native_stage_value(0);
-            }
+            // `Unit+0xF8 = 0` (`0x0073E493`).
+            substrate.entities.set_native_stage_value(id, 0);
             #[cfg(any(test, feature = "test-support"))]
             bale_events.push(BaleDepositEvent {
                 building_id: building,

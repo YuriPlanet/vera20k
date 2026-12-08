@@ -361,7 +361,12 @@ pub(crate) fn tunnel_move_to(
         return;
     };
     if tunnel_runtime(&substrate.entities, id).is_none()
-        || actor.is_under_emp()
+        || actor.is_under_emp(
+            substrate
+                .entities
+                .unit_death_counter(id)
+                .unwrap_or_default(),
+        )
         || actor.parasite.is_paralyzed(frame)
         || actor.is_warped_out()
         || actor.is_warping_in()
@@ -1075,7 +1080,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
+            &self.substrate.entities, &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,

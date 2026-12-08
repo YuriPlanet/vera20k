@@ -241,7 +241,7 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     );
     assert!(!combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -278,7 +278,7 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         .add_for_test(occupant_id);
     assert!(combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,

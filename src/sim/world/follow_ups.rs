@@ -635,8 +635,39 @@ pub(crate) enum CallFollowUp {
         bullet: crate::sim::combat::FiredBullet,
     },
     /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
-    /// forced release made on `owner`'s parasite as its last act.
+    /// forced release made on `owner`'s parasite as its last act, or before
+    /// the notes after it: Phobos AutoDeath's limbo arm
+    /// ([`crate::sim::auto_death`]) and PassengerDeletion's parasite
+    /// ([`crate::sim::passenger_deletion`]).
     ParasiteExit { owner: u64 },
+    /// `AnimExt::CreateRandomAnim`'s construction half
+    /// ([`Simulation::spawn_owned_anim`]) of the anim type its callee
+    /// already drew, owned by `owner_house` (and `owner_object`, if any) and
+    /// invoked by `invoker`, before the notes after it: Phobos AutoDeath's
+    /// Vanish arm and PassengerDeletion. An anim is made whoever lives.
+    SpawnOwnedAnim {
+        type_name: InternedId,
+        coord: crate::sim::anim_class::AnimWorldCoord,
+        owner_house: InternedId,
+        owner_object: Option<u64>,
+        invoker: Option<u64>,
+    },
+    /// `BuildingClass::UnloadBunker @ 0x004593A0`'s sell/death release of
+    /// `building`'s occupant
+    /// ([`crate::sim::docking::bunker_link::release_sell_destroy`]), before
+    /// the notes after it: Phobos AutoDeath's Vanish arm.
+    BunkerRelease { building: u64 },
+    /// `transport`'s gunner hand-off after a rider left for good
+    /// ([`crate::sim::passenger::hand_gunner_to_cargo_tail`]): `RemoveGunner`
+    /// (`UnitClass` vt+0x4D8) of `removed`, then the cargo's last passenger's
+    /// `ReceiveGunner` (vt+0x4D4). Phobos AutoDeath's limbo arm leaves it
+    /// after the rider's UnInit, PassengerDeletion before its kill. Phobos
+    /// makes both calls whoever lives, and their guards read the transport's
+    /// `Gunner=` as the note applies.
+    GunnerHandOff {
+        transport: u64,
+        removed: Option<u64>,
+    },
     /// Orders reset to Guard (vt+0x3D0, [`Simulation::reset_orders_to_guard`])
     /// its callee made on `id` as its last act: a capture's captive, a slave
     /// manager's slaves ([`reset_live_slaves`]), an open-topped rider before
@@ -917,6 +948,26 @@ pub(crate) enum Teardown {
     /// call passed the frame's effects (a particle's or a smudge's retirement
     /// passes none).
     UnInit { id: u64, effects: bool },
+    /// `RecordKill` (vtable `+0xE0`, or `+0xE4` for a House `source`,
+    /// [`Simulation::record_the_kill`]) of `id`, then its UnInit with the
+    /// frame's effects: Phobos AutoDeath's Vanish and limbo arms and
+    /// PassengerDeletion's deleted passenger. Their callers make both
+    /// whoever lives: the limbo arm's own parasite exit may already have
+    /// UnInit the object (`ParasiteClass::ExitUnit @ 0x0062A4A0`'s suppressed
+    /// arm), and the kill is still recorded.
+    RecordKillAndUnInit {
+        id: u64,
+        source: crate::sim::combat::KillSource,
+    },
+    /// Phobos AutoDeath's Vanish arm's `Stun` of `id` (Foot `0x004D5660`,
+    /// Techno vt+0x3A0, [`Simulation::stun`]) after its passengers' kills.
+    /// Phobos makes the arm's Stun, Limbo, RegisterKill and UnInit whoever
+    /// lives, though a passenger's death (its Tag, or a module's FatalDamage
+    /// event) can kill the object first.
+    Stun { id: u64 },
+    /// The same arm's `Limbo` of `id` after its Stun
+    /// ([`Simulation::techno_limbo_with_context`]).
+    Limbo { id: u64 },
     /// The scalar destructor of a never-Fired Bullet (`Release 0x0046AFF0`
     /// to `0x0046B5C0`, [`Simulation::finalize_and_remove_common`]).
     DestroyBullet { id: u64 },
@@ -943,11 +994,15 @@ pub(crate) enum Teardown {
 impl Teardown {
     /// What the dead rule weighs ([`CallFollowUp::acted_on`]): an UnInit or a
     /// Fly object's retreat acts on its object; the destruction of a Bullet
-    /// or a particle system keeps its books whoever lives.
+    /// or a particle system, a recorded kill with its UnInit, and the Vanish
+    /// arm's Stun and Limbo before it keep their books whoever lives.
     fn acted_on(self) -> Option<(u64, Option<u64>)> {
         match self {
             Self::UnInit { id, .. } | Self::FlyRetreat { id } => Some((id, None)),
-            Self::DestroyBullet { .. }
+            Self::RecordKillAndUnInit { .. }
+            | Self::Stun { .. }
+            | Self::Limbo { .. }
+            | Self::DestroyBullet { .. }
             | Self::RetireParticleSystem { .. }
             | Self::DeleteParticleSystem { .. }
             | Self::Retire { .. } => None,
@@ -1069,8 +1124,8 @@ impl CallFollowUp {
     /// What the dead rule weighs: the object a note acts for or on, and the
     /// object it targets. `None` for a note that keeps books whoever lives
     /// (damage, light, a Tag, a refund, tech, a raid's end, a team's
-    /// removals and factory books) and for a bullet already fired or
-    /// detonating; a Limbo,
+    /// removals and factory books), for a gunner hand-off, which Phobos makes
+    /// whoever lives, and for a bullet already fired or detonating; a Limbo,
     /// owner change or team join acts on its object, and a [`Teardown`] as
     /// its own rule says.
     fn acted_on(&self) -> Option<(u64, Option<u64>)> {
@@ -1098,6 +1153,7 @@ impl CallFollowUp {
             | Self::TeslaCharge { id }
             | Self::WaypointStop { id }
             | Self::ParasiteExit { owner: id }
+            | Self::BunkerRelease { building: id }
             | Self::GuardOrders { id }
             | Self::OpenToppedLogic { id }
             | Self::BuildingStuff { id, .. }
@@ -1127,6 +1183,7 @@ impl CallFollowUp {
             Self::Damage(_)
             | Self::Light(_)
             | Self::Tag(_)
+            | Self::GunnerHandOff { .. }
             | Self::HijackerRefund { .. }
             | Self::TechRecheck { .. }
             | Self::RaidOver { .. }
@@ -1162,6 +1219,7 @@ impl CallFollowUp {
             | Self::LogicDetonation { .. }
             | Self::SendPlanes { .. }
             | Self::KillPassengers { .. }
+            | Self::SpawnOwnedAnim { .. }
             | Self::RubbleSwitch { .. }
             | Self::DetachAllExpired { .. }
             | Self::OwnedSupers { .. }
@@ -1838,6 +1896,28 @@ impl Simulation {
                 CallFollowUp::ParasiteExit { owner } => {
                     self.parasite_exit_unit(owner, rules, frame_effects);
                 }
+                CallFollowUp::SpawnOwnedAnim {
+                    type_name,
+                    coord,
+                    owner_house,
+                    owner_object,
+                    invoker,
+                } => {
+                    let _ = self.spawn_owned_anim(
+                        rules,
+                        type_name,
+                        coord,
+                        owner_house,
+                        owner_object,
+                        invoker,
+                    );
+                }
+                CallFollowUp::BunkerRelease { building } => {
+                    self.release_sell_destroy(building, rules);
+                }
+                CallFollowUp::GunnerHandOff { transport, removed } => {
+                    self.hand_gunner_to_cargo_tail(rules, transport, removed);
+                }
                 CallFollowUp::GuardOrders { id } => {
                     self.reset_orders_to_guard(id, rules);
                 }
@@ -2335,6 +2415,28 @@ impl Simulation {
                 } else {
                     self.uninit_with_context(id, context);
                 }
+            }
+            Teardown::RecordKillAndUnInit { id, source } => {
+                let mut context = super::UninitContext::new(rules).with_effects(frame_effects);
+                self.record_the_kill(
+                    id,
+                    source,
+                    crate::sim::combat::KillCallback::Terminal,
+                    context.reborrow(),
+                );
+                self.uninit_with_context(id, context);
+            }
+            Teardown::Stun { id } => {
+                self.stun(
+                    id,
+                    super::UninitContext::new(rules).with_effects(frame_effects),
+                );
+            }
+            Teardown::Limbo { id } => {
+                let _ = self.techno_limbo_with_context(
+                    id,
+                    super::UninitContext::new(rules).with_effects(frame_effects),
+                );
             }
             Teardown::DestroyBullet { id } => self.finalize_and_remove_common(
                 id,

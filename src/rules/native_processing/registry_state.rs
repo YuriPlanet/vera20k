@@ -40,7 +40,7 @@ use std::collections::HashSet;
 /// same reason. The family label records the native constructor, not the INI
 /// section spelling (`Countries` constructs `HouseType`, for example).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NativeTypeConstructorFamily {
+pub enum NativeTypeConstructorFamily {
     HouseType,
     Side,
     OverlayType,
@@ -64,19 +64,19 @@ pub(crate) enum NativeTypeConstructorFamily {
 /// This is normally a first-new-name event, but inputs longer than the native
 /// 24-byte stored ID can repeatedly miss lookup and emit duplicate stored IDs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NativeTypeConstructionEvent {
+pub struct NativeTypeConstructionEvent {
     pub(super) family: NativeTypeConstructorFamily,
     pub(super) native_stored_id: String,
 }
 
 impl NativeTypeConstructionEvent {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn family(&self) -> NativeTypeConstructorFamily {
+    pub fn family(&self) -> NativeTypeConstructorFamily {
         self.family
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn native_stored_id(&self) -> &str {
+    pub fn native_stored_id(&self) -> &str {
         &self.native_stored_id
     }
 }
@@ -89,7 +89,7 @@ impl NativeTypeConstructionEvent {
 /// with the processed Rules result and may not be cloned into a second prefix
 /// authority.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct NativeTypeConstructionTrace {
+pub struct NativeTypeConstructionTrace {
     #[serde(skip)]
     pub(super) events: Vec<NativeTypeConstructionEvent>,
     pub(super) allocated_super_weapon_type_count: usize,
@@ -98,17 +98,17 @@ pub(crate) struct NativeTypeConstructionTrace {
 
 impl NativeTypeConstructionTrace {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn events(&self) -> &[NativeTypeConstructionEvent] {
+    pub fn events(&self) -> &[NativeTypeConstructionEvent] {
         &self.events
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn event_count(&self) -> usize {
+    pub fn event_count(&self) -> usize {
         self.events.len()
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn allocated_super_weapon_type_count(&self) -> usize {
+    pub fn allocated_super_weapon_type_count(&self) -> usize {
         self.allocated_super_weapon_type_count
     }
 
@@ -117,11 +117,11 @@ impl NativeTypeConstructionTrace {
         self.events = earlier;
     }
 
-    pub(crate) fn registry_state(&self) -> &NativeRulesRegistryState {
+    pub fn registry_state(&self) -> &NativeRulesRegistryState {
         &self.registry_state
     }
 
-    pub(crate) fn into_parts(
+    pub fn into_parts(
         self,
     ) -> (
         Vec<NativeTypeConstructionEvent>,
@@ -141,7 +141,7 @@ impl NativeTypeConstructionTrace {
     /// Cold startup events predate Full_Init's `Clear_Scene` reset. They affect
     /// `E_multi` duplicate suppression but must not be charged to the fresh
     /// Scenario cursor.
-    pub(crate) fn into_registry_state_discarding_events(self) -> NativeRulesRegistryState {
+    pub fn into_registry_state_discarding_events(self) -> NativeRulesRegistryState {
         self.registry_state
     }
 }
@@ -154,7 +154,7 @@ impl NativeTypeConstructionTrace {
 /// INI. Tiberium slots are included even though their constructors spend no ID.
 /// RulesClass scalars share this process lifetime and survive Type resets.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct NativeRulesRegistryState {
+pub struct NativeRulesRegistryState {
     /// Rules ctor666C3F..666C75 / ReadGeneral671AF6..671B97. Mandatory
     /// saved history: flattened text cannot reconstruct previous read defaults.
     pub(super) rules_threat_coefficient_defaults: super::threat_coefficients::ThreatCoefficients,
@@ -189,7 +189,7 @@ pub(crate) struct NativeRulesRegistryState {
     /// retains it, destructive reset rebuilds its defaults.
     #[serde(default)]
     pub(super) ares_mouse_cursors: crate::rules::ares_mouse_cursor::MouseCursors,
-    pub(super) families: HashMap<RulesTypeFamily, Vec<ProcessedType>>,
+    pub families: HashMap<RulesTypeFamily, Vec<ProcessedType>>,
     /// TechnoTypeClass::Array A8EB04/countA8EB10. Each pair points to the
     /// existing family member; names alone cannot distinguish repeated native
     /// stored IDs allocated from inputs longer than AbstractType's24 bytes.
@@ -199,7 +199,7 @@ pub(crate) struct NativeRulesRegistryState {
     /// The existing Colors66D3A0 find-or-create catalog survives ordinary
     /// Process handoffs. Reset6686E6..668711 deletes and clears it alongside
     /// the Type registries, so destructive_reset leaves this field empty.
-    pub(super) colors: Vec<(String, String)>,
+    pub colors: Vec<(String, String)>,
     pub(super) rules_color_add: ColorAddTable,
     pub(super) rules_color_add_selectors: ColorAddSelectors,
     pub(super) rules_detail: DetailRules,
@@ -217,10 +217,10 @@ pub(crate) struct NativeRulesRegistryState {
     pub(super) rules_class_extra_lights: [i32; 3],
     // Ctor665946/66594C/6659AC=-1; fixed Voc IDs represented by canonical names.
     pub(super) rules_global_sounds: GlobalSoundReferences,
-    pub(super) rules_difficulty_rows: [crate::rules::ruleset::DifficultyRules; 3],
+    pub rules_difficulty_rows: [crate::rules::ruleset::DifficultyRules; 3],
     /// Global89EA40 survives type resets and is saved by67F87D, restored67FAF1.
     pub(super) rules_land: crate::rules::terrain_rules::TerrainRules,
-    pub(super) rules_gravity: i32,
+    pub rules_gravity: i32,
     pub(super) rules_tree_strength: i32,
     pub(super) rules_wind_direction: i32,
     pub(super) rules_missile_rot_var: f64,
@@ -306,7 +306,7 @@ impl NativeRulesRegistryState {
     /// A fresh RulesClass and empty Type registries, read the Ares way
     /// (Ares' generic prerequisites and armor catalog with them) or the stock
     /// way for the rest of the process.
-    pub(crate) fn new(ares_way: bool) -> Self {
+    pub fn new(ares_way: bool) -> Self {
         // RulesClass constructor values; `GeneralRules::default` owns them.
         let general = crate::rules::ruleset::GeneralRules::default();
         Self {
@@ -316,14 +316,11 @@ impl NativeRulesRegistryState {
             npatch_side_extensions: false,
             ares_prerequisites: ares_way.then(GenericPrerequisites::default),
             ares_armors: ares_way.then(ArmorCatalog::default),
-            phobos_radiation_types: crate::rules::PHOBOS_ENABLED
-                .then(RadiationTypeCatalog::with_default),
-            phobos_shield_types: crate::rules::PHOBOS_ENABLED.then(ShieldTypeCatalog::default),
+            phobos_radiation_types: Some(RadiationTypeCatalog::with_default()),
+            phobos_shield_types: None,
             phobos_insignia_types: crate::rules::PHOBOS_ENABLED.then(InsigniaTypeCatalog::default),
-            phobos_digital_display_types: crate::rules::PHOBOS_ENABLED
-                .then(DigitalDisplayTypeCatalog::default),
-            phobos_attach_effect_types: crate::rules::PHOBOS_ENABLED
-                .then(AttachEffectTypeCatalog::default),
+            phobos_digital_display_types: None,
+            phobos_attach_effect_types: Some(AttachEffectTypeCatalog::default()),
             ares_global_controls: AresGlobalControls::default(),
             model_plan: Default::default(),
             ares_mouse_cursors: Default::default(),
@@ -411,12 +408,12 @@ impl NativeRulesRegistryState {
 impl NativeRulesRegistryState {
     /// Whether this registry's Rules are read the Ares way
     /// (`ares_switch::ares_way`).
-    pub(crate) fn reads_ares_way(&self) -> bool {
+    pub fn reads_ares_way(&self) -> bool {
         self.reads_ares_way
     }
 
     /// Whether NPatch's extra-Side reader supplied `SideExt` for sides 3+.
-    pub(crate) fn npatch_side_extensions(&self) -> bool {
+    pub fn npatch_side_extensions(&self) -> bool {
         self.npatch_side_extensions
     }
 
@@ -516,40 +513,19 @@ impl NativeRulesRegistryState {
     }
 
     pub(super) fn validate_radiation_types(&self) -> Result<(), RulesError> {
-        if self.phobos_radiation_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved radiation type catalog does not match the compiled capability",
-            ));
-        }
+        // Older saves wrote no catalog (the capability was compiled out) and
+        // load with only the default `Radiation` entry. With the Phobos switch
+        // off they keep stock play; with it on, every radiation type resolves
+        // to the `[Radiation]` globals they retained. A save written by a
+        // Phobos game carries the reachable entries and is used as saved.
         Ok(())
     }
 
     pub(super) fn validate_shield_types(&self) -> Result<(), RulesError> {
-        if self.phobos_shield_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved shield type catalog does not match the compiled capability",
-            ));
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "phobos")]
-    pub(super) fn validate_attach_effect_types(&self) -> Result<(), RulesError> {
-        if self.phobos_attach_effect_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved attach effect type catalog does not match the compiled capability",
-            ));
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "phobos")]
-    pub(super) fn validate_digital_display_types(&self) -> Result<(), RulesError> {
-        if self.phobos_digital_display_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved digital display type catalog does not match the compiled capability",
-            ));
-        }
+        // Older saves wrote no catalog (the capability was compiled out) and
+        // load with none. With the Phobos switch off they keep stock play;
+        // with it on, every bound `ShieldType=` resolves against the catalog
+        // the save retained. A save written by a Phobos game is used as saved.
         Ok(())
     }
 
@@ -718,7 +694,7 @@ impl NativeRulesRegistryState {
         }
     }
 
-    pub(crate) fn anim_type_art_read_states(&self) -> impl Iterator<Item = (&str, bool)> {
+    pub fn anim_type_art_read_states(&self) -> impl Iterator<Item = (&str, bool)> {
         self.families
             .get(&RulesTypeFamily::Animation)
             .into_iter()
@@ -727,7 +703,7 @@ impl NativeRulesRegistryState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn side_country_members(&self, side: &str) -> Option<&[i32]> {
+    pub fn side_country_members(&self, side: &str) -> Option<&[i32]> {
         self.side_registry_states()
             .find_map(|(id, members)| id.eq_ignore_ascii_case(side).then_some(members))
     }
@@ -760,7 +736,7 @@ impl NativeRulesRegistryState {
     /// This is fixture state, not a second reader or a production writer.
     /// Native controls: tools/team_recruit_oracle.py --patrol.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_patrol_scan_minutes_for_test(mut self, minutes: NativeF64Bits) -> Self {
+    pub fn with_patrol_scan_minutes_for_test(mut self, minutes: NativeF64Bits) -> Self {
         self.rules_patrol_scan_minutes = minutes;
         self
     }
@@ -783,7 +759,7 @@ impl NativeRulesRegistryState {
     ///
     /// Numeric-ID history is intentionally not represented here and therefore
     /// cannot be rewound by this operation.
-    pub(crate) fn destructive_reset(self) -> Self {
+    pub fn destructive_reset(self) -> Self {
         let ares_way = self.reads_ares_way;
         // RulesClass::Reset6686C0 deletes Overlay/Anim types but has no
         // Tiberium deletion loop. PointerExpired722140 drops their bindings;

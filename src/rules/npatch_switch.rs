@@ -40,7 +40,7 @@ use crate::util::npatch_launch::NpatchSetting;
 /// as an NPatch reader's, so its key turns NPatch on (see the module notes).
 /// The scope is noted by the reader recorder the four switches share
 /// (`ares_switch::npatch_reads`).
-pub(crate) fn npatch_read<T>(read: impl FnOnce() -> T) -> T {
+pub fn npatch_read<T>(read: impl FnOnce() -> T) -> T {
     let _npatch = crate::rules::ares_switch::npatch_reads();
     read()
 }
@@ -68,15 +68,13 @@ fn decide_with_global(global: Option<bool>, inputs: &NPatchInputs, projection: &
 /// rules: saved with them, a loaded game decides the same answer from the same
 /// files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct NPatchInputs {
-    /// `(section, key)` pairs only an NPatch reader of the passes found.
-    keys: BTreeSet<(String, String)>,
+pub struct NPatchInputs {
+    /// `(section, key)` pairs only an NPatch reader of the passes found, plus
     /// `(section, "Action")` pairs whose final `Action=` names one of
-    /// [`NPATCH_ACTION_NAMES`]. The rules projection reads these after the
-    /// passes, but before the typed rules are built, so they decide the switch
-    /// the same way a pass key does.
-    #[serde(default)]
-    action_keys: BTreeSet<(String, String)>,
+    /// [`NPATCH_ACTION_NAMES`]. The rules projection reads those actions after
+    /// the passes, before the typed rules are built, so storing them here
+    /// keeps the saved layout unchanged while deciding the switch the same way.
+    keys: BTreeSet<(String, String)>,
     /// The player's setting this game's rules were processed under
     /// (`AssetManager::npatch_setting`).
     #[serde(default)]
@@ -84,13 +82,12 @@ pub(crate) struct NPatchInputs {
 }
 
 impl NPatchInputs {
-    pub(crate) fn from_passes(reads: &KeyReads, setting: NpatchSetting) -> Self {
+    pub fn from_passes(reads: &KeyReads, setting: NpatchSetting) -> Self {
         Self {
             keys: reads
                 .npatch_only()
                 .map(|(section, key)| (section.to_owned(), key.to_owned()))
                 .collect(),
-            action_keys: Default::default(),
             setting,
         }
     }
@@ -117,7 +114,7 @@ impl NPatchInputs {
                 .iter()
                 .any(|candidate| candidate.eq_ignore_ascii_case(name))
             {
-                self.action_keys
+                self.keys
                     .insert((section.name.clone(), "Action".to_owned()));
             }
         }
@@ -137,7 +134,6 @@ impl NPatchInputs {
         });
         Self {
             keys: Default::default(),
-            action_keys: Default::default(),
             setting,
         }
         .fixes(global)
@@ -147,7 +143,7 @@ impl NPatchInputs {
     /// reads: the launch's setting when it says, else `[General] NPatch=` or
     /// a key only NPatch readers found. The deciding input goes to the log,
     /// so a modder can see why.
-    pub(crate) fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
+    pub fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
         match self.setting {
             NpatchSetting::On => {
                 log::info!("NPatch plays in this game: the NPatch setting is On");
@@ -168,7 +164,7 @@ impl NPatchInputs {
 
     /// Whether the NPExt bug-fix chains play: the launch setting when it says,
     /// else only `[General] NPatch=yes`. A feature key never turns them on.
-    pub(crate) fn fixes(&self, global: Option<bool>) -> bool {
+    pub fn fixes(&self, global: Option<bool>) -> bool {
         match self.setting {
             NpatchSetting::On => true,
             NpatchSetting::Off => false,
@@ -180,11 +176,6 @@ impl NPatchInputs {
         self.keys
             .iter()
             .map(|(section, key)| (section.as_str(), key.as_str()))
-            .chain(
-                self.action_keys
-                    .iter()
-                    .map(|(section, key)| (section.as_str(), key.as_str())),
-            )
             .chain(projection.npatch_only())
             .min()
     }

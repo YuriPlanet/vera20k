@@ -8,7 +8,7 @@ use crate::render::gpu::GpuContext;
 use wgpu::util::DeviceExt;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ChronoScreenDraw {
+pub enum ChronoScreenDraw {
     Warp { step: i32, duration: i32 },
     White,
     Restore,
@@ -33,7 +33,7 @@ struct Params {
     rows: u32,
 }
 
-pub(crate) struct ChronoScreenRenderer {
+pub struct ChronoScreenRenderer {
     snapshot: wgpu::Texture,
     group: wgpu::BindGroup,
     params: wgpu::Buffer,
@@ -44,7 +44,7 @@ pub(crate) struct ChronoScreenRenderer {
 }
 
 impl ChronoScreenRenderer {
-    pub(crate) fn new(gpu: &GpuContext, source: &wgpu::Texture, tactical: [u32; 4]) -> Self {
+    pub fn new(gpu: &GpuContext, source: &wgpu::Texture, tactical: [u32; 4]) -> Self {
         //VideoMode560FCB ->533FD0 ->53417B constructs Composite88731C:
         //tactical width, FULL visible height. Sidebar goes directly to Primary.
         let extent = wgpu::Extent3d {
@@ -215,20 +215,20 @@ impl ChronoScreenRenderer {
         }
     }
 
-    pub(crate) fn matches(&self, source: &wgpu::Texture, tactical: [u32; 4]) -> bool {
+    pub fn matches(&self, source: &wgpu::Texture, tactical: [u32; 4]) -> bool {
         self.extent.width == tactical[2]
             && self.extent.height == source.height()
             && self.origin[0] == tactical[0]
             && self.encoded_format.remove_srgb_suffix() == source.format().remove_srgb_suffix()
     }
 
-    pub(crate) fn capture(&self, encoder: &mut wgpu::CommandEncoder, source: &wgpu::Texture) {
+    pub fn capture(&self, encoder: &mut wgpu::CommandEncoder, source: &wgpu::Texture) {
         let mut input = source.as_image_copy();
         input.origin.x = self.origin[0];
         encoder.copy_texture_to_texture(input, self.snapshot.as_image_copy(), self.extent);
     }
 
-    pub(crate) fn draw(
+    pub fn draw(
         &self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
@@ -295,7 +295,7 @@ impl ChronoScreenRenderer {
 
 /// The WebGL2 fallback reads the trig table from a data texture and the
 /// retained scene through its sRGB view (see `render::webgl`).
-pub(crate) fn shader_source(webgl: bool) -> String {
+pub fn shader_source(webgl: bool) -> String {
     const SOURCE: &str = include_str!("chrono_screen.wgsl");
     if !webgl {
         return SOURCE.to_owned();

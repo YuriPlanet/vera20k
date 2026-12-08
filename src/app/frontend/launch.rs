@@ -177,8 +177,9 @@ pub fn headless_command(args: Vec<OsString>) -> Option<Result<String>> {
 /// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/en/spawn.md): print
 /// one JSON object describing what a spawn launch on this installation is
 /// checked against, then exit. Headless: no logger, window or audio. `--mod
-/// <folder>` and `--no-mod` choose the mod as they do for that launch, and
-/// `--ares <Auto|On|Off>` the Ares setting spawn.ini's `[Settings] Ares=` will.
+/// <folder>` and `--no-mod` choose the mod as they do for that launch, `--ares
+/// <Auto|On|Off>` the Ares setting spawn.ini's `[Settings] Ares=` will, and
+/// `--lang <tag>` the interface language for probed names and briefings.
 /// `vera20k --probe --version` prints what `--version` does: a launcher asks
 /// that way because a build from before `--version` refuses the probe
 /// argument instead of starting the game.
@@ -220,39 +221,86 @@ where
             }
             None => None,
         };
-        let (ra2_dir, map) = parse_probe_args(args.into_iter())?;
+        let probe = parse_probe_args(args.into_iter())?;
+        let service_url = probe
+            .service_url
+            .as_deref()
+            .map(|url| url.to_str().context("\"--service-url\" is not UTF-8"))
+            .transpose()?;
         let report = crate::app::spawn_probe::run_desktop(
-            ra2_dir.as_deref(),
-            map.as_deref(),
+            probe.ra2_dir.as_deref(),
+            probe.map.as_deref(),
             mod_switch.as_ref(),
             ares,
+            probe.room.as_deref(),
+            service_url,
+            probe.lang.as_deref(),
         )?;
         Ok(serde_json::to_string(&report)?)
     })())
 }
 
+/// `--probe`'s paths and options: the game folder, the map, an optional
+/// interface language tag, and an online room with the lobby to fetch its
+/// official rules from (docs/en/spawn.md "Online rooms").
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn parse_probe_args(
-    args: impl Iterator<Item = OsString>,
-) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
-    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] [--map <map-file>]";
+#[derive(Debug, Default, PartialEq)]
+struct ProbeArgs {
+    ra2_dir: Option<PathBuf>,
+    map: Option<PathBuf>,
+    room: Option<PathBuf>,
+    service_url: Option<PathBuf>,
+    lang: Option<String>,
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn parse_probe_args(args: impl Iterator<Item = OsString>) -> Result<ProbeArgs> {
+    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] [--map <map-file>] [--lang <tag>] [--room <room-file> [--service-url <lobby>]]";
     let mut args = args;
-    let (mut ra2_dir, mut map) = (None, None);
+    let mut probe = ProbeArgs::default();
     while let Some(flag) = args.next() {
+        if flag == OsStr::new("--lang") {
+            ensure!(probe.lang.is_none(), "{flag:?} given twice; {USAGE}");
+            let value = args
+                .next()
+                .with_context(|| format!("{flag:?} needs a value; {USAGE}"))?;
+            let tag = value
+                .to_str()
+                .with_context(|| format!("\"--lang\" is not UTF-8; {USAGE}"))?
+                .trim();
+            ensure!(
+                !tag.is_empty()
+                    && !tag.starts_with('-')
+                    && !tag
+                        .chars()
+                        .any(|ch| ch.is_whitespace() || ch.is_control()),
+                "\"--lang\" needs a language tag; {USAGE}"
+            );
+            probe.lang = Some(tag.to_owned());
+            continue;
+        }
         let slot = if flag == OsStr::new("--ra2-dir") {
-            &mut ra2_dir
+            &mut probe.ra2_dir
         } else if flag == OsStr::new("--map") {
-            &mut map
+            &mut probe.map
+        } else if flag == OsStr::new("--room") {
+            &mut probe.room
+        } else if flag == OsStr::new("--service-url") {
+            &mut probe.service_url
         } else {
             bail!("unexpected probe argument {flag:?}; {USAGE}");
         };
         ensure!(slot.is_none(), "{flag:?} given twice; {USAGE}");
-        *slot =
-            Some(PathBuf::from(args.next().with_context(|| {
-                format!("{flag:?} needs a value; {USAGE}")
-            })?));
+        let value = args
+            .next()
+            .with_context(|| format!("{flag:?} needs a value; {USAGE}"))?;
+        *slot = Some(PathBuf::from(value));
     }
-    Ok((ra2_dir, map))
+    ensure!(
+        probe.service_url.is_none() || probe.room.is_some(),
+        "\"--service-url\" fetches a room's rules: give \"--room\" too; {USAGE}"
+    );
+    Ok(probe)
 }
 
 /// `vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <path>`
@@ -991,6 +1039,11 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+        assert!(
+            try_probe(args(&["--probe", "--version", "--lang", "zh-CN"]))
+                .unwrap()
+                .is_err()
+        );
     }
 
     #[test]
@@ -1033,6 +1086,72 @@ mod tests {
                 PathBuf::from("m.yrm")
             )
         );
+    }
+
+    /// docs/en/spawn.md "Online rooms": the probe reads a room file, and
+    /// fetches its official rules only from a lobby it is given.
+    #[test]
+    fn probe_takes_a_room_and_the_lobby_that_has_its_rules() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            parse_probe_args(
+                args(&[
+                    "--room",
+                    "room.json",
+                    "--map",
+                    "spawnmap.ini",
+                    "--service-url",
+                    "https://lobby.example"
+                ])
+                .into_iter()
+            )
+            .unwrap(),
+            ProbeArgs {
+                ra2_dir: None,
+                map: Some("spawnmap.ini".into()),
+                room: Some("room.json".into()),
+                service_url: Some("https://lobby.example".into()),
+                lang: None,
+            }
+        );
+        assert_eq!(
+            parse_probe_args(args(&["--lang", " zh-CN "]).into_iter()).unwrap(),
+            ProbeArgs {
+                lang: Some("zh-CN".into()),
+                ..ProbeArgs::default()
+            }
+        );
+        assert_eq!(
+            parse_probe_args(args(&["--lang", "qps-ploc"]).into_iter()).unwrap(),
+            ProbeArgs {
+                lang: Some("qps-ploc".into()),
+                ..ProbeArgs::default()
+            }
+        );
+        assert_eq!(
+            parse_probe_args(args(&["--room", "room.json"]).into_iter()).unwrap(),
+            ProbeArgs {
+                room: Some("room.json".into()),
+                ..ProbeArgs::default()
+            }
+        );
+        for bad in [
+            &["--service-url", "https://lobby.example"][..],
+            &["--room"],
+            &["--room", "a.json", "--room", "b.json"],
+            &["--rooms", "room.json"],
+            &["--lang"],
+            &["--lang", ""],
+            &["--lang", "   "],
+            &["--lang", "--room"],
+            &["--lang", "--help"],
+            &["--lang", "-ra2"],
+            &["--lang", "zh CN"],
+            &["--lang", "en\nzh"],
+            &["--lang", "en", "--lang", "zh-CN"],
+        ] {
+            assert!(parse_probe_args(args(bad).into_iter()).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

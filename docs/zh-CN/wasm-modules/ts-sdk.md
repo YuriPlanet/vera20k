@@ -8,7 +8,7 @@ lang: zh-CN
 
 [English](../../en/wasm-modules/ts-sdk.md) | [简体中文](ts-sdk.md)
 
-Wasm 模块的 TypeScript SDK `@vera20k/sdk`（VERA20K 源码里的 `sdk/typescript`）的每个命名空间、类和函数，以及它的 `vera20k` 命令。第一部分讲模拟模块（`rules.wasm`），第二部分讲客户端模块（`ui.wasm`）。模块放在哪、有哪些限制见[模块指南](guide.md)；一步步的做法见[模拟模块教程](ts-tutorial.md)和[客户端模块教程](ts-ui-tutorial.md)。
+Wasm 模块的 TypeScript SDK `@vera20k/sdk`（[wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) 仓库里的 `typescript`）的每个命名空间、类和函数，以及它的 `vera20k` 命令。第一部分讲模拟模块（`rules.wasm`），第二部分讲客户端模块（`ui.wasm`）。模块放在哪、有哪些限制见[模块指南](guide.md)；一步步的做法见[模拟模块教程](ts-tutorial.md)和[客户端模块教程](ts-ui-tutorial.md)。
 
 这个 SDK 的功能和 [Rust SDK](rust-sdk.md) 相同，只是换成了 TypeScript 的名字；本页对某个条目的含义写得简略时，Rust 参考和 [RFC 附录](../rfcs/0001-wasm-extension-modules-api.md)里有更多说明。属性、事件、动作表以及事件和决定的视图都是从 Rust SDK 生成的，所以编号完全相同。
 
@@ -22,7 +22,7 @@ Wasm 模块的 TypeScript SDK `@vera20k/sdk`（VERA20K 源码里的 `sdk/typescr
 
 ## 准备
 
-需要 Node.js 20 或更新的版本。包发布之前，从 VERA20K 源码使用 SDK：先在 `sdk/typescript` 里运行一次 `npm install`，然后用 `node sdk/typescript/bin/vera20k.js init <dir>` 建项目。这样建的项目依赖这份源码（它的 `package.json` 里是 `"@vera20k/sdk": "file:…/sdk/typescript"`）。
+需要 Node.js 20 或更新的版本。包发布之前，从 wasm-sdk 仓库使用 SDK：先在 `typescript` 里运行一次 `npm install`，然后用 `node typescript/bin/vera20k.js init <dir>` 建项目。这样建的项目依赖这份仓库（它的 `package.json` 里是 `"@vera20k/sdk": "file:…/wasm-sdk/typescript"`）。
 
 | 导入 | 用于 |
 | --- | --- |
@@ -540,7 +540,7 @@ onScenarioStart((): void => {
 | `Ini.yesNo(text, otherwise = false): bool` | 首字母 `y`、`t` 或 `1` 为真；`n`、`f` 或 `0` 为假 |
 | `Ini.ints(text, out: StaticArray<i64>, otherwise = 0): i32` | 把前 `out.length` 个整数读进 `out`；返回一个掩码，第 `i` 部分是合法整数时第 `i` 位为 1 |
 
-INI 那一侧见[模块指南](guide.md#模块注册的-ini-名称)，完整的 mod 见 `sdk/typescript/examples/ini-counter`。
+INI 那一侧见[模块指南](guide.md#模块注册的-ini-名称)，完整的 mod 见 `wasm-sdk/examples/typescript/ini-counter`。
 
 ## 通知与消息
 

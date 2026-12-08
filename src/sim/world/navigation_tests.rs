@@ -55,7 +55,7 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
         &mut sim.map.ice_cracks,
         terrain.clone(),
     );
-    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         &terrain,
         true,
         300,
@@ -113,7 +113,7 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
     let mut replacement =
         BridgeRuntimeState::from_resolved_terrain_with_map_size(&terrain, true, 300, (8, 10));
     replacement.test_set_endpoint_records(vec![record]);
-    *sim.map.bridge_state = Some(replacement);
+    sim.map.bridge_state = Some(replacement);
     assert_ne!(hash_before, sim.state_hash());
     rebuild_zone_grid(
         sim.playfield_bounds(),
@@ -182,7 +182,7 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
     let mut replacement =
         BridgeRuntimeState::from_resolved_terrain_with_map_size(&terrain, true, 300, (8, 8));
     replacement.test_set_endpoint_records(vec![record]);
-    *restored.map.bridge_state = Some(replacement);
+    restored.map.bridge_state = Some(replacement);
     rebuild_zone_grid(
         restored.playfield_bounds(),
         &mut restored.map.zone_grid,
@@ -301,7 +301,7 @@ fn recalc_keeps_marked_structure_over_partial_terrain_occupation_and_bridge_deck
         zones: &mut sim.map.zone_grid,
         path: &mut sim.map.path_grid,
         overlays: sim.map.overlay_grid.as_ref(),
-        playfield_bounds: *sim.playfield_bounds,
+        playfield_bounds: sim.playfield_bounds,
     }
     .publish_recalculated_cell(
         terrain,
@@ -406,7 +406,7 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
         terrain.clone(),
     );
     let overlay_grid = OverlayGrid::from_overlay_entries(&[], 16, 16);
-    *sim.map.overlay_grid = Some(overlay_grid);
+    sim.map.overlay_grid = Some(overlay_grid);
     intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -612,7 +612,7 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
         &mut sim.map.ice_cracks,
         gsi_04_10_clear_terrain(16, 16),
     );
-    *sim.map.overlay_grid = Some(OverlayGrid::new(16, 16));
+    sim.map.overlay_grid = Some(OverlayGrid::new(16, 16));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
@@ -648,6 +648,7 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
             &mut sim.map.overlay_grid,
             &rules,
             Some(&overlays),
+            false,
             false,
             true
         )
@@ -698,6 +699,7 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
         &mut sim.map.overlay_grid,
         &rules,
         Some(&overlays),
+        false,
         false,
         true,
     );

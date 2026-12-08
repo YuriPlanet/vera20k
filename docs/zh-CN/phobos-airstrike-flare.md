@@ -6,8 +6,6 @@ lang: zh-CN
 
 # 可选的 Phobos 空袭目标线配色
 
-> **支持状态：已实现，可选开启。** 标题里的“可选”指运行时可由 Phobos 开关关闭，不表示未移植。
-
 该 Phobos 功能存在于每个构建中（发布构建也不例外），当游戏规则、模式或地图含有它的键时参与。它可按科技对象类型为空袭的目标线、目标点以及目标着色；目标线还会应用 Phobos 的深度修复。
 
 当 `[General] Phobos=yes`、选项界面中的设置为“开”，或存在这些键且没有被上述设置关闭时，Phobos 参与；`[General] Phobos=no` 或选项界面设为“关”会保持关闭。游戏日志会像其他 Phobos 功能一样写明决定来源（[Phobos](phobos.md)、[Networking](Networking.md)）。`[AudioVisual] LaserTargetColor` 是原版键，本身不会开启 Phobos。

@@ -1,7 +1,8 @@
 //! A Building's animation art (`BuildingArt`) and the native functions that
 //! change it. Building+6E6 is retained state, independent of actual HP.
 //! Original451EE0/442A95/4508D7 write it before replacing occupied animation
-//! slots; selfheal never calls this owner.
+//! slots; damage transitions and the Phobos self-heal building-art tail call
+//! it through `set_building_damage_state`.
 
 use crate::rules::art_data::BuildingAnimConfig;
 use crate::rules::object_type::ObjectType;
@@ -333,12 +334,10 @@ impl crate::sim::world::ObjectSubstrate {
     }
 
     /// Building vt+0x148 `Flash` (`0x00456E00`): the Techno body
-    /// ([`GameEntity::flash_base`]), then the slot-anim relight. Its redraw
+    /// ([`EntityStore::flash_base`]), then the slot-anim relight. Its redraw
     /// flag (`+0x80`) is presentation.
     pub(crate) fn flash_building(&mut self, id: u64, frames: i32, frame: u32) {
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.flash_base(frames);
-        }
+        self.entities.flash_base(id, frames);
         self.relight_building_anims(id, frame);
     }
 }
@@ -2645,6 +2644,7 @@ pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Itera
 /// Image selection and DrawBody's opening-gate override are separate callers.
 pub fn current_body_frame(
     entity: &GameEntity,
+    construction_stage_value: i32,
     object: &ObjectType,
     rules: &RuleSet,
     tech_level: i32,
@@ -2656,7 +2656,7 @@ pub fn current_body_frame(
     body_frame(
         BodyFrameInput {
             state: entity.building_body_state().unwrap_or(1),
-            base_frame: entity.construction_stage_value(),
+            base_frame: construction_stage_value,
             laser_frame: object.laser_fence.then_some(0),
             firestorm_frame: firestorm_body_frame(entity, object, rules),
             gate_stages: object
@@ -2859,7 +2859,7 @@ pub(crate) fn slot_test_fixture_with(building_rules: &str) -> (Simulation, RuleS
     entity.set_owner_for_test(sim.interner.intern("A"));
     entity.health.set_for_test(100);
     sim.substrate.entities.insert(entity);
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     (sim, rules, id)
 }
 
@@ -3340,7 +3340,7 @@ mod slot_tests {
             Some(replaced)
         );
         assert_eq!(sim.anim(replaced).unwrap().runtime().frame_timer, timer);
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()

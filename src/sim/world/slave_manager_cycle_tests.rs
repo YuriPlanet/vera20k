@@ -7,7 +7,7 @@
 //! `slave_manager_oracle_tests`; these pin how the steps compose over frames.
 
 use super::harvest_field_oracle_tests::registry;
-use super::slave_manager_oracle_tests::{SlaveScene, row_scene};
+use super::slave_manager_oracle_tests::{SlaveScene, row_scene, row_scene_edited};
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
@@ -49,18 +49,14 @@ fn refinery_with_slaves(count: usize) -> SlaveScene {
             [18, 14, 0, 0, 5], [17, 12, 0, 0, 5], [18, 12, 0, 0, 5],
         ],
     }));
-    *s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+    s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
     s
 }
 
 fn node_states(s: &SlaveScene) -> Vec<SlaveState> {
     s.scene
         .sim
-        .substrate
-        .entities
-        .get(s.master)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(s.master)
         .unwrap()
         .nodes()
         .iter()
@@ -71,11 +67,7 @@ fn node_states(s: &SlaveScene) -> Vec<SlaveState> {
 fn manager_state(s: &SlaveScene) -> ManagerState {
     s.scene
         .sim
-        .substrate
-        .entities
-        .get(s.master)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(s.master)
         .unwrap()
         .state()
 }
@@ -106,11 +98,7 @@ fn stop_on_a_slave_refinery_leaves_its_slaves_working() {
 fn manager_state_of(s: &SlaveScene, holder: u64) -> ManagerState {
     s.scene
         .sim
-        .substrate
-        .entities
-        .get(holder)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(holder)
         .unwrap()
         .state()
 }
@@ -226,11 +214,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
 
     let sim = &s.scene.sim;
     assert!(
-        sim.substrate
-            .entities
-            .get(s.master)
-            .unwrap()
-            .slave_manager()
+        sim.substrate.slave_managers.get(s.master)
             .is_none()
     );
     for index in [0, 1] {
@@ -269,7 +253,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         &s.scene.sim.local_commands,
         &s.scene.sim.dispatch_reserved_slots,
         &mut s.scene.sim.frame_command_admissions,
-        *s.scene.sim.replaying_recorded_commands,
+        s.scene.sim.replaying_recorded_commands,
         CommandEnvelope::new(russians, tick + 1, move_order),
     );
     let doing = |s: &SlaveScene, id: u64| {
@@ -365,11 +349,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
     };
     let pool = |sim: &Simulation, master: u64| -> Vec<u64> {
-        sim.substrate
-            .entities
-            .get(master)
-            .unwrap()
-            .slave_manager()
+        sim.substrate.slave_managers.get(master)
             .unwrap()
             .slaves()
             .collect()
@@ -409,20 +389,12 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
     assert_eq!(pool(&sim, yarefn), slaves);
     // 0x006B0D10: the idle manager moves to 4 on the way.
     let state = sim
-        .substrate
-        .entities
-        .get(yarefn)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(yarefn)
         .unwrap()
         .state();
     assert_eq!(state, ManagerState::Deployed);
     assert!(
-        sim.substrate
-            .entities
-            .get(smin)
-            .unwrap()
-            .slave_manager()
+        sim.substrate.slave_managers.get(smin)
             .is_none()
     );
     assert!(
@@ -444,8 +416,8 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
 
     // Built up (`building_up` done), as `undeploy_building` requires, and
     // elite: the unit takes the refinery's VeterancyClass (`0x0044A058`).
-    let refinery = sim.substrate.entities.get_mut(yarefn).unwrap();
-    refinery.finish_building_construction_for_test();
+    let (refinery, stage) = sim.substrate.entities.get_mut_with_stage(yarefn).unwrap();
+    refinery.finish_building_construction_for_test(stage);
     refinery.veterancy.set_elite();
     assert!(
         sim.undeploy_building(
@@ -469,7 +441,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        std::mem::take(&mut *sim.mission_spawned_entities),
+        std::mem::take(&mut sim.mission_spawned_entities),
         "converted"
     );
     constructed(&sim, &mut expected);
@@ -570,13 +542,16 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     attacker
         .attack_target
         .set_for_test(Some(TargetKind::Entity(refinery)));
-    attacker.passive_scan.timer_mut_for_test().arm(frame, 100);
-    let scan_timer = attacker.passive_scan.timer();
+    let scan = sim
+        .substrate
+        .entities
+        .passive_scan_mut_for_test(tank)
+        .unwrap();
+    scan.timer_mut_for_test().arm(frame, 100);
+    let scan_timer = scan.timer();
     sim.substrate
         .entities
-        .get_mut(refinery)
-        .unwrap()
-        .finish_building_construction_for_test();
+        .finish_building_construction_for_test(refinery);
     let mut expected = SimRng::new(seed);
     while expected.logical_state() != sim.scenario_rng.logical_state() {
         let _ = expected.next_u32();
@@ -601,7 +576,7 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        std::mem::take(&mut *sim.mission_spawned_entities),
+        std::mem::take(&mut sim.mission_spawned_entities),
         "converted"
     );
     let miner = sim
@@ -626,7 +601,10 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     let delay = expected.next_range_u32_inclusive(4, 8);
     let mut rearmed = scan_timer;
     rearmed.arm(frame, delay);
-    assert_eq!(attacker.passive_scan.timer(), rearmed);
+    assert_eq!(
+        sim.substrate.entities.passive_scan(tank).unwrap().timer(),
+        rearmed
+    );
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
 }
 
@@ -641,8 +619,8 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             "ore": if ore { serde_json::json!([[17,13,0,0,5],[24,13,0,0,5]]) }
                 else { serde_json::json!([[17,13,0,0,5]]) },
         }));
-        *s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
-        *s.scene.sim.input_delay_ticks = 0;
+        s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+        s.scene.sim.input_delay_ticks = 0;
         s.scene
             .rules
             .set_buildup_control_for_test("YAREFN", [0, 17, 3]);
@@ -693,7 +671,7 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
                 &s.scene.sim.local_commands,
                 &s.scene.sim.dispatch_reserved_slots,
                 &mut s.scene.sim.frame_command_admissions,
-                *s.scene.sim.replaying_recorded_commands,
+                s.scene.sim.replaying_recorded_commands,
                 CommandEnvelope::new(owner, execute, command),
             );
         }
@@ -711,7 +689,13 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             frame(&mut s);
             if let Some(unit) = s.scene.sim.entities().values().find(|entity| {
                 entity.is_object_alive()
-                    && entity.slave_manager().is_some()
+                    && s
+                        .scene
+                        .sim
+                        .substrate
+                        .slave_managers
+                        .get(entity.stable_id())
+                        .is_some()
                     && entity.category() == crate::map::entities::EntityCategory::Unit
             }) {
                 converted = Some(unit.stable_id());
@@ -741,14 +725,27 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             );
             assert!(
                 matches!(
-                    unit.slave_manager().unwrap().state(),
+                    s.scene
+                        .sim
+                        .substrate
+                        .slave_managers
+                        .get(unit.stable_id())
+                        .unwrap()
+                        .state(),
                     ManagerState::PackingUp | ManagerState::Scanning
                 ),
                 "the converted Unit may already run the native PackingUp -> Scanning visit"
             );
         }
         assert_eq!(
-            unit.slave_manager().unwrap().slaves().collect::<Vec<_>>(),
+            s.scene
+                .sim
+                .substrate
+                .slave_managers
+                .get(unit.stable_id())
+                .unwrap()
+                .slaves()
+                .collect::<Vec<_>>(),
             [slave]
         );
         assert_eq!(
@@ -798,5 +795,150 @@ fn area_guard_starts_an_idle_slave_miners_hunt_at_once() {
         );
         let miner = s.scene.sim.substrate.entities.get(s.master).unwrap();
         assert!(miner.navigation.nav_com().is_some(), "human {human}");
+    }
+}
+
+/// Phobos P124 (`TemporalClass_Release_SlaveTargetFix`, `0x0071ADE4`):
+/// gamemd can crash when a Temporal weapon goes for a `Slaved=yes`
+/// infantryman, through a chain release whose link has no target left.
+/// VERA's ClearLinkedList skips that link's target and walks on. A Chrono
+/// Legionnaire warps a working slave out; in one game it erases it, in the
+/// other its master is destroyed mid-warp by the Legionnaire's own house, so
+/// the slave being warped passes to that house and is let go. Both play on
+/// without a dangling link or a half-warped slave. This shows the game;
+/// neither game reaches the target-less link itself, which
+/// `temporal::tests::a_chain_release_walks_past_links_whose_target_is_gone`
+/// drives.
+#[test]
+fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
+    for free_mid_warp in [false, true] {
+        let mut s = row_scene_edited(
+            &serde_json::json!({
+                "name": "temporal",
+                "manager_state": 0,
+                "nodes": [
+                    {"state": 0, "cell": [13, 13], "limbo": true},
+                    {"state": 0, "cell": [13, 13], "limbo": true},
+                ],
+                "ore": [
+                    [17, 13, 0, 0, 5], [18, 13, 0, 0, 5], [17, 14, 0, 0, 5],
+                    [18, 14, 0, 0, 5], [17, 12, 0, 0, 5], [18, 12, 0, 0, 5],
+                ],
+            }),
+            |text, _| {
+                *text = text.replacen(
+                    "[InfantryTypes]\n0=SLAV\n",
+                    "[InfantryTypes]\n0=SLAV\n1=CLEG\n",
+                    1,
+                );
+                *text = text.replacen(
+                    "[Warheads]\n0=KILLWH\n",
+                    "[Warheads]\n0=KILLWH\n1=ChronoBeam\n",
+                    1,
+                );
+                text.push_str(
+                    "[CLEG]\nStrength=125\nSpeed=4\nSight=6\n\
+                     Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\nPrimary=NeutronRifle\n\
+                     [NeutronRifle]\nDamage=40\nROF=120\nRange=5\n\
+                     Projectile=InvisibleMedium\nWarhead=ChronoBeam\n\
+                     [InvisibleMedium]\nInviso=yes\n\
+                     [ChronoBeam]\nTemporal=yes\n\
+                     Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%\n",
+                );
+            },
+        );
+        s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+        s.scene.sim.session.game_options_mut_for_test().short_game = false;
+        let russians = s.scene.sim.interner.intern("Russians");
+        s.scene
+            .sim
+            .houses
+            .register(crate::sim::house_state::HouseState::new(
+                russians, 1, None, true, 0, 10,
+            ));
+        for _ in 0..21 {
+            frame(&mut s);
+        }
+        assert_eq!(node_states(&s), vec![SlaveState::Scanning; 2]);
+        let slave = s.slaves[&0];
+        let at = {
+            let entity = s.scene.sim.substrate.entities.get(slave).unwrap();
+            assert!(!entity.lifecycle.in_limbo(), "the slave is out working");
+            (entity.position.rx(), entity.position.ry())
+        };
+        let cleg = (2..6)
+            .find_map(|dy| {
+                s.scene
+                    .sim
+                    .spawn_object("CLEG", "Russians", at.0, at.1 + dy, 0, &s.scene.rules)
+            })
+            .expect("a Legionnaire near the slave");
+        let rules = s.scene.rules.clone();
+        assert!(s.scene.sim.apply_command(
+            "Russians",
+            &Command::Attack {
+                attacker_id: cleg,
+                target_id: slave,
+            },
+            Some(&rules),
+        ));
+        let warped = |s: &SlaveScene| {
+            s.scene
+                .sim
+                .substrate
+                .entities
+                .get(slave)
+                .is_some_and(|entity| entity.temporal.chain_head() == Some(cleg))
+        };
+        let mut warping = false;
+        for _ in 0..120 {
+            frame(&mut s);
+            if warped(&s) {
+                warping = true;
+                break;
+            }
+        }
+        assert!(warping, "the Legionnaire warps the slave");
+        if free_mid_warp {
+            let killer = s
+                .scene
+                .sim
+                .spawn_object("MTNK", "Russians", 10, 20, 0, &rules)
+                .expect("killer");
+            let master = s.master;
+            kill(&mut s, master, Some(killer));
+            let entity = s.scene.sim.substrate.entities.get(slave).unwrap();
+            assert_eq!(entity.owner(), russians, "the slave joins the killer");
+            assert_eq!(entity.seldom.slave.owner(), None);
+        }
+        for _ in 0..600 {
+            frame(&mut s);
+        }
+        let sim = &s.scene.sim;
+        let target = sim.substrate.entities.get(slave);
+        let erased = target.is_none_or(|entity| !entity.lifecycle.object_alive());
+        if free_mid_warp {
+            // Now the Legionnaire's own house's, the slave is let go, not
+            // erased, and holds no warp.
+            let entity = target.expect("the freed slave");
+            assert!(!erased, "the freed slave lives");
+            assert_eq!(entity.temporal.chain_head(), None);
+            assert!(!entity.is_warped_out());
+        } else {
+            assert!(erased, "the warp erases the slave");
+            // The manager no longer counts it as one of its slaves.
+            assert!(
+                !sim.substrate.slave_managers.get(s.master)
+                    .unwrap()
+                    .slaves()
+                    .any(|id| id == slave)
+            );
+        }
+        let attacker = sim.substrate.entities.get(cleg).unwrap();
+        assert!(attacker.lifecycle.object_alive());
+        assert!(
+            attacker.temporal.references().next().is_none(),
+            "free_mid_warp={free_mid_warp}: no link outlives the warp"
+        );
     }
 }

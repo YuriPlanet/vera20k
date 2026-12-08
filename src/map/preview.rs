@@ -74,10 +74,10 @@ impl ScenarioStartHeader {
 /// the slots every `'W'` record carries.
 pub const NATIVE_START_STAGING_SLOTS: usize = 8;
 /// VERA extension: the staging holds a start for each offline Skirmish row
-/// ([`crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT`]), so a random map for
+/// ([`crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT`]), so a random map for
 /// more than eight players keeps every start. A `'W'` record grows past the
 /// native 8 slots only when a slot beyond them is used.
-pub const START_STAGING_SLOTS: usize = crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT;
+pub const START_STAGING_SLOTS: usize = crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT;
 
 /// The retained Scenario start staging `+0x112C..+0x11DF` that the host's
 /// `'W'` options string carries to its guests.

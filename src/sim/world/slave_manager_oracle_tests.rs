@@ -140,10 +140,7 @@ impl SlaveScene {
     fn holder(&self) -> u64 {
         let sim = &self.scene.sim;
         if sim
-            .substrate
-            .entities
-            .get(self.master)
-            .is_some_and(|entity| entity.slave_manager().is_some())
+            .substrate.slave_managers.get(self.master).is_some()
         {
             return self.master;
         }
@@ -151,7 +148,10 @@ impl SlaveScene {
             .entities
             .values()
             .find(|entity| {
-                entity.slave_manager().is_some()
+                sim.substrate
+                    .slave_managers
+                    .get(entity.stable_id())
+                    .is_some()
                     && entity.stable_id() != self.refinery
                     && entity.stable_id() != self.master
             })
@@ -257,14 +257,11 @@ pub(super) fn row_scene_edited(
     // Construction and BState0 are distinct inputs to the manager.
     let owner_mission = input["owner_mission"].as_str().unwrap_or("guard");
     if owner_mission == "construction" || input["bstate"].as_i64() == Some(0) {
-        sim.substrate
-            .entities
-            .get_mut(master)
-            .unwrap()
-            .install_building_up(
-                crate::sim::components::BuildingUp::completing_in_ticks(30, 0),
-                0,
-            );
+        sim.substrate.entities.install_building_up_for_test(
+            master,
+            crate::sim::components::BuildingUp::completing_in_ticks(30, 0),
+            0,
+        );
     }
     let owner_mission = match owner_mission {
         "construction" => MissionType::Construction,
@@ -307,7 +304,7 @@ pub(super) fn row_scene_edited(
             );
         })
         .expect("Enslaves= builds the manager");
-    *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+    sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     SlaveScene {
         scene,
         master,
@@ -395,7 +392,6 @@ fn place_slave(
     // The oracle writes the row's health to both Strength and EstimatedHealth.
     let health = node["health"].as_i64().unwrap_or(125) as i32;
     entity.health.set_for_test(health);
-    entity.estimated_health.reset(health);
     if let Some(doing) = node["doing"].as_i64() {
         entity
             .mission_leaf
@@ -420,6 +416,11 @@ fn place_slave(
         }
     }
     *entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
+    sim.substrate
+        .entities
+        .estimated_health_mut_for_test(id)
+        .unwrap()
+        .reset(health);
     id
 }
 
@@ -469,11 +470,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
     let sim = &s.scene.sim;
     let holder = s.holder();
     let manager = sim
-        .substrate
-        .entities
-        .get(holder)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(holder)
         .unwrap();
     let frame = sim.session.binary_frame() as i64;
     let nodes: Vec<Value> = manager
@@ -632,7 +629,15 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             "{context}: Strength"
         );
         assert_eq!(
-            i64::from(entity.estimated_health.get()),
+            i64::from(
+                s.scene
+                    .sim
+                    .substrate
+                    .entities
+                    .estimated_health(entity.stable_id())
+                    .unwrap()
+                    .get()
+            ),
             expected["health"][1].as_i64().unwrap(),
             "{context}: EstimatedHealth"
         );

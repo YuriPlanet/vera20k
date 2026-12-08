@@ -75,6 +75,9 @@ pub(super) struct WorldInstances {
     /// performance panel's Most CPU row (`RenderPhases::terrain`,
     /// `RenderPhases::objects`).
     pub spans: WorldSpans,
+    /// Per-frame particle presentation build counters (populated in `perf` builds).
+    #[cfg(feature = "perf")]
+    pub particle_build: instances::ParticleBuildStats,
 }
 
 /// Two parts of phase 1's time, measured inside `build_world_instances`.
@@ -360,7 +363,12 @@ pub(super) fn build_world_instances(
     let smudge = smudges.instances;
 
     let objects_started = Instant::now();
-    renderer.unit_frame.poses().borrow_mut().begin_frame();
+    {
+        let images = match_state.match_presentation.voxel_images.borrow();
+        let mut poses = renderer.unit_frame.poses().borrow_mut();
+        poses.release_dropped(images.generation(), || images.stale_pages().collect());
+        poses.begin_frame();
+    }
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
     // the order Tactical draws them: the Display members, layer by layer
@@ -541,6 +549,8 @@ pub(super) fn build_world_instances(
                 .is_some(),
             }
         });
+    #[cfg(feature = "perf")]
+    let mut particle_build = instances::ParticleBuildStats::default();
     if let Some(input) = display_inputs.as_ref() {
         // Prepare slot binding/light pieces without querying the shared FPS
         // latch. Each Anim's retained Display encounter admits and appends its
@@ -559,11 +569,22 @@ pub(super) fn build_world_instances(
             &mut prepared_building_anims,
             display_order,
         );
-        particle_draws = instances::build_display_effect_instances(
+        #[cfg(feature = "perf")]
+        let stats = Some(&mut particle_build);
+        #[cfg(not(feature = "perf"))]
+        let stats = None;
+        super::building_anim_depth::constrain_tesla_body_anims(
+            input.sim,
+            input.frame,
+            &planned_objects,
+            &mut prepared_building_anims,
+        );
+        particle_draws = instances::build_display_effect_instances_with_stats(
             input,
             &mut planned_objects,
             display_order,
             prepared_building_anims,
+            stats,
         );
     }
 
@@ -637,7 +658,6 @@ pub(super) fn build_world_instances(
         let info_shift = crate::app::presentation::health_templates::family(
             crate::app::presentation::health_templates::Mark::InfoLabel,
         );
-        #[cfg(feature = "phobos")]
         let digital_shift = crate::app::presentation::health_templates::family(
             crate::app::presentation::health_templates::Mark::DigitalDisplay,
         );
@@ -721,7 +741,6 @@ pub(super) fn build_world_instances(
                 // Phobos DigitalDisplay: built here because the GAME.FNT atlas
                 // lives on the renderer; the value/position owner is
                 // presentation::digital_display.
-                #[cfg(feature = "phobos")]
                 if match_state.match_presentation.digital_display_enabled
                     && let Some(rules) = crate::app::shell_rules::active_rules(
                         rules_source,
@@ -752,7 +771,9 @@ pub(super) fn build_world_instances(
                         digital
                             .texts
                             .iter_mut()
-                            .flat_map(|text| text.rectangles.iter_mut().chain(text.text.iter_mut()))
+                            .flat_map(|(_, text)| {
+                                text.rectangles.iter_mut().chain(text.text.iter_mut())
+                            })
                             .chain(digital.shapes.iter_mut().map(|(_, shape)| shape)),
                         offset,
                     );
@@ -1021,6 +1042,8 @@ pub(super) fn build_world_instances(
             terrain: terrain_span,
             objects: objects_span,
         },
+        #[cfg(feature = "perf")]
+        particle_build,
     }
 }
 
@@ -1862,7 +1885,10 @@ pub(super) fn build_sidebar_instances(
 
     let (minimap, viewport_rect, content_boundary) = if minimap_visible {
         let markers = match_state.ui_modules.as_ref().map(|ui| {
-            let sim = match_state.sim_runtime.presentation().map(|rt| &rt.simulation);
+            let sim = match_state
+                .sim_runtime
+                .presentation()
+                .map(|rt| &rt.simulation);
             let frame = match_state.sim_runtime.frame();
             let player = crate::app::input::commands::preferred_local_owner_name(match_state);
             let player =
@@ -1875,7 +1901,11 @@ pub(super) fn build_sidebar_instances(
             crate::app::ui_modules::field::radar_markers(ui, |id| {
                 let entity = frame?.object(id)?;
                 crate::app::presentation::ui_overlays::module_status_anchor(
-                    sim?, entity, rules, player, match_state.sandbox_full_visibility,
+                    sim?,
+                    entity,
+                    rules,
+                    player,
+                    match_state.sandbox_full_visibility,
                 )?;
                 Some((entity.position.rx(), entity.position.ry()))
             })

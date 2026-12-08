@@ -196,13 +196,13 @@ impl WalkRuntime {
 pub enum LocomotorRuntimePayload {
     Drive(DriveRuntime),
     Walk(WalkRuntime),
-    Teleport(super::super::teleport_movement::TeleportRuntime),
-    Rocket(super::super::rocket_movement::RocketRuntime),
-    Hover(super::super::hover::HoverRuntime),
+    Teleport(Box<super::super::teleport_movement::TeleportRuntime>),
+    Rocket(Box<super::super::rocket_movement::RocketRuntime>),
+    Hover(Box<super::super::hover::HoverRuntime>),
     Ship(ShipRuntime),
-    Fly(super::super::fly_height::FlyRuntime),
-    Jumpjet(super::super::jumpjet_movement::JumpjetRuntime),
-    Tunnel(super::super::tunnel_movement::TunnelRuntime),
+    Fly(Box<super::super::fly_height::FlyRuntime>),
+    Jumpjet(Box<super::super::jumpjet_movement::JumpjetRuntime>),
+    Tunnel(Box<super::super::tunnel_movement::TunnelRuntime>),
 }
 
 impl LocomotorRuntimePayload {
@@ -210,17 +210,17 @@ impl LocomotorRuntimePayload {
         match kind {
             LocomotorKind::Drive => Self::Drive(DriveRuntime::at_binary_frame(binary_frame)),
             LocomotorKind::Walk | LocomotorKind::Mech => Self::Walk(WalkRuntime::default()),
-            LocomotorKind::Teleport => Self::Teleport(Default::default()),
-            LocomotorKind::Rocket => Self::Rocket(
+            LocomotorKind::Teleport => Self::Teleport(Box::default()),
+            LocomotorKind::Rocket => Self::Rocket(Box::new(
                 super::super::rocket_movement::RocketRuntime::constructed(binary_frame),
-            ),
-            LocomotorKind::Hover => Self::Hover(Default::default()),
+            )),
+            LocomotorKind::Hover => Self::Hover(Box::default()),
             LocomotorKind::Ship => Self::Ship(ShipRuntime::at_binary_frame(binary_frame)),
-            LocomotorKind::Fly => Self::Fly(Default::default()),
-            LocomotorKind::Jumpjet => Self::Jumpjet(Default::default()),
-            LocomotorKind::Tunnel => Self::Tunnel(
+            LocomotorKind::Fly => Self::Fly(Box::default()),
+            LocomotorKind::Jumpjet => Self::Jumpjet(Box::default()),
+            LocomotorKind::Tunnel => Self::Tunnel(Box::new(
                 super::super::tunnel_movement::TunnelRuntime::constructed(binary_frame),
-            ),
+            )),
         }
     }
 }
@@ -476,7 +476,7 @@ mod tests {
         let mut hover = super::super::super::hover::HoverRuntime::default();
         hover.set_head(Some(crate::sim::components::DriveCoord::cell(4, 5, 0)));
         let mut state = LocomotorState::for_test_kind(LocomotorKind::Hover);
-        state.set_runtime_payload_for_test(LocomotorRuntimePayload::Hover(hover.clone()));
+        state.set_runtime_payload_for_test(LocomotorRuntimePayload::Hover(Box::new(hover.clone())));
 
         assert!(state.begin_piggyback(LocomotorKind::Drive, 0));
         assert_eq!(
@@ -488,13 +488,13 @@ mod tests {
                 .piggyback()
                 .as_deref()
                 .map(|stashed| stashed.runtime_payload()),
-            Some(&LocomotorRuntimePayload::Hover(hover.clone()))
+            Some(&LocomotorRuntimePayload::Hover(Box::new(hover.clone())))
         );
 
         assert!(state.end_piggyback().is_some());
         assert_eq!(
             *state.runtime_payload(),
-            LocomotorRuntimePayload::Hover(hover)
+            LocomotorRuntimePayload::Hover(Box::new(hover))
         );
     }
 
@@ -503,7 +503,7 @@ mod tests {
         let mut hover = super::super::super::hover::HoverRuntime::default();
         hover.set_head(Some(crate::sim::components::DriveCoord::cell(6, 7, 0)));
         let mut state = LocomotorState::for_test_kind(LocomotorKind::Hover);
-        state.set_runtime_payload_for_test(LocomotorRuntimePayload::Hover(hover.clone()));
+        state.set_runtime_payload_for_test(LocomotorRuntimePayload::Hover(Box::new(hover.clone())));
         assert!(state.begin_piggyback(LocomotorKind::Rocket, 0));
 
         let bytes = crate::util::save_codec::serialize(&state).expect("serialize locomotor");
@@ -512,16 +512,16 @@ mod tests {
 
         assert_eq!(
             *loaded.runtime_payload(),
-            LocomotorRuntimePayload::Rocket(
+            LocomotorRuntimePayload::Rocket(Box::new(
                 super::super::super::rocket_movement::RocketRuntime::constructed(0)
-            )
+            ))
         );
         assert_eq!(
             loaded
                 .piggyback()
                 .as_deref()
                 .map(|stashed| stashed.runtime_payload()),
-            Some(&LocomotorRuntimePayload::Hover(hover.clone()))
+            Some(&LocomotorRuntimePayload::Hover(Box::new(hover.clone())))
         );
     }
 }

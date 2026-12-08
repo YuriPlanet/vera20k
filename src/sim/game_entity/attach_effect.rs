@@ -122,6 +122,18 @@ pub(super) struct AttachEffects {
     rof_multiplier: NativeF64Bits,
 }
 
+impl AttachEffects {
+    /// Whether this entity holds neither active Ares attach effects nor a
+    /// pending self-effect whose type declares one, so `update_ares_attach_effects`
+    /// is a no-op.
+    #[inline]
+    pub(crate) fn is_idle(&self, object: &crate::rules::object_type::ObjectType) -> bool {
+        self.entries.is_empty()
+            && !(matches!(self.self_effect, SelfEffectState::Pending(_))
+                && object.self_attach_effect().is_some())
+    }
+}
+
 impl Default for AttachEffects {
     fn default() -> Self {
         Self {

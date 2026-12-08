@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // A scaled copy of a surface: the match frame's bars and the active-game
 // shells (`upscale_pass`) and the sidebar's size (`sidebar_surface`).
 //
@@ -81,9 +85,28 @@ fn scaled(position: vec2f) -> vec4f {
         let lo = (position - vec2f(0.5) - params.origin) / params.scale;
         let hi = (position + vec2f(0.5) - params.origin) / params.scale;
         var sum = vec4f(0.0);
-        for (var y = i32(floor(lo.y)); y < i32(ceil(hi.y)); y += 1) {
+        let first = vec2i(floor(lo));
+        if all(vec2i(ceil(hi)) - first <= vec2i(4)) {
+            // Down to a scale of 1/3 a pixel touches at most 4 texels per
+            // axis: the loops run a fixed 4 x 4, each texel weighted by how
+            // much of it the pixel covers (none past `hi`). Bounds read from
+            // `lo` and `hi` made an Adreno 540 (OnePlus 5T) lose its GPU
+            // within minutes while the sidebar was copied at 0.8.
+            for (var j = 0; j < 4; j += 1) {
+                let y = first.y + j;
+                let wy = max(min(hi.y, f32(y + 1)) - max(lo.y, f32(y)), 0.0);
+                for (var i = 0; i < 4; i += 1) {
+                    let x = first.x + i;
+                    let wx = max(min(hi.x, f32(x + 1)) - max(lo.x, f32(x)), 0.0);
+                    sum += texel(vec2i(x, y)) * (wx * wy);
+                }
+            }
+            return sum * (params.scale * params.scale);
+        }
+        // Shrinks below 1/3 (desktop zooms above 300%) touch more texels.
+        for (var y = first.y; y < i32(ceil(hi.y)); y += 1) {
             let wy = min(hi.y, f32(y + 1)) - max(lo.y, f32(y));
-            for (var x = i32(floor(lo.x)); x < i32(ceil(hi.x)); x += 1) {
+            for (var x = first.x; x < i32(ceil(hi.x)); x += 1) {
                 let wx = min(hi.x, f32(x + 1)) - max(lo.x, f32(x));
                 sum += texel(vec2i(x, y)) * (wx * wy);
             }

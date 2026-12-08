@@ -43,6 +43,7 @@ fn previous_layout_reads_the_marker_as_none_and_keeps_the_manager() {
     }));
     let previous = crate::util::save_codec::PreviousLayout {
         absent_fields: &[("AirstrikeState", &["marker_owner"])],
+        absent_fills: &[],
         removed_fields: &[],
         absent_variants: &[],
     };
@@ -230,7 +231,10 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
     // Original Infantry52083E..5208FE requests SecondaryFire on the first
     // designation; the existing Doing40/41 alone admits the Stage-only restart.
     assert_eq!(boris.mission_leaf.as_infantry().unwrap().doing(), 40);
-    assert_eq!(boris.infantry_sprite_pose(), Some((40, 0)));
+    assert_eq!(
+        f.sim.substrate.entities.infantry_sprite_pose(f.boris),
+        Some((40, 0))
+    );
     for _ in 0..120 {
         if f.sim.substrate.airstrike_manager(f.boris).unwrap().active {
             break;
@@ -640,7 +644,7 @@ fn a_dead_non_building_target_cancels_the_sortie() {
         "the marker is not a Techno+294 aircraft/designator link"
     );
     assert_ne!(
-        f.sim.substrate.entities.get(unit).unwrap().airstrike_tint,
+        f.sim.substrate.entities.airstrike_tint(unit).unwrap(),
         Default::default(),
         "Phobos StartAirstrikeTimer runs on the non-building target"
     );

@@ -107,34 +107,9 @@ fn mode_two_dialog_background_slot(side: Option<SidebarTheme>) -> usize {
 const PRIMITIVE_BEVEL_COLOR_A_RGB: [u8; 3] = [0xA7, 0xBE, 0xC5];
 const PRIMITIVE_BEVEL_COLOR_B_RGB: [u8; 3] = [0x68, 0x7A, 0x80];
 const TRACKBAR_FRAME_BORDER: i32 = 2;
-/// The trackbar windows the shell paints, `(width, height, plaque reserve)`,
-/// each with its own frame entry. Retail paints the main-menu shell's sliders
-/// one pixel wider and taller than the template conversion
-/// (`ui::shell::geom::child_window`): Skirmish `0x102` and the Options audio
-/// sliders 129x22, Generate Map's Players 226x22, the Options plain sliders
-/// 181x22, the shell's Sound Options `0xD6` volumes 261x22. The in-game B8
-/// and BBB sliders keep their 263x21 and 192x21. The network setup dialogs
-/// BC/BD/C2/C9 place their speed, credits and units sliders at 129x21 and the
-/// co-op difficulty slider at 266x22, or 266x21 on WOL's host C2
-/// (`0x0060B950` placement, `tools/storage_oracle/lan_lobby.json`).
-pub const TRACKBAR_FRAMES: [(i32, i32, i32); 13] = [
-    (129, 22, 50),
-    (226, 22, 50),
-    (263, 21, 50),
-    (181, 22, 0),
-    (181, 22, 50),
-    (192, 21, 0),
-    (261, 22, 50),
-    (129, 21, 50),
-    (266, 22, 0),
-    (266, 21, 0),
-    // The online pause menu FF's Connection and Game Speed (60B7A0).
-    (210, 21, 50),
-    // VERA's room's team bar: Teams and Room size, half again as wide as
-    // the room's own 129x21 (`ui::multiplayer_setup`).
-    (194, 21, 50),
-    (crate::ui::shell::modal::ONLINE_CREATE_PLAYERS_WIDTH, 21, 50),
-];
+pub use crate::ui::shell::trackbar_frames::{
+    TRACKBAR_FRAMES, drawn_trackbar_frame_slot, trackbar_frame_slot,
+};
 const SKIRMISH_FLAG_PCX_NAMES: [&str; 12] = [
     "usai.pcx", "japi.pcx", "frai.pcx", "geri.pcx", "gbri.pcx", "djbi.pcx", "arbi.pcx", "lati.pcx",
     "rusi.pcx", "yrii.pcx", "obsi.pcx", "rani.pcx",
@@ -158,15 +133,14 @@ pub struct SkirmishShellChromeAtlas {
     pub texture: BatchTexture,
     /// VERA: the player's own pictures, behind the wide pages in place of
     /// the blurred ones.
-    pub(crate) wide_pictures: crate::render::movie_backdrop::PlayerPictures,
+    pub wide_pictures: crate::render::movie_backdrop::PlayerPictures,
     /// VERA: the offline Skirmish background, blurred, behind its wide page.
-    pub(crate) wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    pub wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     /// VERA: Choose Map's background, blurred, behind its wide page.
-    pub(crate) wide_choose_map_background:
-        Option<crate::render::movie_backdrop::MovieBackdrop>,
+    pub wide_choose_map_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     /// VERA: the generic shell background, blurred, behind wide Options and
     /// the other wide pages that show it at 4:3.
-    pub(crate) wide_shell_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    pub wide_shell_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     pub right_panel_top_sdtp: Option<SkirmishShellChromeEntry>,
     pub right_panel_top_highlight_sdtp_frame1: Option<SkirmishShellChromeEntry>,
     pub right_panel_tile_sdbtnbkgd: Option<SkirmishShellChromeEntry>,
@@ -199,7 +173,7 @@ pub struct SkirmishShellChromeAtlas {
     pub yr_original_style: bool,
     /// VERA: whether it holds the wide pages' art above, which it builds only
     /// while `[VERA] WideMainMenu=` is on; identity like the style.
-    pub(crate) wide: bool,
+    pub wide: bool,
     /// The setup-family background pair, slot 0 at exactly 640 wide and slot 1
     /// otherwise: shared by offline Skirmish `0x102` and the LAN/WOL pages
     /// `0xBB/0xBC/0xBD/0xC2/0xC9`. YR style selects the Cooperative setup art
@@ -430,41 +404,9 @@ impl SkirmishShellChromeAtlas {
     }
 }
 
-/// The [`TRACKBAR_FRAMES`] slot of a `width` x `height` trackbar window, with
-/// or without the value plaque.
-pub fn trackbar_frame_slot(plaque: bool, width: i32, height: i32) -> Option<usize> {
-    TRACKBAR_FRAMES
-        .iter()
-        .position(|&(w, h, reserve)| (w, h, reserve > 0) == (width, height, plaque))
-}
-
-/// The [`TRACKBAR_FRAMES`] slot of a `width` x `height` trackbar window
-/// drawn at `scale`. Below the shell's own size (VERA's team bar draws its
-/// controls at 78%) the window's size rounds back from its authored one by
-/// a pixel or two, so it takes the frame of the nearest window within two
-/// pixels each way.
-pub fn drawn_trackbar_frame_slot(
-    plaque: bool,
-    width: i32,
-    height: i32,
-    scale: crate::ui::shell::geom::ShellScale,
-) -> Option<usize> {
-    if scale.factor() >= 1.0 {
-        return trackbar_frame_slot(plaque, width, height);
-    }
-    TRACKBAR_FRAMES
-        .iter()
-        .enumerate()
-        .filter(|&(_, &(w, h, reserve))| {
-            (reserve > 0) == plaque && (w - width).abs() <= 2 && (h - height).abs() <= 2
-        })
-        .min_by_key(|&(_, &(w, h, _))| (w - width).abs() + (h - height).abs())
-        .map(|(slot, _)| slot)
-}
-
 impl ControlChrome {
     /// The frame entry of a `width` x `height` trackbar window.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn trackbar_frame(
         &self,
         plaque: bool,
@@ -999,7 +941,7 @@ const START_MARKER_SHP: &str = "STARTBUT.SHP";
 
 /// The start marker piece the atlas packs (frame 0 on its canvas in
 /// SHELL.PAL), for pictures of a map drawn outside the shell.
-pub(crate) fn start_marker_art(assets: &AssetManager) -> Option<ChromePiece> {
+pub fn start_marker_art(assets: &AssetManager) -> Option<ChromePiece> {
     let palette = load_palette(assets, "SHELL.PAL")?;
     shp_file_piece(assets, START_MARKER_SHP, "startbut.shp", &palette, 0)
 }
@@ -1077,7 +1019,7 @@ fn render_trackbar_frame_geometry(
 
 /// A trackbar frame canvas (`width`, `height`, RGBA) for a control of
 /// `control_width` x `control_height`, the control at `(2, 2)` inside it.
-pub(crate) fn trackbar_frame_rgba(
+pub fn trackbar_frame_rgba(
     control_width: u32,
     control_height: u32,
     reserve: i32,
@@ -1395,7 +1337,7 @@ mod tests {
     }
 
     fn retail_assets() -> AssetManager {
-        let config = crate::util::config::GameConfig::load().expect("game config");
+        let config = crate::test_fixture::game_config().expect("game config");
         let mut assets = AssetManager::new(&config.paths.ra2_dir, MediaArchiveMode::STOCK_DIGITAL)
             .expect("asset manager");
         assert!(

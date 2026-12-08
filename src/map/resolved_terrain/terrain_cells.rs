@@ -7,16 +7,57 @@
 //! already holds. [`TerrainCells::begin_shadow`] gives that recalc a private copy
 //! of its one cell: reads and writes of that index use the copy, and
 //! [`TerrainCells::end_shadow`] writes it back only if it differs, so an
-//! unchanged recalc marks nothing for the copy to take.
+//! unchanged recalc marks nothing for the copy to take. Until then the stored
+//! cell is the cell as the recalc found it ([`TerrainCells::before_recalc`]),
+//! and only the fields a recalc writes can differ ([`recalc_fields_eq`]).
 
 use std::ops::{Index, IndexMut};
 
 use super::ResolvedTerrainCell;
 use crate::util::synced::ChunkedVec;
 
+/// Dense 8-byte per-cell hot terrain column (level, slope, land, zone, raw
+/// bridge flags). Keeps hot ground-height, bridge-flag, and `PlainCell` reads
+/// inside L2 cache (~320 KB on a 200x200 map) instead of striding across the
+/// ~256-byte `ResolvedTerrainCell` records (~10 MB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HotTerrainCell {
+    pub level: u8,
+    pub slope_type: u8,
+    pub land_type: u8,
+    pub zone_type: u8,
+    pub raw_flags: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<HotTerrainCell>() == 8);
+
+impl HotTerrainCell {
+    #[inline]
+    pub(crate) fn of(cell: &ResolvedTerrainCell) -> Self {
+        Self {
+            level: cell.level,
+            slope_type: cell.slope_type,
+            land_type: cell.land_type,
+            zone_type: cell.zone_type,
+            raw_flags: cell.bridge_facts.raw_flags,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
-pub(super) struct TerrainCells {
+pub struct TerrainCells {
     cells: ChunkedVec<ResolvedTerrainCell>,
+    /// Dense 8-byte hot column kept in sync with `cells` outside active shadows.
+    hot: Vec<HotTerrainCell>,
+    /// True iff `shadow.is_none() && !hot_all_dirty && hot_dirty_indices.is_empty()`.
+    /// Lets `hot_cell` dispatch to a single branch + indexed load in hot loops.
+    hot_fast_valid: bool,
+    /// True when whole-grid mutable access or >16 single-cell mutable accesses
+    /// outside a shadow may have diverged `cells` from `hot` until `refresh_hot`.
+    hot_all_dirty: bool,
+    /// Single-cell indices handed out mutably outside a shadow and not yet
+    /// mirrored into `hot`.
+    hot_dirty_indices: Vec<usize>,
     /// The recalc's private copy of one cell, by index.
     shadow: Option<(usize, ResolvedTerrainCell)>,
 }
@@ -25,6 +66,10 @@ impl Default for TerrainCells {
     fn default() -> Self {
         Self {
             cells: ChunkedVec::new(),
+            hot: Vec::new(),
+            hot_fast_valid: true,
+            hot_all_dirty: false,
+            hot_dirty_indices: Vec::new(),
             shadow: None,
         }
     }
@@ -32,20 +77,116 @@ impl Default for TerrainCells {
 
 impl TerrainCells {
     pub(super) fn new(cells: Vec<ResolvedTerrainCell>) -> Self {
+        let hot = cells.iter().map(HotTerrainCell::of).collect();
         Self {
             cells: cells.into(),
+            hot,
+            hot_fast_valid: true,
+            hot_all_dirty: false,
+            hot_dirty_indices: Vec::new(),
             shadow: None,
         }
     }
 
+    #[inline]
+    fn mark_hot_dirty(&mut self, index: usize) {
+        self.hot_fast_valid = false;
+        if self.hot_all_dirty {
+            return;
+        }
+        if self.hot_dirty_indices.len() >= 16 {
+            self.hot_all_dirty = true;
+            self.hot_dirty_indices.clear();
+        } else if !self.hot_dirty_indices.contains(&index) {
+            self.hot_dirty_indices.push(index);
+        }
+    }
+
+    /// Read the 8-byte hot projection of real cell `index`, falling back to
+    /// the cold cell only when shadowed or pending `refresh_hot`.
+    #[inline]
+    pub(super) fn hot_cell(&self, index: usize) -> HotTerrainCell {
+        if self.hot_fast_valid {
+            let entry = self.hot[index];
+            debug_assert_eq!(
+                entry,
+                HotTerrainCell::of(&self.cells[index]),
+                "hot terrain column out of sync at index {index}"
+            );
+            return entry;
+        }
+        self.hot_cell_slow(index)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn hot_cell_slow(&self, index: usize) -> HotTerrainCell {
+        if let Some((shadowed, cell)) = &self.shadow
+            && *shadowed == index
+        {
+            return HotTerrainCell::of(cell);
+        }
+        if self.hot_all_dirty || self.hot_dirty_indices.contains(&index) {
+            return HotTerrainCell::of(&self.cells[index]);
+        }
+        let entry = self.hot[index];
+        debug_assert_eq!(
+            entry,
+            HotTerrainCell::of(&self.cells[index]),
+            "hot terrain column out of sync at index {index}"
+        );
+        entry
+    }
+
+    /// Checked 8-byte hot projection of real cell `index`, returning `None`
+    /// when `index >= self.cells.len()` (e.g. sparse/partial test grids).
+    #[inline]
+    pub(super) fn get_hot(&self, index: usize) -> Option<HotTerrainCell> {
+        (index < self.cells.len()).then(|| self.hot_cell(index))
+    }
+
+    /// Re-mirror any cells mutated directly outside a shadow into `hot`.
+    pub(super) fn refresh_hot(&mut self) {
+        if self.hot_all_dirty {
+            if self.hot.len() == self.cells.len() {
+                for (dst, cell) in self.hot.iter_mut().zip(self.cells.iter()) {
+                    *dst = HotTerrainCell::of(cell);
+                }
+            } else {
+                self.hot = self.cells.iter().map(HotTerrainCell::of).collect();
+            }
+            self.hot_all_dirty = false;
+            self.hot_dirty_indices.clear();
+        } else if !self.hot_dirty_indices.is_empty() {
+            if self.hot.len() != self.cells.len() {
+                self.hot = self.cells.iter().map(HotTerrainCell::of).collect();
+                self.hot_dirty_indices.clear();
+            } else {
+                for index in self.hot_dirty_indices.drain(..) {
+                    if let Some(cell) = self.cells.get(index) {
+                        self.hot[index] = HotTerrainCell::of(cell);
+                    }
+                }
+            }
+        }
+        self.hot_fast_valid = self.shadow.is_none();
+    }
+
+    #[inline]
     pub(super) fn len(&self) -> usize {
         self.cells.len()
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
 
+    pub(super) fn writes(&self) -> u64 {
+        self.cells.writes()
+    }
+
+    #[inline]
     pub(super) fn get(&self, index: usize) -> Option<&ResolvedTerrainCell> {
         match &self.shadow {
             Some((shadowed, cell)) if *shadowed == index => Some(cell),
@@ -54,11 +195,10 @@ impl TerrainCells {
     }
 
     pub(super) fn get_mut(&mut self, index: usize) -> Option<&mut ResolvedTerrainCell> {
-        if let Some((shadowed, cell)) = &mut self.shadow
-            && *shadowed == index
-        {
-            return Some(cell);
+        if matches!(&self.shadow, Some((shadowed, _)) if *shadowed == index) {
+            return self.shadow.as_mut().map(|(_, cell)| cell);
         }
+        self.mark_hot_dirty(index);
         self.cells.get_mut(index)
     }
 
@@ -72,6 +212,9 @@ impl TerrainCells {
     /// A write still copies only the chunk it lands in.
     pub(super) fn all_mut(&mut self) -> &mut ChunkedVec<ResolvedTerrainCell> {
         debug_assert!(self.shadow.is_none(), "whole-grid write inside a recalc");
+        self.hot_fast_valid = false;
+        self.hot_all_dirty = true;
+        self.hot_dirty_indices.clear();
         &mut self.cells
     }
 
@@ -87,24 +230,151 @@ impl TerrainCells {
     pub(super) fn begin_shadow(&mut self, index: usize) {
         debug_assert!(self.shadow.is_none(), "nested cell recalc");
         self.shadow = self.cells.get(index).cloned().map(|cell| (index, cell));
+        if self.shadow.is_some() {
+            self.hot_fast_valid = false;
+        }
+    }
+
+    /// The shadowed cell `index` as the recalc found it, which the stored
+    /// cell stays until [`Self::end_shadow`]; none out of range.
+    pub(super) fn before_recalc(&self, index: usize) -> Option<&ResolvedTerrainCell> {
+        debug_assert!(
+            matches!(&self.shadow, Some((shadowed, _)) if *shadowed == index)
+                || index >= self.cells.len(),
+            "cell {index} read as before a recalc outside its shadow"
+        );
+        self.cells.get(index)
     }
 
     /// Write the recalc's copy back if it changed; an unchanged cell marks
     /// no chunk for the presentation copy to take.
     pub(super) fn end_shadow(&mut self) {
-        if let Some((index, cell)) = self.shadow.take()
-            && self.cells[index] != cell
-        {
-            self.cells[index] = cell;
+        if let Some((index, cell)) = self.shadow.take() {
+            let stored = &self.cells[index];
+            let unchanged = recalc_fields_eq(&cell, stored);
+            debug_assert_eq!(
+                unchanged,
+                cell == *stored,
+                "a recalc wrote a field recalc_fields_eq does not compare"
+            );
+            if !unchanged {
+                let hot_entry = HotTerrainCell::of(&cell);
+                self.cells[index] = cell;
+                if let Some(dst) = self.hot.get_mut(index) {
+                    *dst = hot_entry;
+                }
+            }
         }
+        self.hot_fast_valid = !self.hot_all_dirty && self.hot_dirty_indices.is_empty();
     }
 
     /// Bring `mirror`, the presentation copy, up to these cells.
     pub(super) fn sync_into(&mut self, mirror: &mut Self) {
         debug_assert!(self.shadow.is_none(), "a sync inside a recalc");
-        self.cells.sync_into(&mut mirror.cells);
+        self.refresh_hot();
+        mirror.refresh_hot();
+        let src_hot = &self.hot;
+        let dst_hot = &mut mirror.hot;
+        self.cells.sync_into_ranges(&mut mirror.cells, |range| {
+            if range.start == 0 && range.end == src_hot.len() {
+                dst_hot.clone_from(src_hot);
+            } else if dst_hot.len() != src_hot.len() {
+                dst_hot.clone_from(src_hot);
+            } else {
+                dst_hot[range.clone()].copy_from_slice(&src_hot[range]);
+            }
+        });
         mirror.shadow = None;
+        mirror.hot_fast_valid = true;
     }
+}
+
+/// Whether `a` and `b` agree on every field a shadowed recalc writes: the
+/// cell recalc (`cell_recalc`) and the overlay projection (`mutation`). The
+/// rest keep the stored value through the shadow, so for a shadow and its
+/// stored cell this is their equality with fewer compares. A field either
+/// comes to write must move to the compared list: a write to an uncompared
+/// field is lost whenever the compared ones are unchanged, as
+/// [`TerrainCells::end_shadow`] then keeps the stored cell, and only its
+/// debug assertion would notice.
+pub(super) fn recalc_fields_eq(a: &ResolvedTerrainCell, b: &ResolvedTerrainCell) -> bool {
+    let ResolvedTerrainCell {
+        // Never written by a recalc.
+        rx: _,
+        ry: _,
+        source_tile_index: _,
+        source_sub_tile: _,
+        legacy_ice_byte: _,
+        filled_clear: _,
+        render_offset_x: _,
+        render_offset_y: _,
+        variant: _,
+        terrain_object_blocks: _,
+        terrain_object_occupation: _,
+        bridge_facts: _,
+        radar_left: _,
+        radar_right: _,
+        has_damaged_data: _,
+        // Compared.
+        final_tile_index,
+        final_sub_tile,
+        is_wood_bridge_repair_tile,
+        level,
+        tileset_index,
+        land_type,
+        slope_type,
+        template_height,
+        height_in_pixels,
+        speed_costs,
+        accepts_smudge,
+        allows_tiberium,
+        has_ramp,
+        canonical_ramp,
+        ground_walk_blocked,
+        overlay_blocks,
+        overlay_zone_type,
+        outside_playfield,
+        zone_type,
+        base_ground_walk_blocked,
+        base_build_blocked,
+        base_land_type,
+        base_speed_costs,
+        has_bridge_deck,
+        bridge_walkable,
+        bridge_transition,
+        bridge_deck_level,
+        bridge_layer,
+        tube_index,
+    } = a;
+    *final_tile_index == b.final_tile_index
+        && *final_sub_tile == b.final_sub_tile
+        && *is_wood_bridge_repair_tile == b.is_wood_bridge_repair_tile
+        && *level == b.level
+        && *tileset_index == b.tileset_index
+        && *land_type == b.land_type
+        && *slope_type == b.slope_type
+        && *template_height == b.template_height
+        && *height_in_pixels == b.height_in_pixels
+        && *accepts_smudge == b.accepts_smudge
+        && *allows_tiberium == b.allows_tiberium
+        && *has_ramp == b.has_ramp
+        && *canonical_ramp == b.canonical_ramp
+        && *ground_walk_blocked == b.ground_walk_blocked
+        && *overlay_blocks == b.overlay_blocks
+        && *overlay_zone_type == b.overlay_zone_type
+        && *outside_playfield == b.outside_playfield
+        && *zone_type == b.zone_type
+        && *base_ground_walk_blocked == b.base_ground_walk_blocked
+        && *base_build_blocked == b.base_build_blocked
+        && *base_land_type == b.base_land_type
+        && *has_bridge_deck == b.has_bridge_deck
+        && *bridge_walkable == b.bridge_walkable
+        && *bridge_transition == b.bridge_transition
+        && *bridge_deck_level == b.bridge_deck_level
+        && *bridge_layer == b.bridge_layer
+        && *tube_index == b.tube_index
+        && *speed_costs == b.speed_costs
+        && *base_speed_costs == b.base_speed_costs
 }
 
 /// Equal cells.
@@ -117,12 +387,14 @@ impl PartialEq for TerrainCells {
 impl Index<usize> for TerrainCells {
     type Output = ResolvedTerrainCell;
 
+    #[inline]
     fn index(&self, index: usize) -> &ResolvedTerrainCell {
         self.get(index).expect("terrain cell index in range")
     }
 }
 
 impl IndexMut<usize> for TerrainCells {
+    #[inline]
     fn index_mut(&mut self, index: usize) -> &mut ResolvedTerrainCell {
         self.get_mut(index).expect("terrain cell index in range")
     }
@@ -166,6 +438,53 @@ mod tests {
         assert_eq!(copy[2].level, 9, "the unchanged chunk was not copied");
     }
 
+    /// A change to any field a recalc writes is a change to the cell.
+    #[test]
+    fn the_recalc_fields_compare_each_field_a_recalc_writes() {
+        use super::super::{BridgeLayer, RampDirection};
+        use crate::map::tube_facts::TubeId;
+        use crate::rules::terrain_rules::SpeedCostProfile;
+        let cell = super::super::test_flat_cell(3, 4);
+        let writes: [fn(&mut ResolvedTerrainCell); 29] = [
+            |c| c.final_tile_index = 7,
+            |c| c.final_sub_tile = 7,
+            |c| c.is_wood_bridge_repair_tile = true,
+            |c| c.level = 7,
+            |c| c.tileset_index = None,
+            |c| c.land_type = 7,
+            |c| c.slope_type = 7,
+            |c| c.template_height = 7,
+            |c| c.height_in_pixels = 7,
+            |c| c.speed_costs = SpeedCostProfile::ZERO,
+            |c| c.accepts_smudge = true,
+            |c| c.allows_tiberium = true,
+            |c| c.has_ramp = true,
+            |c| c.canonical_ramp = Some(RampDirection::West),
+            |c| c.ground_walk_blocked = true,
+            |c| c.overlay_blocks = true,
+            |c| c.overlay_zone_type = Some(0),
+            |c| c.outside_playfield = true,
+            |c| c.zone_type = 7,
+            |c| c.base_ground_walk_blocked = true,
+            |c| c.base_build_blocked = true,
+            |c| c.base_land_type = 7,
+            |c| c.base_speed_costs = SpeedCostProfile::ZERO,
+            |c| c.has_bridge_deck = true,
+            |c| c.bridge_walkable = true,
+            |c| c.bridge_transition = true,
+            |c| c.bridge_deck_level = 7,
+            |c| c.bridge_layer = Some(BridgeLayer::for_overlay(0x18, 0)),
+            |c| c.tube_index = Some(TubeId(0)),
+        ];
+        assert!(recalc_fields_eq(&cell, &cell.clone()));
+        for (field, write) in writes.into_iter().enumerate() {
+            let mut written = cell.clone();
+            write(&mut written);
+            assert_ne!(written, cell, "write {field} changes the cell");
+            assert!(!recalc_fields_eq(&written, &cell), "write {field}");
+        }
+    }
+
     #[test]
     fn a_changed_cell_reaches_the_copy_with_its_chunk_only() {
         let mut live = cells();
@@ -181,5 +500,82 @@ mod tests {
         assert_eq!(copy[1].level, 3);
         assert_eq!(copy[599].level, 9, "another chunk was not copied");
         assert!(kept_after_sync(&mut live, 300));
+    }
+
+    #[test]
+    fn hot_terrain_column_tracks_shadow_direct_bulk_and_sync_writes() {
+        let mut live = cells();
+        assert_eq!(live.hot_cell(5), HotTerrainCell::of(&live[5]));
+
+        // Shadow write updates hot on end_shadow and reflects live write mid-shadow.
+        live.begin_shadow(5);
+        live[5].level = 4;
+        live[5].slope_type = 2;
+        assert_eq!(live.hot_cell(5).level, 4);
+        assert_eq!(live.hot_cell(5).slope_type, 2);
+        live.end_shadow();
+        assert_eq!(live.hot_cell(5).level, 4);
+        assert_eq!(live.hot_cell(5).slope_type, 2);
+
+        // Single-cell direct mutations stay accurate before and after refresh_hot,
+        // including overflow past 16 dirty indices.
+        for i in 10..30 {
+            live[i].bridge_facts.raw_flags = 0x100 + i as u32;
+            live[i].zone_type = (i % 7) as u8;
+            assert_eq!(live.hot_cell(i).raw_flags, 0x100 + i as u32);
+            assert_eq!(live.hot_cell(i).zone_type, (i % 7) as u8);
+        }
+        live.refresh_hot();
+        for i in 10..30 {
+            assert_eq!(live.hot_cell(i), HotTerrainCell::of(&live[i]));
+        }
+
+        // Presentation mirror sync preserves un-synced direct edits on mirror
+        // across both 0-write syncs and subsequent incremental chunk syncs,
+        // while replacing mirror's hot column completely on a new/cloned source.
+        let mut mirror = TerrainCells::default();
+        live.sync_into(&mut mirror);
+        assert_eq!(mirror.hot_cell(15), live.hot_cell(15));
+        mirror[500].level = 11;
+        assert_eq!(mirror.hot_cell(500).level, 11);
+        live.sync_into(&mut mirror);
+        assert_eq!(mirror.hot_cell(500).level, 11);
+        assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
+        // Subsequent live edit in chunk 0 copies only chunk 0 into mirror.hot.
+        live[1].level = 2;
+        live.sync_into(&mut mirror);
+        assert_eq!(mirror.hot_cell(1).level, 2);
+        assert_eq!(mirror.hot_cell(500).level, 11);
+        assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
+        // Brand-new source with same cell count and writes == 0 replaces mirror.hot.
+        let mut replacement = cells();
+        replacement.begin_shadow(5);
+        replacement[5].level = 9;
+        replacement.end_shadow();
+        let mut cloned = replacement.clone();
+        assert_eq!(cloned.writes(), 0);
+        cloned.sync_into(&mut mirror);
+        assert_eq!(mirror.hot_cell(5).level, 9);
+        assert_eq!(mirror.hot_cell(1).level, 0);
+        assert_eq!(mirror.hot_cell(500).level, 0);
+        assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
+
+        // Shadow edge cases: out-of-bounds begin_shadow, direct edit to another
+        // cell while shadowed, and refresh_hot called mid-shadow.
+        live.begin_shadow(9999);
+        live[20].level = 6;
+        assert_eq!(live.hot_cell(20).level, 6);
+        live.end_shadow();
+        assert_eq!(live.hot_cell(20).level, 6);
+
+        live.begin_shadow(25);
+        live[25].level = 8;
+        live[26].level = 5;
+        live.refresh_hot();
+        assert_eq!(live.hot_cell(25).level, 8);
+        assert_eq!(live.hot_cell(26).level, 5);
+        live.end_shadow();
+        assert_eq!(live.hot_cell(25).level, 8);
+        assert_eq!(live.hot_cell(26).level, 5);
     }
 }

@@ -127,7 +127,7 @@ fn airstrike_primary_fire_keeps_the_existing_secondary_action() {
             row["name"]
         );
         assert_eq!(
-            i64::from(firer.native_stage().value()),
+            i64::from(store.stage(1).unwrap().value()),
             row["stage_after"].as_i64().unwrap(),
             "{}",
             row["name"]
@@ -314,7 +314,7 @@ fn production_zero_delay_shot_and_restore_use_new_heading() {
     // Body FacingClass is already serialized/hashed; no second stored heading.
     let mut restored = restore_production_pair(&sim, &rules);
     // Native Scenario load reseeds its RNG; compare against that load state.
-    *sim.scenario_rng = SimRng::new(0);
+    sim.scenario_rng = SimRng::new(0);
     assert_eq!(sim.state_hash(), restored.state_hash());
     for _ in 0..4 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -378,7 +378,7 @@ fn production_firing_latch_restores_heading_and_reaches_emission() {
     let body = entity.body_facing;
     assert!(sim.fire_events.is_empty());
     let mut restored = restore_production_pair(&sim, &rules);
-    *sim.scenario_rng = SimRng::new(0); // Native Scenario load reseed.
+    sim.scenario_rng = SimRng::new(0); // Native Scenario load reseed.
     assert_eq!(sim.state_hash(), restored.state_hash());
     for _ in 0..24 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -500,11 +500,12 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
     );
     assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::ONE);
     assert!(rules.object("E1").unwrap().move_sound.is_empty());
-    assert!(!entity.move_sound.is_active());
-    assert_eq!(entity.move_sound.countdown(), 3);
+    let sound = sim.substrate.entities.move_sound(firer).unwrap();
+    assert!(!sound.is_active());
+    assert_eq!(sound.countdown(), 3);
     let mut resumed = restore_production_pair(&sim, &rules);
-    *sim.scenario_rng = SimRng::new(0); // Native Scenario load reseeds this stream.
-    let loaded_sound = resumed.substrate.entities.get(firer).unwrap().move_sound;
+    sim.scenario_rng = SimRng::new(0); // Native Scenario load reseeds this stream.
+    let loaded_sound = resumed.substrate.entities.move_sound(firer).unwrap();
     assert!(!loaded_sound.is_active());
     assert_eq!(loaded_sound.countdown(), 0);
     // Foot4DAA87 refreshes +540 even with an empty MoveSound vector;

@@ -432,7 +432,7 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.terrain_objects,
@@ -563,6 +563,7 @@ pub(super) fn unit_scatter_from(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -581,14 +582,15 @@ pub(super) fn unit_scatter_from(
     flags: ScatterFlags,
     rules: &RuleSet,
 ) -> Result<(), String> {
-    let Some(unit) = entities.get(id) else {
+    let Some((unit_slot, unit)) = entities.get_in_hot_slot(id) else {
         return Ok(());
     };
+    let turret_latched = entities.turret_rotation_latch_at(unit_slot).is_set();
     if !unit_scatter_admitted(interner, unit, flags, rules, session.binary_frame())
         || crate::sim::mission::control::current_control(rules, &unit.mission)
             .is_some_and(|entry| entry.paralyzed)
         || unit.miner().is_some_and(|miner| miner.unload_active())
-        || (unit.navigation.nav_com().is_some() && unit.turret_rotation_latch.is_set())
+        || (unit.navigation.nav_com().is_some() && turret_latched)
     {
         return Ok(());
     }
@@ -611,6 +613,7 @@ pub(super) fn unit_scatter_from(
         occupancy,
         raw_occupation,
         &*entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,

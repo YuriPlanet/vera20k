@@ -184,7 +184,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
+            &self.substrate.entities, &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1004,7 +1004,7 @@ impl crate::sim::world::ObjectSubstrate {
 /// and starts the BlockagePathDelay grace (+668); a running +640 movement
 /// delay waits; otherwise Find_Path runs with urgency 2 once the grace has
 /// expired, else 1.
-fn walk_code2_gate(
+pub(super) fn walk_code2_gate(
     runtime: &mut crate::sim::components::FootPathRuntime,
     frame: u32,
     blockage_delay: i32,

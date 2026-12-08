@@ -1781,7 +1781,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             self.sim.object_placement_scope_depth(),
             &self.sim.substrate.occupancy,
             &self.sim.substrate.raw_cell_occupation,
-            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.entities, &mut self.sim.substrate.slave_managers,
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.session,
@@ -1924,11 +1924,13 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         let Some(strength) = self.child_type(child).map(|kind| kind.strength) else {
             return;
         };
-        if let Some(child) = self.sim.substrate.entities.get_mut(child) {
-            child.health.set(strength);
-            child.estimated_health.reset(strength);
-            if let Some(ammo) = child.ammo_mut() {
+        if let Some(entity) = self.sim.substrate.entities.get_mut(child) {
+            entity.health.set(strength);
+            if let Some(ammo) = entity.ammo_mut() {
                 ammo.refill();
+            }
+            if let Some(est) = self.sim.substrate.entities.estimated_health_mut(child) {
+                est.reset(strength);
             }
         }
     }
@@ -2291,7 +2293,7 @@ fn launch_coordinate(
         } else {
             1
         },
-        (burst & 1) as u8,
+        burst,
         base,
     );
     let mut coord = crate::sim::components::DriveCoord {

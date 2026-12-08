@@ -56,9 +56,13 @@ pub(crate) use building_coordinate::{factory_exit_track_coordinate, war_factory_
 mod cell_contact;
 mod drive_locomotion;
 mod foot_approach;
+pub(crate) use foot_approach::{
+    ApproachBatch, ApproachThreatMemoCache, answer_batched_approaches, approach_target_is_noop,
+};
 mod foot_coordinate;
 pub(crate) mod foot_mark;
 mod foot_path;
+pub(crate) use foot_path::foot_can_reach_navigation_cell;
 #[cfg(all(test, tests_sim_movement))]
 mod foot_path_window_tests;
 pub(crate) use drive_locomotion::drive_do_turn;
@@ -92,6 +96,7 @@ mod movement_step;
 pub(crate) mod movement_tick;
 mod nav_list;
 pub(crate) mod navcom;
+pub(crate) mod parallel_pass;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use navcom::set_walk_destination_coord;
 pub(crate) use navcom::{building_dock_cell, building_dock_coordinate, nav_target_coordinate};
@@ -165,6 +170,7 @@ pub(crate) use foot_speed::owner_current_speed_from_fraction;
 pub use foot_speed::owner_speed_bonus;
 pub use foot_speed::{SpeedRules, owner_current_speed};
 
+pub(crate) use foot_approach::approach_deploy_tail;
 pub use movement_commands::DestinationTiming;
 pub(crate) use movement_commands::can_accept_destination;
 pub use movement_commands::movement_goal_cell;
@@ -173,7 +179,6 @@ pub(crate) use movement_commands::prepare_walk_destination;
 pub(crate) use navcom::target_cell_coord;
 #[cfg(test)]
 pub(crate) use navcom::track_stop_moving;
-pub(crate) use foot_approach::approach_deploy_tail;
 // Legacy batch tick used by focused movement fixtures.
 pub(crate) use foot_approach::owns_foot_approach;
 pub(crate) use foot_coordinate::foot_current_coordinate;

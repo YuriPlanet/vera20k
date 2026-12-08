@@ -67,7 +67,9 @@ a Hospital or Armory on Mission_Unload kicks out its first passenger
 0x44E855). GoOnline and GoOffline remember the toggle, which a Temporal
 release restores instead of switching the building on (0x452287, 0x452393,
 0x452210). An unengineered `NeedsEngineer=` building counts as Powered for
-its anims (0x4467D6, 0x451A54, 0x454BF7). `MassSelectable` decides band
+its anims (0x4467D6, 0x451A54, 0x454BF7); VERA also enables this by default via
+`[General] PauseUncapturedTechAnims=` (default `yes`, set `no` for stock
+`gamemd.exe` behavior when Ares is off). `MassSelectable` decides band
 selection (10013CF0, 0x459C03). A `Deliver.BaseNormal=no` delivery gives no
 own-base adjacency but still serves BuildOffAlly (10014890, 0x4A8FF5).
 

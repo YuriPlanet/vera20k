@@ -67,7 +67,7 @@ pub(super) fn world_on(rules: RuleSet) -> (RuleSet, Simulation, InternedId) {
     sim.session.set_current_house_for_test(Some(americans));
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    *sim.fog = vision::FogState::new(128, 128);
+    sim.fog = vision::FogState::new(128, 128);
     let allocated: std::collections::BTreeSet<_> = sim
         .map
         .resolved_terrain
@@ -648,8 +648,8 @@ fn native_action51_keeps_null_house241_and_gates_foreign_map_changes() {
         };
         let foreign = sim.interner.get("Russians").unwrap();
         let (fog, terrain) = vision::native_map_cell_fixture(&row["topology"], player);
-        *sim.fog = fog;
-        *sim.map.resolved_terrain = Some(terrain);
+        sim.fog = fog;
+        sim.map.resolved_terrain = Some(terrain);
         let width = row["size_width"].as_u64().unwrap() as u32;
         install_playfield_from_map_header(
             &mut sim.playfield_bounds,

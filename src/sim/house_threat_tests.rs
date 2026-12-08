@@ -48,7 +48,7 @@ fn original_signed_indices_and_all_nine_slot_adjustments() {
         let initial = signed(&row["initial"]);
         let mut grid = HouseSpatialThreat::default();
         grid.0.fill(initial);
-        grid.adjust(cell, signed(&row["amount"]), false).unwrap();
+        grid.adjust(cell, signed(&row["amount"]), false);
         let offsets = row["offsets"].as_array().unwrap();
         for (index, actual) in grid.values().iter().enumerate() {
             let native_slot = offsets
@@ -109,15 +109,16 @@ fn actor(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
 }
 
 #[test]
-fn invalid_grid_dependencies_fail_before_mutation() {
+fn off_grid_kernels_are_skipped_before_mutation() {
     let mut grid = HouseSpatialThreat::default();
-    grid.adjust((75, 75), 7, false).unwrap();
+    grid.adjust((75, 75), 7, false);
     let before = grid.values().to_vec();
     for cell in [(i16::MIN, i16::MIN), (i16::MAX, i16::MAX), (0, -8)] {
         // Ares 3.0 HouseClass_SetThreat_Bounds 1005CC10 (hook 0x004FA2E0)
-        // skips the -1 index 1005D4A0 gives these cells.
+        // skips the -1 index 1005D4A0 gives these cells; every game skips
+        // the stock index's off-grid kernel too.
         for ares in [false, true] {
-            assert_eq!(grid.adjust(cell, 7, ares).is_err(), !ares);
+            grid.adjust(cell, 7, ares);
             assert_eq!(grid.values(), before);
         }
     }
@@ -137,7 +138,7 @@ fn invalid_grid_dependencies_fail_before_mutation() {
         .is_err()
     );
     assert_eq!(sim.state_hash(), before);
-    *sim.map.resolved_terrain = map;
+    sim.map.resolved_terrain = map;
 }
 
 #[test]
@@ -158,9 +159,8 @@ fn retained_grid_and_initialized_zero_both_affect_simulation_hash() {
     let initial = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(id)
+        .cached_spatial_threat_mut_for_test(id)
         .unwrap()
-        .cached_spatial_threat
         .withdraw();
     let initialized = sim.state_hash();
     assert_ne!(
@@ -171,8 +171,7 @@ fn retained_grid_and_initialized_zero_both_affect_simulation_hash() {
     sim.houses
         .get_mut(&russian)
         .unwrap()
-        .adjust_spatial_threat((13, 15), 7, rules.ares_form())
-        .unwrap();
+        .adjust_spatial_threat((13, 15), 7, rules.ares_form());
     assert_ne!(
         sim.state_hash(),
         initialized,
@@ -279,11 +278,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         .spawn_object("E1", "Americans", 15, 15, 0, &rules)
         .unwrap();
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(building),
         Some(7)
     );
     assert!(
@@ -325,20 +320,12 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         1
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(passenger)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(passenger),
         Some(0),
         "passenger Limbo removes its retained contribution before append"
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(building),
         Some(rules.general.threat_per_occupant)
     );
     // Saved Foot+530 can differ from its type. The nested ejection Unlimbo
@@ -357,11 +344,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(passenger)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(passenger),
         Some(7),
         "nested admitted Unlimbo republishes passenger threat before Scatter"
     );
@@ -386,11 +369,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         0
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(building),
         Some(7),
         "ejection tail refreshes after the complete occupant mutation"
     );
@@ -402,14 +381,16 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
 fn large_map_house_threat_keeps_high_coordinate_kernel_and_cleanup() {
     let mut grid = HouseSpatialThreat::default();
     grid.configure(crate::map::cell_index::CellGrid::Extended);
-    grid.adjust((642, 559), 100, false).unwrap();
+    grid.adjust((642, 559), 100, false);
     assert!(grid.at((642, 559)).unwrap() > 0);
     assert_eq!(grid.at((130, 560)).unwrap(), 0, "no old-stride alias");
-    grid.adjust((642, 559), -100, false).unwrap();
+    grid.adjust((642, 559), -100, false);
     assert!(grid.values().iter().all(|value| *value == 0));
-    grid.adjust((1023, 1023), 100, false).unwrap();
+    grid.adjust((1023, 1023), 100, false);
     assert!(grid.at((1023, 1023)).unwrap() > 0);
-    assert!(grid.adjust((1024, 1024), 100, false).is_err());
+    let before = grid.values().to_vec();
+    grid.adjust((1024, 1024), 100, false);
+    assert_eq!(grid.values(), before, "off the grid: skipped");
     let bytes = crate::util::save_codec::serialize(&grid).unwrap();
     let restored: HouseSpatialThreat = crate::util::save_codec::deserialize(&bytes).unwrap();
     assert_eq!(restored.values(), grid.values());
@@ -422,8 +403,7 @@ fn large_map_house_threat_keeps_high_coordinate_kernel_and_cleanup() {
     houses
         .get_mut(&owner)
         .unwrap()
-        .adjust_spatial_threat((642, 559), 100, false)
-        .unwrap();
+        .adjust_spatial_threat((642, 559), 100, false);
     let saved = crate::util::save_codec::serialize(&houses).unwrap();
     let mut loaded: Houses = crate::util::save_codec::deserialize(&saved).unwrap();
     loaded.configure_cell_grid(crate::map::cell_index::CellGrid::Extended);
@@ -477,7 +457,7 @@ fn threat_receivers_ask_their_own_ally_masks() {
     let kernels = |cells: &[(i16, i16)]| {
         let mut grid = HouseSpatialThreat::default();
         for &cell in cells {
-            grid.adjust(cell, 7, false).unwrap();
+            grid.adjust(cell, 7, false);
         }
         grid
     };
@@ -560,4 +540,192 @@ fn the_presentation_copy_leaves_the_base_reservations_with_the_live_world() {
 
     assert_eq!(copy.base_reservations().entries().len(), 0);
     assert_eq!(sim.base_reservations().raw_mask(None, 3, 4), reserved);
+}
+
+/// Foot+55C, the cell a Foot's threat sits in, as a save holds it.
+fn set_threat_cell(sim: &mut Simulation, id: u64, cell: (i16, i16)) {
+    let state = serde_json::from_value(serde_json::json!({ "cell": [cell.0, cell.1] })).unwrap();
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .navigation
+        .set_neighbor_state_for_test(state);
+}
+
+/// Every House's threat grid, by House.
+fn all_grids(sim: &Simulation) -> Vec<Vec<i32>> {
+    sim.houses
+        .order()
+        .iter()
+        .map(|owner| sim.houses[owner].spatial_threat_values().to_vec())
+        .collect()
+}
+
+/// Cells whose nine-slot kernel leaves the retail grid, with the stock
+/// index and with Ares's.
+const OFF_GRID: [(i16, i16); 5] = [
+    (i16::MIN, i16::MIN),
+    (i16::MAX, i16::MAX),
+    (0, -8),
+    (-8, 0),
+    (0, 600),
+];
+
+/// Both writers of `0x004FA2E0`'s kernel skip an off-grid cell: Cell
+/// UpdateThreat (`0x00481870`, Unlimbo, Limbo, PerCell, owner change) and
+/// the diplomacy rebuild (`0x00509400`). No grid changes and nothing
+/// panics, with or without Ares.
+#[test]
+fn off_grid_cells_through_both_threat_writers_change_no_grid() {
+    let (mut sim, rules, _) = fixture(7);
+    let tank = actor(&mut sim, &rules, (13, 15));
+    let [americans, russians] =
+        ["Americans", "Russians"].map(|name| sim.interner.get(name).unwrap());
+    let before = all_grids(&sim);
+    let russian = sim.houses[&russians].spatial_threat_values().to_vec();
+    assert!(
+        russian.iter().any(|value| *value != 0),
+        "the tank's Unlimbo wrote its kernel"
+    );
+    for cell in OFF_GRID {
+        for ares in [false, true] {
+            for delta in [7, -7] {
+                Simulation::cell_update_spatial_threat(
+                    &sim.interner,
+                    &sim.house_alliances,
+                    &mut sim.houses,
+                    americans,
+                    cell,
+                    delta,
+                    ares,
+                );
+                assert_eq!(all_grids(&sim), before, "Cell UpdateThreat at {cell:?}");
+            }
+        }
+    }
+    // The rebuild reads the tank's Foot+55C. On the grid it rebuilds the
+    // tank's kernel; off it, an empty grid.
+    let rebuild = |sim: &mut Simulation| {
+        rebuild_house_spatial_threat(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            russians,
+            &rules,
+        );
+        sim.houses[&russians].spatial_threat_values().to_vec()
+    };
+    assert_eq!(rebuild(&mut sim), russian);
+    for cell in OFF_GRID {
+        set_threat_cell(&mut sim, tank, cell);
+        assert!(
+            rebuild(&mut sim).iter().all(|value| *value == 0),
+            "rebuild at {cell:?}"
+        );
+    }
+}
+
+/// A game with a tank whose threat cell is off the grid plays on. No
+/// normal game makes one: an object's cell never goes below 0
+/// (`put_world_xy` clamps it), objects stay on the map or at its edge
+/// (aircraft past it are removed there), and every map cell lies on the
+/// grid. A save holds Foot+55C as written, so a damaged one can; here the
+/// tank's Foot+55C is set as such a save would hold it. The tank then meets
+/// the game's own threat writers: an alliance (the rebuild) and a mind
+/// control (owner change: a removal for its old enemies and an add for its
+/// new ones, both at the saved cell). No off-grid write lands anywhere, the
+/// next frame runs, and the next rebuild finds the tank at its own cell.
+#[test]
+fn a_tank_whose_threat_cell_is_off_the_grid_plays_on() {
+    // Without a Civilian side every House's type matches the missing side
+    // (`house_type_is_civilian`), and Make_Ally refuses a civilian.
+    let (mut sim, rules, registry) = fixture_with_additions(
+        7,
+        "[Sides]\nCivilian=Neutral\n",
+        &crate::rules::ini_parser::IniFile::from_str(""),
+    );
+    let [americans, russians, other] =
+        ["Americans", "Russians", "Other"].map(|name| sim.interner.get(name).unwrap());
+    // A Russian tank, so the Americans' grid has a kernel to keep.
+    sim.spawn_object("MTNK", "Russians", 20, 20, 0, &rules)
+        .unwrap();
+    actor(&mut sim, &rules, (13, 15));
+    let stray = actor(&mut sim, &rules, (16, 15));
+    set_threat_cell(&mut sim, stray, (0, 600));
+    let mut effects = crate::sim::world::FrameEffects::default();
+    sim.make_ally(
+        russians,
+        other,
+        &rules,
+        Some(&registry),
+        &mut effects,
+        false,
+    );
+    let mut kernel = HouseSpatialThreat::default();
+    kernel.adjust((13, 15), 7, rules.ares_form());
+    assert_eq!(
+        sim.houses[&russians].spatial_threat_values(),
+        kernel.values(),
+        "the rebuild skips the stray tank"
+    );
+    let before = all_grids(&sim);
+    assert!(
+        sim.houses[&americans]
+            .spatial_threat_values()
+            .iter()
+            .any(|value| *value != 0)
+    );
+    sim.change_owner_by_mind_control(stray, russians, &rules, Some(&registry), &mut effects);
+    assert_eq!(sim.substrate.entities.get(stray).unwrap().owner(), russians);
+    assert_eq!(all_grids(&sim), before, "the owner change writes nowhere");
+    // Foot ChangeOwner then stores the tank's own cell in Foot+55C, with no
+    // threat write, so the tank's threat now sits on no grid.
+    let threat_cell = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(stray)
+            .unwrap()
+            .navigation
+            .neighbor_state()
+            .cell()
+    };
+    assert_eq!(threat_cell(&sim), (16, 15));
+    // The game plays on. A standing tank has no cell process (PerCell), so
+    // the next frame writes no threat either.
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
+    let commands = sim.take_due_commands();
+    sim.advance_tick(&commands, Some(&rules), Some(&grid), Some(&registry), 67);
+    assert_eq!(threat_cell(&sim), (16, 15));
+    assert_eq!(all_grids(&sim), before, "the frame writes nowhere");
+    // The next rebuild finds the tank at its own cell: the Americans' grid
+    // gains its kernel, and the Russians' grid is the one the game kept.
+    let mut americans_grid = HouseSpatialThreat::default();
+    for cell in [(20, 20), (16, 15)] {
+        americans_grid.adjust(cell, 7, rules.ares_form());
+    }
+    for (owner, expected) in [
+        (americans, americans_grid.values().to_vec()),
+        (russians, kernel.values().to_vec()),
+    ] {
+        rebuild_house_spatial_threat(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            owner,
+            &rules,
+        );
+        assert_eq!(
+            sim.houses[&owner].spatial_threat_values(),
+            expected,
+            "{}",
+            sim.interner.resolve(owner)
+        );
+    }
 }

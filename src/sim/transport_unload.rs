@@ -314,6 +314,7 @@ fn passenger_can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -340,7 +341,7 @@ fn passenger_can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -495,7 +496,7 @@ fn eject_head_passenger(
                         sim.object_placement_scope_depth(),
                         &sim.substrate.occupancy,
                         &sim.substrate.raw_cell_occupation,
-                        &sim.substrate.entities,
+                        &sim.substrate.entities, &sim.substrate.slave_managers,
                         &sim.interner,
                         &sim.terrain_objects,
                         &sim.session,
@@ -519,7 +520,7 @@ fn eject_head_passenger(
                         sim.object_placement_scope_depth(),
                         &sim.substrate.occupancy,
                         &sim.substrate.raw_cell_occupation,
-                        &sim.substrate.entities,
+                        &sim.substrate.entities, &sim.substrate.slave_managers,
                         &sim.interner,
                         &sim.terrain_objects,
                         &sim.session,
@@ -779,7 +780,7 @@ fn eject_head_passenger(
                     sim.playfield_bounds(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &mut sim.substrate.entities,
+                    &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                     &mut sim.substrate.call_follow_ups,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
@@ -912,7 +913,7 @@ pub(crate) fn building_mission_unload_absorber(
                             sim.object_placement_scope_depth(),
                             &sim.substrate.occupancy,
                             &sim.substrate.raw_cell_occupation,
-                            &sim.substrate.entities,
+                            &sim.substrate.entities, &sim.substrate.slave_managers,
                             &sim.interner,
                             &sim.terrain_objects,
                             &sim.session,
@@ -937,7 +938,7 @@ pub(crate) fn building_mission_unload_absorber(
                                 sim.object_placement_scope_depth(),
                                 &sim.substrate.occupancy,
                                 &sim.substrate.raw_cell_occupation,
-                                &sim.substrate.entities,
+                                &sim.substrate.entities, &sim.substrate.slave_managers,
                                 &sim.interner,
                                 &sim.terrain_objects,
                                 &sim.session,
@@ -962,7 +963,7 @@ pub(crate) fn building_mission_unload_absorber(
                             sim.object_placement_scope_depth(),
                             &sim.substrate.occupancy,
                             &sim.substrate.raw_cell_occupation,
-                            &sim.substrate.entities,
+                            &sim.substrate.entities, &sim.substrate.slave_managers,
                             &sim.interner,
                             &sim.terrain_objects,
                             &sim.session,
@@ -1224,7 +1225,7 @@ pub(crate) fn ares_tunnel_unload_one(
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -1248,7 +1249,7 @@ pub(crate) fn ares_tunnel_unload_one(
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -1529,7 +1530,12 @@ pub(crate) fn unit_mission_unload(
             // hull still turns; state 3 uses that current hull heading.
             // The clear-latch return precedes the epilogue RNG draw.
             // Executed controls: tools/spatial_oracle/transport_unload.py.
-            if !entity.turret_rotation_latch.is_set() {
+            if !sim
+                .substrate
+                .entities
+                .turret_rotation_latch(id)
+                .is_some_and(|latch| latch.is_set())
+            {
                 if let Some(entity) = sim.substrate.entities.get_mut(id) {
                     entity.mission.set_handler_state(STATE_EJECT);
                 }
@@ -1764,7 +1770,7 @@ pub(crate) fn mission_unload(
                         sim.playfield_bounds(),
                         &sim.substrate.occupancy,
                         &sim.substrate.raw_cell_occupation,
-                        &mut sim.substrate.entities,
+                        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                         &mut sim.substrate.call_follow_ups,
                         &sim.substrate.voxel_anims,
                         &sim.interner,
@@ -1914,7 +1920,7 @@ fn eject_from_aircraft(
                         sim.object_placement_scope_depth(),
                         &sim.substrate.occupancy,
                         &sim.substrate.raw_cell_occupation,
-                        &sim.substrate.entities,
+                        &sim.substrate.entities, &sim.substrate.slave_managers,
                         &sim.interner,
                         &sim.terrain_objects,
                         &sim.session,
@@ -1946,7 +1952,7 @@ fn eject_from_aircraft(
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &mut sim.substrate.entities,
+                &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,

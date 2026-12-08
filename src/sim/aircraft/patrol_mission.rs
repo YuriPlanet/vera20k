@@ -284,6 +284,7 @@ impl PatrolHost for WorldPatrol<'_> {
             self.sim.map.path_grid.as_deref(),
             self.sim.map.resolved_terrain.as_ref(),
             self.sim.map.overlay_grid.as_ref(),
+            self.sim.map.bridge_state.as_ref(),
             &self.sim.power_states,
             self.rules,
             self.ctx.overlay_registry,

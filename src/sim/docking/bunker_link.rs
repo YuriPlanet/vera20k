@@ -89,6 +89,17 @@ pub struct BunkerLinks {
     link: BunkerLink,
 }
 
+const DEFAULT_BUNKER_LINKS: BunkerLinks = BunkerLinks {
+    occupant: None,
+    link: BunkerLink::None,
+};
+
+impl crate::util::sparse::SparseDefault for BunkerLinks {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_BUNKER_LINKS
+    }
+}
+
 impl BunkerLinks {
     /// The unit installed in this bunker.
     pub const fn occupant(self) -> Option<u64> {
@@ -517,6 +528,32 @@ pub(crate) fn release_normal(
     );
     #[cfg(test)]
     release_tests::record(&sim.substrate.entities, building_id, unit_id, "break");
+}
+
+impl Simulation {
+    /// [`release_sell_destroy`] for the call follow-up applier
+    /// ([`crate::sim::world::CallFollowUp::BunkerRelease`]), which a Tag's
+    /// spring chain nests, so its arguments stay out of that frame.
+    pub(crate) fn release_sell_destroy(&mut self, building_id: u64, rules: &RuleSet) {
+        release_sell_destroy(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.houses,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
+            &self.ares_tunnels,
+            self.session.binary_frame(),
+            building_id,
+            rules,
+        );
+    }
 }
 
 /// Sell/death/Temporal release4593A0. The caller's reciprocal bunker link
@@ -2085,9 +2122,11 @@ mod tests {
         // again while the bunker is held stores the bunker again.
         for _ in 0..2 {
             let held = stored(&sim, 3, &rules);
-            let receiver = sim.substrate.entities.get_mut(3).unwrap();
+            let (receiver, passive_scan) =
+                sim.substrate.entities.get_mut_with_passive_scan(3).unwrap();
             crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                 receiver,
+                passive_scan,
                 tank,
                 held,
                 rules.ares_form(),

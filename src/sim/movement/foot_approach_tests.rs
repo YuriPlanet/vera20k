@@ -184,14 +184,19 @@ fn retail_balloons_take_their_target_with_vertical_weapons() {
 
 /// A tank with a 4-cell gun, and nothing else.
 fn tank_rules() -> RuleSet {
-    RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+    tank_rules_with("", "")
+}
+
+/// [`tank_rules`] with `tank` keys for the tank and `gun` keys for its gun.
+fn tank_rules_with(tank: &str, gun: &str) -> RuleSet {
+    RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
         "[VehicleTypes]\n0=TANK\n\
          [TANK]\nStrength=300\nArmor=heavy\nSpeed=6\nSight=10\nPrimary=TankGun\n\
-         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
-         [TankGun]\nDamage=10\nROF=20\nRange=4\nProjectile=InvisibleAll\nWarhead=HITWH\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n{tank}\
+         [TankGun]\nDamage=10\nROF=20\nRange=4\nProjectile=InvisibleAll\nWarhead=HITWH\n{gun}\
          [InvisibleAll]\nInviso=yes\nAA=yes\nAG=yes\n\
          [HITWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
+    )))
     .expect("tank rules")
 }
 
@@ -305,4 +310,286 @@ fn approach_takes_the_first_queued_destination_of_any_kind() {
     assert_eq!(answer, Some(queued[0]));
     assert_eq!(actor.navigation.nav_com(), Some(queued[0]));
     assert_eq!(actor.navigation.nav_queue(), &queued[1..]);
+}
+
+/// The search's In_Range memo answers as reading everything again does: the
+/// same answer, state and stamps on the shared Dummy, for an ordinary tank,
+/// whose candidates share one memo, and a CloseRange= one, whose candidates
+/// keep nothing. A gun whose MinimumRange= every candidate is inside asks
+/// In_Range of each candidate in turn. With its cell unallocated and an
+/// exact point, what the search reads of the target meets the Dummy; there a
+/// memo that kept those reads would leave out stamps, which the comparison
+/// sees.
+#[test]
+fn the_approach_search_memo_answers_as_reading_again() {
+    for (tank, gun) in [
+        ("", ""),
+        ("", "MinimumRange=6\n"),
+        ("CloseRange=yes\n", ""),
+        ("CloseRange=yes\n", "MinimumRange=6\n"),
+    ] {
+        let rules = tank_rules_with(tank, gun);
+        for unallocated in [false, true] {
+            let search = |keep: Option<bool>| {
+                let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D5F6F);
+                let spawn = |sim: &mut Simulation, owner: &str, rx: u16| {
+                    sim.spawn_object_at_height("TANK", owner, rx, 10, 0, 0, &rules)
+                        .expect("tank spawns")
+                };
+                let mover = spawn(&mut sim, "Americans", 4);
+                let enemy = spawn(&mut sim, "Russians", 20);
+                if unallocated {
+                    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+                    let (width, height) = (terrain.width(), terrain.height());
+                    let allocated: Vec<(u16, u16)> = (0..height)
+                        .flat_map(|y| (0..width).map(move |x| (x, y)))
+                        .filter(|&cell| cell != (20, 10))
+                        .collect();
+                    terrain.test_set_native_allocated_cells(&allocated);
+                    sim.substrate
+                        .entities
+                        .get_mut(enemy)
+                        .unwrap()
+                        .position
+                        .set_exact_z_leptons_for_test(Some(0));
+                }
+                sim.substrate
+                    .entities
+                    .get_mut(mover)
+                    .unwrap()
+                    .attack_target
+                    .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+                let dummy = sim
+                    .map
+                    .resolved_terrain
+                    .as_ref()
+                    .unwrap()
+                    .shared_cell_dummy();
+                let (answer, stamps) = in_range::with_forced_keep(keep, || {
+                    dummy.trace_stamps(|| {
+                        sim.approach_foot_target(mover, &rules, None, &mut FrameEffects::default())
+                    })
+                });
+                (answer, stamps, sim.state_hash())
+            };
+            let again = search(Some(false));
+            let name = format!("{tank:?} {gun:?}, unallocated {unallocated}");
+            assert!(again.0.is_ok(), "{name}: {:?}", again.0);
+            assert_eq!(search(None), again, "{name}");
+            if unallocated && tank.is_empty() {
+                assert_ne!(search(Some(true)), again, "{name}: keeping every read");
+            }
+        }
+    }
+}
+
+/// Parallel `ApproachBatch` matches serial `approach_target` bit-for-bit on a
+/// clean arena, and rejects its cached cell if another unit occupies it first.
+#[test]
+fn batched_approach_matches_serial_and_rejects_occupied_cell() {
+    let rules = tank_rules();
+    let setup = || {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D5B01);
+        let mover = sim
+            .spawn_object_at_height("TANK", "Americans", 4, 10, 0, 0, &rules)
+            .expect("mover");
+        let enemy = sim
+            .spawn_object_at_height("TANK", "Russians", 20, 10, 0, 0, &rules)
+            .expect("enemy");
+        let actor = sim.substrate.entities.get_mut(mover).unwrap();
+        actor
+            .attack_target
+            .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+        actor
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        (sim, mover, enemy)
+    };
+    let (mut serial, mover_s, _enemy_s) = setup();
+    serial.batch_path_searches();
+    serial.approach_target(mover_s, &rules, None, &mut FrameEffects::default());
+
+    let (mut batched, mover_b, _enemy_b) = setup();
+    batched.batch_path_searches();
+    let initial_logic = vec![mover_b];
+    let deferred = vec![0usize];
+    answer_batched_approaches(
+        batched.playfield_bounds(),
+        batched.playfield_size_height(),
+        &batched.substrate.occupancy,
+        &batched.substrate.raw_cell_occupation,
+        &batched.substrate.entities,
+        &batched.substrate.voxel_anims,
+        &batched.interner,
+        &batched.terrain_objects,
+        &batched.session,
+        &batched.house_alliances,
+        &batched.team_script_vm,
+        &batched.houses,
+        &batched.map,
+        &batched.trigger_runtime,
+        batched.path_batch.is_some(),
+        &mut batched.approach_threat_memos,
+        &mut batched.approach_batch,
+        &rules,
+        None,
+        &initial_logic,
+        &deferred,
+    );
+    assert!(
+        !batched.approach_batch.is_empty(),
+        "ApproachBatch must populate an answer for a due Attack Foot"
+    );
+    batched.approach_target(mover_b, &rules, None, &mut FrameEffects::default());
+    assert_eq!(
+        batched.substrate.entities.get(mover_b).unwrap().navigation.nav_com(),
+        serial.substrate.entities.get(mover_s).unwrap().navigation.nav_com(),
+        "batched approach must choose the exact same cell as serial"
+    );
+    assert_eq!(batched.state_hash(), serial.state_hash());
+
+    // Now verify that if the chosen cell becomes occupied before commit,
+    // `try_apply_batched_approach` rejects it and recomputes cleanly.
+    let chosen_cell = match serial
+        .substrate
+        .entities
+        .get(mover_s)
+        .unwrap()
+        .navigation
+        .nav_com()
+        .expect("chosen nav cell")
+    {
+        NavTargetRef::Cell { rx, ry } => (rx, ry),
+        other => panic!("expected cell nav target, got {other:?}"),
+    };
+    let (mut blocked, mover_k, _enemy_k) = setup();
+    blocked.batch_path_searches();
+    answer_batched_approaches(
+        blocked.playfield_bounds(),
+        blocked.playfield_size_height(),
+        &blocked.substrate.occupancy,
+        &blocked.substrate.raw_cell_occupation,
+        &blocked.substrate.entities,
+        &blocked.substrate.voxel_anims,
+        &blocked.interner,
+        &blocked.terrain_objects,
+        &blocked.session,
+        &blocked.house_alliances,
+        &blocked.team_script_vm,
+        &blocked.houses,
+        &blocked.map,
+        &blocked.trigger_runtime,
+        blocked.path_batch.is_some(),
+        &mut blocked.approach_threat_memos,
+        &mut blocked.approach_batch,
+        &rules,
+        None,
+        &[mover_k],
+        &[0],
+    );
+    // Park a blocker tank on the previously chosen cell before commit.
+    let _blocker = blocked
+        .spawn_object_at_height("TANK", "Americans", chosen_cell.0, chosen_cell.1, 0, 0, &rules)
+        .expect("blocker");
+    blocked.approach_target(mover_k, &rules, None, &mut FrameEffects::default());
+    let final_nav = blocked
+        .substrate
+        .entities
+        .get(mover_k)
+        .unwrap()
+        .navigation
+        .nav_com();
+    assert_ne!(
+        final_nav,
+        Some(NavTargetRef::Cell {
+            rx: chosen_cell.0,
+            ry: chosen_cell.1
+        }),
+        "batched approach must reject a chosen cell that became occupied"
+    );
+}
+
+/// If an earlier ring candidate was occupied at batch time (`skipped_for_raw_occ`)
+/// and later vacates before commit, `take_validated_batched_approach` must reject
+/// the stale second-choice plan and pick the newly vacated first-choice cell.
+#[test]
+fn batched_approach_rejects_second_choice_when_first_candidate_vacates() {
+    let rules = tank_rules();
+    let setup = || {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D5B02);
+        let mover = sim
+            .spawn_object_at_height("TANK", "Americans", 4, 10, 0, 0, &rules)
+            .expect("mover");
+        let enemy = sim
+            .spawn_object_at_height("TANK", "Russians", 20, 10, 0, 0, &rules)
+            .expect("enemy");
+        let actor = sim.substrate.entities.get_mut(mover).unwrap();
+        actor
+            .attack_target
+            .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+        actor
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        (sim, mover, enemy)
+    };
+    let (mut probe, mover_p, _) = setup();
+    probe.approach_target(mover_p, &rules, None, &mut FrameEffects::default());
+    let first_cell = match probe
+        .substrate
+        .entities
+        .get(mover_p)
+        .unwrap()
+        .navigation
+        .nav_com()
+        .expect("first choice")
+    {
+        NavTargetRef::Cell { rx, ry } => (rx, ry),
+        other => panic!("expected cell nav target, got {other:?}"),
+    };
+
+    // Park a blocker on `first_cell`, run batch so the planner skips it and picks
+    // a second-choice cell, then vacate `first_cell` before commit.
+    let (mut sim, mover, _) = setup();
+    let blocker = sim
+        .spawn_object_at_height("TANK", "Americans", first_cell.0, first_cell.1, 0, 0, &rules)
+        .expect("blocker");
+    sim.batch_path_searches();
+    answer_batched_approaches(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.trigger_runtime,
+        sim.path_batch.is_some(),
+        &mut sim.approach_threat_memos,
+        &mut sim.approach_batch,
+        &rules,
+        None,
+        &[mover],
+        &[0],
+    );
+    assert!(!sim.approach_batch.is_empty());
+    // Vacate `first_cell` by clearing blocker's raw occupation bits.
+    sim.substrate
+        .raw_cell_occupation
+        .clear_ground(first_cell.0, first_cell.1, 0xFF);
+    let _ = blocker;
+    sim.approach_target(mover, &rules, None, &mut FrameEffects::default());
+    assert_eq!(
+        sim.substrate.entities.get(mover).unwrap().navigation.nav_com(),
+        Some(NavTargetRef::Cell {
+            rx: first_cell.0,
+            ry: first_cell.1,
+        }),
+        "batched approach must recompute and take the vacated first-choice cell"
+    );
 }

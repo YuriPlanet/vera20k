@@ -390,9 +390,13 @@ impl AppAudioRuntime {
     /// `AudioSystem406F70`: service Sound4041D0, Vox752760, then Theme7209D0
     /// behind one process gate. Device completion/refill is serviced on every
     /// call. Each consumer retains draws on the same Main886B88 cell.
+    /// `tick_ms` is the paced start of the Main_Tick whose pump this is
+    /// (`sim_tick::pump_audio_service`); the gate measures it instead of
+    /// `wall_ms`, which still times the service itself.
     pub(crate) fn service_audio(
         &mut self,
         wall_ms: u64,
+        tick_ms: Option<u64>,
         paused: bool,
         assets: Option<&AssetManager>,
         catalog: Option<&crate::app::process_assets::ProcessAudioCatalog>,
@@ -402,7 +406,7 @@ impl AppAudioRuntime {
         let retained = main.clone();
         let mut draw_main =
             crate::audio::sfx::PlaybackDraws::new(move |low, high| retained.ranged(low, high));
-        if !self.service_clock.admit(wall_ms) {
+        if !self.service_clock.admit(tick_ms.unwrap_or(wall_ms)) {
             return;
         }
         let Some(assets) = assets else {
@@ -751,6 +755,10 @@ impl AppAudioRuntime {
 }
 
 #[cfg(all(test, tests_app))]
+#[path = "audio_runtime_theme_tests.rs"]
+mod theme_tests;
+
+#[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
 
@@ -876,13 +884,47 @@ mod tests {
         };
         let frontend = crate::sim::rng::MainRng::new(1);
         let mut main = crate::app::state::process_main_draws(&frontend);
-        runtime.service_audio(100, false, Some(&assets), None, &mut main);
+        runtime.service_audio(100, None, false, Some(&assets), None, &mut main);
         assert!(!runtime.service_clock.admit(100));
-        runtime.service_audio(133, false, Some(&assets), None, &mut main);
+        runtime.service_audio(133, None, false, Some(&assets), None, &mut main);
         assert!(
             runtime.service_clock.admit(134),
             "the denied call did not reset the gate"
         );
+    }
+
+    /// Main_Tick's pump measures the gate at its tick's paced start, not at
+    /// the pass that runs it (`sim_tick::pump_audio_service`): ticks 32 ms
+    /// apart do not both pass, even when their passes ran 34 ms apart.
+    #[test]
+    fn main_tick_pump_measures_its_tick_start_not_its_pass() {
+        let assets = empty_assets("tick-gate");
+        let mut runtime = AppAudioRuntime {
+            theme: ThemeRuntime::default(),
+            service_clock: AudioServiceClock::default(),
+            music_player: None,
+            sfx_player: None,
+            launcher_audio_available: true,
+            theme_startup_suppressed: false,
+            master_groups: Default::default(),
+            restore_muted: false,
+        };
+        let frontend = crate::sim::rng::MainRng::new(1);
+        let mut main = crate::app::state::process_main_draws(&frontend);
+        // Passes at 117, 151 and 184 run ticks that started at 100, 132, 164.
+        for (pass_ms, tick_ms) in [(117, 100), (151, 132), (184, 164)] {
+            runtime.service_audio(
+                pass_ms,
+                Some(tick_ms),
+                false,
+                Some(&assets),
+                None,
+                &mut main,
+            );
+        }
+        // Only the ticks at 100 and 164 passed: the gate stands at 164.
+        assert!(!runtime.service_clock.admit(197));
+        assert!(runtime.service_clock.admit(198));
     }
 
     #[test]

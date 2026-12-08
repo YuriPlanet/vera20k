@@ -54,12 +54,12 @@ fn response_world(frame: u32, attacker_at: (u16, u16)) -> Simulation {
 
 /// The victim building (1) calls for help against the attacker (2).
 fn respond(sim: &mut Simulation, rules: &RuleSet) {
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     respond_to_base_attack(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
+        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
         &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
@@ -211,7 +211,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
         }],
         0,
     );
-    *sim.scenario_rng = SimRng::new(0x0405);
+    sim.scenario_rng = SimRng::new(0x0405);
     let rng_before = sim.scenario_rng.logical_state();
 
     respond(&mut sim, &rules);
@@ -296,8 +296,8 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
         .unwrap();
         let mut sim = response_world(41, (5, 5));
         let terrain = native::terrain(input);
-        *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
-        *sim.map.resolved_terrain = Some(terrain);
+        sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+        sim.map.resolved_terrain = Some(terrain);
         sim.set_playfield_bounds_for_test(Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
         ));
@@ -313,7 +313,7 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             .entities
             .insert(native::candidate(input, 3, "DEFENDER"));
         let seed = 0x708080;
-        *sim.scenario_rng = SimRng::new(seed);
+        sim.scenario_rng = SimRng::new(seed);
         let mut expected_rng = SimRng::new(seed);
         let reachable = row["output"]["reachable"].as_bool().unwrap();
         let recruits = reachable && (infantry || !victim_is_slave);
@@ -382,8 +382,8 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
     let mut sim = response_world(41, (5, 5));
     let input = &row["input"];
     let terrain = native::terrain(input);
-    *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+    sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
     ));
@@ -442,7 +442,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
         }],
         0,
     );
-    *sim.scenario_rng = SimRng::new(0x708080);
+    sim.scenario_rng = SimRng::new(0x708080);
 
     respond(&mut sim, &rules);
 
@@ -513,7 +513,7 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
             cell.slope_type = supplied["slope"].as_u64().unwrap() as u8;
             cell.bridge_facts.raw_flags = supplied["flags"].as_u64().unwrap() as u32;
         }
-        *sim.map.zone_grid = Some(native::zones(terrain, row).into());
+        sim.map.zone_grid = Some(native::zones(terrain, row).into());
         sim.set_playfield_bounds_for_test(Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
         ));
@@ -622,8 +622,8 @@ fn defender_answers(ra2: bool, defender: &str) -> bool {
     let mut sim = response_world(41, (5, 5));
     let input = &row["input"];
     let terrain = native::terrain(input);
-    *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+    sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
     ));
@@ -634,7 +634,7 @@ fn defender_answers(ra2: bool, defender: &str) -> bool {
     let mut candidate = native::candidate(input, 3, "DEFENDER");
     candidate.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(candidate);
-    *sim.scenario_rng = SimRng::new(0x708080);
+    sim.scenario_rng = SimRng::new(0x708080);
     respond(&mut sim, &rules);
     sim.substrate
         .entities

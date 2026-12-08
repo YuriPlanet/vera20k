@@ -96,6 +96,8 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 /// `owed_visits` are the visits its sleep still owes it (`world::idle_sleep`).
 pub(super) fn hash_entity_owed(
     entity: &GameEntity,
+    hot: crate::sim::entity_store::HotRow,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
     owed_visits: u32,
@@ -129,7 +131,7 @@ pub(super) fn hash_entity_owed(
     // timer and the `TechnoClass+0x1CC/+0x1D0` drain link pair.
     // All three drive future wallet writes, so a divergence here
     // desyncs credits; every object carries them.
-    entity.produce_cash.timer().hash(hasher);
+    hot.produce_cash().timer().hash(hasher);
     // Ares' upgrade timers fold once any was started, so other buildings
     // hash as earlier schemas did.
     if entity.seldom.ares.cash_upgrade_timers != <[crate::sim::timer::CdTimer; 3]>::default() {
@@ -218,7 +220,7 @@ pub(super) fn hash_entity_owed(
     // One retained native+F8/+FC/+100/+108/+10C/+110 clock, shared
     // by Infantry, harvest/unload and Building animation receivers.
     b"techno-stage-v264".hash(hasher);
-    entity.native_stage().hash(hasher);
+    hot.stage().hash(hasher);
     entity.native_crush_immunity().hash(hasher);
     b"building-body-v277".hash(hasher);
     entity.hash_building_body(hasher);
@@ -245,6 +247,21 @@ pub(super) fn hash_entity_owed(
             .wh_anim_remaining_creation_interval
             .hash_state(hasher);
     }
+    // Phobos AutoDeath's countdown, owner-change latch and the
+    // PassengerDeletion countdown all decide future deaths or damage.
+    // Default timers and a clear latch add no bytes, as earlier streams.
+    if entity.auto_death_timer() != Default::default() {
+        b"phobos-auto-death-timer-v1".hash(hasher);
+        entity.auto_death_timer().hash(hasher);
+    }
+    if entity.seldom.should_be_dead.is_set() {
+        b"phobos-should-be-dead-v1".hash(hasher);
+        true.hash(hasher);
+    }
+    if entity.passenger_deletion_timer() != Default::default() {
+        b"phobos-passenger-deletion-timer-v1".hash(hasher);
+        entity.passenger_deletion_timer().hash(hasher);
+    }
     if entity.tracking_facts().naval_combatant() {
         // Retained across reload: later Remove_Tracking must use the same
         // Naval/Passengers admission as construction, even while in limbo.
@@ -260,7 +277,7 @@ pub(super) fn hash_entity_owed(
         latches.hash(hasher);
     }
     entity.native_unique_id().hash(hasher);
-    if let Some(manager) = entity.slave_manager() {
+    if let Some(manager) = slave_managers.get(entity.stable_id()) {
         b"slave-manager-v209".hash(hasher);
         manager.hash(hasher);
     }
@@ -303,7 +320,7 @@ pub(super) fn hash_entity_owed(
     // position query: ordinary movement is promote-only while
     // teleport and Set_Clipped_LocalSize own exact demotions.
     entity.in_playfield().hash(hasher);
-    entity.move_sound.is_active().hash(hasher);
+    hot.move_sound().is_active().hash(hasher);
     entity.crash.is_crashing().hash(hasher);
     entity.crash.seen().hash(hasher);
     if !entity.sinking.is_default() {
@@ -314,7 +331,7 @@ pub(super) fn hash_entity_owed(
     if entity.seldom.on_carryall.get() {
         b"foot-on-carryall-v1".hash(hasher);
     }
-    entity.move_sound.countdown().hash(hasher);
+    hot.move_sound().countdown().hash(hasher);
     entity.position.rx().hash(hasher);
     entity.position.ry().hash(hasher);
     entity.position.z().hash(hasher);
@@ -335,14 +352,14 @@ pub(super) fn hash_entity_owed(
         b"barrel-elevation-v1".hash(hasher);
         entity.barrel_elevation().hash(hasher);
     }
-    entity.body_frame_counter.get().hash(hasher);
-    if entity.unit_firing_counter.get() != -1 {
+    hot.body_frame_counter().get().hash(hasher);
+    if hot.unit_firing_counter().get() != -1 {
         b"unit-firing-counter-v1".hash(hasher);
-        entity.unit_firing_counter.hash(hasher);
+        hot.unit_firing_counter().hash(hasher);
     }
-    if entity.unit_death_counter.running() {
+    if hot.unit_death_counter().running() {
         b"unit-death-counter-v1".hash(hasher);
-        entity.unit_death_counter.hash(hasher);
+        hot.unit_death_counter().hash(hasher);
     }
     if !entity.building.tesla_charge.is_default() {
         b"building-tesla-charge-v1".hash(hasher);
@@ -467,7 +484,6 @@ pub(super) fn hash_entity_owed(
         entity.seldom.ares.ares_self_heal_combat.hash(hasher);
     }
     entity.hash_attach_effects(hasher);
-    #[cfg(feature = "phobos")]
     entity.hash_phobos_attach_effects(hasher);
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
@@ -497,7 +513,7 @@ pub(super) fn hash_entity_owed(
         entity.initial_owner().hash(hasher);
     }
     entity.health.current().hash(hasher);
-    entity.estimated_health.get().hash(hasher);
+    hot.estimated_health().get().hash(hasher);
     entity.type_ref().hash(hasher);
     (entity.category() as u8).hash(hasher);
     // Keep the stock name encoding used before Foundation became an enum.
@@ -564,6 +580,12 @@ pub(super) fn hash_entity_owed(
         b"attached-firepower-v1".hash(hasher);
         entity.firepower_multiplier().bits().hash(hasher);
     }
+    // VERA's Upgrade Crate Limit counts, folded only once one is taken.
+    if entity.seldom.crate_multipliers.has_levels() {
+        b"upgrade-crate-levels-v1".hash(hasher);
+        entity.seldom.crate_multipliers.levels().hash(hasher);
+        entity.seldom.crate_multipliers.extra_levels().hash(hasher);
+    }
     entity.berserk.hash(hasher);
     entity
         .seldom
@@ -584,8 +606,8 @@ pub(super) fn hash_entity_owed(
     }
     b"base-defense-response-v1".hash(hasher);
     entity.seldom.base_defense_response.hash(hasher);
-    entity.mover_facts.regular_crusher().hash(hasher);
-    entity.mover_facts.drive_accelerates().hash(hasher);
+    hot.mover_facts().regular_crusher().hash(hasher);
+    hot.mover_facts().drive_accelerates().hash(hasher);
     entity.damage_fires.is_active().hash(hasher);
     entity.damage_fires.anim_ids().hash(hasher);
     entity.seldom.sight.range().hash(hasher);
@@ -620,7 +642,7 @@ pub(super) fn hash_entity_owed(
     // Techno+508 is a retained contribution, not recomputed live
     // ThreatPosed. Some(0) differs from constructor-uninitialized None:
     // a later removal must not read an invented constructor value.
-    if let Some(value) = entity.cached_spatial_threat() {
+    if let Some(value) = hot.cached_spatial_threat().get() {
         b"techno-spatial-threat-v1".hash(hasher);
         value.hash(hasher);
     }
@@ -649,7 +671,7 @@ pub(super) fn hash_entity_owed(
         entity.flight_attitude.hash(hasher);
     }
     entity.foot_speed.crate_multiplier().hash(hasher);
-    entity.foot_occupation_enabled().hash(hasher);
+    hot.foot_occupation_enabled().get().hash(hasher);
     entity.lift.swap_active().hash(hasher);
     // The Magnetron's links and drop (Techno+2AC/+2B0/+427/+428) and
     // the warp or drop credit house (Techno+42C) are clear outside a
@@ -1005,7 +1027,7 @@ pub(super) fn hash_entity_owed(
     // pool always folds a tag plus its spawn type and mode — but the
     // invariant is "no known aliasing", not "aliasing is impossible".
     entity.seldom.airstrike.hash_state(hasher);
-    entity.airstrike_tint.hash_state(hasher);
+    hot.airstrike_tint().hash_state(hasher);
     if entity.seldom.type_facts.spawned_non_missile_aircraft() {
         b"spawned-non-missile-aircraft".hash(hasher);
     }
@@ -1042,7 +1064,7 @@ pub(super) fn hash_entity_owed(
     // TemporalImUsing (+274) and TemporalTargetingMe (+278). Objects
     // with neither fold nothing, so worlds without a Temporal firer
     // keep their hashes.
-    if entity.temporal != crate::sim::temporal::TemporalState::default() {
+    if *entity.temporal != crate::sim::temporal::TemporalState::default() {
         0x274_u32.hash(hasher);
         entity.temporal.hash(hasher);
     }
@@ -1053,7 +1075,7 @@ pub(super) fn hash_entity_owed(
     }
     // Gattling stage, value and report latch (+140, +144, +4B8); an
     // object that never spun folds nothing.
-    if entity.gattling != crate::sim::combat::gattling::GattlingState::default() {
+    if *entity.gattling != crate::sim::combat::gattling::GattlingState::default() {
         0x140_u32.hash(hasher);
         entity.gattling.hash(hasher);
     }
@@ -1061,7 +1083,7 @@ pub(super) fn hash_entity_owed(
     // playback request until idle, even if no source exists. No other
     // folded field reproduces that history. The armed default folds
     // nothing, so a building that never turned keeps its prior hash stream.
-    if !entity.turret_rotate_latch.is_armed() {
+    if !hot.turret_rotate_latch().is_armed() {
         b"turret-rotate-latch-v1".hash(hasher);
     }
     // Techno+4F8, the deploy-voice suppression, is left out: only voice
@@ -1097,13 +1119,13 @@ pub(super) fn hash_entity_owed(
         post.hash(hasher);
     }
     entity.seldom.removal_facts.occupier().hash(hasher);
-    entity.passive_scan.timer().hash(hasher);
+    hot.passive_scan().timer().hash(hasher);
     // Passive-acquire bookkeeping. `passively_acquired_target` gates
     // the stale-target drop and the off-mission clear, so a
     // divergence here changes future targets; the scan-frame stamp
     // rides along in the same block.
-    entity.passive_scan.last_scan_frame().hash(hasher);
-    entity.passive_scan.acquired().hash(hasher);
+    hot.passive_scan().last_scan_frame().hash(hasher);
+    hot.passive_scan().acquired().hash(hasher);
     entity.hash_distributed_fire(hasher);
     // Foot688 changes the next scan's topology/radius. Constructor
     // false preserves earlier streams; the retained true state is an

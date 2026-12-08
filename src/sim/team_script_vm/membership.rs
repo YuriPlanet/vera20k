@@ -374,6 +374,7 @@ pub(crate) fn team_add_member(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -434,7 +435,7 @@ pub(crate) fn team_add_member(
         playfield_bounds,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         voxel_anims,
         interner,
         type_tech_levels,
@@ -467,6 +468,7 @@ pub(crate) fn team_join_member(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -543,6 +545,7 @@ pub(crate) fn team_join_member(
             occupancy,
             raw_occupation,
             &*entities,
+            slave_managers,
             voxel_anims,
             interner,
             type_tech_levels,
@@ -794,6 +797,7 @@ pub(super) fn team_recruit(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entity_store: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -812,12 +816,11 @@ pub(super) fn team_recruit(
     team_id: u64,
     slot: usize,
     walks: &mut RecruitWalks,
+    mut prep: Option<&mut super::parallel_team::TeamPassPrep>,
     rules: &RuleSet,
-) -> bool {
+) -> Option<u64> {
     let vm = &*teams;
-    let Some(team) = vm.teams.get(&team_id) else {
-        return false;
-    };
+    let team = vm.teams.get(&team_id)?;
     let waypoint = team
         .team_type_id
         .and_then(|id| vm.team_type_ini.get(&id))
@@ -843,11 +846,9 @@ pub(super) fn team_recruit(
         origin = [center.x, center.y];
     }
     let entries = vm.task_force_entries(team);
-    let Some(&entry) = entries.get(slot) else {
-        return false;
-    };
+    let &entry = entries.get(slot)?;
     if !entry_short(entry.count, team.slot_counts[slot]) {
-        return false;
+        return None;
     }
     let group = vm.team_group(team);
     let recruiter = team
@@ -856,7 +857,7 @@ pub(super) fn team_recruit(
         .is_some_and(|metadata| metadata.recruiter);
     let class = EntityCategory::from(entry.member_type.category);
     if class == EntityCategory::Structure {
-        return false;
+        return None;
     }
     // VERA walks only the team's house's objects of the class, in the
     // same order. Another house's object can neither win nor move the
@@ -912,7 +913,35 @@ pub(super) fn team_recruit(
         )
         .is_some()
     };
-    let winner = if let Some(typed) = walks.typed(class, owned) {
+    let winner = if let Some(preindexed) = prep.as_deref_mut().and_then(|prep| {
+        prep.recruit_candidates(
+            team.owner,
+            class,
+            entries,
+            entry.member_type,
+            entities,
+            occupancy,
+            raw_occupation,
+        )
+    }) {
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || preindexed
+                    .iter()
+                    .copied()
+                    .eq(owned.iter().filter_map(|&id| weigh(id, entities.get(id)?))),
+            "parallel recruit index disagrees with live owned_ids walk"
+        );
+        recruit_pick(
+            preindexed,
+            origin,
+            group,
+            recruiter,
+            can_add,
+            rules.ares(),
+            session.map_exceeds_original_size(),
+        )
+    } else if let Some(typed) = walks.typed(class, owned) {
         debug_assert!(
             !crate::sim::touch_log::live_read_check_enabled()
                 || typed.iter().copied().eq(entities
@@ -960,9 +989,7 @@ pub(super) fn team_recruit(
         }
         winner
     };
-    let Some(winner) = winner else {
-        return false;
-    };
+    let winner = winner?;
     team_member_clear_target(
         &*entity_store,
         &mut *call_follow_ups,
@@ -977,11 +1004,12 @@ pub(super) fn team_recruit(
         winner,
         rules,
     );
-    team_add_member(
+    let added = team_add_member(
         playfield_bounds,
         occupancy,
         raw_occupation,
         &mut *entity_store,
+        slave_managers,
         &mut *call_follow_ups,
         voxel_anims,
         interner,
@@ -1002,7 +1030,7 @@ pub(super) fn team_recruit(
         false,
         rules,
     );
-    true
+    added.then_some(winner)
 }
 
 /// `TeamClass::~TeamClass @ 0x006E8DE0`, reached through the scalar
@@ -1091,6 +1119,7 @@ pub(crate) fn destroy_teams_of_type(
 /// world caller, which applies them before its responder scan.
 pub(crate) fn suspend_teams_for_base_defense(
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     call_follow_ups: &mut CallFollowUps,
     session: &ScenarioSession,
     object_placement_scope: &ObjectPlacementScope,
@@ -1152,7 +1181,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
+            &mut self.substrate.entities, &mut self.substrate.slave_managers,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -1191,7 +1220,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
+            &mut self.substrate.entities, &mut self.substrate.slave_managers,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.type_tech_levels,

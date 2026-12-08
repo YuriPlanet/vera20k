@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Shared native palette conversion: 00556090 -> 007DE200 (active MMX565),
 // row LUT 00420140. Sources and executable oracle are cited in palette_light.rs.
 // Source colours here are encoded: the palette's bytes over 255. Tile, palette
@@ -49,12 +53,21 @@ fn native_light_word(encoded: vec3f, light: vec4u, index: u32, a: u32) -> u32 {
     let word = native_palette_word(rgb, index, light, a);
     return native_colour_word(word, index, light);
 }
+// The byte the retail surface presents for a 5- or 6-bit channel value:
+// rounded, less the codebook's step (`palette_light::retail_low_bits`).
+fn retail_byte5(i: u32) -> u32 {
+    return (i * 255u + 15u) / 31u - ((RETAIL_FIVE_LOW >> i) & 1u);
+}
+fn retail_byte6(i: u32) -> u32 {
+    let bits = select(RETAIL_SIX_LOW.x, RETAIL_SIX_LOW.y, i >= 32u) >> (i & 31u);
+    return (i * 255u + 31u) / 63u - (bits & 1u);
+}
 // The linear colour whose encoding is what the retail surface presents for an
-// RGB565 word. `shader_source` decodes these tables once.
+// RGB565 word. Computed, not looked up: see `palette_light::shader_source`.
 fn retail_linear(word: u32) -> vec3f {
-    let five = RETAIL_FIVE_LINEAR;
-    return vec3f(five[(word >> 11u) & 31u], RETAIL_SIX_LINEAR[(word >> 5u) & 63u],
-                 five[word & 31u]);
+    let bytes = vec3u(retail_byte5((word >> 11u) & 31u), retail_byte6((word >> 5u) & 63u),
+                      retail_byte5(word & 31u));
+    return srgb_decode(vec3f(bytes) / 255.0);
 }
 fn resolve_palette(encoded: vec3f, tint: vec3f, light: vec4u, index: u32, a: u32) -> vec3f {
     if light.x >> 24u == 0u {

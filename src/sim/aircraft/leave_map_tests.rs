@@ -86,7 +86,7 @@ fn world(row: &Value) -> Simulation {
     }
     let mut sim = Simulation::with_seed(0);
     sim.substrate.entities.insert(plane);
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     let playfield = &row["playfield"];
     sim.set_playfield_bounds_for_test(Some(PlayfieldBounds {
         base: int(&playfield["base"]),
@@ -178,7 +178,8 @@ fn removal_releases_the_planes_sounds() {
     // the excluded flight that reached this boundary is not being replayed.
     plane.position = position;
     plane.set_in_playfield(flag(&row, "in_playfield"));
-    plane.move_sound = crate::sim::world::MoveSoundState::from_raw_for_test(true, 3);
+    *sim.substrate.entities.move_sound_mut_for_test(1).unwrap() =
+        crate::sim::world::MoveSoundState::from_raw_for_test(true, 3);
     assert!(aircraft_may_leave_map(
         sim.playfield_bounds(),
         &sim.substrate.entities,
@@ -217,14 +218,7 @@ fn removal_releases_the_planes_sounds() {
             .iter()
             .any(|event| { matches!(event, SimSoundEvent::ObjectSoundReleased { owner: 1 }) })
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .move_sound
-            .is_active()
-    );
+    assert!(sim.substrate.entities.move_sound(1).unwrap().is_active());
     sim.process_pending_delete();
     assert!(
         sim.sound_events

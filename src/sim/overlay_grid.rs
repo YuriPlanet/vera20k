@@ -88,6 +88,54 @@ impl OverlayCell {
     }
 }
 
+/// Per-overlay-ID cell counts and 256-bit presence mask for O(1) map-wide
+/// wall/crate checks. Derived cache; never serialized or hashed.
+#[derive(Debug, Clone)]
+struct OverlayPresence {
+    counts: [u32; 256],
+    present_ids: [u64; 4],
+}
+
+impl Default for OverlayPresence {
+    fn default() -> Self {
+        Self {
+            counts: [0; 256],
+            present_ids: [0; 4],
+        }
+    }
+}
+
+impl OverlayPresence {
+    #[inline]
+    fn add(&mut self, id: u8) {
+        let idx = usize::from(id);
+        self.counts[idx] += 1;
+        self.present_ids[idx >> 6] |= 1u64 << (idx & 63);
+    }
+
+    #[inline]
+    fn remove(&mut self, id: u8) -> bool {
+        let idx = usize::from(id);
+        let Some(next) = self.counts[idx].checked_sub(1) else {
+            return false;
+        };
+        self.counts[idx] = next;
+        if next == 0 {
+            self.present_ids[idx >> 6] &= !(1u64 << (idx & 63));
+        }
+        true
+    }
+
+    #[inline]
+    fn matches_mask(&self, mask: &[u64; 4]) -> bool {
+        ((self.present_ids[0] & mask[0])
+            | (self.present_ids[1] & mask[1])
+            | (self.present_ids[2] & mask[2])
+            | (self.present_ids[3] & mask[3]))
+            != 0
+    }
+}
+
 /// Mutable overlay state grid — seeded from map [OverlayPack] at init,
 /// mutated during gameplay by ore growth, wall damage, bridge damage.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -102,6 +150,11 @@ pub struct OverlayGrid {
     retained_neighbor_counts: crate::util::synced::ChunkedVec<u8>,
     #[serde(skip, default)]
     foot_neighbor_changes: crate::sim::cell_neighbors::NeighborCountChanges,
+    /// Derived overlay-ID presence counts and bitmask for O(1) wall/crate
+    /// checks. `None` after deserialization or `cell_mut_for_test` (answers
+    /// conservatively `true`). Never serialized or hashed.
+    #[serde(skip, default)]
+    presence: Option<Box<OverlayPresence>>,
     /// Cells mutated this tick — drained by Simulation's end-of-frame finalizer
     /// before the authoritative hash. Not part of game state; never serialized.
     #[serde(skip, default)]
@@ -153,6 +206,7 @@ impl OverlayGrid {
             cells: crate::util::synced::ChunkedVec::filled(OverlayCell::default(), count),
             retained_neighbor_counts: crate::util::synced::ChunkedVec::filled(0u8, count),
             foot_neighbor_changes: Default::default(),
+            presence: Some(Box::default()),
             dirty_cells: Vec::new(),
             #[cfg(test)]
             mutation_epoch: 0,
@@ -179,13 +233,20 @@ impl OverlayGrid {
             expected,
             "finalized wall-neighbor plane shape"
         );
+        let mut presence = Box::new(OverlayPresence::default());
         let cells = finalized
             .into_iter()
-            .map(|cell| OverlayCell {
-                overlay_id: cell.overlay_id(),
-                overlay_data: cell.state(),
-                wall_owner: None,
-                rubble_building_type: None,
+            .map(|cell| {
+                let overlay_id = cell.overlay_id();
+                if let Some(id) = overlay_id {
+                    presence.add(id);
+                }
+                OverlayCell {
+                    overlay_id,
+                    overlay_data: cell.state(),
+                    wall_owner: None,
+                    rubble_building_type: None,
+                }
             })
             .collect::<Vec<_>>();
         Self {
@@ -194,6 +255,7 @@ impl OverlayGrid {
             cells: cells.into(),
             retained_neighbor_counts: retained_neighbor_counts.into(),
             foot_neighbor_changes: Default::default(),
+            presence: Some(presence),
             dirty_cells: Vec::new(),
             #[cfg(test)]
             mutation_epoch: 0,
@@ -201,6 +263,51 @@ impl OverlayGrid {
             removed_render_cells: Vec::new(),
             synchronous_navigation_cells: Vec::new(),
         }
+    }
+
+    /// Monotonic counter bumped on every write to `self.cells`. Never
+    /// serialized or hashed.
+    #[inline]
+    pub(crate) fn cell_writes(&self) -> u64 {
+        self.cells.writes()
+    }
+
+    #[inline]
+    fn note_overlay_change(&mut self, old: Option<u8>, new: Option<u8>) {
+        if old == new {
+            return;
+        }
+        let Some(presence) = self.presence.as_deref_mut() else {
+            return;
+        };
+        if let Some(prev) = old
+            && !presence.remove(prev)
+        {
+            self.presence = None;
+            return;
+        }
+        if let Some(next) = new {
+            presence.add(next);
+        }
+    }
+
+    /// Whether any cell currently holds a `Wall=yes` overlay. Conservatively
+    /// answers `true` if presence tracking was invalidated (e.g. after save
+    /// deserialization or `cell_mut_for_test`).
+    #[inline]
+    pub fn has_any_wall(&self, registry: &OverlayTypeRegistry) -> bool {
+        self.presence
+            .as_deref()
+            .is_none_or(|p| p.matches_mask(registry.wall_mask()))
+    }
+
+    /// Whether any cell currently holds a `Wall=yes` or `Crate=yes` overlay.
+    /// Conservatively answers `true` if presence tracking was invalidated.
+    #[inline]
+    pub fn has_any_wall_or_crate(&self, registry: &OverlayTypeRegistry) -> bool {
+        self.presence
+            .as_deref()
+            .is_none_or(|p| p.matches_mask(registry.wall_or_crate_mask()))
     }
 
     /// Borrow the exact live CellClass identity/state pair for one load-time
@@ -240,9 +347,12 @@ impl OverlayGrid {
         let Some(index) = index_of(self.width, self.height, rx, ry) else {
             return false;
         };
+        let old = self.cells[index].overlay_id;
+        let new = finalized.overlay_id();
         let cell = &mut self.cells[index];
-        cell.overlay_id = finalized.overlay_id();
+        cell.overlay_id = new;
         cell.overlay_data = finalized.state();
+        self.note_overlay_change(old, new);
         true
     }
 
@@ -252,12 +362,14 @@ impl OverlayGrid {
         let mut grid = Self::new(width, height);
         for entry in entries {
             if let Some(idx) = index_of(width, height, entry.rx, entry.ry) {
+                let old = grid.cells[idx].overlay_id;
                 grid.cells[idx] = OverlayCell {
                     overlay_id: Some(entry.overlay_id),
                     overlay_data: entry.frame,
                     wall_owner: None,
                     rubble_building_type: None,
                 };
+                grid.note_overlay_change(old, Some(entry.overlay_id));
             }
         }
         grid
@@ -314,7 +426,9 @@ impl OverlayGrid {
         let mut grid = Self::new(width, height);
         for entry in entries {
             if let Some(index) = terrain.index(entry.rx, entry.ry) {
+                let old = grid.cells[index].overlay_id;
                 grid.cells[index].overlay_id = Some(entry.overlay_id);
+                grid.note_overlay_change(old, Some(entry.overlay_id));
             }
         }
         if data.is_present() {
@@ -364,6 +478,7 @@ impl OverlayGrid {
     #[cfg(any(test, feature = "test-support"))]
     pub fn cell_mut_for_test(&mut self, rx: u16, ry: u16) -> &mut OverlayCell {
         self.bump_mutation_epoch();
+        self.presence = None;
         let idx =
             index_of(self.width, self.height, rx, ry).expect("OverlayGrid::cell_mut out of bounds");
         &mut self.cells[idx]
@@ -377,7 +492,9 @@ impl OverlayGrid {
         self.bump_mutation_epoch();
         let idx = index_of(self.width, self.height, rx, ry)
             .expect("OverlayGrid::clear_cell_silently out of bounds");
+        let old = self.cells[idx].overlay_id;
         self.cells[idx] = OverlayCell::default();
+        self.note_overlay_change(old, None);
     }
 
     /// Update only CellClass's bridge-overlay identity.
@@ -391,10 +508,12 @@ impl OverlayGrid {
             return false;
         };
         let overlay_id = (overlay_byte != u8::MAX).then_some(overlay_byte);
-        if self.cells[idx].overlay_id == overlay_id {
+        let old = self.cells[idx].overlay_id;
+        if old == overlay_id {
             return false;
         }
         self.cells[idx].overlay_id = overlay_id;
+        self.note_overlay_change(old, overlay_id);
         true
     }
 
@@ -434,8 +553,34 @@ impl OverlayGrid {
         add: bool,
     ) {
         self.bump_mutation_epoch();
-        let counts = &mut self.retained_neighbor_counts;
         let terrain = terrain.expect("retained neighbor counts need native CellClass lookup");
+        // Around an interior source each probe's lookup finds the real cell
+        // its coordinate gives, without a side effect, so its counter's
+        // index is the source's plus the step.
+        if let (Ok(x), Ok(y)) = (u16::try_from(source.0), u16::try_from(source.1))
+            && (self.width, self.height) == (terrain.width(), terrain.height())
+            && terrain
+                .interior_cells()
+                .is_some_and(|interior| interior.contains((x, y)))
+        {
+            let index = usize::from(y) * usize::from(self.width) + usize::from(x);
+            for (dx, dy) in DIRECTION_DELTAS {
+                let step = dy as isize * self.width as isize + dx as isize;
+                self.adjust_foot_neighbor_count(index.wrapping_add_signed(step), add);
+            }
+            return;
+        }
+        self.adjust_foot_neighbors_by_lookup(terrain, source, add);
+    }
+
+    /// [`Self::adjust_foot_neighbor_source`]'s eight probes, each through
+    /// the native lookup.
+    fn adjust_foot_neighbors_by_lookup(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        source: (i16, i16),
+        add: bool,
+    ) {
         for (dx, dy) in DIRECTION_DELTAS {
             let target = native_runtime_overlay_cell_lookup(
                 self.width,
@@ -447,20 +592,26 @@ impl OverlayGrid {
             match target {
                 Some(NativeRuntimeOverlayCell::Real(x, y)) => {
                     let index = usize::from(y) * usize::from(self.width) + usize::from(x);
-                    counts[index] = if add {
-                        counts[index].wrapping_add(1)
-                    } else {
-                        counts[index].wrapping_sub(1)
-                    };
-                    if !self.foot_neighbor_changes.record(index, add) {
-                        self.wall_plane_epoch = self.wall_plane_epoch.wrapping_add(1);
-                    }
+                    self.adjust_foot_neighbor_count(index, add);
                 }
                 Some(NativeRuntimeOverlayCell::Dummy) => {
                     terrain.shared_cell_dummy().adjust_neighbor_count(add)
                 }
                 None => unreachable!("native lookup always yields CellClass"),
             }
+        }
+    }
+
+    /// One Foot source's probe of the real cell at `index`.
+    fn adjust_foot_neighbor_count(&mut self, index: usize, add: bool) {
+        let count = &mut self.retained_neighbor_counts[index];
+        *count = if add {
+            count.wrapping_add(1)
+        } else {
+            count.wrapping_sub(1)
+        };
+        if !self.foot_neighbor_changes.record(index, add) {
+            self.wall_plane_epoch = self.wall_plane_epoch.wrapping_add(1);
         }
     }
 
@@ -583,6 +734,7 @@ impl OverlayGrid {
         let idx = index_of(self.width, self.height, rx, ry)?;
         let prev = self.cells[idx].overlay_id;
         self.cells[idx] = OverlayCell::default();
+        self.note_overlay_change(prev, None);
         self.dirty_cells.push((rx, ry));
         prev
     }
@@ -591,12 +743,14 @@ impl OverlayGrid {
     pub fn place_overlay(&mut self, rx: u16, ry: u16, overlay_id: u8, data: u8) {
         self.bump_mutation_epoch();
         if let Some(idx) = index_of(self.width, self.height, rx, ry) {
+            let prev = self.cells[idx].overlay_id;
             self.cells[idx] = OverlayCell {
                 overlay_id: Some(overlay_id),
                 overlay_data: data,
                 wall_owner: None,
                 rubble_building_type: None,
             };
+            self.note_overlay_change(prev, Some(overlay_id));
             self.dirty_cells.push((rx, ry));
         }
     }
@@ -679,11 +833,13 @@ impl OverlayGrid {
     ) -> Option<usize> {
         let idx = index_of(self.width, self.height, rx, ry)?;
         registry.flags(overlay_id)?;
+        let prev = self.cells[idx].overlay_id;
         let cell = &mut self.cells[idx];
         cell.overlay_id = Some(overlay_id);
         if let Some(overlay_data) = overlay_data {
             cell.overlay_data = overlay_data;
         }
+        self.note_overlay_change(prev, Some(overlay_id));
         self.dirty_cells.push((rx, ry));
         if let Some(terrain) = resolved_terrain {
             terrain.set_runtime_overlay_bridge_identity(rx, ry, overlay_id);
@@ -721,28 +877,12 @@ impl OverlayGrid {
         let Some(idx) = index_of(self.width, self.height, rx, ry) else {
             return false;
         };
+        let prev = self.cells[idx].overlay_id;
         self.cells[idx].overlay_id = None;
         self.cells[idx].overlay_data = 0;
+        self.note_overlay_change(prev, None);
         self.removed_render_cells.push((rx, ry));
         true
-    }
-
-    /// CellLoad483BE0 clears literal179/242, independently of Rules crate-image
-    /// pointers or lobby options. Loading emits no runtime dirty/recalc receipt.
-    pub(crate) fn reset_crate_fields_after_user_load(
-        &mut self,
-        cells: impl Iterator<Item = (u16, u16)>,
-    ) {
-        for (rx, ry) in cells {
-            let Some(index) = index_of(self.width, self.height, rx, ry) else {
-                continue;
-            };
-            let cell = &mut self.cells[index];
-            if matches!(cell.overlay_id, Some(179 | 242)) {
-                cell.overlay_id = None;
-                cell.overlay_data = 0;
-            }
-        }
     }
 
     /// Drain the coordinates whose overlay identity was erased without a
@@ -791,7 +931,9 @@ impl OverlayGrid {
         let Some(idx) = index_of(self.width, self.height, rx, ry) else {
             return false;
         };
+        let prev = self.cells[idx].overlay_id;
         self.cells[idx].overlay_id = None;
+        self.note_overlay_change(prev, None);
         self.removed_render_cells.push((rx, ry));
         true
     }
@@ -809,13 +951,15 @@ impl OverlayGrid {
         let Some(idx) = index_of(self.width, self.height, rx, ry) else {
             return false;
         };
-        if self.cells[idx].overlay_id.is_none() {
+        let prev = self.cells[idx].overlay_id;
+        if prev.is_none() {
             return false;
         }
         self.bump_mutation_epoch();
         self.cells[idx].overlay_id = None;
         self.cells[idx].overlay_data = 0;
         self.cells[idx].rubble_building_type = None;
+        self.note_overlay_change(prev, None);
         self.removed_render_cells.push((rx, ry));
         // A coordinate outside the native allocation resolves to the shared
         // dummy, which clears its own identity and state.
@@ -909,12 +1053,14 @@ impl OverlayGrid {
     pub(crate) fn stamp_wall_identity(&mut self, rx: u16, ry: u16, overlay_id: u8, data: u8) {
         self.bump_mutation_epoch();
         if let Some(idx) = index_of(self.width, self.height, rx, ry) {
+            let prev = self.cells[idx].overlay_id;
             self.cells[idx] = OverlayCell {
                 overlay_id: Some(overlay_id),
                 overlay_data: data,
                 wall_owner: None,
                 rubble_building_type: None,
             };
+            self.note_overlay_change(prev, Some(overlay_id));
             self.dirty_cells.push((rx, ry));
         }
     }
@@ -933,6 +1079,7 @@ impl OverlayGrid {
         let prev = self.cells[idx].overlay_id;
         self.cells[idx].overlay_id = None;
         self.cells[idx].overlay_data = 0;
+        self.note_overlay_change(prev, None);
         self.dirty_cells.push((rx, ry));
         prev
     }
@@ -2183,6 +2330,7 @@ impl OverlayGrid {
             wall_plane_epoch,
             removed_render_cells,
             synchronous_navigation_cells,
+            presence,
         } = self;
         mirror.width = *width;
         mirror.height = *height;
@@ -2192,6 +2340,7 @@ impl OverlayGrid {
             .foot_neighbor_changes
             .clone_from(foot_neighbor_changes);
         mirror.dirty_cells.clone_from(dirty_cells);
+        mirror.presence.clone_from(presence);
         #[cfg(test)]
         {
             mirror.mutation_epoch = *mutation_epoch;
@@ -2246,6 +2395,67 @@ mod tests {
         assert_eq!(grid.cell(0, 0).wall_owner, owner);
         assert!(grid.pending_dirty_cells().is_empty());
         assert_eq!(grid.take_removed_render_cells(), vec![(0, 0)]);
+    }
+
+    /// The probes around an interior source reach the counters the native
+    /// lookups reach, in the same order, on a holed terrain too: the counts,
+    /// the change journal, the wall epoch and the shared Dummy agree.
+    #[test]
+    fn interior_foot_probes_match_the_native_lookups() {
+        use crate::map::resolved_terrain::test_flat_cell;
+        let (width, height) = (9u16, 7u16);
+        let terrain = || {
+            let mut terrain = ResolvedTerrainGrid::from_cells(
+                width,
+                height,
+                (0..height)
+                    .flat_map(|y| (0..width).map(move |x| test_flat_cell(x, y)))
+                    .collect(),
+            );
+            let allocated: Vec<_> = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .filter(|&cell| cell != (5, 3))
+                .collect();
+            terrain.test_set_native_allocated_cells(&allocated);
+            terrain
+        };
+        let (probed, looked_up) = (terrain(), terrain());
+        assert!(
+            probed
+                .interior_cells()
+                .is_some_and(|interior| interior.contains((2, 2)) && !interior.contains((4, 3)))
+        );
+        let mut fast = OverlayGrid::new(width, height);
+        let mut slow = OverlayGrid::new(width, height);
+        for add in [true, false, true] {
+            for y in -1..=height as i16 {
+                for x in -1..=width as i16 {
+                    fast.adjust_foot_neighbor_source(Some(&probed), (x, y), add);
+                    slow.bump_mutation_epoch();
+                    slow.adjust_foot_neighbors_by_lookup(&looked_up, (x, y), add);
+                }
+            }
+        }
+        assert_eq!(
+            fast.retained_neighbor_counts().to_vec(),
+            slow.retained_neighbor_counts().to_vec()
+        );
+        let journal = |grid: &OverlayGrid| {
+            grid.foot_neighbor_changes_since(0)
+                .map(|changes| changes.collect::<Vec<_>>())
+        };
+        assert_eq!(journal(&fast), journal(&slow));
+        assert_eq!(fast.foot_neighbor_revision(), slow.foot_neighbor_revision());
+        assert_eq!(fast.blocker_plane_epoch(), slow.blocker_plane_epoch());
+        assert_eq!(fast.mutation_epoch, slow.mutation_epoch);
+        assert_eq!(
+            probed.shared_cell_dummy().neighbor_count(),
+            looked_up.shared_cell_dummy().neighbor_count()
+        );
+        assert_eq!(
+            probed.dummy_cell_requested_coord(),
+            looked_up.dummy_cell_requested_coord()
+        );
     }
 
     #[test]
@@ -2826,5 +3036,73 @@ NoUseTileLandType=no
         );
         assert_eq!(grid.cell(5, 5).overlay_id, Some(gasand));
         assert_eq!(grid.cell(5, 5).overlay_data, 0x00);
+    }
+
+    #[test]
+    fn overlay_presence_tracks_walls_and_crates_and_falls_back_conservatively() {
+        use crate::rules::ini_parser::IniFile;
+
+        let ini = IniFile::from_str(&format!(
+            "[OverlayTypes]\n\
+             2=GAWALL\n\
+             102=TIB01\n\
+             240=CRATE\n\
+             [GAWALL]\nWall=yes\nStrength=300\n\
+             [TIB01]\nTiberium=yes\n\
+             [CRATE]\nCrate=yes\n\
+             {}",
+            crate::map::resolved_terrain::TEST_RETAIL_CLEAR_INI
+        ));
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let wall = registry.id_for_name("GAWALL").unwrap();
+        let ore = registry.id_for_name("TIB01").unwrap();
+        let crate_id = registry.id_for_name("CRATE").unwrap();
+
+        let mut grid = OverlayGrid::new(8, 8);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
+
+        // Non-wall, non-crate overlay keeps both false.
+        grid.place_overlay(1, 1, ore, 5);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
+
+        // Crate flips wall-or-crate only.
+        grid.place_overlay(2, 2, crate_id, 0);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(grid.has_any_wall_or_crate(&registry));
+
+        // Wall flips both; replacing it with ore clears has_any_wall.
+        grid.place_overlay(3, 3, wall, 0);
+        assert!(grid.has_any_wall(&registry));
+        assert!(grid.has_any_wall_or_crate(&registry));
+        grid.place_overlay(3, 3, ore, 2);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(grid.has_any_wall_or_crate(&registry));
+
+        // Clearing the crate returns both to false.
+        assert!(grid.clear_crate_mark_fields(2, 2));
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
+
+        // Mirror sync preserves exact presence state.
+        let mut mirror = OverlayGrid::new(8, 8);
+        grid.place_overlay(4, 4, wall, 0);
+        grid.sync_into(&mut mirror);
+        assert!(mirror.has_any_wall(&registry));
+        grid.clear_overlay(4, 4);
+        grid.sync_into(&mut mirror);
+        assert!(!mirror.has_any_wall(&registry));
+        assert!(!mirror.has_any_wall_or_crate(&registry));
+
+        // Raw test mutation and deserialization conservatively report true.
+        let bytes = crate::util::save_codec::serialize(&grid).unwrap();
+        let restored: OverlayGrid = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(restored.has_any_wall(&registry));
+        assert!(restored.has_any_wall_or_crate(&registry));
+
+        let _ = grid.cell_mut_for_test(0, 0);
+        assert!(grid.has_any_wall(&registry));
+        assert!(grid.has_any_wall_or_crate(&registry));
     }
 }

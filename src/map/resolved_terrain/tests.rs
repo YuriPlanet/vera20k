@@ -16,12 +16,12 @@ use crate::map::tube_facts::TubeSource;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::terrain_rules::TerrainRules;
-use crate::sim::rng::SimRng;
+use crate::util::native_random::TestStream;
 use crate::util::save_codec;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-struct Gsi0404AssetDirectory(PathBuf);
+pub struct Gsi0404AssetDirectory(PathBuf);
 
 impl Gsi0404AssetDirectory {
     fn new() -> Self {
@@ -99,7 +99,7 @@ fn gsi_04_04_asset_manager_with_loose_tmp(
     (directory, manager)
 }
 
-fn gsi_04_02_last_tiles_tmp_bytes(
+pub fn gsi_04_02_last_tiles_tmp_bytes(
     terrain_type: u8,
     radar_left: [u8; 3],
     radar_right: [u8; 3],
@@ -121,7 +121,7 @@ fn gsi_04_02_last_tiles_tmp_bytes(
     data
 }
 
-fn gsi_04_02_last_tiles_theater() -> TheaterData {
+pub fn gsi_04_02_last_tiles_theater() -> TheaterData {
     synthetic_lat_theater_from_ini(
         b"[General]\nRoughTile=2\nClearToRoughLat=3\n\
           [TileSet0000]\nTilesInSet=3\nFileName=base\nSetName=Clear\n\
@@ -131,7 +131,7 @@ fn gsi_04_02_last_tiles_theater() -> TheaterData {
     )
 }
 
-fn gsi_04_02_asset_manager_with_loose_tmps(
+pub fn gsi_04_02_asset_manager_with_loose_tmps(
     files: &[(&str, &[u8])],
 ) -> (Gsi0404AssetDirectory, AssetManager) {
     let directory = Gsi0404AssetDirectory::new();
@@ -164,7 +164,7 @@ fn gsi_04_02_asset_manager_with_loose_tmps(
     (directory, manager)
 }
 
-fn make_map(
+pub fn make_map(
     cells: Vec<MapCell>,
     overlays: Vec<OverlayEntry>,
     terrain_objects: Vec<TerrainObject>,
@@ -204,8 +204,6 @@ fn make_map(
 
 mod cliff_back_tests;
 mod grid_allocation_tests;
-mod land_rows_tests;
-mod load_fill_tests;
 mod overlay_land_tests;
 mod tile_anims_tests;
 mod tile_presentation_tests;
@@ -240,7 +238,7 @@ fn synthetic_theater_with_wood_bridge_set() -> TheaterData {
     }
 }
 
-fn synthetic_theater_from_ini(ini: &[u8]) -> TheaterData {
+pub fn synthetic_theater_from_ini(ini: &[u8]) -> TheaterData {
     let lookup = crate::map::theater::parse_tileset_ini(ini, "tem").unwrap();
     let empty_palette = crate::assets::pal_file::Palette::from_bytes(&[0u8; 768])
         .expect("768-byte zero palette parses");

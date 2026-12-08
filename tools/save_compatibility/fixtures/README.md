@@ -56,6 +56,13 @@ and executes the saved command before it accepts the fixture.
 | `derelict-manager-stores.sav` | `f62cad1ae` (derelict power and manager stores) | `skirmish` |
 | `ra2-ai-4a3b3ab31.sav` | `4a3b3ab31` (RA2 Mode base defense values, derelict power and manager stores) | `skirmish` |
 | `main-4ffbf189b5.sav` | `4ffbf189b5` (Phobos airstrike marker owner, PR #5688) | `skirmish` |
+| `main-a91ae1cbb3.sav` | `a91ae1cbb3` (Phobos AlternateFLH weapon offsets, PR #5731) | `skirmish` |
+| `main-9b32d6cbd2.sav` | `9b32d6cbd2` (Phobos custom radiation types, PR #5764) | `skirmish` |
+| `main-f5624a8ba.sav` | `f5624a8bac` (Phobos AutoDeath and PassengerDeletion, PR #5835) | `skirmish` |
+| `main-2fa56e65b.sav` | `2fa56e65b` (Phobos Mission.Move team scripts, PR #5813) | `skirmish` |
+| `main-ccccbcf1d.sav` | `ccccbcf1d3` (Upgrade Crate Limit, PR #5876) | `skirmish` |
+| `main-26715e34e.sav` | `26715e34ea` (Extra Upgrade Crates, PR #5884) | `skirmish` |
+| `main-5c39b4800.sav` | `5c39b4800` (Phobos AttachEffect runtime switch) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -118,7 +125,26 @@ envelope manager stores, layout `0xAF527369`. Both are in PR #5673: fetch
 `pull/5673/head` before checking either out. The airstrike marker-owner writer
 `4ffbf189b5` adds the marker owner to the saved airstrike state, layout
 `0xFA6F5E61`; it is the first writer after `4a3b3ab31` that changes the current
-snapshot layout.
+snapshot layout. The Phobos AlternateFLH writer `a91ae1cbb3` adds the sixth
+`AlternateFLH5` port, UnitType extra-turret fields and `AlternateFLH` ART gates
+to `WeaponOffsets` (PR #5731), layout `0x9F613D16`. The Phobos custom radiation
+writer `9b32d6cbd2` keys active radiation sites by identity and records each
+site's cells (`RadiationStateWire` and `RadSite.id`), and stores Phobos'
+fallback Houses in every build (`Projectile.phobos_firer_house` and
+`ProjectilePayload.source_house`), PR #5764, layout `0x914E4CE9`. The Phobos
+DigitalDisplay and AutoDeath writer `f5624a8bac` stores each Techno's shield,
+AutoDeath and PassengerDeletion clocks, `ShouldBeDead`, exit-revert latch and
+first-placement flag (`Seldom`), the scenario's AutoDeath collection, each
+House's limbo counts, each anim's invoker and each DigitalDisplay type's shape
+history, PR #5835, layout `0x84A0D500`. Older objects convert with both clocks
+unstarted, as a new object's, and with no shield, death verdict or first
+placement. The Phobos Mission.Move writer `2fa56e65b` stores each House's
+`OnlyTargetHouseEnemy` override with its resolved flag, and each team script's
+`CloseEnough` distance and `MoveMissionEndStatus` (PR #5813), layout
+`0xE22F31C7`. The AttachEffect runtime-switch writer `5c39b4800` stores each
+Techno's AttachEffect list and no longer stores its derived stat cache, layout
+`0xE3A9F9AE`. An older object converts with an empty list; the cache defaults to
+identity and is rebuilt from the list on its next update.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

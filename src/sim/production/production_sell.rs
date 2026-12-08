@@ -717,10 +717,11 @@ pub(crate) fn begin_selling(
         entity.bind_building_sell_rate(sell_rate);
     }
     entity.install_building_down(route);
-    if rules.npatch_fixes() {
-        // NPatch (NPExt item 73, #2970): the sale takes the Selling mission
-        // now, but the gattling report loop would otherwise survive until
-        // stage 2's limbo.
+    // VERA improvement (`[General] StopSoldGattlingSound=`, default true) and
+    // NPatch (NPExt item 73, #2970): the sale takes the Selling mission now,
+    // so release the gattling report loop immediately instead of waiting for
+    // stage 2's limbo.
+    if rules.npatch_fixes() || rules.general.stop_sold_gattling_sound {
         gattling_stop_sale_loop(&mut substrate.entities, sounds, id);
     }
 }
@@ -923,7 +924,7 @@ pub fn sell_stage_zero(
         //44AA3D..44AA9F: only a different archived Cell with LandType5
         //and a SlaveManager enters the building arm. Blank goals stay literal.
         let recall = sim.entities().get(id).is_some_and(|building| {
-            if building.slave_manager().is_none() {
+            if sim.substrate.slave_managers.get(id).is_none() {
                 return false;
             }
             let Some(crate::sim::combat::TargetKind::Cell(x, y)) = building.archive_target() else {
@@ -1136,7 +1137,7 @@ pub(crate) fn sell_stage_one(
         spawned
     };
     let now = sim.session.binary_frame() as i32;
-    if let Some(building) = sim.substrate.entities.get_mut(id) {
+    if let Some((building, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
         let mut status = building.mission.handler_state();
         if building.building_down() {
             // Ares 3.0 BuildingClass_Mi_Selling_Crew (1005C530, hook
@@ -1145,7 +1146,7 @@ pub(crate) fn sell_stage_one(
             if rules.ares_form() {
                 building.building.no_survivor.mark();
             }
-            building.begin_building_pack_up_stage_two(&mut status, now);
+            building.begin_building_pack_up_stage_two(stage, &mut status, now);
         }
         building.mission.set_handler_state(status);
     }

@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** A camera stick outside the battlefield, which keeps single-finger box select available. */
 internal class HudCamera(context: Context, private val pan: (Float, Float) -> Unit) : View(context) {
@@ -31,6 +32,20 @@ internal class HudCamera(context: Context, private val pan: (Float, Float) -> Un
     init {
         contentDescription = context.getString(R.string.hud_camera)
         isClickable = true
+    }
+
+    fun updateLabels(localized: Context) {
+        contentDescription = localized.getString(R.string.hud_camera)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // View.onMeasure's getDefaultSize expands AT_MOST (WRAP_CONTENT) to the
+        // parent's full bounds; report the stick's 76 dp intrinsic size instead.
+        val size = (76 * resources.displayMetrics.density).roundToInt()
+        setMeasuredDimension(
+            resolveSize(size, widthMeasureSpec),
+            resolveSize(size, heightMeasureSpec),
+        )
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

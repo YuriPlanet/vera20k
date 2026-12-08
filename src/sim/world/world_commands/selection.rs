@@ -184,14 +184,7 @@ pub fn local_takes_rally_point_with(
 /// whatever those trigger actions change.
 pub(super) fn deselect_omitted_snapshot_members(entities: &mut EntityStore, stable_ids: &[u64]) {
     let requested: BTreeSet<u64> = stable_ids.iter().copied().collect();
-    entities.for_each_entry_mut(
-        |_| true,
-        |entry| {
-            if !requested.contains(&entry.id()) {
-                entry.into_mut().seldom.selection.deselect();
-            }
-        },
-    );
+    entities.deselect_where_without_waking(|id| requested.contains(&id), |_| {});
 }
 
 impl Simulation {
@@ -241,11 +234,12 @@ pub fn object_is_selectable(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return true;
     };
-    // NPExt item 15 / hook ext173 (0x5F6C5C -> 0xC2D1DB): an Aircraft whose
+    // VERA improvement (`[General] UnselectableSpawnedAircraft=`, default true)
+    // and NPExt item 15 / hook ext173 (0x5F6C5C -> 0xC2D1DB): an Aircraft whose
     // type holds Spawned=yes (TechnoType+0xD54) never joins the selection.
     // Stock's ObjectClass::CanBeSelected reads only Selectable=;
     // TechnoClass::IsControllable already refuses its orders.
-    if rules.npatch_fixes()
+    if (rules.npatch_fixes() || rules.general.unselectable_spawned_aircraft)
         && entity.category() == crate::map::entities::EntityCategory::Aircraft
         && object.spawned
     {
@@ -424,8 +418,8 @@ pub(crate) fn object_deselect(
     lifecycle_outputs: &mut crate::sim::world::FrameChannel<crate::sim::world::LifecycleOutput>,
     stable_id: u64,
 ) {
-    if let Some(entity) = entities.get_mut(stable_id) {
-        deselect_entity(entity, &mut *lifecycle_outputs);
+    if entities.set_selected_without_waking(stable_id, false) == Some(true) {
+        lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::FollowReleased { stable_id });
     }
 }
 
@@ -501,17 +495,21 @@ fn object_select(
         if first.is_some_and(|first| {
             select_unselects_all(&*entities, session, houses, first, stable_id)
         }) {
-            // Deselect writes only the visited object and the output
-            // channel, so the store is walked in place, in id order.
+            // Deselect writes only the visited object's client-local selection
+            // and the output channel, so the store is walked in place, in id
+            // order, without waking sleeping/steady/quiet entities.
             let outputs = &mut *lifecycle_outputs;
-            entities
-                .for_each_entry_mut(|_| true, |entry| deselect_entity(entry.into_mut(), outputs));
+            entities.deselect_where_without_waking(
+                |_| false,
+                |stable_id| {
+                    outputs.emit(crate::sim::world::LifecycleOutput::FollowReleased { stable_id });
+                },
+            );
         }
     }
-    let Some(entity) = entities.get_mut(stable_id) else {
+    if entities.set_selected_without_waking(stable_id, true).is_none() {
         return false;
-    };
-    entity.seldom.selection.select();
+    }
     if logic {
         lifecycle_outputs.emit(super::super::LifecycleOutput::ObjectSelected { stable_id });
     }
@@ -643,19 +641,6 @@ pub(crate) fn techno_select_voice(
         sounds.emit(SimSoundEvent::UnitVoiceRequested {
             owner: stable_id,
             sound_id,
-        });
-    }
-}
-
-/// [`Simulation::object_deselect`] on an entity already handed out.
-fn deselect_entity(
-    entity: &mut crate::sim::game_entity::GameEntity,
-    outputs: &mut crate::sim::world::FrameChannel<crate::sim::world::LifecycleOutput>,
-) {
-    if entity.seldom.selection.is_selected() {
-        entity.seldom.selection.deselect();
-        outputs.emit(crate::sim::world::LifecycleOutput::FollowReleased {
-            stable_id: entity.stable_id(),
         });
     }
 }

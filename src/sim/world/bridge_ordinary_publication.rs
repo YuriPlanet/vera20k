@@ -287,6 +287,10 @@ impl OrdinaryRepairHost for LiveOrdinary<'_, '_> {
 }
 
 impl OrdinaryDamageHost for LiveOrdinary<'_, '_> {
+    fn collapse_detached_spans(&self) -> bool {
+        self.live.rules.general.collapse_detached_bridges
+    }
+
     fn notify_span(&mut self, first: CellCoord, end: CellCoord) -> Result<(), String> {
         crate::sim::bridge_state::rim::visit_span_cells(first, end, |point| {
             let cell = self.live.lookup(point);

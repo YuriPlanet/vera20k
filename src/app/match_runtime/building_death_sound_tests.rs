@@ -486,6 +486,7 @@ fn history(
             }
             audio.service_audio(
                 wall_ms,
+                None,
                 false,
                 Some(assets),
                 Some(catalog),
@@ -551,6 +552,7 @@ fn history(
                 let (_, draws) = trace_draws(|| {
                     audio.service_audio(
                         wall_ms + pass * 34,
+                        None,
                         false,
                         Some(assets),
                         Some(catalog),

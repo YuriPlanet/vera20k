@@ -149,7 +149,7 @@ fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
         "vel_forwards": word("forward_velocity_bits"),
     }))
     .unwrap();
-    sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(prior);
+    sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(Box::new(prior));
     sim.object_ai_visit_one(victim, Some(&rules), &mut ObjectAiCtx::default());
     assert!(
         sim.substrate.entities.get(victim).is_none_or(|entity| {
@@ -182,14 +182,28 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
         sim.for_each_live_object(|sim, id| {
             if id == caller {
                 assert!(sim.foot_crash(victim, None, &rules, &mut FrameEffects::default()));
-                let rocking = sim.substrate.entities.get(victim).unwrap().rocking.unwrap();
+                let rocking = *sim
+                    .substrate
+                    .entities
+                    .get(victim)
+                    .unwrap()
+                    .rocking
+                    .as_deref()
+                    .unwrap();
                 rates = Some((rocking.vel_sideways(), rocking.vel_forwards()));
             }
             sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
         });
         let rates = rates.unwrap();
         assert!(rates.0 != SimFixed::ZERO || rates.1 != SimFixed::ZERO);
-        let rocking = sim.substrate.entities.get(victim).unwrap().rocking.unwrap();
+        let rocking = *sim
+            .substrate
+            .entities
+            .get(victim)
+            .unwrap()
+            .rocking
+            .as_deref()
+            .unwrap();
         let expected = if earlier {
             rates
         } else {
@@ -200,10 +214,17 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
             expected,
             "earlier={earlier}: never retroactively visit the new crash"
         );
-        let session = &mut *sim.session;
+        let session = &mut sim.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
         sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
-        let rocking = sim.substrate.entities.get(victim).unwrap().rocking.unwrap();
+        let rocking = *sim
+            .substrate
+            .entities
+            .get(victim)
+            .unwrap()
+            .rocking
+            .as_deref()
+            .unwrap();
         assert_eq!(
             (rocking.angle_sideways(), rocking.angle_forwards()),
             (expected.0 + rates.0, expected.1 + rates.1),
@@ -220,7 +241,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
         let (mut sim, mut rules, _, victim) = rocking_phase_fixture();
         let mut rocking = RockingState::default();
         rocking.set_angle_sideways(SimFixed::lit("0.1"));
-        sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(rocking);
+        sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(Box::new(rocking));
         match gate {
             "unloaded" => {
                 // Replacing ART invalidates the previously supplied model.
@@ -246,7 +267,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                     .entities
                     .get_mut(victim)
                     .unwrap()
-                    .low_bridge_tube_state = Some(LowBridgeTubeMovementState::for_test(
+                    .low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
                     TubeId(0),
                     0,
                     DriveCoord {
@@ -254,7 +275,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                         y: 5 * 256 + 128,
                         z: 0,
                     },
-                ));
+                )));
             }
             "limbo" => {
                 sim.techno_limbo_with_context(victim, super::super::UninitContext::new(&rules));
@@ -285,6 +306,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                 .get(victim)
                 .unwrap()
                 .rocking
+                .as_ref()
                 .unwrap()
                 .angle_sideways(),
             SimFixed::lit("0.1"),
@@ -536,8 +558,12 @@ fn insert_scannable(
     e.set_category_for_test(category);
     e.mission
         .apply_test_fixture(fixture_with_current(&e.mission, MissionType::Guard));
-    e.passive_scan.timer_mut_for_test().clear(); // due now
     entities.insert(e);
+    entities
+        .passive_scan_mut_for_test(id)
+        .unwrap()
+        .timer_mut_for_test()
+        .clear(); // due now
 }
 
 /// `TechnoClass::AI_Update @ 0x006F9F0D..0x006F9F6E`: a berserk object
@@ -730,11 +756,14 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
     let rules = move_cadence_rules();
     let mut unit = entity_of(1, EntityCategory::Unit);
     unit.attack_target.set_for_test(Some(TargetKind::Entity(2)));
-    unit.passive_scan
-        .set_passively_acquired_target_for_test(true);
     unit.seldom.weapon_burst.complete_shot(2);
     commit_due_mission(&mut unit.mission, MissionType::Move, 0);
     register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(1)
+        .unwrap()
+        .set_passively_acquired_target_for_test(true);
     let before_rng = sim.scenario_rng.logical_state();
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
@@ -748,7 +777,7 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
         entity.attack_target.target().is_none(),
         "Assign_Target(NULL) on arrival"
     );
-    assert!(!entity.passive_scan.acquired());
+    assert!(!sim.substrate.entities.passive_scan(1).unwrap().acquired());
     // Ares TechnoClass_SetTarget_Burst (1005D320, hook 0x6FCF53) keeps
     // the burst word through Assign_Target(NULL).
     assert_eq!(entity.seldom.weapon_burst.index(), i32::from(rules.ares()));
@@ -910,7 +939,7 @@ fn host_promotes_before_the_shared_native_mission_counter() {
         // destination exists; promotion and the counter are already final.
         assert_eq!(e.mission.mission_start_frame(), 7);
         assert_eq!(
-            i64::from(e.mission.ai_counter()),
+            i64::from(sim.substrate.entities.mission_ai_counter(1).unwrap()),
             native["seed0"]["first_tick"]["mission_visit_count"]
                 .as_i64()
                 .unwrap(),
@@ -978,7 +1007,7 @@ fn save_load_round_trip_trusts_serialized_mission() {
     );
     // Native in-scenario load resets Scenario RNG; isolate MissionCom
     // persistence by comparing against that same post-load baseline.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let hash_before = sim.state_hash();
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);

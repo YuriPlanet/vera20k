@@ -75,7 +75,6 @@ fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health
         5,
         false,
     );
-    entity.estimated_health = EstimatedHealth::from_raw(health);
     entity.lifecycle.set_object_alive_for_test(true);
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(true);
@@ -87,9 +86,15 @@ fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health
         .set_discovered_by_current_house_for_test(true);
     entity.set_in_playfield(true);
     entity.building_art.set_actually_placed_for_test(true);
-    entity.finish_building_construction_for_test();
     mission(&mut entity, MissionType::Guard as i32, -1);
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(id);
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(id)
+        .unwrap() = EstimatedHealth::from_raw(health);
     append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     Simulation::sample_building_health_for_house_update(
         &mut sim.substrate,
@@ -130,7 +135,7 @@ fn fixture(radar: bool) -> (Simulation, RuleSet, InternedId) {
     // The reused native fixture supplies an unseeded zero Main buffer and
     // seeds Scenario31 through the original seeder. Adopt the Main prior
     // through the existing serialized RNG owner, without a new RNG codec.
-    *sim.main_rng = serde_json::from_value(json!({
+    sim.main_rng = serde_json::from_value(json!({
         "disabled": 0, "index_a": 0, "index_b": 0, "state": vec![0u32; 250],
     }))
     .unwrap();

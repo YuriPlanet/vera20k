@@ -132,7 +132,7 @@ fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -357,7 +357,7 @@ fn assert_retail_wall_fire_profile(
     );
     let initial_hash = scene.sim().state_hash();
     let owner = scene.sim().session.current_house().unwrap();
-    let orders: Vec<_> = profile["commands"]
+    let mut orders: Vec<_> = profile["commands"]
         .as_array()
         .unwrap()
         .iter()
@@ -370,6 +370,19 @@ fn assert_retail_wall_fire_profile(
             )
         })
         .collect();
+    if wall_name == "GAWALL" {
+        // Aim the ordinary attack order at (33,89), the wall cell beside the
+        // profile's own (33,88). Other Houses' play draws the Scenario stream
+        // before the wall's damage rolls, and since refused steps re-path in
+        // the same frame (`path_batch`) the profile's own cell falls to its
+        // neighbour's PostDestructionWallCleanup (0x00480630), which keeps
+        // the tank's Cell target (see the loop below).
+        for order in &mut orders {
+            if let Command::ForceAttackCell { target_ry, .. } = &mut order.payload {
+                *target_ry = 89;
+            }
+        }
+    }
     let (attacker_id, source) = orders
         .iter()
         .find_map(|order| match order.payload {
@@ -680,6 +693,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
                             .get(1376)
                             .unwrap()
                             .rocking
+                            .as_ref()
                             .map_or(0, |r| r.native_bits()[3]),
                         0,
                         "recoil follows sound/damage"
@@ -1122,9 +1136,9 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             assert_cell(sim, expected, &neighbor_domain);
         }
         let seed = case["input"]["seed"].as_u64().unwrap();
-        *sim.scenario_rng = SimRng::new(seed);
-        *sim.main_rng = SimRng::new(seed);
-        *sim.mapgen_rng = SimRng::new(seed);
+        sim.scenario_rng = SimRng::new(seed);
+        sim.main_rng = SimRng::new(seed);
+        sim.mapgen_rng = SimRng::new(seed);
         assert_eq!(rng(sim), case["initial"]["rng"]);
         if case.get("construction").is_none() {
             sim.dirty_cells.take_radar();
@@ -1400,7 +1414,7 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         {
             crossed_before_callback = true;
         }
-        if let Some(rocking) = actor.rocking {
+        if let Some(ref rocking) = actor.rocking {
             tilted |= rocking.native_bits()[3] & 0x8000_0000 != 0;
         }
         for (index, &(x, y)) in cells.iter().enumerate() {

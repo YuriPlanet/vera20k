@@ -30,6 +30,9 @@ pub struct OfficialRuleset {
 }
 
 impl OfficialRuleset {
+    const YR_ROOTS: [&str; 3] = ["rulesmd.ini", "artmd.ini", "aimd.ini"];
+    const RA2_ROOTS: [&str; 3] = ["rules.ini", "art.ini", "ai.ini"];
+
     pub fn manifest(&self) -> RoomIniManifest {
         RoomIniManifest {
             source_sha256: self.source_sha256.clone(),
@@ -37,8 +40,25 @@ impl OfficialRuleset {
         }
     }
 
-    fn names(mode: &str) -> [String; 5] {
-        ["rulesmd.ini", "artmd.ini", "aimd.ini", mode, "langrule.ini"].map(str::to_ascii_lowercase)
+    fn roots(&self) -> Result<[&'static str; 3]> {
+        match self.files[0].as_ref().map(|file| file.name.as_str()) {
+            Some("rulesmd.ini") => Ok(Self::YR_ROOTS),
+            Some("rules.ini") => Ok(Self::RA2_ROOTS),
+            _ => anyhow::bail!("invalid official gameplay INI"),
+        }
+    }
+
+    fn names(&self, mode: &str) -> Result<[String; 5]> {
+        let [rules, art, ai] = self.roots()?;
+        Ok([rules, art, ai, mode, "langrule.ini"].map(str::to_ascii_lowercase))
+    }
+
+    pub fn matches_gameplay_roots(&self, roots: &crate::util::ini_roots::IniRoots) -> bool {
+        self.roots().is_ok_and(|[rules, art, ai]| {
+            roots.rules().eq_ignore_ascii_case(rules)
+                && roots.art().eq_ignore_ascii_case(art)
+                && roots.ai().eq_ignore_ascii_case(ai)
+        })
     }
 
     pub fn validate(&self, mode: &str) -> Result<()> {
@@ -52,7 +72,7 @@ impl OfficialRuleset {
                 && self.manifest().valid(),
             "invalid official ruleset"
         );
-        let names = Self::names(mode);
+        let names = self.names(mode)?;
         let mut size = 0usize;
         for (i, (file, name)) in self.files.iter().zip(names).enumerate() {
             if let Some(file) = file {
@@ -78,6 +98,7 @@ impl OfficialRuleset {
 
     pub fn local_pack(&self, assets: &AssetManager, mode: &str) -> Result<Option<RoomIniPack>> {
         self.validate(mode)?;
+        let names = self.names(mode)?;
         let retail = ShippedInis::new(assets);
         let mut roots = [None, None, None, None, None];
         for (i, file) in self.files.iter().enumerate() {
@@ -106,7 +127,7 @@ impl OfficialRuleset {
         }
         let bytes = serde_json::to_vec(&Sources {
             version: 1,
-            names: Self::names(mode),
+            names,
             roots,
             includes: Default::default(),
             mod_rules: false,
@@ -121,12 +142,13 @@ impl OfficialRuleset {
 
     pub fn verify_download(&self, bytes: &[u8], mode: &str) -> Result<RoomIniPack> {
         self.validate(mode)?;
+        let names = self.names(mode)?;
         let manifest = self.manifest();
         manifest.verify(bytes)?;
         let sources: Sources = serde_json::from_slice(bytes)?;
         ensure!(
             sources.version == 1
-                && sources.names == Self::names(mode)
+                && sources.names == names
                 && !sources.mod_rules
                 && sources.includes.is_empty(),
             "unexpected official rules sources"

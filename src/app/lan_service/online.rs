@@ -262,6 +262,7 @@ pub(crate) fn begin_direct_spawn(
         process_assets,
         launch,
         super::match_runtime::session::NetworkReturnContext::LanLobby,
+        None,
     )?;
     for (name, peer) in names.iter().zip(&direct.peers) {
         if let Some(endpoint) = peer {

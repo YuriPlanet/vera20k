@@ -54,7 +54,14 @@ const CAMEO_TIP_MONEY_FORMAT: &str = "TXT_MONEY_FORMAT_2";
 /// engine's `__LINE__` values.
 const TIP_LABEL_SCROLL_UP: &str = "Tip:ScrollUp";
 const TIP_LABEL_SCROLL_DOWN: &str = "Tip:ScrollDown";
-const TIP_LABELS_TAB: [&str; 4] = ["Tip:Tab1", "Tip:Tab2", "Tip:Tab3", "Tip:Tab4"];
+const TIP_LABELS_TAB: [&str; 6] = [
+    "Tip:Tab1",
+    "Tip:Tab2",
+    "Tip:Tab3",
+    "Tip:Tab4",
+    "VERA:TipTabAircraft",
+    "VERA:TipTabNaval",
+];
 /// CSF label for the parenthesised suffix on a disabled tab/scroll tip.
 const TIP_LABEL_DISABLED: &str = "Tip:Disabled";
 /// Suffix shape for a disabled tab/scroll tip. Unlike the words, this format
@@ -1016,7 +1023,8 @@ pub(crate) fn build_tooltip_instances(
     let Some(tip) = match_state.match_presentation.tooltips.active() else {
         return (Vec::new(), Vec::new(), Vec::new());
     };
-    if frontend.screen != GameScreen::InGame {
+    let place = crate::app::presentation::field_parts::layout(&match_state.match_presentation);
+    if frontend.screen != GameScreen::InGame || !place.shows_tooltip {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     // gamemd draws the tip in the current sidebar text colour, so the same
@@ -1063,7 +1071,7 @@ pub(crate) fn build_tooltip_instances(
         // The darken strip is only the "a real FNT loaded" sentinel here (the
         // 5x7 fallback builds none); the pop-up itself no longer draws with it.
         renderer.bit_font.darken_texture().is_some(),
-        crate::app::presentation::field_parts::layout(&match_state.match_presentation).tooltip,
+        place.tooltip,
         hud,
     )
 }

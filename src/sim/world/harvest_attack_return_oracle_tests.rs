@@ -121,8 +121,13 @@ impl Replay {
             entity.seldom.mega_mission =
                 crate::sim::mission::mega_mission::MegaMission::attack_move(None);
         }
-        entity
-            .passive_scan
+        let miner_id = entity.stable_id();
+        scene
+            .sim
+            .substrate
+            .entities
+            .passive_scan_mut_for_test(miner_id)
+            .unwrap()
             .set_passive_scan_timer_for_test(MissionTimer::armed(
                 int(&before["targeting_words"][0]) as u32,
                 int(&before["targeting_words"][2]) as u32,
@@ -176,12 +181,12 @@ impl Replay {
         }
         // Unit construction consumes shared stream work in Rust. All fixture
         // allocations precede the declared original Scenario seed/prestate.
-        *scene.sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        scene.sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(1));
         if input["area_guard_comparison"] == true {
             // Independent native seed controls declared by the additive
             // AreaGuard corpus, installed after the scene's construction.
-            *scene.sim.main_rng = crate::sim::rng::SimRng::new(31);
-            *scene.sim.mapgen_rng = crate::sim::rng::SimRng::new(42);
+            scene.sim.main_rng = crate::sim::rng::SimRng::new(31);
+            scene.sim.mapgen_rng = crate::sim::rng::SimRng::new(42);
         }
         Self {
             scene,
@@ -231,10 +236,17 @@ impl Replay {
             native["dispatch_timer"],
             "{context}: dispatch timer"
         );
+        let scan = self
+            .scene
+            .sim
+            .substrate
+            .entities
+            .passive_scan(e.stable_id())
+            .unwrap();
         assert_eq!(
             json!([
-                e.passive_scan.timer().start_frame() as i32,
-                e.passive_scan.timer().duration() as i32
+                scan.timer().start_frame() as i32,
+                scan.timer().duration() as i32
             ]),
             json!([native["targeting_words"][0], native["targeting_words"][2]]),
             "{context}: passive timer"
@@ -311,7 +323,8 @@ impl Replay {
                 "{context}: full MapGen RNG"
             );
         }
-        let stage = serde_json::to_value(e.native_stage()).unwrap();
+        let stage =
+            serde_json::to_value(s.sim.substrate.entities.stage(e.stable_id()).unwrap()).unwrap();
         assert_eq!(
             stage["changed"], native["stage_changed"],
             "{context}: Stage changed"
@@ -477,9 +490,7 @@ impl Replay {
                 s.sim
                     .substrate
                     .entities
-                    .get_mut(s.miner)
-                    .unwrap()
-                    .tick_native_stage(now as i32);
+                    .tick_native_stage(s.miner, now as i32);
             }
             "idle" => {
                 let skip_land = input["args"].as_array().is_some_and(|a| a[0] != 0);

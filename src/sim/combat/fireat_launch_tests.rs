@@ -393,13 +393,7 @@ fn target_uninit_clears_tarcom_before_aim_query_and_physical_removal() {
         }
     };
     let assert_timer = |sim: &Simulation, native: &serde_json::Value| {
-        let timer = sim
-            .substrate
-            .entities
-            .get(source)
-            .unwrap()
-            .passive_scan
-            .timer();
+        let timer = sim.substrate.entities.passive_scan(source).unwrap().timer();
         // MissionTimer owns the native +180 start/+188 duration. The
         // intervening +184 DWORD is not a represented cadence input.
         assert_eq!(u64::from(timer.start_frame()), native[0].as_u64().unwrap());
@@ -412,9 +406,8 @@ fn target_uninit_clears_tarcom_before_aim_query_and_physical_removal() {
     duel.sim
         .substrate
         .entities
-        .get_mut(source)
+        .passive_scan_mut_for_test(source)
         .unwrap()
-        .passive_scan
         .timer_mut_for_test()
         .arm(
             before_timer[0].as_u64().unwrap() as u32,
@@ -422,12 +415,12 @@ fn target_uninit_clears_tarcom_before_aim_query_and_physical_removal() {
         );
     // Match the supplied native boundary, independently checking all 250
     // words and both cursors below; index_a=3 alone would not establish it.
-    *duel.sim.scenario_rng = SimRng::new(0);
+    duel.sim.scenario_rng = SimRng::new(0);
     for _ in 0..3 {
         duel.sim.scenario_rng.next_u32();
     }
-    *duel.sim.main_rng = SimRng::new(0);
-    *duel.sim.mapgen_rng = SimRng::new(0);
+    duel.sim.main_rng = SimRng::new(0);
+    duel.sim.mapgen_rng = SimRng::new(0);
     assert_rng(&duel.sim, &expiry["rng_before"], "before UnInit");
     assert_timer(&duel.sim, before_timer);
 
@@ -585,7 +578,12 @@ impl Duel {
             actor.navigation.nav_com(),
             crate::sim::movement::motion_query::is_moving(actor),
             actor.foot_speed.applied_fraction(),
-            actor.last_fire_frame.frame(),
+            self.sim
+                .substrate
+                .entities
+                .last_fire_frame(actor.stable_id())
+                .unwrap()
+                .frame(),
         )
     }
 

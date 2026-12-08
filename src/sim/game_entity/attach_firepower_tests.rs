@@ -121,6 +121,7 @@ fn firepower_crate(sim: &mut Simulation, rules: &RuleSet, firer: u64) -> bool {
         1,
         NativeF64Bits::from_bits(0x3ff3_3333_3333_3333),
         crate::sim::crates::Multiplier::Firepower,
+        None,
     )
     .is_empty()
 }
@@ -157,7 +158,9 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                 &rules,
                 dummy,
                 crate::rules::terrain_rules::LandType::Clear.as_index(),
-                crate::rules::powerups::POWERUP_FIREPOWER
+                crate::rules::powerups::POWERUP_FIREPOWER,
+                None,
+                false,
             ),
             crate::rules::powerups::POWERUP_FIREPOWER
         );
@@ -266,6 +269,8 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                         firer,
                         crate::rules::terrain_rules::LandType::Clear.as_index(),
                         crate::rules::powerups::POWERUP_FIREPOWER,
+                        None,
+                        false,
                     );
                     assert_eq!(
                         slot == crate::rules::powerups::POWERUP_FIREPOWER,
@@ -373,7 +378,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
     assert_eq!(estimate, 25, "first-hit native damage/estimate golden");
     sim.assign_target_represented(firer, None, &rules, &mut FrameEffects::empty())
         .unwrap();
-    let estimated_before = sim.entities().get(dummy).unwrap().estimated_health.get();
+    let estimated_before = sim.entities().estimated_health(dummy).unwrap().get();
     assert!(crate::sim::world::retaliate_and_scan(
         &mut sim,
         firer,
@@ -383,7 +388,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
         None
     ));
     assert_eq!(
-        sim.entities().get(dummy).unwrap().estimated_health.get(),
+        sim.entities().estimated_health(dummy).unwrap().get(),
         estimated_before - estimate
     );
     let hp = sim.entities().get(dummy).unwrap().health.current();

@@ -313,9 +313,8 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
         arena
             .sim
             .entities()
-            .get(drone)
+            .unit_firing_counter(drone)
             .unwrap()
-            .unit_firing_counter
             .get(),
         7
     );
@@ -327,9 +326,8 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
         arena
             .sim
             .entities()
-            .get(drone)
+            .unit_firing_counter(drone)
             .unwrap()
-            .unit_firing_counter
             .get(),
         7
     );
@@ -344,14 +342,15 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
             .unwrap(),
     )
     .unwrap();
+    let hot = arena.sim.substrate.entities.hot_of(drone).unwrap();
     let frame = crate::sim::animation::resolve_shp_vehicle_body_frame(
         rules.animation_sequence("DRON").unwrap(),
         crate::sim::animation::shp_vehicle_facing_slot(8, u16::from(facing) << 8, false, false),
-        actor.body_frame_counter.get(),
-        actor.unit_firing_counter.get(),
-        actor.unit_death_counter.get(),
+        hot.body_frame_counter().get(),
+        hot.unit_firing_counter().get(),
+        hot.unit_death_counter().get(),
         crate::sim::movement::motion_query::is_moving(actor) == Some(true),
-        actor.foot_occupation_enabled(),
+        hot.foot_occupation_enabled().get(),
     );
     // Original Unit741340 -> Bullet4666E0 -> Attach62A980 -> Exit62A4A0
     // retains +6C0=7 through limbo. Draw73C62B..73C725 selects the fire
@@ -371,7 +370,8 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
     for row in history["history"]["recovery"].as_array().unwrap() {
         arena.step(&rules);
         let actor = arena.sim.entities().get(drone).unwrap();
-        let counter = actor.unit_firing_counter.get();
+        let hot = arena.sim.entities().hot_of(drone).unwrap();
+        let counter = hot.unit_firing_counter().get();
         assert_eq!(
             i64::from(counter),
             row["source"]["counter"].as_i64().unwrap()
@@ -384,11 +384,11 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
                 false,
                 false,
             ),
-            actor.body_frame_counter.get(),
+            hot.body_frame_counter().get(),
             counter,
             -1,
             crate::sim::movement::motion_query::is_moving(actor) == Some(true),
-            actor.foot_occupation_enabled(),
+            hot.foot_occupation_enabled().get(),
         )
         .unwrap();
         assert_eq!((56..88).contains(&image), counter >= 0);
@@ -413,7 +413,7 @@ fn a_teleport_warp_drops_the_drone_onto_ore() {
     let tank = arena.spawn(&rules, "MTNK", "Americans", (11, 10));
     arena.infect(&rules, drone, tank);
     // The overlay grid matches the arena's 32x32 map.
-    *arena.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    arena.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     for y in 9..=11 {
         for x in 10..=12 {
             place_tiberium_on_map(

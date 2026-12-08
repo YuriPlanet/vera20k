@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Authenticated datagram routing and fixed-clock opaque command ordering for
 //! VERA clients. This transport owns no simulation state.
 //!
@@ -274,7 +278,14 @@ pub struct ClientSession {
     ticket: Ticket,
     key: SecretKey,
     sent: u64,
-    probe: Option<u64>,
+    // `(first_seq, last_seq)` of outstanding HELLO/PING probes for the active
+    // handshake attempt so a delayed CHALLENGE from an earlier HELLO still
+    // succeeds instead of failing as Malformed when a retry fires early.
+    probe: Option<(u64, u64)>,
+    // Cached CHALLENGE cookie and the client clock when it was received, so a
+    // lost CONFIRM or READY during renewal can retry CONFIRM directly while the
+    // relay's 10 s cookie is still fresh.
+    pending_cookie: Option<([u8; COOKIE_LEN], u64)>,
     ready: bool,
     // Assigned by the READY answering this hop's CONFIRM (spec §6.2).
     session: Option<u32>,
@@ -337,6 +348,7 @@ impl ClientSession {
             key: SecretKey::new(packet_key),
             sent: 0,
             probe: None,
+            pending_cookie: None,
             ready: false,
             session: None,
             mac_failures: 0,
@@ -408,17 +420,26 @@ impl ClientSession {
         Ok(next)
     }
     pub fn forget_readiness(&mut self) {
-        self.ready = false;
+        // `UdpIo::service` calls this on every pass while silence persists,
+        // including after an in-flight recovery HELLO was sent: only clear
+        // `probe` when leaving the ready state so the recovery HELLO's
+        // expected CHALLENGE sequence survives until its reply arrives.
+        if std::mem::replace(&mut self.ready, false) {
+            self.probe = None;
+        }
+        self.pending_cookie = None;
     }
 
     pub(crate) fn probe(&mut self, out: &mut Vec<u8>) -> Result<(), RelayError> {
         if self.ready {
             self.encode(PING, &[], out)?;
+            self.probe = Some((self.sent, self.sent));
         } else {
             let ticket = self.ticket_bytes;
             self.encode(HELLO, &ticket, out)?;
+            let first = self.probe.map_or(self.sent, |(first, _)| first);
+            self.probe = Some((first, self.sent));
         }
-        self.probe = Some(self.sent);
         Ok(())
     }
 
@@ -507,7 +528,12 @@ impl ClientSession {
         };
         let sequence = u64::from(header.sequence);
         match header.kind {
-            CHALLENGE if payload.len() == COOKIE_LEN && self.probe == Some(sequence) => {
+            CHALLENGE
+                if payload.len() == COOKIE_LEN
+                    && self
+                        .probe
+                        .is_some_and(|(first, last)| (first..=last).contains(&sequence)) =>
+            {
                 self.probe = None;
                 self.ready = false;
                 // The relay drops the subscription of a new path, so its
@@ -521,6 +547,7 @@ impl ClientSession {
                 if claim {
                     self.session = Some(header.session);
                 }
+                self.pending_cookie = None;
                 self.ready = true;
                 Ok(ServerEvent::Ready)
             }
@@ -770,6 +797,10 @@ struct Peer {
     left_until: Option<u64>,
     push: Option<sequenced::PushSubscription>,
     link: link::ReaderLink,
+    // Make-before-break renewal: while the new hop's READY is in flight (or
+    // lost), the old hop stays active and keeps pushing until the client sends
+    // its first authenticated datagram on the renewed session.
+    pending_renewal: Option<Box<Peer>>,
 }
 
 /// A hop that accepts only LEAVE until `until`, unix seconds (spec §6.2
@@ -785,6 +816,12 @@ struct LeavingHop {
 enum SessionHop {
     /// A peer of `room` with this `source`.
     Peer {
+        room: [u8; 16],
+        source: u8,
+    },
+    /// A confirmed renewal for `room`/`source` waiting for its first client
+    /// session datagram before replacing the active `Peer`.
+    PendingPeer {
         room: [u8; 16],
         source: u8,
     },
@@ -1078,6 +1115,13 @@ impl RelayServer {
             self.verify_cookie(source, &message, now)?;
             return self.confirm(source, &message, now, now_millis);
         }
+        let already_heard = self.activate_pending_renewal(
+            message.ticket.room,
+            message.ticket.source,
+            message.session,
+            message.sequence,
+            now_millis,
+        )?;
         let Some(room) = self.rooms.get_mut(&message.ticket.room) else {
             return Err(RelayError::Unregistered);
         };
@@ -1088,7 +1132,9 @@ impl RelayServer {
         else {
             return Err(RelayError::Unregistered);
         };
-        room.peers[index].link.heard(message.sequence, now_millis)?;
+        if !already_heard {
+            room.peers[index].link.heard(message.sequence, now_millis)?;
+        }
         // NAT rebinding: an authenticated, fresh datagram moves the hop
         // (spec §6.2 "换地址", §6.4 item 5).
         room.peers[index].endpoint = source;
@@ -1202,10 +1248,29 @@ impl RelayServer {
         // An expired hop, or a watcher that lost its place, leaves the room
         // but keeps its session for Leave (spec §6.2 "释放").
         let mut parked = Vec::new();
-        self.rooms.retain(|_, room| {
+        let mut promoted = Vec::new();
+        self.rooms.retain(|&room_id, room| {
             parked.extend(sequenced::watch::drop_watchers(room, now, now_ms));
             room.peers.retain_mut(|peer| {
+                if let Some(expired) = peer
+                    .pending_renewal
+                    .take_if(|pending| pending.ticket.expires <= now)
+                {
+                    let until = expired.ticket.expires.saturating_add(LEAVE_GRACE);
+                    parked.push((expired.session, expired.ticket, expired.key, until));
+                }
                 if peer.ticket.expires > now {
+                    return true;
+                }
+                if let Some(mut next) = peer.pending_renewal.take() {
+                    next.link.carry_path(&peer.link);
+                    let old = std::mem::replace(peer, *next);
+                    promoted.push((peer.session, room_id, peer.ticket.source));
+                    let until = old
+                        .left_until
+                        .unwrap_or(u64::MAX)
+                        .min(old.ticket.expires.saturating_add(LEAVE_GRACE));
+                    parked.push((old.session, old.ticket, old.key, until));
                     return true;
                 }
                 let until = peer
@@ -1217,6 +1282,11 @@ impl RelayServer {
             });
             !room.vacant()
         });
+        for (session, room, source) in promoted {
+            if let Some(slot) = self.sessions.get_mut(&session) {
+                slot.hop = SessionHop::Peer { room, source };
+            }
+        }
         for (session, ticket, key, until) in parked {
             self.park_session(session, ticket, key, until);
         }
@@ -1229,7 +1299,16 @@ impl RelayServer {
                     .rooms
                     .get(room)
                     .and_then(|room| room.peers.iter().find(|peer| peer.ticket.source == *source))
-                    .is_none_or(|peer| peer.left_until.is_some_and(|until| until <= now)),
+                    .is_none_or(|peer| {
+                        peer.session != **session
+                            || peer.left_until.is_some_and(|until| until <= now)
+                    }),
+                SessionHop::PendingPeer { room, source } => self
+                    .rooms
+                    .get(room)
+                    .and_then(|room| room.peers.iter().find(|peer| peer.ticket.source == *source))
+                    .and_then(|peer| peer.pending_renewal.as_deref())
+                    .is_none_or(|pending| pending.session != **session),
                 SessionHop::Watcher { room } => self.rooms.get(room).is_none_or(|room| {
                     !room
                         .watchers
@@ -1395,10 +1474,44 @@ impl RelayServer {
         ) {
             return Err(RelayError::RateLimited);
         }
-        let reuses = self
-            .rooms
-            .get(&message.ticket.room)
-            .is_some_and(|room| room.peers.iter().any(|peer| peer.ticket == message.ticket));
+        // Validate renewal expiry monotonicity before allocating a session
+        // (same generation only; a newer generation evicts the prior peer first).
+        if !newer
+            && let Some(peer) = self
+                .rooms
+                .get(&message.ticket.room)
+                .and_then(|room| {
+                    room.peers
+                        .iter()
+                        .find(|peer| peer.ticket.source == message.ticket.source)
+                })
+                .filter(|peer| peer.ticket.player == message.ticket.player)
+            && peer.ticket != message.ticket
+            && peer
+                .pending_renewal
+                .as_ref()
+                .is_none_or(|pending| pending.ticket != message.ticket)
+        {
+            let min_expires = peer
+                .pending_renewal
+                .as_ref()
+                .map_or(peer.ticket.expires, |pending| {
+                    pending.ticket.expires.max(peer.ticket.expires)
+                });
+            if message.ticket.expires <= min_expires {
+                return Err(RelayError::Authentication);
+            }
+        }
+        let reuses = self.rooms.get(&message.ticket.room).is_some_and(|room| {
+            room.peers.iter().any(|peer| {
+                peer.ticket == message.ticket
+                    || (peer.left_until.is_none()
+                        && peer
+                            .pending_renewal
+                            .as_ref()
+                            .is_some_and(|pending| pending.ticket == message.ticket))
+            })
+        });
         // A new hop gets a new session (spec §6.2 "分配", "续期").
         let session = if reuses { 0 } else { self.allocate_session()? };
         if newer {
@@ -1409,6 +1522,9 @@ impl RelayServer {
                     let keep = peer.ticket.player != message.ticket.player;
                     if !keep {
                         released.push(peer.session);
+                        if let Some(pending) = peer.pending_renewal.as_ref() {
+                            released.push(pending.session);
+                        }
                     }
                     keep
                 });
@@ -1421,6 +1537,7 @@ impl RelayServer {
             }
         }
         let mut replaced = None;
+        let mut pending_session = false;
         let room = self.rooms.entry(message.ticket.room).or_default();
         if federation.is_some() {
             room.federation = federation;
@@ -1430,33 +1547,84 @@ impl RelayServer {
             .iter_mut()
             .find(|peer| peer.ticket.source == message.ticket.source)
         {
-            if peer.ticket != message.ticket {
-                if message.ticket.expires <= peer.ticket.expires {
-                    return Err(RelayError::Authentication);
+            if peer.ticket == message.ticket {
+                if message.sequence <= peer.link.highest_received() && peer.endpoint != source {
+                    return Err(RelayError::Replay);
                 }
-                // A renewed hop keeps the measured loss (spec §5.4).
+                peer.link.heard(message.sequence, now_ms)?;
+                peer.evaluate_reader(now_ms);
+                if peer.endpoint != source {
+                    // A confirmed new path must opt in before receiving history.
+                    peer.push = None;
+                }
+                peer.endpoint = source;
+                server_packet(
+                    peer,
+                    READY,
+                    message.ticket.source,
+                    &[],
+                    now_ms,
+                    link::SEND_OTHER,
+                )?
+            } else if peer.left_until.is_some() {
+                // The prior hop already left: replace it immediately.
                 let previous = std::mem::replace(peer, new_peer(message, session, source, now_ms));
                 peer.link.carry_path(&previous.link);
                 replaced = Some(previous);
+                peer.link.heard(message.sequence, now_ms)?;
+                peer.evaluate_reader(now_ms);
+                server_packet(
+                    peer,
+                    READY,
+                    message.ticket.source,
+                    &[],
+                    now_ms,
+                    link::SEND_OTHER,
+                )?
+            } else if let Some(pending) = peer
+                .pending_renewal
+                .as_deref_mut()
+                .filter(|pending| pending.ticket == message.ticket)
+            {
+                // Retried CONFIRM for a pending renewal (e.g. its first READY
+                // was dropped): reuse the pending session and keep the active
+                // hop pushing uninterrupted.
+                if message.sequence <= pending.link.highest_received() && pending.endpoint != source
+                {
+                    return Err(RelayError::Replay);
+                }
+                pending.link.heard(message.sequence, now_ms)?;
+                pending.evaluate_reader(now_ms);
+                pending.endpoint = source;
+                server_packet(
+                    pending,
+                    READY,
+                    message.ticket.source,
+                    &[],
+                    now_ms,
+                    link::SEND_OTHER,
+                )?
+            } else {
+                // Make-before-break renewal: keep the active hop alive and
+                // pushing until the client sends its first authenticated
+                // datagram on the renewed session, so a dropped READY causes
+                // zero blackout.
+                let mut candidate = new_peer(message, session, source, now_ms);
+                candidate.link.heard(message.sequence, now_ms)?;
+                let reply = server_packet(
+                    &mut candidate,
+                    READY,
+                    message.ticket.source,
+                    &[],
+                    now_ms,
+                    link::SEND_OTHER,
+                )?;
+                if let Some(superseded) = peer.pending_renewal.replace(Box::new(candidate)) {
+                    replaced = Some(*superseded);
+                }
+                pending_session = true;
+                reply
             }
-            if message.sequence <= peer.link.highest_received() && peer.endpoint != source {
-                return Err(RelayError::Replay);
-            }
-            peer.link.heard(message.sequence, now_ms)?;
-            peer.evaluate_reader(now_ms);
-            if peer.endpoint != source {
-                // A confirmed new path must opt in before receiving history.
-                peer.push = None;
-            }
-            peer.endpoint = source;
-            server_packet(
-                peer,
-                READY,
-                message.ticket.source,
-                &[],
-                now_ms,
-                link::SEND_OTHER,
-            )?
         } else {
             let mut peer = new_peer(message, session, source, now_ms);
             peer.link.heard(message.sequence, now_ms)?;
@@ -1475,22 +1643,30 @@ impl RelayServer {
             self.sessions.insert(
                 session,
                 SessionSlot {
-                    hop: SessionHop::Peer {
-                        room: message.ticket.room,
-                        source: message.ticket.source,
+                    hop: if pending_session {
+                        SessionHop::PendingPeer {
+                            room: message.ticket.room,
+                            source: message.ticket.source,
+                        }
+                    } else {
+                        SessionHop::Peer {
+                            room: message.ticket.room,
+                            source: message.ticket.source,
+                        }
                     },
                     failure_window: 0,
                     failures: 0,
                 },
             );
         }
-        // The replaced hop keeps its session for LEAVE: a client that quits
-        // before the new READY arrives leaves from it (spec §6.2 "续期").
-        // The client moves to the new hop on that READY, so the session is
-        // released a ticket lifetime after the old ticket expires, 300 to 600
-        // seconds from now (`prune` already dropped an expired peer): time
-        // for the client's minute of Leave retries.
+        // Any immediately replaced hop (a leaving peer or a superseded pending
+        // renewal) keeps its session for LEAVE until a ticket lifetime past
+        // expiry (spec §6.2 "续期").
         if let Some(old) = replaced {
+            if let Some(pending) = old.pending_renewal {
+                let until = pending.ticket.expires.saturating_add(MAX_TICKET_LIFETIME);
+                self.park_session(pending.session, pending.ticket, pending.key, until);
+            }
             let until = old.ticket.expires.saturating_add(MAX_TICKET_LIFETIME);
             self.park_session(old.session, old.ticket, old.key, until);
         }
@@ -1581,6 +1757,7 @@ fn new_peer(message: &Incoming<'_>, session: u32, endpoint: SocketAddrV4, now_ms
         left_until: None,
         push: None,
         link: link::ReaderLink::new(now_ms),
+        pending_renewal: None,
     }
 }
 
@@ -1685,6 +1862,16 @@ impl RelayServer {
                     .ok_or(RelayError::Unregistered)?;
                 (peer.ticket, peer.key.clone(), peer.left_until.is_some())
             }
+            SessionHop::PendingPeer { room, source } => {
+                let pending = self
+                    .rooms
+                    .get(room)
+                    .and_then(|room| room.peers.iter().find(|peer| peer.ticket.source == *source))
+                    .and_then(|peer| peer.pending_renewal.as_deref())
+                    .filter(|pending| pending.session == header.session)
+                    .ok_or(RelayError::Unregistered)?;
+                (pending.ticket, pending.key.clone(), false)
+            }
             SessionHop::Leaving(hop) => (hop.ticket, hop.key.clone(), true),
             SessionHop::Watcher { room } => {
                 let watcher = self
@@ -1778,28 +1965,114 @@ impl RelayServer {
         }
     }
 
-    /// A LEAVE on `session` puts a live hop into its leaving state
-    /// (spec §6.2 "释放").
-    fn leave_session(&mut self, session: u32, now: u64) {
-        let Some(SessionSlot {
-            hop: SessionHop::Peer { room, source },
-            ..
-        }) = self.sessions.get(&session)
-        else {
-            return;
+    /// Promotes a pending renewal when the client sends its first fresh
+    /// non-LEAVE session datagram on the renewed hop. Rejecting replays before
+    /// swapping ensures a replayed CONFIRM sequence cannot disrupt the active
+    /// hop. Returns `Ok(true)` if promoted (and `heard` already ran).
+    fn activate_pending_renewal(
+        &mut self,
+        room_id: [u8; 16],
+        source: u8,
+        session: u32,
+        sequence: u64,
+        now_ms: u64,
+    ) -> Result<bool, RelayError> {
+        let is_pending = matches!(
+            self.sessions.get(&session).map(|slot| &slot.hop),
+            Some(SessionHop::PendingPeer { room, source: s }) if *room == room_id && *s == source
+        );
+        if !is_pending {
+            return Ok(false);
+        }
+        let Some(peer) = self.rooms.get_mut(&room_id).and_then(|room| {
+            room.peers
+                .iter_mut()
+                .find(|peer| peer.ticket.source == source)
+        }) else {
+            return Err(RelayError::Unregistered);
         };
-        if let Some(peer) = self
+        let Some(pending) = peer
+            .pending_renewal
+            .as_deref_mut()
+            .filter(|pending| pending.session == session)
+        else {
+            return Err(RelayError::Unregistered);
+        };
+        pending.link.heard(sequence, now_ms)?;
+        let Some(mut promoted) = peer.pending_renewal.take() else {
+            return Err(RelayError::Unregistered);
+        };
+        promoted.link.carry_path(&peer.link);
+        let old = std::mem::replace(peer, *promoted);
+        if let Some(slot) = self.sessions.get_mut(&session) {
+            slot.hop = SessionHop::Peer {
+                room: room_id,
+                source,
+            };
+        }
+        let until = old.ticket.expires.saturating_add(MAX_TICKET_LIFETIME);
+        self.park_session(old.session, old.ticket, old.key, until);
+        Ok(true)
+    }
+
+    /// A LEAVE on `session` puts a live hop (active or pending renewal) into
+    /// its leaving state (spec §6.2 "释放"), strictly after `ordering_leave`
+    /// has verified rate limits and authorization.
+    fn leave_session(&mut self, session: u32, now: u64) {
+        let hop = match self.sessions.get(&session).map(|slot| &slot.hop) {
+            Some(SessionHop::Peer { room, source }) => (*room, *source, false),
+            Some(SessionHop::PendingPeer { room, source }) => (*room, *source, true),
+            _ => return,
+        };
+        let (room_id, source, is_pending) = hop;
+        if is_pending {
+            let old = self
+                .rooms
+                .get_mut(&room_id)
+                .and_then(|room| {
+                    room.peers
+                        .iter_mut()
+                        .find(|peer| peer.ticket.source == source)
+                })
+                .and_then(|peer| {
+                    peer.pending_renewal
+                        .take_if(|pending| pending.session == session)
+                        .map(|mut promoted| {
+                            promoted.link.carry_path(&peer.link);
+                            promoted.push = None;
+                            promoted.left_until = Some(now.saturating_add(LEAVE_GRACE));
+                            std::mem::replace(peer, *promoted)
+                        })
+                });
+            if let Some(old) = old {
+                if let Some(slot) = self.sessions.get_mut(&session) {
+                    slot.hop = SessionHop::Peer {
+                        room: room_id,
+                        source,
+                    };
+                }
+                let until = old.ticket.expires.saturating_add(MAX_TICKET_LIFETIME);
+                self.park_session(old.session, old.ticket, old.key, until);
+            }
+            return;
+        }
+        let dropped_pending = self
             .rooms
-            .get_mut(room)
+            .get_mut(&room_id)
             .and_then(|room| {
                 room.peers
                     .iter_mut()
-                    .find(|peer| peer.ticket.source == *source)
+                    .find(|peer| peer.ticket.source == source)
             })
             .filter(|peer| peer.session == session)
-        {
-            peer.left_until
-                .get_or_insert(now.saturating_add(LEAVE_GRACE));
+            .and_then(|peer| {
+                peer.left_until
+                    .get_or_insert(now.saturating_add(LEAVE_GRACE));
+                peer.pending_renewal.take()
+            });
+        if let Some(pending) = dropped_pending {
+            let until = pending.ticket.expires.saturating_add(MAX_TICKET_LIFETIME);
+            self.park_session(pending.session, pending.ticket, pending.key, until);
         }
     }
 }
@@ -1878,7 +2151,7 @@ impl RelayServer {
                         .get(room)?
                         .peers
                         .iter()
-                        .find(|peer| peer.ticket.source == *source)?;
+                        .find(|peer| peer.ticket.source == *source && peer.session == *session)?;
                     Some(SessionEntry {
                         session: *session,
                         room: *room,
@@ -1887,6 +2160,26 @@ impl RelayServer {
                         expires: peer.ticket.expires,
                         leaving: peer.left_until.is_some(),
                         next_sequence: Some(peer.sent + 1),
+                    })
+                }
+                SessionHop::PendingPeer { room, source } => {
+                    let pending = self
+                        .rooms
+                        .get(room)?
+                        .peers
+                        .iter()
+                        .find(|peer| peer.ticket.source == *source)?
+                        .pending_renewal
+                        .as_deref()
+                        .filter(|pending| pending.session == *session)?;
+                    Some(SessionEntry {
+                        session: *session,
+                        room: *room,
+                        source: *source,
+                        endpoint: Some(pending.endpoint),
+                        expires: pending.ticket.expires,
+                        leaving: false,
+                        next_sequence: Some(pending.sent + 1),
                     })
                 }
                 SessionHop::Leaving(hop) => Some(SessionEntry {
@@ -1977,14 +2270,23 @@ mod tests {
     }
 
     fn connect(server: &mut RelayServer, client: &mut ClientSession, endpoint: SocketAddrV4) {
+        connect_at(server, client, endpoint, 1000);
+    }
+
+    fn connect_at(
+        server: &mut RelayServer,
+        client: &mut ClientSession,
+        endpoint: SocketAddrV4,
+        now: u64,
+    ) {
         let mut bytes = Vec::new();
         client.probe(&mut bytes).unwrap();
-        let challenge = server.process(endpoint, &bytes, 1000).unwrap().remove(0);
+        let challenge = server.process(endpoint, &bytes, now).unwrap().remove(0);
         let ServerEvent::Challenge(cookie) = client.receive(&challenge.bytes).unwrap() else {
             panic!("challenge required");
         };
         client.confirm(cookie, &mut bytes).unwrap();
-        let ready = server.process(endpoint, &bytes, 1000).unwrap().remove(0);
+        let ready = server.process(endpoint, &bytes, now).unwrap().remove(0);
         assert!(matches!(
             client.receive(&ready.bytes),
             Ok(ServerEvent::Ready)
@@ -2258,9 +2560,23 @@ mod tests {
             )
             .unwrap();
         connect(&mut server, &mut renewed, endpoint);
-        // The renewal takes the hop over; the old session takes only LEAVE
-        // until a ticket lifetime after its ticket expired (1200), then
-        // retires (spec §6.2 "续期", "释放").
+        // Make-before-break: until the client sends its first datagram on the
+        // renewed session, the old hop stays active (so a dropped READY causes
+        // zero blackout).
+        let before_cutover = server.session_table();
+        assert_eq!(before_cutover.len(), 2);
+        let old_active = before_cutover
+            .iter()
+            .find(|entry| entry.session == 0x0102_0304)
+            .unwrap();
+        assert!(!old_active.leaving && old_active.endpoint == Some(endpoint));
+        first.data(BROADCAST, b"still live", &mut bytes).unwrap();
+        server.process(endpoint, &bytes, 1000).unwrap();
+        // The first authenticated datagram on the renewed hop promotes it and
+        // parks the old session for LEAVE until a ticket lifetime after its
+        // ticket expired (1200), then retires it (spec §6.2 "续期", "释放").
+        renewed.data(BROADCAST, b"new hop", &mut bytes).unwrap();
+        server.process(endpoint, &bytes, 1000).unwrap();
         let table = server.session_table();
         assert_eq!(table.len(), 2);
         let old = table
@@ -2289,6 +2605,362 @@ mod tests {
             server.session_retired_until(0x0102_0304),
             Some(released + 600)
         );
+    }
+
+    #[test]
+    fn dropped_renewal_ready_keeps_old_hop_alive_and_confirm_retry_reuses_pending_session() {
+        let key = SecretKey::new([77; 32]);
+        let mut server = RelayServer::new(key.clone(), 1);
+        let mut first = client(&key, 1, 0);
+        let mut second = client(&key, 1, 1);
+        let ep0 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 31301);
+        let ep1 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 31302);
+        connect(&mut server, &mut first, ep0);
+        connect(&mut server, &mut second, ep1);
+
+        let ticket = Ticket {
+            expires: 1250,
+            nonce: [44; 16],
+            ..first.ticket
+        }
+        .sign(&key)
+        .unwrap();
+        let mut candidate = first
+            .renewal(
+                &ticket,
+                *derive_packet_key(&key, &ticket).expose_for_https(),
+                [89; 32],
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        candidate.probe_at(100, &mut bytes).unwrap();
+        let challenge = server
+            .process_at(ep0, &bytes, 1000, 100)
+            .unwrap()
+            .remove(0);
+        let ServerEvent::Challenge(cookie) = candidate.receive_at(&challenge.bytes, 120).unwrap()
+        else {
+            panic!("challenge required");
+        };
+        let cookie = cookie.to_vec();
+        candidate.confirm_at(&cookie, 120, &mut bytes).unwrap();
+        let dropped_ready = server
+            .process_at(ep0, &bytes, 1000, 120)
+            .unwrap()
+            .remove(0);
+        let pending_session = envelope::peek(envelope::Direction::Down, &dropped_ready.bytes)
+            .unwrap()
+            .session;
+        // READY is dropped: old hop must keep sending and receiving without error.
+        first.data(1, b"during dropped ready", &mut bytes).unwrap();
+        let forwarded = server.process_at(ep0, &bytes, 1000, 200).unwrap();
+        assert_eq!(forwarded.len(), 1);
+        assert!(matches!(
+            second.receive(&forwarded[0].bytes),
+            Ok(ServerEvent::Payload { source: 0, bytes }) if bytes == b"during dropped ready"
+        ));
+        // Client retries after 200 ms using the cached cookie (CONFIRM directly, not HELLO).
+        candidate.retry_handshake_at(320, &mut bytes).unwrap();
+        assert_eq!(
+            envelope::peek(envelope::Direction::Up, &bytes)
+                .unwrap()
+                .kind,
+            CONFIRM
+        );
+        let second_ready = server
+            .process_at(ep0, &bytes, 1000, 320)
+            .unwrap()
+            .remove(0);
+        let ready_header =
+            envelope::peek(envelope::Direction::Down, &second_ready.bytes).unwrap();
+        assert_eq!(ready_header.session, pending_session);
+        assert_eq!(ready_header.sequence, 2);
+        assert!(matches!(
+            candidate.receive_at(&second_ready.bytes, 340),
+            Ok(ServerEvent::Ready)
+        ));
+        assert_eq!(candidate.session(), Some(pending_session));
+        // First datagram on the renewed hop promotes it and parks the old session.
+        candidate.data(1, b"after cutover", &mut bytes).unwrap();
+        let forwarded = server.process_at(ep0, &bytes, 1000, 340).unwrap();
+        assert_eq!(forwarded.len(), 1);
+        first.data(1, b"stale old hop", &mut bytes).unwrap();
+        assert_eq!(
+            server.process_at(ep0, &bytes, 1000, 350).err(),
+            Some(RelayError::Unregistered)
+        );
+        // After 5 s without READY, retry_handshake_at falls back to HELLO.
+        let ticket2 = Ticket {
+            expires: 1300,
+            nonce: [45; 16],
+            ..candidate.ticket
+        }
+        .sign(&key)
+        .unwrap();
+        let mut stale = candidate
+            .renewal(
+                &ticket2,
+                *derive_packet_key(&key, &ticket2).expose_for_https(),
+                [89; 32],
+            )
+            .unwrap();
+        stale.confirm_at(&cookie, 1_000, &mut bytes).unwrap();
+        stale.retry_handshake_at(6_000, &mut bytes).unwrap();
+        assert_eq!(
+            envelope::peek(envelope::Direction::Up, &bytes)
+                .unwrap()
+                .kind,
+            HELLO
+        );
+    }
+
+    #[test]
+    fn expired_old_hop_promotes_valid_pending_renewal_on_prune() {
+        let key = SecretKey::new([78; 32]);
+        let mut server = RelayServer::new(key.clone(), 1);
+        let mut first = client(&key, 1, 0);
+        let ep = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 31305);
+        connect(&mut server, &mut first, ep);
+        let ticket = Ticket {
+            expires: 1300,
+            nonce: [55; 16],
+            ..first.ticket
+        }
+        .sign(&key)
+        .unwrap();
+        let mut renewed = first
+            .renewal(
+                &ticket,
+                *derive_packet_key(&key, &ticket).expose_for_https(),
+                [89; 32],
+            )
+            .unwrap();
+        connect(&mut server, &mut renewed, ep);
+        // Old ticket expires at 1200 before renewed sends any session datagram.
+        let mut bytes = Vec::new();
+        renewed.data(BROADCAST, b"after old expiry", &mut bytes).unwrap();
+        server.process(ep, &bytes, 1200).unwrap();
+        let table = server.session_table();
+        let new_entry = table
+            .iter()
+            .find(|entry| entry.session == renewed.session().unwrap())
+            .unwrap();
+        assert!(!new_entry.leaving && new_entry.expires == 1300);
+        let old_entry = table
+            .iter()
+            .find(|entry| entry.session == first.session().unwrap())
+            .unwrap();
+        assert!(old_entry.leaving);
+    }
+
+    #[test]
+    fn double_renewal_and_adversarial_packets_on_pending_renewal() {
+        let key = SecretKey::new([79; 32]);
+        let mut server = RelayServer::new(key.clone(), 2);
+        let mut first = client(&key, 1, 0);
+        let mut second = client(&key, 1, 1);
+        let ep0 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 31311);
+        let ep1 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 31312);
+        connect(&mut server, &mut first, ep0);
+        connect(&mut server, &mut second, ep1);
+
+        // Renew T1 (expires 1200) -> T2 (expires 1250), keep T2 pending.
+        let t2 = Ticket {
+            expires: 1250,
+            nonce: [61; 16],
+            ..first.ticket
+        }
+        .sign(&key)
+        .unwrap();
+        let mut c2 = first
+            .renewal(
+                &t2,
+                *derive_packet_key(&key, &t2).expose_for_https(),
+                [89; 32],
+            )
+            .unwrap();
+        connect(&mut server, &mut c2, ep0);
+        let s2 = c2.session().unwrap();
+
+        // A forged MAC on pending session s2 increments session_alerts/fails auth
+        // without promoting s2 or disturbing active hop T1.
+        let mut forged = Vec::new();
+        c2.data(1, b"legit", &mut forged).unwrap();
+        *forged.last_mut().unwrap() ^= 0xFF;
+        assert_eq!(
+            server.process_at(ep0, &forged, 1000, 100).err(),
+            Some(RelayError::Authentication)
+        );
+        // Active hop T1 still forwards cleanly.
+        let mut bytes = Vec::new();
+        first.data(1, b"still t1", &mut bytes).unwrap();
+        assert_eq!(server.process_at(ep0, &bytes, 1000, 110).unwrap().len(), 1);
+
+        // Ticket with expires <= T2.expires (1240 <= 1250) must be rejected.
+        let t_older = Ticket {
+            expires: 1240,
+            nonce: [62; 16],
+            ..first.ticket
+        }
+        .sign(&key)
+        .unwrap();
+        let mut c_older = first
+            .renewal(
+                &t_older,
+                *derive_packet_key(&key, &t_older).expose_for_https(),
+                [89; 32],
+            )
+            .unwrap();
+        c_older.probe(&mut bytes).unwrap();
+        let chal = server.process(ep0, &bytes, 1000).unwrap().remove(0);
+        let ServerEvent::Challenge(cookie) = c_older.receive(&chal.bytes).unwrap() else {
+            panic!("challenge");
+        };
+        let cookie = cookie.to_vec();
+        c_older.confirm(&cookie, &mut bytes).unwrap();
+        assert_eq!(
+            server.process(ep0, &bytes, 1000).err(),
+            Some(RelayError::Authentication)
+        );
+
+        // Renew again T3 (expires 1290) before cutover: supersedes T2 (parks s2),
+        // while T1 remains active and forwarding until T3 sends its first packet.
+        let t3 = Ticket {
+            expires: 1290,
+            nonce: [63; 16],
+            ..first.ticket
+        }
+        .sign(&key)
+        .unwrap();
+        let mut c3 = c2
+            .renewal(
+                &t3,
+                *derive_packet_key(&key, &t3).expose_for_https(),
+                [89; 32],
+            )
+            .unwrap();
+        connect_at(&mut server, &mut c3, ep0, 1001);
+        let s3 = c3.session().unwrap();
+        let table = server.session_table();
+        assert!(table.iter().any(|e| e.session == s2 && e.leaving));
+        assert!(table.iter().any(|e| e.session == s3 && !e.leaving));
+        first.data(1, b"t1 alive after t3 confirm", &mut bytes).unwrap();
+        assert_eq!(server.process_at(ep0, &bytes, 1001, 1_001_120).unwrap().len(), 1);
+
+        // Replaying CONFIRM's sequence (2) on s3 as a DATA packet must fail with
+        // Replay and must NOT promote s3.
+        let mut replayed = Vec::new();
+        envelope::seal(
+            envelope::Direction::Up,
+            &c3.key,
+            envelope::Header {
+                kind: DATA,
+                session: s3,
+                sequence: 2,
+            },
+            &[1, b'x'],
+            &mut replayed,
+        )
+        .unwrap();
+        assert_eq!(
+            server.process_at(ep0, &replayed, 1001, 1_001_130).err(),
+            Some(RelayError::Replay)
+        );
+        first.data(1, b"t1 still active", &mut bytes).unwrap();
+        assert_eq!(server.process_at(ep0, &bytes, 1001, 1_001_140).unwrap().len(), 1);
+
+        // Newer generation evicts both T1 and pending T3 cleanly (even in the same
+        // room with an earlier expiry).
+        let t_next_gen = Ticket {
+            generation: 2,
+            expires: 1210,
+            nonce: [64; 16],
+            ..first.ticket
+        }
+        .sign(&key)
+        .unwrap();
+        let mut next_gen = ClientSession::new(
+            &t_next_gen,
+            *derive_packet_key(&key, &t_next_gen).expose_for_https(),
+            [89; 32],
+        )
+        .unwrap();
+        connect_at(&mut server, &mut next_gen, ep0, 1002);
+        assert!(server.session_retired_until(first.session().unwrap()).is_some());
+        assert!(server.session_retired_until(s3).is_some());
+    }
+
+    #[test]
+    fn pending_renewal_leave_validates_before_promoting() {
+        let key = SecretKey::new([80; 32]);
+        let mut server = RelayServer::new(key.clone(), 2);
+        let mut first = client(&key, 1, 0);
+        let mut second = client(&key, 1, 1);
+        let ep0 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 31321);
+        let ep1 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 31322);
+        connect(&mut server, &mut first, ep0);
+        connect(&mut server, &mut second, ep1);
+        let s1 = first.session().unwrap();
+
+        let t2 = Ticket {
+            expires: 1250,
+            nonce: [71; 16],
+            ..first.ticket
+        }
+        .sign(&key)
+        .unwrap();
+        let mut c2 = first
+            .renewal(
+                &t2,
+                *derive_packet_key(&key, &t2).expose_for_https(),
+                [89; 32],
+            )
+            .unwrap();
+        connect(&mut server, &mut c2, ep0);
+        let s2 = c2.session().unwrap();
+
+        // Exhaust player's per-second handshake budget at t = 1000 so LEAVE hits
+        // RateLimited before mutating PendingPeer.
+        let mut hello = Vec::new();
+        let mut tmp = client(&key, 1, 0);
+        for _ in 0..PLAYER_HANDSHAKES_PER_SECOND {
+            tmp.probe(&mut hello).unwrap();
+            let _ = server.process(ep0, &hello, 1000);
+        }
+        let mut leave_bytes = Vec::new();
+        envelope::seal(
+            envelope::Direction::Up,
+            &c2.key,
+            envelope::Header {
+                kind: CONTROL,
+                session: s2,
+                sequence: 3,
+            },
+            &[sequenced::LEAVE_REQUEST],
+            &mut leave_bytes,
+        )
+        .unwrap();
+        assert_eq!(
+            server.process(ep0, &leave_bytes, 1000).err(),
+            Some(RelayError::RateLimited)
+        );
+        // Active hop s1 must NOT have been parked by the rate-limited LEAVE!
+        let mut bytes = Vec::new();
+        first
+            .data(1, b"still active after rejected leave", &mut bytes)
+            .unwrap();
+        assert_eq!(
+            server.process_at(ep0, &bytes, 1000, 1_000_200).unwrap().len(),
+            1
+        );
+
+        // Next second (t = 1001): LEAVE on pending s2 succeeds, promotes s2 into
+        // leaving state, and parks s1.
+        let ack = server.process(ep0, &leave_bytes, 1001).unwrap();
+        assert_eq!(ack.len(), 1);
+        let table = server.session_table();
+        assert!(table.iter().any(|e| e.session == s1 && e.leaving));
+        assert!(table.iter().any(|e| e.session == s2 && e.leaving));
     }
 
     #[test]

@@ -93,18 +93,16 @@ fn construction_completes_within_its_native_object_visit() {
         };
         sim.substrate
             .entities
-            .get_mut(id)
-            .unwrap()
-            .install_building_up(entry, 0);
+            .install_building_up_for_test(id, entry, 0);
         if route == "player" {
             // Original4FB4A6 ->43CD01. This inherited primitive row supplies
             // the already selected yard; the production PLACE test exercises
             // its actual selection, HELLO, C and first-contact teardown.
-            sim.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .begin_building_body(crate::sim::building_construction::BuildingBodyMode::Idle, 0);
+            sim.substrate.entities.begin_building_body(
+                id,
+                crate::sim::building_construction::BuildingBodyMode::Idle,
+                0,
+            );
         }
         let mut completed_at = None;
         for frame in row["frames"].as_array().unwrap() {
@@ -112,9 +110,13 @@ fn construction_completes_within_its_native_object_visit() {
             sim.session.set_binary_frame_for_test(now);
             sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
             let entity = sim.substrate.entities.get(id).unwrap();
+            let stage_value = sim.substrate.entities.construction_stage_value(id).unwrap();
             let context = format!("{} frame{now}", input["name"]);
             if crate::sim::building_construction::native_route::assert_frame(
-                entity, frame, &context,
+                entity,
+                stage_value,
+                frame,
+                &context,
             ) {
                 completed_at = Some(now as i32);
                 break;
@@ -149,11 +151,11 @@ fn construction_matches_the_original_mission_visits() {
         let origin = frames[0]["timer"][0].as_i64().unwrap() as i32 - 1;
         let control = serde_json::from_value(input["control"].clone()).unwrap();
         let (mut sim, rules, id) = constructed(control, origin);
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .install_building_up(BuildingUp::placed_by_computer(control, origin), origin);
+        sim.substrate.entities.install_building_up_for_test(
+            id,
+            BuildingUp::placed_by_computer(control, origin),
+            origin,
+        );
         for frame in frames {
             let now = origin + frame["frame"].as_i64().unwrap() as i32;
             sim.session.set_binary_frame_for_test(now as u32);
@@ -217,7 +219,7 @@ fn construction_matches_the_original_mission_visits() {
                 frame["done"].as_u64().unwrap(),
                 "{context}: ready"
             );
-            let stage = entity.native_stage();
+            let stage = sim.substrate.entities.stage(id).unwrap();
             assert_eq!(
                 i64::from(stage.value()),
                 frame["stage"].as_i64().unwrap(),

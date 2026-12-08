@@ -16,6 +16,19 @@ with the rules and assets this game has, and its next ordinary save records
 the current digest. A save from a modded game should be converted with the
 same mod installed.
 
+A loaded game keeps its crates. gamemd's player load clears every CRATE and
+WCRATE overlay (`CellClass::Load`) and empties all crate slots (Map's no-init
+constructor), so the map's crates are gone and their slots never regenerate;
+only a trigger's or a `CrateBeneath=` building's crate can appear again. Ares
+skips both; VERA does so in every game, without a switch (the `0x483BF1` row
+of [Ares bug fixes](ares-bugfixes.md)). A file an older build wrote holds its
+crates and loads with them, unless that game had itself been loaded before
+the older build saved it: the old load had already emptied it.
+
+As with Phobos, a load also keeps the game mode options, which gamemd can
+corrupt (Phobos P001, such as Build Off Ally), and a teleporting unit's
+warp-in timer, which gamemd's load clears (P103, the Chrono Legionnaire).
+
 ## Changing the save format
 
 Compare the source and target with `snapshot-layout --describe` to see the
@@ -160,10 +173,39 @@ power latch and envelope manager tables from `0xE4D8B70C`. Every older save
 converts with zeros for the base defense values, the values those games read. A
 build before this writer cannot load its saves.
 
+Layout `0x84A0D500` stores the Phobos AutoDeath and PassengerDeletion state:
+each object's shield and placement history, its AutoDeath and
+PassengerDeletion timers, its pending-death and revert-on-exit flags, each
+House's separate limbo counters, the DigitalDisplay shape history, each anim's
+invoker and invoker House, and the scenario's registered AutoDeath object ids.
+A `0x914E4CE9` save converts with each of those empty or off, as those games
+played; its existing objects, Houses and projectile fallback Houses keep their
+saved state.
+
+Layout `0xE22F31C7` stores the Phobos house force and team Move tuning: each
+House's `OnlyTargetHouseEnemy` override (disabled, forced off or on, or its
+stored random draw) and each team script's `CloseEnough` distance and
+`MoveMissionEndStatus` (0 leader, 1 any member, 2 all members). A `0x84A0D500`
+save converts with the override disabled and the distance unset, so those games
+keep deciding the house force from the team-level `OnlyTargetHouseEnemy=` and
+the distance from `[General] CloseEnough=`, and keep the leader-only arrival
+check. Its existing objects, Houses and team scripts keep their saved state.
+
+Layout `0xECEBF24E` stores VERA's Upgrade Crate Limit: the match option and
+how often each object took each upgrade crate under it. A `0xE22F31C7` save
+converts with the option off, gamemd's own, and no counts, as those games
+played.
+
+Layout `0xCC5E136F` stores VERA's Extra Upgrade Crates: the match option and
+how often each object took the Range, Rate of Fire, HP and Healing crates. A
+`0xECEBF24E` save converts with the option off and no counts, as those games
+played.
+
 Run the menu and compatibility tests with this command.
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests:: ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
+python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests::
+python -m tools.cargo_run -- test --locked -p vera20k-ui -p vera20k-i18n --lib -- ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```
 
 The tests use redistributable authored data. They exercise the desktop

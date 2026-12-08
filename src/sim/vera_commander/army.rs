@@ -42,6 +42,8 @@ use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
 mod bridges;
 pub(crate) mod expand;
 mod scouting;
+mod superweapons;
+pub(super) mod tactics;
 use scouting::{ore_fields, scout};
 pub(crate) use bridges::{blew, hut_given_up};
 #[cfg(all(test, tests_sim_t_z))]
@@ -105,6 +107,8 @@ const DEPLOY: u8 = 6;
 const FIRE_CELL: u8 = 7;
 const DEPLOY_MCV: u8 = 8;
 const UNDEPLOY_BUILDING: u8 = 9;
+const PLANT_C4: u8 = 10;
+pub(super) const SIEGE_IDLE: u8 = 11;
 
 /// A leg of a transport's trip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -356,13 +360,16 @@ const DOUBT_STEP: i64 = 25;
 const DOUBT_MOST: i64 = 100;
 const DOUBT_FRAMES: u32 = 3600;
 /// The most [`ArmyState::distrust`] grows to, and how much of it waiting
-/// `DOUBT_FRAMES` takes off.
+/// `DOUBT_FRAMES` takes off. Under `GroupForces=yes`, distrust floors trust
+/// higher (`DISTRUST_GROUP_MOST`) and wears off twice as fast so one rough
+/// early wave cannot paralyze overwhelming armies for the rest of the match.
 const DISTRUST_MOST: i64 = 80;
+const DISTRUST_GROUP_MOST: i64 = 55;
 const DISTRUST_STEP: i64 = 10;
 
 /// Enemies destroyed this close to an attack's middle count as its
 /// progress.
-const PROGRESS_CELLS: i32 = 20;
+pub(super) const PROGRESS_CELLS: i32 = 20;
 
 /// The frames a place where an attack was beaten back is remembered, how
 /// many such places, and how many of the enemy units there.
@@ -576,7 +583,10 @@ impl Orders {
                             | MissionType::None
                     )
                 ) || (self.commander_control
-                    && matches!(unit.mission, Some(MissionType::Rescue))));
+                    && matches!(
+                        unit.mission,
+                        Some(MissionType::Rescue | MissionType::Hunt)
+                    )));
             let away = destination.is_none_or(|cell| distance_sq(cell, unit.cell) > 9);
             let fresh = state
                 .orders
@@ -736,6 +746,51 @@ impl Orders {
                 })
                 .collect(),
         );
+    }
+
+    pub(crate) fn plant_c4(&mut self, state: &mut ArmyState, unit: &Own, target: u64) -> bool {
+        let ids = self.needing(state, &[unit], PLANT_C4, target, None);
+        self.hold(unit.id);
+        let issued = !ids.is_empty();
+        self.push(
+            ids.into_iter()
+                .map(|attacker_id| Command::PlantC4 {
+                    attacker_id,
+                    target_building_id: target,
+                })
+                .collect(),
+        );
+        issued
+    }
+
+    pub(crate) fn toggle_simple_deploy(&mut self, state: &mut ArmyState, unit: &Own) -> bool {
+        if state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == DEPLOY_MCV
+                && last.target == unit.id
+                && self.frame.saturating_sub(last.frame) < 90
+        }) {
+            self.hold(unit.id);
+            return false;
+        }
+        state.orders.insert(
+            unit.id,
+            LastOrder {
+                kind: DEPLOY_MCV,
+                target: unit.id,
+                frame: self.frame,
+            },
+        );
+        self.hold(unit.id);
+        self.push(vec![Command::DeployMcv { entity_id: unit.id }]);
+        true
+    }
+
+    pub(crate) fn launch_super_weapon(&mut self, sw_type_id: InternedId, cell: (u16, u16)) {
+        self.push(vec![Command::LaunchSuperWeapon {
+            sw_type_id,
+            target_rx: cell.0,
+            target_ry: cell.1,
+        }]);
     }
 
     /// `units` fire on `cell`, as a player's force-fire there, and hold to
@@ -918,6 +973,12 @@ pub(crate) fn reachable_near(
         None if zone == MovementZone::Fly => Some(around),
         None => None,
     }
+}
+
+/// Infantry reach from a valid infantry cell near `around`.
+pub(crate) fn infantry_reach_near(sim: &Simulation, around: (u16, u16)) -> Option<Reach> {
+    let cell = zone_cell(sim, MovementZone::Infantry, around)?;
+    reach_at(sim, MovementZone::Infantry, cell)
 }
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
@@ -1657,9 +1718,14 @@ pub(crate) fn think(
         state.start_army = force_of(&army, profiles).value;
     }
     // Doubt and distrust wear off while the army waits.
+    let decay_frames = if tuning.group_forces {
+        DOUBT_FRAMES / 2
+    } else {
+        DOUBT_FRAMES
+    };
     if state.mode == Mode::Gather
         && (state.doubt > 0 || state.distrust > 0)
-        && frame.saturating_sub(state.doubt_frame) >= DOUBT_FRAMES
+        && frame.saturating_sub(state.doubt_frame) >= decay_frames
     {
         state.doubt = (state.doubt - DOUBT_STEP).max(0);
         state.distrust = (state.distrust - DISTRUST_STEP).max(0);
@@ -1676,6 +1742,7 @@ pub(crate) fn think(
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, state, orders, log);
     }
+    tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
     if tuning.repulses {
         state
@@ -1836,7 +1903,7 @@ pub(crate) fn think(
         list
     };
     let home_reach = home_reaches.first().copied();
-    if frame == 0 {
+    if frame < tuning.think_frames.max(1) as u32 {
         let reached: Vec<String> = view
             .starts
             .iter()
@@ -2120,6 +2187,9 @@ pub(crate) fn think(
     // A raid the units at home cannot hold and worth a third of the army:
     // no attack sets out while it lasts.
     let mut raided = false;
+    // Whether the active advance was called home to defend our own base (not
+    // repulsed in combat), so `TrustOdds=` does not penalize it.
+    let mut recalled_for_raid = false;
     // A group worth a third of the army on its way in: no attack sets out
     // either.
     let mut threatened = false;
@@ -2172,6 +2242,7 @@ pub(crate) fn think(
                     ));
                     set_mode(state, Mode::Retreat, frame);
                     state.retreat_frame = frame;
+                    recalled_for_raid = true;
                 }
                 raided |= big;
             } else if alarm.force.value * 3 >= army_force.value {
@@ -2292,8 +2363,24 @@ pub(crate) fn think(
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     // Its fast vehicles hunt the enemy caught far from its army and
-    // defenses (`HuntExposed=`); they leave the army meanwhile.
-    let hunting = if tuning.hunt_exposed && !tuning.turtle {
+    // defenses (`HuntExposed=`); they leave the army meanwhile. Under
+    // `MultiTactics=yes`, `manage_flank_wing` owns `state.hunt` during
+    // `Mode::Advance` and `Mode::Retreat`; drop any hunt started before the
+    // latest transition into `Mode::Gather` or `Mode::Advance` so neither
+    // phase inherits the other's detachment.
+    if tuning.multi_tactics
+        && state
+            .hunt
+            .as_ref()
+            .is_some_and(|h| h.frame < state.mode_frame)
+        && matches!(state.mode, Mode::Gather | Mode::Advance)
+    {
+        state.hunt = None;
+    }
+    let hunting = if tuning.hunt_exposed
+        && !tuning.turtle
+        && !(tuning.multi_tactics && state.mode != Mode::Gather)
+    {
         groups::hunt(
             sim,
             view,
@@ -2308,8 +2395,10 @@ pub(crate) fn think(
             alarms.is_empty(),
             log,
         )
-    } else {
+    } else if !tuning.multi_tactics || tuning.turtle || state.mode == Mode::Gather {
         state.hunt = None;
+        Vec::new()
+    } else {
         Vec::new()
     };
     let free: Vec<&Own> = free
@@ -2482,6 +2571,78 @@ pub(crate) fn think(
         log,
     );
 
+    // Multi-tactic coordination: superweapons (Iron Curtain / Chronosphere),
+    // Floating Disc power drains, two-prong flank wings, Spies, and C4 ops.
+    let chrono_taken = superweapons::manage_superweapons(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        log,
+    );
+    if !chrono_taken.is_empty() {
+        main.retain(|unit| !chrono_taken.contains(&unit.id));
+        state.wave.retain(|id| !chrono_taken.contains(id));
+        state.relief.retain(|id| !chrono_taken.contains(id));
+    }
+    let drain_taken = tactics::manage_drain_fliers(
+        sim,
+        view,
+        memory,
+        profiles,
+        tuning,
+        dangers,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        raided,
+        log,
+    );
+    if !drain_taken.is_empty() {
+        main.retain(|unit| !drain_taken.contains(&unit.id));
+        state.wave.retain(|id| !drain_taken.contains(id));
+        state.relief.retain(|id| !drain_taken.contains(id));
+    }
+    let flank_taken = tactics::manage_flank_wing(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        dangers,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        log,
+    );
+    if !flank_taken.is_empty() {
+        main.retain(|unit| !flank_taken.contains(&unit.id));
+        state.wave.retain(|id| !flank_taken.contains(id));
+        state.relief.retain(|id| !flank_taken.contains(id));
+    }
+    tactics::manage_spies(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        &enemy_buildings,
+        log,
+    );
+    tactics::manage_c4(sim, rules, view, profiles, tuning, state, orders, &main, log);
+
     // The land army.
     let main_walkers: Vec<&Own> = main
         .iter()
@@ -2568,10 +2729,21 @@ pub(crate) fn think(
         let lost = (record.value - force_of(&left, profiles).value).max(0);
         let destroyed = memory.destroyed - record.destroyed;
         // What the fight cost against what it broke tells how far to trust
-        // the odds next time.
-        let trusted = if tuning.trust_odds {
+        // the odds next time. A wave recalled home to answer a base raid was
+        // not beaten by the target's defenses, so leave trust/doubt intact.
+        let distrust_most = if tuning.group_forces {
+            DISTRUST_GROUP_MOST
+        } else {
+            DISTRUST_MOST
+        };
+        let trusted = if recalled_for_raid && tuning.group_forces {
+            format!(
+                "; recalled for defense, keeps trust {}%",
+                100 - state.distrust
+            )
+        } else if tuning.trust_odds {
             let trust = trust_after(100 - state.distrust, &record, lost, destroyed);
-            state.distrust = (100 - trust).clamp(0, DISTRUST_MOST);
+            state.distrust = (100 - trust).clamp(0, distrust_most);
             format!("; it trusts its odds {}%", 100 - state.distrust)
         } else {
             if lost > destroyed && lost * 100 > record.value * 40 {
@@ -2616,7 +2788,7 @@ pub(crate) fn think(
         );
     }
     engineers(
-        sim, profiles, view, tuning, state, orders, dangers, home_reach, log,
+        sim, rules, profiles, view, tuning, state, orders, dangers, home_reach, log,
     );
 }
 
@@ -2847,8 +3019,21 @@ fn gather(
         let center = centroid(&group).unwrap_or(state.rally);
         // The way around the defenses it knows (`Routes=`) and those it
         // meets on it, else those along the straight way.
-        let way = dangers
-            .and_then(|dangers| army_way(sim, profiles, dangers, &group, center, target.cell));
+        let way = dangers.and_then(|dangers| {
+            let direct = army_way(sim, profiles, dangers, &group, center, target.cell)?;
+            Some(tactics::maybe_flank_way(
+                sim,
+                memory,
+                profiles,
+                tuning,
+                dangers,
+                state.lean,
+                &group,
+                center,
+                target.cell,
+                direct,
+            ))
+        });
         let mut defense = match (dangers, &way) {
             (Some(dangers), Some(way)) => defenses_met(
                 memory,
@@ -2916,10 +3101,26 @@ fn gather(
                 || (force.value >= i64::from(tuning.full_attack_value)
                     && odds >= need(i64::from(tuning.full_attack_percent)))
                 || (tuning.group_forces
+                    && force.value >= i64::from(tuning.full_attack_value) * 2 / 3
+                    && force.value >= defense.value * 2
+                    && raw_odds >= 120)
+                || (tuning.group_forces
+                    && gathered >= gather_frames / 2
+                    && force.value >= i64::from(tuning.full_attack_value) * 3 / 4
+                    && raw_odds >= 100)
+                || (tuning.group_forces
+                    && gathered >= gather_frames / 2
+                    && force.value >= i64::from(tuning.full_attack_value)
+                    && raw_odds >= i64::from(tuning.full_attack_percent))
+                || (tuning.group_forces
+                    && gathered >= gather_frames
+                    && force.value >= i64::from(tuning.full_attack_value) * 2 / 3
+                    && force.value >= enemy_units.value * 2
+                    && raw_odds >= 75)
+                || (tuning.group_forces
                     && gathered >= gather_frames
                     && force.value >= i64::from(tuning.full_attack_value)
-                    && force.value >= enemy_units.value * 2
-                    && raw_odds >= 50)
+                    && raw_odds >= 45)
                 || (gathered >= gather_frames
                     && odds >= need(100)
                     && force.value >= i64::from(tuning.min_attack_value) / 2));
@@ -3103,7 +3304,7 @@ fn choose_target(
             }
         }
     }
-    let scored: Vec<Target> = buildings
+    let scored: Vec<(i64, Target)> = buildings
         .iter()
         .filter(|(id, _, _)| !avoid.iter().any(|(avoided, _)| avoided == id))
         .filter_map(|&(id, cell, _)| {
@@ -3173,19 +3374,47 @@ fn choose_target(
                     0
                 };
             let worth: i64 = around()
-                .map(|&(_, _, other)| building_worth(sim, rules, other))
+                .map(|&(_, _, other)| {
+                    // A mobile refinery (Yuri's Slave Miner, `YAREFN`) packs up
+                    // and moves around ore fields; under `GroupForces=yes`,
+                    // score it below fixed base structures so the army finishes
+                    // the enemy's real base instead of chasing moving miners.
+                    if tuning.group_forces
+                        && profiles
+                            .get(other)
+                            .is_some_and(|profile| profile.mobile_refinery)
+                    {
+                        building_worth(sim, rules, other) / 8
+                    } else {
+                        building_worth(sim, rules, other)
+                    }
+                })
                 .sum::<i64>()
                 + unpowers;
             let distance = i64::from(isqrt(distance_sq(cell, from)));
             let score = worth * 1000 / (1000 + defense.value) * 100 / (40 + distance) * reaching
                 / total.max(1);
-            Some(Target {
-                id,
-                cell,
-                score,
-                unpowers,
-            })
+            Some((
+                reaching,
+                Target {
+                    id,
+                    cell,
+                    score,
+                    unpowers,
+                },
+            ))
         })
+        .collect();
+    // When most of the army can reach at least one target, do not pick a
+    // target only a tiny detachment (e.g. a lone flier) can reach and stall
+    // the land army in Gather.
+    let has_main_target = tuning.group_forces
+        && total >= i64::from(tuning.min_attack_value)
+        && scored.iter().any(|&(reaching, _)| reaching * 2 >= total);
+    let scored: Vec<Target> = scored
+        .into_iter()
+        .filter(|&(reaching, _)| !has_main_target || reaching * 4 >= total)
+        .map(|(_, target)| target)
         .collect();
     near_best(scored, lean)
 }
@@ -3505,7 +3734,10 @@ fn advance(
                 .any(|(own, _, _)| profiles.part(own).is_some_and(|p| p.rate_vs(profile) > 0));
             if hit {
                 local.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
-            } else {
+            } else if !tuning.group_forces
+                || !profile.naval
+                || distance_sq(enemy.cell, target_cell) <= 15 * 15
+            {
                 beyond.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
             }
             if enemy.kind.fights() && met.len() < REPULSE_UNITS {
@@ -3516,7 +3748,18 @@ fn advance(
     let odds = ratio(&force, &local, profiles);
     let harm = beyond.rate_vs(&force, profiles) * HARM_FRAMES / 1000;
     let worn = harm * 100 > force.hp * HARM_PERCENT;
-    if (!local.is_empty() && odds * i64::from(tuning.retreat_percent) < 10000) || worn {
+    // A massive assaulting wave that more than doubles the local defenders'
+    // credit value presses through garrison/defense pockets instead of turning
+    // tail at borderline odds.
+    let retreat_floor = if tuning.group_forces
+        && force.value >= i64::from(tuning.full_attack_value) / 2
+        && force.value >= local.value * 2
+    {
+        7000
+    } else {
+        10000
+    };
+    if (!local.is_empty() && odds * i64::from(tuning.retreat_percent) < retreat_floor) || worn {
         log.push(format!(
             "retreat: {} units worth {} meet {} near {:?} (odds {}%: {}), and {} they cannot hit",
             group.len(),
@@ -3611,6 +3854,9 @@ fn advance(
             missions(&group)
         ));
     }
+    // Long-range ground siege units focus visible defenses/power plants at
+    // standoff range while the main screen advances in front.
+    let _ = tactics::focus_siege_standoff(view, profiles, tuning, state, orders, &group);
     // Close to the target: break it, defenses first, fighting what comes.
     if distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells {
         let enemies_close = view
@@ -4286,20 +4532,19 @@ fn fill_carriers(
         state.crew_wait.clear();
         return Vec::new();
     }
-    // Engineers that no building waits for: none sent to capture or mend
-    // one, nor on their way there ([`bridges::engineer_goes`] leads them turn by
-    // turn).
+    // Engineers that no building waits for: none currently on a hut/tech trip
+    // nor actively capturing/repairing a building.
     let engineers: Vec<&Own> = view
         .own
         .iter()
         .filter(|unit| unit.kind == Kind::Engineer && !unit.in_team && !unit.docked)
         .filter(|unit| {
             state.boarding.contains_key(&unit.id)
-                || state.orders.get(&unit.id).is_none_or(|last| {
-                    last.kind != CAPTURE
-                        && !(last.kind == MOVE
+                || (!state.hut_trips.contains_key(&unit.id)
+                    && state.orders.get(&unit.id).is_none_or(|last| {
+                        !(last.kind == CAPTURE
                             && frame.saturating_sub(last.frame) < ENGINEER_TRIP_FRAMES)
-                })
+                    }))
         })
         .collect();
     let pool: Vec<&Own> = free

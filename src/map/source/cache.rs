@@ -363,8 +363,24 @@ fn read_bounded_entry(path: &Path, limit: usize) -> Result<Option<Arc<[u8]>>> {
 
 use crate::rules::room_inis::RoomIniPack;
 
-impl crate::rules::room_inis::OfficialRuleset {
-    pub fn cached_pack(&self, directory: &std::path::Path, mode: &str) -> Option<RoomIniPack> {
+/// The download cache of an online room's official gameplay INIs: the pin is
+/// the rules', the cache the map transfer's.
+pub trait OfficialRulesetCache {
+    /// The pinned pack from the cache, verified, or `None` when it is absent
+    /// or no longer matches the pin.
+    fn cached_pack(&self, directory: &std::path::Path, mode: &str) -> Option<RoomIniPack>;
+
+    /// Verify a downloaded pack against the pin and cache it.
+    fn verify_and_cache_download(
+        &self,
+        bytes: &[u8],
+        mode: &str,
+        directory: Option<&std::path::Path>,
+    ) -> Result<RoomIniPack>;
+}
+
+impl OfficialRulesetCache for crate::rules::room_inis::OfficialRuleset {
+    fn cached_pack(&self, directory: &std::path::Path, mode: &str) -> Option<RoomIniPack> {
         let bytes = read_bytes(
             directory,
             &self.source_sha256,
@@ -375,7 +391,7 @@ impl crate::rules::room_inis::OfficialRuleset {
     }
 
     /// Once the download passes admission, a cache write failure only affects reuse.
-    pub fn verify_and_cache_download(
+    fn verify_and_cache_download(
         &self,
         bytes: &[u8],
         mode: &str,
@@ -397,7 +413,7 @@ impl crate::rules::room_inis::OfficialRuleset {
 }
 
 /// Read a bounded buffer for a consumer that verifies and keeps its own copy.
-pub(crate) fn read_bytes(
+pub fn read_bytes(
     directory: &Path,
     digest: &str,
     length: usize,

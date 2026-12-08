@@ -75,10 +75,10 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
                 .collect(),
         ),
     );
-    *sim.playfield_bounds = Some(
+    sim.playfield_bounds = Some(
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(32, -32, -32, 64, 64),
     );
-    *sim.playfield_size_height = Some(32);
+    sim.playfield_size_height = Some(32);
     // Reveal preceded map installation in relocating_owner. Finish the same
     // Techno threat/Foot neighbor producers as the existing object-turn fixture.
     spatial_threat_after_unlimbo(
@@ -450,7 +450,7 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
 
     // Native load resets the Scenario stream; keep that independent policy
     // equal while checking the repaired target and its next flight step.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let saved = GameSnapshot::save(&sim, 0, 0, "teleport-target", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     retain_process_state_for_load(
@@ -462,7 +462,7 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
         &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
-    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
+    restored.map.resolved_terrain = sim.map.resolved_terrain.clone();
     restored.restore_after_snapshot_load().unwrap();
     // Bullet Load46AE9C..46AEB0 deliberately restarts the arm timer at zero.
     // Canonicalize that existing load policy before comparing continuation.
@@ -558,9 +558,6 @@ fn the_warp_restores_its_attackers_suspended_missions() {
     attacker
         .attack_target
         .set_for_test(Some(crate::sim::combat::TargetKind::Entity(1)));
-    attacker
-        .passive_scan
-        .set_passively_acquired_target_for_test(true);
     attacker.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Attack),
         suspended: MissionId::from_known(MissionType::Guard),
@@ -572,13 +569,18 @@ fn the_warp_restores_its_attackers_suspended_missions() {
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
     sim.substrate.entities.insert(attacker);
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(2)
+        .unwrap()
+        .set_passively_acquired_target_for_test(true);
 
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
 
     let attacker = sim.substrate.entities.get(2).unwrap();
     assert!(attacker.attack_target.target().is_none());
-    assert!(!attacker.passive_scan.acquired());
+    assert!(!sim.substrate.entities.passive_scan(2).unwrap().acquired());
     assert_eq!(
         attacker.mission.current(),
         MissionId::from_known(MissionType::Guard)

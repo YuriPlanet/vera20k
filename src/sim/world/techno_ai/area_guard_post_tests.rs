@@ -338,7 +338,7 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,

@@ -15,7 +15,9 @@ persistent state is created.
 `{player_id,nickname,token,expires_at,features?}`, plus `motd` while an operator welcome is set:
 text the game prints in the chat lobby, one line per `\n`. Without it the game prints no welcome.
 `features` lists what the lobby offers beyond protocol 4, and a game offers only what it
-lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)) and `campaign_rooms`
+lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)), `official_rulesets`
+([Official online rulesets](#official-online-rulesets)), `relay_probes`
+([Relay probes](#relay-probes)), and `campaign_rooms`
 (HostOptions `campaign` below), which VERA's lobby does not offer.
 A game says what it is and what it can do in [sign-in headers](#sign-in-headers).
 Each entry receives a fresh random player
@@ -143,6 +145,7 @@ Commands and their payloads:
 | `relay_ready` | `{match_id}` |
 | `latency_ready` | `{match_id,pings:[{source_index,round_trip_ms}]}` |
 | `renew_relay` | `{match_id}` |
+| `relay_probes` | `{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}` ([Relay probes](#relay-probes)) |
 | `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
@@ -281,6 +284,7 @@ Event kinds and payloads:
 | `relay_renewed` | `{match_id,relay:<RelayGrant>}` |
 | `watch_started` | `{match_id,revision,version,rules_digest,staging_digest,seed,tournament,quick_coop,users:[{name,flags,source_index}],options:<HostOptions>,pings:[integer],delay_seconds,playing_since,ranked?,relay:<WatchGrant>}` |
 | `watch_renewed` | `{match_id,relay:<WatchGrant>}` |
+| `relay_probes_cleared` | `{}` ([Relay probes](#relay-probes)) |
 | `map_available` | `{digest,byte_length,resource?}` |
 | `start_rejected` | `{message,phrases?}` |
 | `locales` | `{locales:[{name,locale}]}` |
@@ -579,10 +583,13 @@ A game whose online match reached play adds `network_quality` to that match's
 `network:{gaps,repair_pulls,command_round_trip_ms,max_jitter_reserve_ms,underruns,`
 `underrun_wait_ms,max_underrun_wait_ms,link},`
 `performance:{tick_ms_p50,tick_ms_p99,fps_p50,fps_p5,unfocused_seconds},`
-`pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash}}`.
+`pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash,desync_hash},`
+`platform,game_speed}`.
 Times are seconds, or milliseconds where the name says so; `command_round_trip_ms`
-is `{mean,max,samples}` or null, `tick_ms_p50`, `tick_ms_p99`, `fps_p50`, `fps_p5` and
-`desync_frame` may be null, and `slowed_by` lists the House each relay slowdown named.
+is `{mean,max,samples}` or null, `tick_ms_p50`, `tick_ms_p99`, `fps_p50`, `fps_p5`,
+`desync_frame`, `platform` and `game_speed` may be null, and `slowed_by` lists the House each relay slowdown named.
+`platform` is a coarse OS/CPU tag such as `windows-x64`, `macos-arm64`, `linux-x64`,
+`android-arm64` or `wasm`; `game_speed` is the active simulation tick rate in frames per second.
 `started` says the relay's clock for the match started. `failure` is null, or names the
 error that ended the match on this game: `agreement_mismatch`, `start_cancelled`, `modified_retry`,
 `invalid_cursor`, `refused`, `history_expired`, `invalid_timeline`, `desync`, `unavailable`,
@@ -593,7 +600,10 @@ relay's clock started; before that it maps each part of the start this game offe
 relay, at most 64, to 16 hex digits, so two games' reports of one match differ in the part
 that differs: the `setup_*` parts, `world` with the world's own parts, `build`, `rules`
 and, from games that certify it, `asset_files` (what the simulation reads from picture
-and model files).
+and model files). `desync_hash` is null unless a mid-match `desync_frame` halted the match;
+when present it maps `barrier_frame`, `world` and each world subsystem digest (at most 64,
+16 hex digits each) captured at the deterministic desync barrier frame so two games'
+reports identify which subsystem diverged.
 Games before these fields send none of them.
 `fps_p50` and `fps_p5` read the presents of a moving picture: one that stands between
 frames is not drawn again, and the present after it starts a new interval.
@@ -782,8 +792,11 @@ pairs only games whose compared values are equal, where two that name nothing ar
 ## Official online rulesets
 
 The lobby advertises `official_rulesets` at sign-in. VERA20k maintainers publish
-a versioned set of gameplay INIs through Cloudflare. The lobby selects the
-release and the approved INIs for the room's game mode. It sends
+versioned sets of gameplay INIs through Cloudflare — covering both Yuri's
+Revenge (`rulesmd.ini`, `artmd.ini`, `aimd.ini` and its nine stock modes) and
+classic Red Alert 2 Mode (`rules.ini`, `art.ini`, `ai.ini` and its eight stock
+modes) for custom rooms; Quick Match remains Yuri's Revenge only. The lobby
+selects the release and the approved INIs for the room's game mode. It sends
 `official_ruleset` alongside the host's options, on every published revision.
 The pin contains the release version, package SHA-256, byte length and individual
 file identities. The match retains that pin at Start, including for its watchers.
@@ -793,6 +806,9 @@ retail or loose files when possible. It can also reuse a verified download
 from the profile's `OfficialRules/<sha256>.vri` cache across rooms and restarts.
 A missing or damaged copy is fetched from
 `GET /v1/rulesets/<version>/<sha256>?offset=<offset>` in 32 KiB chunks.
+A launcher's game takes the pin and the host's options from a file its launcher writes and builds
+the package the same way, but never fetches it: the launcher's probe does
+([external launches](spawn.md#online-rooms)).
 The game verifies the package and the individual gameplay files and loads
 them in memory. Players keep their personal files. The host can select such
 room settings as starting credits, game speed and the map. Only a maintainer
@@ -926,6 +942,44 @@ A game from before watching never asks for the list. Matches are listed only to 
 own version, and the relay compares a watcher's startup agreement with the players', so
 a watcher always runs the players' build. A relay from before watchers refuses a watch
 ticket, so the lobby lists only matches on relays it knows let watchers in.
+
+## Relay probes
+
+A lobby whose sign-in `features` lists `relay_probes` lets games time its relays
+themselves; VERA's lobby lists it only while its operator turns it on. A desktop game
+probes at sign-in, every 15 minutes in the lobby but never during its own match, a minute
+after a pass that failed, and after its event stream reconnects, a poll succeeds after
+failing or the lobby sends `relay_probes_cleared`, each of those up to a minute later at
+random. A game a launcher hands its session for a match does not probe it: the launcher
+that holds the session does. Browser games do not probe.
+
+`GET /v1/relay/probes` (12 a minute) returns `{relays:[{address,ticket,packet_key}]}`: for
+each relay with a ticket key, a version 3 watch ticket valid for 120 seconds for the
+all-zero room (`00000000-0000-0000-0000-000000000000`), which no match uses, and its
+packet key. Without probes it answers 404 `not_found`, and the game stops probing for that
+session. The game sends each relay ten `HELLO`s carrying its ticket, at least 150 ms
+apart, which keeps within the relay's handshake budget for one watcher (eight a second),
+and times the `CHALLENGE` that answers each. The relay keeps nothing for them and refuses
+a `CONFIRM` on the ticket as `Unregistered`.
+
+The game reports a pass with `relay_probes` (6 a minute),
+`{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}`, one entry for each relay it
+timed: 1–16 entries with distinct `IPv4:port` addresses; `sent` the `HELLO`s it sent,
+1–16, counting any this computer failed to send; `received` the replies, `0..=sent`;
+`rtt_ms` the median round trip, null without a reply, else `0..=2000`; and `jitter_ms` the
+spread of the middle half of the round trips, null without a reply, 0 or null with one,
+else `0..=2000`. With three replies or more, both leave out the first `HELLO`'s, which may
+wait on the path setting up. An address no longer among the lobby's relays is ignored.
+
+The lobby keeps a session's last three reports of each relay for 30 minutes. They decide
+what is the player's alone: their federation home, the relay they watch from, and their
+room pings, 9999 at a relay they could not reach. Where players share a choice, as the
+match relay and whether a match federates, a report counts only as evidence that a relay
+is better for its player, so no report can rule a relay out or put another player on a
+relay whose country list leaves them out (lobby README, "Relay probes"). A request from
+another country than the last report, or 200 km or more from it, clears the session's
+reports; unless that request was the report, the lobby then sends the session
+`relay_probes_cleared`, and the game probes again without showing it.
 
 ## Quick Match
 
@@ -1068,6 +1122,39 @@ password for the remembered username and can submit it without typing the passwo
 Unticking Remember password forgets it here and at the lobby, and so does a password
 sign-in of that name or a remembered sign-in of another account. A `wrong_password` or
 `no_account` answer to it forgets it too. Signing in under another name leaves it.
+
+### Launcher sign-in (optional)
+
+A launcher that has already signed its player in can start the game signed in too.
+Both halves are optional: a game started without a ticket, and a lobby without the
+endpoint, sign in exactly as above, with the player's own name and password.
+
+The launcher asks its lobby for a **launch ticket**: 32 random bytes, base64url without
+padding (43 characters), good for one use within 60 seconds, for one edition (`ra2` or
+`yr`), naming the account (or, where that lobby allows it, the guest name) it was minted
+for. How a launcher gets one is the lobby's own business; the lobby keeps only the
+ticket's hash. The launcher starts the game with the ticket in `VERA20K_LAUNCH_TICKET`
+and the lobby that minted it in `VERA20K_LOBBY_URL`, never on the command line.
+
+The game takes the variable out of its environment before anything else runs, so no
+process it starts inherits it, and keeps the ticket in memory only. At start-up, and
+only when its configured lobby is the one `VERA20K_LOBBY_URL` named, it exchanges the
+ticket in the background with `POST /v1/sign-in-tokens` `{launch_ticket,edition}`, the
+edition it was started as. The lobby spends the ticket on that call whatever the
+outcome and answers 200 `{nickname,sign_in_token,account}`, or 403 `invalid_ticket`
+for any ticket it will not take (unknown, used, expired, another edition, a banned or
+deleted account) and 429 `rate_limited`. A lobby without the endpoint answers 404.
+The `sign_in_token` works at `/v1/sessions` like a remembered sign-in of that name,
+but only for a few hours (the lobby's choice), and the lobby drops it whenever it drops
+the account's remembered sign-ins. A lobby that took a guest ticket accepts the token
+for that guest name until an account takes the name.
+
+The game keeps the name and token in memory for that run, never in `Account.json`, and
+logs neither. The first visit to VERA Online signs in with them straight to the lobby.
+After the player leaves online, the sign-in form offers that name like a remembered
+sign-in. A ticket that could not be exchanged, or a sign-in the lobby refused, opens the
+normal sign-in form with `VERA:LauncherSignInFailed` and drops the launcher's sign-in
+for the rest of the run; unticking Remember password drops it too.
 
 ## Ranked games
 

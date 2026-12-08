@@ -164,22 +164,10 @@ fn starting_repair_wakes_the_building_with_its_owed_visits() {
         0,
         "repair wakes the building"
     );
-    let woken = asleep
-        .substrate
-        .entities
-        .get(1)
-        .unwrap()
-        .mission
-        .ai_counter();
+    let woken = asleep.substrate.entities.mission_ai_counter(1).unwrap();
     assert_eq!(
         woken,
-        awake
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .mission
-            .ai_counter()
+        awake.substrate.entities.mission_ai_counter(1).unwrap()
     );
 }
 

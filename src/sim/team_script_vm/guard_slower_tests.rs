@@ -79,7 +79,7 @@ fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
@@ -242,7 +242,7 @@ impl Fixture {
                 Some(&overlays),
             );
         }
-        let session = &mut *sim.session;
+        let session = &mut sim.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
         sim.run_team_ai_pass(&rules, Some(&overlays), &mut FrameEffects::default());
         // Calc_Center6EAEE0 uses Foot4DBFD0's converted native speed, then asks

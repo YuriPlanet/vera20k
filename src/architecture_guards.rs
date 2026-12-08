@@ -223,6 +223,10 @@ fn raw_ini_walks_have_pinned_production_callers() {
                 ("map/map_export.rs", 1),
                 // `[Colors]` entries copied into the processed registry.
                 ("rules/native_processing/pass_processor.rs", 1),
+                // Phobos `[AITargetTypes]`: each key is a type name whose
+                // comma-separated list keeps INI order, so no named reader
+                // can walk it.
+                ("rules/ruleset/loading.rs", 1),
             ],
         ),
         (
@@ -352,8 +356,8 @@ fn command_input_and_radar_do_not_read_raw_house_permissions() {
     );
 }
 
-/// vera20k-core's modules: the engine, whose results every peer and
-/// platform must share.
+/// The engine's modules (vera20k-core and the crates split from it: util,
+/// assets, rules and map), whose results every peer and platform must share.
 const ENGINE: &[&str] = &[
     "assets/",
     "map/",
@@ -477,6 +481,7 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/source/cache.rs",
                 "net/live_commands/sequenced.rs",
+                "net/relay_probes.rs",
                 "net/udp.rs",
                 "net/web_socket.rs",
                 "util/logging.rs",
@@ -490,6 +495,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // search steps, not time.
                 "sim/frame_profile.rs",
                 "sim/movement/path_batch.rs",
+                "sim/world/hash_profile.rs",
+                "sim/world/per_cell_profile.rs",
+                "sim/world/unit_ai_profile.rs",
             ],
         ),
         (
@@ -499,6 +507,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "assets/xcc_database.rs",
                 "sim/parity_digest.rs",
                 "util/config.rs",
+                // One-shot startup launcher sign-in ticket for the online lobby.
+                "util/launch_ticket.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",
@@ -1561,7 +1571,11 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 633;
+const KNOT_COUNT: usize = 483;
+/// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
+/// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
+/// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
+const COLD_KNOT_COUNT: usize = 150;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2269,6 +2283,73 @@ fn object_pass_functions_take_the_owners_they_use() {
          `ScanBatch::answer`), each reading the world as the pass began, and between them they \
          read more than MAX_PASS_OWNERS owners",
     )];
+    // Cold, low-frequency world orchestrators intentionally kept as clean
+    // exclusive `&mut Simulation` systems instead of being sliced into
+    // multi-dozen-parameter `begin`/`finish` halves or duplicated across
+    // callers. Any object-pass knot entry under one of these prefixes is
+    // accounted for here rather than in the hot re-entrant `KNOT_COUNT`.
+    const COLD_WORLD_ORCHESTRATORS: &[(&str, &str)] = &[
+        (
+            "sim/superweapon/",
+            "superweapon firing, chronosphere, iron curtain, paradrop, and storm orchestration",
+        ),
+        (
+            "sim/crates/",
+            "rare crate pickup and regeneration world orchestration",
+        ),
+        (
+            "sim/world/bridge_",
+            "bridge collapse, damage, and tile/zone publication orchestration",
+        ),
+        (
+            "sim/world/world_spawn",
+            "entity spawning and wall autofill orchestration",
+        ),
+        (
+            "sim/world/lifecycle",
+            "entity reveal, limbo, uninit, detach, and pending-delete flushes",
+        ),
+        (
+            "sim/world/follow_ups.rs",
+            "deferred world follow-up flushes (anim, discovery, and call follow-ups)",
+        ),
+        (
+            "sim/world/damage_consequences.rs",
+            "deferred damage/destruction consequence commit flush",
+        ),
+        (
+            "sim/production/",
+            "building/wall placement, autofill, repair, sell, and factory orchestration",
+        ),
+        (
+            "sim/world/trigger_",
+            "scenario trigger world actions (camera, chrono, explosion, strikes)",
+        ),
+        (
+            "sim/trigger_runtime",
+            "trigger event evaluation and action dispatch orchestration",
+        ),
+        (
+            "sim/world/building_scatter.rs",
+            "building placement/destruction scatter orchestration",
+        ),
+        (
+            "sim/world/house_defeat.rs",
+            "house defeat and surrender orchestration",
+        ),
+        (
+            "sim/mcv_deploy.rs",
+            "MCV deploy/undeploy world conversion orchestration",
+        ),
+        (
+            "sim/deploy.rs",
+            "unit deploy/undeploy world conversion orchestration",
+        ),
+        (
+            "sim/unit_simple_deploy.rs",
+            "simple-deploy unit conversion orchestration",
+        ),
+    ];
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let files = source_files(&src_root);
     let fns = world_fns(files);
@@ -2524,18 +2605,57 @@ fn object_pass_functions_take_the_owners_they_use() {
     );
     knot.sort();
     knot.dedup();
+    let mut cold_used = BTreeSet::new();
+    let mut cold_count = 0usize;
+    let hot_knot: Vec<String> = knot
+        .into_iter()
+        .filter(|key| {
+            let file = key.split(':').next().unwrap_or("");
+            if let Some(&(prefix, _)) = COLD_WORLD_ORCHESTRATORS
+                .iter()
+                .find(|&&(prefix, _)| file.starts_with(prefix))
+            {
+                cold_used.insert(prefix);
+                cold_count += 1;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    let stale_cold: Vec<_> = COLD_WORLD_ORCHESTRATORS
+        .iter()
+        .map(|&(prefix, _)| prefix)
+        .filter(|prefix| !cold_used.contains(prefix))
+        .collect();
     assert!(
-        knot.len() <= KNOT_COUNT,
-        "{} object-pass function(s) and host(s) take the world for a callback, a pin or more \
-         than {MAX_PASS_OWNERS} owners, more than KNOT_COUNT ({KNOT_COUNT}): give new code the \
-         owners it uses, or say as data what it wants done to what it does not own",
-        knot.len()
+        stale_cold.is_empty(),
+        "stale COLD_WORLD_ORCHESTRATORS prefix(es) not reached in the object-pass knot: \
+         {stale_cold:?} (hot knot count = {}, cold knot count = {cold_count})",
+        hot_knot.len()
+    );
+    assert!(
+        cold_count <= COLD_KNOT_COUNT,
+        "{cold_count} cold orchestrator function(s) reached in the object-pass knot, more than \
+         COLD_KNOT_COUNT ({COLD_KNOT_COUNT}): avoid growing `&mut Simulation` orchestrator \
+         surface without tightening or justifying the ceiling"
     );
     assert_eq!(
-        knot.len(),
+        cold_count, COLD_KNOT_COUNT,
+        "the cold orchestrator knot shrank: lower COLD_KNOT_COUNT to {cold_count}"
+    );
+    assert!(
+        hot_knot.len() <= KNOT_COUNT,
+        "{} hot object-pass function(s) and host(s) take the world for a callback, a pin or more \
+         than {MAX_PASS_OWNERS} owners, more than KNOT_COUNT ({KNOT_COUNT}): give new code the \
+         owners it uses, or say as data what it wants done to what it does not own",
+        hot_knot.len()
+    );
+    assert_eq!(
+        hot_knot.len(),
         KNOT_COUNT,
-        "the re-entrant core shrank: lower KNOT_COUNT to {}",
-        knot.len()
+        "the hot re-entrant core shrank: lower KNOT_COUNT to {}",
+        hot_knot.len()
     );
 }
 
@@ -2694,7 +2814,7 @@ const ROOTS: &[(&str, &str)] = &[
 /// owner: a struct whose fields are all private, so other modules change its
 /// state only through its operations. A raw container, primitive, enum or
 /// open struct in a root slot would let any module write that state directly.
-/// `Option`, `Box`, `Arc`, `Rc`, `Sparse` and `Forked` wrappers are looked
+/// `Option`, `Box`, `Arc`, `Rc` and `Sparse` wrappers are looked
 /// through.
 #[test]
 fn composition_root_slots_are_owner_types() {
@@ -2745,7 +2865,12 @@ fn composition_root_slots_are_owner_types() {
              so the slot opens nothing that was closed",
         ),
         ("Simulation", "debug_tools", GATED),
-        ("Simulation", "reflected_warhead", GATED),
+        (
+            "Simulation",
+            "reflected_warhead",
+            "one optional interned warhead id (`Option<InternedId>`), written and consumed only \
+             by `sim::combat` while a Phobos AttachEffect reflect detonation runs",
+        ),
         ("Simulation", "receiver_fixture", GATED),
         ("Simulation", "bale_events", GATED),
         ("Simulation", "bunker_wall_events", GATED),
@@ -2834,7 +2959,6 @@ fn slot_type_scan_reads_wrappers_tuples_and_visibility() {
         .collect();
     assert!(owner_type_verdict(&structs, "Option<C>").is_ok());
     assert!(owner_type_verdict(&structs, "Sparse<crate::x::C>").is_ok());
-    assert!(owner_type_verdict(&structs, "Forked<Option<C>>").is_ok());
     assert!(owner_type_verdict(&structs, "crate::x::B").is_err());
     assert!(owner_type_verdict(&structs, "BTreeMap<u8, C>").is_err());
     assert!(owner_type_verdict(&structs, "SomeEnum").is_err());
@@ -2876,14 +3000,14 @@ fn owner_type_verdict(
     }
 }
 
-/// The type a slot names, through `Option`/`Box`/`Arc`/`Rc`/`Sparse`/`Forked`
+/// The type a slot names, through `Option`/`Box`/`Arc`/`Rc`/`Sparse`
 /// and paths.
 fn slot_base_type(ty: &str) -> &str {
     let mut ty = ty.trim();
     loop {
         let (path, generics) = ty.find('<').map_or((ty, ""), |at| ty.split_at(at));
         let last = path.rsplit("::").next().unwrap_or(path).trim();
-        if ["Option", "Box", "Arc", "Rc", "Sparse", "Forked"].contains(&last)
+        if ["Option", "Box", "Arc", "Rc", "Sparse"].contains(&last)
             && generics.starts_with('<')
             && generics.ends_with('>')
         {
@@ -3109,6 +3233,8 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         "a command's payload bytes under construction, which the simulation decodes";
     const CELL_MAP: &str =
         "a generic cell-keyed container; every CellMap is a private field of its owner";
+    const DEFINITIONS: &str = "a generic container of the team AI's definitions by name; every \
+                               Definitions is a private field of TeamScriptVm";
     const TERRAIN: &str = "the resolved terrain grid's private cell storage (pub(super)); \
                              ResolvedTerrainGrid owns every write to its cells";
     const SHARED: &str = "generic change-tracking containers the presentation copy syncs from \
@@ -3116,8 +3242,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
                           field of its owner";
     const SPARSE: &str = "a generic out-of-line holder for state most objects leave at its \
                           default; every Sparse is a field of its owner and holds an owner struct";
-    const FORKED: &str = "a generic copy-on-write holder for a world field (util::forked); every \
-                          Forked is a slot of a composition root and holds that slot's own type";
     const LASER: &str = "LaserDraw 0x0054FE60 returns the new laser for its caller's postprocessing \
                          (FireAt 0x006FF50A..0x006FF571); the caller finishes its own frame fact";
     const ANIM_OBJECT: &str = "AnimObject's fields are private to the `sim::anim_class` module, \
@@ -3209,16 +3333,36 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "SimRuntime's bound resources for a write; SimResources is the slot's own type, \
              shared only with a presentation copy the host drops first (docs/en/sim-thread.md)",
         ),
+        ("sim/team_script_vm/definitions.rs", "get_mut", DEFINITIONS),
+        (
+            "sim/team_script_vm/definitions.rs",
+            "get_or_insert_with",
+            DEFINITIONS,
+        ),
         (
             "sim/world/frame_channel.rs",
             "emit_and_finish",
             "a producer finishes the fact it just emitted, before the frame tail reads the channel",
         ),
-        ("util/forked.rs", "deref_mut", FORKED),
         ("util/synced.rs", "deref_mut", SHARED),
         ("util/synced.rs", "get_mut", SHARED),
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
+        (
+            "util/dense_id_map.rs",
+            "get_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
+        (
+            "util/dense_id_map.rs",
+            "iter_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
+        (
+            "util/dense_id_map.rs",
+            "values_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
         ("util/sparse.rs", "deref_mut", SPARSE),
         (
             "util/sync.rs",
@@ -3441,12 +3585,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/movement/fly_height.rs",
             "set_flight_level",
             "Horizontal_Step's height target (0x004CF3F6, 0x004CF4B6, 0x004CF4CF)",
-        ),
-        (
-            "sim/movement/navcom.rs",
-            "set_nav_com_aux",
-            "FootClass::Set_NavComAux (0x004D94A0) stores Foot+0x5A0; EventClass::Execute \
-             calls it after Set_Destination (0x004C74BA)",
         ),
         (
             "sim/movement/hover.rs",
@@ -4099,3 +4237,6 @@ mod client_owners;
 
 // The client's layers, and a ratchet that keeps its code from naming a layer above its own.
 mod client_layers;
+
+// Deterministic ECS hot-column ownership and narrow-component parallel phase guards.
+mod ecs_ownership;

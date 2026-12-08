@@ -301,14 +301,48 @@ fn query_flight_predicate(
     high: bool,
 ) -> bool {
     if let Some(moving) = missile_flight_override(entity, rules_context) {
+        return moving == high;
+    }
+    if !entity.lifecycle.cell_marked() {
+        return false;
+    }
+    // Fast path: when exact Z is in `[0, HIGH_FLIGHT_THRESHOLD_LEPTONS)`, off a
+    // bridge, on a grid whose signed cell levels are all non-negative (so any
+    // real cell's ground height is >= 0), and `find_world` confirms a real cell
+    // (so `lookup_world` would not stamp `SharedCellDummy`), `z - surface <= z
+    // < HIGH_FLIGHT_THRESHOLD_LEPTONS` holds without loading the cell array.
+    if let Some(z) = entity.position.exact_z_leptons()
+        && (0..crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32).contains(&z)
+        && !entity.on_bridge()
+        && let Some(cells) = cells
+        && cells.terrain().level_span_min() >= 0
+    {
+        let xy = super::ground_pose::position_world_xy(&entity.position);
+        if cells.find_world(xy[0], xy[1]).is_some() {
+            return !high;
+        }
+    }
+    let height = queried_flight_height(entity, cells);
+    (height >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32) == high
+}
+
+/// [`is_high_flying_in_query`] (`high`) or [`is_low_flying_in_query`] with
+/// the height [`queried_flight_height`] gives from `height`, which runs only
+/// when the predicate reads it: a caller asking again may keep the height.
+pub(crate) fn flight_predicate_with(
+    entity: &crate::sim::game_entity::GameEntity,
+    rules_context: Option<(
+        &crate::rules::ruleset::RuleSet,
+        &crate::sim::intern::StringInterner,
+    )>,
+    high: bool,
+    height: impl FnOnce() -> i32,
+) -> bool {
+    if let Some(moving) = missile_flight_override(entity, rules_context) {
         // Aircraft41B920 returns moving; Aircraft41B980 returns !moving.
         return moving == high;
     }
-    object_flight_predicate(
-        entity.lifecycle.cell_marked(),
-        || queried_flight_height(entity, cells),
-        high,
-    )
+    object_flight_predicate(entity.lifecycle.cell_marked(), height, high)
 }
 
 /// Shared Object virtual+50/+54 (5F6B60/5F6B90), after class overrides.
@@ -478,7 +512,7 @@ pub(crate) mod tests {
         let mut entity = GameEntity::test_default(1, "ORCA", "Americans", 10, 10);
         entity.locomotor = Some(make_fly_loco());
         sim.substrate.entities.insert(entity);
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
 
         let ok = crate::sim::world::Simulation::move_air_coordinate(
             &mut sim.interner,
@@ -582,7 +616,7 @@ pub(crate) mod tests {
         let mut entity = GameEntity::test_default(1, "ORCA", "Americans", 10, 10);
         entity.locomotor = Some(make_fly_loco());
         sim.substrate.entities.insert(entity);
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
 
         let ok = crate::sim::world::Simulation::move_air_coordinate(
             &mut sim.interner,

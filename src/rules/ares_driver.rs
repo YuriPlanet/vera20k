@@ -6,7 +6,7 @@
 use crate::rules::{ini_parser::IniSection, superweapon_type::TechnoTypeReference};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) enum OperatorRequirement {
+pub enum OperatorRequirement {
     #[default]
     None,
     Any,
@@ -14,7 +14,7 @@ pub(crate) enum OperatorRequirement {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DriverTypeRules {
+pub struct DriverTypeRules {
     operator: OperatorRequirement,
     can_drive: bool,
     can_be_driven: bool,
@@ -48,11 +48,7 @@ impl DriverTypeRules {
     /// Operator1003E39B reads 2048 bytes, compares the whole value to
     /// `_ANY_` without case, then resolves comma tokens through the existing
     /// TechnoType array (1002A1F0 ->10007EA0), never allocating types.
-    pub(crate) fn read_pass(
-        &mut self,
-        section: &IniSection,
-        operator: Option<OperatorRequirement>,
-    ) {
+    pub fn read_pass(&mut self, section: &IniSection, operator: Option<OperatorRequirement>) {
         let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(operator) = operator {
             self.operator = operator;
@@ -72,31 +68,31 @@ impl DriverTypeRules {
             .read_ares_nullable_double_bits("ProtectedDriver.MinHealth", self.protected_min_health);
     }
 
-    pub(crate) fn operator(&self) -> &OperatorRequirement {
+    pub fn operator(&self) -> &OperatorRequirement {
         &self.operator
     }
-    pub(crate) fn can_drive(&self) -> bool {
+    pub fn can_drive(&self) -> bool {
         self.can_drive
     }
-    pub(crate) fn can_be_driven(&self) -> bool {
+    pub fn can_be_driven(&self) -> bool {
         self.can_be_driven
     }
-    pub(crate) fn kill_pilots(&self) -> i32 {
+    pub fn kill_pilots(&self) -> i32 {
         self.kill_pilots
     }
-    pub(crate) fn break_mind_control(&self) -> bool {
+    pub fn break_mind_control(&self) -> bool {
         self.break_mind_control
     }
-    pub(crate) fn theft_allowed(&self) -> bool {
+    pub fn theft_allowed(&self) -> bool {
         self.theft_allowed
     }
-    pub(crate) fn one_time(&self) -> bool {
+    pub fn one_time(&self) -> bool {
         self.one_time
     }
-    pub(crate) fn protected(&self) -> bool {
+    pub fn protected(&self) -> bool {
         self.protected
     }
-    pub(crate) fn protected_min_health(&self) -> Option<crate::util::native_x87::NativeF64Bits> {
+    pub fn protected_min_health(&self) -> Option<crate::util::native_x87::NativeF64Bits> {
         self.protected_min_health
     }
 }

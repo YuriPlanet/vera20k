@@ -1799,7 +1799,7 @@ pub fn add_garrison_occupant(
 
 /// Gunner caller dispatch to UnitClass +4D4 (746420). Temporal ownership
 /// moves first; its mode7 step precedes the final passenger IFVMode selector.
-fn receive_gunner(
+pub(crate) fn receive_gunner(
     interner: &StringInterner,
     session: &ScenarioSession,
     scenario_rng: &mut SimRng,
@@ -2012,6 +2012,77 @@ pub(crate) fn remove_gunner(
     }
     if let Some(transport) = substrate.entities.get_mut(transport_id) {
         transport.set_gunner_weapon(0, object, rules.ares());
+    }
+}
+
+impl Simulation {
+    /// [`hand_gunner_to_cargo_tail`] for the call follow-up applier
+    /// ([`CallFollowUp::GunnerHandOff`]), which a Tag's spring chain nests,
+    /// so its arguments stay out of that frame.
+    pub(crate) fn hand_gunner_to_cargo_tail(
+        &mut self,
+        rules: &RuleSet,
+        transport_id: u64,
+        removed: Option<u64>,
+    ) {
+        hand_gunner_to_cargo_tail(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.houses,
+            &mut self.power_states,
+            rules,
+            transport_id,
+            removed,
+        );
+    }
+}
+
+/// A rider's gunner hand-off once it has left `transport_id` for good
+/// ([`crate::sim::world::CallFollowUp::GunnerHandOff`]): RemoveGunner
+/// ([`remove_gunner`]) of `removed`, then the cargo's last passenger takes
+/// the seat ([`receive_gunner`]), as Phobos' `KillSelf` limbo arm and
+/// `EatPassengers` make them. Both calls keep their own Unit-only and
+/// `Gunner=` guards.
+pub(crate) fn hand_gunner_to_cargo_tail(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+    rules: &RuleSet,
+    transport_id: u64,
+    removed: Option<u64>,
+) {
+    remove_gunner(
+        substrate,
+        interner,
+        session,
+        rng,
+        houses,
+        power_states,
+        rules,
+        transport_id,
+        removed,
+    );
+    let last = substrate
+        .entities
+        .get(transport_id)
+        .and_then(|entity| entity.passenger_role().cargo())
+        .and_then(|cargo| cargo.passengers().last().copied());
+    if let Some(last) = last {
+        receive_gunner(
+            interner,
+            session,
+            rng,
+            substrate,
+            houses,
+            rules,
+            transport_id,
+            last,
+        );
     }
 }
 
@@ -2513,9 +2584,7 @@ ConditionYellow=50%
             assert!(
                 sim.substrate
                     .entities
-                    .get(stable_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(stable_id)
                     .is_some(),
                 "admitted fixture Unlimbo publishes Techno+508"
             );
@@ -2573,9 +2642,7 @@ ConditionYellow=50%
             assert!(
                 sim.substrate
                     .entities
-                    .get(stable_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(stable_id)
                     .is_some(),
                 "admitted fixture Unlimbo publishes Techno+508"
             );

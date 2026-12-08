@@ -5,7 +5,7 @@ use crate::rules::ini_parser::IniSection;
 use crate::util::native_x87::NativeF64Bits;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct EmpTypeRules {
+pub struct EmpTypeRules {
     modifier: NativeF64Bits,
     threshold: i32,
     immune: Option<bool>,
@@ -28,19 +28,19 @@ impl Default for EmpTypeRules {
     }
 }
 impl EmpTypeRules {
-    pub(crate) fn modifier(&self) -> NativeF64Bits {
+    pub fn modifier(&self) -> NativeF64Bits {
         self.modifier
     }
-    pub(crate) fn threshold(&self) -> i32 {
+    pub fn threshold(&self) -> i32 {
         self.threshold
     }
-    pub(crate) fn immune(&self) -> Option<bool> {
+    pub fn immune(&self) -> Option<bool> {
         self.immune
     }
-    pub(crate) fn sparkles(&self) -> Option<Option<&str>> {
+    pub fn sparkles(&self) -> Option<Option<&str>> {
         self.sparkles.as_ref().map(|name| name.as_deref())
     }
-    pub(crate) fn read_pass(&mut self, section: &IniSection, sparkle: Option<Option<String>>) {
+    pub fn read_pass(&mut self, section: &IniSection, sparkle: Option<Option<String>>) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.immune = section.read_ares_nullable_bool("ImmuneToEMP", self.immune);
         self.modifier = section.read_ares_double_bits("EMP.Modifier", self.modifier);

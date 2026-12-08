@@ -30,7 +30,7 @@ impl AegisScene {
         let aegis = world
             .spawn_object("AEGIS", "Americans", 10, 20, 0, &rules)
             .expect("admitted retail Aegis");
-        *world.map.resolved_terrain = terrain;
+        world.map.resolved_terrain = terrain;
         let target = world
             .spawn_object("ZEP", "Russians", 15, 20, 0, &rules)
             .expect("retail airborne target");
@@ -277,7 +277,7 @@ fn mid_fan_snapshot_retains_counter_hash_and_continued_shots() {
         scene.fire(100 + shot * 40);
     }
     assert_eq!((scene.radial_index(), scene.burst_index()), (5, 1));
-    *scene.world.scenario_rng = crate::sim::rng::SimRng::new(0);
+    scene.world.scenario_rng = crate::sim::rng::SimRng::new(0);
     let terrain = scene.world.map.resolved_terrain.as_ref().unwrap().clone();
     let bytes = crate::sim::snapshot::GameSnapshot::save(&scene.world, 0, 0, "aegis", 0);
     let mut loaded = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -457,4 +457,147 @@ fn retail_normal_and_elite_aegis_unit_fire_enrolls_each_returned_bullet() {
         let head = scene.world.projectiles.begin_ai_visit(bullet).unwrap();
         assert!(scene.world.projectiles.trailer(&head, kind, 3).is_none());
     }
+}
+
+/// VERA improvement (`[General] AlternateSingleBurstUnitSides=`, default true)
+/// and NPatch (#2949): a `Burst=1` Unit with a non-zero lateral FLH alternates
+/// burst parity and launch sides by default, keeps single-side launches when
+/// `AlternateSingleBurstUnitSides=no`, and leaves zero-lateral units (`MTNK`-
+/// style single barrels) at `index == 0` unless `NPatch=yes` is on.
+#[test]
+fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_lateral() {
+    use crate::rules::ini_parser::IniFile;
+
+    let rules_ini = IniFile::from_str(
+        "[VehicleTypes]\n0=DUAL\n1=SINGLE\n\
+         [DUAL]\nStrength=200\nSpeed=6\nPrimary=Gun\n\
+         [SINGLE]\nStrength=200\nSpeed=6\nPrimary=Gun\n\
+         [Gun]\nDamage=10\nROF=10\nRange=8\nBurst=1\nProjectile=Proj\nWarhead=WH\n\
+         [Proj]\nInviso=no\nSpeed=40\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let art_ini = IniFile::from_str(
+        "[DUAL]\nPrimaryFireFLH=15,10,50\n\
+         [SINGLE]\nPrimaryFireFLH=150,0,100\n",
+    );
+
+    let fire_three = |unit_type: &str, alternate_switch: bool, npatch: bool| {
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini)
+            .expect("synthetic dual/single rules");
+        rules.general.alternate_single_burst_unit_sides = alternate_switch;
+        rules.set_npatch_fixes_for_test(npatch);
+        let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
+        intern_rule_type_ids(&mut world.interner, &rules);
+        world.resolve_type_handles(&rules);
+        let shooter = world
+            .spawn_object(unit_type, "Americans", 10, 10, 0, &rules)
+            .expect("spawn shooter");
+        let target = world
+            .spawn_object("SINGLE", "Russians", 14, 10, 0, &rules)
+            .expect("spawn target");
+        world
+            .assign_target_represented(
+                shooter,
+                Some(TargetKind::Entity(target)),
+                &rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        world
+            .substrate
+            .mission_assign_exact(
+                shooter,
+                crate::sim::mission::MissionId::from_known(
+                    crate::sim::mission::MissionType::Attack,
+                ),
+                0,
+            )
+            .unwrap();
+        let mut indices = Vec::new();
+        let mut positions = Vec::new();
+        for shot_num in 0..3u32 {
+            let frame = 100 + shot_num * 20;
+            world.session.set_binary_frame_for_test(frame);
+            let actor = world.substrate.entities.get(shooter).unwrap();
+            let obj = rules.object(unit_type).unwrap();
+            let selected = combat_weapon::resolve_weapon_index(
+                &rules,
+                actor,
+                obj,
+                0,
+                &world.substrate.entities,
+                &world.interner,
+            )
+            .expect("primary weapon");
+            let target_entity = world.substrate.entities.get(target).unwrap();
+            let shot = world_fire::AdmittedFire {
+                snap: build_attacker_snapshot(actor, TargetKind::Entity(target), None),
+                obj,
+                selected,
+                target_coords: (
+                    target_entity.position.rx(),
+                    target_entity.position.ry(),
+                    target_entity.position.sub_x(),
+                    target_entity.position.sub_y(),
+                ),
+                target_type_ref: target_entity.type_ref(),
+                is_garrison: false,
+            };
+            let mut emitted = CombatEmit::default();
+            let id = world_fire::emit_admitted_fire(
+                &mut world,
+                &rules,
+                shot,
+                frame,
+                &mut emitted,
+                None,
+                &mut FrameEffects::default(),
+            )
+            .expect("non-inviso projectile created");
+            positions.push(world.projectiles.get(id).unwrap().position());
+            indices.push(
+                world
+                    .substrate
+                    .entities
+                    .get(shooter)
+                    .unwrap()
+                    .seldom
+                    .weapon_burst
+                    .index(),
+            );
+        }
+        (indices, positions)
+    };
+
+    let (dual_default_idx, dual_default_pos) = fire_three("DUAL", true, false);
+    assert_eq!(dual_default_idx, vec![1, 0, 1]);
+    assert_ne!(
+        dual_default_pos[0], dual_default_pos[1],
+        "default AlternateSingleBurstUnitSides mirrors consecutive shots on lateral FLH"
+    );
+    assert_eq!(
+        dual_default_pos[0], dual_default_pos[2],
+        "alternates back to the original side every two shots"
+    );
+
+    let (dual_stock_idx, dual_stock_pos) = fire_three("DUAL", false, false);
+    assert_eq!(dual_stock_idx, vec![0, 0, 0]);
+    assert_eq!(
+        dual_stock_pos[0], dual_stock_pos[1],
+        "AlternateSingleBurstUnitSides=no keeps stock single-side launch"
+    );
+
+    let (single_default_idx, _) = fire_three("SINGLE", true, false);
+    assert_eq!(
+        single_default_idx,
+        vec![0, 0, 0],
+        "zero-lateral unit keeps native burst_index == 0 under VERA default"
+    );
+
+    let (single_npatch_idx, _) = fire_three("SINGLE", false, true);
+    assert_eq!(
+        single_npatch_idx,
+        vec![1, 0, 1],
+        "NPatch=yes still alternates every Burst=1 unit regardless of lateral FLH"
+    );
 }

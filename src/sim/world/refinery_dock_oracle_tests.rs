@@ -218,7 +218,7 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                 let entity = scene.sim.entities().get(scene.miner).unwrap();
                 assert!(entity.miner().unwrap().cargo().is_empty());
                 assert_eq!(
-                    i64::from(entity.native_stage().value()),
+                    i64::from(scene.sim.entities().stage(scene.miner).unwrap().value()),
                     row["output"]["stage"].as_i64().unwrap()
                 );
             }
@@ -438,14 +438,14 @@ pub(super) fn world_with(
     let mut sim = Simulation::with_seed(31);
     intern_rule_type_ids(&mut sim.interner, rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-    *sim.playfield_bounds = Some(bounds);
-    *sim.playfield_size_height = Some(32);
+    sim.playfield_bounds = Some(bounds);
+    sim.playfield_size_height = Some(32);
     sim.session.set_map_width_for_test(33);
     sim.session.set_map_height_for_test(33);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
-    *sim.map.bridge_state = Some(bridges);
-    *sim.map.zone_grid = Some(zones.into());
-    *sim.map.path_grid = Some(Arc::new(path));
+    sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
+    sim.map.bridge_state = Some(bridges);
+    sim.map.zone_grid = Some(zones.into());
+    sim.map.path_grid = Some(Arc::new(path));
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -698,7 +698,7 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
     }
     // Miner state.
     {
-        let entity = s.sim.substrate.entities.get_mut(miner).unwrap();
+        let (entity, stage) = s.sim.substrate.entities.get_mut_with_stage(miner).unwrap();
         entity.mission.set_handler_state(status);
         if input["ready"]
             .as_array()
@@ -711,9 +711,6 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         if input["miner_tether"] == true {
             entity.seldom.tether.set_for_test(Some(refinery));
         }
-        entity
-            .turret_rotation_latch
-            .set_for_test(input["turret_latch"] == true);
         let raw = input["facing"].as_u64().unwrap_or(0xC000) as u16;
         let mut body = FacingClass::new(raw, 5);
         body.set(raw, frame);
@@ -728,14 +725,20 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
                 stage[4].as_i64().unwrap() as i32,
             ]
         });
-        entity.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
+        *stage = crate::sim::stage::StageClass::from_native_fixture(
             raw_stage[0],
             0,
             crate::sim::timer::CdTimer::from_raw(raw_stage[1], raw_stage[2]),
             raw_stage[3],
             1,
-        ));
+        );
     }
+    s.sim
+        .substrate
+        .entities
+        .turret_rotation_latch_mut_for_test(miner)
+        .unwrap()
+        .set_for_test(input["turret_latch"] == true);
     s.sim.substrate.update_miner(miner, |miner_state| {
         miner_state.set_unload_active_for_test(input["unloading"] == true);
         if let Some(storage) = input["storage"].as_array() {
@@ -1009,17 +1012,8 @@ fn stage_tick_matches_the_original_stageclass_step() {
             s.sim
                 .substrate
                 .entities
-                .get_mut(s.miner)
-                .unwrap()
-                .tick_native_stage(s.sim.session.binary_frame() as i32);
-            let value = s
-                .sim
-                .substrate
-                .entities
-                .get(s.miner)
-                .unwrap()
-                .native_stage()
-                .value();
+                .tick_native_stage(s.miner, s.sim.session.binary_frame() as i32);
+            let value = s.sim.substrate.entities.stage(s.miner).unwrap().value();
             assert_eq!(
                 i64::from(value),
                 sample[1].as_i64().unwrap(),

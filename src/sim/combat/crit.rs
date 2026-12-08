@@ -55,7 +55,7 @@ use super::combat_aoe::AreaDamageReceiver;
 use super::effects::DeathEffects;
 use super::receiver_call::EntityDamageEvent;
 use super::world_receiver::{
-    ReceiverRun, apply_area_damage_in_run_with_target, commit_entities, commit_projectiles,
+    ReceiverRun, apply_area_damage_in_run, commit_entities, commit_projectiles,
 };
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -112,7 +112,6 @@ pub(crate) struct CritRoll {
 /// 64 leptons of `impact`. `source_house` is the hook's house; a direct
 /// `DamageArea` without one takes the owner's (`0x489286`). Returns
 /// `Crit_Active`, which the damage-animation selection reads.
-#[cfg(feature = "phobos")]
 pub(crate) fn detonate(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -127,6 +126,9 @@ pub(crate) fn detonate(
     receivers: &[AreaDamageReceiver],
     effects: &mut DeathEffects,
 ) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
     let crit = &warhead.crit;
     let globals = rules.crit_globals();
     let house = source_house.or_else(|| {
@@ -261,7 +263,6 @@ pub(crate) fn detonate(
 /// `DetonateOnOneUnit`'s target gate (`Detonate.cpp:203..207`): a live,
 /// placed, non-sinking target not being warped out, then
 /// `WarheadTypeExt::CanTargetHouse` and `CanAffectTarget`.
-#[cfg(feature = "phobos")]
 fn can_detonate_on(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -303,7 +304,6 @@ fn can_detonate_on(
 /// `AffectsAir`/`AffectsGround` split on `IsInAir` (`0x005F6B90`) and a
 /// non-zero `GetWarheadVersusArmor`. Under Ares that is the raw Verses;
 /// without it `GetTotalDamage(100, WH, armor, 0) / 100`.
-#[cfg(feature = "phobos")]
 fn can_affect_target(
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -349,7 +349,6 @@ fn can_affect_target(
 /// Wasm module `CritMultiplier` and `CritExtraChance` modifiers
 /// (`ext_modules::modifiers`) join that fold as one more effect for every
 /// warhead: the multiplier on the chance, the extra beside the effects'.
-#[cfg(feature = "phobos")]
 fn get_crit_chance(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -417,7 +416,6 @@ fn get_crit_chance(
     }
 }
 
-#[cfg(feature = "phobos")]
 fn has_phobos_ability(rank: VeterancyRank, object: &ObjectType, slot: usize) -> bool {
     match rank {
         VeterancyRank::Rookie => false,
@@ -428,7 +426,6 @@ fn has_phobos_ability(rank: VeterancyRank, object: &ObjectType, slot: usize) -> 
 
 /// One `ApplyCrit`: dice, immunity/health/house/cell/techno gates in native
 /// order, then the crit's animations and damage.
-#[cfg(feature = "phobos")]
 fn apply_one(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -534,7 +531,6 @@ fn apply_one(
     applied
 }
 
-#[cfg(feature = "phobos")]
 fn crit_effects(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -644,7 +640,13 @@ fn crit_effects(
     if crit.extra_damage_apply_firepower_mult(globals)
         && let Some(owner) = world.substrate.entities.get(source_id)
     {
-        let firepower = current_firepower_multiplier(&world.interner, &world.houses, rules, owner);
+        let firepower = current_firepower_multiplier(
+            &world.substrate.entities,
+            &world.interner,
+            &world.houses,
+            rules,
+            owner,
+        );
         damage = crate::sim::attach_effect::scale_i32(damage, firepower);
     }
 
@@ -685,7 +687,7 @@ fn crit_effects(
             // The pings follow the area's effects in `effects`, so they
             // gather apart first.
             let mut pings = Vec::new();
-            let (nested, _crit_active, _area_result) = apply_area_damage_in_run_with_target(
+            let (nested, _crit_active, _area_result) = apply_area_damage_in_run(
                 world,
                 run,
                 rules,
@@ -723,11 +725,16 @@ fn crit_effects(
     true
 }
 
-/// `TechnoExt::GetCurrentFirepowerMultiplier`: `Techno+0x158`-adjacent
-/// `FirepowerMultiplier`, the house bias, the FIREPOWER rank stage and an
-/// occupiable building's `OccupyDamageMultiplier=`.
-#[cfg(feature = "phobos")]
-fn current_firepower_multiplier(
+/// `TechnoExt::GetCurrentFirepowerMultiplier` (`Body.cpp:195..223`):
+/// `Techno+0x158`-adjacent `FirepowerMultiplier`, the house bias, the
+/// AttachEffect firepower product, the FIREPOWER rank stage, then the Phobos
+/// stage: an occupiable firing building's type `OccupyDamageMultiplier=`,
+/// else a linked bunker's type `BunkerDamageMultiplier=`, else an open-topped
+/// passenger's transport type `OpenTopped.DamageMultiplier=` and the
+/// passenger type's `OpenTransport.DamageMultiplier=`. Each per-type key
+/// falls back to its `[CombatDamage]` global.
+pub(crate) fn current_firepower_multiplier(
+    entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,
@@ -740,16 +747,54 @@ fn current_firepower_multiplier(
     multiplier *= houses
         .get(&entity.owner())
         .map_or(1.0, |house| f64_bits(house.firepower_bias()));
-    if let Some(object) = interner.object_type(entity.type_ref(), rules) {
+    multiplier *= entity.phobos_stat_multipliers().firepower;
+    let object = interner.object_type(entity.type_ref(), rules);
+    if let Some(object) = object {
         if has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Firepower) {
             multiplier *= rules.general.veteran_combat;
         }
-        if entity.category() == EntityCategory::Structure
+    }
+    if !rules.phobos() {
+        return multiplier;
+    }
+    if entity.category() == EntityCategory::Structure {
+        if let Some(object) = object
             && object.can_be_occupied
             && object.can_occupy_fire
             && object.max_number_occupants > 0
         {
-            multiplier *= f64::from(rules.garrison_rules.occupy_damage_multiplier);
+            multiplier *= f64::from(
+                object
+                    .occupy_damage_multiplier()
+                    .unwrap_or(rules.garrison_rules.occupy_damage_multiplier),
+            );
+        }
+    } else if let Some(bunker_id) = entity.bunker.link().installed_in() {
+        if let Some(bunker) = entities.get(bunker_id)
+            && let Some(bunker_object) = interner.object_type(bunker.type_ref(), rules)
+        {
+            multiplier *= f64::from(
+                bunker_object
+                    .bunker_damage_multiplier()
+                    .unwrap_or(rules.garrison_rules.bunker_damage_multiplier),
+            );
+        }
+    } else if entity.passenger_role().in_open_transport()
+        && let Some(transport_id) = entity.passenger_role().inside_transport_id()
+        && let Some(transport) = entities.get(transport_id)
+        && let Some(transport_object) = interner.object_type(transport.type_ref(), rules)
+    {
+        multiplier *= f64::from(
+            transport_object
+                .open_topped_damage_multiplier()
+                .unwrap_or(rules.garrison_rules.open_topped_damage_multiplier),
+        );
+        if let Some(object) = object {
+            multiplier *= f64::from(
+                object
+                    .open_transport_damage_multiplier()
+                    .unwrap_or(rules.garrison_rules.open_transport_damage_multiplier),
+            );
         }
     }
     multiplier
@@ -762,7 +807,6 @@ fn current_firepower_multiplier(
 /// `explicitEmptyCells = true`, `None` when it does not; `bridge_land` is
 /// `considerBridgesLand && ContainsBridge()`, which reads a bridged water cell
 /// as land.
-#[cfg(feature = "phobos")]
 pub(crate) fn cell_eligible(
     land: Option<LandType>,
     allowed: AffectedTarget,
@@ -789,7 +833,6 @@ pub(crate) fn cell_eligible(
 /// `EnumFunctions::IsTechnoEligible` with `considerAircraftSeparately =
 /// false`: the content flags split by class, aircraft under the Unit bit and
 /// buildings under the Building bit.
-#[cfg(feature = "phobos")]
 pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget) -> bool {
     if allowed == AffectedTarget::ALL {
         return true;
@@ -808,7 +851,6 @@ pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget)
 
 /// `AnimExt::CreateRandomAnim` (`Ext/Anim/Body.cpp:407..432`): one random
 /// entry constructed at the coordinates, owned by the firing house.
-#[cfg(feature = "phobos")]
 fn spawn_anim_at_world_coord(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -866,7 +908,6 @@ fn spawn_anim_at_world_coord(
     );
 }
 
-#[cfg(feature = "phobos")]
 fn spawn_anim_at_coord(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -932,7 +973,6 @@ fn spawn_anim_at_coord(
 /// The targets `DetonateOnOneUnit` visits for this detonation: every collected
 /// entity receiver in order for a cell-spread warhead, else the intended target
 /// within 64 leptons of the impact (Ares' quarter-cell tolerance).
-#[cfg(feature = "phobos")]
 fn detonation_targets(
     entities: &EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,

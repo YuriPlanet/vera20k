@@ -844,8 +844,12 @@ mod map_wall_owner_candidate_tests {
         lamp.lifecycle.set_object_alive_for_test(true);
         lamp.lifecycle.set_in_limbo_for_test(false);
         lamp.lifecycle.set_cell_marked_for_test(false);
-        lamp.install_building_up(BuildingUp::completing_in_ticks(9, 0), 0);
         sim.entities_mut_for_test().insert(lamp);
+        sim.entities_mut_for_test().install_building_up_for_test(
+            41,
+            BuildingUp::completing_in_ticks(9, 0),
+            0,
+        );
         sim.add_entity_occupancy(41);
         sim.light_building_for_test(41, rules);
         owner
@@ -2168,6 +2172,9 @@ pub(crate) fn load_csf(
         "Loaded CSF string table: {}; supplements={supplements:?}",
         crate::assets::csf_file::CsfFile::active_csf_name()
     );
+    // The mods' `strings.ini` files, read as game files, so the game
+    // folder's and the selected mod's answer.
+    crate::i18n::load_mod_strings(|name| asset_manager.get(name));
     crate::i18n::apply(&mut csf);
     Ok(csf)
 }

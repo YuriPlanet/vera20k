@@ -74,12 +74,12 @@ fn fixture_frame_with_sight(
         height_grid.is_none(),
         "fixture heights belong in its PathGrid"
     );
-    *world.fog = std::mem::take(fog);
-    *world.substrate.entities = entities.clone();
-    *world.interner = interner.clone();
+    world.fog = std::mem::take(fog);
+    world.substrate.entities = entities.clone();
+    world.interner = interner.clone();
     *world.house_alliances_mut_for_test() = alliances.clone();
-    *world.map.resolved_terrain = terrain.cloned();
-    *world.map.path_grid = path_grid.cloned().map(std::sync::Arc::new);
+    world.map.resolved_terrain = terrain.cloned();
+    world.map.path_grid = path_grid.cloned().map(std::sync::Arc::new);
     seat_fixture_clients(world, alliances, &[]);
     let mut context = crate::sim::world::UninitContext::new(
         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
@@ -158,7 +158,7 @@ fn fixture_frame_with_sight(
         config,
         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
     );
-    *fog = std::mem::take(&mut *world.fog);
+    *fog = std::mem::take(&mut world.fog);
 }
 
 /// Seat every house the fixture names, by its objects or its alliances, as a
@@ -408,7 +408,7 @@ fn shroud_current_sight_matches_original_native_sequences() {
     for case in corpus["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let mut sight_world = crate::sim::world::Simulation::default();
-        *sight_world.interner = interner.clone();
+        sight_world.interner = interner.clone();
         let mut fog = FogState {
             width: 32,
             height: 32,
@@ -431,8 +431,8 @@ fn shroud_current_sight_matches_original_native_sequences() {
                         count += 1;
                         spawn_with_vision(&mut store, count, "Americans", 10, 10, 2);
                     }
-                    *sight_world.fog = std::mem::take(&mut fog);
-                    *sight_world.substrate.entities = store.clone();
+                    sight_world.fog = std::mem::take(&mut fog);
+                    sight_world.substrate.entities = store.clone();
                     seat_fixture_clients(&mut sight_world, &HouseAllianceMap::new(), &[]);
                     let context = crate::sim::world::UninitContext::default();
                     if op == "reveal" {
@@ -483,7 +483,7 @@ fn shroud_current_sight_matches_original_native_sequences() {
                         store.remove(count);
                         count -= 1;
                     }
-                    fog = std::mem::take(&mut *sight_world.fog);
+                    fog = std::mem::take(&mut sight_world.fog);
                     apply_gap_generators(&mut fog, &HouseAlliances::default(), &gaps, &interner);
                 }
                 "unshroud" => reveal_radius(&mut fog, owner, 10, 10, 2),
@@ -560,8 +560,8 @@ fn shroud_current_sight_provenance_changes_future_conceal_and_hash() {
     let mut store = EntityStore::new();
     spawn_with_vision(&mut store, 1, "Americans", 10, 10, 3);
     let mut sim = crate::sim::world::Simulation::with_seed(142);
-    *sim.interner = ti();
-    *sim.fog = fixture_visibility(
+    sim.interner = ti();
+    sim.fog = fixture_visibility(
         &store,
         Some(&PathGrid::new(32, 32)),
         &Default::default(),
@@ -569,7 +569,7 @@ fn shroud_current_sight_provenance_changes_future_conceal_and_hash() {
         &sim.interner,
     );
     let sight_hash = sim.state_hash();
-    let mut mapped = (*sim.fog).clone();
+    let mut mapped = sim.fog.clone();
     // Keep the public observation identical, but replace the source's selected
     // state with a past mapping receipt.
     mapped.sight_admissions.clear();
@@ -580,7 +580,7 @@ fn shroud_current_sight_provenance_changes_future_conceal_and_hash() {
             state.set_transient_visible_for_test(true);
         }
     }
-    let sight = std::mem::replace(&mut *sim.fog, mapped);
+    let sight = std::mem::replace(&mut sim.fog, mapped);
     assert_ne!(sim.state_hash(), sight_hash);
     apply_gap_generators(
         &mut sim.fog,
@@ -589,7 +589,7 @@ fn shroud_current_sight_provenance_changes_future_conceal_and_hash() {
         &sim.interner,
     );
     assert!(!sim.fog.is_cell_revealed(owner, 10, 10));
-    *sim.fog = sight;
+    sim.fog = sight;
     apply_gap_generators(
         &mut sim.fog,
         &sim.house_alliances,
@@ -617,6 +617,62 @@ fn shroud_current_sight_timer_gate_matches_original_signed_frame_cases() {
             case["due"].as_bool().unwrap(),
             "{case}"
         );
+    }
+}
+
+/// A border's bounds from the rings' extents are its cells' bounds, whether
+/// or not they wrap round the coordinates, and a reused list holds only the
+/// latest border's cells, in spiral order.
+#[test]
+fn sight_border_bounds_are_the_bounds_of_its_cells() {
+    let mut cells = vec![(7, 7); 400];
+    let origins = [
+        (0, 0),
+        (4, 9),
+        (40, 3),
+        (40, 40),
+        (100, 200),
+        (32_760, 32_762),
+        (32_767, 0),
+        (32_768, 65_535),
+        (65_535, 65_535),
+    ];
+    for (x, y) in origins {
+        for z in [-2_000, 0, 1_000] {
+            for radius in -1..=13 {
+                for inner in -1..=9 {
+                    let last = radius.clamp(3, 11) as usize;
+                    let start = if inner <= 0 {
+                        0
+                    } else {
+                        REVEAL_RING_SIZES[inner.min(8) as usize - 1]
+                    };
+                    if start > REVEAL_RING_SIZES[last] {
+                        // The spiral has no such slice.
+                        continue;
+                    }
+                    let origin = (x, y, z);
+                    let bounds = sight_border_into(origin, radius, inner, &mut cells);
+                    let center = height_shifted_cell_origin(origin);
+                    let center = (center.0 as i16, center.1 as i16);
+                    let expected: Vec<(u16, u16)> = REVEAL_SPIRAL[start..REVEAL_RING_SIZES[last]]
+                        .iter()
+                        .map(|&(dx, dy)| {
+                            (
+                                center.0.wrapping_add(i16::from(dx)) as u16,
+                                center.1.wrapping_add(i16::from(dy)) as u16,
+                            )
+                        })
+                        .collect();
+                    assert_eq!(cells, expected, "{origin:?} {radius} {inner}");
+                    assert_eq!(
+                        bounds,
+                        CellBounds::of(&cells),
+                        "{origin:?} {radius} {inner}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -679,8 +735,8 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
         z: input[2].as_i64().unwrap() as i32,
     };
     let mut world = crate::sim::world::Simulation::default();
-    *world.interner = ti();
-    *world.fog = FogState::new(128, 128);
+    world.interner = ti();
+    world.fog = FogState::new(128, 128);
     let owner = world.interner.intern("Americans");
     let amcv = rules.object("AMCV").unwrap();
     let mut entity = GameEntity::new_at_frame_zero_for_test(
@@ -849,4 +905,21 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
         "native client cache metadata survives the snapshot round trip"
     );
     assert_eq!(cache_hash(&restored), cache_hash(&world.fog));
+    // Deserialized FogState starts unseeded so all_source_sight_viewers_in falls
+    // back safely until begin_sight_frame seeds sight_source_viewers_seen.
+    let mut restored = restored;
+    let other_viewer = world.interner.intern("Russians");
+    assert!(
+        !restored.all_source_sight_viewers_in(&[owner]),
+        "unseeded deserialized FogState must fall back rather than assume clients cover sight_sources"
+    );
+    let _ = restored.begin_sight_frame(&world.substrate.entities, world.map.path_grid.as_deref());
+    assert!(
+        restored.all_source_sight_viewers_in(&[owner]),
+        "seeded FogState recognizes owner covers all sight_sources"
+    );
+    assert!(
+        !restored.all_source_sight_viewers_in(&[other_viewer]),
+        "seeded FogState detects a viewer missing from clients"
+    );
 }

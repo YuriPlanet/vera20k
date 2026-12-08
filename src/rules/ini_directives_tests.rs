@@ -179,8 +179,8 @@ fn ini_directives_inheritance_fan_out_within_budget_copies_missing_keys() {
 
 #[test]
 fn ini_directives_probe_vfs_sources_and_immutable_consumed_snapshots() {
-    use crate::map::source::test_support::TestDirectory;
     use crate::rules::retail_sources::select_ini_with_options;
+    use crate::test_fixture::TestDirectory;
     let dir = TestDirectory::new("ini-directives-source");
     dir.write(
         "root.ini",

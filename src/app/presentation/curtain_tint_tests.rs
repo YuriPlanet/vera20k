@@ -50,7 +50,6 @@ fn curtained(row: &Value) -> GameEntity {
     };
     let mut entity =
         GameEntity::test_default_of_category(1, "GAPOWR", "Americans", 10, 10, category);
-    entity.flashing.start(int(&row["flash"]));
     entity.invulnerability = Some(InvulnerabilityState::with_tint(
         timer(&row["curtain"]),
         InvulnKind::ForceShield,
@@ -123,7 +122,8 @@ fn building_voxel_shield_intensity_precedes_the_curtain_without_changing_shp() {
     let original = row(1000);
     let with_custom = row(1500);
     let custom = int(&with_custom["intensity"]) - int(&original["intensity"]);
-    let building = ObjectRecord::of_test(&curtained(original));
+    let building = ObjectRecord::of_test(&curtained(original))
+        .with_flashing_frames_for_test(int(&original["flash"]));
     let draw = |kind| {
         techno_effect_light_at(
             &building,
@@ -156,7 +156,8 @@ fn assert_curtain_arm_matches(section: &str) {
         sim.session_mut_for_test()
             .set_binary_frame_for_test(int(&row["frame"]) as u32);
         let (tint, light) = techno_effect_light_at(
-            &ObjectRecord::of_test(&curtained(row)),
+            &ObjectRecord::of_test(&curtained(row))
+                .with_flashing_frames_for_test(int(&row["flash"])),
             TINT,
             PaletteLight::color_scheme([1000; 3], intensity),
             sim.session().binary_frame(),
@@ -1027,18 +1028,20 @@ fn building_animation_retains_the_pre_techno_airstrike_sample() {
         EntityCategory::Structure,
     );
     let mut rng = SimRng::new(7);
-    building.airstrike_tint.start(1000, 100000);
+    let mut tint = crate::sim::superweapon::airstrike_tint::AirstrikeTintState::default();
+    tint.start(1000, 100000);
     for frame in 1000..1010 {
-        building.airstrike_tint.update_tint(frame, true, &mut rng);
+        tint.update_tint(frame, true, &mut rng);
     }
     building
         .building_art
-        .capture_tint_sample(1010, false, None, &building.airstrike_tint, true);
-    building.airstrike_tint.update_tint(1010, true, &mut rng);
+        .capture_tint_sample(1010, false, None, &tint, true);
+    tint.update_tint(1010, true, &mut rng);
     let mut sim = Simulation::new();
     sim.session_mut_for_test().set_binary_frame_for_test(1011);
     let input = PaletteLight::color_scheme([1000; 3], 500);
-    let record = ObjectRecord::of_test(&building);
+    let mut record = ObjectRecord::of_test(&building);
+    record.airstrike_tint = tint;
     let (_, retained) = building_anim_light(&record, TINT, input, &sim, None);
     let (_, body) =
         techno_effect_light_at(&record, TINT, input, 1010, true, 0, 0, TechnoDraw::Shape);
@@ -1491,7 +1494,7 @@ fn jumpjet_bridge_test_matches_the_native_cell_flags() {
         cells[own_cell - 1].bridge_facts.raw_flags = west;
         let terrain = ResolvedTerrainGrid::from_cells(8, 8, cells);
         let query = NativeCellQuery::canonical(&terrain);
-        phobos_is_on_bridge(&record, &query)
+        phobos_is_on_bridge(&record, None, &query)
     };
 
     assert!(!bridge(0, 0, 0));

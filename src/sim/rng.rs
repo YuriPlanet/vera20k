@@ -352,14 +352,7 @@ pub struct SimRngLogicalState {
 impl SimRngLogicalState {
     /// Encode coherent boundary evidence in the original Random2Class form.
     pub fn native_state_hex(&self) -> String {
-        let mut bytes = Vec::with_capacity(0x3f4);
-        bytes.extend_from_slice(&u32::from(self.disabled).to_le_bytes());
-        bytes.extend_from_slice(&self.index_a.to_le_bytes());
-        bytes.extend_from_slice(&self.index_b.to_le_bytes());
-        for word in &self.words {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        native_random::native_state_hex(self.disabled, self.index_a, self.index_b, &self.words)
     }
 }
 
@@ -439,6 +432,18 @@ impl SimRng {
         hash
     }
 
+    /// Whether [`Self::state`] reads the same for both streams: the disabled
+    /// byte, both cursors, the table and a running turn's generator alike.
+    /// It compares them where `state` hashes the whole table byte by byte, so
+    /// a turn asks whether it drew for the cost of a copy of the stream.
+    pub fn same_state_as(&self, other: &SimRng) -> bool {
+        self.disabled == other.disabled
+            && self.index_a == other.index_a
+            && self.index_b == other.index_b
+            && self.turns.turn.map(|turn| turn.state) == other.turns.turn.map(|turn| turn.state)
+            && self.state == other.state
+    }
+
     /// Whether this stream is `other` but for a running turn's generator:
     /// the disabled byte, both cursors, the table and the pass's key alike.
     /// A turn never changes anything else ([`Self::leave_turn`] checks it in
@@ -470,13 +475,19 @@ impl SimRng {
     /// come from its own generator, started at `key ^ object`, until
     /// [`Self::leave_turn`]. Without a key it draws from the table as ever.
     pub(crate) fn enter_turn(&mut self, object: u64) {
+        self.enter_turn_phase(object, 0);
+    }
+
+    /// Start `object`'s turn stream salted with `phase` so distinct ECS phases
+    /// for the same object draw independent deterministic streams.
+    pub(crate) fn enter_turn_phase(&mut self, object: u64, phase: u64) {
         let Some(key) = self.turns.key else {
             return;
         };
         self.turns.turn = Some(TurnStream {
             #[cfg(any(debug_assertions, test, feature = "test-support"))]
             object,
-            state: key ^ object,
+            state: key ^ object ^ phase,
             #[cfg(debug_assertions)]
             table_at_entry: self.table_state(),
         });
@@ -811,6 +822,59 @@ impl SimRng {
 mod tests {
     use super::MainRng;
     use super::SimRng;
+
+    /// `same_state_as` answers as comparing [`SimRng::state`] does: alike
+    /// streams, a draw, the disabled byte, a cursor or a table word apart,
+    /// no turn against a running one, and two turns' generators.
+    #[test]
+    fn same_state_as_answers_as_comparing_state() {
+        let base = || {
+            let mut rng = SimRng::new(0x5EED);
+            for _ in 0..40 {
+                let _ = rng.next_u32();
+            }
+            rng
+        };
+        let same = |a: &SimRng, b: &SimRng| {
+            let hashed = a.state() == b.state();
+            assert_eq!(a.same_state_as(b), hashed);
+            assert_eq!(b.same_state_as(a), hashed);
+            hashed
+        };
+        let plain = base();
+        assert!(same(&plain, &base()));
+        let mut drawn = base();
+        let _ = drawn.next_u32();
+        assert!(!same(&plain, &drawn));
+        let mut disabled = base();
+        disabled.disabled = 1;
+        assert!(!same(&plain, &disabled));
+        let mut cursor = base();
+        cursor.index_b = cursor.index_b.wrapping_add(1);
+        assert!(!same(&plain, &cursor));
+        let mut table = base();
+        table.state[7] ^= 1;
+        assert!(!same(&plain, &table));
+
+        let mut keyed = base();
+        keyed.begin_turn_streams(3);
+        let mut twin = keyed.clone();
+        assert!(same(&keyed, &twin));
+        keyed.enter_turn(11);
+        assert!(!same(&keyed, &twin), "a running turn against none");
+        twin.enter_turn(11);
+        assert!(same(&keyed, &twin), "one object's turn");
+        let _ = keyed.next_u32();
+        assert!(!same(&keyed, &twin), "a turn that drew");
+        let _ = twin.next_u32();
+        assert!(same(&keyed, &twin));
+        twin.leave_turn(11);
+        twin.enter_turn(12);
+        assert!(!same(&keyed, &twin), "two objects' turns");
+        twin.leave_turn(12);
+        twin.enter_turn_phase(11, 1);
+        assert!(!same(&keyed, &twin), "one object's turn in another phase");
+    }
 
     #[test]
     fn retained_mapgen_transport_preserves_all_logical_fields() {

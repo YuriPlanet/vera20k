@@ -183,9 +183,6 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             .set_is_prone_for_test(before["prone"].as_u64().unwrap() != 0);
         actor.set_falling_down_for_test(input["falling"].as_u64().unwrap() != 0);
         actor
-            .passive_scan
-            .set_passively_acquired_target_for_test(before["passive"].as_u64().unwrap() != 0);
-        actor
             .attack_target
             .set_for_test(
                 target(before["target"].as_str().unwrap()).map(|target| match target {
@@ -200,7 +197,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
         // Original51B1F0 observes the single signed +F8 and retained stage
         // timer/rate. +104 is copied stack data; FC/increment are unobserved
         // by this corpus and do not participate in the class setter.
-        actor.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
+        let stage_fixture = crate::sim::stage::StageClass::from_native_fixture(
             before["frame"].as_i64().unwrap() as i32,
             0,
             crate::sim::timer::CdTimer::from_raw(
@@ -209,8 +206,17 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             ),
             before["action_repeat"].as_i64().unwrap() as i32,
             1,
-        ));
+        );
+        let actor_id = actor.stable_id();
         sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .install_native_stage_fixture(actor_id, stage_fixture);
+        sim.substrate
+            .entities
+            .passive_scan_mut_for_test(actor_id)
+            .unwrap()
+            .set_passively_acquired_target_for_test(before["passive"].as_u64().unwrap() != 0);
         for id in [2, 3] {
             let mut recipient = GameEntity::new_at_frame_zero_for_test(
                 id,
@@ -241,7 +247,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
         };
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         assert_eq!(
             sim.scenario_rng.native_state_hex(),
             row["rng_before"],
@@ -410,7 +416,11 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             "{name}",
         );
         assert_eq!(
-            actor.passive_scan.acquired(),
+            sim.substrate
+                .entities
+                .passive_scan(actor.stable_id())
+                .unwrap()
+                .acquired(),
             after["passive"].as_u64().unwrap() != 0,
             "{name}",
         );
@@ -419,16 +429,17 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             after["prone"].as_u64().unwrap() != 0,
             "{name}",
         );
+        let stage = sim.substrate.entities.stage(actor.stable_id()).unwrap();
         assert_eq!(
-            actor.native_stage().value(),
+            stage.value(),
             after["frame"].as_i64().unwrap() as i32,
             "{name}",
         );
         assert_eq!(
             [
-                actor.native_stage().timer().start_frame(),
-                actor.native_stage().timer().duration(),
-                actor.native_stage().rate(),
+                stage.timer().start_frame(),
+                stage.timer().duration(),
+                stage.rate(),
             ],
             [
                 after["action_timer"][0].as_i64().unwrap() as i32,

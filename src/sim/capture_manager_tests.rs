@@ -467,7 +467,7 @@ fn native_decide_unit_fate_corpus() {
             .map_mut_for_test()
             .insert(russians, power_state);
         let seed = input["seed"].as_u64().unwrap();
-        *sim.scenario_rng = SimRng::new(seed);
+        sim.scenario_rng = SimRng::new(seed);
         assert_ne!(queued_mission(&sim, unit), Some(MissionType::Hunt));
 
         decide_unit_fate(
@@ -726,7 +726,7 @@ fn native_overload_update_corpus() {
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let location = glam::IVec3::new(location.x, location.y, location.z);
         sim.substrate.import_capture_manager_cache(mind);
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         let native_location = ints(
             &input
                 .get("location")
@@ -877,6 +877,7 @@ fn native_overload_update_corpus() {
                 .get(mind)
                 .unwrap()
                 .rocking
+                .as_ref()
                 .map_or(0, |state| state.native_bits()[2]);
             assert_eq!(
                 rate,
@@ -997,7 +998,12 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         );
         assert_eq!(json!([point.x, point.y, point.z]), expected["location"]);
         assert_eq!(
-            json!(actor.rocking.map_or([0; 4], |state| state.native_bits())),
+            json!(
+                actor
+                    .rocking
+                    .as_ref()
+                    .map_or([0; 4], |state| state.native_bits())
+            ),
             expected["rocking_bits"]
         );
         assert_eq!(json!(manager.count()), expected["count"]);
@@ -1047,7 +1053,12 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
                 row["context"]["mission"]
             );
             assert_eq!(
-                actor.passive_scan.timer(),
+                world
+                    .substrate
+                    .entities
+                    .passive_scan(actor.stable_id())
+                    .unwrap()
+                    .timer(),
                 crate::sim::mission::MissionTimer::armed(
                     row["context"]["passive_timer"][0].as_u64().unwrap() as u32,
                     row["context"]["passive_timer"][2].as_u64().unwrap() as u32,
@@ -1056,14 +1067,14 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         }
         // Spawn imported the record before the fixture wrote the cache.
         world.substrate.import_capture_manager_cache(mind);
-        *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));
-        *world.main_rng =
+        world.main_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-        *world.scenario_rng =
+        world.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        *world.mapgen_rng =
+        world.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         compare_actor(&world, mind, &row["before"]);
         assert_eq!(rng_state(&world), row["rng_before"]);
@@ -1518,7 +1529,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         crate::map::resolved_terrain::test_clear_cell,
     );
     let mut file_world = sim.clone();
-    *file_world.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    file_world.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     file_world.install_resolved_terrain_for_new_map(terrain.clone());
     let bytes =
         crate::sim::snapshot::GameSnapshot::save_validated(&file_world, 0, 0, "control links", 0);

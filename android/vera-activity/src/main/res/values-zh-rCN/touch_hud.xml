@@ -19,6 +19,7 @@
     <string name="hud_infantry">步兵</string>
     <string name="hud_vehicles">载具</string>
     <string name="hud_aircraft">飞机</string>
+    <string name="hud_naval">海军</string>
     <string name="hud_power_values">电力 %1$d / %2$d</string>
     <string name="hud_empty">暂无可用项</string>
     <string name="hud_ready">就绪</string>

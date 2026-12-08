@@ -75,6 +75,32 @@ pub(crate) struct ProbeReport {
     /// start as one House (docs/en/spawn.md, "Shared starts"). An older build's
     /// report lacks the field, and that build refuses a shared start.
     pub shared_starts: bool,
+    /// This build reads a shared start in Cooperative too. An older build's
+    /// report lacks the field, and that build refuses one there.
+    pub cooperative_shared_starts: bool,
+    /// `--room`'s agreement (docs/en/spawn.md, "Online rooms"); absent
+    /// without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<ProbeRoom>,
+}
+
+/// What an in-game player of a room reports to the lobby, which a launcher's
+/// `ready`, `map_status` and `start` report too: the rules digest under the
+/// room's official ruleset and host rules, and that ruleset. A launch that
+/// plays the room (`[Relay] Room`) computes the same digest, which its
+/// `ExpectedRulesDigest` then compares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ProbeRoom {
+    pub rules_digest: String,
+    pub official_rules_version: String,
+    pub official_rules_digest: String,
+}
+
+/// `--room` and `--service-url`: the room the probe reports an agreement
+/// for, and the lobby it may fetch the room's official rules from.
+pub(crate) struct ProbeRoomInput<'a> {
+    pub room: &'a crate::app::spawn_room::SpawnRoom,
+    pub service_url: Option<&'a str>,
 }
 
 /// One `[Battles]` campaign of the game data, as the campaign startup reads it.
@@ -305,8 +331,9 @@ pub(crate) fn load_process_sources(
 }
 
 /// Load the process sources as startup does ([`load_process_sources`]) and
-/// report them; `map` is a path to the launcher's map file, and `active_mod`
-/// the mod the launch would read (`mods::launch_mod`).
+/// report them; `map` is a path to the launcher's map file, `active_mod`
+/// the mod the launch would read (`mods::launch_mod`), and `room` an online
+/// room whose agreement the report adds.
 pub(crate) fn probe(
     config: &crate::util::config::GameConfig,
     personal_rules: crate::rules::personal_rules::PersonalRules,
@@ -315,6 +342,7 @@ pub(crate) fn probe(
     active_mod: Option<crate::app::mods::ActiveMod>,
     ares_setting: crate::util::ares_launch::AresSetting,
     kratos_setting: crate::util::kratos_launch::KratosSetting,
+    room: Option<ProbeRoomInput<'_>>,
 ) -> Result<ProbeReport> {
     let root = &config.paths.ra2_dir;
     let (mut process, mut startup_rules, projection) = load_process_sources(
@@ -410,6 +438,10 @@ pub(crate) fn probe(
         })
         .unwrap_or_default();
     let campaigns = campaign_catalog(root, &process, &sides, &csf)?;
+    // Last: the room's official rules replace the sources read above.
+    let room = room
+        .map(|input| room_agreement(config, &mut process, input))
+        .transpose()?;
     Ok(ProbeReport {
         version: agreement::version(),
         build_identity: build_identity(),
@@ -424,6 +456,69 @@ pub(crate) fn probe(
         generate_map: true,
         max_offline_houses: crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8,
         shared_starts: true,
+        cooperative_shared_starts: true,
+        room,
+    })
+}
+
+/// The agreement an in-game player of `input`'s room reports, from the
+/// room's launch as that player's game installs it: its mode, computer
+/// players and host rules, under the official ruleset the lobby pinned.
+/// The ruleset comes from this installation or `OfficialRules`, else from
+/// `--service-url`, which then keeps it in `OfficialRules` for the launch.
+fn room_agreement(
+    config: &crate::util::config::GameConfig,
+    process: &mut ProcessAssets,
+    input: ProbeRoomInput<'_>,
+) -> Result<ProbeRoom> {
+    use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+    let room = input.room;
+    let mut launch = room.launch.clone();
+    if room.map_name().is_none() {
+        // A random map plays the file the launcher generated, under that
+        // file's own name (`SpawnRoom::map_name`).
+        launch.selected_map_file = Some("spawnmap.ini".into());
+    }
+    let mode = launch.mode.override_file.clone();
+    let mut session = MatchSession::default();
+    crate::app::shell_network_setup::accept_external_session(
+        &mut session,
+        launch,
+        NetworkReturnContext::Wol,
+    )?;
+    let pin = &room.official_ruleset;
+    let cache = crate::app::spawn_room::official_rules_cache(Some(config));
+    if !crate::app::spawn_room::take_official_rules(
+        &mut session,
+        process,
+        cache.as_deref(),
+        pin.clone(),
+    )? {
+        let service_url = input.service_url.with_context(|| {
+            format!(
+                "this installation lacks official rules {}: --service-url fetches them",
+                pin.version
+            )
+        })?;
+        crate::app::spawn_room::download_official_rules(service_url, pin, &mode, cache.as_deref())?;
+        // The launched game never downloads: it plays what the cache keeps,
+        // so the probe reports those files or nothing.
+        anyhow::ensure!(
+            crate::app::spawn_room::take_official_rules(
+                &mut session,
+                process,
+                cache.as_deref(),
+                pin.clone(),
+            )?,
+            "could not keep official rules {} for the game in its OfficialRules folder",
+            pin.version
+        );
+    }
+    let agreement = agreement::local(Some(config), &session, process)?;
+    Ok(ProbeRoom {
+        rules_digest: agreement.rules_digest,
+        official_rules_version: pin.version.clone(),
+        official_rules_digest: pin.source_sha256.clone(),
     })
 }
 
@@ -673,15 +768,25 @@ fn color_names(
 
 /// Desktop `--probe [--ra2-dir DIR] [--map PATH]`: the game folder comes from
 /// config.toml as for play unless `--ra2-dir` names one, the mod from
-/// config.toml unless `--mod` or `--no-mod` chooses, and the Ares setting from
-/// VERA.INI unless `--ares` names the one spawn.ini will.
+/// config.toml unless `--mod` or `--no-mod` chooses, the Ares setting from
+/// VERA.INI unless `--ares` names the one spawn.ini will, and the interface
+/// language from VERA.INI or the system locale unless `--lang` names one.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn run_desktop(
     ra2_dir: Option<&Path>,
     map: Option<&Path>,
     mod_switch: Option<&crate::app::mods::ModSwitch>,
     ares: Option<crate::util::ares_launch::AresSetting>,
+    room: Option<&Path>,
+    service_url: Option<&str>,
+    lang: Option<&str>,
 ) -> Result<ProbeReport> {
+    let room = room
+        .map(crate::app::spawn_room::SpawnRoom::read)
+        .transpose()?;
+    let service_url = service_url
+        .map(crate::app::frontend::cncnet_spawn::service_origin)
+        .transpose()?;
     let config = crate::util::config::GameConfig::load()?;
     let mut config = match ra2_dir {
         Some(directory) => config.with_retail_directory(
@@ -691,8 +796,11 @@ pub(crate) fn run_desktop(
         )?,
         None => config,
     };
-    // RA2 mode as startup takes it: `-ra2` or VERA.INI's choice.
+    // RA2 mode and interface language as startup takes them (`initialize.rs`):
+    // before mod checks and CSF loading so `load_csf` layers the chosen
+    // language file over retail strings.
     let profile = existing_profile(config.paths.settings_dir());
+    init_probe_language(config.paths.settings_dir(), &profile, lang);
     config.use_ra2_mode(profile.ra2_mode());
     let personal_rules = existing_personal_rules(&profile);
     let ares = ares.unwrap_or(profile.ares());
@@ -713,6 +821,10 @@ pub(crate) fn run_desktop(
         crate::app::mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?,
         ares,
         profile.kratos(),
+        room.as_ref().map(|room| ProbeRoomInput {
+            room,
+            service_url: service_url.as_deref(),
+        }),
     )
 }
 
@@ -724,6 +836,39 @@ fn ensure_file(path: &Path) -> Result<()> {
         path.display()
     );
     Ok(())
+}
+
+/// Initialize the i18n catalog for a probe using an explicit `--lang` tag
+/// first, then VERA.INI's `[VERA] Language=`, then the system locale.
+///
+/// An explicit `--lang` matches exact installed tags first (including
+/// `qps-ploc`), then resolves BCP-47 script/region/POSIX tags against
+/// available languages via [`crate::i18n::best_match`], falling back to `"en"`
+/// (base retail strings) rather than an unrelated OS locale when unknown.
+pub(crate) fn init_probe_language(
+    settings_dir: &Path,
+    profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    override_lang: Option<&str>,
+) -> String {
+    // A reused Wasm instance could still have developer string-key display
+    // enabled from an earlier session; a probe always reports display text.
+    crate::i18n::set_show_string_keys(false);
+    let Some(raw) = override_lang.map(str::trim).filter(|tag| !tag.is_empty()) else {
+        return crate::i18n::init(Some(settings_dir), profile.language());
+    };
+    let active = crate::i18n::init(Some(settings_dir), Some(raw));
+    if active.eq_ignore_ascii_case(raw) {
+        return active;
+    }
+    let choices = crate::i18n::choices();
+    let tags: Vec<&str> = choices.iter().map(|choice| choice.tag.as_str()).collect();
+    let target = crate::i18n::best_match(&tags, std::iter::once(raw))
+        .map(|index| tags[index])
+        .unwrap_or("en");
+    if !active.eq_ignore_ascii_case(target) {
+        crate::i18n::select(target);
+    }
+    crate::i18n::selected_language()
 }
 
 /// The options the normal startup and the launcher's probes play.
@@ -899,6 +1044,8 @@ mod tests {
             generate_map: true,
             max_offline_houses: 120,
             shared_starts: true,
+            cooperative_shared_starts: true,
+            room: None,
         };
         let value = serde_json::to_value(&report).unwrap();
         let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
@@ -909,6 +1056,7 @@ mod tests {
                 "build_identity",
                 "campaigns",
                 "colors",
+                "cooperative_shared_starts",
                 "countries",
                 "game_modes",
                 "generate_map",
@@ -947,6 +1095,22 @@ mod tests {
         assert!(value["version"].is_string());
         assert_eq!(value["generate_map"], true);
         assert_eq!(value["shared_starts"], true);
+        assert_eq!(value["cooperative_shared_starts"], true);
+        // docs/en/spawn.md "Online rooms": a probe given `--room` adds what
+        // its game reports to that room.
+        let room = ProbeReport {
+            room: Some(ProbeRoom {
+                rules_digest: "w".into(),
+                official_rules_version: "yr-1".into(),
+                official_rules_digest: "o".into(),
+            }),
+            ..report.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&room).unwrap()["room"],
+            serde_json::json!({"rules_digest":"w","official_rules_version":"yr-1",
+                "official_rules_digest":"o"})
+        );
         let none = ProbeReport {
             map: None,
             max_start_waypoints: None,
@@ -996,5 +1160,93 @@ mod tests {
             agreement::version(),
             format!("{}:{}", identity.package_version, identity.network_build)
         );
+    }
+
+    /// `init_probe_language` changes the process-global `i18n` catalog, so it
+    /// runs in a child process of its own to avoid racing with parallel tests.
+    #[test]
+    fn probe_language_override_overlays_campaign_and_country_csf_entries() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::spawn_probe::tests::probe_language_override_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("VERA20K_PROBE_LANG_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("VERA20K_PROBE_LANG_CHILD=done"),
+            "{output:?}"
+        );
+    }
+
+    /// [`probe_language_override_overlays_campaign_and_country_csf_entries`]'s
+    /// isolated process.
+    #[test]
+    fn probe_language_override_child() {
+        if std::env::var_os("VERA20K_PROBE_LANG_CHILD").is_none() {
+            return;
+        }
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("probe-lang-override");
+        dir.write("VERA.INI", b"[VERA]\nLanguage=vi\n");
+
+        let profile = existing_profile(dir.path());
+        // Without an explicit `--lang`, the probe honors VERA.INI's language.
+        assert_eq!(init_probe_language(dir.path(), &profile, None), "vi");
+
+        // Developer show-string-keys state from an earlier Wasm run is cleared.
+        crate::i18n::set_show_string_keys(true);
+
+        // An explicit `--lang` overrides VERA.INI and layers VERA's shipped
+        // language file over the retail CSF for campaigns and countries.
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("zh-CN")),
+            "zh-CN"
+        );
+        let mut csf = crate::assets::csf_file::test_csf(&[
+            ("Name:All01md", "Operation: Time Lapse"),
+            ("BRIEF:ALL01MD", "English briefing"),
+            ("Name:Americans", "America"),
+        ]);
+        crate::i18n::apply(&mut csf);
+        assert_eq!(csf.get("Name:All01md"), Some("行动：时间流逝"));
+        assert!(
+            csf.get("BRIEF:ALL01MD")
+                .is_some_and(|text| text.contains("时间机器") && text.contains("目标 1"))
+        );
+        assert_eq!(csf.get("Name:Americans"), Some("美国"));
+
+        // BCP-47 regional/script/POSIX tags resolve to the closest shipped tag.
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("zh-Hans-CN")),
+            "zh-CN"
+        );
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("zh_CN.UTF-8")),
+            "zh-CN"
+        );
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("de-DE")),
+            "de"
+        );
+        assert_eq!(
+            init_probe_language(dir.path(), &profile, Some("en-US")),
+            "en"
+        );
+
+        // An explicit unknown `--lang` falls back to `"en"` (base retail CSF),
+        // not VERA.INI or an unrelated system locale.
+        assert_eq!(init_probe_language(dir.path(), &profile, Some("fr")), "en");
+        crate::i18n::apply(&mut csf);
+        assert_eq!(csf.get("Name:All01md"), Some("Operation: Time Lapse"));
+        assert_eq!(csf.get("BRIEF:ALL01MD"), Some("English briefing"));
+        assert_eq!(csf.get("Name:Americans"), Some("America"));
+
+        println!("VERA20K_PROBE_LANG_CHILD=done");
     }
 }

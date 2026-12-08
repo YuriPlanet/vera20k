@@ -51,6 +51,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar_jammer::update_ares_radar_jammer;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::self_heal::{SelfHealArm, contributor_count, gain_arm};
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -99,12 +100,17 @@ fn veterancy_promotion_step(
     id: u64,
     rules: &RuleSet,
 ) -> Option<crate::sim::combat::veterancy::Promotion> {
-    let entity = substrate
+    if !substrate
         .entities
-        .get_mut_if(id, |entity| entity.veterancy.rank_changed())?;
+        .get(id)
+        .is_some_and(|entity| entity.veterancy.rank_changed())
+    {
+        return None;
+    }
+    let (entity, flashing) = substrate.entities.get_mut_with_flashing(id)?;
     let promotion = entity
         .veterancy
-        .sample_promotion(&mut entity.flashing, rules.general.elite_flash_timer)?;
+        .sample_promotion(flashing, rules.general.elite_flash_timer)?;
     let owner = entity.owner();
     // The promoted object's type is already interned on the entity; carry it
     // out so the accessibility line can name the game's own object without a
@@ -162,16 +168,33 @@ fn veterancy_promotion_step(
 ///
 /// The unit arm's tail after the add (`0x6FA85A..0x6FA89D`) retires the damage
 /// smoke when the object holds one; [`Simulation::retire_damage_smoke_after_self_heal`]
-/// is that owner, which [`self_heal_step`] already drives.
+/// is that owner, shared with [`house_heal_arm`] and [`self_heal_step`].
 pub(super) fn house_self_heal_step(
     interner: &StringInterner,
     session: &ScenarioSession,
     substrate: &mut ObjectSubstrate,
     houses: &Houses,
+    alliances: &HouseAlliances,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-) {
+) -> bool {
+    // Phobos TechnoClass_AI_SelfHealGain (hook 0x6FA793) replaces both stock
+    // arms with one ApplyGainedSelfHeal call; stock play keeps the exact two
+    // arms below.
+    if rules.phobos() {
+        return phobos_house_self_heal_step(
+            interner,
+            session,
+            substrate,
+            houses,
+            alliances,
+            resolved_terrain,
+            id,
+            rules,
+        );
+    }
+
     house_heal_arm(
         interner,
         session,
@@ -192,6 +215,89 @@ pub(super) fn house_self_heal_step(
         rules,
         true,
     );
+    false
+}
+
+/// `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`), the one pulse Phobos
+/// installs at hook `0x6FA793` in place of both stock arms. Unlike the stock
+/// gate it applies to any Techno whose `SelfHealGainType` selects an arm,
+/// counts every contributing building (not 0/1), and clamps through the
+/// optional `[General] …GainSelfHealCap` values.
+fn phobos_house_self_heal_step(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    let Some(arm) = gain_arm(object) else {
+        return false;
+    };
+    let health = entity.health.current();
+    if health <= 0 {
+        return false;
+    }
+    let deficit = object.strength.wrapping_sub(health);
+    if deficit <= 0 {
+        return false;
+    }
+    // `CurrentFrame % …Frames`: a zero or MIN/-1 period traps in native; VERA
+    // treats such authored data as never due, as the stock path does.
+    if (session.binary_frame() as i32).checked_rem(arm.frames(rules)) != Some(0) {
+        return false;
+    }
+    let cap = match arm {
+        SelfHealArm::Infantry => rules.general.infantry_gain_self_heal_cap,
+        SelfHealArm::Units => rules.general.units_gain_self_heal_cap,
+    }
+    .map(|value| value.max(1));
+    let count = contributor_count(
+        interner,
+        session,
+        houses,
+        alliances,
+        entity.owner(),
+        arm,
+        rules,
+        cap,
+    );
+    let mut amount = arm.amount(rules).wrapping_mul(count);
+    if amount == 0 {
+        return false;
+    }
+    if amount >= deficit {
+        amount = deficit;
+    }
+    let is_building = entity.category() == EntityCategory::Structure;
+    let was_damaged = entity
+        .health
+        .compare_ratio(object.strength, rules.general.condition_yellow)
+        != crate::util::native_x87::MaskedX87Ordering::Greater;
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        entity.health.heal(amount);
+    }
+    let tail = was_damaged
+        && Simulation::retire_damage_smoke_after_self_heal(
+            interner,
+            substrate,
+            resolved_terrain,
+            id,
+            rules,
+        );
+    // Phobos `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`): a building
+    // that crosses ConditionYellow (or sits below -10 leptons) calls
+    // `ToggleDamagedAnims(false)` after `Mark(Change)`. VERA's renderer reads
+    // building_art every frame, so the art refresh carries the native mark.
+    tail && is_building
 }
 
 /// One arm of [`house_self_heal_step`]. `infantry` selects the hospital arm:
@@ -227,6 +333,11 @@ fn house_heal_arm(
     rules: &RuleSet,
     infantry: bool,
 ) {
+    // The frame test reads only the frame and Rules, so it goes first
+    // (VERA-only order; [`house_heal_count`] repeats it).
+    if !house_heal_arm_frame(session.binary_frame(), rules, infantry) {
+        return;
+    }
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
@@ -327,15 +438,73 @@ pub(in crate::sim::world) fn house_heal_frame(frame: u32, rules: &RuleSet) -> bo
 /// `object`) at `frame`. It only reads, so a steady object's visit asks it
 /// too (`world::steady_ai`).
 pub(in crate::sim::world) fn house_heals(
+    interner: &StringInterner,
+    session: &ScenarioSession,
     houses: &Houses,
+    alliances: &HouseAlliances,
     entity: &GameEntity,
     object: &crate::rules::object_type::ObjectType,
     frame: u32,
     rules: &RuleSet,
 ) -> bool {
+    if rules.phobos() {
+        let Some(arm) = gain_arm(object) else {
+            return false;
+        };
+        if (frame as i32).checked_rem(arm.frames(rules)) != Some(0) {
+            return false;
+        }
+        let health = entity.health.current();
+        if health == 0 || health >= object.strength {
+            return false;
+        }
+        return contributor_count(
+            interner,
+            session,
+            houses,
+            alliances,
+            entity.owner(),
+            arm,
+            rules,
+            None,
+        ) > 0;
+    }
     [false, true]
         .into_iter()
         .any(|infantry| house_heal_count(houses, entity, object, frame, rules, infantry).is_some())
+}
+
+/// VERA's Extra Upgrade Crates: the Healing crates of the occupants and
+/// passengers `host` holds, healed through it ([`self_heal_step`]).
+fn heal_upgraded_riders(
+    interner: &StringInterner,
+    substrate: &mut ObjectSubstrate,
+    host: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(host) else {
+        return;
+    };
+    let mut riders: Vec<u64> = entity.passenger_role().occupants().ids().to_vec();
+    if let Some(cargo) = entity.passenger_role().cargo() {
+        riders.extend_from_slice(cargo.passengers());
+    }
+    for rider in riders {
+        let Some(rider) = substrate.entities.get_mut(rider) else {
+            continue;
+        };
+        let Some(strength) = interner
+            .object_type(rider.type_ref(), rules)
+            .map(|object| object.strength)
+        else {
+            continue;
+        };
+        let current = rider.health.current();
+        let amount = rider.seldom.crate_multipliers.heal_amount(strength);
+        if amount > 0 && current > 0 && current < strength {
+            rider.health.heal(amount.min(strength - current));
+        }
+    }
 }
 
 /// The self-heal pulse of `TechnoClass::AI_Update @ 0x006FA743..0x006FA757`:
@@ -344,7 +513,10 @@ pub(in crate::sim::world) fn house_heals(
 /// `SelfHealing.*` amount instead.
 ///
 /// The reached tail marks attached smoke done above ConditionYellow, retaining
-/// the pointer until expiry. Building+6E6 and animation slots remain unchanged.
+/// the pointer until expiry. The stock body leaves Building+6E6 and animation
+/// slots unchanged; when Phobos is on, the `0x6FA781` bugfix hook calls
+/// `ToggleDamagedAnims(false)` after this tail. Returns whether that hook
+/// applies (Phobos on, building, tail); the caller runs it.
 /// Original corpus: building_art_transition.json. After non-Greater health,
 /// virtual1C8 is Object GetHeight5F5F40, which also retires smoke below -10
 /// leptons relative to the live ground surface and explicit OnBridge offset.
@@ -355,9 +527,17 @@ pub(super) fn self_heal_step(
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-) {
+) -> bool {
+    // VERA's Extra Upgrade Crates heal their Healing crates' share every
+    // `HEAL_PERIOD` frames. Riders in limbo (garrison occupants,
+    // passengers) get no update of their own: their host heals them.
+    let crate_heal_frame = session.extra_upgrade_crates()
+        && session.binary_frame() % crate::sim::crates::HEAL_PERIOD == 0;
+    if crate_heal_frame {
+        heal_upgraded_riders(interner, substrate, id, rules);
+    }
     let Some(entity) = substrate.entities.get(id) else {
-        return;
+        return false;
     };
     // As `rules.object(name)` answers; an id the interner never made names
     // nothing.
@@ -365,7 +545,7 @@ pub(super) fn self_heal_step(
         .try_resolve(entity.type_ref())
         .and_then(|_| interner.object_type(entity.type_ref(), rules))
     else {
-        return;
+        return false;
     };
     // Ares 3.0 1004B820 (hook 0x6FA743) adds GetSelfHealAmount (10044E80)
     // in place of the eligibility virtual and its `+1`.
@@ -391,19 +571,32 @@ pub(super) fn self_heal_step(
                 ),
         )
     };
+    let crate_heal = if crate_heal_frame {
+        entity.seldom.crate_multipliers.heal_amount(object.strength)
+    } else {
+        0
+    };
+    let amount = crate::sim::crates::with_crate_heal(
+        amount,
+        crate_heal,
+        entity.health.current(),
+        object.strength,
+    );
     if amount == 0 {
-        return;
+        return false;
     }
+    let is_building = entity.category() == EntityCategory::Structure;
     if let Some(entity) = substrate.entities.get_mut(id) {
         entity.health.heal(amount);
     }
-    Simulation::retire_damage_smoke_after_self_heal(
+    let tail = Simulation::retire_damage_smoke_after_self_heal(
         interner,
         substrate,
         resolved_terrain,
         id,
         rules,
     );
+    rules.phobos() && is_building && tail
 }
 
 /// `AircraftClass::AI @ 0x00414D2C..0x00414D4B`: a Target whose vt+0x54
@@ -690,7 +883,6 @@ pub(super) fn techno_common_steps(
     }
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
-    #[cfg(feature = "phobos")]
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
     if rules.ares() {
         update_ares_operator_operability(
@@ -1132,13 +1324,11 @@ pub(super) fn iron_tint_step(
         curtain.update_tint(frame, scenario_rng);
     }
     if building
-        && let Some(entity) = substrate
+        && let Some(tint) = substrate
             .entities
-            .get_mut_if(id, |entity| entity.airstrike_tint.updates(airstrike_active))
+            .airstrike_tint_mut_if(id, |tint| tint.updates(airstrike_active))
     {
-        entity
-            .airstrike_tint
-            .update_tint(frame, airstrike_active, scenario_rng);
+        tint.update_tint(frame, airstrike_active, scenario_rng);
     }
 }
 
@@ -1189,15 +1379,80 @@ pub(super) fn illegal_target_drop_step(
     id: u64,
     rules: &RuleSet,
 ) {
-    use crate::sim::combat::{TargetKind, fire_error::FireError};
-    if !illegal_target_drop_frame(session.binary_frame()) {
+    if !illegal_target_drops(
+        occupancy,
+        entities,
+        bombs,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
+        id,
+        rules,
+    ) {
         return;
     }
+    //6FA4CB dispatches class+3C8 before this object's mission handler:
+    // Infantry51B1F0 clears68D/requests its action and invalidates5E0.
+    leave_target_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        None,
+        rules,
+        true,
+    )
+    .expect("the queried target-drop receiver remains present");
+}
+
+/// Whether [`illegal_target_drop_step`] drops `id`'s target now: the frame
+/// is a sixteenth ([`illegal_target_drop_frame`]), the target resolves, the
+/// mission is neither Capture nor Sabotage, and GetFireError without range
+/// answers ILLEGAL or CANT for the weapon SelectWeapon picks. Only reads:
+/// a steady object's visit asks it too, beside the others
+/// (`world::steady_ai::steady_visit_acts`).
+pub(in crate::sim::world) fn illegal_target_drops(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::combat::{TargetKind, fire_error::FireError};
+    if !illegal_target_drop_frame(session.binary_frame()) {
+        return false;
+    }
     let Some(entity) = entities.get(id) else {
-        return;
+        return false;
     };
     let Some(target) = entity.attack_target.target() else {
-        return;
+        return false;
     };
     // A target that no longer resolves never reaches this check natively
     // (`PointerExpired` clears it first); the Attack handler owns VERA's
@@ -1206,10 +1461,10 @@ pub(super) fn illegal_target_drop_step(
         && crate::sim::combat::resolve_target_coords(&target, entities, terrain_objects, terrain)
             .is_none()
     {
-        return;
+        return false;
     }
     if matches!(entity.mission.current().raw(), 8 | 0x11) {
-        return;
+        return false;
     }
     let weapon = target_scan::select_weapon(
         entities,
@@ -1230,7 +1485,7 @@ pub(super) fn illegal_target_drop_step(
             .get(id)
             .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
     {
-        return;
+        return false;
     }
     let code = target_scan::fire_error_at(
         occupancy,
@@ -1253,27 +1508,7 @@ pub(super) fn illegal_target_drop_step(
         weapon,
         false,
     );
-    if matches!(code, FireError::Illegal | FireError::Cant) {
-        //6FA4CB dispatches class+3C8 before this object's mission handler:
-        // Infantry51B1F0 clears68D/requests its action and invalidates5E0.
-        leave_target_represented(
-            entities,
-            call_follow_ups,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            alliances,
-            houses,
-            terrain,
-            overlays,
-            id,
-            None,
-            rules,
-            true,
-        )
-        .expect("the queried target-drop receiver remains present");
-    }
+    matches!(code, FireError::Illegal | FireError::Cant)
 }
 
 /// Whether [`illegal_target_drop_step`] asks at `frame`: every sixteenth
@@ -1428,8 +1663,7 @@ pub(super) fn target_reach_step(
 }
 
 /// Whether [`target_reach_step`] asks about the target `entity` (`id`)
-/// holds: a Unit or Infantry outside a team with no NavCom. A steady
-/// object's visit asks it too (`world::steady_ai`).
+/// holds: a Unit or Infantry outside a team with no NavCom.
 pub(in crate::sim::world) fn target_reach_asks(
     teams: &TeamScriptVm,
     id: u64,
@@ -1440,6 +1674,58 @@ pub(in crate::sim::world) fn target_reach_asks(
         EntityCategory::Unit | EntityCategory::Infantry
     ) && teams.team_of(id).is_none()
         && entity.navigation.nav_com().is_none()
+}
+
+/// Whether [`target_reach_step`] would act past its read-only reachability
+/// check (`0x006FAB48`): returns `false` when the target is reachable by a
+/// non-rider Foot, so steady fighters on open ground stay on the fast path.
+pub(in crate::sim::world) fn target_reach_acts(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    entity: &GameEntity,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::combat::TargetKind;
+    let Some(target) = entity.attack_target.target() else {
+        return false;
+    };
+    if !target_reach_asks(teams, id, entity) {
+        return false;
+    }
+    if matches!(target, TargetKind::Entity(_))
+        && crate::sim::combat::resolve_target_coords(&target, entities, terrain_objects, terrain)
+            .is_none()
+    {
+        return false;
+    }
+    if entity.passenger_role().in_open_transport() {
+        return true;
+    }
+    !foot_is_in_same_zone_as(
+        playfield_bounds,
+        playfield_size_height,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        teams,
+        zone_grid,
+        terrain,
+        id,
+        target,
+        rules,
+    )
+    .unwrap_or(true)
 }
 
 /// `TechnoClass::AI_Update @ 0x006FA30C..0x006FA46C`, every frame after the
@@ -1665,9 +1951,11 @@ pub(super) fn techno_after_acquisition(
     let Some((mut entity, quiet)) = sim.substrate.entities.get_and_quiet(id) else {
         return false;
     };
-    if !quiet {
+    // Defense-in-depth: never let `QUIET` skip an attached bomb's fuse step
+    // even in release builds where `check_quiet` debug assertions are off.
+    if !quiet || sim.bombs.has_bomb(id) {
         if sim.bombs.has_bomb(id)
-            || entity.slave_manager().is_some()
+            || sim.substrate.slave_managers.get(id).is_some()
             || entity.capture_manager().is_some()
         {
             let Some(updated) = update_attached_managers(sim, id, rules, ctx, outcome) else {
@@ -1687,23 +1975,86 @@ pub(super) fn techno_after_acquisition(
         !quiet
     };
     if heals {
-        self_heal_step(
+        if self_heal_step(
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
             &sim.map.resolved_terrain,
             id,
             rules,
-        );
-        house_self_heal_step(
+        ) {
+            // Phobos bugfix 0x6FA781, the stock `SelfHealing=yes` tail: a
+            // building that crosses ConditionYellow or keeps Height < -10
+            // gets `ToggleDamagedAnims(false)` after the stock add.
+            crate::sim::building_art::set_building_damage_state(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                false,
+                rules,
+            );
+        }
+        if house_self_heal_step(
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
             &sim.houses,
+            &sim.house_alliances,
             &sim.map.resolved_terrain,
             id,
             rules,
-        );
+        ) {
+            // Phobos ApplyGainedSelfHeal 0x6FA793 shares the same art tail.
+            crate::sim::building_art::set_building_damage_state(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                false,
+                rules,
+            );
+        }
     }
     if !quiet {
         super::techno_ai_cloak::tick_stock_cloak_producer(
@@ -2296,15 +2647,11 @@ pub(super) fn techno_common_post(
 /// and the reach slot. Buildings step at4509DE in their existing
 /// UpdateAnimation owner. A quiet unit's clock stands still
 /// (`world::quiet_units`); a steady object's counted visit runs this step
-/// alone (`world::steady_ai`).
+/// with its visit counter, and a Gattling's with its sound step
+/// (`world::steady_ai`).
 pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
-    let now = binary_frame as i32;
-    if !entities.is_quiet(id)
-        && let Some(entity) = entities.get_mut_if(id, |entity| {
-            entity.category() != EntityCategory::Structure && entity.native_stage().advances(now)
-        })
-    {
-        entity.tick_native_stage(now);
+    if !entities.is_quiet(id) {
+        entities.tick_non_building_stage_if_due(id, binary_frame as i32);
     }
 }
 
@@ -2314,18 +2661,19 @@ pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame
 /// A building whose countdown ran and flipped its flash phase relights its
 /// slot anims (`0x006FAC62..0x006FACC8`).
 fn flash_step(substrate: &mut ObjectSubstrate, id: u64, frame: u32) {
-    if !ai_alive(substrate, id) {
-        return;
-    }
-    let Some(entity) = substrate
-        .entities
-        .get_mut_if(id, |entity| entity.flashing.counting())
-    else {
+    let Some((slot, entity)) = substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    let was_flashed = entity.flashing.flashed();
-    let flipped = entity.flashing.tick() && entity.flashing.flashed() != was_flashed;
-    if flipped && entity.category() == EntityCategory::Structure {
+    if !entity.is_object_alive() || !substrate.entities.flashing_at(slot).counting() {
+        return;
+    }
+    let category = entity.category();
+    let Some(flashing) = substrate.entities.flashing_mut(id) else {
+        return;
+    };
+    let was_flashed = flashing.flashed();
+    let flipped = flashing.tick() && flashing.flashed() != was_flashed;
+    if flipped && category == EntityCategory::Structure {
         substrate.relight_building_anims(id, frame);
     }
 }
@@ -2456,7 +2804,9 @@ pub(super) fn clear_passive_target_off_mission(
     id: u64,
     rules: &RuleSet,
 ) {
-    if !entities.get(id).is_some_and(off_mission_clear_drops) {
+    if !entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
+        off_mission_clear_drops(entity, entities.passive_scan_at(slot))
+    }) {
         return;
     }
     let _ = crate::sim::mission::authority::leave_target_represented(
@@ -2475,16 +2825,19 @@ pub(super) fn clear_passive_target_off_mission(
         rules,
         true,
     );
-    if let Some(entity) = entities.get_mut(id) {
-        entity.passive_scan.clear_acquired();
+    if let Some(scan) = entities.passive_scan_mut(id) {
+        scan.clear_acquired();
     }
 }
 
 /// Whether [`clear_passive_target_off_mission`] drops `entity`'s target. It
 /// reads the object alone, so a steady object's mark asks it
 /// (`world::steady_ai`).
-pub(in crate::sim::world) fn off_mission_clear_drops(entity: &GameEntity) -> bool {
+pub(in crate::sim::world) fn off_mission_clear_drops(
+    entity: &GameEntity,
+    passive_scan: crate::sim::world::PassiveScan,
+) -> bool {
     entity.attack_target.target().is_some()
-        && entity.passive_scan.acquired()
+        && passive_scan.acquired()
         && PASSIVE_TARGET_CLEAR_MISSIONS.contains(&entity.passive_acquire_mission())
 }

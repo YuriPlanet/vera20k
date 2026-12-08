@@ -206,12 +206,6 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         path.set_retries_left_for_test(signed(&before["navigation"]["retry"]) as u32);
         assert_eq!(before["loco_head"], json!([0, 0, 0]));
         assert_eq!(before["navigation"]["destination"], json!([0, 0, 0]));
-        actor
-            .passive_scan
-            .set_passive_scan_timer_for_test(MissionTimer::armed(
-                signed(&before["targeting_timer"][0]) as u32,
-                signed(&before["targeting_timer"][2]) as u32,
-            ));
         assert_eq!(before["scan"], 0);
         actor.set_on_bridge(before["on_bridge"] != 0);
         actor
@@ -227,6 +221,15 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
                 .set_infantry_doing_verified(signed(&before["doing"]))
                 .unwrap();
         }
+        f.sim
+            .substrate
+            .entities
+            .passive_scan_mut_for_test(id)
+            .unwrap()
+            .set_passive_scan_timer_for_test(MissionTimer::armed(
+                signed(&before["targeting_timer"][0]) as u32,
+                signed(&before["targeting_timer"][2]) as u32,
+            ));
     }
     f
 }
@@ -554,7 +557,7 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
         &mut f.sim.local_commands,
         &f.sim.dispatch_reserved_slots,
         &mut f.sim.frame_command_admissions,
-        *f.sim.replaying_recorded_commands,
+        f.sim.replaying_recorded_commands,
     );
     assert_eq!(pending.len(), 1);
     assert!(

@@ -1,7 +1,8 @@
 [package]
 name = "vera20k-android"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
+license.workspace = true
 build = "build.rs"
 description = "Android GameActivity entry point for the VERA20k client"
 publish = false

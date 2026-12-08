@@ -20,6 +20,7 @@
 //! | `Relation` | `HouseAlliances::is_allied` of the viewpoint house, `multiplay_passive` for Neutral |
 //! | `Destination` | NavCom (`Foot+0x5A4`, `NavigationState::nav_com`): a cell or object reference, 0 for none (always for buildings) |
 //! | `WeaponReady` | the rearm timer (`RearmTimer`) has run out; while it runs GetFireError answers Rearm (`0x006FC94F`) |
+//! | `OnMap` | IsAlive (`Object+0x90`) and not InLimbo (`Object+0x81`): an object in its factory, a transport or a garrison is in limbo. An object on its death sequence, or an infantry corpse, keeps IsAlive until it is removed |
 //! | `Deployed` | the native deployed state (`GameEntity::is_fully_deployed`: Unit `+0x6E0`, infantry Doing 28..30) |
 //! | `UnderConstruction` | a building whose BState (`Building+0x534`) is 0, the build-up animation |
 //! | `Parasite` | ParasiteEatingMe (`Foot+0x694`): the object whose parasite holds it, 0 for none |
@@ -320,6 +321,10 @@ impl Reader<'_> {
             },
             "WeaponReady" => i64::from(entity.seldom.rearm_timer.remaining(frame as i32) == 0),
             "Deployed" => i64::from(entity.is_fully_deployed()),
+            // Alive and out of limbo: not in its factory, a transport, a
+            // building it garrisons, or anything else that holds it off
+            // the map.
+            "OnMap" => i64::from(entity.is_object_alive() && !entity.in_limbo()),
             "UnderConstruction" => i64::from(
                 entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
             ),

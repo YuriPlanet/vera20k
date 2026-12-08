@@ -52,7 +52,7 @@ fn field(at: (u16, u16), ore: serde_json::Value) -> Scene {
         "unlimbo_at_cell": true,
         "ore": ore,
     }));
-    *s.sim.ore_growth_config = OreGrowthConfig::disabled();
+    s.sim.ore_growth_config = OreGrowthConfig::disabled();
     s
 }
 
@@ -206,7 +206,7 @@ fn retail_war_miner_area_guard_returns_to_harvesting() {
             retail.rules.clone(),
             &retail.processed_rules,
         );
-        *s.sim.ore_growth_config = OreGrowthConfig::disabled();
+        s.sim.ore_growth_config = OreGrowthConfig::disabled();
         let owner = s.sim.entities().get(s.miner).unwrap().owner();
         s.sim.session.set_current_house_for_test(Some(owner));
         s.sim.houses.reorder_for_test(&[owner]);
@@ -225,7 +225,7 @@ fn retail_war_miner_area_guard_returns_to_harvesting() {
             s.sim.playfield_bounds(),
             s.sim.playfield_size_height(),
             &s.sim.substrate.occupancy,
-            &s.sim.substrate.entities,
+            &s.sim.substrate.entities, &s.sim.substrate.slave_managers,
             &s.sim.bombs,
             &s.sim.substrate.voxel_anims,
             &s.sim.interner,
@@ -314,7 +314,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
             retail.rules,
             &retail.processed_rules,
         );
-        *s.sim.ore_growth_config = OreGrowthConfig::disabled();
+        s.sim.ore_growth_config = OreGrowthConfig::disabled();
         let retail_order = |s: &mut Scene, command: Command| {
             assert!(
                 (s.sim.apply_command_with_overlays(
@@ -459,7 +459,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                 e.health.current(),
                 e.death.is_dying(),
                 e.is_object_alive(),
-                e.infantry_sprite_pose(),
+                s.sim.substrate.entities.infantry_sprite_pose(victim),
             )),
         );
         if on_ore {
@@ -498,7 +498,7 @@ fn campaign_shroud_scan_runs_through_the_production_harvest_frame() {
         .filter(|row| row["input"]["owned_by_current_house"].as_bool().is_some())
     {
         let mut scene = row_scene(&row["input"]);
-        *scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+        scene.sim.ore_growth_config = OreGrowthConfig::disabled();
         frame(&mut scene);
         let miner = scene.sim.substrate.entities.get(scene.miner).unwrap();
         let destination = match miner.navigation.nav_com() {

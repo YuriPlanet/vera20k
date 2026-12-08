@@ -57,6 +57,12 @@ def main():
     commits["f62cad1ae93fa379b3757ae94d57d1ec329f12e2"] = "derelict-manager-stores"
     commits["4a3b3ab311f85f5cdc54ee5e3cdfa43c3faec370"] = "ra2-ai-4a3b3ab31"
     commits["4ffbf189b55017629b34a8c32742af64d07e556e"] = "main-4ffbf189b5"
+    commits["a91ae1cbb381febe433f19600ac114890b2dd4c1"] = "main-a91ae1cbb3"
+    commits["9b32d6cbd2468b73e61a88d87ec400cd0874d30a"] = "main-9b32d6cbd2"
+    commits["f5624a8bac8ca42a18214349cc8eebcd8b925856"] = "main-f5624a8ba"
+    commits["2fa56e65bf4c326eaf4edca735c5bf4587a7028f"] = "main-2fa56e65b"
+    commits["ccccbcf1d3f08fb2113e16feb81e25d2de94d451"] = "main-ccccbcf1d"
+    commits["26715e34eadf4c5208c984889543874c96f15e32"] = "main-26715e34e"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")

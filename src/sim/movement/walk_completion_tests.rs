@@ -165,7 +165,7 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
             sim.substrate.raw_cell_occupation.clear_ground(6, 6, 0x20);
         }
         let accepted = walk_head::prepare_step_head(
-            &mut sim.substrate.entities,
+            &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
             id,
             &sim.substrate.occupancy,
             &mut sim.substrate.raw_cell_occupation,
@@ -408,7 +408,7 @@ fn paid_walk_world_scold_tails_match_original_boundaries() {
         // After the actor interns its owner, whom the arrival's sight
         // border resolves.
         let mut sim = Simulation::new();
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
         actor.set_category_for_test(EntityCategory::Infantry);
         actor.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
         actor

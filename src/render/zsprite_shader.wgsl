@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Per-pixel Z-tested SHP sprite shader (gamemd `0x2E00` / `0x6E00` draws).
 //
 // Same vertex mapping as batch_shader.wgsl. The fragment stage recomputes the

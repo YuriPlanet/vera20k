@@ -235,7 +235,7 @@ impl SlaveNode {
 /// `SlaveManagerClass`, held by its master (Techno+0x2D8). Its owner (`+0x24`)
 /// is the entity holding it; FreeSlaves takes it off the master, which stands
 /// for the owner's release (`0x006B0C67`).
-#[derive(Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SlaveManager {
     /// `+0x28`: the `Enslaves=` type.
     slave_type: InternedId,
@@ -251,24 +251,6 @@ pub struct SlaveManager {
     state: ManagerState,
     /// `+0x60`: the frame stamp the unit-owner states keep.
     frame: i32,
-}
-
-// `clone_from` keeps the target's node buffer: an AI pass restarts the AI
-// timer and steps every node, and the entity cache copy
-// (`ObjectSubstrate::update_slave_manager`) follows each of those writes.
-impl Clone for SlaveManager {
-    fn clone(&self) -> Self {
-        Self {
-            nodes: self.nodes.clone(),
-            ..*self
-        }
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        let mut nodes = std::mem::take(&mut self.nodes);
-        nodes.clone_from(&source.nodes);
-        *self = Self { nodes, ..*source };
-    }
 }
 
 impl SlaveManager {
@@ -369,16 +351,34 @@ impl SlaveManager {
     }
 }
 
-/// World-owned master→SlaveManagerClass records. The entity's manager box is
-/// a derived read/save cache; this table is the only gameplay writer.
+/// World-owned master→SlaveManagerClass records, the only owner of the
+/// class: no entity slot mirrors it. A current save carries them in the
+/// snapshot's store block; an old layout's entity cache moves here on
+/// conversion.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SlaveManagerStore {
     records: BTreeMap<u64, SlaveManager>,
 }
 
 impl SlaveManagerStore {
+    /// Test-only writer: a fixture that holds the table without a world.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn install_record_for_test(&mut self, master: u64, manager: SlaveManager) {
+        self.records.insert(master, manager);
+    }
+
     pub(crate) fn records(&self) -> &BTreeMap<u64, SlaveManager> {
         &self.records
+    }
+
+    /// The record of `master`, if this world holds one.
+    pub(crate) fn get(&self, master: u64) -> Option<&SlaveManager> {
+        self.records.get(&master)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn get_mut(&mut self, master: u64) -> Option<&mut SlaveManager> {
+        self.records.get_mut(&master)
     }
 
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SlaveManager>) {
@@ -697,6 +697,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                     &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -876,7 +877,9 @@ impl Simulation {
                         (strength, self.substrate.entities.get_mut(slave))
                     {
                         entity.health.set(strength);
-                        entity.estimated_health.reset(strength);
+                        if let Some(est) = self.substrate.entities.estimated_health_mut(slave) {
+                            est.reset(strength);
+                        }
                     }
                 }
                 node.state = SlaveState::Ready;
@@ -1097,6 +1100,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                     &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1236,6 +1240,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                     &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1280,6 +1285,7 @@ impl Simulation {
                         &self.substrate.occupancy,
                         &self.substrate.raw_cell_occupation,
                         &self.substrate.entities,
+                        &self.substrate.slave_managers,
                         &self.interner,
                         &self.terrain_objects,
                         &self.session,
@@ -1613,6 +1619,7 @@ pub(crate) fn should_recall_slaves(
                 &substrate.occupancy,
                 &substrate.raw_cell_occupation,
                 &substrate.entities,
+                &substrate.slave_managers,
                 interner,
                 terrain_objects,
                 session,
@@ -1890,9 +1897,9 @@ pub(crate) fn slave_master_kick_due(
     let Some(entity) = substrate.entities.get(id) else {
         return Ok(Recall::Decided(false));
     };
-    // The entity's cache mirrors the manager's record; asking the
-    // record would look a manager-less Unit up again on every Guard.
-    if entity.slave_manager().is_none() {
+    // The world table owns the manager record; a manager-less Unit answers
+    // here without looking it up again on every Guard.
+    if substrate.slave_managers.get(id).is_none() {
         return Ok(Recall::Decided(false));
     }
     let started = entity.mission.mission_start_frame() as i32;
@@ -2086,6 +2093,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
                 &mut self.substrate.entities,
+                &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -2163,6 +2171,7 @@ fn unlimbo_slave_request(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -2192,6 +2201,7 @@ fn unlimbo_slave_request(
         occupancy,
         raw_occupation,
         entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -2239,6 +2249,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
             &mut self.substrate.entities,
+            &mut self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -2919,10 +2930,7 @@ impl Simulation {
 
 impl crate::sim::world::ObjectSubstrate {
     pub(crate) fn slave_manager(&self, master: u64) -> Option<&SlaveManager> {
-        self.slave_managers
-            .records
-            .get(&master)
-            .or_else(|| self.entities.get(master)?.slave_manager())
+        self.slave_managers.get(master)
     }
 
     pub(crate) fn update_slave_manager(
@@ -2930,85 +2938,30 @@ impl crate::sim::world::ObjectSubstrate {
         master: u64,
         update: impl FnOnce(&mut SlaveManager),
     ) -> Option<()> {
-        if !self.slave_managers.records.contains_key(&master) {
-            self.import_slave_manager_cache(master);
-        }
         update(self.slave_managers.records.get_mut(&master)?);
-        let manager = self.slave_managers.records.get(&master)?;
-        if self
-            .entities
-            .get(master)
-            .and_then(|entity| entity.slave_manager())
-            == Some(manager)
-        {
-            return Some(());
-        }
-        if let Some(cached) = self
-            .entities
-            .get_mut(master)
-            .and_then(|entity| entity.slave_manager_mut())
-        {
-            cached.clone_from(manager);
-        } else if let Some(entity) = self.entities.get_mut(master) {
-            entity.install_slave_manager(Box::new(manager.clone()));
-        }
         Some(())
     }
 
     pub(crate) fn install_slave_manager_record(&mut self, master: u64, manager: SlaveManager) {
-        let Some(entity) = self.entities.get_mut(master) else {
+        if self.entities.get(master).is_none() {
             return;
-        };
-        self.slave_managers.records.insert(master, manager.clone());
-        entity.install_slave_manager(Box::new(manager));
-    }
-
-    pub(crate) fn import_slave_manager_cache(&mut self, master: u64) {
-        if let Some(manager) = self
-            .entities
-            .get(master)
-            .and_then(|entity| entity.slave_manager())
-            .cloned()
-        {
-            self.slave_managers.records.insert(master, manager);
         }
+        // The record is external state the sleeping-object tests read
+        // (`rests`), so a manager appearing wakes the master.
+        self.entities.wake(master);
+        self.slave_managers.records.insert(master, manager);
     }
 
     pub(crate) fn take_slave_manager_record(&mut self, master: u64) -> Option<SlaveManager> {
-        if !self.slave_managers.records.contains_key(&master) {
-            self.import_slave_manager_cache(master);
-        }
         let manager = self.slave_managers.records.remove(&master)?;
-        if let Some(entity) = self.entities.get_mut(master) {
-            entity.clear_slave_manager();
-        }
+        self.entities.wake(master);
         Some(manager)
     }
 
     pub(crate) fn remove_slave_manager(&mut self, master: u64) {
-        self.slave_managers.records.remove(&master);
-        if let Some(entity) = self.entities.get_mut(master) {
-            entity.clear_slave_manager();
+        if self.slave_managers.records.remove(&master).is_some() {
+            self.entities.wake(master);
         }
-    }
-
-    #[cfg(debug_assertions)]
-    fn debug_assert_slave_managers(&self) {
-        for (id, entity) in self.entities.iter_sorted() {
-            debug_assert_eq!(
-                entity.slave_manager(),
-                self.slave_managers.records.get(&id),
-                "slave manager cache differs from its authoritative record"
-            );
-        }
-        debug_assert_eq!(
-            self.slave_managers.records.len(),
-            self.entities
-                .iter_sorted()
-                .filter(|(_, entity)| entity.slave_manager().is_some())
-                .count(),
-            "slave manager table contains a missing master"
-        );
     }
 
     fn set_manager_state(&mut self, master: u64, state: ManagerState, frame: i32) {
@@ -3172,7 +3125,7 @@ mod tests {
     }
 
     #[test]
-    fn slave_manager_table_owns_writes_and_clears_the_entity_cache() {
+    fn slave_manager_table_owns_writes_and_wakes_the_master() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let master = sim
             .construct_object_limbo_at_height(
@@ -3188,8 +3141,14 @@ mod tests {
             .unwrap();
         let slave_type = sim.interner.intern("ENGINEER");
         let manager = SlaveManager::new(slave_type, std::iter::empty(), 10, 20, 30);
+        sim.substrate.entities.set_steady(master);
+        assert!(sim.substrate.entities.is_steady(master));
         sim.substrate
             .install_slave_manager_record(master, manager.clone());
+        assert!(
+            !sim.substrate.entities.is_steady(master),
+            "a manager appearing is external state the sleeping-object tests read"
+        );
 
         sim.substrate.update_slave_manager(master, |manager| {
             manager.set_for_test(
@@ -3199,31 +3158,26 @@ mod tests {
                 CdTimer::started(40, 10),
             );
         });
-        let cached = sim
+        let record = sim
             .substrate
-            .entities
+            .slave_managers
             .get(master)
-            .and_then(|entity| entity.slave_manager())
-            .expect("derived cache");
-        assert_eq!(cached.state(), ManagerState::Working);
-        assert_eq!(sim.substrate.slave_manager(master), Some(cached));
+            .expect("store record");
+        assert_eq!(record.state(), ManagerState::Working);
 
+        sim.substrate.entities.set_steady(master);
         assert!(sim.substrate.take_slave_manager_record(master).is_some());
-        assert!(sim.substrate.slave_manager(master).is_none());
         assert!(
-            sim.substrate
-                .entities
-                .get(master)
-                .and_then(|entity| entity.slave_manager())
-                .is_none()
+            !sim.substrate.entities.is_steady(master),
+            "a manager leaving wakes the master too"
         );
+        assert!(sim.substrate.slave_manager(master).is_none());
     }
 
-    /// An AI pass restarts the AI timer and steps every node, and the entity
-    /// cache copy follows each of those writes; it writes into the cached
-    /// node buffer.
+    /// An AI pass restarts the AI timer and steps every node, and it writes
+    /// into the record's node buffer.
     #[test]
-    fn a_manager_write_copies_into_the_cached_node_buffer() {
+    fn a_manager_write_keeps_its_node_buffer() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let master = sim
             .construct_object_limbo_at_height(
@@ -3242,34 +3196,28 @@ mod tests {
             master,
             SlaveManager::new(slave_type, [None, None], 10, 20, 30),
         );
-        let cached_nodes = |sim: &crate::sim::world::Simulation| {
+        let record_nodes = |sim: &crate::sim::world::Simulation| {
             sim.substrate
-                .entities
+                .slave_managers
                 .get(master)
-                .and_then(|entity| entity.slave_manager())
-                .expect("derived cache")
+                .expect("store record")
                 .nodes
                 .as_ptr()
         };
-        let before = cached_nodes(&sim);
+        let before = record_nodes(&sim);
 
         sim.substrate
             .update_slave_manager(master, |manager| manager.ai_timer.start(40, 10));
 
-        let cached = sim
-            .substrate
-            .entities
-            .get(master)
-            .and_then(|entity| entity.slave_manager());
+        let record = sim.substrate.slave_managers.get(master);
         assert_eq!(
-            cached.map(|manager| manager.ai_timer),
+            record.map(|manager| manager.ai_timer),
             Some(CdTimer::started(40, 10))
         );
-        assert_eq!(sim.substrate.slave_manager(master), cached);
         assert_eq!(
-            cached_nodes(&sim),
+            record_nodes(&sim),
             before,
-            "the copy reuses the node buffer"
+            "the write reuses the node buffer"
         );
     }
 }

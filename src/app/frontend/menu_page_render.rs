@@ -293,7 +293,11 @@ pub(crate) fn page_panel_state(
     } else {
         None
     };
-    let title = frontend.shell_page_title.paint(Instant::now());
+    let now = Instant::now();
+    let title = match static_page_title_text(frontend, strings, kind) {
+        Some(heading) => paint_shell_page_title(&mut frontend.shell_page_title, &heading, now),
+        None => frontend.shell_page_title.paint(now),
+    };
     let text = help_text(strings, status_key(frontend).as_deref());
     let status = paint_shell_status_line(&mut frontend.shell_status_line, text, status_rect);
     PanelState {
@@ -386,6 +390,7 @@ pub(crate) fn paint_panel_statics(
     strings: &Strings,
     statics: [Option<PanelStatic<'_>>; 2],
     scale: crate::ui::shell::geom::ShellScale,
+    strip: RectPx,
 ) -> Vec<crate::render::shell_text::ShellTextDraw> {
     // The render holds `frontend` shared; the panel's tree is the one piece it
     // writes (a borrow flag, no lock).
@@ -417,6 +422,7 @@ pub(crate) fn paint_panel_statics(
     };
     let style = GuiStyle {
         reveal_of: Some(&reveal_of),
+        status_strip: Some(strip),
         ..Default::default()
     };
     let mut paint = HudPaint::default();
@@ -438,6 +444,25 @@ pub(crate) fn paint_panel_statics(
     paint.texts
 }
 
+pub(crate) fn family_status_strip(
+    scale: crate::ui::shell::geom::ShellScale,
+    width: i32,
+    height: i32,
+) -> RectPx {
+    use crate::ui::shell::geom::{lower_strip_rect, right_panel_rects};
+
+    if scale.is_unscaled() {
+        lower_strip_rect(width, height)
+    } else {
+        let mut strip = scale.scale_rect(lower_strip_rect(800, 600));
+        if scale.is_anchored_right() {
+            strip.x = 0;
+            strip.w = right_panel_rects(800, 600).scaled(scale).top.x;
+        }
+        strip
+    }
+}
+
 /// Advance the showing family dialog's `0x71C` for this recomposition; the
 /// frame loop commits it after present. No timer reaches the static while the
 /// dialog's first-paint slide runs.
@@ -450,6 +475,18 @@ pub(crate) fn paint_shell_monitor(
         .map_or(0, |chrome| chrome.warning_monitor_frames.len());
     let timers = !crate::app::frontend::shell_transition::shell_slide_running(frontend);
     frontend.shell_monitor.paint(Instant::now(), frames, timers)
+}
+
+/// Heading `0x694` for this recomposition: keep the static's reveal window
+/// matched to `text` so a live language or String Keys change never leaves a
+/// longer heading truncated or stuck highlighted under the old reveal count.
+pub(crate) fn paint_shell_page_title(
+    shell_page_title: &mut PresentedKind1Static,
+    text: &str,
+    now: Instant,
+) -> Option<Kind1RevealWindow> {
+    shell_page_title.set_text(text, now);
+    shell_page_title.paint(now)
 }
 
 /// Status line `0x695` for this recomposition: deliver the hover help text
@@ -474,13 +511,14 @@ pub(crate) fn paint_shell_status_line(
     })
 }
 
-/// Heading text of the menu page a first-paint slide belongs to.
-pub(crate) fn active_page_title_text(
+/// Heading text of a shell page whose title depends only on `frontend` and
+/// `strings` (`LoadSavedGame`, `MainMenu`, `Skirmish`, and score pages supply
+/// their own headings at their paint sites).
+fn static_page_title_text(
     frontend: &FrontendState,
-    saved_games: &SavedGamesPage,
     strings: &Strings,
     kind: crate::app::frontend::shell_transition::ShellSlideKind,
-) -> String {
+) -> Option<String> {
     use crate::app::frontend::shell_transition::ShellSlideKind;
     let key = match kind {
         ShellSlideKind::SinglePlayer => {
@@ -493,10 +531,6 @@ pub(crate) fn active_page_title_text(
         ShellSlideKind::Replays => crate::ui::replays_shell::PAGE.title_key,
         ShellSlideKind::Mods => crate::ui::mods_shell::PAGE.title_key,
         ShellSlideKind::Campaign => crate::ui::campaign_shell::CAMPAIGN_PAGE.title_key,
-        ShellSlideKind::LoadSavedGame => saved_games.browser().map_or(
-            crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE.title_key,
-            |browser| browser.game_title_label().0,
-        ),
         ShellSlideKind::WolWelcome => crate::ui::wol_shell::WOL_WELCOME_PAGE.title_key,
         ShellSlideKind::WolLogin => wol_login_title_key(
             frontend
@@ -521,22 +555,40 @@ pub(crate) fn active_page_title_text(
         ShellSlideKind::RandomMap => crate::ui::skirmish_shell::RANDOM_MAP_TITLE_KEY,
         // The Options heading is the dialog's own resolved label.
         ShellSlideKind::Options => {
-            return frontend
-                .options_dialog
-                .as_ref()
-                .map(|dialog| dialog.shell_title_text().to_owned())
-                .unwrap_or_default();
+            return Some(
+                frontend
+                    .options_dialog
+                    .as_ref()
+                    .map(|dialog| dialog.shell_title_text().to_owned())
+                    .unwrap_or_default(),
+            );
         }
-        // These dialogs set their headings themselves.
-        ShellSlideKind::MainMenu
+        ShellSlideKind::LoadSavedGame
+        | ShellSlideKind::MainMenu
         | ShellSlideKind::Skirmish
         | ShellSlideKind::Score
         | ShellSlideKind::CampaignScore
-        | ShellSlideKind::CampaignEnd => {
-            return String::new();
-        }
+        | ShellSlideKind::CampaignEnd => return None,
     };
-    strings.text(key)
+    Some(strings.text(key))
+}
+
+/// Heading text of the menu page a first-paint slide belongs to.
+pub(crate) fn active_page_title_text(
+    frontend: &FrontendState,
+    saved_games: &SavedGamesPage,
+    strings: &Strings,
+    kind: crate::app::frontend::shell_transition::ShellSlideKind,
+) -> String {
+    use crate::app::frontend::shell_transition::ShellSlideKind;
+    if kind == ShellSlideKind::LoadSavedGame {
+        let key = saved_games.browser().map_or(
+            crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE.title_key,
+            |browser| browser.game_title_label().0,
+        );
+        return strings.text(key);
+    }
+    static_page_title_text(frontend, strings, kind).unwrap_or_default()
 }
 
 fn wol_login_title_key(policy: Option<crate::ui::wol_login::LoginPolicy>) -> &'static str {
@@ -914,6 +966,7 @@ pub(crate) fn encode_family_page<R>(
         strings,
         [title, status],
         scale,
+        layout.lower_strip,
     ));
     // The column's widgets, then what goes over them, lane by lane: a
     // paint's own buffer where it alone holds the lane.
@@ -979,6 +1032,21 @@ pub(crate) fn encode_family_page<R>(
 mod tests {
     use super::*;
     use crate::ui::single_player_shell::SINGLE_PLAYER_PAGE;
+
+    #[test]
+    fn wide_options_status_spans_the_drawn_lower_strip() {
+        let page = crate::ui::shell::menu_page::compute_wide_layout(
+            &crate::ui::main_menu_dialogs::options::shell::OPTIONS_PAGE,
+            1920,
+            1080,
+        )
+        .unwrap();
+        assert!(page.scale.dialog_rect().x > 0);
+        assert_eq!(
+            family_status_strip(page.scale, 1920, 1080),
+            page.lower_strip
+        );
+    }
 
     #[test]
     fn the_wol_login_heading_comes_from_the_drawn_page() {

@@ -12,9 +12,11 @@ use crate::sim::intern::{InternedId, StringInterner};
 /// [`super::direct_reveal_viewers`] and [`super::allied_viewers`], remembered
 /// from [`Self::begin`] to [`Self::end`], which bracket the object pass and
 /// the fog pass. The client maps depend on the game mode, the current House,
-/// the House order and each House's human flags, which only scenario setup
-/// and loads write. An answer depends on the owner, the client maps, the ally
-/// graph, `AllyReveal=` and the interned names. A change of client maps
+/// the House order, each House's human flags, which only scenario setup and
+/// loads write, and the Wasm module seats, which change only outside the
+/// object pass (`Simulation::settle_module_seats`). An answer depends on the
+/// owner, the client maps, the ally graph, `AllyReveal=` and the interned
+/// names. A change of client maps
 /// forgets every answer; inside the bracket names only grow, so their count
 /// keys the answers, with `AllyReveal=` beside each direct one; the ally
 /// graph's writers (`install_house_alliances`, `set_ally_bit`) forget them.
@@ -27,6 +29,9 @@ pub(crate) struct RevealViewers {
     /// The pass's client maps, from `begin` to `end`; answers are remembered
     /// while it is set.
     pass_clients: Option<Arc<[InternedId]>>,
+    /// The pass's `VisionConfig` plus the house count when it was built,
+    /// avoiding a 30-house scan on every moving unit's cell arrival.
+    pass_config: Option<(usize, VisionConfig)>,
     /// The interned names the answers were computed with.
     names: usize,
     /// The client maps the answers were computed among.
@@ -41,17 +46,40 @@ impl RevealViewers {
         debug_assert!(self.pass_clients.is_none(), "one pass remembers at a time");
         self.forget();
         self.pass_clients = Some(clients);
+        self.pass_config = None;
+    }
+
+    /// [`Self::begin`], also remembering the pass's [`VisionConfig`] for
+    /// `houses_len` houses so cell arrivals skip scanning houses every time.
+    pub(crate) fn begin_with_config(
+        &mut self,
+        clients: Arc<[InternedId]>,
+        houses_len: usize,
+        config: VisionConfig,
+    ) {
+        self.begin(clients);
+        self.pass_config = Some((houses_len, config));
     }
 
     /// Stop remembering, and drop the client maps and the answers.
     pub(crate) fn end(&mut self) {
         self.forget();
         self.pass_clients = None;
+        self.pass_config = None;
     }
 
     /// The client maps [`Self::begin`] remembered, while the pass runs.
     pub(crate) fn pass_clients(&self) -> Option<Arc<[InternedId]>> {
         self.pass_clients.clone()
+    }
+
+    /// The [`VisionConfig`] remembered for this pass, if `houses_len` matches.
+    #[inline]
+    pub(crate) fn pass_config(&self, houses_len: usize) -> Option<&VisionConfig> {
+        self.pass_config
+            .as_ref()
+            .filter(|(len, _)| *len == houses_len)
+            .map(|(_, config)| config)
     }
 
     /// Drop the answers: the ally graph changed.

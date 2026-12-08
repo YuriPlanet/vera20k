@@ -654,7 +654,7 @@ fn retail_chrono_update_position_matches_native_rows() {
                 terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = int(&cell[3]) as u32;
             }
         }
-        *sim.map.zone_grid = None;
+        sim.map.zone_grid = None;
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let owner_type = if row["owner"] == "infantry" {
             "CLEG"
@@ -820,7 +820,7 @@ fn retail_chrono_warp_destinations_match_native_rows() {
                 terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = int(&cell[3]) as u32;
             }
         }
-        *sim.map.zone_grid = None;
+        sim.map.zone_grid = None;
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let infantry = int(&row["what"]) == 0xF;
         let at = (
@@ -858,4 +858,381 @@ fn retail_chrono_warp_destinations_match_native_rows() {
         assert_eq!(warp.destination(), coord(&row["destination"]), "{row}");
     }
     assert_eq!(rows.len(), 8);
+}
+
+/// Minimal self-contained Chronosphere, tank and Chrono Legionnaire rules so
+/// edge-bounds regression tests always run without needing extracted retail
+/// `ini/` files.
+fn chrono_edge_rules(ares: bool) -> RuleSet {
+    const RULES: &str = "\
+[General]\nChronoDelay=4\n\
+[CombatDamage]\nC4Warhead=Super\n\
+[SuperWeaponTypes]\n\
+0=NukeSpecial\n\
+1=IronCurtainSpecial\n\
+2=LightningStormSpecial\n\
+3=ChronoSphereSpecial\n\
+4=ChronoWarpSpecial\n\
+[ChronoSphereSpecial]\n\
+Type=ChronoSphere\nAction=ChronoSphere\nPreClick=yes\nIsPowered=no\nRechargeTime=1\n\
+[ChronoWarpSpecial]\n\
+Type=ChronoWarp\nAction=ChronoWarp\nPostClick=yes\nPreDependent=ChronoSphere\nIsPowered=no\nRechargeTime=1\n\
+[InfantryTypes]\n0=CLEG\n\
+[VehicleTypes]\n0=MTNK\n\
+[Warheads]\n0=Super\n\
+[Super]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+[MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSelectable=yes\nSpeedType=Track\nMovementZone=Normal\n\
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+[CLEG]\nStrength=125\nArmor=none\nSpeed=4\nSelectable=yes\nTeleporter=yes\nOrganic=yes\n\
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n";
+    let _ares = crate::rules::ares_switch::read_ares_way(ares);
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(RULES))
+        .expect("chrono edge rules");
+    assert_eq!(rules.ares(), ares);
+    rules
+}
+
+/// Build a 64x64 flat world with a realistic isometric PlayfieldBounds whose
+/// edges leave visible margin cells outside all four borders of the diamond
+/// (`low = 36`, `high = 86`, `left = 28`, `right = 28` at level 0).
+fn edge_playfield_world(
+    ares: bool,
+    levels: &[((u16, u16), u8)],
+) -> (
+    RuleSet,
+    Simulation,
+    InternedId,
+    crate::sim::cell_rect::PlayfieldBounds,
+) {
+    let rules = chrono_edge_rules(ares);
+    let (rules, mut sim, americans) = world_with(rules, 64, levels);
+    let bounds =
+        crate::sim::cell_rect::PlayfieldBounds::from_normalized_local_size(32, 2, 2, 28, 24);
+    sim.set_playfield_bounds_for_test(Some(bounds));
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let grid = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
+    sim.map.zone_grid = Some(
+        crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
+            &grid,
+            terrain,
+            &[],
+            Some((32, 32)),
+            Some(bounds),
+        )
+        .into(),
+    );
+    (rules, sim, americans, bounds)
+}
+
+#[test]
+fn chrono_warp_at_top_right_corner_and_bottom_edge_keeps_all_rows_in_playfield_and_movable() {
+    use crate::sim::cell_rect::cell_is_in_playfield_height_aware;
+    use std::collections::BTreeSet;
+
+    // Source center well inside the diamond: sum = 60 in (36, 86], diff = 0 in (-28, 28).
+    let source = (30u16, 30u16);
+    // Two rows of 5 tanks (top row + middle row), matching the bug report layout.
+    let offsets: [(i16, i16); 5] = [(-1, -1), (0, -1), (-1, 0), (0, 0), (1, 0)];
+
+    // Cases where naive `target + offset` spills outside PlayfieldBounds:
+    // 1. Top-right corner inside playfield: (32, 5) has sum=37, diff=27; top row spills past top/right.
+    // 2. Top margin outside playfield (camera headroom): (20, 14) has sum=34 <= 36.
+    // 3. Bottom edge inside playfield with bottom row: (43, 43) has sum=86; bottom row spills past high=86.
+    let scenarios: &[(&str, (u16, u16), &[(i16, i16)], (u16, u16))] = &[
+        ("top-right corner", (32, 5), &offsets, (30, 15)),
+        ("top off-playfield margin", (20, 14), &offsets, (26, 22)),
+        (
+            "bottom edge",
+            (43, 43),
+            &[(-1, 0), (0, 0), (1, 0), (0, 1), (1, 1)],
+            (35, 35),
+        ),
+    ];
+
+    for ares in [false, true] {
+        for &(label, target, unit_offsets, move_goal) in scenarios {
+            let (rules, mut sim, americans, bounds) = edge_playfield_world(ares, &[]);
+            let tanks: Vec<u64> = unit_offsets
+                .iter()
+                .map(|&(ox, oy)| {
+                    spawn(
+                        &mut sim,
+                        &rules,
+                        "MTNK",
+                        "Americans",
+                        ((source.0 as i16 + ox) as u16, (source.1 as i16 + oy) as u16),
+                    )
+                })
+                .collect();
+            for &id in &tanks {
+                assert!(
+                    sim.substrate.entities.get(id).unwrap().in_playfield(),
+                    "{label} (ares={ares}): spawned tank starts in playfield"
+                );
+            }
+
+            charge_chronosphere(&mut sim, americans);
+            click(&mut sim, &rules, americans, "ChronoSphereSpecial", source);
+            step(&mut sim, &rules);
+            click(&mut sim, &rules, americans, "ChronoWarpSpecial", target);
+            // Warp-out is 60 frames plus short ChronoDelay (4) plus settle frames.
+            for _ in 0..85 {
+                step(&mut sim, &rules);
+            }
+
+            let mut landed_cells = BTreeSet::new();
+            let mut relative_positions = Vec::new();
+            let anchor = cell(&sim, tanks[0]);
+            for &id in &tanks {
+                assert!(
+                    !dead(&sim, id),
+                    "{label} (ares={ares}): tank {id} must survive warp without self-telefrag"
+                );
+                let entity = sim.substrate.entities.get(id).expect("alive");
+                assert!(
+                    entity.chrono_warp().is_none(),
+                    "{label} (ares={ares}): warp finished for tank {id}"
+                );
+                let at = (entity.position.rx(), entity.position.ry());
+                assert!(
+                    (i32::from(at.0) - i32::from(source.0)).abs() > 3
+                        || (i32::from(at.1) - i32::from(source.1)).abs() > 3,
+                    "{label} (ares={ares}): tank {id} must actually warp near {target:?}, still at {at:?}"
+                );
+                assert!(
+                    cell_is_in_playfield_height_aware(
+                        (i32::from(at.0), i32::from(at.1)),
+                        Some(bounds),
+                        sim.map.resolved_terrain.as_ref(),
+                    ),
+                    "{label} (ares={ares}): tank {id} landed outside playfield at {at:?}"
+                );
+                assert!(
+                    entity.in_playfield(),
+                    "{label} (ares={ares}): tank {id} lost in_playfield (would be unselectable) at {at:?}"
+                );
+                assert!(
+                    landed_cells.insert(at),
+                    "{label} (ares={ares}): duplicate landing cell {at:?}"
+                );
+                relative_positions.push((
+                    i32::from(at.0) - i32::from(anchor.0),
+                    i32::from(at.1) - i32::from(anchor.1),
+                ));
+            }
+            let expected_relative: Vec<(i32, i32)> = unit_offsets
+                .iter()
+                .map(|&(ox, oy)| {
+                    (
+                        i32::from(ox) - i32::from(unit_offsets[0].0),
+                        i32::from(oy) - i32::from(unit_offsets[0].1),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                relative_positions, expected_relative,
+                "{label} (ares={ares}): formation preserved"
+            );
+
+            // Issue Move orders to every tank and confirm none are stuck.
+            let before_cells: Vec<(u16, u16)> = tanks.iter().map(|&id| cell(&sim, id)).collect();
+            for &id in &tanks {
+                let cmd = Command::Move {
+                    entity_id: id,
+                    target_rx: move_goal.0,
+                    target_ry: move_goal.1,
+                };
+                assert!(
+                    sim.apply_command_with_overlays(
+                        crate::sim::command::CommandSender::Player(None),
+                        "Americans",
+                        &cmd,
+                        &rules,
+                        None,
+                        &mut crate::sim::world::FrameEffects::default(),
+                    )
+                    .is_ok(),
+                    "{label} (ares={ares}): move order accepted for tank {id}"
+                );
+            }
+            for _ in 0..180 {
+                step(&mut sim, &rules);
+            }
+            for (&id, &before) in tanks.iter().zip(&before_cells) {
+                let after = cell(&sim, id);
+                let entity = sim.substrate.entities.get(id).unwrap();
+                assert_ne!(
+                    after,
+                    before,
+                    "{label} (ares={ares}): tank {id} stuck at {before:?} (in_playfield={}, nav_com={:?}, mission={:?}, all_after={:?})",
+                    entity.in_playfield(),
+                    entity.navigation.nav_com(),
+                    entity.mission.effective(),
+                    tanks.iter().map(|&t| cell(&sim, t)).collect::<Vec<_>>(),
+                );
+                assert!(
+                    entity.in_playfield(),
+                    "{label} (ares={ares}): tank {id} remained in playfield after moving"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn chrono_warp_respects_height_aware_top_edge_and_leaves_interior_targets_unshifted() {
+    use crate::sim::cell_rect::cell_is_in_playfield_height_aware;
+
+    // Raise a plateau around the top edge (x in 15..25, y in 15..25) to level 4,
+    // which shifts `low` from 36 to 40 (requiring `x + y >= 41`).
+    let mut raised = Vec::new();
+    for x in 15..=25u16 {
+        for y in 15..=25u16 {
+            raised.push(((x, y), 4u8));
+        }
+    }
+    let (rules, mut sim, americans, bounds) = edge_playfield_world(false, &raised);
+    let source = (30u16, 30u16);
+    let top_tank = spawn(&mut sim, &rules, "MTNK", "Americans", (29, 29));
+    let mid_tank = spawn(&mut sim, &rules, "MTNK", "Americans", (30, 30));
+
+    // Target (20, 20) has sum=40: inside at level 0, but OUTSIDE at level 4!
+    let target = (20u16, 20u16);
+    assert!(
+        !cell_is_in_playfield_height_aware(
+            (i32::from(target.0), i32::from(target.1)),
+            Some(bounds),
+            sim.map.resolved_terrain.as_ref(),
+        ),
+        "raised plateau cell is outside height-aware playfield"
+    );
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", source);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", target);
+    for _ in 0..85 {
+        step(&mut sim, &rules);
+    }
+    for id in [top_tank, mid_tank] {
+        let entity = sim.substrate.entities.get(id).expect("alive");
+        let at = (entity.position.rx(), entity.position.ry());
+        assert!(
+            cell_is_in_playfield_height_aware(
+                (i32::from(at.0), i32::from(at.1)),
+                Some(bounds),
+                sim.map.resolved_terrain.as_ref(),
+            ),
+            "tank {id} landed outside height-aware playfield at {at:?}"
+        );
+        assert!(entity.in_playfield(), "tank {id} stayed in_playfield");
+    }
+
+    // Interior target well inside PlayfieldBounds: zero shift, exact offset preserved.
+    let (rules, mut sim, americans, _) = edge_playfield_world(false, &[]);
+    let tank_a = spawn(&mut sim, &rules, "MTNK", "Americans", (29, 29));
+    let tank_b = spawn(&mut sim, &rules, "MTNK", "Americans", (30, 30));
+    let interior = (35u16, 35u16);
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", source);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", interior);
+    for _ in 0..85 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(cell(&sim, tank_a), (34, 34));
+    assert_eq!(cell(&sim, tank_b), (35, 35));
+}
+
+#[test]
+fn chrono_warp_onto_lower_ground_takes_the_nearest_shift() {
+    // The top margin (x + y <= 36) stands at level 4 and the playfield below
+    // it at level 0. The analytic estimate reads the margin's own height and
+    // asks for x + y >= 41, but a level-0 cell needs only x + y >= 37, so the
+    // nearest shift that brings (17, 17) inside is (1, 2), not (2, 3).
+    let mut raised = Vec::new();
+    for x in 0..64u16 {
+        for y in 0..64u16 {
+            if x + y <= 36 {
+                raised.push(((x, y), 4u8));
+            }
+        }
+    }
+    let (rules, mut sim, americans, _) = edge_playfield_world(false, &raised);
+    let source = (30u16, 30u16);
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", source);
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", source);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", (17, 17));
+    for _ in 0..85 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(cell(&sim, tank), (18, 19));
+    assert!(
+        sim.substrate
+            .entities
+            .get(tank)
+            .expect("alive")
+            .in_playfield()
+    );
+}
+
+#[test]
+fn chrono_clamp_takes_the_nearest_cell_no_other_foot_lands_on() {
+    use std::collections::BTreeSet;
+
+    let (_, sim, _, bounds) = edge_playfield_world(false, &[]);
+    let terrain = sim.map.resolved_terrain.as_ref();
+    let clamp = |cell: (i32, i32), claimed: &BTreeSet<(i32, i32)>| {
+        super::chronosphere::clamp_unit_cell_into_playfield(Some(bounds), terrain, cell, claimed)
+    };
+    // (17, 17) has x + y = 34 and the playfield starts at 37.
+    assert_eq!(clamp((17, 17), &BTreeSet::new()), Some((18, 19)));
+    // A Foot that lands on (18, 19) where it was sent keeps that cell.
+    assert_eq!(clamp((17, 17), &BTreeSet::from([(18, 19)])), Some((19, 18)));
+    // A cell already inside is left alone.
+    assert_eq!(clamp((30, 30), &BTreeSet::new()), None);
+    // The walk's first claimed cells: the shifted destinations inside.
+    assert_eq!(
+        super::chronosphere::destinations_in_playfield(
+            Some(bounds),
+            terrain,
+            (17, 17),
+            (18, 19),
+            &[(16, 16), (17, 17), (2, 2)],
+        ),
+        BTreeSet::from([(18, 19)])
+    );
+}
+
+#[test]
+fn chrono_warp_predicts_a_negative_coordinate_by_its_floor_cell() {
+    // Target (0, 33): the Legionnaire one cell left of the source lands left
+    // of x = 0, in cell -1 by floor but 0 by truncation. The playfield needs
+    // x + y >= 37 and x - y >= -27 (`edge_playfield_world`), so for
+    // (-1, 33) and the tank's (0, 33) the nearest shift is (6, -1).
+    // Truncation would pick (5, -1) and leave the Legionnaire on (4, 32),
+    // outside.
+    let (rules, mut sim, americans, _) = edge_playfield_world(false, &[]);
+    let source = (30u16, 30u16);
+    let legionnaire = spawn(&mut sim, &rules, "CLEG", "Americans", (29, 30));
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", source);
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", source);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", (0, 33));
+    for _ in 0..85 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(cell(&sim, legionnaire), (5, 32));
+    assert_eq!(cell(&sim, tank), (6, 32));
+    for id in [legionnaire, tank] {
+        assert!(
+            sim.substrate
+                .entities
+                .get(id)
+                .expect("alive")
+                .in_playfield()
+        );
+    }
 }

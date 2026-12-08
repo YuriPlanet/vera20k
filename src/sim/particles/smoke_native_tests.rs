@@ -35,7 +35,7 @@ fn particle_type(rules: &RuleSet, value: &Value) -> ParticleTypeId {
 }
 fn sim(bridge: bool) -> Simulation {
     let mut sim = Simulation::new();
-    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
     let cells = (0..64)
         .flat_map(|y| {
             (0..64).map(move |x| {
@@ -50,11 +50,11 @@ fn sim(bridge: bool) -> Simulation {
             })
         })
         .collect();
-    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
     sim
 }
 fn adopt_rng(sim: &mut Simulation, case: &Value) {
-    *sim.scenario_rng =
+    sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(case["scenario_before"].as_str().unwrap());
 }
 fn assert_particle(p: &Particle, expected: &Value) {
@@ -104,7 +104,7 @@ fn original_smoke_constructors_preserve_signed_delta_then_lifetime_rng() {
     for case in data["constructors"].as_array().unwrap() {
         let rules = rules(&data, &case["input"]);
         let mut sim = sim(false);
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             case["native_id_cursor_before"].as_u64().unwrap() as u32,
         ));
         adopt_rng(&mut sim, case);
@@ -292,7 +292,7 @@ fn install_system(
         .chain([system.native_unique_id()])
         .max()
         .unwrap() as u32;
-    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(cursor));
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(cursor));
     sim.substrate.particle_systems.reinsert_after_tick(system);
     if let Some(owner) = owner {
         sim.substrate
@@ -353,14 +353,16 @@ fn original_smoke_follows_owner_offset_leaves_trail_and_suppresses_tube_births()
                     z: c.z,
                 });
             entity.low_bridge_tube_state = (step["tube"] == true).then(|| {
-                crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
-                    crate::map::tube_facts::TubeId(0),
-                    0,
-                    crate::sim::components::DriveCoord {
-                        x: c.x,
-                        y: c.y,
-                        z: c.z,
-                    },
+                Box::new(
+                    crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
+                        crate::map::tube_facts::TubeId(0),
+                        0,
+                        crate::sim::components::DriveCoord {
+                            x: c.x,
+                            y: c.y,
+                            z: c.z,
+                        },
+                    ),
                 )
             });
             sim.session.set_binary_frame_for_test(0);
@@ -549,7 +551,7 @@ fn smoke_scalar_and_air_authorities_survive_existing_snapshot_roundtrip() {
     );
     // Existing load deliberately reseeds Scenario; this check changes no load
     // flow. Adopt the same tested continuation boundary for the gameplay owner.
-    *restored.scenario_rng =
+    restored.scenario_rng =
         SimRng::from_native_state_hex_for_test(&sim.scenario_rng.native_state_hex());
     let c = coords(&input["steps"][1]["coords"]);
     for world in [&mut sim, &mut restored] {

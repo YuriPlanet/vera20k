@@ -81,6 +81,97 @@ pub(crate) struct CrateMultipliers {
     armor: NativeF64Bits,
     #[serde(default = "one")]
     firepower: NativeF64Bits,
+    /// VERA's Upgrade Crate Limit (`GameOptions::upgrade_crate_limit`): how
+    /// often the object took each upgrade crate, by [`UpgradeKind`]. Counted
+    /// only while the option is on; gamemd's own arms read the multipliers.
+    #[serde(default)]
+    levels: [u16; STOCK_UPGRADE_KINDS],
+    /// VERA's Extra Upgrade Crates (`GameOptions::extra_upgrade_crates`): how
+    /// often the object took the Range, Rate of Fire, HP and Healing crates.
+    #[serde(default)]
+    extra_levels: [u16; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
+}
+
+/// The upgrade crates an object keeps a count of: gamemd's Armor, Firepower
+/// and Speed under VERA's Upgrade Crate Limit, and VERA's Extra Upgrade
+/// Crates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeKind {
+    Armor = 0,
+    Firepower = 1,
+    Speed = 2,
+    /// +25% weapon range a crate.
+    Range = 3,
+    /// +25% rate of fire a crate.
+    RateOfFire = 4,
+    /// +50% hit points a crate: the damage taken is divided through the
+    /// Armor crate's multiplier.
+    Hp = 5,
+    /// 2% of Strength healed every [`HEAL_PERIOD`] frames a crate.
+    Healing = 6,
+}
+
+pub const UPGRADE_KINDS: usize = 7;
+/// gamemd's three, which [`CrateMultipliers::levels`] counts.
+const STOCK_UPGRADE_KINDS: usize = 3;
+
+impl UpgradeKind {
+    pub const ALL: [Self; UPGRADE_KINDS] = [
+        Self::Armor,
+        Self::Firepower,
+        Self::Speed,
+        Self::Range,
+        Self::RateOfFire,
+        Self::Hp,
+        Self::Healing,
+    ];
+}
+
+/// The extra kinds' steps a crate: +25% range, +25% rate of fire, +50% hit
+/// points, and 2% of Strength healed every [`HEAL_PERIOD`] frames.
+const RANGE_STEP: f64 = 0.25;
+const ROF_STEP: f64 = 0.25;
+const HP_STEP: f64 = 0.5;
+pub(crate) const HEAL_PERIOD: u32 = 45;
+const HEAL_PERCENT: i32 = 2;
+
+/// A stack of Speed crates ends at three times the speed.
+const SPEED_STACK_CAP: f64 = 3.0;
+
+/// The multiplier of `level` upgrade crates of `magnitude`: each crate adds
+/// the first one's bonus (`1 + level * (magnitude - 1)`), and a magnitude
+/// below one multiplies `level` times (plain products, which round alike on
+/// every platform), down to a thousandth.
+fn stacked_factor(magnitude: f64, level: u16) -> f64 {
+    const FLOOR: f64 = 1e-3;
+    if level == 0 || magnitude.is_nan() {
+        return 1.0;
+    }
+    if magnitude >= 1.0 {
+        return (1.0 + f64::from(level) * (magnitude - 1.0)).min(f64::MAX);
+    }
+    let mut factor = 1.0;
+    for _ in 0..level {
+        factor *= magnitude;
+        if factor < FLOOR {
+            return FLOOR;
+        }
+    }
+    factor
+}
+
+/// The ratio one more Speed crate of `magnitude` multiplies an object's
+/// crate speed by, at `level` crates taken ([`SPEED_STACK_CAP`] at most).
+pub(crate) fn speed_level_ratio(magnitude: NativeF64Bits, level: u16) -> f64 {
+    let m = f64::from_bits(magnitude.bits());
+    let factor = |n: u16| stacked_factor(m, n).clamp(0.1, SPEED_STACK_CAP);
+    factor(level.saturating_add(1)) / factor(level)
+}
+
+/// Whether one more Speed crate of `magnitude` still changes the speed of an
+/// object at `level` crates: false once the stack is at its cap.
+pub(crate) fn speed_crate_changes(magnitude: NativeF64Bits, level: u16) -> bool {
+    (speed_level_ratio(magnitude, level) - 1.0).abs() > 1e-9
 }
 
 fn one() -> NativeF64Bits {
@@ -93,11 +184,105 @@ impl Default for CrateMultipliers {
         Self {
             armor: NativeF64Bits::ONE,
             firepower: NativeF64Bits::ONE,
+            levels: [0; STOCK_UPGRADE_KINDS],
+            extra_levels: [0; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
         }
     }
 }
 
+impl crate::util::sparse::SparseDefault for CrateMultipliers {
+    fn sparse_default() -> &'static Self {
+        const DEFAULT: CrateMultipliers = CrateMultipliers {
+            armor: NativeF64Bits::ONE,
+            firepower: NativeF64Bits::ONE,
+            levels: [0; STOCK_UPGRADE_KINDS],
+            extra_levels: [0; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
+        };
+        &DEFAULT
+    }
+}
+
 impl CrateMultipliers {
+    /// How many `kind` crates the object took under the Upgrade Crate Limit
+    /// or Extra Upgrade Crates.
+    pub(crate) fn level(&self, kind: UpgradeKind) -> u16 {
+        let index = kind as usize;
+        match index.checked_sub(STOCK_UPGRADE_KINDS) {
+            None => self.levels[index],
+            Some(extra) => self.extra_levels[extra],
+        }
+    }
+
+    /// Every kind taken at least once, with its count.
+    pub fn upgrades(&self) -> impl Iterator<Item = (UpgradeKind, u16)> + '_ {
+        UpgradeKind::ALL
+            .into_iter()
+            .map(|kind| (kind, self.level(kind)))
+            .filter(|(_, level)| *level > 0)
+    }
+
+    /// Whether the object took any counted upgrade crate.
+    pub(crate) fn has_levels(&self) -> bool {
+        self.levels != [0; STOCK_UPGRADE_KINDS]
+            || self.extra_levels != [0; UPGRADE_KINDS - STOCK_UPGRADE_KINDS]
+    }
+
+    /// The stock kinds' counts, for the state hash.
+    pub(crate) const fn levels(&self) -> [u16; STOCK_UPGRADE_KINDS] {
+        self.levels
+    }
+
+    /// The extra kinds' counts, for the state hash.
+    pub(crate) const fn extra_levels(&self) -> [u16; UPGRADE_KINDS - STOCK_UPGRADE_KINDS] {
+        self.extra_levels
+    }
+
+    /// One more `kind` crate taken.
+    pub(crate) fn bump(&mut self, kind: UpgradeKind) {
+        let index = kind as usize;
+        let level = match index.checked_sub(STOCK_UPGRADE_KINDS) {
+            None => &mut self.levels[index],
+            Some(extra) => &mut self.extra_levels[extra],
+        };
+        *level = level.saturating_add(1);
+    }
+
+    /// Test seam: `kind` at `level` crates, the factors it scales with it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_level_for_test(&mut self, kind: UpgradeKind, level: u16) {
+        let index = kind as usize;
+        match index.checked_sub(STOCK_UPGRADE_KINDS) {
+            None => self.levels[index] = level,
+            Some(extra) => self.extra_levels[extra] = level,
+        }
+    }
+
+    /// Whether the object took any Range crate.
+    pub(crate) fn has_range(&self) -> bool {
+        self.level(UpgradeKind::Range) > 0
+    }
+
+    /// The weapon range factor of the Range crates taken.
+    pub(crate) fn range_factor(&self) -> f64 {
+        1.0 + RANGE_STEP * f64::from(self.level(UpgradeKind::Range))
+    }
+
+    /// The rearm delay factor of the Rate of Fire crates taken: exactly 1.0
+    /// without one.
+    pub(crate) fn rof_factor(&self) -> f64 {
+        1.0 / (1.0 + ROF_STEP * f64::from(self.level(UpgradeKind::RateOfFire)))
+    }
+
+    /// The hit points the Healing crates taken heal every [`HEAL_PERIOD`]
+    /// frames out of `strength`; 0 without one.
+    pub(crate) fn heal_amount(&self, strength: i32) -> i32 {
+        let level = i32::from(self.level(UpgradeKind::Healing));
+        if level == 0 {
+            return 0;
+        }
+        (strength.saturating_mul(HEAL_PERCENT).saturating_mul(level) / 100).max(1)
+    }
+
     /// Permanent armor crate baseline (Ares Ext+88), never an AE product:
     /// `Techno+0x158` itself in a game Ares doesn't play in.
     pub(crate) const fn crate_armor(self) -> NativeF64Bits {
@@ -175,6 +360,11 @@ pub(crate) fn apply_cloak_crate(
 /// objects, in the Ground set's order rather than gamemd's sorted vector's
 /// (`DisplayLayers::submit`); the arm announces when one of them is the
 /// local player (`vt+0x3C` then `0x0050B6F0`, `0x00482E7F..0x00482E8D`).
+///
+/// `limit` is VERA's Upgrade Crate Limit (`GameOptions::upgrade_crate_limit`):
+/// `None` plays gamemd's arm; `Some(n)` lets an object below `n` crates of
+/// this kind take one more, each adding the first one's bonus
+/// ([`stacked_factor`]).
 pub(crate) fn apply_multiplier_crate(
     substrate: &mut ObjectSubstrate,
     rules: &RuleSet,
@@ -183,6 +373,92 @@ pub(crate) fn apply_multiplier_crate(
     radius: i32,
     magnitude: NativeF64Bits,
     which: Multiplier,
+    limit: Option<u16>,
+) -> Vec<InternedId> {
+    let ares = rules.ares_form();
+    let mut changed_owners = Vec::new();
+    let kind = match which {
+        Multiplier::Armor => UpgradeKind::Armor,
+        Multiplier::Firepower => UpgradeKind::Firepower,
+    };
+    for id in ground_members_in_radius(substrate, center, radius) {
+        let Some(entity) = substrate.entities.get_mut(id) else {
+            continue;
+        };
+        let level = entity.seldom.crate_multipliers.level(kind);
+        let current = match which {
+            Multiplier::Armor => entity.seldom.crate_multipliers.armor,
+            Multiplier::Firepower => entity.seldom.crate_multipliers.firepower,
+        };
+        let next = match limit {
+            None => {
+                if current != NativeF64Bits::ONE {
+                    continue;
+                }
+                X87::store_f64_masked_chop(X87::mul(
+                    X87::load_f64(magnitude),
+                    X87::load_f64(current),
+                ))
+            }
+            Some(limit) => {
+                if level >= limit {
+                    continue;
+                }
+                let m = f64::from_bits(magnitude.bits());
+                let ratio = stacked_factor(m, level.saturating_add(1)) / stacked_factor(m, level);
+                let value = (f64::from_bits(current.bits()) * ratio).min(f64::MAX);
+                NativeF64Bits::from_bits(value.to_bits())
+            }
+        };
+        let multipliers = &mut *entity.seldom.crate_multipliers;
+        match which {
+            Multiplier::Armor => multipliers.armor = next,
+            Multiplier::Firepower => multipliers.firepower = next,
+        }
+        if limit.is_some() {
+            multipliers.bump(kind);
+        }
+        // Ares Armor2@1005F870 writes Ext+88 then calls RecalculateStats
+        // @1005F89D; Firepower2 (1005F970, hook 0x483226) does the same for
+        // Ext+80 at 1005F997. Both store the magnitude into a 1.0 slot, the
+        // product above, and aggregate before the recipient callback/next
+        // actor (Ares Crates.cpp).
+        if ares {
+            entity.recompute_ares_attached_stats(rules, interner);
+        }
+        let owner = entity.owner();
+        if !changed_owners.contains(&owner) {
+            changed_owners.push(owner);
+        }
+    }
+    changed_owners
+}
+
+/// The self-heal step's amount with the Healing crates' `crate_heal` (VERA's
+/// Extra Upgrade Crates) at `current` of `strength` hit points: the stock
+/// pulse alone without one, else both together up to Strength, so a frame
+/// where both heal never lifts an object past it.
+pub(crate) fn with_crate_heal(amount: i32, crate_heal: i32, current: i32, strength: i32) -> i32 {
+    if crate_heal <= 0 || current <= 0 || current >= strength {
+        return amount;
+    }
+    amount.saturating_add(crate_heal).min(strength - current)
+}
+
+/// VERA's Extra Upgrade Crates: the Range, Rate of Fire, HP or Healing
+/// crate for every object strictly inside the radius below `limit` crates
+/// of `kind`, walked as the Armor arm walks them. HP multiplies the Armor
+/// crate's multiplier by the next step's share (1 + n * 0.5), so the damage
+/// taken is divided; the other kinds are read from the count where they act.
+/// Returns the owners of the changed objects.
+pub(crate) fn apply_extra_crate(
+    substrate: &mut ObjectSubstrate,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    center: DriveCoord,
+    radius: i32,
+    kind: UpgradeKind,
+    limit: u16,
 ) -> Vec<InternedId> {
     let ares = rules.ares_form();
     let mut changed_owners = Vec::new();
@@ -190,21 +466,20 @@ pub(crate) fn apply_multiplier_crate(
         let Some(entity) = substrate.entities.get_mut(id) else {
             continue;
         };
-        let slot = match which {
-            Multiplier::Armor => &mut entity.seldom.crate_multipliers.armor,
-            Multiplier::Firepower => &mut entity.seldom.crate_multipliers.firepower,
-        };
-        if *slot != NativeF64Bits::ONE {
+        let level = entity.seldom.crate_multipliers.level(kind);
+        if level >= limit {
             continue;
         }
-        *slot =
-            X87::store_f64_masked_chop(X87::mul(X87::load_f64(magnitude), X87::load_f64(*slot)));
-        // Ares Armor2@1005F870 writes Ext+88 then calls RecalculateStats
-        // @1005F89D; Firepower2 (1005F970, hook 0x483226) does the same for
-        // Ext+80 at 1005F997. Both store the magnitude into a 1.0 slot, the
-        // product above, and aggregate before the recipient callback/next
-        // actor (Ares Crates.cpp).
-        if ares {
+        let multipliers = &mut *entity.seldom.crate_multipliers;
+        if kind == UpgradeKind::Hp {
+            let step = |n: u16| 1.0 + HP_STEP * f64::from(n);
+            let value = (f64::from_bits(multipliers.armor.bits())
+                * (step(level.saturating_add(1)) / step(level)))
+            .min(f64::MAX);
+            multipliers.armor = NativeF64Bits::from_bits(value.to_bits());
+        }
+        multipliers.bump(kind);
+        if ares && kind == UpgradeKind::Hp {
             entity.recompute_ares_attached_stats(rules, interner);
         }
         let owner = entity.owner();
@@ -1126,4 +1401,68 @@ pub(super) fn place_unit_crate(
     }
     sim.discard_constructed_limbo(id, rules, frame_effects);
     UnitCrateOutcome::FellBackToMoney
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod extra_upgrade_tests {
+    use super::*;
+
+    /// Range and rate-of-fire crates scale from identity; Healing heals 2%
+    /// of Strength a crate, at least 1.
+    #[test]
+    fn range_rof_and_healing_crates_scale_from_identity() {
+        let mut m = CrateMultipliers::default();
+        assert!(!m.has_range() && !m.has_levels());
+        assert_eq!(m.rof_factor(), 1.0);
+        assert_eq!(m.heal_amount(200), 0);
+        m.bump(UpgradeKind::Range);
+        m.bump(UpgradeKind::Range);
+        m.bump(UpgradeKind::RateOfFire);
+        m.bump(UpgradeKind::Healing);
+        assert_eq!(m.range_factor(), 1.5);
+        assert_eq!(m.rof_factor(), 0.8);
+        assert_eq!(m.heal_amount(200), 4);
+        assert_eq!(m.heal_amount(10), 1);
+        assert_eq!(m.levels(), [0; STOCK_UPGRADE_KINDS]);
+        assert_eq!(m.extra_levels(), [2, 1, 0, 1]);
+    }
+
+    /// A Healing crate's heal on the stock self-heal pulse's frame stops at
+    /// Strength, so the pulse (which runs while below it) cannot lift an
+    /// object past it; without a crate heal the stock amount is untouched.
+    #[test]
+    fn healing_crates_and_the_stock_pulse_stop_at_strength() {
+        assert_eq!(with_crate_heal(1, 7, 99, 100), 1);
+        assert_eq!(with_crate_heal(1, 7, 80, 100), 8);
+        assert_eq!(with_crate_heal(0, 7, 96, 100), 4);
+        assert_eq!(with_crate_heal(1, 0, 99, 100), 1);
+        assert_eq!(with_crate_heal(1, 7, 100, 100), 1);
+        assert_eq!(with_crate_heal(0, 7, 0, 100), 0);
+    }
+
+    #[test]
+    fn sparse_crate_multipliers_preserves_wire_layout_and_skips_default_allocation() {
+        use crate::util::{save_codec, sparse::Sparse};
+
+        let sparse = Sparse::<CrateMultipliers>::default();
+        assert!(!sparse.is_stored());
+        let bare = CrateMultipliers::default();
+        assert_eq!(*sparse, bare);
+
+        let sparse_bytes = save_codec::serialize(&sparse).expect("serialize sparse");
+        let bare_bytes = save_codec::serialize(&bare).expect("serialize bare");
+        assert_eq!(sparse_bytes, bare_bytes);
+
+        let loaded: Sparse<CrateMultipliers> =
+            save_codec::deserialize(&bare_bytes).expect("deserialize default");
+        assert!(!loaded.is_stored());
+
+        let mut upgraded = Sparse::<CrateMultipliers>::default();
+        upgraded.bump(UpgradeKind::Range);
+        assert!(upgraded.is_stored());
+        assert_eq!(
+            save_codec::serialize(&upgraded).expect("serialize upgraded sparse"),
+            save_codec::serialize(&*upgraded).expect("serialize upgraded bare")
+        );
+    }
 }

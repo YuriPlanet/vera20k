@@ -108,10 +108,10 @@ fn rocker_impulses_and_monotonic_update_history_match_native() {
             input["velocity_bits"][0].as_u64().unwrap() as u32,
             input["velocity_bits"][1].as_u64().unwrap() as u32,
         ];
-        let mut owned = Some(state(initial));
+        let mut owned = Some(Box::new(state(initial)));
         for impulse in row["impulses"].as_array().unwrap() {
             assert_eq!(
-                owned.unwrap().native_bits(),
+                owned.as_deref().unwrap().native_bits(),
                 bits(&impulse["before_bits"]),
                 "{} before",
                 input["name"]
@@ -136,7 +136,7 @@ fn rocker_impulses_and_monotonic_update_history_match_native() {
             );
             assert_eq!(assigned, !impulse["stores"].as_array().unwrap().is_empty());
             assert_eq!(
-                owned.unwrap().native_bits(),
+                owned.as_deref().unwrap().native_bits(),
                 bits(&impulse["after_bits"]),
                 "{} impulse",
                 input["name"]
@@ -152,16 +152,16 @@ fn rocker_impulses_and_monotonic_update_history_match_native() {
                 .find(|sample| sample["visit"].as_u64() == Some(visit));
             if let Some(expected) = expected {
                 assert_eq!(
-                    owned.unwrap().native_bits(),
+                    owned.as_deref().unwrap().native_bits(),
                     bits(&expected["before_bits"]),
                     "{} visit{visit} before",
                     input["name"]
                 );
             }
-            assert!(!advance_state(owned.as_mut().unwrap(), normal_inputs()));
+            assert!(!advance_state(owned.as_deref_mut().unwrap(), normal_inputs()));
             if let Some(expected) = expected {
                 assert_eq!(
-                    owned.unwrap().native_bits(),
+                    owned.as_deref().unwrap().native_bits(),
                     bits(&expected["after_bits"]),
                     "{} visit{visit} after",
                     input["name"]
@@ -187,10 +187,10 @@ fn rejected_loaded_model_gate_preserves_sparse_state_and_existing_rates() {
     let mut absent = None;
     assert!(!apply_rocker_impulse(&mut absent, request));
     assert!(absent.is_none());
-    let mut present = Some(state([0, 0, 0x3ca3_d70a, 0xbca3_d70a]));
-    let before = present.unwrap().native_bits();
+    let mut present = Some(Box::new(state([0, 0, 0x3ca3_d70a, 0xbca3_d70a])));
+    let before = present.as_deref().unwrap().native_bits();
     assert!(!apply_rocker_impulse(&mut present, request));
-    assert_eq!(present.unwrap().native_bits(), before);
+    assert_eq!(present.as_deref().unwrap().native_bits(), before);
 }
 
 #[test]

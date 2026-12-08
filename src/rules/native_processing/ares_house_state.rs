@@ -15,7 +15,7 @@ use std::hash::Hasher;
 /// HouseType511D16..51208C retains these three pointer vectors in this order.
 /// One live Country as [`NativeRulesRegistryState::country_projection`] yields
 /// it: ID, body, Color+C0, Side+BC, ParentCountry+98 and its veteran lists.
-pub(crate) type CountryProjection<'a> = (
+pub type CountryProjection<'a> = (
     &'a str,
     &'a IniSection,
     i32,
@@ -31,7 +31,7 @@ pub(crate) type CountryProjection<'a> = (
 /// drives Infantry517CE7, Unit735604/746827 and Aircraft413F98 starting rank.
 /// Native evidence: tools/rules_oracle/country_veterancy.md.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CountryVeterancyState {
+pub struct CountryVeterancyState {
     pub(super) infantry: Vec<String>,
     pub(super) units: Vec<String>,
     pub(super) aircraft: Vec<String>,
@@ -55,7 +55,7 @@ impl Hash for CountryVeterancyState {
 /// Live Side identity plus the immutable selected extension fields. The
 /// retained ProcessedType owns initialization and reads; the RuleSet view does
 /// not replay either. Rules read the stock way have no extension.
-pub(crate) type SideProjection<'a> = (
+pub type SideProjection<'a> = (
     &'a str,
     Option<&'a crate::rules::ares_side_extension::AresSideExtension>,
 );
@@ -384,7 +384,7 @@ pub(super) fn read_ares_type_ref(
 /// returning 0 (absent or empty) retains; `<default>` returns to the getter
 /// fallback; any other value replaces the vector with its comma-strtok tokens,
 /// skipping names that do not resolve.
-pub(crate) fn read_nullable_type_vector<T: Clone>(
+pub fn read_nullable_type_vector<T: Clone>(
     section: &IniSection,
     key: &str,
     current: Option<&Vec<T>>,
@@ -591,11 +591,11 @@ impl CountryVeterancyState {
         self.ares.degrades
     }
 
-    pub(crate) fn loading(&self) -> &crate::rules::country_loading::AresCountryLoading {
+    pub fn loading(&self) -> &crate::rules::country_loading::AresCountryLoading {
         &self.ares.loading
     }
 
-    pub(crate) fn presentation(
+    pub fn presentation(
         &self,
     ) -> &crate::rules::ares_country_presentation::AresCountryPresentation {
         &self.ares.presentation
@@ -607,11 +607,11 @@ impl CountryVeterancyState {
     }
 
     /// The country's own Ares paradrop overrides.
-    pub(crate) fn paradrop(&self) -> &crate::rules::ares_country_paradrop::AresCountryParadrop {
+    pub fn paradrop(&self) -> &crate::rules::ares_country_paradrop::AresCountryParadrop {
         &self.ares.paradrop
     }
 
-    pub(crate) fn contains(&self, category: ObjectCategory, type_id: &str) -> bool {
+    pub fn contains(&self, category: ObjectCategory, type_id: &str) -> bool {
         let members = match category {
             ObjectCategory::Infantry => &self.infantry,
             ObjectCategory::Vehicle => &self.units,

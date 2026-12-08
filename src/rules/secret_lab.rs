@@ -27,7 +27,7 @@ impl SecretLabRules {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn overrides_for_test(&self) -> &[Option<String>; 3] {
+    pub fn overrides_for_test(&self) -> &[Option<String>; 3] {
         &self.overrides
     }
 

@@ -271,6 +271,15 @@ impl FootParasite {
         self.launch_lock
     }
 
+    /// ParasiteClass `SuppressionTimer` (`+0x2C`) for a holder outside this
+    /// module: Phobos `PassengerDeletion` suppresses it for 50 frames before
+    /// `ExitUnit`.
+    pub(crate) fn suppress_parasite(&mut self, frame: u32, duration: i32) {
+        if let Some(class) = self.class_mut() {
+            class.suppress(frame, duration);
+        }
+    }
+
     /// The ParalysisTimer.
     pub(crate) fn paralysis(&self) -> CdTimer {
         self.paralysis
@@ -509,7 +518,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
+            &mut self.substrate.entities, &mut self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -587,12 +596,15 @@ impl Simulation {
         if !mega_mission(&self.substrate.entities, owner).is_attack_move() {
             let before =
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, owner);
-            if let Some(entity) = self.substrate.entities.get_mut(owner) {
+            if let Some((entity, passive_scan)) =
+                self.substrate.entities.get_mut_with_passive_scan(owner)
+            {
                 if clear_archive {
                     entity.set_archive_target(None);
                 }
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
+                    passive_scan,
                     None,
                     rules.ares_form(),
                     rules.npatch_fixes(),
@@ -1022,7 +1034,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1251,7 +1263,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1603,6 +1615,7 @@ fn parasite_unlimbo_request(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -1641,7 +1654,7 @@ fn parasite_unlimbo_request(
         object_placement_scope.depth(),
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1902,9 +1915,12 @@ impl Simulation {
             let before = source.and_then(|id| {
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, id)
             });
-            if let Some(source) = source.and_then(|id| self.substrate.entities.get_mut(id)) {
+            if let Some((source, passive_scan)) =
+                source.and_then(|id| self.substrate.entities.get_mut_with_passive_scan(id))
+            {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     source,
+                    passive_scan,
                     None,
                     rules.ares_form(),
                     rules.npatch_fixes(),

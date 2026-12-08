@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Release-build simulation tick benchmark at scale.
 //!
 //! Loads a retail map headlessly (the same GPU-free funnel as `parity-digest`),
@@ -159,7 +163,8 @@
 //! vision slice's share of the mean frame, and every phase's mean. The vision
 //! slice is the frame's own refresh; objects move their sight at their own
 //! cell arrivals, inside the objects bucket. It needs a build with
-//! `--features telemetry`.
+//! `--features telemetry` (`--features unit-ai-split` adds AI-visit, hash, and
+//! per-cell arrival splits).
 //!
 //! `--lan` plays the frames as a LAN game: they take the multiplayer route,
 //! which stores a multiplayer sync checksum every frame. `--frame-hashes
@@ -1692,12 +1697,32 @@ fn main() -> Result<(), String> {
     let (asleep, counted) = runtime.simulation.idle_sleep_counts();
     let steady = runtime.simulation.steady_ai_visits();
     let locomotor_rests = runtime.simulation.locomotor_rest_visits();
+    let move_handlers = runtime.simulation.steady_move_handlers();
+    let recovers = runtime.simulation.steady_recovers();
+    let target_checks = runtime.simulation.steady_target_checks();
+    let scans = runtime.simulation.steady_scans();
     println!(
-        "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests}"
+        "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests} steady_move_handlers={move_handlers} steady_scans={scans} steady_recovers={recovers} steady_target_checks={target_checks}"
+    );
+    let (offered, reused) = runtime.simulation.fire_answer_counts();
+    println!("fire_answers offered={offered} reused={reused}");
+    println!(
+        "finished_loops planned={}",
+        runtime.simulation.finished_loops_planned()
+    );
+    println!(
+        "blocked_men planned={}",
+        runtime.simulation.blocked_men_planned()
+    );
+    println!(
+        "disguisers planned={}",
+        runtime.simulation.disguisers_planned()
     );
     if matches!(plan, Plan::Skirmish) {
         print_computer_houses(runtime, computers);
     }
+    let (tails, charging) = runtime.simulation.gattling_tails_planned();
+    println!("gattling_tails planned={tails} charging={charging}");
     if let Plan::Battle(battle) = &plan {
         println!(
             "battle fewest_mobile={} lost={} objects_made={}",
@@ -1781,6 +1806,32 @@ fn print_frame_profile(runtime: &SimRuntime) {
         .map(|(key, ms)| format!("{key}={ms:.3}"))
         .collect();
     println!("frame_profile_phases_ms {}", phases.join(" "));
+    #[cfg(feature = "unit-ai-split")]
+    {
+        use vera20k_core::sim::world::hash_profile::{NAMES as HASH_NAMES, read as read_hash};
+        use vera20k_core::sim::world::per_cell_profile::{
+            NAMES as PER_CELL_NAMES, counters, read as read_per_cell,
+        };
+        use vera20k_core::sim::world::unit_ai_profile::{NAMES as AI_NAMES, read as read_ai};
+        let frames = profile.frames.max(1) as f64;
+        let line = |label: &str, names: &[&str], nanos: &[u64]| {
+            let parts: Vec<String> = names
+                .iter()
+                .zip(nanos.iter())
+                .map(|(name, nanos)| format!("{name}={:.3}", *nanos as f64 / 1e6 / frames))
+                .collect();
+            println!("{label} {}", parts.join(" "));
+        };
+        line("unit_ai_split", &AI_NAMES, &read_ai());
+        line("hash_split", &HASH_NAMES, &read_hash());
+        line("per_cell_split", &PER_CELL_NAMES, &read_per_cell());
+        let (arrivals, crush_tests) = counters();
+        println!(
+            "per_cell_calls arrivals_per_frame={:.1} crush_tests_per_frame={:.1}",
+            arrivals as f64 / frames,
+            crush_tests as f64 / frames
+        );
+    }
 }
 
 /// The calling thread's CPU time, where the platform reports it.

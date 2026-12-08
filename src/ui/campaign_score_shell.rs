@@ -346,7 +346,7 @@ const TEXT_UPPER_SHIFT: i32 = 50;
 /// The SCRBK rectangle in the unscaled shell. The background overlay
 /// (`0x0072E730`) uses the dialog origin, and `0x0072D460` selects the
 /// small score art at width 640.
-pub(crate) fn campaign_score_background_rect(screen_w: i32, screen_h: i32) -> RectPx {
+pub fn campaign_score_background_rect(screen_w: i32, screen_h: i32) -> RectPx {
     let (x, y) = geom::dialog_origin(screen_w, screen_h);
     let (w, h) = if screen_w == 640 {
         (472, 448)
@@ -429,7 +429,7 @@ impl CampaignScoreLayout {
 /// campaign side selects x 104/103 at width 800+ and 24/23 below it; the
 /// 230-pixel Soviet/Yuri art starts 12 pixels higher. `0x0060AF50` applies
 /// the rect and keeps the centred dialog origin.
-pub(crate) fn campaign_score_art_rect(screen_w: i32, screen_h: i32, side: i32) -> RectPx {
+pub fn campaign_score_art_rect(screen_w: i32, screen_h: i32, side: i32) -> RectPx {
     let (origin_x, origin_y) = geom::dialog_origin(screen_w, screen_h);
     // `0x00608500` tests `DAT_007f5be4` (800), not the 640 asset switch.
     let x = if screen_w < 800 { 24 } else { 104 };

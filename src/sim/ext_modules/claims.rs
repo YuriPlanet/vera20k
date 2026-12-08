@@ -5,8 +5,8 @@
 //! [`DomainClaims`] is the one owner: per house array index, the claimed
 //! `Domain` bits (appendix 8.3, enum 25) and which module source owns each.
 //! It is saved with the modules and folded into the state hash and the
-//! multiplayer checksum only while it holds a claim, so stock play hashes as
-//! before. [`Simulation::module_claims`] is the read the native AI asks; with
+//! multiplayer checksum only once a house has been claimed, so stock play
+//! hashes as before. [`Simulation::module_claims`] is the read the native AI asks; with
 //! no claim it costs one emptiness check.
 //!
 //! Writes (`set` of `ControlDomains` on a house reference): the value is the
@@ -27,6 +27,16 @@
 //! house all four bits, owned by the mod module, when the mod says
 //! `[VeraWasm] Controller=yes` and its module runs. Otherwise the seat keeps
 //! the native AI and the log says so.
+//!
+//! Sight: each house a module claims is a "seat" (RFC 6i) and keeps a sight
+//! map as a player's, under the same rules (`Houses::module_seats`, read by
+//! `shroud_refresh::fog_viewers`), so `Visible` and `Revealed` answer for it
+//! what that player's screen would show. It stays a seat to the end of the
+//! match, also once its claims are released ([`SEAT_SIGHT`]): its map keeps
+//! following its sight and never notifies. [`sync_module_seats`] derives
+//! the seats from the claims after every claim write and after a load (a
+//! release keeps every seat); a house that becomes a seat during a match first takes every
+//! source's sight on its map (`Simulation::admit_module_seat_sight`).
 //!
 //! Where the native AI yields (each gate asks [`Simulation::module_claims`]
 //! at the decision's entry; what the units do on their own is untouched):
@@ -125,33 +135,55 @@ use crate::sim::world::Simulation;
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 struct HouseClaim {
-    /// Bits the mod module holds.
+    /// Bits the mod module holds; [`SEAT_SIGHT`] beside them.
     by_mod: u8,
     /// Bits the map module holds.
     by_map: u8,
 }
 
+/// Kept in `by_mod` above the `Domain` bits: a module has claimed this house
+/// during the match, so it is a seat whose sight map the engine keeps to the
+/// end, claimed or not (module docs, "Sight"). The saved claim layout holds
+/// it without a new field.
+const SEAT_SIGHT: u8 = 0x80;
+
 impl HouseClaim {
     const fn of(self, source: ModuleSource) -> u8 {
         match source {
-            ModuleSource::Mod => self.by_mod,
+            ModuleSource::Mod => self.by_mod & DOMAIN_ALL as u8,
             ModuleSource::Map => self.by_map,
         }
     }
 
+    /// `source` holds exactly `bits`. A house whose last bit goes takes
+    /// [`SEAT_SIGHT`]; a claim drops it again, so a claimed house's entry
+    /// is the bits alone.
     fn set(&mut self, source: ModuleSource, bits: u8) {
+        let claimed = self.mask() != 0;
         match source {
-            ModuleSource::Mod => self.by_mod = bits,
+            ModuleSource::Mod => self.by_mod = (self.by_mod & SEAT_SIGHT) | bits,
             ModuleSource::Map => self.by_map = bits,
+        }
+        if self.mask() != 0 {
+            self.by_mod &= !SEAT_SIGHT;
+        } else if claimed {
+            self.by_mod |= SEAT_SIGHT;
         }
     }
 
+    /// Every claimed `Domain` bit.
     const fn mask(self) -> u8 {
-        self.by_mod | self.by_map
+        (self.by_mod | self.by_map) & DOMAIN_ALL as u8
+    }
+
+    /// Whether the house is a seat: claimed now or before.
+    const fn seat(self) -> bool {
+        self.mask() != 0 || self.by_mod & SEAT_SIGHT != 0
     }
 }
 
-/// The claim store (module docs). A house without a claim has no entry.
+/// The claim store (module docs). A house never claimed has no entry; one
+/// whose claims were all released keeps an entry with [`SEAT_SIGHT`] alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DomainClaims {
     /// By house array index.
@@ -185,27 +217,33 @@ impl DomainClaims {
     fn write(&mut self, index: u32, source: ModuleSource, bits: u8) -> Status {
         let mut claim = self.houses.get(&index).copied().unwrap_or_default();
         let other = match source {
-            ModuleSource::Mod => claim.by_map,
-            ModuleSource::Map => claim.by_mod,
+            ModuleSource::Mod => claim.of(ModuleSource::Map),
+            ModuleSource::Map => claim.of(ModuleSource::Mod),
         };
         if bits & other != 0 {
             return Status::Refused;
         }
         claim.set(source, bits);
-        if claim.mask() == 0 {
-            self.houses.remove(&index);
-        } else {
+        if claim.seat() {
             self.houses.insert(index, claim);
         }
         Status::Ok
     }
 
-    /// Releases every bit `source` holds.
+    /// Releases every bit `source` holds; the seats stay seats.
     pub(crate) fn release(&mut self, source: ModuleSource) {
         for claim in self.houses.values_mut() {
             claim.set(source, 0);
         }
-        self.houses.retain(|_, claim| claim.mask() != 0);
+    }
+
+    /// The seats' house indices, ascending (registration order): every
+    /// house claimed during the match.
+    fn seat_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.houses
+            .iter()
+            .filter(|(_, claim)| claim.seat())
+            .map(|(&index, _)| index as usize)
     }
 
     /// The store as checksum bytes, in house order.
@@ -296,7 +334,7 @@ pub(crate) fn claim_for_test(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     interner: &StringInterner,
-    houses: &Houses,
+    houses: &mut Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     binary_frame: u32,
@@ -306,7 +344,7 @@ pub(crate) fn claim_for_test(
 ) -> Status {
     let owner = interner.get(name).expect("house");
     let index = houses.index_of(owner).expect("house index") as u32;
-    write_claim(
+    let status = write_claim(
         occupancy,
         entities,
         interner,
@@ -319,7 +357,9 @@ pub(crate) fn claim_for_test(
         ModuleSource::Mod,
         bits,
         rules,
-    )
+    );
+    sync_module_seats(houses, &ext_modules.claims);
+    status
 }
 
 /// "Mod AI" seats (module docs): each house named in `houses` starts
@@ -328,7 +368,7 @@ pub(crate) fn claim_for_test(
 /// the log says so.
 pub fn seat_mod_ai_houses(
     interner: &StringInterner,
-    houses_owner: &Houses,
+    houses_owner: &mut Houses,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     houses: &[String],
 ) {
@@ -362,6 +402,95 @@ pub fn seat_mod_ai_houses(
         log::warn!(target: "ext_module", "{notice}");
         ext_modules.keep_log(notice);
     }
+    sync_module_seats(houses_owner, &ext_modules.claims);
+}
+
+/// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
+/// in registration order. Every claim writer calls it, and so does a load
+/// (`restore_ext_modules`), so the seats always follow the saved claims; a
+/// release keeps every seat ([`SEAT_SIGHT`]). Returns the houses that became
+/// seats.
+pub(crate) fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<InternedId> {
+    if claims.is_empty() && houses.module_seats().is_empty() {
+        return Vec::new();
+    }
+    houses.seat_module_houses(claims.seat_indices())
+}
+
+impl Simulation {
+    /// [`settle_module_seats`] on the world's owners.
+    pub(crate) fn settle_module_seats(&mut self, rules: &RuleSet) {
+        settle_module_seats(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            &self.ext_modules.claims,
+            rules,
+        )
+    }
+}
+
+/// [`sync_module_seats`], then each new seat's map takes its sight
+/// (`world::admit_module_seat_sight`). The object pass, whose sight walks
+/// keep its viewers, runs it at its end for a claim made inside it (an
+/// atomic `SetProperty` at an event's safe point).
+pub(crate) fn settle_module_seats(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    fog: &mut crate::sim::vision::FogState,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &crate::sim::vision::RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<
+        crate::map::resolved_terrain::NativeAllocatedCellCursor,
+    >,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    power_states: &mut crate::sim::power_system::PowerStates,
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    claims: &DomainClaims,
+    rules: &RuleSet,
+) {
+    for seat in sync_module_seats(houses, claims) {
+        crate::sim::world::admit_module_seat_sight(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            native_allocated_cell_cursor_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+            seat,
+            rules,
+        );
+    }
 }
 
 impl Host<'_, '_> {
@@ -391,7 +520,7 @@ impl Host<'_, '_> {
         let Ok(index) = u32::try_from(index) else {
             return Ok(Status::Gone);
         };
-        Ok(write_claim(
+        let status = write_claim(
             &self.sim.substrate.occupancy,
             &mut self.sim.substrate.entities,
             &self.sim.interner,
@@ -404,6 +533,12 @@ impl Host<'_, '_> {
             self.source,
             value as u8,
             self.rules,
-        ))
+        );
+        // Inside the object pass its sight walks keep their viewers; the
+        // pass seats the house at its end (`settle_module_seats`).
+        if self.sim.reveal_viewers.pass_clients().is_none() {
+            self.sim.settle_module_seats(self.rules);
+        }
+        Ok(status)
     }
 }

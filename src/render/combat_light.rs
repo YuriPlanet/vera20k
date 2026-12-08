@@ -12,7 +12,7 @@ use wgpu::util::DeviceExt;
 /// One combat light the tactical pass draws this frame. Render-owned draw DTO
 /// (F06); the app runtime that ages and drains lights produces these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CombatLightDrawRecord {
+pub struct CombatLightDrawRecord {
     pub coord: crate::sim::projectile::ProjectileCoord,
     pub surface_index: i32,
     pub flags: u32,
@@ -55,7 +55,7 @@ struct CompositionTargets {
 }
 
 /// App-owned renderer for the native persistent combat-light vector.
-pub(crate) struct CombatLightRenderer {
+pub struct CombatLightRenderer {
     pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
@@ -78,11 +78,11 @@ pub(crate) struct CombatLightRenderer {
 }
 
 impl CombatLightRenderer {
-    pub(crate) fn new(gpu: &GpuContext) -> Self {
+    pub fn new(gpu: &GpuContext) -> Self {
         Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
     }
 
-    pub(crate) fn new_with_device(
+    pub fn new_with_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
@@ -256,7 +256,7 @@ impl CombatLightRenderer {
     /// RESIDUAL (dormant): native builds them once per process (flag AC1834 set
     /// at 5FF727, from Init_Game 52BA60), so a map or mode SpotlightRadius never
     /// reaches them. No retail map or mode sets it.
-    pub(crate) fn set_spotlight_radius(&mut self, queue: &wgpu::Queue, radius: i32) {
+    pub fn set_spotlight_radius(&mut self, queue: &wgpu::Queue, radius: i32) {
         if self.spotlight_radius == Some(radius) {
             return;
         }
@@ -288,7 +288,7 @@ impl CombatLightRenderer {
         self.spotlight_radius = Some(radius);
     }
 
-    pub(crate) fn prepare(
+    pub fn prepare(
         &mut self,
         gpu: &GpuContext,
         records: &[CombatLightDrawRecord],
@@ -308,7 +308,7 @@ impl CombatLightRenderer {
 
     /// Prepare one tactical frame. The composition surface is recreated only
     /// when the render resolution changes.
-    pub(crate) fn prepare_with_device(
+    pub fn prepare_with_device(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -369,13 +369,21 @@ impl CombatLightRenderer {
         self.pass_lights.begin_frame();
     }
 
-    pub(crate) fn composition_view(&self) -> wgpu::TextureView {
+    pub fn composition_view(&self) -> wgpu::TextureView {
         self.targets.render_view.clone()
+    }
+
+    /// The composition's encoded (unorm) view, through which a pass stores
+    /// and blends its bytes as they are (`BatchRenderer::draw_ui_encoded`).
+    /// On the WebGL fallback it is the sRGB view itself
+    /// (`webgl::encoded_format`), where nothing draws through it.
+    pub fn encoded_composition_view(&self) -> wgpu::TextureView {
+        self.targets.encoded_view.clone()
     }
 
     /// Live world composition behind [`Self::composition_view`]. Wheel zoom
     /// resolves this into a separate frame before screen-fixed UI is added.
-    pub(crate) fn composition_texture(&self) -> &wgpu::Texture {
+    pub fn composition_texture(&self) -> &wgpu::Texture {
         &self.targets.texture
     }
 
@@ -383,7 +391,7 @@ impl CombatLightRenderer {
     /// `tactical` scissor, `[x, y, width, height]`: its copied destination,
     /// which contains its quad. `None` for an unsupported native index or a
     /// record wholly outside the scissor; neither edit changes a pixel.
-    pub(crate) fn footprint(&self, record: usize, tactical: [u32; 4]) -> Option<[u32; 4]> {
+    pub fn footprint(&self, record: usize, tactical: [u32; 4]) -> Option<[u32; 4]> {
         let index = (*self
             .prepared_indices
             .get(record)
@@ -403,7 +411,7 @@ impl CombatLightRenderer {
     /// exactly as one pass each would (VERA scheduling only). The caller
     /// retains Display slot or persistent-vector order and accounts the
     /// returned passes through the shared submission owner.
-    pub(crate) fn draw_records(
+    pub fn draw_records(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         tactical: [u32; 4],
@@ -565,7 +573,7 @@ fn project_combat_light_anchor(coord: crate::sim::projectile::ProjectileCoord) -
 
 /// The WebGL2 fallback reads and writes encoded bytes through sRGB views
 /// (see `render::webgl`).
-pub(crate) fn shader_source(webgl: bool) -> String {
+pub fn shader_source(webgl: bool) -> String {
     if webgl {
         super::webgl::encoded_shader(
             SHADER,
@@ -731,7 +739,7 @@ fn build_native_mask_atlas() -> Vec<u8> {
     atlas
 }
 
-pub(crate) fn fill_midpoint_circle(surface: &mut [u8], radius: i32, intensity: u8) {
+pub fn fill_midpoint_circle(surface: &mut [u8], radius: i32, intensity: u8) {
     let mut x = 0;
     let mut y = radius;
     let mut decision = 3 - radius * 2;

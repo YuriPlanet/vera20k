@@ -227,7 +227,7 @@ fn spawn_supplied_ground_mtnk(
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
@@ -386,7 +386,7 @@ fn hills_native_fields_and_mtnk_admission_feed_an_ordinary_ramp_move() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
@@ -724,7 +724,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             assert!(!actor.on_bridge());
             assert_eq!(actor.position.z(), case["height"].as_u64().unwrap() as u8);
             assert!(actor.navigation.nav_com().is_none());
-            assert!(actor.foot_occupation_enabled());
+            assert!(sim.substrate.entities.foot_occupation_enabled(id));
             assert_eq!(
                 crate::sim::movement::motion_query::is_moving(actor),
                 Some(false)
@@ -829,7 +829,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,

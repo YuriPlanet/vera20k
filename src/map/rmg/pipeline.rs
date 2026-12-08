@@ -164,7 +164,7 @@ pub struct PipelineOutput {
     /// Placed `(name, x, y)` neutral tech buildings.
     pub structures: Vec<(String, i16, i16)>,
     /// Scenario-consuming generated Building constructors in exact order.
-    pub(crate) construction_trace: RmgConstructionTrace,
+    pub construction_trace: RmgConstructionTrace,
     /// Start slots no region could fill. See `StartsOutcome`.
     pub unfilled_start_slots: usize,
     /// Urban buildings and foots, emitted after `structures`.
