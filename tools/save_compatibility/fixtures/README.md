@@ -62,6 +62,7 @@ and executes the saved command before it accepts the fixture.
 | `main-2fa56e65b.sav` | `2fa56e65b` (Phobos Mission.Move team scripts, PR #5813) | `skirmish` |
 | `main-ccccbcf1d.sav` | `ccccbcf1d3` (Upgrade Crate Limit, PR #5876) | `skirmish` |
 | `main-26715e34e.sav` | `26715e34ea` (Extra Upgrade Crates, PR #5884) | `skirmish` |
+| `main-ac65815a7.sav` | `ac65815a7` (Phobos AttachEffect runtime switch) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -140,7 +141,10 @@ unstarted, as a new object's, and with no shield, death verdict or first
 placement. The Phobos Mission.Move writer `2fa56e65b` stores each House's
 `OnlyTargetHouseEnemy` override with its resolved flag, and each team script's
 `CloseEnough` distance and `MoveMissionEndStatus` (PR #5813), layout
-`0xE22F31C7`.
+`0xE22F31C7`. The AttachEffect runtime-switch writer `ac65815a7` stores each
+Techno's AttachEffect list and no longer stores its derived stat cache, layout
+`0xD250546D`. An older object converts with an empty list; the cache defaults to
+identity and is rebuilt from the list on its next update.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
