@@ -137,6 +137,7 @@ export interface LauncherConfig {
   audioCueEvents?: Partial<AudioCueEvents>;
   menuMusicEnabled?: boolean;
   menuMusicVolume?: number;
+  menuMusicExtraTracks?: boolean;
 }
 
 export interface DiscordPresencePayload {

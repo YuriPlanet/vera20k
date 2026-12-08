@@ -3,6 +3,12 @@ export interface MenuMusicTrack {
   title: string;
   src: string;
   durationSec: number;
+  optional?: boolean;
+  artist?: string;
+  license?: string;
+  licenseUrl?: string;
+  sourceLabel?: string;
+  sourceUrl?: string;
 }
 
 export const MENU_MUSIC_PLAYLIST: readonly MenuMusicTrack[] = [
@@ -11,14 +17,55 @@ export const MENU_MUSIC_PLAYLIST: readonly MenuMusicTrack[] = [
     title: 'Claimed by the Void',
     src: '/assets/audio/claimed-by-the-void.mp3',
     durationSec: 195,
+    artist: 'vitalezzz',
+    license: 'CC0 1.0',
+    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
+    sourceLabel: 'OpenGameArt',
+    sourceUrl: 'https://opengameart.org/content/claimed-by-the-void',
   },
   {
     id: 'target-position',
     title: 'Target Position',
     src: '/assets/audio/target-position.mp3',
     durationSec: 90,
+    artist: 'Alexandr Zhelanov',
+    license: 'CC BY 3.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
+    sourceLabel: 'OpenGameArt',
+    sourceUrl: 'https://opengameart.org/content/target-position',
+  },
+  {
+    id: 'circuits',
+    title: 'Circuits',
+    src: '/assets/audio/circuits.mp3',
+    durationSec: 350,
+    optional: true,
+    artist: 'Alexander Nakarada',
+    license: 'CC BY 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    sourceLabel: 'creatorchords.com',
+    sourceUrl: 'https://creatorchords.com/music/circuits/',
+  },
+  {
+    id: 'anemo',
+    title: 'Anemo',
+    src: '/assets/audio/anemo.mp3',
+    durationSec: 278,
+    optional: true,
+    artist: 'Alexander Nakarada',
+    license: 'CC BY 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    sourceLabel: 'creatorchords.com',
+    sourceUrl: 'https://creatorchords.com/music/anemo/',
   },
 ];
+
+export const MENU_MUSIC_CORE_PLAYLIST: readonly MenuMusicTrack[] = MENU_MUSIC_PLAYLIST.filter((t) => !t.optional);
+export const MENU_MUSIC_EXTRA_TRACKS: readonly MenuMusicTrack[] = MENU_MUSIC_PLAYLIST.filter((t) => Boolean(t.optional));
+
+export function getMenuMusicPlaylist(includeExtra: boolean): readonly MenuMusicTrack[] {
+  return includeExtra ? MENU_MUSIC_PLAYLIST : MENU_MUSIC_CORE_PLAYLIST;
+}
 
 export const MENU_MUSIC_TRACK: MenuMusicTrack = MENU_MUSIC_PLAYLIST[0];
 
@@ -56,6 +103,7 @@ export interface MenuMusicAudioLike {
 export interface MenuMusicControllerOptions {
   track?: MenuMusicTrack;
   tracks?: readonly MenuMusicTrack[];
+  includeExtraTracks?: boolean;
   createAudio?: (src: string) => MenuMusicAudioLike | null;
   preloadBlob?: boolean;
   fadeInMs?: number;
@@ -106,7 +154,7 @@ function isAutoplayBlockedError(err: unknown): boolean {
  * launcher is hidden, and brief ducking whenever lobby cues chime.
  */
 export class MenuMusicController {
-  private readonly tracks: readonly MenuMusicTrack[];
+  private tracks: readonly MenuMusicTrack[];
   private readonly createAudioFn: (src: string) => MenuMusicAudioLike | null;
   private readonly useBlobPreload: boolean;
   private readonly fadeInMs: number;
@@ -116,6 +164,7 @@ export class MenuMusicController {
   private trackIndex = 0;
   private audio: MenuMusicAudioLike | null = null;
   private loadedLogicalSrc: string | null = null;
+  private pendingLoadLogicalSrc: string | null = null;
   private readonly blobUrls = new Map<string, string>();
   private readonly blobPreloadPromises = new Map<string, Promise<string>>();
   private enabled = false;
@@ -136,7 +185,7 @@ export class MenuMusicController {
     } else if (opts.track) {
       this.tracks = [opts.track];
     } else {
-      this.tracks = MENU_MUSIC_PLAYLIST;
+      this.tracks = getMenuMusicPlaylist(Boolean(opts.includeExtraTracks));
     }
     this.createAudioFn = opts.createAudio || defaultCreateAudio;
     this.useBlobPreload =
@@ -164,6 +213,64 @@ export class MenuMusicController {
     return this.trackIndex;
   }
 
+  /**
+   * Replaces the active playlist (e.g. toggling optional bonus tracks on/off).
+   * Preserves the currently playing track seamlessly when it remains in the new
+   * list; otherwise switches cleanly back to track #1 and evicts removed blobs.
+   */
+  setTracks(nextTracks: readonly MenuMusicTrack[], fromUserGesture = false): MenuMusicTrack {
+    if (this.disposed || nextTracks.length === 0) return this.getTrack();
+    const sameList =
+      nextTracks.length === this.tracks.length &&
+      nextTracks.every((t, i) => t.id === this.tracks[i].id && t.src === this.tracks[i].src);
+    if (sameList) return this.getTrack();
+
+    const current = this.getTrack();
+    const preservedIdx = nextTracks.findIndex((t) => t.id === current.id && t.src === current.src);
+    this.tracks = nextTracks;
+
+    if (preservedIdx >= 0) {
+      this.trackIndex = preservedIdx;
+      if (this.audio) {
+        this.audio.loop = this.tracks.length <= 1;
+      }
+      if (this.isPlaying()) {
+        this.preloadNextTrack();
+      } else {
+        this.evictUnusedBlobs();
+      }
+      this.onStateChange?.();
+      return this.getTrack();
+    }
+
+    this.trackIndex = 0;
+    this.clearDuck();
+    this.pendingLoadLogicalSrc = null;
+    this.loadedLogicalSrc = null;
+    if (this.audio) {
+      try {
+        this.audio.pause();
+        this.audio.volume = 0;
+      } catch {
+        // ignore
+      }
+    }
+    this.evictUnusedBlobs();
+
+    if (this.shouldPlay()) {
+      if (fromUserGesture) {
+        this.clearGestureUnlock();
+      }
+      this.startPlayback(true);
+    } else {
+      this.seq++;
+      this.fadingOut = false;
+      this.cancelFade();
+    }
+    this.onStateChange?.();
+    return this.getTrack();
+  }
+
   nextTrack(fromUserGesture = true): MenuMusicTrack {
     return this.selectTrack((this.trackIndex + 1) % this.tracks.length, fromUserGesture);
   }
@@ -183,6 +290,7 @@ export class MenuMusicController {
         this.seq++;
         this.fadingOut = false;
         this.cancelFade();
+        this.pendingLoadLogicalSrc = null;
         this.loadedLogicalSrc = null;
         if (this.audio) {
           try {
@@ -223,6 +331,7 @@ export class MenuMusicController {
     }
 
     if (!nextShouldPlay) {
+      this.pendingLoadLogicalSrc = null;
       this.clearGestureUnlock();
       this.clearDuck();
       if (prevShouldPlay || (this.audio && !this.audio.paused && !this.fadingOut)) {
@@ -234,7 +343,11 @@ export class MenuMusicController {
       return;
     }
 
-    const needsTrackReload = this.loadedLogicalSrc !== this.getTrack().src;
+    const currentSrc = this.getTrack().src;
+    if (prevShouldPlay && !this.fadingOut && this.pendingLoadLogicalSrc === currentSrc) {
+      return;
+    }
+    const needsTrackReload = this.loadedLogicalSrc !== currentSrc;
     if (!prevShouldPlay || this.fadingOut || !this.audio || this.audio.paused || needsTrackReload) {
       this.startPlayback(needsTrackReload);
     } else if (volChanged) {
@@ -256,6 +369,7 @@ export class MenuMusicController {
     }
     const nextShouldPlay = this.shouldPlay();
     if (prevShouldPlay && !nextShouldPlay) {
+      this.pendingLoadLogicalSrc = null;
       this.clearGestureUnlock();
       this.clearDuck();
       this.fadeOutAndPause();
@@ -319,6 +433,7 @@ export class MenuMusicController {
     this.disposed = true;
     this.seq++;
     this.fadingOut = false;
+    this.pendingLoadLogicalSrc = null;
     this.cancelFade();
     this.clearGestureUnlock();
     this.clearDuck();
@@ -369,7 +484,7 @@ export class MenuMusicController {
         return resp.blob();
       })
       .then((blob) => {
-        if (this.disposed) return logicalSrc;
+        if (this.disposed || this.blobPreloadPromises.get(logicalSrc) !== p) return logicalSrc;
         const typedBlob =
           blob.type && blob.type !== 'application/octet-stream'
             ? blob
@@ -379,15 +494,50 @@ export class MenuMusicController {
         return url;
       })
       .catch(() => {
-        this.blobPreloadPromises.delete(logicalSrc);
+        if (this.blobPreloadPromises.get(logicalSrc) === p) {
+          this.blobPreloadPromises.delete(logicalSrc);
+        }
         return logicalSrc;
       });
     this.blobPreloadPromises.set(logicalSrc, p);
     return p;
   }
 
+  private evictUnusedBlobs(): void {
+    if (!this.useBlobPreload || this.disposed) return;
+    if (this.blobUrls.size === 0 && this.blobPreloadPromises.size === 0) return;
+    const keep = new Set<string>();
+    const cur = this.tracks[this.trackIndex];
+    const next = this.tracks.length > 1 ? this.tracks[(this.trackIndex + 1) % this.tracks.length] : null;
+    if (cur) keep.add(cur.src);
+    if (next) keep.add(next.src);
+    if (this.loadedLogicalSrc) keep.add(this.loadedLogicalSrc);
+    if (this.pendingLoadLogicalSrc) keep.add(this.pendingLoadLogicalSrc);
+
+    for (const logicalSrc of Array.from(this.blobPreloadPromises.keys())) {
+      if (!keep.has(logicalSrc)) {
+        this.blobPreloadPromises.delete(logicalSrc);
+      }
+    }
+
+    for (const [logicalSrc, blobUrl] of Array.from(this.blobUrls.entries())) {
+      if (keep.has(logicalSrc)) continue;
+      this.blobUrls.delete(logicalSrc);
+      this.blobPreloadPromises.delete(logicalSrc);
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
   private preloadNextTrack(): void {
-    if (!this.useBlobPreload || this.disposed || this.tracks.length <= 1) return;
+    if (!this.useBlobPreload || this.disposed) return;
+    this.evictUnusedBlobs();
+    if (this.tracks.length <= 1) return;
     const nextTrack = this.tracks[(this.trackIndex + 1) % this.tracks.length];
     if (nextTrack && !this.blobUrls.has(nextTrack.src)) {
       void this.resolvePlaybackSrc(nextTrack.src);
@@ -445,6 +595,7 @@ export class MenuMusicController {
     // where HTTP Range requests are unavailable). Pause any prior track immediately
     // on track switch so it cannot fire a stale `ended` event during the async load.
     if (this.useBlobPreload && !cachedBlob) {
+      this.pendingLoadLogicalSrc = track.src;
       if (forceSwitch && this.audio && this.loadedLogicalSrc !== track.src) {
         this.loadedLogicalSrc = null;
         try {
@@ -455,12 +606,16 @@ export class MenuMusicController {
         }
       }
       void this.resolvePlaybackSrc(track.src).then((resolvedSrc) => {
+        if (this.pendingLoadLogicalSrc === track.src && mySeq === this.seq) {
+          this.pendingLoadLogicalSrc = null;
+        }
         if (this.disposed || mySeq !== this.seq || !this.shouldPlay()) return;
         this.beginPlayOnAudio(resolvedSrc, track.src, mySeq, forceSwitch);
       });
       return;
     }
 
+    this.pendingLoadLogicalSrc = null;
     const src = cachedBlob || track.src;
     this.beginPlayOnAudio(src, track.src, mySeq, forceSwitch);
   }

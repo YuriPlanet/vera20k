@@ -64,6 +64,7 @@ import {
   DEFAULT_MENU_MUSIC_VOLUME,
   MenuMusicController,
   clampMenuMusicVolume,
+  getMenuMusicPlaylist,
 } from './features/menuMusic';
 import {
   UiClickSoundPlayer,
@@ -87,7 +88,12 @@ import {
   resolvePageRecipient,
   resolveQuickMatchPicks,
 } from './features/onlineCompat';
-import { applyMenuMusicTrackPillState, openSettingsModal, type SettingsTab } from './features/settingsModal';
+import {
+  openSettingsModal,
+  syncMenuMusicTrackCreditEl,
+  syncMenuMusicTrackPillsEl,
+  type SettingsTab,
+} from './features/settingsModal';
 import {
   openUpdateModal,
   updateLiveDownloadProgressDom,
@@ -880,6 +886,7 @@ const state = {
     audioCueEvents: { ...DEFAULT_AUDIO_CUE_EVENTS } as AudioCueEvents,
     menuMusicEnabled: true,
     menuMusicVolume: DEFAULT_MENU_MUSIC_VOLUME,
+    menuMusicExtraTracks: false,
     backdropMode: 'full' as BackdropMode,
     pauseBackdropInGame: true,
     uiScale: 100,
@@ -2257,6 +2264,7 @@ function persistConfig(): Promise<void> {
     audioCueEvents: { ...state.engine.audioCueEvents },
     menuMusicEnabled: state.engine.menuMusicEnabled,
     menuMusicVolume: clampMenuMusicVolume(state.engine.menuMusicVolume),
+    menuMusicExtraTracks: state.engine.menuMusicExtraTracks,
   }).catch(() => {});
 }
 
@@ -2321,18 +2329,20 @@ const menuMusicController = new MenuMusicController({
 
 function syncOpenSettingsMenuMusicUi(): void {
   if (typeof document === 'undefined') return;
-  const badge = document.querySelector('#modal-root #ln-music-track-badge');
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  const badge = modalRoot.querySelector('#ln-music-track-badge');
+  const tracks = menuMusicController.getTracks();
   const track = menuMusicController.getTrack();
   const idx = menuMusicController.getTrackIndex();
-  const total = menuMusicController.getTracks().length;
+  const total = tracks.length;
   if (badge) {
     badge.textContent = `${idx + 1}/${total} · ${track.title}`;
   }
-  const trackBtns = document.querySelectorAll<HTMLButtonElement>('#modal-root [data-music-track-idx]');
-  for (const btn of trackBtns) {
-    const btnIdx = Number(btn.dataset.musicTrackIdx);
-    applyMenuMusicTrackPillState(btn, btnIdx === idx);
-  }
+  syncMenuMusicTrackPillsEl(modalRoot, tracks, idx);
+  syncMenuMusicTrackCreditEl(modalRoot, track, state.lang);
+  const extraCb = modalRoot.querySelector('#ln-music-extra-tracks') as HTMLInputElement | null;
+  if (extraCb) extraCb.checked = state.engine.menuMusicExtraTracks;
 }
 
 function renderMenuMusicButton(): void {
@@ -2399,17 +2409,43 @@ function renderMenuMusicButton(): void {
   }
 }
 
-function syncMenuMusicState(): void {
+function syncMenuMusicState(fromUserGesture = false): void {
   menuMusicController.setPaused('engine-running', Boolean(state.engine.running));
   if (typeof document !== 'undefined') {
     menuMusicController.setPaused('doc-hidden', Boolean(document.hidden));
   }
+  menuMusicController.setTracks(getMenuMusicPlaylist(state.engine.menuMusicExtraTracks), fromUserGesture);
   menuMusicController.applyConfig(
     state.engine.menuMusicEnabled,
     clampMenuMusicVolume(state.engine.menuMusicVolume)
   );
   renderMenuMusicButton();
   syncOpenSettingsMenuMusicUi();
+}
+
+function setMenuMusicExtraTracks(enabled: boolean): void {
+  state.engine.menuMusicExtraTracks = Boolean(enabled);
+  syncMenuMusicState(true);
+  void persistConfig();
+  renderChrome();
+  showToast(
+    state.engine.menuMusicExtraTracks
+      ? L(
+          'Bonus menu music enabled (+Circuits, +Anemo)',
+          '已启用额外配乐（+Circuits、+Anemo）',
+          'Zusätzliche Menümusik aktiviert (+Circuits, +Anemo)',
+          'เปิดใช้งานเพลงโบนัสแล้ว (+Circuits, +Anemo)',
+          'Đã bật nhạc nền bổ sung (+Circuits, +Anemo)'
+        )
+      : L(
+          'Bonus menu music disabled (default 2-track playlist)',
+          '已关闭额外配乐（恢复默认 2 首配乐）',
+          'Zusätzliche Menümusik deaktiviert (Standard-Playlist)',
+          'ปิดเพลงโบนัสแล้ว (กลับสู่เพลย์ลิสต์มาตรฐาน 2 เพลง)',
+          'Đã tắt nhạc nền bổ sung (danh sách mặc định 2 bài)'
+        ),
+    'info'
+  );
 }
 
 function toggleMenuMusicMute(): void {
@@ -19753,6 +19789,9 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
       onSelectMenuMusicTrack: (index: number) => {
         selectMenuMusicTrack(index);
       },
+      onToggleMenuMusicExtraTracks: (enabled: boolean) => {
+        setMenuMusicExtraTracks(enabled);
+      },
       onTestUiClickSound: () => {
         playUiButtonClick(true);
       },
@@ -20818,6 +20857,7 @@ async function boot(): Promise<void> {
     state.engine.menuMusicVolume = clampMenuMusicVolume(
       cfg.menuMusicVolume ?? DEFAULT_MENU_MUSIC_VOLUME
     );
+    state.engine.menuMusicExtraTracks = Boolean(cfg.menuMusicExtraTracks ?? false);
     state.engine.backdropMode = normalizeBackdropMode(cfg.backdropMode);
     state.engine.pauseBackdropInGame = cfg.pauseBackdropInGame ?? true;
     state.engine.engineSettings = {
@@ -20966,6 +21006,7 @@ export const __test = {
   toggleMenuMusicMute,
   selectMenuMusicTrack,
   skipMenuMusicTrack,
+  setMenuMusicExtraTracks,
   handleNativeFileDrop,
   handleNativeDragDropEvent,
   showFileDropOverlay,

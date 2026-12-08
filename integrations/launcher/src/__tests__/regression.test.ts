@@ -315,9 +315,10 @@ beforeEach(() => {
   app.state.engine.audioCueEvents = { ...mocks.DEFAULT_AUDIO_CUE_EVENTS };
   app.state.engine.menuMusicEnabled = true;
   app.state.engine.menuMusicVolume = 35;
+  app.state.engine.menuMusicExtraTracks = false;
   app.state.engine.running = null;
-  app.menuMusicController.selectTrack(0, false);
   app.syncMenuMusicState();
+  app.menuMusicController.selectTrack(0, false);
   app.state.discord.status = null;
   app.state.discord.lastKey = '';
   app.state.discord.qmStartedEpochSec = null;
@@ -5869,16 +5870,22 @@ describe('Frontend regression suite', () => {
     expect(musicBtn.title).toContain('Claimed by the Void');
     expect(app.menuMusicController.shouldPlay()).toBe(true);
 
-    // German and Chinese localization update button tooltip & settings label
-    app.setUiLang('de');
-    expect(musicBtn.title).toContain('Menümusik: Claimed by the Void');
-    app.openAccountModal('launcher');
-    assertNoDuplicateIds('settings/launcher-menu-music-de');
-    expect(document.getElementById('modal-root')!.textContent).toContain('Hauptmenü-Musik');
-    app.closeModal();
-
-    app.setUiLang('zh-CN');
-    expect(musicBtn.title).toContain('主菜单音乐：Claimed by the Void');
+    // All 5 locales localize menu music controls cleanly without stale 2-track wording
+    const staleTwoTrackPattern = /Loops both launcher themes|两首主题|beide Launcher-Themen|ทั้งสองเพลง|hai bản nhạc/i;
+    for (const loc of ['de', 'zh-CN', 'th', 'vi'] as const) {
+      app.setUiLang(loc);
+      app.openAccountModal('launcher');
+      assertNoDuplicateIds(`settings/launcher-menu-music-${loc}`);
+      const modalText = document.getElementById('modal-root')!.textContent || '';
+      expect(modalText, `${loc} should not keep stale 2-track wording`).not.toMatch(staleTwoTrackPattern);
+      if (loc === 'de') {
+        expect(musicBtn.title).toContain('Menümusik: Claimed by the Void');
+        expect(modalText).toContain('Hauptmenü-Musik');
+      } else if (loc === 'zh-CN') {
+        expect(musicBtn.title).toContain('主菜单音乐：Claimed by the Void');
+      }
+      app.closeModal();
+    }
     app.setUiLang('en');
 
     // Clicking top bar toggle mutes music and persists config
@@ -5899,50 +5906,129 @@ describe('Frontend regression suite', () => {
     expect(app.state.engine.menuMusicEnabled).toBe(true);
     expect(app.menuMusicController.shouldPlay()).toBe(true);
 
-    // Settings -> Launcher tab exposes 2-track playlist (Claimed by the Void + Target Position), toggle (with aria-label) & volume slider
+    // Settings -> Launcher tab defaults to the 2-track playlist, with an optional toggle for bonus rock/metal tracks
     app.openAccountModal('launcher');
     assertNoDuplicateIds('settings/launcher-menu-music');
     const modal = document.getElementById('modal-root')!;
     expect(modal.textContent).toContain('Claimed by the Void');
     expect(modal.textContent).toContain('Target Position');
+    expect(modal.querySelector('[data-music-track-idx="2"]')).toBeNull();
+    expect(modal.querySelector('[data-music-track-idx="3"]')).toBeNull();
+    expect(document.getElementById('ln-music-track-badge')!.textContent).toContain('1/2 · Claimed by the Void');
+
+    const extraTracksCb = document.getElementById('ln-music-extra-tracks') as HTMLInputElement;
+    expect(extraTracksCb).not.toBeNull();
+    expect(extraTracksCb.checked).toBe(false);
+
+    // Toggling bonus tracks updates pills in-place without destroying unsaved Discord App ID input or checkbox node
+    const discordAppInput = document.getElementById('ln-discord-app-id') as HTMLInputElement;
+    discordAppInput.value = '123456789012345678';
+
+    // Enabling the optional bonus tracks toggle adds Circuits (#3) and Anemo (#4) and persists config
+    extraTracksCb.checked = true;
+    extraTracksCb.dispatchEvent(new Event('change'));
+    assertNoDuplicateIds('settings/launcher-menu-music-extra-on');
+    expect(document.getElementById('ln-music-extra-tracks')).toBe(extraTracksCb);
+    expect((document.getElementById('ln-discord-app-id') as HTMLInputElement).value).toBe('123456789012345678');
+    expect(app.state.engine.menuMusicExtraTracks).toBe(true);
+    expect(mocks.saveConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({ menuMusicExtraTracks: true })
+    );
+
     const trackBadge = document.getElementById('ln-music-track-badge')!;
-    expect(trackBadge.textContent).toContain('1/2 · Claimed by the Void');
+    expect(trackBadge.textContent).toContain('1/4 · Claimed by the Void');
     const track1Btn = modal.querySelector('[data-music-track-idx="0"]') as HTMLButtonElement;
     const track2Btn = modal.querySelector('[data-music-track-idx="1"]') as HTMLButtonElement;
+    const track3Btn = modal.querySelector('[data-music-track-idx="2"]') as HTMLButtonElement;
+    const track4Btn = modal.querySelector('[data-music-track-idx="3"]') as HTMLButtonElement;
     const nextTrackBtn = document.getElementById('ln-music-next') as HTMLButtonElement;
     expect(track1Btn.getAttribute('aria-pressed')).toBe('true');
     expect(track2Btn.getAttribute('aria-pressed')).toBe('false');
+    expect(track3Btn.getAttribute('aria-pressed')).toBe('false');
+    expect(track4Btn.getAttribute('aria-pressed')).toBe('false');
     expect(nextTrackBtn).not.toBeNull();
 
-    // Selecting Track #2 switches to Target Position and updates badge, pills (including hover classes) & header tooltip
-    track2Btn.click();
-    expect(app.menuMusicController.getTrackIndex()).toBe(1);
-    expect(app.menuMusicController.getTrack().title).toBe('Target Position');
-    expect(trackBadge.textContent).toContain('2/2 · Target Position');
+    // Selecting Track #3 switches to Circuits and updates badge, pills (including hover classes), credit & header tooltip
+    const trackCredit = document.getElementById('ln-music-track-credit')!;
+    const trackSourceBtn = document.getElementById('ln-music-track-source') as HTMLButtonElement;
+    expect(trackCredit.textContent).toContain('vitalezzz');
+    expect(trackCredit.textContent).toContain('CC0 1.0');
+
+    track3Btn.click();
+    expect(app.menuMusicController.getTrackIndex()).toBe(2);
+    expect(app.menuMusicController.getTrack().title).toBe('Circuits');
+    expect(trackBadge.textContent).toContain('3/4 · Circuits');
+    expect(trackCredit.textContent).toContain('Alexander Nakarada');
+    expect(trackCredit.textContent).toContain('CC BY 4.0');
+    expect(trackSourceBtn.textContent).toBe('creatorchords.com');
+    expect(trackSourceBtn.dataset.url).toBe('https://creatorchords.com/music/circuits/');
     expect(track1Btn.getAttribute('aria-pressed')).toBe('false');
-    expect(track2Btn.getAttribute('aria-pressed')).toBe('true');
+    expect(track3Btn.getAttribute('aria-pressed')).toBe('true');
     expect(track1Btn.classList.contains('hover:border-[#58adff]/60')).toBe(true);
     expect(track1Btn.classList.contains('hover:text-white')).toBe(true);
-    expect(track2Btn.classList.contains('hover:border-[#58adff]/60')).toBe(false);
-    expect(track2Btn.classList.contains('hover:text-white')).toBe(false);
-    expect(musicBtn.title).toContain('Target Position [2/2]');
+    expect(track3Btn.classList.contains('hover:border-[#58adff]/60')).toBe(false);
+    expect(track3Btn.classList.contains('hover:text-white')).toBe(false);
+    expect(musicBtn.title).toContain('Circuits [3/4]');
+
+    // Selecting Track #4 switches to Anemo and updates credit source URL
+    track4Btn.click();
+    expect(app.menuMusicController.getTrackIndex()).toBe(3);
+    expect(app.menuMusicController.getTrack().title).toBe('Anemo');
+    expect(trackBadge.textContent).toContain('4/4 · Anemo');
+    expect(trackCredit.textContent).toContain('Alexander Nakarada');
+    expect(trackCredit.textContent).toContain('CC BY 4.0');
+    expect(trackSourceBtn.dataset.url).toBe('https://creatorchords.com/music/anemo/');
+    expect(musicBtn.title).toContain('Anemo [4/4]');
+
+    // Disabling the optional toggle while on Anemo cleanly returns to Track #1 (1/2) and hides extra pills
+    extraTracksCb.checked = false;
+    extraTracksCb.dispatchEvent(new Event('change'));
+    expect(app.state.engine.menuMusicExtraTracks).toBe(false);
+    expect(app.menuMusicController.getTrack().title).toBe('Claimed by the Void');
+    expect(document.getElementById('ln-music-track-badge')!.textContent).toContain('1/2 · Claimed by the Void');
+    expect(modal.querySelector('[data-music-track-idx="2"]')).toBeNull();
+    expect(mocks.saveConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({ menuMusicExtraTracks: false })
+    );
+
+    // External toggle while Settings is open also updates pills, checkbox, and badge in-place
+    app.setMenuMusicExtraTracks(true);
+    expect(extraTracksCb.checked).toBe(true);
+    expect(modal.querySelector('[data-music-track-idx="2"]')).not.toBeNull();
+    expect(modal.querySelector('[data-music-track-idx="3"]')).not.toBeNull();
+    const trackBadge4 = document.getElementById('ln-music-track-badge')!;
+    const trackCredit4 = document.getElementById('ln-music-track-credit')!;
+    const track1Btn4 = modal.querySelector('[data-music-track-idx="0"]') as HTMLButtonElement;
+    const track2Btn4 = modal.querySelector('[data-music-track-idx="1"]') as HTMLButtonElement;
+    const track4Btn4 = modal.querySelector('[data-music-track-idx="3"]') as HTMLButtonElement;
+    const nextTrackBtn4 = document.getElementById('ln-music-next') as HTMLButtonElement;
 
     // Live Settings sync when controller advances automatically via onStateChange while Settings is open
+    app.menuMusicController.selectTrack(3, false);
+    expect(trackBadge4.textContent).toContain('4/4 · Anemo');
+    expect(trackCredit4.textContent).toContain('Alexander Nakarada');
     app.menuMusicController.selectTrack(0, false);
-    expect(trackBadge.textContent).toContain('1/2 · Claimed by the Void');
-    expect(track1Btn.getAttribute('aria-pressed')).toBe('true');
-    expect(track2Btn.getAttribute('aria-pressed')).toBe('false');
-    expect(track1Btn.classList.contains('hover:border-[#58adff]/60')).toBe(false);
-    expect(track2Btn.classList.contains('hover:border-[#58adff]/60')).toBe(true);
+    expect(trackBadge4.textContent).toContain('1/4 · Claimed by the Void');
+    expect(trackCredit4.textContent).toContain('vitalezzz');
+    expect(track1Btn4.getAttribute('aria-pressed')).toBe('true');
+    expect(track4Btn4.getAttribute('aria-pressed')).toBe('false');
+    expect(track1Btn4.classList.contains('hover:border-[#58adff]/60')).toBe(false);
+    expect(track4Btn4.classList.contains('hover:border-[#58adff]/60')).toBe(true);
 
-    // Clicking Next advances from Track #1 -> Track #2 and loops back to Track #1
-    nextTrackBtn.click();
+    // Clicking Next advances Track #1 -> #2 -> #3 -> #4 and loops back to #1
+    nextTrackBtn4.click();
     expect(app.menuMusicController.getTrackIndex()).toBe(1);
-    expect(trackBadge.textContent).toContain('2/2 · Target Position');
-    nextTrackBtn.click();
+    expect(trackBadge4.textContent).toContain('2/4 · Target Position');
+    nextTrackBtn4.click();
+    expect(app.menuMusicController.getTrackIndex()).toBe(2);
+    expect(trackBadge4.textContent).toContain('3/4 · Circuits');
+    nextTrackBtn4.click();
+    expect(app.menuMusicController.getTrackIndex()).toBe(3);
+    expect(trackBadge4.textContent).toContain('4/4 · Anemo');
+    nextTrackBtn4.click();
     expect(app.menuMusicController.getTrackIndex()).toBe(0);
-    expect(trackBadge.textContent).toContain('1/2 · Claimed by the Void');
-    expect(musicBtn.title).toContain('Claimed by the Void [1/2]');
+    expect(trackBadge4.textContent).toContain('1/4 · Claimed by the Void');
+    expect(musicBtn.title).toContain('Claimed by the Void [1/4]');
 
     const volSlider = document.getElementById('ln-music-vol') as HTMLInputElement;
     const musicCb = document.getElementById('ln-music-enabled') as HTMLInputElement;
@@ -5956,14 +6042,14 @@ describe('Frontend regression suite', () => {
     expect(musicCb.checked).toBe(false);
     expect(app.menuMusicController.shouldPlay()).toBe(false);
 
-    track2Btn.click();
+    track2Btn4.click();
     expect(app.state.engine.menuMusicEnabled).toBe(true);
     expect(app.state.engine.menuMusicVolume).toBe(35);
     expect(volSlider.value).toBe('35');
     expect(document.getElementById('ln-music-vol-val')!.textContent).toBe('35%');
     expect(musicCb.checked).toBe(true);
     expect(mocks.saveConfig).toHaveBeenLastCalledWith(
-      expect.objectContaining({ menuMusicEnabled: true, menuMusicVolume: 35 })
+      expect.objectContaining({ menuMusicEnabled: true, menuMusicVolume: 35, menuMusicExtraTracks: true })
     );
 
     // Dragging slider back to 0% and checking enable restores default 35%
@@ -5980,12 +6066,12 @@ describe('Frontend regression suite', () => {
     musicCb.checked = false;
     musicCb.dispatchEvent(new Event('change'));
     expect(app.state.engine.menuMusicEnabled).toBe(false);
-    track2Btn.click();
+    track2Btn4.click();
     expect(app.state.engine.menuMusicEnabled).toBe(true);
     expect(musicCb.checked).toBe(true);
     expect(app.menuMusicController.getTrack().title).toBe('Target Position');
     expect(mocks.saveConfig).toHaveBeenLastCalledWith(
-      expect.objectContaining({ menuMusicEnabled: true, menuMusicVolume: 35 })
+      expect.objectContaining({ menuMusicEnabled: true, menuMusicVolume: 35, menuMusicExtraTracks: true })
     );
 
     // Unchecking then dragging slider above 0% immediately enables music & updates header tooltip on input
@@ -6005,25 +6091,34 @@ describe('Frontend regression suite', () => {
     );
     app.closeModal();
 
-    // Command Palette exposes Next Main Menu Music Track and loops Track #2 -> Track #1 -> Track #2
+    // Command Palette exposes Next Main Menu Music Track and advances Track #2 -> #3 (Circuits) -> #4 (Anemo) -> #1
     app.openCommandPalette();
     const nextCmdBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#modal-root button')).find((b) =>
       b.textContent?.includes('Next Main Menu Music Track')
     );
     expect(nextCmdBtn).toBeDefined();
-    expect(nextCmdBtn!.textContent).toContain('Claimed by the Void');
+    expect(nextCmdBtn!.textContent).toContain('Circuits');
     nextCmdBtn!.click();
-    expect(app.menuMusicController.getTrack().title).toBe('Claimed by the Void');
-    expect(musicBtn.title).toContain('Claimed by the Void [1/2]');
+    expect(app.menuMusicController.getTrack().title).toBe('Circuits');
+    expect(musicBtn.title).toContain('Circuits [3/4]');
 
     app.openCommandPalette();
     const nextCmdBtn2 = Array.from(document.querySelectorAll<HTMLButtonElement>('#modal-root button')).find((b) =>
       b.textContent?.includes('Next Main Menu Music Track')
     );
-    expect(nextCmdBtn2!.textContent).toContain('Target Position');
+    expect(nextCmdBtn2!.textContent).toContain('Anemo');
     nextCmdBtn2!.click();
-    expect(app.menuMusicController.getTrack().title).toBe('Target Position');
-    expect(musicBtn.title).toContain('Target Position [2/2]');
+    expect(app.menuMusicController.getTrack().title).toBe('Anemo');
+    expect(musicBtn.title).toContain('Anemo [4/4]');
+
+    app.openCommandPalette();
+    const nextCmdBtn3 = Array.from(document.querySelectorAll<HTMLButtonElement>('#modal-root button')).find((b) =>
+      b.textContent?.includes('Next Main Menu Music Track')
+    );
+    expect(nextCmdBtn3!.textContent).toContain('Claimed by the Void');
+    nextCmdBtn3!.click();
+    expect(app.menuMusicController.getTrack().title).toBe('Claimed by the Void');
+    expect(musicBtn.title).toContain('Claimed by the Void [1/4]');
 
     // Auto-pauses when VERA20k is running and resumes on exit
     app.state.engine.running = {
@@ -6054,6 +6149,29 @@ describe('Frontend regression suite', () => {
     });
     expect(app.menuMusicController.isPausedBy('engine-running')).toBe(false);
     expect(app.menuMusicController.shouldPlay()).toBe(true);
+
+    // Boot hydration with menuMusicExtraTracks: true directly restores the 4-track playlist
+    mocks.loadConfig.mockResolvedValueOnce({
+      veraBin: null,
+      ra2Dir: null,
+      playerName: 'Commander',
+      uiLang: 'en',
+      translateLang: 'EN',
+      activeMod: null,
+      customMapsDir: null,
+      hideOnLaunch: false,
+      menuMusicEnabled: true,
+      menuMusicVolume: 40,
+      menuMusicExtraTracks: true,
+    });
+    await app.boot();
+    expect(app.state.engine.menuMusicExtraTracks).toBe(true);
+    expect(app.menuMusicController.getTracks()).toHaveLength(4);
+    expect(musicBtn.title).toContain('[1/4]');
+    app.openAccountModal('launcher');
+    expect((document.getElementById('ln-music-extra-tracks') as HTMLInputElement).checked).toBe(true);
+    expect(document.querySelectorAll('#ln-music-track-pills [data-music-track-idx]').length).toBe(4);
+    app.closeModal();
 
     mocks.isTauriRuntime.mockReturnValue(false);
   });

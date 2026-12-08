@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_MENU_MUSIC_VOLUME,
+  MENU_MUSIC_CORE_PLAYLIST,
+  MENU_MUSIC_EXTRA_TRACKS,
   MENU_MUSIC_PLAYLIST,
   MENU_MUSIC_TRACK,
   MenuMusicController,
   clampMenuMusicVolume,
+  getMenuMusicPlaylist,
   menuMusicGainForPercent,
   type MenuMusicAudioLike,
 } from '../features/menuMusic';
@@ -290,11 +293,12 @@ describe('MenuMusicController', () => {
     ctrl.dispose();
   });
 
-  it('loops Claimed by the Void and Target Position continuously, reuses one audio element, and handles manual switching & guards', async () => {
+  it('defaults to the 2-track core playlist and loops all 4 tracks when optional bonus tracks are enabled', async () => {
     let createCalls = 0;
     let fake!: FakeAudio;
     const stateChanges: string[] = [];
     const ctrl = new MenuMusicController({
+      includeExtraTracks: true,
       createAudio: (src) => {
         createCalls++;
         fake = new FakeAudio(src);
@@ -308,10 +312,20 @@ describe('MenuMusicController', () => {
       },
     });
 
-    expect(MENU_MUSIC_PLAYLIST).toHaveLength(2);
-    expect(MENU_MUSIC_PLAYLIST[0].title).toBe('Claimed by the Void');
-    expect(MENU_MUSIC_PLAYLIST[1].title).toBe('Target Position');
+    expect(MENU_MUSIC_CORE_PLAYLIST.map((t) => t.id)).toEqual(['claimed-by-the-void', 'target-position']);
+    expect(MENU_MUSIC_EXTRA_TRACKS.map((t) => t.id)).toEqual(['circuits', 'anemo']);
+    expect(getMenuMusicPlaylist(false)).toEqual(MENU_MUSIC_CORE_PLAYLIST);
+    expect(getMenuMusicPlaylist(true)).toEqual(MENU_MUSIC_PLAYLIST);
+    expect(MENU_MUSIC_PLAYLIST).toHaveLength(4);
+    expect(MENU_MUSIC_PLAYLIST.map((t) => t.title)).toEqual([
+      'Claimed by the Void',
+      'Target Position',
+      'Circuits',
+      'Anemo',
+    ]);
     expect(MENU_MUSIC_PLAYLIST[1].src).toBe('/assets/audio/target-position.mp3');
+    expect(MENU_MUSIC_PLAYLIST[2].src).toBe('/assets/audio/circuits.mp3');
+    expect(MENU_MUSIC_PLAYLIST[3].src).toBe('/assets/audio/anemo.mp3');
     expect(ctrl.getTracks()).toEqual(MENU_MUSIC_PLAYLIST);
     expect(ctrl.getTrackIndex()).toBe(0);
 
@@ -336,8 +350,32 @@ describe('MenuMusicController', () => {
     expect(fake.paused).toBe(false);
     expect(ctrl.isPlaying()).toBe(true);
 
-    // Track 2 ends -> loops seamlessly back to Track 1 (Claimed by the Void)
+    // Track 2 ends -> switches to Track 3 (Circuits)
     fake.currentTime = 90;
+    fake.triggerEnded();
+    await Promise.resolve();
+    expect(createCalls).toBe(1);
+    expect(ctrl.getTrackIndex()).toBe(2);
+    expect(ctrl.getTrack().title).toBe('Circuits');
+    expect(fake.src).toBe('/assets/audio/circuits.mp3');
+    expect(fake.currentTime).toBe(0);
+    expect(fake.loadCalls).toBe(2);
+    expect(ctrl.isPlaying()).toBe(true);
+
+    // Track 3 ends -> switches to Track 4 (Anemo)
+    fake.currentTime = 350;
+    fake.triggerEnded();
+    await Promise.resolve();
+    expect(createCalls).toBe(1);
+    expect(ctrl.getTrackIndex()).toBe(3);
+    expect(ctrl.getTrack().title).toBe('Anemo');
+    expect(fake.src).toBe('/assets/audio/anemo.mp3');
+    expect(fake.currentTime).toBe(0);
+    expect(fake.loadCalls).toBe(3);
+    expect(ctrl.isPlaying()).toBe(true);
+
+    // Track 4 ends -> loops seamlessly back to Track 1 (Claimed by the Void)
+    fake.currentTime = 278;
     fake.triggerEnded();
     await Promise.resolve();
     expect(createCalls).toBe(1);
@@ -345,40 +383,48 @@ describe('MenuMusicController', () => {
     expect(ctrl.getTrack().title).toBe('Claimed by the Void');
     expect(fake.src).toBe('/assets/audio/claimed-by-the-void.mp3');
     expect(fake.currentTime).toBe(0);
-    expect(fake.loadCalls).toBe(2);
+    expect(fake.loadCalls).toBe(4);
     expect(ctrl.isPlaying()).toBe(true);
 
     // nextTrack() and selectTrack() normalize wraparound/negative/NaN safely
     expect(ctrl.nextTrack().id).toBe('target-position');
     await Promise.resolve();
     expect(fake.src).toBe('/assets/audio/target-position.mp3');
-    expect(ctrl.selectTrack(-1).id).toBe('target-position');
+    expect(ctrl.nextTrack().id).toBe('circuits');
+    await Promise.resolve();
+    expect(fake.src).toBe('/assets/audio/circuits.mp3');
+    expect(ctrl.selectTrack(-1).id).toBe('anemo');
+    await Promise.resolve();
+    expect(fake.src).toBe('/assets/audio/anemo.mp3');
+    expect(ctrl.selectTrack(4).id).toBe('claimed-by-the-void');
+    await Promise.resolve();
+    expect(fake.src).toBe('/assets/audio/claimed-by-the-void.mp3');
     expect(ctrl.selectTrack(Number.NaN).id).toBe('claimed-by-the-void');
     await Promise.resolve();
     expect(fake.src).toBe('/assets/audio/claimed-by-the-void.mp3');
 
-    // Selecting Track 2 while muted does not start playback; unmuting starts directly on Track 2
+    // Selecting Track 3 while muted does not start playback; unmuting starts directly on Track 3
     ctrl.applyConfig(false, 45);
     expect(fake.paused).toBe(true);
     const playCallsBeforeMutedSelect = fake.playCalls;
-    ctrl.selectTrack(1);
-    expect(ctrl.getTrackIndex()).toBe(1);
+    ctrl.selectTrack(2);
+    expect(ctrl.getTrackIndex()).toBe(2);
     expect(fake.playCalls).toBe(playCallsBeforeMutedSelect);
     // Ended while paused is ignored
     fake.triggerEnded();
-    expect(ctrl.getTrackIndex()).toBe(1);
+    expect(ctrl.getTrackIndex()).toBe(2);
 
     ctrl.applyConfig(true, 45);
     await Promise.resolve();
-    expect(fake.src).toBe('/assets/audio/target-position.mp3');
+    expect(fake.src).toBe('/assets/audio/circuits.mp3');
     expect(ctrl.isPlaying()).toBe(true);
-    expect(stateChanges.some((s) => s === '1:target-position')).toBe(true);
+    expect(stateChanges.some((s) => s === '2:circuits')).toBe(true);
 
     // dispose() removes ended listener and ignores future ended events
     ctrl.dispose();
     expect(fake.endedListenerCount()).toBe(0);
     fake.triggerEnded();
-    expect(ctrl.getTrackIndex()).toBe(1);
+    expect(ctrl.getTrackIndex()).toBe(2);
   });
 
   it('preloads playlist tracks into blob: URLs, switches seamlessly on ended, and revokes all blobs on dispose()', async () => {
@@ -400,6 +446,7 @@ describe('MenuMusicController', () => {
 
     try {
       const ctrl = new MenuMusicController({
+        includeExtraTracks: true,
         createAudio: (src) => {
           createCalls++;
           fake = new FakeAudio(src);
@@ -420,23 +467,42 @@ describe('MenuMusicController', () => {
       expect(fetchSpy).toHaveBeenCalledWith('/assets/audio/claimed-by-the-void.mp3');
       expect(fetchSpy).toHaveBeenCalledWith('/assets/audio/target-position.mp3');
 
-      // Track 1 ends -> uses Track 2's preloaded blob: URL immediately without refetching
+      // Track 1 ends -> uses Track 2's preloaded blob: URL immediately and preloads Track 3 (Circuits)
       fake.triggerEnded();
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(createCalls).toBe(1);
       expect(ctrl.getTrack().id).toBe('target-position');
       expect(fake.src).toBe('blob:tauri://localhost/mock-track-2');
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenCalledWith('/assets/audio/circuits.mp3');
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
 
-      // Track 2 ends -> loops back to Track 1's cached blob: URL
+      // Track 2 ends -> uses Track 3's preloaded blob: URL, evicts Track 1, and preloads Track 4 (Anemo)
       fake.triggerEnded();
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTrack().id).toBe('circuits');
+      expect(fake.src).toBe('blob:tauri://localhost/mock-track-3');
+      expect(revokeSpy).toHaveBeenCalledWith('blob:tauri://localhost/mock-track-1');
+      expect(fetchSpy).toHaveBeenCalledWith('/assets/audio/anemo.mp3');
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+
+      // Track 3 ends -> uses Track 4's preloaded blob: URL, evicts Track 2, and preloads Track 1 for wraparound
+      fake.triggerEnded();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTrack().id).toBe('anemo');
+      expect(fake.src).toBe('blob:tauri://localhost/mock-track-4');
+      expect(revokeSpy).toHaveBeenCalledWith('blob:tauri://localhost/mock-track-2');
+      expect(fetchSpy).toHaveBeenCalledTimes(5);
+
+      // Track 4 ends -> loops back to Track 1's preloaded blob: URL and evicts Track 3
+      fake.triggerEnded();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(ctrl.getTrack().id).toBe('claimed-by-the-void');
-      expect(fake.src).toBe('blob:tauri://localhost/mock-track-1');
+      expect(fake.src).toBe('blob:tauri://localhost/mock-track-5');
+      expect(revokeSpy).toHaveBeenCalledWith('blob:tauri://localhost/mock-track-3');
 
       ctrl.dispose();
-      expect(revokeSpy).toHaveBeenCalledWith('blob:tauri://localhost/mock-track-1');
-      expect(revokeSpy).toHaveBeenCalledWith('blob:tauri://localhost/mock-track-2');
+      expect(revokeSpy).toHaveBeenCalledWith('blob:tauri://localhost/mock-track-4');
+      expect(revokeSpy).toHaveBeenCalledWith('blob:tauri://localhost/mock-track-5');
     } finally {
       globalThis.fetch = origFetch;
       URL.createObjectURL = origCreateObjectURL;
@@ -748,6 +814,303 @@ describe('MenuMusicController', () => {
       globalThis.fetch = origFetch;
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
+    }
+
+    // 4) Direct jump from Track #1 -> uncached Track #3 -> Track #4 while Track #3 fetch is still in flight
+    let resolveTrack3Fetch!: () => void;
+    let jumpBlobSeq = 0;
+    const jumpFetchSpy = vi.fn((url: string | URL | Request) => {
+      if (String(url).includes('circuits')) {
+        return new Promise((resolve) => {
+          resolveTrack3Fetch = () =>
+            resolve({
+              ok: true,
+              blob: async () => new Blob(['t3'], { type: 'audio/mpeg' }),
+            });
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        blob: async () => new Blob([String(url)], { type: 'audio/mpeg' }),
+      });
+    });
+    globalThis.fetch = jumpFetchSpy as unknown as typeof fetch;
+    URL.createObjectURL = vi.fn(() => `blob:tauri://localhost/jump-${++jumpBlobSeq}`);
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      let jumpFake!: FakeAudio;
+      const jCtrl = new MenuMusicController({
+        includeExtraTracks: true,
+        createAudio: (src) => {
+          jumpFake = new FakeAudio(src);
+          return jumpFake;
+        },
+        preloadBlob: true,
+        fadeInMs: 0,
+        fadeOutMs: 0,
+      });
+
+      jCtrl.applyConfig(true, 40);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(jCtrl.getTrack().id).toBe('claimed-by-the-void');
+
+      // Direct click on uncached Track #3 pauses Track #1 immediately while fetching Circuits
+      jCtrl.selectTrack(2, true);
+      expect(jumpFake.paused).toBe(true);
+      expect(jCtrl.getTrack().id).toBe('circuits');
+
+      // User immediately clicks Track #4 (Anemo) before Circuits finishes downloading
+      jCtrl.selectTrack(3, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(jCtrl.getTrack().id).toBe('anemo');
+      expect(jCtrl.isPlaying()).toBe(true);
+      const anemoBlobSrc = jumpFake.src;
+
+      // Late Circuits resolution must NOT hijack Anemo playback
+      resolveTrack3Fetch();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(jCtrl.getTrack().id).toBe('anemo');
+      expect(jumpFake.src).toBe(anemoBlobSrc);
+      jCtrl.dispose();
+    } finally {
+      globalThis.fetch = origFetch;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it('toggles optional bonus tracks via setTracks() without interrupting core tracks and falls back to track #1 when disabling a playing bonus track', async () => {
+    let fake!: FakeAudio;
+    const origFetch = globalThis.fetch;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const revokeSpy = vi.fn();
+    let blobSeq = 0;
+
+    globalThis.fetch = vi.fn(async (url: string | URL | Request) => ({
+      ok: true,
+      blob: async () => new Blob([`mp3:${String(url)}`], { type: 'audio/mpeg' }),
+    })) as unknown as typeof fetch;
+    URL.createObjectURL = vi.fn(() => `blob:tauri://localhost/toggle-${++blobSeq}`);
+    URL.revokeObjectURL = revokeSpy;
+
+    try {
+      // Default controller starts with only the 2 core tracks
+      const ctrl = new MenuMusicController({
+        createAudio: (src) => {
+          fake = new FakeAudio(src);
+          return fake;
+        },
+        preloadBlob: true,
+        fadeInMs: 0,
+        fadeOutMs: 0,
+      });
+      expect(ctrl.getTracks().map((t) => t.id)).toEqual(['claimed-by-the-void', 'target-position']);
+
+      ctrl.applyConfig(true, 40);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      ctrl.selectTrack(1, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTrack().id).toBe('target-position');
+      const playsBeforeExpand = fake.playCalls;
+      const loadsBeforeExpand = fake.loadCalls;
+
+      // Enabling bonus tracks while playing Track #2 preserves playback seamlessly and preloads Track #3
+      ctrl.setTracks(getMenuMusicPlaylist(true));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTracks()).toHaveLength(4);
+      expect(ctrl.getTrack().id).toBe('target-position');
+      expect(fake.playCalls).toBe(playsBeforeExpand);
+      expect(fake.loadCalls).toBe(loadsBeforeExpand);
+
+      // Switch to Track #3 (Circuits), then disable bonus tracks -> falls back cleanly to Track #1 and evicts extra blobs
+      ctrl.selectTrack(2, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTrack().id).toBe('circuits');
+      const circuitsBlob = fake.src;
+
+      ctrl.setTracks(getMenuMusicPlaylist(false));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTracks().map((t) => t.id)).toEqual(['claimed-by-the-void', 'target-position']);
+      expect(ctrl.getTrackIndex()).toBe(0);
+      expect(ctrl.getTrack().id).toBe('claimed-by-the-void');
+      expect(ctrl.isPlaying()).toBe(true);
+      expect(revokeSpy).toHaveBeenCalledWith(circuitsBlob);
+
+      // Turning bonus tracks off while muted on Track #4 resets to Track #1 without starting playback
+      ctrl.setTracks(getMenuMusicPlaylist(true));
+      ctrl.applyConfig(false, 40);
+      ctrl.selectTrack(3, false);
+      expect(ctrl.getTrack().id).toBe('anemo');
+      const playsWhileMuted = fake.playCalls;
+      ctrl.setTracks(getMenuMusicPlaylist(false));
+      expect(ctrl.getTrackIndex()).toBe(0);
+      expect(ctrl.getTrack().id).toBe('claimed-by-the-void');
+      expect(fake.playCalls).toBe(playsWhileMuted);
+      expect(fake.paused).toBe(true);
+
+      // Shrinking to a 1-track list while playing evicts the removed Track #2 blob too
+      ctrl.applyConfig(true, 40);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const track2PreloadedCount = revokeSpy.mock.calls.length;
+      ctrl.setTracks([MENU_MUSIC_CORE_PLAYLIST[0]]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTracks()).toHaveLength(1);
+      expect(revokeSpy.mock.calls.length).toBeGreaterThan(track2PreloadedCount);
+
+      ctrl.dispose();
+    } finally {
+      globalThis.fetch = origFetch;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it('cancels in-flight preload fetches on eviction, avoids duplicate startPlayback during pending load, and clears gesture listeners on user setTracks fallback', async () => {
+    const origFetch = globalThis.fetch;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const origWindow = globalThis.window;
+
+    let resolveCircuitsFetch!: () => void;
+    let resolveTrack1Refetch!: () => void;
+    let track1FetchCount = 0;
+    const createUrlSpy = vi.fn(() => `blob:tauri://localhost/evict-${createUrlSpy.mock.calls.length + 1}`);
+    const revokeSpy = vi.fn();
+
+    globalThis.fetch = vi.fn((url: string | URL | Request) => {
+      const s = String(url);
+      if (s.includes('circuits')) {
+        return new Promise((resolve) => {
+          resolveCircuitsFetch = () =>
+            resolve({
+              ok: true,
+              blob: async () => new Blob(['circuits'], { type: 'audio/mpeg' }),
+            });
+        });
+      }
+      if (s.includes('claimed-by-the-void')) {
+        track1FetchCount++;
+        if (track1FetchCount >= 2) {
+          return new Promise((resolve) => {
+            resolveTrack1Refetch = () =>
+              resolve({
+                ok: true,
+                blob: async () => new Blob(['t1-refetch'], { type: 'audio/mpeg' }),
+              });
+          });
+        }
+      }
+      return Promise.resolve({
+        ok: true,
+        blob: async () => new Blob([s], { type: 'audio/mpeg' }),
+      });
+    }) as unknown as typeof fetch;
+    URL.createObjectURL = createUrlSpy;
+    URL.revokeObjectURL = revokeSpy;
+
+    try {
+      let fake!: FakeAudio;
+      const ctrl = new MenuMusicController({
+        createAudio: (src) => {
+          fake = new FakeAudio(src);
+          return fake;
+        },
+        preloadBlob: true,
+        fadeInMs: 0,
+        fadeOutMs: 0,
+      });
+
+      // Play Track #2, enable bonus tracks (starts in-flight Circuits preload), then disable before Circuits settles
+      ctrl.applyConfig(true, 40);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      ctrl.selectTrack(1, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const blobsBefore = createUrlSpy.mock.calls.length;
+
+      ctrl.setTracks(getMenuMusicPlaylist(true), true);
+      ctrl.setTracks(getMenuMusicPlaylist(false), true);
+      resolveCircuitsFetch();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // Evicted in-flight Circuits fetch must NOT allocate an orphaned blob URL
+      expect(createUrlSpy.mock.calls.length).toBe(blobsBefore);
+
+      // Re-enable, jump to Track #4 (evicts Track #1), then disable -> pending Track #1 refetch;
+      // immediate applyConfig() must NOT double-trigger startPlayback/play()
+      ctrl.setTracks(getMenuMusicPlaylist(true), true);
+      ctrl.selectTrack(3, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const playCallsBeforeDisable = fake.playCalls;
+      ctrl.setTracks(getMenuMusicPlaylist(false), true);
+      ctrl.applyConfig(true, 40);
+      resolveTrack1Refetch();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ctrl.getTrack().id).toBe('claimed-by-the-void');
+      expect(fake.playCalls).toBe(playCallsBeforeDisable + 1);
+      ctrl.dispose();
+
+      // User-triggered setTracks fallback clears awaitingGesture bubble listener synchronously
+      const listeners = new Map<string, Set<EventListener>>();
+      Object.defineProperty(globalThis, 'window', {
+        value: {
+          addEventListener: (type: string, fn: EventListener) => {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type)!.add(fn);
+          },
+          removeEventListener: (type: string, fn: EventListener) => {
+            listeners.get(type)?.delete(fn);
+          },
+        },
+        configurable: true,
+      });
+
+      let gFake!: FakeAudio;
+      let blockPlay = true;
+      const gCtrl = new MenuMusicController({
+        includeExtraTracks: true,
+        createAudio: (src) => {
+          gFake = new FakeAudio(src);
+          gFake.nextPlayBehavior = () => {
+            if (blockPlay) {
+              const err = new Error('Autoplay blocked');
+              err.name = 'NotAllowedError';
+              return Promise.reject(err);
+            }
+            gFake.paused = false;
+            return Promise.resolve();
+          };
+          return gFake;
+        },
+        preloadBlob: false,
+        fadeInMs: 0,
+        fadeOutMs: 0,
+      });
+
+      gCtrl.selectTrack(2, false);
+      gCtrl.applyConfig(true, 40);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(gCtrl.isAwaitingGesture()).toBe(true);
+      expect(listeners.get('click')?.size).toBe(1);
+
+      blockPlay = false;
+      const playsBefore = gFake.playCalls;
+      gCtrl.setTracks(getMenuMusicPlaylist(false), true);
+      expect(listeners.get('click')?.size).toBe(0);
+      for (const fn of Array.from(listeners.get('click') || [])) {
+        fn({} as Event);
+      }
+      await Promise.resolve();
+      expect(gFake.playCalls).toBe(playsBefore + 1);
+      expect(gCtrl.getTrack().id).toBe('claimed-by-the-void');
+      expect(gCtrl.isPlaying()).toBe(true);
+      gCtrl.dispose();
+    } finally {
+      globalThis.fetch = origFetch;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      Object.defineProperty(globalThis, 'window', { value: origWindow, configurable: true });
     }
   });
 });

@@ -5,6 +5,7 @@ import { I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/transl
 import { UI_CLICK_SOUND_URL } from '../features/uiClickSound';
 import { MENU_MUSIC_PLAYLIST } from '../features/menuMusic';
 import {
+  applyAtmoVioletDom,
   ATMO_PULSE_DURATION_SEC,
   ATMO_PULSE_LEAD_IN_SEC,
   ATMO_PULSE_PERIOD_SEC,
@@ -12,6 +13,7 @@ import {
   computeEarthRotationMatrix,
   computeTacticalSchedule,
   EARTH_SPIN_RATE,
+  formatAtmoVioletCss,
   initSpinningEarth,
   OBLIQ_DRIFT_RATE,
   PRECESS_RATE,
@@ -95,12 +97,31 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(onlineCoverDims.width, 'vera-online-cover.webp width').toBeGreaterThanOrEqual(800);
     expect(onlineCoverDims.height, 'vera-online-cover.webp height').toBeGreaterThanOrEqual(1200);
 
-    expect(MENU_MUSIC_PLAYLIST.map((t) => t.id)).toEqual(['claimed-by-the-void', 'target-position']);
+    expect(MENU_MUSIC_PLAYLIST.map((t) => t.id)).toEqual([
+      'claimed-by-the-void',
+      'target-position',
+      'circuits',
+      'anemo',
+    ]);
+    const noticesText = fs.readFileSync(path.join(repoRoot, 'THIRD_PARTY_NOTICES.md'), 'utf8');
     for (const track of MENU_MUSIC_PLAYLIST) {
       const menuTrackPath = path.join(repoRoot, 'public', track.src.replace(/^\/+/, ''));
       expect(fs.existsSync(menuTrackPath), `${track.src} must exist`).toBe(true);
-      expect(fs.statSync(menuTrackPath).size, `${track.src} size`).toBeGreaterThan(100_000);
+      const mp3Buf = fs.readFileSync(menuTrackPath);
+      expect(mp3Buf.byteLength, `${track.src} size`).toBeGreaterThan(100_000);
+      const hasId3 = mp3Buf.subarray(0, 3).toString('ascii') === 'ID3';
+      const hasMpegSync = mp3Buf[0] === 0xff && (mp3Buf[1] & 0xe0) === 0xe0;
+      expect(hasId3 || hasMpegSync, `${track.src} must have valid MP3 header`).toBe(true);
+      expect(track.artist, `${track.id} artist`).toBeTruthy();
+      expect(track.license, `${track.id} license`).toBeTruthy();
+      expect(track.sourceUrl, `${track.id} sourceUrl`).toMatch(/^https:\/\//);
+      expect(noticesText, `THIRD_PARTY_NOTICES.md must document ${path.basename(menuTrackPath)}`).toContain(
+        path.basename(menuTrackPath)
+      );
     }
+    expect(noticesText).toContain('Alexander Nakarada');
+    expect(noticesText).toContain('CC BY 4.0');
+    expect(noticesText).toContain('Modifications:');
 
     const wavPath = path.join(repoRoot, 'public', UI_CLICK_SOUND_URL.replace(/^\/+/, ''));
     expect(fs.existsSync(wavPath), `${UI_CLICK_SOUND_URL} must exist`).toBe(true);
@@ -318,8 +339,7 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
 
   it('pulses the atmospheric purple aurora smoothly once every 60s without pops or angular seams', () => {
     expect(ATMO_PULSE_PERIOD_SEC).toBe(60);
-    expect(ATMO_PULSE_DURATION_SEC).toBeGreaterThanOrEqual(12);
-    expect(ATMO_PULSE_DURATION_SEC).toBeLessThanOrEqual(22);
+    expect(ATMO_PULSE_DURATION_SEC).toBe(32);
 
     // Non-finite, negative, and initial calm-blue lead-in stay at exact 0
     for (const t of [Number.NaN, Number.NEGATIVE_INFINITY, -5, 0, 5, ATMO_PULSE_LEAD_IN_SEC - 1e-6]) {
@@ -364,8 +384,9 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       }
       prev = cur.strength;
     }
-    // Calm classic blue dominates the majority (~73%) of every 60-second cycle
-    expect(calmSamples).toBeGreaterThan(activeSamples * 2);
+    // Balanced 32s active violet bloom + 28s exact-zero calm classic blue per 60-second cycle
+    expect(activeSamples).toBeGreaterThan(calmSamples);
+    expect(calmSamples).toBeGreaterThan(activeSamples * 0.75);
 
     // Shader source guard: uniforms wired and all theta harmonics use exact integers (2*PI seam-free)
     const src = fs.readFileSync(path.join(repoRoot, 'src/earth/spinningEarth.ts'), 'utf8');
@@ -519,17 +540,75 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(shaderSrc).not.toContain('uMeteorTime');
     expect(shaderSrc).not.toContain('uSatDir');
 
-    // Noop fallback controller clears any stale --atmo-violet inline style cleanly
-    document.body.innerHTML = '<div id="earth-glow" style="--atmo-violet: 0.88;"></div>';
+    // Noop fallback controller clears any stale --atmo-violet inline styles and root active class cleanly
+    document.body.innerHTML =
+      '<div id="earth-glow" style="--atmo-violet: 0.88;"></div>' +
+      '<button id="brand-home-btn" style="--atmo-violet: 0.88; --atmo-violet-glow-a: 0.63; --atmo-violet-glow-b: 0.37;"><img class="brand-logo-aurora" /></button>' +
+      '<div id="launch-transition-overlay"><img class="brand-logo-aurora" style="--atmo-violet: 0.88;" /></div>';
+    document.documentElement.classList.add('atmo-violet-active');
     try {
       const ctrl = initSpinningEarth('full');
-      expect(document.getElementById('earth-glow')?.style.getPropertyValue('--atmo-violet')).toBe('0');
+      const glowEl = document.getElementById('earth-glow');
+      const brandBtn = document.getElementById('brand-home-btn');
+      const overlayLogo = document.querySelector<HTMLElement>('#launch-transition-overlay .brand-logo-aurora');
+      expect(glowEl?.style.getPropertyValue('--atmo-violet')).toBe('0');
+      expect(brandBtn?.style.getPropertyValue('--atmo-violet')).toBe('0');
+      expect(brandBtn?.style.getPropertyValue('--atmo-violet-glow-a')).toBe('0');
+      expect(overlayLogo?.style.getPropertyValue('--atmo-violet')).toBe('0');
+      expect(document.documentElement.classList.contains('atmo-violet-active')).toBe(false);
+      // Leaf-scoped custom property writes never spam --atmo-violet onto <html>
+      expect(document.documentElement.style.getPropertyValue('--atmo-violet')).toBe('');
+
+      // Synchronized purple aurora propagation helper clamps bounds and updates leaf targets together
+      expect(applyAtmoVioletDom(0.5)).toBe('0.50');
+      expect(glowEl?.style.getPropertyValue('--atmo-violet')).toBe('0.50');
+      expect(brandBtn?.style.getPropertyValue('--atmo-violet')).toBe('0.50');
+      expect(brandBtn?.style.getPropertyValue('--atmo-violet-glow-a')).toBe('0.360');
+      expect(brandBtn?.style.getPropertyValue('--atmo-violet-glow-b')).toBe('0.210');
+      expect(overlayLogo?.style.getPropertyValue('--atmo-violet')).toBe('0.50');
+      expect(document.documentElement.classList.contains('atmo-violet-active')).toBe(true);
+
+      expect(applyAtmoVioletDom(1.75)).toBe('1.00');
+      expect(brandBtn?.style.getPropertyValue('--atmo-violet')).toBe('1.00');
+      expect(brandBtn?.style.getPropertyValue('--atmo-violet-glow-a')).toBe('0.720');
+      expect(brandBtn?.style.getPropertyValue('--atmo-violet-glow-b')).toBe('0.420');
+      expect(document.documentElement.classList.contains('atmo-violet-active')).toBe(true);
+
+      expect(formatAtmoVioletCss(0.005)).toEqual({
+        clamped: 0.005,
+        active: true,
+        css: '0.01',
+        glowAlphaInner: '0.004',
+        glowAlphaOuter: '0.002',
+      });
+      for (const inactive of [0, 0.0049, -0.5, Number.NaN, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]) {
+        expect(applyAtmoVioletDom(inactive)).toBe('0');
+        expect(glowEl?.style.getPropertyValue('--atmo-violet')).toBe('0');
+        expect(brandBtn?.style.getPropertyValue('--atmo-violet')).toBe('0');
+        expect(brandBtn?.style.getPropertyValue('--atmo-violet-glow-a')).toBe('0');
+        expect(brandBtn?.style.getPropertyValue('--atmo-violet-glow-b')).toBe('0');
+        expect(document.documentElement.classList.contains('atmo-violet-active')).toBe(false);
+      }
+
       ctrl.setMode('static');
       expect(ctrl.isPaused()).toBe(true);
       ctrl.setMode('full');
       expect(ctrl.isPaused()).toBe(false);
     } finally {
+      document.documentElement.classList.remove('atmo-violet-active');
+      document.documentElement.style.removeProperty('--atmo-violet');
       document.body.innerHTML = '';
     }
+
+    // Verify 20K logo HTML & CSS are wired to the synchronized --atmo-violet aurora signal
+    const htmlSrc = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(repoRoot, 'src/styles.css'), 'utf8');
+    expect((htmlSrc.match(/class="[^"]*\bbrand-logo-aurora\b/g) || []).length).toBeGreaterThanOrEqual(2);
+    expect(htmlSrc).not.toContain('group-hover:brightness-115');
+    expect(cssSrc).toContain('#brand-home-btn:hover');
+    expect(cssSrc).toContain('html.atmo-violet-active .brand-logo-aurora');
+    expect(cssSrc).toContain('hue-rotate(calc(var(--atmo-violet, 0) *');
+    expect(cssSrc).toContain('var(--atmo-violet-glow-a, 0)');
+    expect(cssSrc).toContain('var(--atmo-violet-glow-b, 0)');
   });
 });
