@@ -966,11 +966,16 @@ or detail seen so far in the match, bounded by a minimum of 184 dp in 4-tab
 mode (four 44 dp icon tabs plus padding) or 272 dp in experimental 6-tab mode
 (`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`, which switches the
 Build drawer live between 4 and 6 tabs) and a 240 dp soft cap scaled by
-`fontScale` and clamped to the safe width. The width grows monotonically so
-paging or unlocking items never makes the drawer jump narrower, and resets on
-match start, configuration change, tab-count change or language change; long
-row titles wrap up to two lines with balanced breaks and normal hyphenation
-instead of widening past the soft cap. All 49 touch HUD strings (`touch_hud.xml`)
+`fontScale` and clamped to the safe width. Under the same Experimental page,
+**Compact non-build drawers (6-tab)** (`[VERA] TouchHudCompactDrawers=`, on by
+default) keeps the Orders, Teams, Units and Powers drawers on the 4-tab width
+rules (`184 dp` min / `240 dp` soft cap with separate monotonic measurement) so
+non-production panels do not reserve extra width for 6 tabs; unticking it keeps
+every drawer at the 6-tab width. The width grows monotonically so paging or
+unlocking items never makes the drawer jump narrower, and resets on match start,
+configuration change, tab-count/compact change or language change; long row
+titles wrap up to two lines with balanced breaks and normal hyphenation instead
+of widening past the soft cap. All 49 touch HUD strings (`touch_hud.xml`)
 ship in 13 locales (`en`, `zh-CN`, `zh-TW`,
 `de`, `es`, `pt-BR`, `ru`, `ko`, `sv`, `tr`, `ar`, `th`, `vi`). Because the
 engine's language can differ from the system locale and change at runtime,
