@@ -380,6 +380,16 @@ pub(crate) fn astar_code2_chain(
         let mut found_entity: Option<(Option<crate::sim::entity_store::EntitySlot>, u64)> = None;
         if let Some(cell_occ) = occupancy.get(cell.0, cell.1) {
             for occ in cell_occ.iter_layer(layer) {
+                // Native Ground cell-list order: non-building entities ->
+                // ground terrain objects -> building entities. A terrain
+                // object is no Foot and jams the chain before any trailing
+                // building is reached or recorded in `chain.named`.
+                if occ.is_building
+                    && layer == MovementLayer::Ground
+                    && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
+                {
+                    return Ok(chain);
+                }
                 if Some(occ.entity_id) == unlisted {
                     chain.shared = false;
                     continue;
@@ -389,8 +399,8 @@ pub(crate) fn astar_code2_chain(
             }
         }
         let Some((slot_hint, id)) = found_entity else {
-            // Terrain objects trail listed entities on the Ground layer; a
-            // terrain object is no Foot and jams the chain.
+            // No entity preceded it on the Ground layer; a terrain object is
+            // no Foot and jams the chain.
             if layer == MovementLayer::Ground
                 && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
             {

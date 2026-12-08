@@ -721,14 +721,8 @@ fn by_cost(nodes: &[PrecheckNode]) -> impl Fn(&usize, &usize) -> bool + '_ {
     move |a, b| precheck_cost_less(nodes[*a].cost, nodes[*b].cost)
 }
 
-/// `42C5BB..42C5D2`: add base type cost, then the edge flag and spill once.
-/// The active-retail control word is PC53/chop, including this binary32
-/// store. Native FV heap-pop bits and equal-cost route controls are pinned in
-/// `tools/spatial_oracle/fv_cell_attack/zone_cost.json`.
-/// Its two eleven-edge/five-flag routes have equal rational cost, but the
-/// different spill histories choose different paths than integer1000 scaling.
-/// The selected hierarchy corridor therefore requires these deterministic
-/// binary32 stores; reusing the existing arithmetic owner avoids host FP modes.
+/// Deterministic finite binary32 order for the precheck heap, matching
+/// `X87Chop53::compare == Less` without lifting both operands through x87.
 #[inline(always)]
 fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
     let less = f32::from_bits(a.bits()) < f32::from_bits(b.bits());
@@ -742,6 +736,16 @@ fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
     less
 }
 
+/// `42C5BB..42C5D2`: add base type cost, then the edge flag and spill once.
+/// The active-retail control word is PC53/chop, including this binary32
+/// store. Native FV heap-pop bits and equal-cost route controls are pinned in
+/// `tools/spatial_oracle/fv_cell_attack/zone_cost.json`.
+/// Its two eleven-edge/five-flag routes have equal rational cost, but the
+/// different spill histories choose different paths than integer1000 scaling.
+/// The selected hierarchy corridor therefore requires these deterministic
+/// binary32 stores; when `flag == 0 && threat == 0` and both addends are
+/// exact non-negative values below `2^24`, `chop_sum_f32` reproduces the
+/// exact chopped binary32 spill directly, and all other cases use `X87Chop53`.
 #[inline]
 fn precheck_edge_cost(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> NativeF32Bits {
     let cost_f32 = f32::from_bits(cost.bits());
@@ -1486,5 +1490,43 @@ mod tests {
             .unwrap(),
             ZonePrecheckOutcome::Failed
         );
+    }
+
+    #[test]
+    fn precheck_edge_cost_fast_path_matches_x87_at_boundaries() {
+        let cases = [
+            // Odd sum past 2^24 where round-to-nearest-even would round up,
+            // while PC53/chop truncates toward zero.
+            (16_777_215.0f32.to_bits(), 2, 0, 0),
+            (16_777_215.0f32.to_bits(), 4, 0, 0),
+            // Signed -0.0 + 0 must produce +0.0 identically.
+            ((-0.0f32).to_bits(), 0, 0, 0),
+            // Exact boundary inside 2^24.
+            (16_777_214.0f32.to_bits(), 1, 0, 0),
+            // Fallback cases: flag != 0, threat != 0, negative cost.
+            (10.0f32.to_bits(), 2, 0, 1),
+            (10.0f32.to_bits(), 2, 7, 0),
+            ((-1.5f32).to_bits(), 3, 0, 0),
+        ];
+        for (cost_bits, base, threat, flag) in cases {
+            let cost = NativeF32Bits::from_bits(cost_bits);
+            let actual = precheck_edge_cost(cost, base, threat, flag);
+            let mut expected = X87Chop53::add(
+                X87Chop53::load_i32(base),
+                X87Chop53::load_f32(cost).unwrap(),
+            );
+            expected = X87Chop53::add(expected, X87Chop53::load_i32(threat));
+            if flag != 0 {
+                expected = X87Chop53::add(
+                    expected,
+                    X87Chop53::load_f64(NativeF64Bits::from_bits(0x3f50_624d_d2f1_a9fc)).unwrap(),
+                );
+            }
+            let expected = X87Chop53::store_f32(expected).unwrap();
+            assert_eq!(
+                actual, expected,
+                "cost={cost_bits:#x} base={base} threat={threat} flag={flag}"
+            );
+        }
     }
 }

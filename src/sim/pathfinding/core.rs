@@ -1146,9 +1146,11 @@ fn astar_search_along_route(
         // `[ESP+0x13]` (`0x00429D2F..0x00429D4C`): the Foot is a Unit whose
         // type is `Passive=`.
         let passive_unit = options.foot_entry.is_passive_unit();
-        // Every neighbour of an interior cell is allocated.
+        // Every neighbour of an interior cell is allocated, and `c_idx` /
+        // `n_idx` match `ResolvedTerrainGrid` indices when dimensions agree.
         let interior_cells = options
             .resolved_terrain
+            .filter(|terrain| terrain.width() == grid.width() && terrain.height() == grid.height())
             .and_then(ResolvedTerrainGrid::interior_cells);
         let has_tubes = options
             .resolved_terrain

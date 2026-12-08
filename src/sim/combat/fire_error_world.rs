@@ -175,6 +175,19 @@ impl<'a> FireSubject<'a> {
             "the firer part of {} went stale",
             self.firer.stable_id()
         );
+        debug_assert_eq!(
+            self.target,
+            Some(TargetKind::Entity(target_entity.stable_id())),
+            "resolved entity target disagrees with FireSubject::target"
+        );
+        debug_assert!(
+            target_obj.map(std::ptr::from_ref)
+                == self
+                    .interner
+                    .object_type(target_entity.type_ref(), self.rules)
+                    .map(std::ptr::from_ref),
+            "resolved target ObjectType disagrees with target entity type_ref"
+        );
         let resolved = ResolvedTarget {
             entity: Some(target_entity),
             terrain: None,
