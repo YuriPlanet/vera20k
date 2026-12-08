@@ -12,7 +12,7 @@
 /// BC/BD/C2/C9 place their speed, credits and units sliders at 129x21 and the
 /// co-op difficulty slider at 266x22, or 266x21 on WOL's host C2
 /// (`0x0060B950` placement, `tools/storage_oracle/lan_lobby.json`).
-pub const TRACKBAR_FRAMES: [(i32, i32, i32); 13] = [
+pub const TRACKBAR_FRAMES: [(i32, i32, i32); 14] = [
     (129, 22, 50),
     (226, 22, 50),
     (263, 21, 50),
@@ -29,6 +29,10 @@ pub const TRACKBAR_FRAMES: [(i32, i32, i32); 13] = [
     // the room's own 129x21 (`ui::multiplayer_setup`).
     (194, 21, 50),
     (crate::ui::shell::modal::ONLINE_CREATE_PLAYERS_WIDTH, 21, 50),
+    // VERA's skirmish Game Options choice sliders (Super Weapon Set, Crate
+    // Frequency), which name their choice beside the track instead of in
+    // the plaque (`ui::skirmish_shell::game_options`).
+    (129, 21, 0),
 ];
 
 /// The [`TRACKBAR_FRAMES`] slot of a `width` x `height` trackbar window, with
