@@ -226,8 +226,8 @@ impl Fixture {
             .unwrap();
         let before = &route["arrivals"][0]["before"]["building"];
         {
-            let entity = sim.substrate.entities.get_mut(building).unwrap();
-            entity.finish_building_construction_for_test();
+            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
+            entity.finish_building_construction_for_test(stage);
             entity.position.put_location(coord(&before["position"]));
             entity.health.set_for_test(int(&before["actual_hp"]));
             entity
@@ -360,7 +360,7 @@ impl Fixture {
                 Some(&registry),
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let entity = sim.substrate.entities.get_mut(building).unwrap();
+            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
             entity
                 .building
                 .repairing
@@ -368,7 +368,7 @@ impl Fixture {
             entity.building.has_been_captured.set_for_test(false);
             // The preceding fixture transfer is supplied setup, not this
             // arrival. Consume its identical idle request through the owner.
-            entity.apply_queued_building_body(0, sim.session.game_options());
+            entity.apply_queued_building_body(stage, 0, sim.session.game_options());
         }
         if name == "enemy_selling_refusal" {
             let entity = sim.substrate.entities.get_mut(building).unwrap();

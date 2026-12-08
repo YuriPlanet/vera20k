@@ -147,7 +147,7 @@ pub(super) fn fire_observation(
     let hot = entities.hot_of(entity.stable_id()).unwrap_or_default();
     json!({"last_fire_frame": hot.last_fire_frame().frame(),
         "body_counter": hot.body_frame_counter(),
-        "stage_value": entity.native_stage().value(),
+        "stage_value": hot.stage().value(),
         "rearm": timer_observation(entity.seldom.rearm_timer.timer(), frame)})
 }
 

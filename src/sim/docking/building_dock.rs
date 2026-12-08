@@ -1861,12 +1861,11 @@ fn construction_yard_repair(
                         rules.general.condition_yellow,
                     )
                 });
-            if let Some(building) = substrate.entities.get_mut(yard) {
-                building.begin_building_body(
-                    crate::sim::building_construction::BuildingBodyMode::Active,
-                    now as i32,
-                );
-            }
+            substrate.entities.begin_building_body(
+                yard,
+                crate::sim::building_construction::BuildingBodyMode::Active,
+                now as i32,
+            );
             set_building_anim_slot(
                 object_placement_scope_depth,
                 substrate,

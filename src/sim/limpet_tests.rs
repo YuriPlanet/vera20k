@@ -266,8 +266,7 @@ fn a_limpet_drone_loops_its_stage_through_ten_frames() {
     let stages: Vec<i32> = (0..25)
         .map(|_| {
             tick(&mut sim, &rules, &grid);
-            let entity = sim.substrate.entities.get(drone).unwrap();
-            entity.native_stage().value()
+            sim.substrate.entities.stage(drone).unwrap().value()
         })
         .collect();
     assert!(

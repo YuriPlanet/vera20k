@@ -197,7 +197,7 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("water action constructor");
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(actor.mission_leaf.as_infantry().unwrap().water_state(), 2);
     // Synthetic rows supply +74=false; physical rows retain the constructor
     // in limbo. Neither premise claims wet/deck Unlimbo or occupation.
@@ -226,13 +226,7 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
     let infantry = actor.infantry.as_mut().unwrap();
     infantry.set_fear_level_for_test(input["fear"].as_u64().unwrap_or(0) as u16);
     infantry.set_is_prone_for_test(false);
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
-        7,
-        0,
-        CdTimer::from_raw(17, 91),
-        92,
-        1,
-    ));
+    *stage = StageClass::from_native_fixture(7, 0, CdTimer::from_raw(17, 91), 92, 1);
     sim.sound_events.clear_for_test();
     if row["rng_before"].is_object() {
         sim.main_rng = serde_json::from_value::<SimRng>(row["rng_before"]["main"].clone()).unwrap();
@@ -293,7 +287,7 @@ fn compare(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
             "{input}: remapped action retains the actual prone byte"
         );
     }
-    let stage = actor.native_stage();
+    let stage = sim.substrate.entities.stage(id).unwrap();
     assert_eq!(
         stage.value(),
         signed(&out["frame"]),
@@ -477,11 +471,7 @@ fn native_physical_ghost_tanya_wet_death_uses_raw_doing_and_stage() {
         // The native520AE0 switch's WetDie20/21 arm owns eventual UnInit.
         // Supply its completed signed Stage through the clock owner; this
         // does not claim a full original wet AI/occupancy/audio replay.
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .set_native_stage_value(frames);
+        sim.substrate.entities.set_native_stage_value(id, frames);
         assert!(sim.infantry_sequencer(
             id,
             &rules,
@@ -563,7 +553,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 actor.animation.is_none(),
                 "{name}: the sole Stage drives Infantry"
             );
-            progressed |= actor.native_stage().value() > 0;
+            progressed |= sim.substrate.entities.stage(id).unwrap().value() > 0;
         }
         assert!(
             progressed,

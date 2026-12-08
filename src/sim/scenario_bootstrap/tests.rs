@@ -150,9 +150,7 @@ fn starting_country_native_qualifier_sentinels_reach_shared_consumers() {
                 .unwrap();
             sim.substrate
                 .entities
-                .get_mut(factory)
-                .unwrap()
-                .finish_building_construction_for_test();
+                .finish_building_construction_for_test(factory);
         }
         assert_eq!(
             crate::sim::production::can_build(

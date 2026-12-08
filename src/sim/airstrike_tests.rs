@@ -231,7 +231,10 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
     // Original Infantry52083E..5208FE requests SecondaryFire on the first
     // designation; the existing Doing40/41 alone admits the Stage-only restart.
     assert_eq!(boris.mission_leaf.as_infantry().unwrap().doing(), 40);
-    assert_eq!(boris.infantry_sprite_pose(), Some((40, 0)));
+    assert_eq!(
+        f.sim.substrate.entities.infantry_sprite_pose(f.boris),
+        Some((40, 0))
+    );
     for _ in 0..120 {
         if f.sim.substrate.airstrike_manager(f.boris).unwrap().active {
             break;

@@ -2644,6 +2644,7 @@ pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Itera
 /// Image selection and DrawBody's opening-gate override are separate callers.
 pub fn current_body_frame(
     entity: &GameEntity,
+    construction_stage_value: i32,
     object: &ObjectType,
     rules: &RuleSet,
     tech_level: i32,
@@ -2655,7 +2656,7 @@ pub fn current_body_frame(
     body_frame(
         BodyFrameInput {
             state: entity.building_body_state().unwrap_or(1),
-            base_frame: entity.construction_stage_value(),
+            base_frame: construction_stage_value,
             laser_frame: object.laser_fence.then_some(0),
             firestorm_frame: firestorm_body_frame(entity, object, rules),
             gate_stages: object

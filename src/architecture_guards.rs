@@ -3564,12 +3564,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "Horizontal_Step's height target (0x004CF3F6, 0x004CF4B6, 0x004CF4CF)",
         ),
         (
-            "sim/movement/navcom.rs",
-            "set_nav_com_aux",
-            "FootClass::Set_NavComAux (0x004D94A0) stores Foot+0x5A0; EventClass::Execute \
-             calls it after Set_Destination (0x004C74BA)",
-        ),
-        (
             "sim/movement/hover.rs",
             "set_head",
             "Hover's path head, stored by ProcessMovement when it accepts a tunnel exit (0x005150EE)",

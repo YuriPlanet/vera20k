@@ -53,6 +53,7 @@ use crate::sim::game_entity::{GameEntity, GameEntityWire, GameEntityWireRef};
 use crate::sim::house_threat::SpatialThreat;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::foot_mark::OccupationEnable;
+use crate::sim::stage::StageClass;
 use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
 use crate::sim::touch_log::{TouchLogs, Touched};
 use crate::sim::world::unit_post::TurretRotationLatch;
@@ -295,21 +296,38 @@ const _: () = assert!(std::mem::size_of::<SleepCell>() == 16);
 
 impl SleepCell {
     /// Clear the sleep mark and turn marks and stamp the cell with `pass`;
-    /// the visits its entity is owed, which the waker settles
-    /// ([`EntityStore::wake_slot`]).
+    /// returns any owed mission AI visits which the waker settles onto
+    /// `GameEntity::mission` ([`EntityStore::wake_slot`]).
     #[inline]
     fn wake(&mut self, pass: u16) -> u32 {
-        self.written = pass;
-        if self.wake_at == 0 {
-            self.marks = 0;
-            return 0;
-        }
         let owed = self.owed;
+        if self.wake_at == 0 {
+            self.written = pass;
+            self.marks = 0;
+            self.owed = 0;
+            return owed;
+        }
         *self = SleepCell {
             written: pass,
             ..SleepCell::default()
         };
         owed
+    }
+
+    /// Clear sleep and turn marks and stamp `pass` without taking `owed`, so
+    /// pure hot-column writes never need to touch the cold `GameEntity` just to
+    /// settle owed visits.
+    #[inline]
+    fn wake_marks_only(&mut self, pass: u16) {
+        self.written = pass;
+        if self.wake_at == 0 {
+            self.marks = 0;
+        } else {
+            self.wake_at = 0;
+            self.note = 0;
+            self.fit_until = 0;
+            self.marks = 0;
+        }
     }
 }
 
@@ -546,13 +564,27 @@ impl EntityStore {
         }
     }
 
-    /// Drop the visits `stable_id` is owed without settling them: the sleep
-    /// check's, which counts one only to hash the skipped turn
-    /// (`world::idle_sleep`).
-    pub(crate) fn forget_owed(&mut self, stable_id: u64) {
+    /// Undo one probe visit counted by `owe_visit` without discarding earlier
+    /// owed visits: the sleep check's, which adds one only to hash the skipped
+    /// turn (`world::idle_sleep`).
+    pub(crate) fn unowe_visit(&mut self, stable_id: u64) {
         if let Some(cell) = self.cell_mut(stable_id) {
-            cell.owed = 0;
+            cell.owed = cell.owed.wrapping_sub(1);
         }
+    }
+
+    /// Effective `MissionClass+0xC4` AI visit counter including unsettled
+    /// dense-column owed visits.
+    #[inline]
+    pub fn mission_ai_counter(&self, stable_id: u64) -> Option<u32> {
+        let slot = self.slot(stable_id)? as usize;
+        let entity = self.cols.entities[slot].as_deref()?;
+        Some(
+            entity
+                .mission
+                .ai_counter()
+                .wrapping_add(self.cols.sleep[slot].owed),
+        )
     }
 
     /// The visits sleeping `stable_id` is owed, which its mission counter
@@ -647,18 +679,20 @@ impl EntityStore {
         }
     }
 
-    /// Ask the processor to start loading what a planned steady count of the
-    /// object at `slot` writes ([`Self::count_visit_and_tick_stage_at_slot`]):
-    /// its mission counter and, with `stage`, its stage clock. Sim-scale,
-    /// results unchanged: it reads no entity, counts as no lookup and leaves
-    /// the focus alone.
+    /// Ask the processor to start loading the dense sleep cell and, with
+    /// `stage`, the dense stage column for a planned steady count
+    /// ([`Self::count_visit_and_tick_stage_at_slot`]). Sim-scale, results
+    /// unchanged: reads no entity, counts as no lookup and leaves focus alone.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn warm_steady_count_at(&self, slot: EntitySlot, stage: bool) {
         if !crate::util::prefetch::ENABLED || !self.slot_matches(slot) {
             return;
         }
-        if let Some(entity) = self.cols.entities[slot.index()].as_deref() {
-            entity.warm_counters(stage);
+        let idx = slot.index();
+        crate::util::prefetch::prefetch(&self.cols.sleep[idx]);
+        if stage {
+            crate::util::prefetch::prefetch(self.cols.hot.stage_ref(idx));
         }
     }
 
@@ -1521,6 +1555,12 @@ impl EntityStore {
         self.read_col_at(slot, HotComponents::flashing)
     }
 
+    /// Single-column `StageClass` (`Techno+0xF8..+0x110`) read at `slot`.
+    #[inline]
+    pub(crate) fn stage_at(&self, slot: EntitySlot) -> StageClass {
+        self.read_col_at(slot, HotComponents::stage)
+    }
+
     /// Snapshot of `stable_id`'s hot per-frame SoA components.
     #[inline]
     pub fn hot_of(&self, stable_id: u64) -> Option<HotRow> {
@@ -1633,6 +1673,25 @@ impl EntityStore {
         self.read_col_of(stable_id, HotComponents::flashing)
     }
 
+    /// `stable_id`'s native `StageClass` clock (`Techno+0xF8..+0x110`).
+    #[inline]
+    pub fn stage(&self, stable_id: u64) -> Option<StageClass> {
+        self.read_col_of(stable_id, HotComponents::stage)
+    }
+
+    /// `stable_id`'s native `StageClass` value (`+0xF8`).
+    #[inline]
+    pub fn construction_stage_value(&self, stable_id: u64) -> Option<i32> {
+        self.stage(stable_id).map(|stage| stage.value())
+    }
+
+    /// `stable_id`'s infantry sprite `(doing, stage_value)` pose for SHP draw.
+    #[inline]
+    pub fn infantry_sprite_pose(&self, stable_id: u64) -> Option<(i32, i32)> {
+        let (slot, entity) = self.get_in_hot_slot(stable_id)?;
+        entity.infantry_sprite_pose(self.stage_at(slot))
+    }
+
     /// `vt+0x37C IsUnderEMP` for `stable_id`, reading `emp` from `GameEntity`
     /// and `unit_death_counter` from the dense hot column.
     #[inline]
@@ -1660,8 +1719,8 @@ impl EntityStore {
         Some(self.cols.hot.body_frame_counter_mut(slot))
     }
 
-    /// Direct-slot `BodyFrameCounter` mutator avoiding the id index when `slot`
-    /// still matches its live generation.
+    /// Direct-slot `BodyFrameCounter` mutator avoiding the id index and cold
+    /// `GameEntity` loads when `slot` still matches its live generation.
     #[inline]
     pub(super) fn body_frame_counter_mut_at_slot(
         &mut self,
@@ -1671,14 +1730,14 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.wake_slot(idx);
+            self.cols.sleep[idx].wake_marks_only(self.pass);
             return Some(self.cols.hot.body_frame_counter_mut(idx));
         }
         self.body_frame_counter_mut(stable_id)
     }
 
-    /// Direct-slot `MoveSoundState` mutator avoiding the id index when `slot`
-    /// still matches its live generation.
+    /// Direct-slot `MoveSoundState` mutator avoiding the id index and cold
+    /// `GameEntity` loads when `slot` still matches its live generation.
     #[inline]
     pub(super) fn move_sound_mut_at_slot(
         &mut self,
@@ -1688,7 +1747,7 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.wake_slot(idx);
+            self.cols.sleep[idx].wake_marks_only(self.pass);
             return Some(self.cols.hot.move_sound_mut(idx));
         }
         self.move_sound_mut(stable_id)
@@ -1733,6 +1792,43 @@ impl EntityStore {
         Some(self.cols.hot.estimated_health_mut(slot))
     }
 
+    /// Direct-slot recover of `stable_id`'s estimated health toward a
+    /// prevalidated `actual_health` without loading the cold `GameEntity`.
+    #[inline]
+    pub(crate) fn apply_estimated_health_recover_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        actual_health: i32,
+        binary_frame: u32,
+    ) -> bool {
+        if self.slot_matches(slot) {
+            let idx = slot.index();
+            debug_assert_eq!(self.cols.ids[idx], stable_id);
+            debug_assert_eq!(
+                self.cols.entities[idx]
+                    .as_deref()
+                    .map(|e| e.health.current()),
+                Some(actual_health)
+            );
+            if !self
+                .cols
+                .hot
+                .estimated_health(idx)
+                .recovers(actual_health, binary_frame)
+            {
+                return false;
+            }
+            self.cols.sleep[idx].wake_marks_only(self.pass);
+            self.cols
+                .hot
+                .estimated_health_mut(idx)
+                .recover(actual_health, binary_frame);
+            return true;
+        }
+        self.recover_estimated_health(stable_id, binary_frame)
+    }
+
     /// Techno6F9F6E's recover of `stable_id`'s estimated health toward its
     /// actual health at `binary_frame` (`EstimatedHealth::recover`), as the
     /// full AI visit makes it (`world::techno_ai`): when the estimate moves,
@@ -1747,19 +1843,12 @@ impl EntityStore {
             return false;
         };
         let actual_health = entity.health.current();
-        if !self
-            .estimated_health_at(actual_slot)
-            .recovers(actual_health, binary_frame)
-        {
-            return false;
-        }
-        let idx = actual_slot.index();
-        self.wake_slot(idx);
-        self.cols
-            .hot
-            .estimated_health_mut(idx)
-            .recover(actual_health, binary_frame);
-        true
+        self.apply_estimated_health_recover_at_slot(
+            actual_slot,
+            stable_id,
+            actual_health,
+            binary_frame,
+        )
     }
 
     /// [`Self::recover_estimated_health_at_slot`] by id.
@@ -1941,14 +2030,15 @@ impl EntityStore {
         self.cols.hot.clear_ion_blast_lift(idx);
     }
 
-    /// Direct-slot [`Self::clear_ion_blast_lift`] avoiding id-index hashing.
+    /// Direct-slot [`Self::clear_ion_blast_lift`] avoiding id-index hashing
+    /// and cold entity loads.
     #[inline]
     pub(crate) fn clear_ion_blast_lift_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             if self.cols.hot.ion_blast_lift(idx) != 0 {
-                self.wake_slot(idx);
+                self.cols.sleep[idx].wake_marks_only(self.pass);
                 self.cols.hot.clear_ion_blast_lift(idx);
             }
             return;
@@ -1962,7 +2052,7 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.wake_slot(idx);
+            self.cols.sleep[idx].wake_marks_only(self.pass);
             self.cols.hot.turret_anim_frame_mut(idx).advance();
             return;
         }
@@ -1992,7 +2082,7 @@ impl EntityStore {
                 }
             }
             if write.latch_changed() {
-                self.wake_slot(idx);
+                self.cols.sleep[idx].wake_marks_only(self.pass);
                 self.cols
                     .hot
                     .turret_rotation_latch_mut(idx)
@@ -2093,6 +2183,148 @@ impl EntityStore {
         self.wake_slot(slot);
         let entity = self.cols.entities[slot].as_deref_mut()?;
         Some((entity, self.cols.hot.passive_scan_mut(slot)))
+    }
+
+    #[inline]
+    pub(super) fn stage_mut(&mut self, stable_id: u64) -> Option<&mut StageClass> {
+        let slot = self.slot(stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.stage_mut(slot))
+    }
+
+    /// Borrow both the entity and its `StageClass` column disjointly.
+    #[inline]
+    pub(super) fn get_mut_with_stage(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut StageClass)> {
+        let slot = self.slot(stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = self.cols.entities[slot].as_deref_mut()?;
+        Some((entity, self.cols.hot.stage_mut(slot)))
+    }
+
+    /// Conditional dual entity + `StageClass` hand-out: entities `admit`
+    /// refuses stay out of the touch logs and keep their resting marks.
+    #[inline]
+    pub(super) fn get_mut_if_with_stage(
+        &mut self,
+        stable_id: u64,
+        admit: impl FnOnce(&GameEntity, StageClass) -> bool,
+    ) -> Option<(&mut GameEntity, &mut StageClass)> {
+        let slot = self.slot(stable_id)? as usize;
+        let entity = self.cols.entities[slot].as_deref()?;
+        let stage = self.cols.hot.stage(slot);
+        if !admit(entity, stage) {
+            return None;
+        }
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = self.cols.entities[slot].as_deref_mut()?;
+        Some((entity, self.cols.hot.stage_mut(slot)))
+    }
+
+    /// Start a class action/control stage without altering independent FC/110 state.
+    #[inline]
+    pub(crate) fn restart_native_stage(&mut self, stable_id: u64, value: i32, now: i32, rate: i32) {
+        if let Some(stage) = self.stage_mut(stable_id) {
+            stage.restart(value, now, rate);
+        }
+    }
+
+    /// Set the current `StageClass` value (`+0xF8`) without restarting its clock.
+    #[inline]
+    pub(crate) fn set_native_stage_value(&mut self, stable_id: u64, value: i32) {
+        if let Some(stage) = self.stage_mut(stable_id) {
+            stage.set_value(value);
+        }
+    }
+
+    /// Advance `stable_id`'s `StageClass` clock directly in the dense column.
+    #[inline]
+    pub(crate) fn tick_native_stage(&mut self, stable_id: u64, now: i32) -> bool {
+        let Some(slot) = self.slot(stable_id) else {
+            return false;
+        };
+        let idx = slot as usize;
+        self.cols.sleep[idx].wake_marks_only(self.pass);
+        self.cols.hot.stage_mut(idx).advance(now)
+    }
+
+    /// Advance `stable_id`'s `StageClass` clock only when `advances(now)` holds
+    /// and it is not a Structure, preserving `stage_step` wake semantics
+    /// without touching the cold `GameEntity`.
+    #[inline]
+    pub(crate) fn tick_non_building_stage_if_due(&mut self, stable_id: u64, now: i32) {
+        let Some(slot) = self.slot(stable_id) else {
+            return;
+        };
+        let idx = slot as usize;
+        if self.cols.categories[idx] == EntityCategory::Structure
+            || !self.cols.hot.stage(idx).advances(now)
+        {
+            return;
+        }
+        self.cols.sleep[idx].wake_marks_only(self.pass);
+        self.cols.hot.stage_mut(idx).advance(now);
+    }
+
+    /// Begin a building body animation mode directly against `stable_id`'s
+    /// `BuildingBody` and dense `StageClass`.
+    pub(crate) fn begin_building_body(
+        &mut self,
+        stable_id: u64,
+        mode: crate::sim::building_construction::BuildingBodyMode,
+        now: i32,
+    ) {
+        if let Some((entity, stage)) = self.get_mut_with_stage(stable_id) {
+            entity.begin_building_body(stage, mode, now);
+        }
+    }
+
+    /// Initialize a building's idle body directly against `stable_id`'s
+    /// `BuildingBody` and dense `StageClass`.
+    pub(crate) fn initialize_building_idle_body(&mut self, stable_id: u64, now: i32) {
+        if let Some((entity, stage)) = self.get_mut_with_stage(stable_id) {
+            entity.initialize_building_idle_body(stage, now);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stage_mut_for_test(&mut self, stable_id: u64) -> Option<&mut StageClass> {
+        self.stage_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_native_stage_value_for_test(&mut self, stable_id: u64, value: i32) {
+        self.set_native_stage_value(stable_id, value);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn install_native_stage_fixture(&mut self, stable_id: u64, stage: StageClass) {
+        if let Some(slot) = self.stage_mut(stable_id) {
+            *slot = stage;
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_building_up_for_test(
+        &mut self,
+        stable_id: u64,
+        entry: crate::sim::building_construction::BuildingUp,
+        now: i32,
+    ) {
+        if let Some((entity, stage)) = self.get_mut_with_stage(stable_id) {
+            entity.install_building_up(stage, entry, now);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn finish_building_construction_for_test(&mut self, stable_id: u64) {
+        if let Some((entity, stage)) = self.get_mut_with_stage(stable_id) {
+            entity.finish_building_construction_for_test(stage);
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2291,59 +2523,56 @@ impl EntityStore {
     }
 
     /// Step `stable_id`'s mission AI counter (`+0xC4`) for one AI visit
-    /// (`0x006FA646..0x006FA64F`) without a note in the touch logs: every
-    /// techno steps it every frame, and no product derived from the logs
-    /// reads it. No-op if the entity is absent.
+    /// (`0x006FA646..0x006FA64F`) in the dense sleep cell without touching the
+    /// cold `GameEntity` record or noting the touch logs: every techno steps it
+    /// every frame, and the counter settles onto `GameEntity::mission` on the
+    /// next mutable entity hand-out, hash, or save. No-op if absent.
     pub(crate) fn count_mission_ai_visit(&mut self, stable_id: u64) {
         // Not a hand-out: stepping the counter neither wakes the object nor
-        // notes it in the logs.
+        // notes it in the logs, and stays in the dense SleepCell column.
         if let Some(slot) = self.slot(stable_id) {
             let slot = slot as usize;
-            self.cols.sleep[slot].written = self.pass;
-            if let Some(entity) = self.cols.entities[slot].as_deref_mut() {
-                entity.mission.count_ai_visit();
-            }
+            let cell = &mut self.cols.sleep[slot];
+            cell.written = self.pass;
+            cell.owed = cell.owed.wrapping_add(1);
         }
     }
 
-    /// Direct-slot [`Self::count_mission_ai_visit`] avoiding id-index hashing.
+    /// Direct-slot [`Self::count_mission_ai_visit`] avoiding id-index hashing
+    /// and cold entity loads.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn count_mission_ai_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.cols.sleep[idx].written = self.pass;
-            if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
-                entity.mission.count_ai_visit();
-            }
+            let cell = &mut self.cols.sleep[idx];
+            cell.written = self.pass;
+            cell.owed = cell.owed.wrapping_add(1);
             return;
         }
         self.count_mission_ai_visit(stable_id);
     }
 
     /// Direct-slot [`crate::sim::world::techno_ai::stage_step`] for a non-quiet,
-    /// non-building entity whose stage advances at `now`. Preserves exact wake
-    /// and touch-log semantics of `get_mut_if`.
+    /// non-building entity whose stage advances at `now`, mutating the dense
+    /// `StageClass` column without touching the cold `GameEntity`.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn tick_native_stage_at_slot(&mut self, slot: EntitySlot, stable_id: u64, now: i32) {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.note_hand_out(stable_id, idx);
-            self.wake_slot(idx);
-            if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
-                entity.tick_native_stage(now);
-            }
+            self.cols.sleep[idx].wake_marks_only(self.pass);
+            self.cols.hot.stage_mut(idx).advance(now);
             return;
         }
-        if let Some(entity) = self.get_mut(stable_id) {
-            entity.tick_native_stage(now);
-        }
+        let _ = self.tick_native_stage(stable_id, now);
     }
 
-    /// [`Self::count_mission_ai_visit_at_slot`], then, at `stage_now`,
-    /// [`Self::tick_native_stage_at_slot`], taking the entity for writing
-    /// once: the same counter step, hand-out note, wake and stage tick.
+    /// Counts one AI visit in `SleepCell::owed`, then, at `stage_now`,
+    /// advances the dense `StageClass` column, touching only dense SoA columns
+    /// (zero cold `GameEntity` loads or writes).
     #[inline]
     pub(crate) fn count_visit_and_tick_stage_at_slot(
         &mut self,
@@ -2354,33 +2583,19 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            // The note may come before the counter step: nothing reads the
-            // logs in between.
-            if stage_now.is_some() {
-                self.note_hand_out(stable_id, idx);
-            }
             let pass = self.pass;
-            let cols = &mut self.cols;
-            cols.sleep[idx].written = pass;
-            let Some(entity) = cols.entities[idx].as_deref_mut() else {
-                return;
-            };
-            entity.mission.count_ai_visit();
+            let cell = &mut self.cols.sleep[idx];
+            cell.written = pass;
+            cell.owed = cell.owed.wrapping_add(1);
             if let Some(now) = stage_now {
-                // `wake_slot` on the entity already taken.
-                let owed = cols.sleep[idx].wake(pass);
-                if owed != 0 {
-                    entity.settle_sleep(owed);
-                }
-                entity.tick_native_stage(now);
+                cell.wake_marks_only(pass);
+                self.cols.hot.stage_mut(idx).advance(now);
             }
             return;
         }
         self.count_mission_ai_visit(stable_id);
-        if let Some(now) = stage_now
-            && let Some(entity) = self.get_mut(stable_id)
-        {
-            entity.tick_native_stage(now);
+        if let Some(now) = stage_now {
+            let _ = self.tick_native_stage(stable_id, now);
         }
     }
 

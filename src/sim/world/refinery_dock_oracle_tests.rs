@@ -218,7 +218,7 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                 let entity = scene.sim.entities().get(scene.miner).unwrap();
                 assert!(entity.miner().unwrap().cargo().is_empty());
                 assert_eq!(
-                    i64::from(entity.native_stage().value()),
+                    i64::from(scene.sim.entities().stage(scene.miner).unwrap().value()),
                     row["output"]["stage"].as_i64().unwrap()
                 );
             }
@@ -698,7 +698,7 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
     }
     // Miner state.
     {
-        let entity = s.sim.substrate.entities.get_mut(miner).unwrap();
+        let (entity, stage) = s.sim.substrate.entities.get_mut_with_stage(miner).unwrap();
         entity.mission.set_handler_state(status);
         if input["ready"]
             .as_array()
@@ -725,13 +725,13 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
                 stage[4].as_i64().unwrap() as i32,
             ]
         });
-        entity.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
+        *stage = crate::sim::stage::StageClass::from_native_fixture(
             raw_stage[0],
             0,
             crate::sim::timer::CdTimer::from_raw(raw_stage[1], raw_stage[2]),
             raw_stage[3],
             1,
-        ));
+        );
     }
     s.sim
         .substrate
@@ -1012,17 +1012,8 @@ fn stage_tick_matches_the_original_stageclass_step() {
             s.sim
                 .substrate
                 .entities
-                .get_mut(s.miner)
-                .unwrap()
-                .tick_native_stage(s.sim.session.binary_frame() as i32);
-            let value = s
-                .sim
-                .substrate
-                .entities
-                .get(s.miner)
-                .unwrap()
-                .native_stage()
-                .value();
+                .tick_native_stage(s.miner, s.sim.session.binary_frame() as i32);
+            let value = s.sim.substrate.entities.stage(s.miner).unwrap().value();
             assert_eq!(
                 i64::from(value),
                 sample[1].as_i64().unwrap(),

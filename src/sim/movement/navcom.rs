@@ -48,54 +48,141 @@ use crate::util::fixed_math::SimFixed;
 /// mission override's save, the list's queue and send
 /// (`super::nav_list`), and the clears of PointerExpired, the MEGAMISSION
 /// and IDLE events and Remove_Member.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+/// Cold/rare navigation fields kept out of line so ordinary moving/idle units
+/// carry a single nullable pointer instead of inline vectors and optional slots.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+struct NavOverflow {
+    nav_com_aux: Option<NavTargetRef>,
+    suspended_nav_com: Option<NavTargetRef>,
+    nav_queue: Vec<NavTargetRef>,
+    nav_list: Vec<NavTargetRef>,
+    nav_list_loops: bool,
+}
+
+static DEFAULT_NAV_OVERFLOW: NavOverflow = NavOverflow {
+    nav_com_aux: None,
+    suspended_nav_com: None,
+    nav_queue: Vec::new(),
+    nav_list: Vec::new(),
+    nav_list_loops: false,
+};
+
+impl crate::util::sparse::SparseDefault for NavOverflow {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_NAV_OVERFLOW
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NavigationState {
     /// Foot+55C is retained lifecycle history, not current occupancy.
-    #[serde(default)]
     neighbor_state: crate::sim::cell_neighbors::FootNeighborState,
     /// Foot timers, retry count and blockage latch survive path retirement.
-    #[serde(default)]
     path_runtime: crate::sim::components::FootPathRuntime,
     /// Foot-owned direction replay and reference cell (+5E0/+558), shared by
     /// every locomotor instance. Retirement must not discard the owner queue.
     /// Native chain tails reload the owner at Drive4B1DF7 / Ship6A143A.
-    #[serde(default)]
     path_replay: crate::sim::components::FootPathQueue,
-    /// `Foot+0x5A0`, NavCom's auxiliary slot, cleared whenever NavCom is
-    /// published or stopped.
-    #[serde(default)]
-    nav_com_aux: Option<NavTargetRef>,
     /// `Foot+0x5A4`, NavCom.
-    #[serde(default)]
     nav_com: Option<NavTargetRef>,
-    /// `Foot+0x5A8`, SuspendedNavCom.
-    #[serde(default)]
-    suspended_nav_com: Option<NavTargetRef>,
-    /// `Foot+0x588` (count `+0x598`), the NavQueue, oldest first.
-    #[serde(default)]
-    nav_queue: Vec<NavTargetRef>,
-    /// `Foot+0x5AC` (count `+0x5BC`), the navigation list, oldest first: the
-    /// posts Queue_Navigation_List (`0x004DA0E0`) appends, which
-    /// Handle_Navigation_List (`0x004DA030`) and Mission_Area_Guard's head
-    /// (`0x004D6B23..0x004D6B8D`) send the Foot to one at a time. The shared
-    /// Ghidra database calls this field `NavQueue`.
-    #[serde(default)]
-    nav_list: Vec<NavTargetRef>,
-    /// `Foot+0x6B1`: a sent list head is appended again, so the list loops.
-    #[serde(default)]
-    nav_list_loops: bool,
+    /// Rare navigation fields (`Foot+0x5A0` NavComAux, `+0x5A8` SuspendedNavCom,
+    /// `+0x588` NavQueue, `+0x5AC` NavList, `+0x6B1` NavListLoops) stored out of
+    /// line behind a `Sparse` pointer while preserving exact wire compatibility.
+    overflow: crate::util::sparse::Sparse<NavOverflow>,
     /// A class-setter call (vt+0x480) that Rust deferred and still owes: a
     /// mission restore's `Assign_Destination(saved, 1)` (`0x004D8F99`) made
     /// where only NavCom could be written. `crate::sim::movement::track_path::complete_pending_order`
     /// makes it at the object's next Process entry.
-    #[serde(default)]
     pending_destination_setter: bool,
     /// FootClass+530, constructor positive-zero. FootUnlimbo4D72EA..4D72F4
     /// copies TechnoType+2F0 only after successful Techno placement, neighbor
     /// publication and the optional AirTracker tail. It outlives routes and
     /// locomotor instances; native getter4DC760 reads this retained double.
+    threat_avoidance_coefficient: crate::util::native_x87::NativeF64Bits,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename = "NavigationState")]
+struct NavigationStateWireRef<'a> {
+    neighbor_state: &'a crate::sim::cell_neighbors::FootNeighborState,
+    path_runtime: &'a crate::sim::components::FootPathRuntime,
+    path_replay: &'a crate::sim::components::FootPathQueue,
+    nav_com_aux: Option<NavTargetRef>,
+    nav_com: Option<NavTargetRef>,
+    suspended_nav_com: Option<NavTargetRef>,
+    nav_queue: &'a [NavTargetRef],
+    nav_list: &'a [NavTargetRef],
+    nav_list_loops: bool,
+    pending_destination_setter: bool,
+    threat_avoidance_coefficient: crate::util::native_x87::NativeF64Bits,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename = "NavigationState")]
+struct NavigationStateWire {
+    #[serde(default)]
+    neighbor_state: crate::sim::cell_neighbors::FootNeighborState,
+    #[serde(default)]
+    path_runtime: crate::sim::components::FootPathRuntime,
+    #[serde(default)]
+    path_replay: crate::sim::components::FootPathQueue,
+    #[serde(default)]
+    nav_com_aux: Option<NavTargetRef>,
+    #[serde(default)]
+    nav_com: Option<NavTargetRef>,
+    #[serde(default)]
+    suspended_nav_com: Option<NavTargetRef>,
+    #[serde(default)]
+    nav_queue: Vec<NavTargetRef>,
+    #[serde(default)]
+    nav_list: Vec<NavTargetRef>,
+    #[serde(default)]
+    nav_list_loops: bool,
+    #[serde(default)]
+    pending_destination_setter: bool,
     #[serde(default = "default_threat_avoidance_coefficient")]
     threat_avoidance_coefficient: crate::util::native_x87::NativeF64Bits,
+}
+
+impl serde::Serialize for NavigationState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        NavigationStateWireRef {
+            neighbor_state: &self.neighbor_state,
+            path_runtime: &self.path_runtime,
+            path_replay: &self.path_replay,
+            nav_com_aux: self.overflow.nav_com_aux,
+            nav_com: self.nav_com,
+            suspended_nav_com: self.overflow.suspended_nav_com,
+            nav_queue: &self.overflow.nav_queue,
+            nav_list: &self.overflow.nav_list,
+            nav_list_loops: self.overflow.nav_list_loops,
+            pending_destination_setter: self.pending_destination_setter,
+            threat_avoidance_coefficient: self.threat_avoidance_coefficient,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for NavigationState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = NavigationStateWire::deserialize(deserializer)?;
+        let overflow = crate::util::sparse::Sparse::from_value(NavOverflow {
+            nav_com_aux: wire.nav_com_aux,
+            suspended_nav_com: wire.suspended_nav_com,
+            nav_queue: wire.nav_queue,
+            nav_list: wire.nav_list,
+            nav_list_loops: wire.nav_list_loops,
+        });
+        Ok(Self {
+            neighbor_state: wire.neighbor_state,
+            path_runtime: wire.path_runtime,
+            path_replay: wire.path_replay,
+            nav_com: wire.nav_com,
+            overflow,
+            pending_destination_setter: wire.pending_destination_setter,
+            threat_avoidance_coefficient: wire.threat_avoidance_coefficient,
+        })
+    }
 }
 
 const fn default_threat_avoidance_coefficient() -> crate::util::native_x87::NativeF64Bits {
@@ -172,12 +259,8 @@ impl NavigationState {
             neighbor_state: Default::default(),
             path_runtime: crate::sim::components::FootPathRuntime::at_frame(frame),
             path_replay: Default::default(),
-            nav_com_aux: None,
             nav_com: None,
-            suspended_nav_com: None,
-            nav_queue: Vec::new(),
-            nav_list: Vec::new(),
-            nav_list_loops: false,
+            overflow: crate::util::sparse::Sparse::default(),
             pending_destination_setter: false,
             threat_avoidance_coefficient: default_threat_avoidance_coefficient(),
         }
@@ -190,12 +273,12 @@ impl NavigationState {
 
     /// `Foot+0x5A0`, NavCom's auxiliary slot.
     pub(crate) fn nav_com_aux(&self) -> Option<NavTargetRef> {
-        self.nav_com_aux
+        self.overflow.nav_com_aux
     }
 
     /// `Foot+0x5A8`, SuspendedNavCom.
     pub fn suspended_nav_com(&self) -> Option<NavTargetRef> {
-        self.suspended_nav_com
+        self.overflow.suspended_nav_com
     }
 
     /// `FootClass::Set_Destination`'s publication: NavComAux cleared
@@ -203,7 +286,9 @@ impl NavigationState {
     /// class-setter call ([`Self::pending_destination_setter`]) settled by the
     /// setter it stood for.
     pub(crate) fn publish_nav_com(&mut self, nav_com: Option<NavTargetRef>, _: NameNote) {
-        self.nav_com_aux = None;
+        if self.overflow.is_stored() {
+            self.overflow.nav_com_aux = None;
+        }
         self.nav_com = nav_com;
         self.pending_destination_setter = false;
     }
@@ -211,27 +296,35 @@ impl NavigationState {
     /// `FootClass::Stop_Moving @ 0x004DF0D0`: NavComAux (`0x004DF0D2`) and
     /// NavCom (`0x004DF0D8`) cleared.
     pub(crate) fn stop_moving(&mut self) {
-        self.nav_com_aux = None;
+        if self.overflow.is_stored() {
+            self.overflow.nav_com_aux = None;
+        }
         self.nav_com = None;
     }
 
     /// `FootClass::PointerExpired`'s NavCom arm: NavComAux (`0x004D9ABD`) and
     /// NavCom (`0x004D9AC3`) cleared when NavCom is the expiring object.
     pub(crate) fn expire_nav_com(&mut self) {
-        self.nav_com_aux = None;
+        if self.overflow.is_stored() {
+            self.overflow.nav_com_aux = None;
+        }
         self.nav_com = None;
     }
 
     /// The destination prologue's NavComAux clear (vt+0x47C, `0x004D94A4`),
     /// made before its refusal tests.
     pub(crate) fn clear_nav_com_aux(&mut self) {
-        self.nav_com_aux = None;
+        if self.overflow.is_stored() {
+            self.overflow.nav_com_aux = None;
+        }
     }
 
     /// FootClass::Set_NavComAux 0x004D94A0 stores the pointer at +0x5A0.
     /// EventClass::Execute calls it after Set_Destination (0x004C74BA).
     pub(crate) fn set_nav_com_aux(&mut self, target: Option<NavTargetRef>) {
-        self.nav_com_aux = target;
+        if target.is_some() || self.overflow.is_stored() {
+            self.overflow.nav_com_aux = target;
+        }
     }
 
     /// NavCom stored alone, without the setter's NavComAux clear: the null
@@ -246,14 +339,18 @@ impl NavigationState {
     /// `FootClass::Override_Mission`'s save of NavCom into SuspendedNavCom
     /// (`0x004D8F5B`).
     pub(crate) fn suspend_nav_com(&mut self) {
-        self.suspended_nav_com = self.nav_com;
+        if self.nav_com.is_some() || self.overflow.is_stored() {
+            self.overflow.suspended_nav_com = self.nav_com;
+        }
     }
 
     /// SuspendedNavCom cleared: the MEGAMISSION event (`0x004C73C7`),
     /// `TeamClass::Remove_Member` (`0x006EA9AD`) and PointerExpired
     /// (`0x004D9A09`).
     pub(crate) fn clear_suspended_nav_com(&mut self) {
-        self.suspended_nav_com = None;
+        if self.overflow.is_stored() {
+            self.overflow.suspended_nav_com = None;
+        }
     }
 
     /// A fixture's NavCom.
@@ -265,48 +362,57 @@ impl NavigationState {
     /// A fixture's NavComAux.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_nav_com_aux_for_test(&mut self, nav_com_aux: Option<NavTargetRef>) {
-        self.nav_com_aux = nav_com_aux;
+        if nav_com_aux.is_some() || self.overflow.is_stored() {
+            self.overflow.nav_com_aux = nav_com_aux;
+        }
     }
 
     /// A fixture's SuspendedNavCom.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_suspended_nav_com_for_test(&mut self, suspended_nav_com: Option<NavTargetRef>) {
         NameNote::fixture();
-        self.suspended_nav_com = suspended_nav_com;
+        if suspended_nav_com.is_some() || self.overflow.is_stored() {
+            self.overflow.suspended_nav_com = suspended_nav_com;
+        }
     }
 
     /// `Foot+0x588`, the NavQueue, oldest first.
     pub fn nav_queue(&self) -> &[NavTargetRef] {
-        &self.nav_queue
+        &self.overflow.nav_queue
     }
 
     /// A fixture's NavQueue.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_nav_queue_for_test(&mut self, nav_queue: Vec<NavTargetRef>) {
         NameNote::fixture();
-        self.nav_queue = nav_queue;
+        if !nav_queue.is_empty() || self.overflow.is_stored() {
+            self.overflow.nav_queue = nav_queue;
+        }
     }
 
     /// Empty the NavQueue.
     pub(crate) fn clear_nav_queue(&mut self) {
-        self.nav_queue.clear();
+        if self.overflow.is_stored() {
+            self.overflow.nav_queue.clear();
+        }
     }
 
     /// Insert at the NavQueue's front (`DynamicVectorClass` growth then a
     /// `memmove` up and a store at index 0, `0x0074231E..0x00742374`).
     pub(crate) fn push_nav_queue_front(&mut self, target: NavTargetRef, _: NameNote) {
-        self.nav_queue.insert(0, target);
+        self.overflow.nav_queue.insert(0, target);
     }
 
     /// Take the NavQueue's oldest entry.
     pub(crate) fn pop_nav_queue_front(&mut self) -> Option<NavTargetRef> {
-        (!self.nav_queue.is_empty()).then(|| self.nav_queue.remove(0))
+        (self.overflow.is_stored() && !self.overflow.nav_queue.is_empty())
+            .then(|| self.overflow.nav_queue.remove(0))
     }
 
     /// Unit7447B0 appends route posts, then returns the first through the
     /// same queue owner. Entries retain their native order and duplicates.
     pub(crate) fn append_nav_queue(&mut self, target: NavTargetRef, _: NameNote) {
-        self.nav_queue.push(target);
+        self.overflow.nav_queue.push(target);
     }
 
     /// Append to a fixture's NavQueue.
@@ -317,23 +423,25 @@ impl NavigationState {
 
     /// Keep only the NavQueue entries `keep` accepts.
     pub(crate) fn retain_nav_queue(&mut self, keep: impl FnMut(&NavTargetRef) -> bool) {
-        self.nav_queue.retain(keep);
+        if self.overflow.is_stored() {
+            self.overflow.nav_queue.retain(keep);
+        }
     }
 
     /// `Foot+0x5AC`, the navigation list, oldest first.
     pub(crate) fn nav_list(&self) -> &[NavTargetRef] {
-        &self.nav_list
+        &self.overflow.nav_list
     }
 
     /// `Foot+0x6B1`, the list's loop flag.
     pub(crate) fn nav_list_loops(&self) -> bool {
-        self.nav_list_loops
+        self.overflow.nav_list_loops
     }
 
     /// Unit741F40..741FB6 prepends a moving Drive's next destination without
     /// Queue_Navigation_List's self-reference or empty-list loop rewrites.
     pub(crate) fn prepend_nav_list(&mut self, target: NavTargetRef, _: NameNote) {
-        self.nav_list.insert(0, target);
+        self.overflow.nav_list.insert(0, target);
     }
 
     /// Queue_Navigation_List's list writes (`0x004DA0F1..0x004DA157`): the
@@ -341,14 +449,15 @@ impl NavigationState {
     /// of being appended; a target appended to an empty list first clears
     /// the loop.
     pub(crate) fn queue_nav_list(&mut self, target: NavTargetRef, names_self: bool, _: NameNote) {
-        if names_self && !self.nav_list.is_empty() {
-            self.nav_list_loops = true;
+        let overflow = &mut *self.overflow;
+        if names_self && !overflow.nav_list.is_empty() {
+            overflow.nav_list_loops = true;
             return;
         }
-        if self.nav_list.is_empty() {
-            self.nav_list_loops = false;
+        if overflow.nav_list.is_empty() {
+            overflow.nav_list_loops = false;
         }
-        self.nav_list.push(target);
+        overflow.nav_list.push(target);
     }
 
     /// After the head is sent: the entry at index 0 is removed (`0x0045ADD0`,
@@ -356,31 +465,41 @@ impl NavigationState {
     /// and a looping list appends `head` again (`0x004A7FE0`, inlined at
     /// `0x004DA096..0x004DA0D8`).
     pub(crate) fn rotate_nav_list(&mut self, head: NavTargetRef, _: NameNote) {
-        if !self.nav_list.is_empty() {
-            self.nav_list.remove(0);
+        if !self.overflow.is_stored() {
+            return;
         }
-        if self.nav_list_loops {
-            self.nav_list.push(head);
+        let overflow = &mut *self.overflow;
+        if !overflow.nav_list.is_empty() {
+            overflow.nav_list.remove(0);
+        }
+        if overflow.nav_list_loops {
+            overflow.nav_list.push(head);
         }
     }
 
     /// The list's DynamicVectorClass Clear (vt+0xC): `0x004DA1C0` and its
     /// inlined copies. The loop flag stays.
     pub(crate) fn clear_nav_list(&mut self) {
-        self.nav_list.clear();
+        if self.overflow.is_stored() {
+            self.overflow.nav_list.clear();
+        }
     }
 
     /// Keep only the list entries `keep` accepts.
     pub(crate) fn retain_nav_list(&mut self, keep: impl FnMut(&NavTargetRef) -> bool) {
-        self.nav_list.retain(keep);
+        if self.overflow.is_stored() {
+            self.overflow.nav_list.retain(keep);
+        }
     }
 
     /// A fixture's navigation list and loop flag.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_nav_list_for_test(&mut self, nav_list: Vec<NavTargetRef>, loops: bool) {
         NameNote::fixture();
-        self.nav_list = nav_list;
-        self.nav_list_loops = loops;
+        if !nav_list.is_empty() || loops || self.overflow.is_stored() {
+            self.overflow.nav_list = nav_list;
+            self.overflow.nav_list_loops = loops;
+        }
     }
 
     /// A deferred class-setter call is owed; see the field.
@@ -1641,6 +1760,51 @@ fn stop_active_locomotor(
 #[cfg(all(test, tests_sim_movement))]
 #[path = "track_destination_tests.rs"]
 mod native_destination_tests;
+
+#[cfg(all(test, tests_sim_movement))]
+mod nav_overflow_tests {
+    use super::*;
+
+    #[test]
+    fn sparse_nav_overflow_preserves_wire_layout_and_allocation_discipline() {
+        let mut nav = NavigationState::default();
+        assert!(!nav.overflow.is_stored());
+        assert_eq!(nav.nav_com_aux(), None);
+        assert_eq!(nav.suspended_nav_com(), None);
+        assert!(nav.nav_queue().is_empty());
+        assert!(nav.nav_list().is_empty());
+        assert!(!nav.nav_list_loops());
+
+        // Reading/clearing default fields never allocates overflow.
+        nav.clear_nav_queue();
+        nav.clear_nav_list();
+        nav.retain_nav_list(|_| true);
+        assert!(!nav.overflow.is_stored());
+
+        // Wire round-trip of default state preserves exact field names and stays unallocated.
+        let json = serde_json::to_value(&nav).unwrap();
+        assert!(json.get("nav_com_aux").is_some());
+        assert!(json.get("suspended_nav_com").is_some());
+        assert!(json.get("nav_queue").is_some());
+        assert!(json.get("nav_list").is_some());
+        assert!(json.get("nav_list_loops").is_some());
+        let restored_default: NavigationState = serde_json::from_value(json).unwrap();
+        assert!(!restored_default.overflow.is_stored());
+        assert_eq!(restored_default, nav);
+
+        // Populated overflow survives binary and JSON round-trips.
+        nav.set_nav_com_aux_for_test(Some(NavTargetRef::cell(3, 4)));
+        nav.set_suspended_nav_com_for_test(Some(NavTargetRef::object(77)));
+        nav.set_nav_queue_for_test(vec![NavTargetRef::cell(8, 9)]);
+        nav.set_nav_list_for_test(vec![NavTargetRef::cell(10, 11)], true);
+        assert!(nav.overflow.is_stored());
+
+        let bytes = crate::util::save_codec::serialize(&nav).unwrap();
+        let restored: NavigationState = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(restored.overflow.is_stored());
+        assert_eq!(restored, nav);
+    }
+}
 
 /// Stop4AFEA4/69F5B4 always spills the selected value. TEST AH,1 keeps
 /// Less/Unordered, and Equal/Greater selects the promoted-float floor.

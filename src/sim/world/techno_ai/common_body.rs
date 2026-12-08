@@ -2597,13 +2597,8 @@ pub(super) fn techno_common_post(
 /// with its visit counter, and a Gattling's with its sound step
 /// (`world::steady_ai`).
 pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
-    let now = binary_frame as i32;
-    if !entities.is_quiet(id)
-        && let Some(entity) = entities.get_mut_if(id, |entity| {
-            entity.category() != EntityCategory::Structure && entity.native_stage().advances(now)
-        })
-    {
-        entity.tick_native_stage(now);
+    if !entities.is_quiet(id) {
+        entities.tick_non_building_stage_if_due(id, binary_frame as i32);
     }
 }
 

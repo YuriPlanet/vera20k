@@ -747,7 +747,7 @@ fn replay_hash_stable_through_slice6() {
     }
     super::global_parity_harness_tests::print_replay_summary("slice6", &sim);
     assert_eq!(
-        [1, 2, 3].map(|id| sim.substrate.entities.get(id).unwrap().mission.ai_counter()),
+        [1, 2, 3].map(|id| sim.substrate.entities.mission_ai_counter(id).unwrap()),
         [15, 16, 7],
         "the tank's Move counts every visit since frame 1; Unit/Infantry Commence precedes the Techno counter increment"
     );

@@ -121,11 +121,11 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
             "not the fire frame"
         );
         let rearm = crate::sim::timer::CdTimer::started(0, 40);
-        let shooter = sim.substrate.entities.get_mut(gi).unwrap();
+        let (shooter, stage) = sim.substrate.entities.get_mut_with_stage(gi).unwrap();
         if refused {
             shooter.seldom.rearm_timer.set_for_test(rearm);
         }
-        shooter.set_native_stage_value(2);
+        stage.set_value(2);
         fire(&mut sim);
         let rearm_after = sim
             .substrate

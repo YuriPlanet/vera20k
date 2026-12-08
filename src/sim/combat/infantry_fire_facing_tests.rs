@@ -127,7 +127,7 @@ fn airstrike_primary_fire_keeps_the_existing_secondary_action() {
             row["name"]
         );
         assert_eq!(
-            i64::from(firer.native_stage().value()),
+            i64::from(store.stage(1).unwrap().value()),
             row["stage_after"].as_i64().unwrap(),
             "{}",
             row["name"]

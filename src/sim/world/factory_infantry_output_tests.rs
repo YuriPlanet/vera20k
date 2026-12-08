@@ -367,7 +367,7 @@ fn ground_command_fixture(
             value[2].as_i64().unwrap().try_into().unwrap(),
         )
     };
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(
         actor.locomotor.as_ref().unwrap().active_kind(),
         if unit {
@@ -432,7 +432,7 @@ fn ground_command_fixture(
     if let Some(context) = context {
         actor.berserk.set_active_for_test(context["berserk"] != 0);
     }
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
+    *stage = StageClass::from_native_fixture(
         state["stage_words"][0].as_i64().unwrap() as i32,
         state["stage_words"][1].as_u64().unwrap() as u8,
         timer(&state["sequence_timer"]),
@@ -440,7 +440,7 @@ fn ground_command_fixture(
         // The shared Stage constructor6F2B5E retains +110=1. The original
         // initialized GI and these input histories contain no increment write.
         1,
-    ));
+    );
     actor
         .navigation
         .set_nav_com_for_test(ground_command_nav_target(state));
@@ -924,7 +924,7 @@ fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &
         json!([state["mission_timer"][0], state["mission_timer"][2]]),
         "{context}: mission timer"
     );
-    let stage = actor.native_stage();
+    let stage = sim.substrate.entities.stage(actor.stable_id()).unwrap();
     assert_eq!(
         stage.value(),
         state["stage_words"][0].as_i64().unwrap() as i32,
@@ -1607,8 +1607,8 @@ fn local_state(sim: &Simulation, id: u64) -> Value {
         "walk_destination": walk.walk_destination().map(|c| [c.x, c.y, c.z]),
         "nav_target": entity.navigation.nav_com(),
         "archive_target": entity.archive_target(),
-        "stage": entity.native_stage().value(),
-        "stage_rate": entity.native_stage().rate(),
+        "stage": sim.substrate.entities.stage(id).unwrap().value(),
+        "stage_rate": sim.substrate.entities.stage(id).unwrap().rate(),
     })
 }
 

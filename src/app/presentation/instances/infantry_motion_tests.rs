@@ -185,8 +185,10 @@ fn walking_gi_and_climbing_rocketeer_move_the_body_and_shadow_on_the_committed_s
                 .mission_leaf
                 .set_infantry_doing_verified(doing)
                 .unwrap();
-            infantry.set_native_stage_value(stage);
             infantry.body_facing.snap(facing, 0);
+            rt.simulation
+                .entities_mut_for_test()
+                .set_native_stage_value_for_test(id, stage);
         };
         set(&mut runtime, at, 0, 0);
         let mut motion = UnitMotion::default();

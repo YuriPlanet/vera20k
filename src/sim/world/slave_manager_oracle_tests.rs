@@ -257,14 +257,11 @@ pub(super) fn row_scene_edited(
     // Construction and BState0 are distinct inputs to the manager.
     let owner_mission = input["owner_mission"].as_str().unwrap_or("guard");
     if owner_mission == "construction" || input["bstate"].as_i64() == Some(0) {
-        sim.substrate
-            .entities
-            .get_mut(master)
-            .unwrap()
-            .install_building_up(
-                crate::sim::components::BuildingUp::completing_in_ticks(30, 0),
-                0,
-            );
+        sim.substrate.entities.install_building_up_for_test(
+            master,
+            crate::sim::components::BuildingUp::completing_in_ticks(30, 0),
+            0,
+        );
     }
     let owner_mission = match owner_mission {
         "construction" => MissionType::Construction,

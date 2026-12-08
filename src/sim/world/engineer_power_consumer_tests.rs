@@ -86,9 +86,11 @@ fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health
         .set_discovered_by_current_house_for_test(true);
     entity.set_in_playfield(true);
     entity.building_art.set_actually_placed_for_test(true);
-    entity.finish_building_construction_for_test();
     mission(&mut entity, MissionType::Guard as i32, -1);
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(id);
     *sim.substrate
         .entities
         .estimated_health_mut_for_test(id)

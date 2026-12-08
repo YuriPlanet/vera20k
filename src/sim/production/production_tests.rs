@@ -419,7 +419,6 @@ pub(super) fn spawn_structure(
     );
     ge.lifecycle.set_in_limbo_for_test(false);
     ge.set_in_playfield(true);
-    ge.finish_building_construction_for_test();
     ge.building_art.set_actually_placed_for_test(true);
     *ge.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
         crate::map::entities::EntityCategory::Structure,
@@ -427,6 +426,9 @@ pub(super) fn spawn_structure(
         rules,
     );
     sim.substrate.entities.insert(ge);
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(sid);
     stamp_type_foundation(sim, rules, sid);
     // Use the lifecycle boundary so the fixture is a placed (not factory-held)
     // structure and raw-store consumers see the same Mark state as gameplay.

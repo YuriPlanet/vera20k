@@ -1083,7 +1083,13 @@ fn finished_loops(sim: &Simulation, rules: &RuleSet) -> usize {
                 .infantry_action(doing)?
                 .frames_per_facing;
             (crate::sim::movement::infantry_action::sequencer_takes_default_arm(doing)
-                && entity.native_stage().value() >= count)
+                && sim
+                    .substrate
+                    .entities
+                    .stage(entity.stable_id())
+                    .unwrap()
+                    .value()
+                    >= count)
                 .then_some(())
         })
         .count()

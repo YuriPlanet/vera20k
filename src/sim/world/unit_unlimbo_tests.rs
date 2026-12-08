@@ -216,8 +216,7 @@ fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
 }
 
 fn assert_stage(sim: &Simulation, id: u64, native: &Value, name: &str) {
-    let retained =
-        serde_json::to_value(sim.substrate.entities.get(id).unwrap().native_stage()).unwrap();
+    let retained = serde_json::to_value(sim.substrate.entities.stage(id).unwrap()).unwrap();
     for (label, actual, expected) in [
         ("value", &retained["value"], &native["value"]),
         ("changed", &retained["changed"], &native["changed"]),

@@ -157,7 +157,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
     let source = sim.substrate.entities.get(scene.source).unwrap();
     let target = sim.substrate.entities.get(scene.target).unwrap();
     let location = crate::sim::movement::ground_pose::position_world_coord(&source.position);
-    let stage = source.native_stage();
+    let stage = sim.substrate.entities.stage(scene.source).unwrap();
     let actual = json!({
         "frame": sim.session.binary_frame(),
         "health": source.health.current(),
@@ -343,8 +343,9 @@ fn stock_terror_suicide_short_circuits_normal_fire() {
                     .advance_live_object_turn(scene.source, &scene.rules, &mut ai)
                     .unwrap();
                 let source = scene.sim.substrate.entities.get(scene.source).unwrap();
+                let source_stage = scene.sim.substrate.entities.stage(scene.source).unwrap();
                 compare_native_fields(
-                    &serde_json::json!({"health":source.health.current(),"alive":u8::from(source.lifecycle.object_alive()),"logic":scene.sim.live_object_order_snapshot().contains(&scene.source),"doing":source.mission_leaf.as_infantry().unwrap().doing(),"stage":source.native_stage().value()}),
+                    &serde_json::json!({"health":source.health.current(),"alive":u8::from(source.lifecycle.object_alive()),"logic":scene.sim.live_object_order_snapshot().contains(&scene.source),"doing":source.mission_leaf.as_infantry().unwrap().doing(),"stage":source_stage.value()}),
                     visit,
                     "death visit",
                 );

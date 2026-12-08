@@ -86,6 +86,7 @@ pub(super) struct PreMoveView<'a> {
     /// The pass's batched scan answers (`techno_ai::scan_batch`), which a
     /// due passive scan's plan reads.
     pub(super) scan_batch: Option<&'a ScanBatch>,
+    pub(super) check_gattling_sound: bool,
     pub(super) rules: &'a RuleSet,
     pub(super) dummy: &'a SharedCellDummy,
 }
@@ -118,6 +119,13 @@ pub(super) enum PreMovePlan {
         entered_quiet: bool,
         newly_steady: bool,
         advance_stage: bool,
+        /// Actual health when `estimated_health` recovers this frame (`None` on
+        /// the ~98% of visits where the estimate stays put), so the commit
+        /// skips loading the cold `GameEntity`.
+        recover_health: Option<i32>,
+        /// Whether this counted visit stands in for a sixteenth-frame target
+        /// check (`idle_sleep.steady_target_checks`).
+        target_check_counted: bool,
         body_frame_before_process: Option<u32>,
         gattling: bool,
         /// Its mission handler is due and is Move's cadence alone
@@ -168,17 +176,17 @@ fn compute_pre_move_one(
     counted_recover: bool,
     target_check: bool,
 ) -> PreMovePlan {
-    let Some((slot, entity)) = view.entities.get_in_hot_slot(stable_id) else {
+    let Some(slot) = view.entities.slot_of(stable_id) else {
         return PreMovePlan::NonEntity;
     };
     if cfg!(feature = "debug-tools") {
         return PreMovePlan::Deferred;
     }
     let frame = view.session.binary_frame();
+    let category = view.entities.category_at(slot);
     if view.idle_sleep.is_on()
         && let Some((wake_at, note)) = view.entities.sleeps_until_at(slot)
     {
-        let category = view.entities.category_at(slot);
         // A pending voice is one peer's (the local player's units, with
         // sound on): it must not choose where a visit runs, or an object
         // would run at its Logic place on that peer and at the commit on
@@ -215,10 +223,13 @@ fn compute_pre_move_one(
         };
     }
 
-    let category = entity.category();
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
         return PreMovePlan::Deferred;
     }
+    let Some(entity) = view.entities.get_slot(slot) else {
+        return PreMovePlan::NonEntity;
+    };
+    let mut cached_object = None;
     let newly_steady = if view.entities.is_steady_at(slot) {
         false
     } else {
@@ -243,6 +254,7 @@ fn compute_pre_move_one(
         ) {
             return PreMovePlan::Deferred;
         }
+        cached_object = Some(object);
         true
     };
     let entered_quiet = !newly_steady && view.entities.is_quiet_at(slot);
@@ -298,6 +310,8 @@ fn compute_pre_move_one(
         view.overlay_grid,
         view.power_states,
         view.planning,
+        slot,
+        entity,
         stable_id,
         view.rules,
     ) {
@@ -350,13 +364,13 @@ fn compute_pre_move_one(
     ) {
         return PreMovePlan::Deferred;
     }
-    if !entity.in_playfield()
-        && view
-            .interner
-            .object_type(entity.type_ref(), view.rules)
-            .is_some_and(|object| object.balloon_hover)
-    {
-        return PreMovePlan::Deferred;
+    if !entity.in_playfield() {
+        let object =
+            cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules));
+        if object.is_some_and(|object| object.balloon_hover) {
+            return PreMovePlan::Deferred;
+        }
+        cached_object = object;
     }
     if is_high_flying(
         entity,
@@ -366,14 +380,18 @@ fn compute_pre_move_one(
         return PreMovePlan::Deferred;
     }
 
-    let advance_stage = !entered_quiet && entity.native_stage().advances(frame as i32);
+    let advance_stage = !entered_quiet && view.entities.stage_at(slot).advances(frame as i32);
     // The commit recovers the estimate (Techno6F9F6E) as the counted visit
     // does. An object no visit writes before its commit reads the same
     // estimate and health there.
+    let actual_health = entity.health.current();
     let recovers = view
         .entities
         .estimated_health_at(slot)
-        .recovers(entity.health.current(), frame);
+        .recovers(actual_health, frame);
+    let recover_health = recovers.then_some(actual_health);
+    let target_check_counted = super::techno_ai::illegal_target_drop_frame(frame)
+        && entity.attack_target.target().is_some();
     // The handler's, the scan's and the recover's writes clear the quiet
     // mark, so the Process that follows reads the body frame counter as a
     // loud object's does.
@@ -383,15 +401,17 @@ fn compute_pre_move_one(
     } else {
         Some(view.entities.body_frame_counter_at(slot).get())
     };
-    let gattling = view
-        .interner
-        .object_type(entity.type_ref(), view.rules)
-        .is_some_and(|object| object.is_gattling);
+    let gattling = view.check_gattling_sound
+        && cached_object
+            .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
+            .is_some_and(|object| object.is_gattling);
     PreMovePlan::SteadyFoot {
         slot,
         entered_quiet,
         newly_steady,
         advance_stage,
+        recover_health,
+        target_check_counted,
         body_frame_before_process,
         gattling,
         move_handler,
@@ -465,13 +485,13 @@ pub(super) fn try_commit_pure_sleeper(
     expected_note: u8,
     category: EntityCategory,
 ) -> bool {
-    if unit_voice_visit_interest.contains(&stable_id) {
+    if !unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id) {
         return false;
     }
     if (radiation_changed || building_placed) && category == EntityCategory::Infantry {
         return false;
     }
-    let Some((actual_slot, _)) = entities.get_at_slot(slot, stable_id) else {
+    let Some(actual_slot) = entities.resolve_slot(Some(slot), stable_id) else {
         return false;
     };
     if entities.sleeps_until_at(actual_slot) != Some((expected_wake_at, expected_note)) {
@@ -508,7 +528,7 @@ pub(super) fn counted_infantry_candidate(
 ) -> Option<MoveCandidate> {
     entities.wake(stable_id);
     entities.fit_to_sleep(stable_id, binary_frame.wrapping_sub(1));
-    let (slot, _) = entities.get_at_slot(slot, stable_id)?;
+    let slot = entities.resolve_slot(Some(slot), stable_id)?;
     Some(MoveCandidate {
         id: stable_id,
         slot,
@@ -560,6 +580,8 @@ pub(super) fn try_commit_pure_steady_foot(
     slot: EntitySlot,
     entered_quiet: bool,
     advance_stage: bool,
+    recover_health: Option<i32>,
+    target_check_counted: bool,
     body_frame_before_process: Option<u32>,
     turn: Option<SteadyTurnCommit<'_>>,
 ) -> Option<MoveCandidate> {
@@ -571,12 +593,12 @@ pub(super) fn try_commit_pure_steady_foot(
     // turn streams the steps' draws would come from the shared table in
     // commit order, not in Logic order: only the serial walk draws so.
     if world_invalidated
-        || unit_voice_visit_interest.contains(&stable_id)
+        || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id))
         || turn.as_ref().is_some_and(|turn| !turn.turn_streams)
     {
         return None;
     }
-    let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
+    let actual_slot = entities.resolve_slot(Some(slot), stable_id)?;
     if !entities.is_steady_at(actual_slot) {
         return None;
     }
@@ -619,12 +641,20 @@ pub(super) fn try_commit_pure_steady_foot(
         }
         _ => None,
     };
-    if super::steady_ai::counted_target_check(entities, binary_frame, stable_id) {
+    if target_check_counted {
         idle_sleep.steady_target_checks += 1;
     }
-    // The estimate's recover (Techno6F9F6E), which wakes the object when it
-    // moves the estimate, then the counter and the stage clock.
-    if entities.recover_estimated_health_at_slot(actual_slot, stable_id, binary_frame) {
+    // The estimate's recover (Techno6F9F6E), which clears resting marks when
+    // it moves the estimate, then the counter and the stage clock — all in
+    // dense SoA columns without loading the cold `GameEntity`.
+    if let Some(actual_health) = recover_health
+        && entities.apply_estimated_health_recover_at_slot(
+            actual_slot,
+            stable_id,
+            actual_health,
+            binary_frame,
+        )
+    {
         idle_sleep.steady_recovers += 1;
     }
     entities.count_visit_and_tick_stage_at_slot(
@@ -717,6 +747,7 @@ mod tests {
             radiation: &sim.radiation,
             idle_sleep: &sim.idle_sleep,
             scan_batch: sim.scan_batch.as_ref(),
+            check_gattling_sound: true,
             rules,
             dummy,
         }
@@ -858,6 +889,8 @@ mod tests {
             entered_quiet,
             newly_steady: false,
             advance_stage,
+            recover_health,
+            target_check_counted,
             body_frame_before_process,
             gattling: false,
             move_handler: false,
@@ -871,10 +904,8 @@ mod tests {
         let before_visits = sim
             .substrate
             .entities
-            .get(tank)
-            .expect("tank")
-            .mission
-            .ai_counter();
+            .mission_ai_counter(tank)
+            .expect("tank");
         let candidate = try_commit_pure_steady_foot(
             &mut sim.substrate.entities,
             &sim.bombs,
@@ -886,6 +917,8 @@ mod tests {
             planned_slot,
             entered_quiet,
             advance_stage,
+            recover_health,
+            target_check_counted,
             body_frame_before_process,
             None,
         )
@@ -894,10 +927,8 @@ mod tests {
         let after_visits = sim
             .substrate
             .entities
-            .get(tank)
-            .expect("tank")
-            .mission
-            .ai_counter();
+            .mission_ai_counter(tank)
+            .expect("tank");
         assert_eq!(after_visits, before_visits + 1);
 
         // Even if a pre-pass system (e.g. `team_ai`) wakes `tank` via `get_mut`,
@@ -951,6 +982,8 @@ mod tests {
                 tank,
                 slot,
                 false,
+                false,
+                None,
                 false,
                 Some(0),
                 None,
@@ -1198,6 +1231,8 @@ mod tests {
                 target,
                 slot,
                 false,
+                false,
+                None,
                 false,
                 Some(0),
                 None,

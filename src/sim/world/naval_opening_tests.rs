@@ -61,9 +61,7 @@ fn yard_fixture(rules: &RuleSet, name: &str, water: bool) -> (Simulation, u64) {
     );
     sim.substrate
         .entities
-        .get_mut(id)
-        .unwrap()
-        .finish_building_construction_for_test();
+        .finish_building_construction_for_test(id);
     assert_eq!(
         sim.substrate.entities.get(id).unwrap().archive_target(),
         None

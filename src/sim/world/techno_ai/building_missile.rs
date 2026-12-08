@@ -121,9 +121,9 @@ pub(super) fn mission_missile(
     let now = sim.session.binary_frame() as i32;
     let mut warning = None;
     if status == 0 {
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        if let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
             entity.mission_leaf.set_building_ready_latch(0);
-            entity.begin_building_body(BuildingBodyMode::Active, now);
+            entity.begin_building_body(stage, BuildingBodyMode::Active, now);
             entity.mission.set_handler_state(1);
         }
         warning = spawn_warning(
@@ -154,10 +154,10 @@ pub(super) fn mission_missile(
     match status {
         0..=2 => {
             if status <= 1
-                && let Some(entity) = sim.substrate.entities.get_mut(id)
+                && let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(id)
                 && entity.building_ready_latch() != 0
             {
-                entity.begin_building_body(BuildingBodyMode::Aux1, now);
+                entity.begin_building_body(stage, BuildingBodyMode::Aux1, now);
                 entity.mission.set_handler_state(2);
             }
             if let Some(origin) = launch_missile(
@@ -199,8 +199,8 @@ pub(super) fn mission_missile(
             1
         }
         3 => {
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                entity.begin_building_body(BuildingBodyMode::Aux2, now);
+            if let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
+                entity.begin_building_body(stage, BuildingBodyMode::Aux2, now);
                 entity.mission.set_handler_state(4);
             }
             6
@@ -231,9 +231,7 @@ fn park(
     rules: &RuleSet,
 ) -> i32 {
     let now = binary_frame;
-    if let Some(entity) = entities.get_mut(id) {
-        entity.begin_building_body(BuildingBodyMode::Idle, now as i32);
-    }
+    entities.begin_building_body(id, BuildingBodyMode::Idle, now as i32);
     queue_guard(
         occupancy,
         entities,
