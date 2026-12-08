@@ -252,6 +252,9 @@ ANCHOR = re.compile(r'<a\s+[^>]*id="([^"]+)"', re.I)
 FENCE = re.compile(r"^```", re.M)
 LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 HEAD = re.compile(r"^#{1,6}\s+", re.M)
+# A heading that introduces a Residuals section. Both spellings are listed
+# because Chinese canonical pages and translated headings use "残留".
+RESIDUAL_HEADING = re.compile(r"(?i)residual|残留|残渣|遗留")
 
 
 def strip_front(text: str) -> str:
@@ -369,6 +372,25 @@ def clean_inline(s: str) -> str:
     s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
     s = re.sub(r"[*_`]", "", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+def residual_headings(body: str) -> list[str]:
+    """Headings that introduce a Residuals section, without code-fence false hits."""
+    headings = []
+    in_fence = False
+    for raw in body.splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = re.match(r"^#{1,6}\s+(.*?)\s*$", line)
+        if match:
+            title = clean_inline(match.group(1))
+            if title and RESIDUAL_HEADING.search(title):
+                headings.append(title)
+    return headings
 
 
 def plain_summary(md: str) -> str:
@@ -568,6 +590,7 @@ def analyse(path: Path):
         "fm": text.startswith("---\n"),
         "updated": updated,
         "support": parse_support(text),
+        "residuals": residual_headings(body),
     }
 
 
@@ -644,6 +667,7 @@ def main():
     docs = []
     by_rel = {}
     support_by_base = {}
+    residual_by_base = {}
     for rel, p in canon:
         meta = analyse(p)
         target, pillar = target_of(rel)
@@ -673,6 +697,9 @@ def main():
                     break
         if support:
             support_by_base[base] = support
+        residuals = meta["residuals"]
+        if residuals:
+            residual_by_base[base] = residuals
         doc = {
             "id": len(docs),
             "path": rel,
@@ -693,6 +720,7 @@ def main():
             "langs": langs,
             "defaultLang": src_lang,
             "support": support,
+            "residuals": residuals,
         }
         docs.append(doc)
         by_rel[rel] = doc
@@ -750,6 +778,7 @@ def main():
             "headings": meta["headings"], "outlinks": 0, "content": None,
             "inbound": 0, "inboundFrom": [], "langs": family, "defaultLang": lang,
             "support": support,
+            "residuals": residual_by_base.get(base, []),
         })
         by_rel[rel] = docs[-1]
 
@@ -806,6 +835,7 @@ def main():
         entry = baseline.get(rel) if lang != "en" else None
         base = info[1] if info else (rel[3:] if rel.startswith("en/") else rel)
         support = meta["support"] or support_by_base.get(base, [])
+        residuals = residual_by_base.get(base, [])
         stale = False
         if entry and src_path:
             src_file = ROOT / "en" / src_path
@@ -850,6 +880,8 @@ def main():
                 "structDetail": struct_detail,
                 "stale": stale,
                 "baseline": bool(entry),
+                "residual": len(residuals),
+                "residualHeadings": residuals,
                 "sourceHash": entry.get("sourceHash", "") if entry else "",
                 "warnStruct": False,
                 "issues": issues,
@@ -1003,6 +1035,7 @@ def main():
             "english": sum(1 for r in records if r["lang"] == "en"),
             "translations": sum(1 for r in records if r["lang"] != "en"),
             "stale": sum(1 for r in records if r["health"]["stale"]),
+            "residual": sum(1 for r in records if r["health"]["residual"]),
             "baseline": TODAY,
             "baselineEntries": len(baseline),
         },
