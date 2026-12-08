@@ -7,7 +7,6 @@ Run from anywhere inside the vera20k repo:
 Uses `gh api graphql` and prints:
   - Total merged/open PR counts
   - Any merged or open PR GitHub logins missing from `creditsData.ts`
-  - Current open PRs per contributor (to keep `workingOn` fresh)
 """
 from __future__ import annotations
 
@@ -111,11 +110,6 @@ def main() -> int:
         for login, prs in missing_open:
             sample = "; ".join(f"#{p['number']} {p['title']}" for p in prs)
             print(f"  - {login}: {sample}")
-
-    print("\nCurrent open PRs (for refreshing workingOn):")
-    for login, prs in sorted(open_by_author.items()):
-        for p in prs:
-            print(f"  - {login}: #{p['number']} {p['title']}")
 
     return 0
 

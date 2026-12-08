@@ -1940,21 +1940,6 @@ body.credits-roll-active #orbital-scrim {
   color: #c8e3fc;
 }
 
-.credits-working-on {
-  margin-top: 0.45rem;
-  padding-top: 0.4rem;
-  border-top: 1px solid rgba(86, 168, 255, 0.16);
-  font-size: 0.74rem;
-  line-height: 1.45;
-  color: #fde68a;
-}
-
-.credits-working-on-label {
-  font-weight: 700;
-  color: #fbbf24;
-  margin-right: 0.25rem;
-}
-
 .credits-upstream-list {
   display: flex;
   flex-direction: column;

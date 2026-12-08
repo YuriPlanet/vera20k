@@ -883,11 +883,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
                 )}</div>
                 <div class="text-[11px] text-[#8ab2dc]">${esc(
                   L(
-                    'Watch the live orbital credits roll — every VERA20K contributor, active projects, Ares, Phobos, Kratos PP, NPatch, and soundtrack credits.',
-                    '观看轨道地球滚动制作人员名单 — 收录全部 VERA20K 贡献者、进行中项目以及 Ares、Phobos、Kratos PP、NPatch 与配乐署名。',
-                    'Sieh dir den orbitalen Abspann an — alle VERA20K-Mitwirkenden, aktive Arbeiten sowie Ares-, Phobos-, Kratos-PP-, NPatch- und Musik-Credits.',
-                    'รับชมเครดิตเหนือวงโคจร — รวมผู้ร่วมพัฒนา VERA20K ทุกคน งานที่กำลังทำ พร้อมเครดิต Ares, Phobos, Kratos PP, NPatch และเพลงประกอบ',
-                    'Xem danh sách đóng góp quỹ đạo — mọi thành viên VERA20K, phần việc đang làm cùng ghi công Ares, Phobos, Kratos PP, NPatch và nhạc nền.'
+                    'Watch the live orbital credits roll — every VERA20K contributor, plus Ares, Phobos, Kratos PP, NPatch, and soundtrack credits.',
+                    '观看轨道地球滚动制作人员名单 — 收录全部 VERA20K 贡献者，以及 Ares、Phobos、Kratos PP、NPatch 与配乐署名。',
+                    'Sieh dir den orbitalen Abspann an — alle VERA20K-Mitwirkenden sowie Ares-, Phobos-, Kratos-PP-, NPatch- und Musik-Credits.',
+                    'รับชมเครดิตเหนือวงโคจร — รวมผู้ร่วมพัฒนา VERA20K ทุกคน พร้อมเครดิต Ares, Phobos, Kratos PP, NPatch และเพลงประกอบ',
+                    'Xem danh sách đóng góp quỹ đạo — mọi thành viên VERA20K cùng ghi công Ares, Phobos, Kratos PP, NPatch và nhạc nền.'
                   )
                 )}</div>
               </div>
