@@ -356,6 +356,21 @@ pub(crate) fn hd_art_on(
     crate::render::hd_switch::env_override().unwrap_or((settings.hd_art_on(), false))
 }
 
+/// Android: whether the original sidebar's touch controls play
+/// (`input::touch_sidebar`): a match on the original sidebar, the Touch
+/// Controls HUD off, no menu over it and no replay.
+#[cfg(target_os = "android")]
+pub(crate) fn touch_sidebar_playing(
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> bool {
+    !crate::app::mobile_hud::active()
+        && frontend.screen == crate::ui::game_screen::GameScreen::InGame
+        && match_state.sim_runtime.runtime().is_some()
+        && !match_state.match_presentation.in_game_menu.is_open()
+        && !match_state.match_diagnostics.is_replay_playback()
+}
+
 /// [`sidebar_frame`] for a frame of `width` x `height`. Captures take their
 /// own size (`CapturePresentation`), Normal unless the profile says.
 pub(crate) fn sidebar_frame_for(
