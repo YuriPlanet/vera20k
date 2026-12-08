@@ -150,6 +150,11 @@ pub(crate) fn trace_fire_visits<T>(run: impl FnOnce() -> T) -> (T, Vec<serde_jso
     (result, trace)
 }
 
+/// Whether a test comparison currently has a fire-visit trace observer installed.
+pub(crate) fn is_observing_fire_visit() -> bool {
+    FIRE_VISIT_TRACE.with_borrow(|trace| trace.is_some())
+}
+
 /// Snapshot only when a comparison installed the observer. Ordinary tests and
 /// the production build pay no actor-serialization or RNG-copy cost.
 pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {

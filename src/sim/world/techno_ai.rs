@@ -55,6 +55,8 @@ mod target_scan;
 pub(crate) use mission_handlers::dispatch_foot_mission;
 pub(crate) use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
+pub(in crate::sim::world) use mission_handlers::SteadyHandler;
+pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub(crate) use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;

@@ -130,6 +130,7 @@ pub(super) use receiver_fixture_gates::{
 pub(crate) use receiver_radiation::apply_building_radiation;
 pub(crate) use receiver_radiation::apply_foot_radiation;
 pub(crate) use receiver_radiation::foot_radiation_could_apply;
+pub(crate) use receiver_radiation::radiation_reaches_building;
 pub(crate) use receiver_radiation::radiation_reaches_foot;
 
 impl Simulation {

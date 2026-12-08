@@ -17,16 +17,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
+use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
+use crate::sim::ares_firestorm::{FirestormHouses, ares_foot_firestorm_could_apply};
 use crate::sim::bomb::BombList;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::world_receiver::foot_radiation_could_apply;
+use crate::sim::combat::world_receiver::{foot_radiation_could_apply, radiation_reaches_building};
 use crate::sim::entity_store::{EntitySlot, EntityStore};
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::mission::MissionType;
+use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::rate_epilogue;
 use crate::sim::movement::air_movement::is_high_flying;
 use crate::sim::movement::parallel_pass::MoveCandidate;
@@ -47,13 +50,48 @@ use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::world::steady_ai::{
-    passive_block_due, steady_candidate, steady_move_handler, steady_visit_acts,
-};
+use crate::sim::world::steady_ai::{passive_block_due, steady_candidate, steady_visit_acts};
 use crate::sim::world::techno_ai::{
-    PassiveScanWorld, ScanBatch, commit_empty_passive_scan, passive_scan_finds_nothing,
+    PassiveScanWorld, ScanBatch, SteadyHandler, commit_empty_passive_scan,
+    passive_scan_finds_nothing, steady_due_handler,
 };
 use crate::sim::world::turn_streams::{enter_turn_stream, leave_turn_stream};
+
+/// Bitflags recording which external Phase 1 world mutations can invalidate a
+/// planned `PreMovePlan::SteadyFoot` commit.
+pub(super) const DEP_HAS_TARGET: u8 = 1 << 0;
+pub(super) const DEP_HAS_QUEUED: u8 = 1 << 1;
+pub(super) const DEP_HURT: u8 = 1 << 2;
+pub(super) const DEP_ON_BRIDGE: u8 = 1 << 3;
+
+/// Narrowed Phase 1 world invalidation flags sampled before committing one
+/// `PreMovePlan::SteadyFoot`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Phase1WorldInvalidation {
+    pub(super) radiation_changed: bool,
+    pub(super) ownership_changed: bool,
+    pub(super) bridge_state_changed: bool,
+    pub(super) building_entries_changed: bool,
+    pub(super) destroyed_structure: bool,
+    pub(super) house_heal_due: bool,
+    pub(super) firestorm_active: bool,
+}
+
+/// Read-only world references needed only on the rare fallback path where
+/// `radiation_changed` or `firestorm_active` flipped during Phase 1's serial
+/// walk, so we check per-entity radiation/firestorm instead of waking every
+/// steady Foot on the map.
+pub(super) struct Phase1EnvCheck<'a> {
+    pub(super) occupancy: &'a OccupancyGrid,
+    pub(super) voxel_anims: &'a VoxelAnimStore,
+    pub(super) interner: &'a StringInterner,
+    pub(super) terrain_objects: &'a TerrainObjectStore,
+    pub(super) receiver_fixture: &'a ReceiverFixture,
+    pub(super) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
+    pub(super) radiation: &'a RadiationState,
+    pub(super) ares_firestorm: &'a FirestormHouses,
+    pub(super) rules: &'a RuleSet,
+}
 
 /// Narrow read-only component snapshot for parallel Phase 1 pre-movement AI
 /// admission. Holds zero `&Simulation` references.
@@ -82,6 +120,10 @@ pub(super) struct PreMoveView<'a> {
     pub(super) planning: &'a PlanningState,
     pub(super) receiver_fixture: &'a ReceiverFixture,
     pub(super) radiation: &'a RadiationState,
+    pub(super) ares_firestorm: &'a FirestormHouses,
+    pub(super) ext_modules: &'a ExtModules,
+    pub(super) module_mission_step_active: bool,
+    pub(super) overlay_registry: Option<&'a OverlayTypeRegistry>,
     pub(super) idle_sleep: &'a IdleSleep,
     /// The pass's batched scan answers (`techno_ai::scan_batch`), which a
     /// due passive scan's plan reads.
@@ -128,11 +170,11 @@ pub(super) enum PreMovePlan {
         target_check_counted: bool,
         body_frame_before_process: Option<u32>,
         gattling: bool,
-        /// Its mission handler is due and is Move's cadence alone
-        /// ([`steady_move_handler`]): the commit draws the cadence from the
-        /// object's turn stream and arms the dispatch timer, as the visit
-        /// would.
-        move_handler: bool,
+        /// Its due mission handler, if any, when it only arms the dispatch
+        /// timer ([`steady_due_handler`]).
+        due_handler: SteadyHandler,
+        /// Dependency bitmask (`DEP_*`) for narrowed Phase 1 world invalidation.
+        plan_deps: u8,
         /// Its passive block is due and its scan finds nothing
         /// ([`passive_scan_finds_nothing`]): the commit takes the pass's
         /// answer, stamps, draws the jitter after any cadence and arms the
@@ -196,15 +238,26 @@ fn compute_pre_move_one(
             && match category {
                 EntityCategory::Structure => {
                     power_note(view.power_states, frame, view.entities.owner_at(slot)) == note
+                        && !radiation_reaches_building(
+                            view.entities,
+                            view.interner,
+                            view.receiver_fixture,
+                            view.radiation,
+                            frame,
+                            view.rules,
+                            stable_id,
+                        )
                 }
                 EntityCategory::Infantry => !infantry_disturbed(
                     view.occupancy,
                     view.entities,
                     view.voxel_anims,
+                    view.interner,
                     view.terrain_objects,
                     view.receiver_fixture,
                     view.resolved_terrain,
                     view.radiation,
+                    view.ares_firestorm,
                     frame,
                     stable_id,
                     view.rules,
@@ -276,12 +329,47 @@ fn compute_pre_move_one(
     {
         return PreMovePlan::Deferred;
     }
-    // A due handler that only draws Move's cadence is planned with the
-    // visit; any other due handler sends the object to the serial walk.
-    let move_handler = entity.mission_handler_due(frame);
-    if move_handler && (serial_handler || !steady_move_handler(entity)) {
-        return PreMovePlan::Deferred;
-    }
+    // A due handler that only arms the dispatch timer (Move, Guard/Sticky, or
+    // no-op Attack) is planned with the visit; any other due handler sends the
+    // object to the serial walk.
+    let due_handler = if entity.mission_handler_due(frame) {
+        if serial_handler {
+            return PreMovePlan::Deferred;
+        }
+        let Some(object) =
+            cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
+        else {
+            return PreMovePlan::Deferred;
+        };
+        cached_object = Some(object);
+        let Some(handler) = steady_due_handler(
+            view.playfield_bounds,
+            view.occupancy,
+            view.entities,
+            view.voxel_anims,
+            view.interner,
+            view.type_tech_levels,
+            view.terrain_objects,
+            view.session,
+            view.alliances,
+            view.houses,
+            view.zone_grid,
+            view.resolved_terrain,
+            view.overlay_grid,
+            view.ext_modules,
+            view.module_mission_step_active,
+            view.overlay_registry,
+            entity,
+            object,
+            stable_id,
+            view.rules,
+        ) else {
+            return PreMovePlan::Deferred;
+        };
+        handler
+    } else {
+        SteadyHandler::None
+    };
     // No pending voices here, as for the sleeper above: the commit falls
     // back for them.
     if steady_visit_acts(
@@ -345,7 +433,17 @@ fn compute_pre_move_one(
     {
         return PreMovePlan::Deferred;
     }
-    if view.rules.ares() {
+    if view.rules.ares()
+        && ares_foot_firestorm_could_apply(
+            view.occupancy,
+            view.entities,
+            view.interner,
+            view.resolved_terrain,
+            view.ares_firestorm,
+            stable_id,
+            view.rules,
+        )
+    {
         return PreMovePlan::Deferred;
     }
     if !entered_quiet && entity.mission_leaf.foot_idle_entry_latch() != 0 {
@@ -390,17 +488,25 @@ fn compute_pre_move_one(
         .estimated_health_at(slot)
         .recovers(actual_health, frame);
     let recover_health = recovers.then_some(actual_health);
-    let target_check_counted = super::techno_ai::illegal_target_drop_frame(frame)
-        && entity.attack_target.target().is_some();
+    let has_target = entity.attack_target.target().is_some();
+    let target_check_counted = super::techno_ai::illegal_target_drop_frame(frame) && has_target;
+    let object_strength = cached_object
+        .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
+        .map_or(i32::MAX, |object| object.strength);
+    let plan_deps = (u8::from(has_target) * DEP_HAS_TARGET)
+        | (u8::from(entity.mission.queued() != MissionId::NONE) * DEP_HAS_QUEUED)
+        | (u8::from(actual_health < object_strength) * DEP_HURT)
+        | (u8::from(entity.on_bridge()) * DEP_ON_BRIDGE);
     // The handler's, the scan's and the recover's writes clear the quiet
     // mark, so the Process that follows reads the body frame counter as a
     // loud object's does.
-    let body_frame_before_process = if entered_quiet && !move_handler && !passive_scan && !recovers
-    {
-        None
-    } else {
-        Some(view.entities.body_frame_counter_at(slot).get())
-    };
+    let body_frame_before_process =
+        if entered_quiet && matches!(due_handler, SteadyHandler::None) && !passive_scan && !recovers
+        {
+            None
+        } else {
+            Some(view.entities.body_frame_counter_at(slot).get())
+        };
     let gattling = view.check_gattling_sound
         && cached_object
             .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
@@ -414,7 +520,8 @@ fn compute_pre_move_one(
         target_check_counted,
         body_frame_before_process,
         gattling,
-        move_handler,
+        due_handler,
+        plan_deps,
         passive_scan,
     }
 }
@@ -471,6 +578,7 @@ const fn serial_passive_scan() -> bool {
 /// Apply one validated `PreMovePlan::SleepCounted` directly at its slot when no
 /// earlier deferred Phase 1 turn disturbed it. Returns `true` if handled purely,
 /// or `false` if the caller must fall back to serial `visit_live_object`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn try_commit_pure_sleeper(
     entities: &mut EntityStore,
     power_states: &PowerStates,
@@ -478,6 +586,7 @@ pub(super) fn try_commit_pure_sleeper(
     idle_sleep: &mut IdleSleep,
     binary_frame: u32,
     radiation_changed: bool,
+    phobos_rules: bool,
     building_placed: bool,
     stable_id: u64,
     slot: EntitySlot,
@@ -489,6 +598,9 @@ pub(super) fn try_commit_pure_sleeper(
         return false;
     }
     if (radiation_changed || building_placed) && category == EntityCategory::Infantry {
+        return false;
+    }
+    if radiation_changed && phobos_rules && category == EntityCategory::Structure {
         return false;
     }
     let Some(actual_slot) = entities.resolve_slot(Some(slot), stable_id) else {
@@ -545,43 +657,28 @@ pub(super) struct SteadyTurnCommit<'a> {
     pub(super) scenario_rng: &'a mut SimRng,
     pub(super) turn_streams: bool,
     pub(super) rules: &'a RuleSet,
-    /// The plan carries the due Move handler.
-    pub(super) move_handler: bool,
+    /// The due handler planned for this steady Foot (or `SteadyHandler::None`).
+    pub(super) due_handler: SteadyHandler,
     /// The plan carries the due passive block's empty scan.
     pub(super) passive_scan: Option<PassiveScanWorld<'a>>,
 }
 
-/// Apply one validated `PreMovePlan::SteadyFoot` directly at its slot when no
-/// earlier deferred Phase 1 turn mutated or woke it. Returns `Some(MoveCandidate)`
-/// if handled purely, or `None` if the caller must fall back to serial
-/// `visit_live_object`. After `Some`, the caller makes a Gattling's sound
-/// step ([`super::steady_ai::steady_gattling_sound_at`]), which the counted
-/// visit still makes.
-///
-/// With `turn`, the steps the plan carries run too, as the full visit runs
-/// them, their draws from the object's own turn stream, which starts afresh
-/// at each of the object's turns in the phase, so each draw is the one its
-/// serial visit would make: the due Move handler
-/// (`techno_ai::dispatch_foot_mission`), Move's cadence and the dispatch
-/// timer armed from this frame; then the passive block, whose scan takes the
-/// pass's answer first. An answer that no longer holds is taken all the same
-/// and the visit falls back, so it scans live, as its own take would have
-/// left it. Those writes hand the object out, which clears its quiet and
-/// steady marks as the full visit's writes do, and the visit counts as run,
-/// not as a steady visit counted.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn try_commit_pure_steady_foot(
     entities: &mut EntityStore,
     bombs: &BombList,
     unit_voice_visit_interest: &BTreeSet<u64>,
     idle_sleep: &mut IdleSleep,
     binary_frame: u32,
-    world_invalidated: bool,
+    invalidation: Phase1WorldInvalidation,
+    env: Option<&Phase1EnvCheck<'_>>,
     stable_id: u64,
     slot: EntitySlot,
     entered_quiet: bool,
     advance_stage: bool,
     recover_health: Option<i32>,
     target_check_counted: bool,
+    plan_deps: u8,
     body_frame_before_process: Option<u32>,
     turn: Option<SteadyTurnCommit<'_>>,
 ) -> Option<MoveCandidate> {
@@ -589,18 +686,84 @@ pub(super) fn try_commit_pure_steady_foot(
         entities.wake(stable_id);
         return None;
     }
-    // A pending voice is heard only by its own peer's full visit. Without
-    // turn streams the steps' draws would come from the shared table in
-    // commit order, not in Logic order: only the serial walk draws so.
-    if world_invalidated
+    // Narrowed world invalidation: only fall back when a world change earlier
+    // in this Phase 1 pass could actually alter what this Foot's plan read.
+    let deps_invalidated = (invalidation.ownership_changed
+        && (plan_deps & (DEP_HAS_TARGET | DEP_HAS_QUEUED | DEP_HURT)) != 0)
+        || (invalidation.bridge_state_changed
+            && (plan_deps & (DEP_ON_BRIDGE | DEP_HAS_TARGET | DEP_HAS_QUEUED)) != 0)
+        || (invalidation.house_heal_due
+            && (invalidation.building_entries_changed || invalidation.destroyed_structure)
+            && (plan_deps & DEP_HURT) != 0);
+    if deps_invalidated
         || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id))
-        || turn.as_ref().is_some_and(|turn| !turn.turn_streams)
+        || turn.as_ref().is_some_and(|turn| {
+            !turn.turn_streams
+                && (turn.passive_scan.is_some()
+                    || matches!(turn.due_handler, SteadyHandler::Cadence { .. }))
+        })
+    {
+        return None;
+    }
+    if invalidation.radiation_changed {
+        let Some(env) = env else {
+            return None;
+        };
+        if foot_radiation_could_apply(
+            entities,
+            env.voxel_anims,
+            env.terrain_objects,
+            env.receiver_fixture,
+            env.resolved_terrain,
+            env.radiation,
+            binary_frame,
+            env.rules,
+            stable_id,
+        ) {
+            return None;
+        }
+    }
+    if invalidation.firestorm_active
+        && let Some(env) = env
+        && env.rules.ares()
+        && ares_foot_firestorm_could_apply(
+            env.occupancy,
+            entities,
+            env.interner,
+            env.resolved_terrain,
+            env.ares_firestorm,
+            stable_id,
+            env.rules,
+        )
     {
         return None;
     }
     let actual_slot = entities.resolve_slot(Some(slot), stable_id)?;
     if !entities.is_steady_at(actual_slot) {
         return None;
+    }
+    if let Some(turn_ref) = turn.as_ref() {
+        let (target_id, reads_approach) = match turn_ref.due_handler {
+            SteadyHandler::None => (None, false),
+            SteadyHandler::FixedDelay { target_id, .. } => (target_id, false),
+            SteadyHandler::Cadence {
+                target_id,
+                reads_approach,
+                ..
+            } => (target_id, reads_approach),
+        };
+        if reads_approach
+            && (invalidation.building_entries_changed
+                || invalidation.destroyed_structure
+                || invalidation.bridge_state_changed)
+        {
+            return None;
+        }
+        if let Some(tid) = target_id
+            && (entities.written_this_pass(tid) || !entities.contains(tid))
+        {
+            return None;
+        }
     }
     let mut turn = turn;
     let scan = match turn.as_mut() {
@@ -666,7 +829,7 @@ pub(super) fn try_commit_pure_steady_foot(
         scenario_rng,
         turn_streams,
         rules,
-        move_handler,
+        due_handler,
         ..
     }) = turn
     else {
@@ -678,16 +841,36 @@ pub(super) fn try_commit_pure_steady_foot(
             body_frame_before_process,
         });
     };
-    enter_turn_stream(scenario_rng, turn_streams, stable_id);
-    if move_handler {
-        let delay = rate_epilogue(rules, MissionType::Move, scenario_rng);
-        // The slot was just read: the hand-out finds the object.
-        if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
-            entity
-                .mission
-                .write_dispatch_epilogue(binary_frame as i32, delay);
+    let draws_rng =
+        scan.is_some() || matches!(due_handler, SteadyHandler::Cadence { .. });
+    if draws_rng {
+        enter_turn_stream(scenario_rng, turn_streams, stable_id);
+    }
+    match due_handler {
+        SteadyHandler::None => {}
+        SteadyHandler::FixedDelay { delay, .. } => {
+            if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
+                entity
+                    .mission
+                    .write_dispatch_epilogue(binary_frame as i32, delay);
+            }
+            idle_sleep.steady_move_handlers += 1;
         }
-        idle_sleep.steady_move_handlers += 1;
+        SteadyHandler::Cadence {
+            mission,
+            half_cadence,
+            ..
+        } => {
+            let cadence = rate_epilogue(rules, mission, scenario_rng);
+            let delay = if half_cadence { cadence / 2 } else { cadence };
+            // The slot was just read: the hand-out finds the object.
+            if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
+                entity
+                    .mission
+                    .write_dispatch_epilogue(binary_frame as i32, delay);
+            }
+            idle_sleep.steady_move_handlers += 1;
+        }
     }
     if let Some(outcome) = scan {
         commit_empty_passive_scan(
@@ -700,7 +883,9 @@ pub(super) fn try_commit_pure_steady_foot(
         );
         idle_sleep.steady_scans += 1;
     }
-    leave_turn_stream(scenario_rng, turn_streams, stable_id);
+    if draws_rng {
+        leave_turn_stream(scenario_rng, turn_streams, stable_id);
+    }
     Some(MoveCandidate {
         id: stable_id,
         slot: actual_slot,
@@ -745,6 +930,12 @@ mod tests {
             planning: &sim.planning,
             receiver_fixture: &sim.receiver_fixture,
             radiation: &sim.radiation,
+            ares_firestorm: &sim.ares_firestorm,
+            ext_modules: &sim.ext_modules,
+            module_mission_step_active: sim
+                .trigger_runtime
+                .module_decides(vera20k_wasm_ext::decide::EVENT_MISSION_STEP),
+            overlay_registry: None,
             idle_sleep: &sim.idle_sleep,
             scan_batch: sim.scan_batch.as_ref(),
             check_gattling_sound: true,
@@ -805,6 +996,7 @@ mod tests {
             sim.session.binary_frame(),
             false,
             false,
+            false,
             bld,
             slot,
             50,
@@ -822,6 +1014,7 @@ mod tests {
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
             sim.session.binary_frame(),
+            false,
             false,
             false,
             bld,
@@ -893,7 +1086,8 @@ mod tests {
             target_check_counted,
             body_frame_before_process,
             gattling: false,
-            move_handler: false,
+            due_handler: SteadyHandler::None,
+            plan_deps,
             passive_scan: false,
         } = plans[0]
         else {
@@ -912,13 +1106,15 @@ mod tests {
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
             frame,
-            false,
+            Phase1WorldInvalidation::default(),
+            None,
             tank,
             planned_slot,
             entered_quiet,
             advance_stage,
             recover_health,
             target_check_counted,
+            plan_deps,
             body_frame_before_process,
             None,
         )
@@ -978,13 +1174,15 @@ mod tests {
                 &sim.unit_voice_visit_interest,
                 &mut sim.idle_sleep,
                 sim.session.binary_frame(),
-                false,
+                Phase1WorldInvalidation::default(),
+                None,
                 tank,
                 slot,
                 false,
                 false,
                 None,
                 false,
+                0,
                 Some(0),
                 None,
             )
@@ -1024,6 +1222,7 @@ mod tests {
             frame,
             true,
             false,
+            false,
             inf,
             inf_slot,
             wake_at,
@@ -1038,6 +1237,7 @@ mod tests {
             &mut sim.idle_sleep,
             frame,
             false,
+            false,
             true,
             inf,
             inf_slot,
@@ -1045,7 +1245,7 @@ mod tests {
             0,
             EntityCategory::Infantry,
         ));
-        // Neither disturbs a sleeping Structure whose power_note matches.
+        // Neither disturbs a sleeping Structure whose power_note matches (non-Phobos).
         assert!(try_commit_pure_sleeper(
             &mut sim.substrate.entities,
             &sim.power_states,
@@ -1053,6 +1253,7 @@ mod tests {
             &mut sim.idle_sleep,
             frame,
             true,
+            false,
             true,
             bld,
             bld_slot,
@@ -1151,29 +1352,64 @@ mod tests {
     }
 
     #[test]
-    fn parallel_phase1_defers_under_ares_rules() {
+    fn parallel_phase1_runs_ordinary_units_under_ares_and_defers_only_affected_single_object() {
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[General]\nAres=yes\n\
-             [VehicleTypes]\n0=MTNK\n\
+             [VehicleTypes]\n0=MTNK\n1=LTNK\n\
              [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [LTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nAlphaImage=ALPHALGT\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
         ))
         .expect("parse ares rules");
         assert!(rules.ares());
         let mut sim = rival_arena(&rules, 0x36);
-        let tank = sim
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.sleep_idle_objects(true);
+        let plain = sim
             .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
-            .expect("spawn tank");
-        sim.substrate.entities.set_steady(tank);
+            .expect("spawn plain tank");
+        let alpha = sim
+            .spawn_object("LTNK", "Americans", 14, 12, 0, &rules)
+            .expect("spawn alpha tank");
+        for _ in 0..8 {
+            sim.advance_app_frame(
+                &[],
+                &rules,
+                33,
+                crate::sim::world::TickLane::Ordinary,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("frame advances");
+            if sim.substrate.entities.is_steady(plain) {
+                break;
+            }
+        }
+        assert!(
+            sim.substrate.entities.is_steady(plain),
+            "ordinary Ares unit must become steady in parallel Phase 1"
+        );
+        assert!(
+            !sim.substrate.entities.is_steady(alpha),
+            "AlphaImage Ares unit must defer individually rather than becoming steady"
+        );
         let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
         );
         let view = make_view(&sim, &rules, &dummy);
-        assert!(matches!(
-            compute_pre_move_batch(&view, &[tank])[0],
-            PreMovePlan::Deferred
-        ));
+        let plans = compute_pre_move_batch(&view, &[plain, alpha]);
+        assert!(
+            matches!(plans[0], PreMovePlan::SteadyFoot { .. }),
+            "ordinary unit under Ares=yes must run in parallel Phase 1, got {:?}",
+            plans[0]
+        );
+        assert!(
+            matches!(plans[1], PreMovePlan::Deferred),
+            "AlphaImage unit under Ares=yes must defer individually, got {:?}",
+            plans[1]
+        );
     }
 
     #[test]
@@ -1227,13 +1463,15 @@ mod tests {
                 &sim.unit_voice_visit_interest,
                 &mut sim.idle_sleep,
                 sim.session.binary_frame(),
-                false,
+                Phase1WorldInvalidation::default(),
+                None,
                 target,
                 slot,
                 false,
                 false,
                 None,
                 false,
+                0,
                 Some(0),
                 None,
             )
@@ -1242,6 +1480,185 @@ mod tests {
         assert!(
             !sim.substrate.entities.is_steady_at(slot),
             "try_commit_pure_steady_foot must wake bombed unit before serial fallback"
+        );
+    }
+
+    #[test]
+    fn narrowed_world_invalidation_keeps_unaffected_steady_foot_pure() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x38);
+        sim.sleep_idle_objects(true);
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+            .expect("spawn tank");
+        sim.substrate.entities.set_steady(tank);
+        let slot = sim
+            .substrate
+            .entities
+            .get_in_hot_slot(tank)
+            .expect("slot")
+            .0;
+
+        // Ownership, bridge, and house-heal building changes do NOT invalidate
+        // a full-health targetless ground unit (`plan_deps == 0`).
+        let inv = Phase1WorldInvalidation {
+            radiation_changed: false,
+            ownership_changed: true,
+            bridge_state_changed: true,
+            building_entries_changed: true,
+            destroyed_structure: true,
+            house_heal_due: true,
+            firestorm_active: false,
+        };
+        let committed = try_commit_pure_steady_foot(
+            &mut sim.substrate.entities,
+            &sim.bombs,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            sim.session.binary_frame(),
+            inv,
+            None,
+            tank,
+            slot,
+            false,
+            false,
+            None,
+            false,
+            0,
+            Some(0),
+            None,
+        );
+        assert!(
+            committed.is_some(),
+            "unrelated world changes must not invalidate a targetless full-health ground SteadyFoot"
+        );
+        // Conversely, `DEP_HAS_TARGET` DOES invalidate on `ownership_changed`.
+        let rejected = try_commit_pure_steady_foot(
+            &mut sim.substrate.entities,
+            &sim.bombs,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            sim.session.binary_frame(),
+            Phase1WorldInvalidation {
+                ownership_changed: true,
+                ..Phase1WorldInvalidation::default()
+            },
+            None,
+            tank,
+            slot,
+            false,
+            false,
+            None,
+            false,
+            DEP_HAS_TARGET,
+            Some(0),
+            None,
+        );
+        assert!(
+            rejected.is_none(),
+            "DEP_HAS_TARGET must fall back when ownership changed"
+        );
+    }
+
+    #[test]
+    fn steady_guard_due_handler_commits_rearm_and_cadence_matching_serial() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Guard]\nRate=.010\n\
+             [Attack]\nRate=.010\n\
+             [Warheads]\n0=AP\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Projectiles]\n0=Cannon\n\
+             [Cannon]\nSpeed=40\n\
+             [Weapons]\n0=105mm\n\
+             [105mm]\nDamage=1\nROF=60\nRange=8\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
+             [BuildingTypes]\n0=GAPOWR\n\
+             [GAPOWR]\nStrength=750\nPower=200\nHasStupidGuardMode=yes\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=105mm\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .expect("parse guard/attack rules");
+        let mut sim_par = rival_arena(&rules, 0x39);
+        let mut sim_ser = rival_arena(&rules, 0x39);
+        for sim in [&mut sim_par, &mut sim_ser] {
+            sim.session_mut_for_test()
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            sim.sleep_idle_objects(true);
+            sim.separate_turn_streams(true);
+            // Houses without buildings lose on the first skirmish frame.
+            sim.spawn_object("GAPOWR", "Americans", 4, 4, 0, &rules)
+                .expect("spawn americans power");
+            sim.spawn_object("GAPOWR", "Russians", 20, 20, 0, &rules)
+                .expect("spawn russians power");
+        }
+        let guard_par = sim_par
+            .spawn_object("MTNK", "Americans", 8, 8, 0, &rules)
+            .expect("spawn guard tank");
+        let guard_ser = sim_ser
+            .spawn_object("MTNK", "Americans", 8, 8, 0, &rules)
+            .expect("spawn guard tank");
+        let atk_par = sim_par
+            .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+            .expect("spawn attack tank");
+        let atk_ser = sim_ser
+            .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+            .expect("spawn attack tank");
+        let foe_par = sim_par
+            .spawn_object("MTNK", "Russians", 14, 12, 0, &rules)
+            .expect("spawn foe tank");
+        let foe_ser = sim_ser
+            .spawn_object("MTNK", "Russians", 14, 12, 0, &rules)
+            .expect("spawn foe tank");
+        assert_eq!((guard_par, atk_par, foe_par), (guard_ser, atk_ser, foe_ser));
+        for (sim, atk, foe) in [
+            (&mut sim_par, atk_par, foe_par),
+            (&mut sim_ser, atk_ser, foe_ser),
+        ] {
+            sim.assign_target_represented(
+                atk,
+                Some(crate::sim::combat::TargetKind::Entity(foe)),
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("assign attack target");
+            sim.substrate
+                .entities
+                .get_mut(atk)
+                .unwrap()
+                .mission
+                .set_current_for_test(
+                    MissionId::from_known(crate::sim::mission::MissionType::Attack),
+                    0,
+                );
+        }
+
+        // Run parallel vs serial-handler over 120 frames so both Guard and
+        // Attack dispatches come due repeatedly; verify identical per-frame hashes.
+        for _ in 0..120 {
+            sim_par
+                .advance_app_frame(
+                    &[],
+                    &rules,
+                    33,
+                    crate::sim::world::TickLane::Ordinary,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .expect("par frame");
+            serial_move_handler_for_test(true);
+            let res = sim_ser.advance_app_frame(
+                &[],
+                &rules,
+                33,
+                crate::sim::world::TickLane::Ordinary,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+            serial_move_handler_for_test(false);
+            res.expect("ser frame");
+            assert_eq!(sim_par.state_hash(), sim_ser.state_hash());
+        }
+        assert!(
+            sim_par.steady_move_handlers() > 0,
+            "pure steady Guard/Attack handlers must commit during skirmish frames"
         );
     }
 }

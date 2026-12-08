@@ -56,6 +56,7 @@ pub(crate) use building_coordinate::{factory_exit_track_coordinate, war_factory_
 mod cell_contact;
 mod drive_locomotion;
 mod foot_approach;
+pub(crate) use foot_approach::{ApproachThreatMemoCache, approach_target_is_noop};
 mod foot_coordinate;
 pub(crate) mod foot_mark;
 mod foot_path;
