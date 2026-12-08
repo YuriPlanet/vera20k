@@ -201,6 +201,10 @@ how often each object took the Range, Rate of Fire, HP and Healing crates. A
 `0xECEBF24E` save converts with the option off and no counts, as those games
 played.
 
+Layout `0xCB4F1665` stores VERA's Promotion Upgrades: the match option's factor
+and each object's points and promotions past elite. A `0xCC5E136F` save
+converts with the option off and no progress, as those games played.
+
 Run the menu and compatibility tests with this command.
 
 ```sh
