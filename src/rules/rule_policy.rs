@@ -51,7 +51,7 @@ pub enum DoubleOwnedPolicy {
 
 /// The set of live TeamClass instances that count toward a TeamType's `Max=`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) enum TeamLimitScope {
+pub enum TeamLimitScope {
     AllHouses,
     PerHouse,
 }
@@ -108,6 +108,7 @@ impl RulePolicy {
     const USES_ROOM_OPTIONS: u64 = 1 << 30;
     const USES_CAMPAIGN_DIPLOMACY: u64 = 1 << 31;
     const ALLOWS_MANUAL_ALLIANCES: u64 = 1 << 32;
+    const VERA_COMMANDER_PLAYER_RULES: u64 = 1 << 33;
 
     pub const fn stock_campaign() -> Self {
         Self { flags: 0 }
@@ -137,6 +138,7 @@ impl RulePolicy {
             .with_skips_local_player_authored_buildings(true)
             .with_uses_managed_ai_base(true)
             .with_uses_ai_economy(true)
+            .with_vera_commander_player_rules(true)
             .with_runs_ai_strategy(true)
             .with_uses_house_team_rules(true)
             .with_uses_campaign_discovery(false)
@@ -232,6 +234,16 @@ impl RulePolicy {
 
     pub const fn with_uses_ai_economy(self, enabled: bool) -> Self {
         self.with_flag(Self::USES_AI_ECONOMY, enabled)
+    }
+
+    /// New Brutal VERA games use the player's economy, combat and production
+    /// rules. Older saves and recorded launches retain their original rules.
+    pub const fn vera_commander_player_rules(self) -> bool {
+        self.has_flag(Self::VERA_COMMANDER_PLAYER_RULES)
+    }
+
+    pub const fn with_vera_commander_player_rules(self, enabled: bool) -> Self {
+        self.with_flag(Self::VERA_COMMANDER_PLAYER_RULES, enabled)
     }
 
     /// Run the AI's periodic enemy search and autonomous strategy decisions.
@@ -440,7 +452,7 @@ impl RulePolicy {
 
     /// `Computer_Paranoid @ 0x00501640` can pass the AlliesAllowed gate
     /// when the stock mode's virtual at +4 returns true (0x00501659).
-    pub(crate) const fn paranoid_ignores_allies_allowed(self) -> bool {
+    pub const fn paranoid_ignores_allies_allowed(self) -> bool {
         self.has_flag(Self::PARANOID_IGNORES_ALLIES_ALLOWED)
     }
 
@@ -459,7 +471,7 @@ impl RulePolicy {
     }
 
     /// Add mutual alliances among starting Houses with matching human roles.
-    pub(crate) const fn allies_starting_houses_by_role(self) -> bool {
+    pub const fn allies_starting_houses_by_role(self) -> bool {
         self.has_flag(Self::STARTING_HOUSE_ROLE_ALLIANCES)
     }
 
@@ -469,7 +481,7 @@ impl RulePolicy {
 
     /// Ares RevealHelper (0x100692D5..0x10069315 and 0x10069480)
     /// excludes three map-relative cells in competitive LAN/WOL games.
-    pub(crate) const fn ares_psychic_reveal_exclusions(self) -> bool {
+    pub const fn ares_psychic_reveal_exclusions(self) -> bool {
         self.has_flag(Self::ARES_PSYCHIC_REVEAL_EXCLUSIONS)
     }
 
@@ -479,18 +491,18 @@ impl RulePolicy {
 
     /// `HouseClass::Update @ 0x004F8440` checks the AllowWin count only
     /// in the mode-zero victory arm (`0x004F85F7..0x004F8605`).
-    pub(crate) const fn victory_requires_cleared_allow_win_tags(self) -> bool {
+    pub const fn victory_requires_cleared_allow_win_tags(self) -> bool {
         matches!(self.allow_win_tags(), AllowWinTagsPolicy::RequireClear)
     }
 
     /// Admission of diplomacy and base requests into `Computer_Paranoid @
     /// 0x00501640`. Each caller applies its own House and Rules checks.
-    pub(crate) const fn permits_paranoid_reactions(self) -> bool {
+    pub const fn permits_paranoid_reactions(self) -> bool {
         matches!(self.computer_paranoid(), ComputerParanoidPolicy::React)
     }
 
     /// `TeamTypeClass::Create_Team @ 0x006F09C0` checks mode at 0x006F0A16.
-    pub(crate) const fn team_creation_limit_scope(self) -> TeamLimitScope {
+    pub const fn team_creation_limit_scope(self) -> TeamLimitScope {
         if self.has_flag(Self::TEAM_LIMIT_PER_HOUSE) {
             TeamLimitScope::PerHouse
         } else {
@@ -498,7 +510,7 @@ impl RulePolicy {
         }
     }
 
-    pub(crate) const fn with_team_creation_limit_scope(self, scope: TeamLimitScope) -> Self {
+    pub const fn with_team_creation_limit_scope(self, scope: TeamLimitScope) -> Self {
         self.with_flag(
             Self::TEAM_LIMIT_PER_HOUSE,
             matches!(scope, TeamLimitScope::PerHouse),
@@ -515,7 +527,7 @@ impl RulePolicy {
 
     /// `TeamClass::AI @ 0x006E9140` uses `DissolveUnfilledTeamDelay=` for
     /// never-full empty teams in the nonzero mode arm at `0x006E92AD`.
-    pub(crate) const fn unfilled_team_timeout(self, delay: i32) -> Option<i32> {
+    pub const fn unfilled_team_timeout(self, delay: i32) -> Option<i32> {
         if self.dissolves_unfilled_teams() {
             Some(delay)
         } else {

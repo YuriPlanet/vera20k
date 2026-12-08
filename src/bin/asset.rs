@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! `asset` — headless browser for retail RA2/YR assets, for automated callers.
 //!
 //! Every verb prints JSON to stdout, including failures, so a caller parsing
@@ -34,10 +38,12 @@ fn main() {
     // Logs go to stderr; stdout is reserved for the JSON payload.
     let _ = vera20k::util::logging::init_stderr_logger("warn");
 
-    // Wasm module verbs take their own arguments and need no retail install.
+    // Wasm module and MIX packaging verbs take their own arguments and need no
+    // retail install.
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some((verb, rest)) = argv.split_first()
         && let Some(result) = vera20k::asset_tools::verb_wasm::run(verb, rest)
+            .or_else(|| vera20k::asset_tools::verb_mix::run(verb, rest))
     {
         match result {
             Ok(report) => println!("{report}"),

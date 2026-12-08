@@ -7,7 +7,7 @@
 //! the size of the frame's rect in the window (`ZoomGeometry::frame_size`):
 //! the world camera's zoom is the wheel zoom times the Options scale, and the
 //! UI camera scales frame pixels by the Options scale
-//! (`BatchRenderer::update_match_camera`, `docs/zoom-one-pass.md`). This pass
+//! (`BatchRenderer::update_match_camera`, `docs/en/zoom-one-pass.md`). This pass
 //! holds that composition's depth ([`UpscalePass::depth_view`]) and puts the
 //! finished composition in the window, centred between black bars
 //! ([`UpscalePass::present`]). With the original 4:3 shape the frame is the
@@ -48,16 +48,21 @@ impl UpscalePass {
     /// for.
     pub fn new(gpu: &GpuContext, geometry: ZoomGeometry) -> Self {
         let surface = ScaledSurface::new(
-            &gpu.device,
+            gpu.device(),
             "Zoom",
-            gpu.surface_format,
+            gpu.surface_format(),
             (geometry.src_width, geometry.src_height),
             None,
         );
-        let shrink =
-            ScaledSurface::new(&gpu.device, "Zoom shrink", gpu.surface_format, (1, 1), None);
+        let shrink = ScaledSurface::new(
+            gpu.device(),
+            "Zoom shrink",
+            gpu.surface_format(),
+            (1, 1),
+            None,
+        );
         let (_composition_depth_texture, composition_depth) =
-            create_depth_target(&gpu.device, "Match composition", geometry.frame_size());
+            create_depth_target(gpu.device(), "Match composition", geometry.frame_size());
         let pass = Self {
             surface,
             shrink,
@@ -79,10 +84,10 @@ impl UpscalePass {
             return;
         }
         self.surface
-            .resize(&gpu.device, (geometry.src_width, geometry.src_height));
+            .resize(gpu.device(), (geometry.src_width, geometry.src_height));
         if geometry.frame_size() != self.geometry.frame_size() {
             (self._composition_depth_texture, self.composition_depth) =
-                create_depth_target(&gpu.device, "Match composition", geometry.frame_size());
+                create_depth_target(gpu.device(), "Match composition", geometry.frame_size());
         }
         self.geometry = geometry;
         self.place(gpu);
@@ -118,7 +123,7 @@ impl UpscalePass {
     /// cursor-free composition) the same way. Used only for a requested
     /// screenshot or a modal over it; ordinary frames keep the persistent
     /// bind group.
-    pub(crate) fn draw_texture(
+    pub fn draw_texture(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -132,7 +137,7 @@ impl UpscalePass {
     /// Put `source`, a match composition at the window's pixels (the frame's
     /// rect there), into the window-sized `destination` at the frame's
     /// origin, with black outside it. A whole-pixel copy: nothing resamples.
-    pub(crate) fn present(
+    pub fn present(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         source: &wgpu::Texture,
@@ -166,7 +171,7 @@ impl UpscalePass {
     /// (`screenshot::PresentedFrameCache::encode_previous_composition`). The
     /// copy integrates the window pixels each frame pixel covers; the rest of
     /// `destination` is left as it is.
-    pub(crate) fn shrink(
+    pub fn shrink(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -213,14 +218,14 @@ impl UpscalePass {
     fn place(&self, gpu: &GpuContext) {
         let geometry = self.geometry;
         self.surface.place(
-            &gpu.queue,
+            gpu.queue(),
             (geometry.origin.0 as f32, geometry.origin.1 as f32),
             geometry.scale(),
             geometry.is_sharp(),
         );
         // At 100% (the 4:3 bars only) the shrink is a whole-pixel copy.
         self.shrink.place(
-            &gpu.queue,
+            gpu.queue(),
             (0.0, 0.0),
             1.0 / geometry.scale(),
             geometry.percent == 100,
@@ -250,4 +255,19 @@ fn clear_pass<'e>(
         occlusion_query_set: None,
         multiview_mask: None,
     })
+}
+
+/// A frame rect at `scale` composition pixels per frame pixel, cut to
+/// `target` (the app's `RendererState::frame_to_composition`).
+pub fn scale_frame_rect(
+    scale: f32,
+    (target_width, target_height): (u32, u32),
+    (x, y, width, height): (u32, u32, u32, u32),
+) -> [u32; 4] {
+    let edge = |v: u32, limit: u32| ((v as f32 * scale).round() as u32).min(limit);
+    let left = edge(x, target_width);
+    let top = edge(y, target_height);
+    let right = edge(x.saturating_add(width), target_width);
+    let bottom = edge(y.saturating_add(height), target_height);
+    [left, top, right - left, bottom - top]
 }

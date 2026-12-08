@@ -9,9 +9,8 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::state::PlatformState;
 use crate::rules::ini_parser::IniFile;
@@ -19,11 +18,14 @@ use crate::ui::match_layout::{FILE_NAME, MatchLayoutFile};
 
 /// The player's file in the VERA20k folder, whatever capitals its name has;
 /// `None` in a capture run or without a settings folder.
-fn path(platform: &PlatformState) -> Option<std::path::PathBuf> {
-    if platform.capture_client_size.is_some() {
+fn path(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+) -> Option<std::path::PathBuf> {
+    if platform.capture.running() {
         return None;
     }
-    let dir = platform.game_config.as_ref()?.paths.settings_dir();
+    let dir = config.game_config()?.paths.settings_dir();
     Some(
         crate::util::case_insensitive_path::find(dir, FILE_NAME)
             .unwrap_or_else(|| dir.join(FILE_NAME.to_ascii_lowercase())),
@@ -31,16 +33,20 @@ fn path(platform: &PlatformState) -> Option<std::path::PathBuf> {
 }
 
 /// The player's file as it is on disk; empty when there is none.
-fn read(platform: &PlatformState) -> Vec<u8> {
-    path(platform)
+fn read(platform: &PlatformState, config: &crate::app::config::Config) -> Vec<u8> {
+    path(platform, config)
         .and_then(|path| crate::util::file_system::read(path).ok())
         .unwrap_or_default()
 }
 
 /// Write the player's file as the match holds it; with nothing left in it,
 /// as after a Reset, remove the file. A capture run writes none.
-pub(crate) fn write(platform: &PlatformState, presentation: &MatchPresentationState) {
-    let Some(path) = path(platform) else {
+pub(crate) fn write(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    presentation: &MatchPresentationState,
+) {
+    let Some(path) = path(platform, config) else {
         return;
     };
     let text = &presentation.player_layout_text;
@@ -72,17 +78,26 @@ pub(crate) fn write(platform: &PlatformState, presentation: &MatchPresentationSt
 /// player's own from the VERA20k folder.
 pub(crate) fn install(
     platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     mod_file: Option<IniFile>,
 ) {
-    let player = read(platform);
+    let player = read(platform, config);
     let presentation = &mut match_state.match_presentation;
     presentation.mod_layout_ini = mod_file;
     presentation.player_layout_text = player;
     presentation.layout_edit = None;
-    rebuild(platform, frontend, match_state, persistence, true);
+    rebuild(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        true,
+    );
 }
 
 /// Read the two layers again into the layouts the match uses, and lay the
@@ -90,9 +105,10 @@ pub(crate) fn install(
 /// match does once.
 pub(crate) fn rebuild(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     log: bool,
 ) {
     let presentation = &match_state.match_presentation;
@@ -106,6 +122,14 @@ pub(crate) fn rebuild(
         .flatten();
     let mut layouts =
         MatchLayoutFile::from_layers(presentation.mod_layout_ini.as_ref(), player.as_ref());
+    // The browser's touch HUD plays under its own layout (`app::mobile_hud`).
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if let Some(hud) = crate::app::mobile_hud::layout(platform) {
+        layouts = hud;
+    }
     // A button's command is one the keyboard file or the command bar names.
     layouts.check_commands(|name| {
         crate::app::presentation::layout_parts::command_named(name).is_some()
@@ -125,9 +149,18 @@ pub(crate) fn rebuild(
     match_state.match_presentation.sidebar_layout_spec =
         crate::app::presentation::sidebar_render::sidebar_layout_spec(
             platform,
-            frontend,
             match_state,
-            persistence,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            settings,
         );
-    crate::app::presentation::sidebar_render::refresh_added_parts(platform, frontend, match_state);
+    crate::app::presentation::sidebar_render::refresh_added_parts(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+    );
 }

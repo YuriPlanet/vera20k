@@ -180,7 +180,7 @@ fn valid_frames(frames: &[Vec<u8>], width: u32, height: u32) -> bool {
 /// One owner for the displayed radar history, independent of GPU allocation.
 /// Native 653100 paints into SidebarSurface; 656EC0 writes online content into
 /// the same backing and suppresses those stores during transitions.
-pub(in crate::render) struct RadarPresentation {
+pub struct RadarPresentation {
     animation: RadarAnimation,
     /// The surface's size, which the frames share.
     size: [u32; 2],
@@ -193,7 +193,7 @@ pub(in crate::render) struct RadarPresentation {
     movie_pause_latch: bool,
 }
 impl RadarPresentation {
-    pub(in crate::render) fn new(frames: &[Vec<u8>], width: u32, height: u32) -> Option<Self> {
+    pub fn new(frames: &[Vec<u8>], width: u32, height: u32) -> Option<Self> {
         valid_frames(frames, width, height).then(|| Self {
             animation: RadarAnimation::default(),
             size: [width, height],
@@ -226,10 +226,7 @@ impl RadarPresentation {
         self.needs_show = true;
         true
     }
-    pub(in crate::render) fn set_has_radar(
-        &mut self,
-        has_radar: bool,
-    ) -> Option<RadarAvailabilityCue> {
+    pub fn set_has_radar(&mut self, has_radar: bool) -> Option<RadarAvailabilityCue> {
         //656DF8..656E02 compares/stores the availability byte before any
         //direction or mode request. Idle renders cannot replay a cue. Its
         //caller House508DF0 first compares the same byte through
@@ -251,7 +248,7 @@ impl RadarPresentation {
     /// scenario's, which arrives unavailable, or one from a save made while
     /// no housing was built, which takes the loaded House's radar and is up
     /// at frame 32 with no RadarOn.
-    pub(in crate::render) fn restore_availability(&mut self, has_radar: bool) {
+    pub fn restore_availability(&mut self, has_radar: bool) {
         self.pending_radar = has_radar;
         if has_radar {
             self.animation.phase = RadarAnimPhase::Online;
@@ -262,7 +259,7 @@ impl RadarPresentation {
     }
     /// What a save keeps of this radar (`restore_saved`). Stage 0 never
     /// outlasts the service pass that admits its clip.
-    pub(in crate::render) fn saved(&self) -> SavedRadarHousing {
+    pub fn saved(&self) -> SavedRadarHousing {
         SavedRadarHousing {
             phase: match self.animation.phase {
                 RadarAnimPhase::Offline => SavedRadarPhase::Offline,
@@ -293,7 +290,7 @@ impl RadarPresentation {
     /// keeps no clip, so `RadarClass::Init @ 0x00655B20` ends Mode 3 with
     /// State 5 and `SetRadarMode(PendingMode)`, and a Mode 4 stage winds down
     /// on the radar's own passes (`wind_down_retired`).
-    pub(in crate::render) fn restore_saved(&mut self, saved: SavedRadarHousing) {
+    pub fn restore_saved(&mut self, saved: SavedRadarHousing) {
         self.pending_radar = saved.available;
         self.animation.phase = match saved.phase {
             SavedRadarPhase::Offline => RadarAnimPhase::Offline,
@@ -319,7 +316,7 @@ impl RadarPresentation {
     }
     /// Advance the housing, painting the frame it reaches; returns whether
     /// the surface is shown.
-    pub(in crate::render) fn advance_draw(&mut self, wall_ms: u64) -> bool {
+    pub fn advance_draw(&mut self, wall_ms: u64) -> bool {
         let old_phase = self.animation.phase;
         let changed = self.animation.advance_draw(wall_ms);
         // A closing->opening reversal at frame32 can finish at the same frame.
@@ -337,7 +334,7 @@ impl RadarPresentation {
         }
         show
     }
-    pub(in crate::render) fn phase(&self) -> RadarAnimPhase {
+    pub fn phase(&self) -> RadarAnimPhase {
         self.animation.phase
     }
     /// Native states 2..5: the housing is opening or closing.
@@ -922,34 +919,6 @@ mod tests {
     fn housing() -> Vec<Vec<u8>> {
         (0..33).map(|i| [i * 5, 12, 88, 255].repeat(2)).collect()
     }
-    /// `MouseClass::Load` (`0x005BE092`) brings a saved radar back open, so
-    /// the next House update (`0x00656DF0`) finds no change: no opening, no
-    /// RadarOn. A radar that was down still opens with its cue.
-    #[test]
-    fn loaded_radar_comes_back_open_without_a_cue() {
-        let mut radar = RadarPresentation::new(&housing(), 2, 1).unwrap();
-        radar.restore_availability(true);
-        assert_eq!(radar.set_has_radar(true), None);
-        assert_eq!(
-            (radar.animation.frame, radar.phase()),
-            (32, RadarAnimPhase::Online)
-        );
-        let mut radar = RadarPresentation::new(&housing(), 2, 1).unwrap();
-        radar.restore_availability(false);
-        assert_eq!(radar.set_has_radar(true), Some(RadarAvailabilityCue::On));
-    }
-    /// Offline, Draw runs once per Main_Tick, so at GameSpeed 3 (a tick every
-    /// 48 ms) each opening step waits for the first tick four buckets on
-    /// (`0x006531F0..0x00653230`): 96 ms, however often the display redraws.
-    #[test]
-    fn the_housing_steps_only_in_a_draw_that_composites() {
-        let mut radar = RadarPresentation::new(&housing(), 2, 1).unwrap();
-        let _ = radar.set_has_radar(true);
-        for draw in 0..60u64 {
-            radar.draw(u32::from(draw % 3 == 0), draw * 16);
-        }
-        assert_eq!(radar.animation.frame, 10);
-    }
     /// Executed6531DB controls for native phase4/5: at100+3 buckets no
     ///movement; at100+4,25->26 and31->32/phase1. Synthetic colors here only
     ///exercise the owner, never certify retail shape/pixel equivalence.
@@ -1076,6 +1045,7 @@ mod tests {
             (RadarAnimPhase::MovieOpening, 25)
         );
     }
+
     /// `653100` ends the radar's sound loop only on the draw that finishes
     /// the housing: MovieOpening reaching 32 (`0x0065328C`) and Closing
     /// reaching 0 (`0x00653267`), each once; a draw that is not due reports
@@ -1185,125 +1155,6 @@ mod tests {
             }
         }
         assert_eq!(compared, 20);
-    }
-
-    /// The paints since the last look, by kind.
-    #[derive(Debug, PartialEq)]
-    enum Painted {
-        Clear,
-        Frame(usize),
-        Online,
-        Show,
-    }
-    fn painted(radar: &mut RadarPresentation) -> Vec<Painted> {
-        std::mem::take(&mut radar.paints)
-            .into_iter()
-            .map(|paint| match paint {
-                RadarPaint::Clear => Painted::Clear,
-                RadarPaint::Frame(frame) => Painted::Frame(frame),
-                RadarPaint::Online { .. } => Painted::Online,
-                RadarPaint::Show => Painted::Show,
-                RadarPaint::Movie { .. } => panic!("no movie plays here"),
-            })
-            .collect()
-    }
-    fn online_snapshot(radar: &mut RadarPresentation) {
-        let map = SpriteInstance {
-            size: [2., 1.],
-            uv_size: [1.; 2],
-            tint: [1.; 3],
-            alpha: 1.,
-            ..Default::default()
-        };
-        radar.retain_online_content(&[map], std::iter::empty(), [0.; 2]);
-    }
-    /// The GPU replay's pixels: `sidebar_gpu_tests`.
-    #[test]
-    fn production_radar_owner_keeps_predue_map_and_rebuilds_online_base() {
-        use Painted::{Frame, Online, Show};
-        let mut radar = RadarPresentation::new(&housing(), 2, 1).unwrap();
-        assert_eq!(painted(&mut radar), [Painted::Clear, Frame(0), Show]);
-        let _ = radar.set_has_radar(true);
-        for frame in 1..=32 {
-            assert!(radar.advance_draw((frame - 1) * 64));
-            assert_eq!(painted(&mut radar), [Frame(frame as usize), Show]);
-        }
-        assert_eq!(radar.phase(), RadarAnimPhase::Online);
-        online_snapshot(&mut radar);
-        let _ = radar.set_has_radar(false);
-        assert!(
-            radar.advance_draw(2032),
-            "show the retained map before timer is due"
-        );
-        assert_eq!(painted(&mut radar), [Online, Show]);
-        online_snapshot(&mut radar);
-        assert_eq!(
-            painted(&mut radar),
-            [],
-            "internal map changes cannot overwrite closing backing"
-        );
-        let _ = radar.set_has_radar(true);
-        assert!(!radar.advance_draw(2032));
-        assert!(
-            radar.advance_draw(2048),
-            "reconstruct Online base when the due transition completes"
-        );
-        assert_eq!(radar.phase(), RadarAnimPhase::Online);
-        assert_eq!(
-            painted(&mut radar),
-            [Frame(32), Show],
-            "old viewport lines cannot survive behind a new online draw"
-        );
-        online_snapshot(&mut radar);
-        let _ = radar.set_has_radar(false);
-        assert!(radar.advance_draw(2112));
-        assert_eq!(painted(&mut radar), [Online, Frame(31), Show]);
-        assert_eq!(radar.phase(), RadarAnimPhase::Closing);
-        for frame in (0..31).rev() {
-            assert!(radar.advance_draw(2112 + (31 - frame) as u64 * 64));
-            assert_eq!(painted(&mut radar), [Frame(frame), Show]);
-        }
-        assert_eq!(radar.phase(), RadarAnimPhase::Offline);
-    }
-    #[test]
-    fn source_replacement_preserves_current_frame_timer_and_skipped_pixels() {
-        // Source installation at 652E90 does not reset the animation fields.
-        // The development owner switch forces a source redraw; this regression
-        // exercises that VERA interaction, not an invented native owner switch.
-        let mut radar = RadarPresentation::new(&housing(), 2, 1).unwrap();
-        let _ = radar.set_has_radar(true);
-        assert!(radar.advance_draw(1000));
-        assert_eq!(radar.animation.frame, 1);
-        painted(&mut radar);
-        let replacement = vec![[60, 120, 180, 255].repeat(2); 33];
-        assert!(radar.replace_frames(&replacement, 2, 1));
-        assert_eq!(radar.phase(), RadarAnimPhase::Opening);
-        assert_eq!(radar.animation.frame, 1);
-        // Painted over the old surface, whose pixels its skips keep.
-        assert_eq!(painted(&mut radar), [Painted::Frame(1)]);
-        assert!(
-            radar.advance_draw(1016),
-            "show the replaced source before timer is due"
-        );
-        assert_eq!(painted(&mut radar), [Painted::Show]);
-        assert_eq!(radar.animation.frame, 1);
-        assert!(!radar.advance_draw(1040));
-        assert!(
-            radar.advance_draw(1056),
-            "retain original 16ms bucket alignment"
-        );
-        assert_eq!(radar.animation.frame, 2);
-        assert_eq!(painted(&mut radar), [Painted::Frame(2), Painted::Show]);
-        assert!(!radar.replace_frames(&vec![vec![0; 8]; 32], 2, 1));
-        assert_eq!(painted(&mut radar), []);
-        assert_eq!(radar.animation.frame, 2);
-        let _ = radar.set_has_radar(false);
-        assert!(!radar.advance_draw(1072));
-        assert!(radar.advance_draw(1120));
-        assert_eq!(
-            (radar.phase(), radar.animation.frame),
-            (RadarAnimPhase::Closing, 1)
-        );
     }
 
     #[derive(Deserialize)]

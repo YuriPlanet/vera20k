@@ -296,7 +296,7 @@ fn emit_psychic_detection_line(
 /// The integer logical viewport the line producers draw on. Native rally
 /// 6DA9D0 and action7049C0 operate in unzoomed surface pixels; the zoom
 /// scales each of them to a block of the world camera's zoom when it stores
-/// them (`docs/zoom-one-pass.md`), never their strokes.
+/// them (`docs/en/zoom-one-pass.md`), never their strokes.
 ///
 /// `camera` is the world point at the battlefield's corner, gamemd's tactical
 /// position, and `clip` the battlefield on its surface. The match's view
@@ -356,10 +356,10 @@ pub(crate) fn build_factory_rally_line_strokes(
         if !obj.has_rally_line() {
             continue;
         }
-        let Some([start, target]) = entity.place.rally_line else {
+        let Some(target) = entity.hud.rally_target() else {
             continue;
         };
-        let start = project(start);
+        let start = project(entity.hud.get_coords);
         let end = project(target);
         let word = rally_word_for_owner(owner, house_color_map, &rules.house_color_ramps);
         emit_rally_line(
@@ -387,24 +387,27 @@ fn selected_action_line_for_entity(
     entity.place.action_line
 }
 
-/// A Structure's rally line in world coordinates (`TechnoClass::
-/// ArchiveTarget`'s coordinate, its deck-adjusted ground, and the building's
-/// GetCoords), captured into its presentation record.
-pub(crate) fn rally_line_coords(
+/// The world coordinate of a building's `TechnoClass::ArchiveTarget`, at its
+/// deck-adjusted ground height.
+pub(crate) fn rally_target(
     entity: &crate::sim::game_entity::GameEntity,
     sim: &Simulation,
     cells: &NativeCellQuery<'_>,
-) -> Option<[crate::sim::components::DriveCoord; 2]> {
-    use crate::sim::movement::ground_pose::{
-        object_get_coords, query_surface_z, target_get_coords,
-    };
+) -> Option<crate::sim::components::DriveCoord> {
+    use crate::sim::movement::ground_pose::{query_surface_z, target_get_coords};
     if entity.category() != EntityCategory::Structure {
         return None;
     }
-    let mut target = target_get_coords(entity.archive_target()?, sim, Some(cells))?;
+    let mut target = target_get_coords(
+        entity.archive_target()?,
+        sim.entities(),
+        sim.voxel_anims(),
+        sim.terrain_objects(),
+        Some(cells),
+    )?;
     let on_bridge = cells.flags(cells.lookup_world(target.x, target.y)) & 0x100 != 0;
     target.z = query_surface_z(cells, target, on_bridge).ok()?;
-    Some([object_get_coords(entity, Some(cells.terrain())), target])
+    Some(target)
 }
 
 /// The endpoints Foot4DC060 and Foot4DC340 share: with a Target, the +300
@@ -439,7 +442,13 @@ pub(crate) fn action_line_endpoints(
         .or(entity.navigation.nav_com())?;
     use crate::sim::movement::ground_pose::{object_location, query_surface_z, target_get_coords};
     let terrain = sim.resolved_terrain();
-    let mut end = target_get_coords(TargetKind::from(nav_target), sim, cells)?;
+    let mut end = target_get_coords(
+        TargetKind::from(nav_target),
+        sim.entities(),
+        sim.voxel_anims(),
+        sim.terrain_objects(),
+        cells,
+    )?;
     let end_cell = (
         crate::util::lepton::lepton_to_cell_packed(end.x),
         crate::util::lepton::lepton_to_cell_packed(end.y),
@@ -474,9 +483,24 @@ fn attack_line_points(
     rules: &RuleSet,
 ) -> Option<[ScreenPoint; 2]> {
     let attack = entity.attack_target.target()?;
-    let start = crate::sim::combat::fire_coord::turret_pivot_coordinate(sim, rules, entity, 0)?;
+    let start = crate::sim::combat::fire_coord::turret_pivot_coordinate(
+        sim.entities(),
+        sim.interner(),
+        sim.terrain_objects(),
+        sim.resolved_terrain(),
+        sim.session().binary_frame(),
+        rules,
+        entity,
+        0,
+    )?;
     let end = crate::sim::combat::aim_coord::led_target_coordinate(
-        sim,
+        sim.entities(),
+        sim.voxel_anims(),
+        sim.interner(),
+        sim.terrain_objects(),
+        sim.houses(),
+        sim.resolved_terrain(),
+        sim.session().binary_frame(),
         rules,
         entity.stable_id(),
         Some(attack),

@@ -10,6 +10,9 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::dispatch::trigger_action_context;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 fn corpus() -> &'static Value {
@@ -76,9 +79,9 @@ fn all03_inputs() -> Option<(RuleSet, MapFile)> {
 
 fn seeded_rngs(sim: &mut Simulation, data: &Value) {
     let seeds = &data["rng_seed_states"];
-    *sim.main_rng = SimRng::from_native_state_hex_for_test(seeds["main"].as_str().unwrap());
-    *sim.scenario_rng = SimRng::from_native_state_hex_for_test(seeds["scenario"].as_str().unwrap());
-    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(seeds["mapgen"].as_str().unwrap());
+    sim.main_rng = SimRng::from_native_state_hex_for_test(seeds["main"].as_str().unwrap());
+    sim.scenario_rng = SimRng::from_native_state_hex_for_test(seeds["scenario"].as_str().unwrap());
+    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(seeds["mapgen"].as_str().unwrap());
 }
 
 fn rng_hashes(sim: &Simulation) -> Value {
@@ -108,6 +111,7 @@ fn state(sim: &Simulation, owner: InternedId, id: InternedId) -> Value {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override() {
     use crate::rules::team_ai_ini::TeamAiIniRegistry;
     use crate::sim::superweapon::{self, ai_fire};
@@ -142,7 +146,7 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
             continue;
         }
         let mut sim = Simulation::with_seed(0);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.session
             .set_binary_frame_for_test(int(&sequence["initial_frame"]) as u32);
@@ -153,8 +157,22 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
             Some(&map.ini),
         );
         sim.session.install_waypoints(&map.waypoints);
-        sim.install_team_ai_registry(&teams, &rules);
-        sim.initialize_trigger_definitions(&map, &teams, None, None, None);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &teams,
+            &rules,
+        );
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &teams,
+            None,
+            None,
+            None,
+        );
         let owner = sim.interner.get("YuriCountry").unwrap();
         let enemy = sim.interner.get("Americans").unwrap();
         let id = sim.interner.get("NukeSpecial").unwrap();
@@ -183,7 +201,12 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
         power.set_total_drain_for_test(0);
         power.set_is_low_power_for_test(false);
         let tag_type = sim.trigger_runtime.definitions.tag_type(tag_name).unwrap();
-        let tag = sim.shared_trigger_tag(tag_type);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            tag_type,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let typ = sim.trigger_runtime.trigger(live).unwrap().type_index;
         seeded_rngs(&mut sim, data);
@@ -198,7 +221,16 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
             sim.session
                 .set_binary_frame_for_test(int(&row["frame"]) as u32);
             match stage {
-                "grant" => superweapon::grant_provided_supers(&mut sim, &rules, owner),
+                "grant" => superweapon::grant_provided_supers(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &sim.power_states,
+                    &mut sim.super_weapons,
+                    &rules,
+                    owner,
+                ),
                 "before_elapsed_ai" | "elapsed_ai" => {
                     superweapon::tick_house_superweapon_instances(
                         &mut sim,
@@ -268,7 +300,10 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
                     ordinal += 1;
                     let returned = sim.apply_live_trigger_action(
                         &action,
-                        sim.trigger_action_context(
+                        trigger_action_context(
+                            &sim.interner,
+                            &sim.houses,
+                            &sim.trigger_runtime,
                             typ,
                             Some(live),
                             TagEventInput::default(),
@@ -300,6 +335,7 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn dispatch_matches_original_signed_override_waypoint_and_incoming_house_gates() {
     let Some((rules, _)) = all03_inputs() else {
         return;
@@ -308,13 +344,21 @@ fn dispatch_matches_original_signed_override_waypoint_and_incoming_house_gates()
     for row in data["dispatch_controls"].as_array().unwrap() {
         let input = &row["input"];
         let mut sim = Simulation::with_seed(0);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         let owner = sim.interner.intern("IncomingHouse");
         let other = sim.interner.intern("UnrelatedHouse");
         for house in [owner, other] {
             sim.houses
                 .register(HouseState::new(house, 0, None, false, 0, 10));
-            crate::sim::superweapon::construct_house_supers(&mut sim, &rules, house, false);
+            crate::sim::superweapon::construct_house_supers(
+                &mut sim.interner,
+                &mut sim.native_unique_ids,
+                &mut sim.super_weapons,
+                sim.session.binary_frame(),
+                &rules,
+                house,
+                false,
+            );
         }
         let id = sim.interner.get("NukeSpecial").unwrap();
         sim.super_weapons
@@ -409,11 +453,19 @@ fn retained_recharge_and_target_survive_snapshot_and_affect_future_state_hash() 
         return;
     };
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner.intern("YuriCountry");
     sim.houses
         .register(HouseState::new(owner, 2, None, false, 0, 10));
-    crate::sim::superweapon::construct_house_supers(&mut sim, &rules, owner, false);
+    crate::sim::superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        owner,
+        false,
+    );
     let id = sim.interner.get("NukeSpecial").unwrap();
     let original = sim.state_hash();
     sim.super_weapons

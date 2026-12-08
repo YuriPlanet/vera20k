@@ -2,7 +2,7 @@
 //! classifiers Firestorm 2.0's ice code compares cell tiles with, and the
 //! tile writes and attribute recalc it performs. The world owner
 //! (`sim::world::ice`) runs the chain and its navigation, radar and
-//! persistence follow-ups. See docs/ts-ice.md.
+//! persistence follow-ups. See docs/en/ts-ice.md.
 //!
 //! Firestorm 2.0 keeps a cell's tile at Cell+0x28 and its sub-tile at
 //! Cell+0x92; VERA's are `final_tile_index` and `final_sub_tile`.
@@ -230,8 +230,9 @@ pub(super) fn build_ice_catalog(
 }
 
 impl ResolvedTerrainGrid {
-    /// Whether a saved map needs VERA's embedded tiles when rebinding the theater.
-    pub(crate) fn uses_bundled_ice(&self) -> bool {
+    /// Whether a saved map needs VERA's embedded tiles when rebinding the
+    /// theater, as the browser's graphics rebuild does too.
+    pub fn uses_bundled_ice(&self) -> bool {
         self.ice_catalog
             .as_ref()
             .is_some_and(|catalog| catalog.bundled)
@@ -330,6 +331,7 @@ impl ResolvedTerrainGrid {
     /// 0x11..=0x3f Water, as the theater patch leaves them.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn test_install_ice_catalog(&mut self, tiles: IceTiles) {
+        let land_speed_costs = self.land_speed_costs;
         let prototype = |offset: i32| {
             let land = if offset > 0x10 {
                 LandType::Water
@@ -340,6 +342,7 @@ impl ResolvedTerrainGrid {
                 metadata: super::build::TileMetadata {
                     tileset_index: Some(1),
                     land_type: land.as_index(),
+                    speed_costs: land_speed_costs[usize::from(land.as_index())],
                     ..super::build::TileMetadata::default()
                 },
                 accepts_smudge: false,

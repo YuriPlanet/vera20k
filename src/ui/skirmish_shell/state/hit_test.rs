@@ -12,7 +12,7 @@ use super::{
 
 /// Like [`status_help_key_for_hover`], but an Ares country row may supply
 /// its own `MenuText.Status` CSF key from the refreshed catalog.
-pub(crate) fn status_help_key_for_hover_with_catalog<'a>(
+pub fn status_help_key_for_hover_with_catalog<'a>(
     target: SkirmishHoverTarget,
     catalog: Option<&'a super::CountryMenuCatalog>,
 ) -> Option<&'a str> {
@@ -43,6 +43,9 @@ pub fn status_help_key_for_hover(target: SkirmishHoverTarget) -> Option<&'static
             Some(crate::ui::skirmish_shell::game_options::GAME_OPTIONS_HELP)
         }
         SkirmishHoverTarget::OwnerDrawButton(OwnerDrawButton::Setups) => Some("VERA:SetupsHelp"),
+        SkirmishHoverTarget::OwnerDrawButton(OwnerDrawButton::SwitchLayout) => {
+            Some("VERA:SwitchLayoutHelp")
+        }
         SkirmishHoverTarget::GameOptions(control) => control.status_help_key(),
         SkirmishHoverTarget::OwnerDrawButton(OwnerDrawButton::Back0x5c0) => {
             Some("STT:SkirmishButtonBack")

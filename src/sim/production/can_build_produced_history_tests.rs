@@ -8,6 +8,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::production::{FactoryHolder, ProductionCategory, construct_active_factory_fixture};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn category(family: &str) -> ObjectCategory {
@@ -96,7 +97,7 @@ fn record_and_both_lifetime_limit_queries_match_original_retained_histories() {
             let initial_index = int(&spec["type_index"]);
             let mut rules = rules_for(case, int(&spec["limit"]));
             let mut sim = Simulation::new();
-            sim.intern_rule_type_ids(&rules);
+            intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             sim.session.set_game_mode(
                 crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -153,7 +154,8 @@ fn record_and_both_lifetime_limit_queries_match_original_retained_histories() {
                             .expect("valid typed actor for original Record prior");
                         let product_view =
                             crate::sim::production::factory_lifecycle::BuiltObject::capture(
-                                &sim, product,
+                                &sim.substrate.entities,
+                                product,
                             );
                         crate::sim::production::factory_lifecycle::record_last_built(
                             &sim.interner,
@@ -252,7 +254,15 @@ fn record_and_both_lifetime_limit_queries_match_original_retained_histories() {
                         for control in query["can_build"].as_array().unwrap() {
                             let args = control["args"].as_array().unwrap();
                             let answer = can_build(
-                                &sim,
+                                &sim.substrate.entities,
+                                &sim.interner,
+                                &sim.type_tech_levels,
+                                &sim.production,
+                                &sim.session,
+                                &sim.debug_tools,
+                                &sim.houses,
+                                &sim.trigger_runtime,
+                                &sim.ext_modules,
                                 &rules,
                                 owner,
                                 obj,
@@ -270,7 +280,20 @@ fn record_and_both_lifetime_limit_queries_match_original_retained_histories() {
                     // Ares hook 0x50B370 (10024F80) replaces CheckBuildLimit too.
                     if !ares_way {
                         assert_eq!(
-                            check_build_limit(&sim, &rules, owner, obj),
+                            check_build_limit(
+                                &sim.substrate.entities,
+                                &sim.interner,
+                                &sim.type_tech_levels,
+                                &sim.production,
+                                &sim.session,
+                                &sim.debug_tools,
+                                &sim.houses,
+                                &sim.trigger_runtime,
+                                &sim.ext_modules,
+                                &rules,
+                                owner,
+                                obj
+                            ),
                             query["check_build_limit"].as_bool().unwrap(),
                             "{context}: {name}"
                         );

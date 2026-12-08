@@ -173,13 +173,7 @@ pub(super) fn fixture(corpus: &Value, row: &Value, retail: RetailBattleRules) ->
                 &registry,
             )
             .expect("ordinary retail receiver enters supplied clear ground");
-        sim.foot_set_location_marked(
-            id,
-            coord,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        sim.foot_set_location_marked(id, coord, &rules, Some(&registry));
         ids.insert(name.clone(), id);
         native_ids.insert(actor["id"].as_u64().unwrap(), id);
     }

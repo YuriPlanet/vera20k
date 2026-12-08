@@ -1,5 +1,7 @@
 //! Evidence-bounded cloak and disguise runtime producers.
 
+use std::collections::BTreeMap;
+
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
@@ -464,26 +466,6 @@ impl CloakRuntime {
         self.state = 2;
     }
 
-    /// The constructor's cloak state for an object with the Cloak ability
-    /// (the constructor copy at `0x007355B6`/`0x00517D88`), fully cloaked
-    /// when Unlimbo establishes state 2 ([`Self::establish_unlimbo_fully_cloaked`]).
-    pub(crate) fn install(slot: &mut Option<Box<Self>>, current_frame: i32, fully_cloaked: bool) {
-        // UnitClass::Unlimbo @00737BD7..00737BEB only writes state 2;
-        // it neither clears the retained ability nor restarts cloak timers.
-        let cloak = slot.get_or_insert_with(|| Box::new(Self::new(current_frame)));
-        if fully_cloaked {
-            cloak.establish_unlimbo_fully_cloaked();
-        }
-    }
-
-    /// The cloak AI's install for an object that has the Cloak ability but no
-    /// runtime yet (one that gained `Cloak` by rank after construction).
-    pub(crate) fn install_if_absent(slot: &mut Option<Box<Self>>, current_frame: i32) {
-        if slot.is_none() {
-            *slot = Some(Box::new(Self::new(current_frame)));
-        }
-    }
-
     fn advance_due_step(&mut self, now: i32) {
         if self.step_timer.speed == 0 || !self.step_timer.timer.expired(now) {
             return;
@@ -614,6 +596,122 @@ impl CloakRuntime {
     /// legality gates reject; 1 (cloaking) and 3 (uncloaking) stay legal.
     pub fn is_fully_cloaked(&self) -> bool {
         self.state == 2
+    }
+}
+
+/// World-owned entity→CloakRuntime records. The entity's cloak box is a
+/// derived read/save cache; this table is the only gameplay writer.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CloakStore {
+    records: BTreeMap<u64, CloakRuntime>,
+}
+
+impl CloakStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, CloakRuntime> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CloakRuntime>) {
+        self.records = records;
+    }
+}
+
+impl ObjectSubstrate {
+    pub(crate) fn cloak(&self, id: u64) -> Option<&CloakRuntime> {
+        self.cloaks
+            .records
+            .get(&id)
+            .or_else(|| self.entities.get(id)?.cloak())
+    }
+
+    pub(crate) fn update_cloak<T>(
+        &mut self,
+        id: u64,
+        update: impl FnOnce(&mut CloakRuntime) -> T,
+    ) -> Option<T> {
+        if !self.cloaks.records.contains_key(&id) {
+            self.import_cloak_cache(id);
+        }
+        let result = update(self.cloaks.records.get_mut(&id)?);
+        let cloak = *self.cloaks.records.get(&id)?;
+        if self.entities.get(id).and_then(|entity| entity.cloak()) == Some(&cloak) {
+            return Some(result);
+        }
+        if let Some(entity) = self.entities.get_mut(id) {
+            if let Some(cached) = entity.cloak_mut() {
+                *cached = cloak;
+            } else {
+                entity.install_cloak(Some(Box::new(cloak)));
+            }
+        }
+        Some(result)
+    }
+
+    pub(crate) fn install_cloak_record(&mut self, id: u64, cloak: CloakRuntime) {
+        let Some(entity) = self.entities.get_mut(id) else {
+            return;
+        };
+        self.cloaks.records.insert(id, cloak);
+        entity.install_cloak(Some(Box::new(cloak)));
+    }
+
+    pub(crate) fn install_cloak_state(&mut self, id: u64, current_frame: i32, fully_cloaked: bool) {
+        let Some(mut cloak) = self.cloak(id).copied() else {
+            let mut cloak = CloakRuntime::new(current_frame);
+            if fully_cloaked {
+                cloak.establish_unlimbo_fully_cloaked();
+            }
+            self.install_cloak_record(id, cloak);
+            return;
+        };
+        if fully_cloaked {
+            cloak.establish_unlimbo_fully_cloaked();
+            self.install_cloak_record(id, cloak);
+        }
+    }
+
+    pub(crate) fn install_cloak_if_absent(&mut self, id: u64, current_frame: i32) {
+        if self.cloak(id).is_some() {
+            return;
+        }
+        self.install_cloak_record(id, CloakRuntime::new(current_frame));
+    }
+
+    pub(crate) fn import_cloak_cache(&mut self, id: u64) {
+        if let Some(cloak) = self
+            .entities
+            .get(id)
+            .and_then(|entity| entity.cloak())
+            .copied()
+        {
+            self.cloaks.records.insert(id, cloak);
+        }
+    }
+
+    pub(crate) fn remove_cloak(&mut self, id: u64) {
+        self.cloaks.records.remove(&id);
+        if let Some(entity) = self.entities.get_mut(id) {
+            entity.install_cloak(None);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn debug_assert_cloaks(&self) {
+        for (id, entity) in self.entities.iter_sorted() {
+            debug_assert_eq!(
+                entity.cloak().copied(),
+                self.cloaks.records.get(&id).copied(),
+                "cloak cache differs from its authoritative record"
+            );
+        }
+        debug_assert_eq!(
+            self.cloaks.records.len(),
+            self.entities
+                .iter_sorted()
+                .filter(|(_, entity)| entity.cloak().is_some())
+                .count(),
+            "cloak table contains a missing entity"
+        );
     }
 }
 
@@ -816,6 +914,12 @@ pub enum DisguiseGateOutcome {
 
 #[path = "cloak_transitions.rs"]
 pub(crate) mod transitions;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::capture_manager::update_disguise_ring_visibility;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::ObjectSubstrate;
 #[cfg(any(test, feature = "test-support"))]
 use transitions::{StartCloakingResult, StartUncloakingResult};
 
@@ -1008,276 +1112,394 @@ impl crate::sim::world::Simulation {
         actor: u64,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Option<InternedId> {
-        use crate::map::entities::EntityCategory;
-        let entity = self.substrate.entities.get(actor)?;
-        if !matches!(
-            entity.category(),
-            EntityCategory::Infantry | EntityCategory::Unit
-        ) {
-            return None;
-        }
-        if let Some(kind) = entity
-            .seldom
-            .disguise
-            .as_ref()
-            .and_then(DisguiseRuntime::type_id)
-        {
-            return Some(kind);
-        }
-        if entity.category() != EntityCategory::Infantry {
-            return None;
-        }
-        // VERA network adaptation, as HasOccurred53's: PlayerPtr differs per
-        // client, so a network game answers the worn type alone. Dormant on
-        // retail, whose only Agent (SPY) is built wearing its side's type.
-        if self.session.execution_topology().is_lockstep() {
-            return None;
-        }
-        let side = self
-            .session
-            .current_house()
-            .and_then(|id| self.houses.get(&id))
-            .map(|house| house.side_index());
-        let worn = match side {
-            Some(side) => match rules.side_disguise(side) {
-                Some(value) => value,
-                None => rules.general.infantry_disguises[match side {
-                    0 => 0,
-                    1 => 1,
-                    _ => 2,
-                }]
-                .as_deref(),
-            },
-            None => rules.general.infantry_disguises[2].as_deref(),
-        };
-        worn.and_then(|name| self.interner.get(name))
+        forced_disguise_type(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            actor,
+            rules,
+        )
     }
+}
 
-    /// vt+0x46C `DisguiseAs(target)`: what the bullet's Owner does when a
-    /// `MakesDisguise=` warhead detonates (`0x00469A03..0x00469A2A`), with the
-    /// bullet's Target (`+0x10C`). `target` is that Target's object;
-    /// `target_present` is whether the Target was non-null at all, as a cell
-    /// is.
-    ///
-    /// - `InfantryClass::DisguiseAs @ 0x00522700` takes an Infantry Target
-    ///   only (WhatAmI 15). After the Techno base below, it wears the Target's
-    ///   own disguise if the Target is disguised (vt+0xC4, `+0x1D8`), through
-    ///   GetDisguise(1) and GetDisguiseHouse(1) (`0x00522640`, `0x005226C0`).
-    ///   Otherwise it wears the Target's type (vt+0x88) and owner (vt+0x3C).
-    ///   Null fields use the current player's default type/house through
-    ///   those same getters, including a permanently disguised target that
-    ///   has not yet used its MakeupKit.
-    /// - `TechnoClass::DisguiseAs @ 0x0070E280`, the Building and Aircraft
-    ///   slot, raises the flag for any non-null Target.
-    /// - Each ends in vt+0x49C (`0x0070CCF0`), the radar's dirty mark, which
-    ///   `RadarTracker` derives from this state. Neither body draws.
-    ///
-    /// RESIDUAL: `UnitClass::DisguiseAs @ 0x00746670` (a Unit, cell overlay
-    /// or terrain Target) is not ported, so a vehicle's shot disguises
-    /// nothing. Trigger: a Unit firing a `MakesDisguise=` warhead. Frequency:
-    /// never with retail rules, where only `[SPY]` mounts one (`[MGTK]`'s
-    /// `Primary=TankMakeupKit` is commented out). Risk: modded rules only.
-    pub(crate) fn disguise_as(
-        &mut self,
-        firer: u64,
-        target: Option<u64>,
-        target_present: bool,
-        rules: &crate::rules::ruleset::RuleSet,
+/// Forced GetDisguise(1): Infantry522640 and Unit7465B0, Steam
+/// gamemd. It reads retained Techno+518 without testing
+/// Disguised+1D8. Infantry alone falls back to Rules+D58/D5C/D60 by
+/// PlayerPtr's planning side; NULL/other sides select the third slot.
+pub fn forced_disguise_type(
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    actor: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<InternedId> {
+    use crate::map::entities::EntityCategory;
+    let entity = entities.get(actor)?;
+    if !matches!(
+        entity.category(),
+        EntityCategory::Infantry | EntityCategory::Unit
     ) {
-        use crate::map::entities::EntityCategory;
+        return None;
+    }
+    if let Some(kind) = entity
+        .seldom
+        .disguise
+        .as_ref()
+        .and_then(DisguiseRuntime::type_id)
+    {
+        return Some(kind);
+    }
+    if entity.category() != EntityCategory::Infantry {
+        return None;
+    }
+    // VERA network adaptation, as HasOccurred53's: PlayerPtr differs per
+    // client, so a network game answers the worn type alone. Dormant on
+    // retail, whose only Agent (SPY) is built wearing its side's type.
+    if session.execution_topology().is_lockstep() {
+        return None;
+    }
+    let side = session
+        .current_house()
+        .and_then(|id| houses.get(&id))
+        .map(|house| house.side_index());
+    let worn = match side {
+        Some(side) => match rules.side_disguise(side) {
+            Some(value) => value,
+            None => rules.general.infantry_disguises[match side {
+                0 => 0,
+                1 => 1,
+                _ => 2,
+            }]
+            .as_deref(),
+        },
+        None => rules.general.infantry_disguises[2].as_deref(),
+    };
+    worn.and_then(|name| interner.get(name))
+}
 
-        let Some(category) = self.substrate.entities.get(firer).map(|e| e.category()) else {
-            return;
-        };
-        let worn = match category {
-            EntityCategory::Infantry => {
-                let Some(target) = target
-                    .and_then(|id| self.substrate.entities.get(id))
-                    .filter(|target| target.category() == EntityCategory::Infantry)
-                else {
-                    return;
-                };
-                Some(
-                    match target.seldom.disguise.as_ref().filter(|d| d.is_disguised()) {
-                        Some(disguise) => (
-                            self.forced_disguise_type(target.stable_id(), rules),
-                            disguise.house().or(self.session.current_house()),
-                        ),
-                        None => (Some(target.type_ref()), Some(target.owner())),
-                    },
-                )
-            }
-            EntityCategory::Structure | EntityCategory::Aircraft if target_present => None,
-            EntityCategory::Structure | EntityCategory::Aircraft => return,
-            EntityCategory::Unit => {
-                log::debug!("UnitClass::DisguiseAs 746670 for {firer} is not ported");
+/// vt+0x46C `DisguiseAs(target)`: what the bullet's Owner does when a
+/// `MakesDisguise=` warhead detonates (`0x00469A03..0x00469A2A`), with the
+/// bullet's Target (`+0x10C`). `target` is that Target's object;
+/// `target_present` is whether the Target was non-null at all, as a cell
+/// is.
+///
+/// - `InfantryClass::DisguiseAs @ 0x00522700` takes an Infantry Target
+///   only (WhatAmI 15). After the Techno base below, it wears the Target's
+///   own disguise if the Target is disguised (vt+0xC4, `+0x1D8`), through
+///   GetDisguise(1) and GetDisguiseHouse(1) (`0x00522640`, `0x005226C0`).
+///   Otherwise it wears the Target's type (vt+0x88) and owner (vt+0x3C).
+///   Null fields use the current player's default type/house through
+///   those same getters, including a permanently disguised target that
+///   has not yet used its MakeupKit.
+/// - `TechnoClass::DisguiseAs @ 0x0070E280`, the Building and Aircraft
+///   slot, raises the flag for any non-null Target.
+/// - Each ends in vt+0x49C (`0x0070CCF0`), the radar's dirty mark, which
+///   `RadarTracker` derives from this state. Neither body draws.
+///
+/// RESIDUAL: `UnitClass::DisguiseAs @ 0x00746670` (a Unit, cell overlay
+/// or terrain Target) is not ported, so a vehicle's shot disguises
+/// nothing. Trigger: a Unit firing a `MakesDisguise=` warhead. Frequency:
+/// never with retail rules, where only `[SPY]` mounts one (`[MGTK]`'s
+/// `Primary=TankMakeupKit` is commented out). Risk: modded rules only.
+pub(crate) fn disguise_as(
+    entities: &mut EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    firer: u64,
+    target: Option<u64>,
+    target_present: bool,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    use crate::map::entities::EntityCategory;
+
+    let Some(category) = entities.get(firer).map(|e| e.category()) else {
+        return;
+    };
+    let worn = match category {
+        EntityCategory::Infantry => {
+            let Some(target) = target
+                .and_then(|id| entities.get(id))
+                .filter(|target| target.category() == EntityCategory::Infantry)
+            else {
                 return;
-            }
+            };
+            Some(
+                match target.seldom.disguise.as_ref().filter(|d| d.is_disguised()) {
+                    Some(disguise) => (
+                        forced_disguise_type(
+                            &*entities,
+                            interner,
+                            session,
+                            houses,
+                            target.stable_id(),
+                            rules,
+                        ),
+                        disguise.house().or(session.current_house()),
+                    ),
+                    None => (Some(target.type_ref()), Some(target.owner())),
+                },
+            )
+        }
+        EntityCategory::Structure | EntityCategory::Aircraft if target_present => None,
+        EntityCategory::Structure | EntityCategory::Aircraft => return,
+        EntityCategory::Unit => {
+            log::debug!("UnitClass::DisguiseAs 746670 for {firer} is not ported");
+            return;
+        }
+    };
+    let frame = session.binary_frame();
+    // A worn type and house are a new look for the atlas check.
+    entities.note_look(firer);
+    let disguise = entities
+        .get_mut(firer)
+        .expect("present firer")
+        .disguise_mut(frame);
+    match worn {
+        Some((kind, house)) => disguise.acquire(frame, kind, house),
+        None => disguise.raise(frame),
+    }
+}
+
+/// What UpdateDisguise7468C0 does to a disguising Unit this frame
+/// ([`unit_disguise_step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DisguiseStep {
+    /// Nothing to change.
+    Keep,
+    /// Moving: the disguise worn is cleared (`Unit746720`).
+    Clear,
+    /// Standing beside an enemy infantryman: the re-disguise block restarts
+    /// and the disguise is cleared.
+    Reveal,
+    /// Standing undisguised and unblocked: a disguise is picked, with a
+    /// Scenario draw.
+    Pick,
+}
+
+/// UpdateDisguise7468C0's decision for `id`: `None` for an object it does
+/// not admit (no Unit, or no `CanDisguise=` without `PermaDisguise=`), which
+/// then skips the ring tail too. A moving Unit's clear is `Keep` when nothing
+/// is worn. It writes nothing but the shared Dummy, which its neighbour
+/// lookups stamp off the map; Phase 3's planner (`combat::parallel_fire`)
+/// asks it inside `detached_touches`, where such a stamp defers the Unit.
+pub(crate) fn unit_disguise_step(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<Option<DisguiseStep>, String> {
+    use crate::map::cell_index::NativeCellIdentity;
+    use crate::map::entities::EntityCategory;
+    use crate::map::resolved_terrain::NativeCellQuery;
+    use crate::sim::movement::locomotor::MovementLayer;
+
+    // The category column first: most visitors are no Unit, and it spares
+    // them the entity and type reads (VERA-only order; all only read).
+    if entities.category_of(id) != Some(EntityCategory::Unit) {
+        return Ok(None);
+    }
+    let Some(entity) = entities.get(id) else {
+        return Ok(None);
+    };
+    let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
+        return Ok(None);
+    };
+    if !object_type.can_disguise || object_type.perma_disguise {
+        return Ok(None);
+    }
+    let frame = session.binary_frame();
+    let worn = entity.seldom.disguise.as_ref();
+    // Both original calls ask ILoco+10, not the queued Move/NavCom. The
+    // predicate has no intervening simulation writer on this route.
+    let moving = crate::sim::movement::motion_query::is_moving(entity)
+        .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no locomotor"))?;
+    if moving {
+        let wears =
+            worn.is_some_and(|d| d.is_disguised() || d.type_id().is_some() || d.house().is_some());
+        return Ok(Some(if wears {
+            DisguiseStep::Clear
+        } else {
+            DisguiseStep::Keep
+        }));
+    }
+    //74696F scans on seven of eight frames, including while already
+    //revealed.47EC40 returns only the first Infantry on each selected
+    //list; an allied first Infantry hides any hostile later member.
+    //Ordinary live Logic runs with game-active A8E9A0=1. Modal/native
+    //shutdown calls with that global cleared are outside this visit.
+    if (frame as i32) % 8 != 0 {
+        let terrain = resolved_terrain
+            .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no resolved map"))?;
+        let position = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        //41BEA0 writes two narrowed signed cell words.5F6960 resolves
+        //the current Cell independently from raw Object X/Y.
+        let origin = ((position.x / 256) as i16, (position.y / 256) as i16);
+        let query = NativeCellQuery::canonical(terrain);
+        let current = query.lookup_world(position.x, position.y);
+        let layer = if terrain.native_cell_is_concrete_bridge(current) {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
         };
-        let frame = self.session.binary_frame();
-        // A worn type and house are a new look for the atlas check.
-        self.substrate.entities.note_look(firer);
-        let disguise = self
-            .substrate
-            .entities
-            .get_mut(firer)
-            .expect("present firer")
-            .disguise_mut(frame);
-        match worn {
-            Some((kind, house)) => disguise.acquire(frame, kind, house),
-            None => disguise.raise(frame),
+        for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
+            let cell = query.lookup((
+                origin.0.wrapping_add(dx as i16),
+                origin.1.wrapping_add(dy as i16),
+            ));
+            //The shared fallback Cell has no registered object list.
+            if matches!(cell, NativeCellIdentity::Dummy) {
+                continue;
+            }
+            let (x, y) = query.coord(cell);
+            if let Some(neighbor) = occupancy
+                .first_category_on_layer(
+                    x as u16,
+                    y as u16,
+                    layer,
+                    EntityCategory::Infantry,
+                    entities,
+                )
+                .and_then(|other| entities.get(other))
+                && !crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(alliances),
+                    interner,
+                    entity.owner(),
+                    neighbor.owner(),
+                )
+            {
+                return Ok(Some(DisguiseStep::Reveal));
+            }
         }
     }
+    let acquire = !worn.is_some_and(|d| d.is_disguised())
+        && object_type.disguise_when_still
+        && entity.seldom.radio_contacts.slot(0).is_none();
+    Ok(Some(
+        if acquire && !worn.is_some_and(|d| d.reveal_blocks(frame)) {
+            DisguiseStep::Pick
+        } else {
+            DisguiseStep::Keep
+        },
+    ))
+}
 
-    /// UnitAI736479..73649C, immediately after FootAI, admits the one
-    /// UpdateDisguise7468C0 owner. Original executable comparisons live in
-    /// `tools/spatial_oracle/mirage_disguise`; this is not a Techno pre-step.
-    pub(crate) fn update_unit_disguise(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Result<(), String> {
-        use crate::map::cell_index::NativeCellIdentity;
-        use crate::map::entities::EntityCategory;
-        use crate::map::resolved_terrain::NativeCellQuery;
-        use crate::sim::movement::locomotor::MovementLayer;
+/// Whether [`update_unit_disguise`] writes nothing for `id` this visit:
+/// it does not admit him, or its step is [`DisguiseStep::Keep`] and he has
+/// no mind-control ring whose visibility its tail sets. Phase 3's planner
+/// asks it (`combat::parallel_fire`); an unsupported input, which the visit
+/// reports, is no answer.
+pub(crate) fn unit_disguise_update_writes_nothing(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    match unit_disguise_step(
+        occupancy,
+        entities,
+        interner,
+        session,
+        alliances,
+        resolved_terrain,
+        id,
+        rules,
+    ) {
+        Ok(None) => true,
+        Ok(Some(DisguiseStep::Keep)) => entities
+            .get(id)
+            .is_some_and(|entity| !entity.seldom.mind_control.has_ring_anim()),
+        Ok(Some(_)) | Err(_) => false,
+    }
+}
 
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(());
-        };
-        let Some(object_type) = self.interner.object_type(entity.type_ref(), rules) else {
-            return Ok(());
-        };
-        if entity.category() != EntityCategory::Unit
-            || !object_type.can_disguise
-            || object_type.perma_disguise
-        {
-            return Ok(());
-        }
-        let frame = self.session.binary_frame();
-        // Both original calls ask ILoco+10, not the queued Move/NavCom. The
-        // predicate has no intervening simulation writer on this route.
-        let moving = crate::sim::movement::motion_query::is_moving(entity)
-            .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no locomotor"))?;
-        let acquire = !entity
-            .seldom
-            .disguise
-            .as_ref()
-            .is_some_and(|d| d.is_disguised())
-            && !moving
-            && object_type.disguise_when_still
-            && entity.seldom.radio_contacts.slot(0).is_none();
-        if moving {
-            if let Some(disguise) = self
-                .substrate
+/// UnitAI736479..73649C, immediately after FootAI, admits the one
+/// UpdateDisguise7468C0 owner ([`unit_disguise_step`] decides, this
+/// writes). Original executable comparisons live in
+/// `tools/spatial_oracle/mirage_disguise`; this is not a Techno pre-step.
+pub(crate) fn update_unit_disguise(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<(), String> {
+    let Some(step) = unit_disguise_step(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        session,
+        alliances,
+        resolved_terrain,
+        id,
+        rules,
+    )?
+    else {
+        return Ok(());
+    };
+    let frame = session.binary_frame();
+    match step {
+        DisguiseStep::Keep => {}
+        DisguiseStep::Clear => {
+            if let Some(disguise) = substrate
                 .entities
                 .get_mut(id)
                 .and_then(|e| e.seldom.disguise.as_mut())
             {
                 disguise.clear_unit();
             }
-        } else {
-            //74696F scans on seven of eight frames, including while already
-            //revealed.47EC40 returns only the first Infantry on each selected
-            //list; an allied first Infantry hides any hostile later member.
-            //Ordinary live Logic runs with game-active A8E9A0=1. Modal/native
-            //shutdown calls with that global cleared are outside this visit.
-            let mut adjacent_enemy = false;
-            if (frame as i32) % 8 != 0 {
-                let terrain = self.resolved_terrain.as_ref().ok_or_else(|| {
-                    format!("UpdateDisguise7468C0: Unit {id} has no resolved map")
-                })?;
-                let position =
-                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-                //41BEA0 writes two narrowed signed cell words.5F6960 resolves
-                //the current Cell independently from raw Object X/Y.
-                let origin = ((position.x / 256) as i16, (position.y / 256) as i16);
-                let query = NativeCellQuery::canonical(terrain);
-                let current = query.lookup_world(position.x, position.y);
-                let layer = if terrain.native_cell_is_concrete_bridge(current) {
-                    MovementLayer::Bridge
-                } else {
-                    MovementLayer::Ground
-                };
-                for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
-                    let cell = query.lookup((
-                        origin.0.wrapping_add(dx as i16),
-                        origin.1.wrapping_add(dy as i16),
-                    ));
-                    //The shared fallback Cell has no registered object list.
-                    if matches!(cell, NativeCellIdentity::Dummy) {
-                        continue;
-                    }
-                    let (x, y) = query.coord(cell);
-                    if let Some(neighbor) = self
-                        .substrate
-                        .occupancy
-                        .first_category_on_layer(
-                            x as u16,
-                            y as u16,
-                            layer,
-                            EntityCategory::Infantry,
-                            &self.substrate.entities,
-                        )
-                        .and_then(|other| self.substrate.entities.get(other))
-                        && !crate::sim::combat::combat_weapon::is_ally_by_object(
-                            Some(&self.house_alliances),
-                            &self.interner,
-                            entity.owner(),
-                            neighbor.owner(),
-                        )
-                    {
-                        adjacent_enemy = true;
-                        break;
-                    }
-                }
-            }
-            if adjacent_enemy {
-                let state = self
-                    .substrate
-                    .entities
-                    .get_mut(id)
-                    .expect("live disguise owner")
-                    .disguise_mut(frame);
-                state.block_reacquisition(frame, rules.general.infantry_blink_disguise_time);
-                state.clear_unit();
-            } else if acquire
-                && !entity
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .is_some_and(|d| d.reveal_blocks(frame))
-            {
-                //Native has no empty-vector guard and reaches an invalid slot.
-                //Stop this unsupported input explicitly; do not invent a tree
-                //or silently spend a different Scenario draw. Retail has4.
-                let last = rules
-                    .general
-                    .default_mirage_disguises
-                    .len()
-                    .checked_sub(1)
-                    .ok_or_else(|| {
-                        "UpdateDisguise7468C0: DefaultMirageDisguises is empty".to_owned()
-                    })?;
-                let picked = self.scenario_rng.next_range_i32_inclusive(0, last as i32) as usize;
-                let disguise_type = self
-                    .interner
-                    .intern(&rules.general.default_mirage_disguises[picked]);
-                self.substrate.entities.note_look(id);
-                self.substrate
-                    .entities
-                    .get_mut(id)
-                    .expect("live disguise owner")
-                    .disguise_mut(frame)
-                    .acquire(frame, Some(disguise_type), None);
-            }
         }
-        //Clear/acquire invoke native radar dirtiness70CCF0. RadarTracker owns
-        //its derived winner/color refresh and reads this state on every update;
-        //no second retained dirty flag belongs in simulation.
-        self.update_disguise_ring_visibility(id);
-        Ok(())
+        DisguiseStep::Reveal => {
+            let state = substrate
+                .entities
+                .get_mut(id)
+                .expect("live disguise owner")
+                .disguise_mut(frame);
+            state.block_reacquisition(frame, rules.general.infantry_blink_disguise_time);
+            state.clear_unit();
+        }
+        DisguiseStep::Pick => {
+            //Native has no empty-vector guard and reaches an invalid slot.
+            //Stop this unsupported input explicitly; do not invent a tree
+            //or silently spend a different Scenario draw. Retail has4.
+            let last = rules
+                .general
+                .default_mirage_disguises
+                .len()
+                .checked_sub(1)
+                .ok_or_else(|| {
+                    "UpdateDisguise7468C0: DefaultMirageDisguises is empty".to_owned()
+                })?;
+            let picked = rng.next_range_i32_inclusive(0, last as i32) as usize;
+            let disguise_type = interner.intern(&rules.general.default_mirage_disguises[picked]);
+            substrate.entities.note_look(id);
+            substrate
+                .entities
+                .get_mut(id)
+                .expect("live disguise owner")
+                .disguise_mut(frame)
+                .acquire(frame, Some(disguise_type), None);
+        }
     }
+    //Clear/acquire invoke native radar dirtiness70CCF0. RadarTracker owns
+    //its derived winner/color refresh and reads this state on every update;
+    //no second retained dirty flag belongs in simulation.
+    update_disguise_ring_visibility(substrate, session, houses, id);
+    Ok(())
 }
 
 #[cfg(all(test, tests_sim_c_g))]
@@ -1291,6 +1513,82 @@ pub(in crate::sim) mod mirage_tests;
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloak_table_owns_writes_and_clears_the_entity_cache() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let id = sim
+            .construct_object_limbo_at_height(
+                "ENGINEER",
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        sim.substrate
+            .install_cloak_record(id, CloakRuntime::new(10));
+        sim.substrate.update_cloak(id, |cloak| {
+            cloak.set_state_for_test(2);
+            cloak.set_depth_for_test(7);
+        });
+        let cached = sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| entity.cloak())
+            .expect("derived cache");
+        assert_eq!(cached.state(), 2);
+        assert_eq!(cached.depth(), 7);
+        assert_eq!(sim.substrate.cloak(id), Some(cached));
+
+        sim.substrate.remove_cloak(id);
+        assert!(sim.substrate.cloak(id).is_none());
+        assert!(
+            sim.substrate
+                .entities
+                .get(id)
+                .and_then(|entity| entity.cloak())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn install_cloak_state_applies_fully_cloaked_to_a_new_runtime() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let id = sim
+            .construct_object_limbo_at_height(
+                "ENGINEER",
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        assert!(sim.substrate.cloak(id).is_none());
+
+        sim.substrate.install_cloak_state(id, 10, true);
+
+        assert_eq!(
+            sim.substrate.cloak(id).map(|cloak| cloak.state()),
+            Some(2),
+            "UnitClass::Unlimbo establishes state 2 on a new runtime"
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(id)
+                .and_then(|entity| entity.cloak())
+                .map(|cloak| cloak.state()),
+            Some(2)
+        );
+    }
 
     #[test]
     fn cloak_transition_vectors() {
@@ -1343,77 +1641,6 @@ mod tests {
         };
         cloak.tick(facts, &mut SimRng::new(1));
         assert_eq!(cloak.step_timer, CloakStepTimer::started(50, 1));
-    }
-
-    fn seed_with_first_roll(mut accept: impl FnMut(u32) -> bool) -> u64 {
-        (0..100_000)
-            .find(|seed| {
-                let mut rng = SimRng::new(*seed);
-                accept(rng.next_range_u32_inclusive(0, 99))
-            })
-            .expect("bounded seed search finds requested roll")
-    }
-
-    #[test]
-    fn cloak_health_probability_branches_consume_exactly_one_scenario_draw() {
-        let facts = |frame| CloakTickFacts {
-            current_frame: frame,
-            state_zero_head_allows: true,
-            can_auto_cloak: true,
-            should_uncloak: false,
-            health_above_red: false,
-            cloaking_speed: 1,
-            cloak_delay_frames: 18,
-            cloaking_stages: 9,
-            invisible: false,
-            owned_by_current_house: false,
-            is_building: false,
-        };
-
-        let seed4 = seed_with_first_roll(|roll| roll < 4);
-        let mut actual = SimRng::new(seed4);
-        let mut expected = actual.clone();
-        assert!(expected.next_range_u32_inclusive(0, 99) < 4);
-        let mut cloak = CloakRuntime::new(0);
-        let result = cloak.tick(facts(0), &mut actual);
-        assert!(result.consumed_scenario_rng && result.transitioned);
-        assert_eq!(cloak.state, 1);
-        assert_eq!(actual.logical_state(), expected.logical_state());
-
-        let seed4_boundary = seed_with_first_roll(|roll| roll == 4);
-        let mut actual = SimRng::new(seed4_boundary);
-        let mut cloak = CloakRuntime::new(0);
-        let result = cloak.tick(facts(0), &mut actual);
-        assert!(result.consumed_scenario_rng && !result.transitioned);
-        assert_eq!(cloak.state, 0, "the 4% branch is strict `< 4`");
-
-        let seed10 = seed_with_first_roll(|roll| roll <= 9);
-        let mut actual = SimRng::new(seed10);
-        let mut expected = actual.clone();
-        assert!(expected.next_range_u32_inclusive(0, 99) <= 9);
-        let mut cloak = CloakRuntime::new(0);
-        cloak.state = 1;
-        cloak.depth = 3; // trunc(3/9*256)=85 => active visual state 2.
-        cloak.step_delta = 1;
-        cloak.step_timer = CloakStepTimer::started(0, 1);
-        let result = cloak.tick(facts(0), &mut actual);
-        assert!(result.consumed_scenario_rng && result.transitioned);
-        assert_eq!(cloak.state, 3);
-        assert_eq!(actual.logical_state(), expected.logical_state());
-
-        let seed10_boundary = seed_with_first_roll(|roll| roll == 10);
-        let mut actual = SimRng::new(seed10_boundary);
-        let mut cloak = CloakRuntime::new(0);
-        cloak.state = 1;
-        cloak.depth = 3;
-        cloak.step_delta = 1;
-        cloak.step_timer = CloakStepTimer::started(0, 1);
-        let result = cloak.tick(facts(0), &mut actual);
-        assert!(result.consumed_scenario_rng && !result.transitioned);
-        assert_eq!(
-            cloak.state, 1,
-            "the abort branch is inclusive only through 9"
-        );
     }
 
     #[test]
@@ -1477,9 +1704,7 @@ mod tests {
     /// its type's `CloakingSpeed` window.
     #[test]
     fn decloaked_and_zero_progress_windows_are_opaque_under_a_sensor_grid() {
-        let screen = |senses| {
-            VisualCharacterQuery::screen(true, true, senses, false, false, false)
-        };
+        let screen = |senses| VisualCharacterQuery::screen(true, true, senses, false, false, false);
         for owned in [true, false] {
             assert_eq!(
                 visual_character(0, 0, 1, false, false, owned, true, screen(true)),
@@ -1512,8 +1737,7 @@ mod tests {
     fn a_zero_progress_cloaking_speed_window_stays_opaque_until_state_2() {
         let mut cloak = CloakRuntime::new(0);
         let mut rng = SimRng::new(1);
-        let screen =
-            |senses| VisualCharacterQuery::screen(true, true, senses, false, false, false);
+        let screen = |senses| VisualCharacterQuery::screen(true, true, senses, false, false, false);
         let facts = |frame, can_auto| CloakTickFacts {
             current_frame: frame,
             state_zero_head_allows: true,
@@ -1544,7 +1768,11 @@ mod tests {
         assert_eq!(body(&cloak), 3, "a fully cloaked sensed unit is a ghost");
         assert!(cloak.start_uncloaking(0, 150, 1, false).transitioned);
         cloak.tick(facts(1, false), &mut rng);
-        assert_eq!(cloak.state(), 0, "single-stage uncloak completes in one frame");
+        assert_eq!(
+            cloak.state(),
+            0,
+            "single-stage uncloak completes in one frame"
+        );
         assert_eq!(body(&cloak), 0, "decloaked to fire: opaque");
         cloak.tick(facts(2, true), &mut rng);
         assert_eq!(cloak.state(), 1);

@@ -7,6 +7,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 /// Original BuildingType constructor45DEBC and reader460F87, replayed via
 /// tools.spatial_oracle.building_prism.laser_type_inputs on each retail yard:
@@ -32,9 +34,14 @@ fn retail_shipyard_target_offset_reaches_effect_coordinate() {
         let centre = crate::sim::movement::ground_pose::object_get_coords(target, None);
         assert_eq!(
             super::fire_coord::effect_target_coordinate(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
                 &rules,
-                super::TargetKind::Entity(id).projectile_target(&sim)
+                super::TargetKind::Entity(id)
+                    .projectile_target(&sim.terrain_objects, sim.map.resolved_terrain.as_ref())
             ),
             Some(ProjectileCoord::new(
                 centre.x + offset[0],
@@ -96,9 +103,7 @@ fn attack_aim_duel(corpus: &serde_json::Value) -> Option<(Duel, u64, u64)> {
             },
         ));
     assert!(duel.sim.rebuild_dynamic_navigation(&duel.rules));
-    duel.grid = duel
-        .sim
-        .path_grid_snapshot()
+    duel.grid = path_grid_snapshot(&duel.sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .expect("native aim fixture navigation grid");
     let source_id = duel.spawn(
@@ -161,7 +166,18 @@ fn assert_read_only_native_aim(duel: &Duel, source_id: u64, row: &serde_json::Va
         .unwrap()
         .attack_target
         .target();
-    let actual = super::aim_coord::led_target_coordinate(&duel.sim, &duel.rules, source_id, tarcom);
+    let actual = super::aim_coord::led_target_coordinate(
+        &duel.sim.substrate.entities,
+        &duel.sim.substrate.voxel_anims,
+        &duel.sim.interner,
+        &duel.sim.terrain_objects,
+        &duel.sim.houses,
+        duel.sim.map.resolved_terrain.as_ref(),
+        duel.sim.session.binary_frame(),
+        &duel.rules,
+        source_id,
+        tarcom,
+    );
     assert_eq!(actual, attack_aim_coord(&row["aim"]), "{}", row["name"]);
     assert_eq!(duel.sim.state_hash(), hash, "{}: query state", row["name"]);
     assert_eq!(
@@ -377,13 +393,7 @@ fn target_uninit_clears_tarcom_before_aim_query_and_physical_removal() {
         }
     };
     let assert_timer = |sim: &Simulation, native: &serde_json::Value| {
-        let timer = sim
-            .substrate
-            .entities
-            .get(source)
-            .unwrap()
-            .passive_scan
-            .timer();
+        let timer = sim.substrate.entities.passive_scan(source).unwrap().timer();
         // MissionTimer owns the native +180 start/+188 duration. The
         // intervening +184 DWORD is not a represented cadence input.
         assert_eq!(u64::from(timer.start_frame()), native[0].as_u64().unwrap());
@@ -396,9 +406,8 @@ fn target_uninit_clears_tarcom_before_aim_query_and_physical_removal() {
     duel.sim
         .substrate
         .entities
-        .get_mut(source)
+        .passive_scan_mut_for_test(source)
         .unwrap()
-        .passive_scan
         .timer_mut_for_test()
         .arm(
             before_timer[0].as_u64().unwrap() as u32,
@@ -406,12 +415,12 @@ fn target_uninit_clears_tarcom_before_aim_query_and_physical_removal() {
         );
     // Match the supplied native boundary, independently checking all 250
     // words and both cursors below; index_a=3 alone would not establish it.
-    *duel.sim.scenario_rng = SimRng::new(0);
+    duel.sim.scenario_rng = SimRng::new(0);
     for _ in 0..3 {
         duel.sim.scenario_rng.next_u32();
     }
-    *duel.sim.main_rng = SimRng::new(0);
-    *duel.sim.mapgen_rng = SimRng::new(0);
+    duel.sim.main_rng = SimRng::new(0);
+    duel.sim.mapgen_rng = SimRng::new(0);
     assert_rng(&duel.sim, &expiry["rng_before"], "before UnInit");
     assert_timer(&duel.sim, before_timer);
 
@@ -503,7 +512,7 @@ impl Duel {
         // Production binds every rule identity before building the derived
         // type table. A table built with only House IDs cannot resolve types
         // interned by later spawns, including destination preflight inputs.
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         Some(Self {
             sim,
@@ -551,7 +560,7 @@ impl Duel {
             i32::from(entity.position.ry()) * 256 + entity.position.sub_y().to_num::<i32>(),
             crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
-                self.sim.resolved_terrain.as_ref(),
+                self.sim.map.resolved_terrain.as_ref(),
             ),
         )
     }
@@ -569,7 +578,12 @@ impl Duel {
             actor.navigation.nav_com(),
             crate::sim::movement::motion_query::is_moving(actor),
             actor.foot_speed.applied_fraction(),
-            actor.last_fire_frame.frame(),
+            self.sim
+                .substrate
+                .entities
+                .last_fire_frame(actor.stable_id())
+                .unwrap()
+                .frame(),
         )
     }
 

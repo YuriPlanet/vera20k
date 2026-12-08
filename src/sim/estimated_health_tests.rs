@@ -2,6 +2,8 @@ use super::EstimatedHealth;
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 
 #[test]
 fn recovery_matches_original_techno_ai_instructions() {
@@ -38,43 +40,38 @@ fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
         entity.set_category_for_test(category);
         entity.lifecycle.set_in_limbo_for_test(false);
         entity.health.set_for_test(100);
-        entity.estimated_health = EstimatedHealth::from_raw(-100);
         sim.substrate.entities.insert(entity);
-        *sim.interner = crate::sim::intern::test_interner();
-        sim.set_logic_order_for_test(vec![1]);
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(1)
+            .unwrap() = EstimatedHealth::from_raw(-100);
+        sim.interner = crate::sim::intern::test_interner();
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            vec![1],
+        );
         sim.session.set_tick_for_test(4);
         sim.session.set_binary_frame_for_test(3);
         sim.object_ai_stage(None);
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .estimated_health
-                .get(),
+            sim.substrate.entities.estimated_health(1).unwrap().get(),
             -100
         );
         sim.session.set_tick_for_test(8);
         sim.session.set_binary_frame_for_test(4);
         sim.object_ai_stage(None);
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .estimated_health
-                .get(),
+            sim.substrate.entities.estimated_health(1).unwrap().get(),
             -29
         );
         sim.session.set_binary_frame_for_test(5);
         sim.object_ai_stage(None);
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .estimated_health
-                .get(),
+            sim.substrate.entities.estimated_health(1).unwrap().get(),
             -28
         );
     }
@@ -84,13 +81,23 @@ fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
 fn reservations_are_initialized_and_hash_independently_of_actual_health() {
     let mut sim = Simulation::new();
     let entity = GameEntity::test_default(1, "ESTIMATE", "Americans", 2, 2);
-    assert_eq!(entity.estimated_health.get(), entity.health.current());
+    let initial_hp = entity.health.current();
     sim.substrate.entities.insert(entity);
+    assert_eq!(
+        sim.substrate.entities.estimated_health(1).unwrap().get(),
+        initial_hp
+    );
     let baseline = sim.state_hash();
-    sim.substrate.entities.get_mut(1).unwrap().estimated_health = EstimatedHealth::from_raw(-1);
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(1)
+        .unwrap() = EstimatedHealth::from_raw(-1);
     assert_ne!(baseline, sim.state_hash());
     let negative = sim.state_hash();
-    sim.substrate.entities.get_mut(1).unwrap().estimated_health = EstimatedHealth::from_raw(-2);
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(1)
+        .unwrap() = EstimatedHealth::from_raw(-2);
     assert_ne!(negative, sim.state_hash());
 }
 
@@ -105,7 +112,6 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
         let mut entity = GameEntity::test_default(1, "ESTIMATE", "Americans", 2, 2);
         entity.set_category_for_test(category);
         entity.lifecycle.set_in_limbo_for_test(false);
-        entity.estimated_health = EstimatedHealth::from_raw(-100);
         entity.low_bridge_tube_state = Some(LowBridgeTubeMovementState::for_test(
             TubeId(0),
             1,
@@ -116,17 +122,23 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
             },
         ));
         sim.substrate.entities.insert(entity);
-        *sim.interner = crate::sim::intern::test_interner();
-        sim.set_logic_order_for_test(vec![1]);
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(1)
+            .unwrap() = EstimatedHealth::from_raw(-100);
+        sim.interner = crate::sim::intern::test_interner();
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            vec![1],
+        );
         sim.session.set_binary_frame_for_test(4);
         sim.object_ai_stage(None);
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .estimated_health
-                .get(),
+            sim.substrate.entities.estimated_health(1).unwrap().get(),
             -100
         );
         sim.substrate
@@ -136,12 +148,7 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
             .low_bridge_tube_state = None;
         sim.object_ai_stage(None);
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .estimated_health
-                .get(),
+            sim.substrate.entities.estimated_health(1).unwrap().get(),
             -29
         );
     }
@@ -156,12 +163,22 @@ fn save_restore_preserves_negative_reservations_and_ai_continuation() {
     let mut entity = GameEntity::test_default(id, "E1", "Americans", 5, 5);
     entity.set_category_for_test(EntityCategory::Infantry);
     entity.lifecycle.set_in_limbo_for_test(false);
-    entity.estimated_health = EstimatedHealth::from_raw(-123);
     sim.substrate.entities.insert(entity);
-    sim.set_logic_order_for_test(vec![id]);
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(id)
+        .unwrap() = EstimatedHealth::from_raw(-123);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.smudge_grid.as_ref(),
+        vec![id],
+    );
     sim.add_entity_occupancy(id);
-    *sim.interner = crate::sim::intern::test_interner();
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.interner = crate::sim::intern::test_interner();
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     sim.session.set_binary_frame_for_test(3);
     let bytes = GameSnapshot::save(&sim, 0, 0, "estimated health", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -170,9 +187,8 @@ fn save_restore_preserves_negative_reservations_and_ai_continuation() {
         restored
             .substrate
             .entities
-            .get(id)
+            .estimated_health(id)
             .unwrap()
-            .estimated_health
             .get(),
         -123
     );
@@ -188,9 +204,8 @@ fn save_restore_preserves_negative_reservations_and_ai_continuation() {
         restored
             .substrate
             .entities
-            .get(id)
+            .estimated_health(id)
             .unwrap()
-            .estimated_health
             .get(),
         -27
     );
@@ -207,23 +222,36 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
     entity.set_category_for_test(EntityCategory::Infantry);
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.health.set_for_test(10);
-    entity.estimated_health = EstimatedHealth::from_raw(10);
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     sim.substrate.entities.insert(entity);
-    sim.set_logic_order_for_test(vec![1]);
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(1)
+        .unwrap() = EstimatedHealth::from_raw(10);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.smudge_grid.as_ref(),
+        vec![1],
+    );
     sim.session.set_binary_frame_for_test(900);
 
     sim.object_ai_stage(Some(&rules));
     let entity = sim.substrate.entities.get(1).unwrap();
     assert_eq!(entity.health.current(), 11);
-    assert_eq!(entity.estimated_health.get(), 10);
+    assert_eq!(
+        sim.substrate.entities.estimated_health(1).unwrap().get(),
+        10
+    );
 
     sim.session.set_binary_frame_for_test(904);
     sim.object_ai_stage(Some(&rules));
     let entity = sim.substrate.entities.get(1).unwrap();
     assert_eq!(entity.health.current(), 11);
     assert_eq!(
-        entity.estimated_health.get(),
+        sim.substrate.entities.estimated_health(1).unwrap().get(),
         10,
         "frame 904 has mask 0x4 clear"
     );
@@ -231,12 +259,7 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
     sim.session.set_binary_frame_for_test(908);
     sim.object_ai_stage(Some(&rules));
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .estimated_health
-            .get(),
+        sim.substrate.entities.estimated_health(1).unwrap().get(),
         11
     );
 }

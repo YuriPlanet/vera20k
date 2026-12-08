@@ -12,15 +12,18 @@ use crate::sim::house_state::HouseState;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
 fn actor_state(sim: &Simulation, id: u64) -> Value {
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let hot = sim.substrate.entities.hot_of(id).unwrap();
     json!({
-        "body_counter": actor.body_frame_counter.get(),
-        "active_raw": u8::from(actor.move_sound.is_active()),
-        "countdown": actor.move_sound.countdown(),
+        "body_counter": hot.body_frame_counter().get(),
+        "active_raw": u8::from(hot.move_sound().is_active()),
+        "countdown": hot.move_sound().countdown(),
     })
 }
 
@@ -46,11 +49,11 @@ fn assert_rng(sim: &Simulation, expected: &Value, context: &str) {
 fn scene(input: &Value, before: &Value, rules: &RuleSet) -> (Simulation, u64) {
     let seed = input["seed"].as_u64().unwrap_or(31);
     let mut sim = Simulation::with_seed(seed);
-    *sim.main_rng = SimRng::new(seed);
-    *sim.scenario_rng = SimRng::new(seed);
-    *sim.mapgen_rng = SimRng::new(seed);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    sim.main_rng = SimRng::new(seed);
+    sim.scenario_rng = SimRng::new(seed);
+    sim.mapgen_rng = SimRng::new(seed);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
@@ -90,21 +93,79 @@ fn scene(input: &Value, before: &Value, rules: &RuleSet) -> (Simulation, u64) {
         rules.object("SQD").unwrap(),
         0,
     ));
-    actor
-        .body_frame_counter
-        .set_for_test(before["body_counter"].as_u64().unwrap() as u32);
-    actor.move_sound = MoveSoundState::from_raw_for_test(
-        before["active_raw"].as_u64().unwrap() != 0,
-        before["countdown"].as_i64().unwrap() as i32,
-    );
     actor.set_falling_down_for_test(input["falling"].as_u64().unwrap_or(0) != 0);
     actor
         .crash
         .set_crashing_for_test(input["crashing"].as_u64().unwrap_or(0) != 0);
     sim.substrate.entities.insert(actor);
+    sim.substrate
+        .entities
+        .body_frame_counter_mut_for_test(id)
+        .unwrap()
+        .set_for_test(before["body_counter"].as_u64().unwrap() as u32);
+    *sim.substrate.entities.move_sound_mut_for_test(id).unwrap() =
+        MoveSoundState::from_raw_for_test(
+            before["active_raw"].as_u64().unwrap() != 0,
+            before["countdown"].as_i64().unwrap() as i32,
+        );
     assert_eq!(actor_state(&sim, id), expected_state(before));
     assert_rng(&sim, before, "supplied seeded entry");
     (sim, id)
+}
+
+/// NPatch (NPExt bug-fix changelog item 19, issue #2956): a unit the
+/// Magnetron lifts is not self-propelled — held locomotion plays no move
+/// sounds. Stock started the victim's own move-sound tail.
+#[test]
+fn npatch_a_magnetron_lifted_unit_plays_no_move_sounds() {
+    use crate::sim::locomotor_lift::LocomotorLift;
+    let corpus = native();
+    let timeline = &corpus["timelines"][0];
+    let rules = {
+        let mut rules = fixture_rules(&corpus, &timeline["input"]);
+        rules.set_npatch_for_test(true);
+        rules
+    };
+    let before = &timeline["steps"][0]["before"];
+    let input = &timeline["input"];
+    let (mut sim, id) = scene(input, before, &rules);
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .lift
+        .set_source_for_test(Some(99));
+    let body_before = sim.substrate.entities.body_frame_counter(id).unwrap().get();
+    // Force the changed arm: the visit reads the counter as advanced by the
+    // (absent) Process step.
+    sim.substrate
+        .entities
+        .body_frame_counter_mut_for_test(id)
+        .unwrap()
+        .set_for_test(body_before + 1);
+    sim.session
+        .set_binary_frame_for_test(timeline["steps"][0]["frame"].as_u64().unwrap() as u32);
+    sim.sound_events.clear_for_test();
+    Simulation::tick_move_sound_after_process(
+        &sim.interner,
+        &sim.session,
+        &mut sim.main_rng,
+        &mut sim.substrate,
+        &mut sim.sound_events,
+        &sim.houses,
+        id,
+        body_before,
+        &rules,
+    );
+    assert!(
+        sim.sound_events.iter().all(|event| {
+            !matches!(
+                event,
+                SimSoundEvent::AnimationStarted { .. } | SimSoundEvent::AnimationStopped { .. }
+            )
+        }),
+        "held locomotion plays no move sounds"
+    );
 }
 
 fn native_effects(step: &Value, coordinates: bool) -> Vec<Value> {
@@ -167,13 +228,7 @@ fn visit(sim: &mut Simulation, rules: &RuleSet, id: u64, step: &Value, context: 
     sim.session
         .set_binary_frame_for_test(step["frame"].as_u64().unwrap() as u32);
     sim.sound_events.clear_for_test();
-    let body_before = sim
-        .substrate
-        .entities
-        .get(id)
-        .unwrap()
-        .body_frame_counter
-        .get();
+    let body_before = sim.substrate.entities.body_frame_counter(id).unwrap().get();
     let object = rules.object("SQD").unwrap();
     let (_, draws) = crate::sim::rng::trace_draws(|| {
         let due = crate::sim::animation::foot_body_frame_due(
@@ -190,7 +245,7 @@ fn visit(sim: &mut Simulation, rules: &RuleSet, id: u64, step: &Value, context: 
             sim.session.binary_frame(),
         );
         crate::sim::animation::tick_foot_body_frame_counter(
-            sim.substrate.entities.get_mut(id).unwrap(),
+            sim.substrate.entities.body_frame_counter_mut(id).unwrap(),
             due,
         );
         Simulation::tick_move_sound_after_process(
@@ -338,9 +393,17 @@ fn native_foot_load_reset_runs_through_snapshot_restore_then_the_next_visit() {
             expected_state(&row["before"]),
             "{name}: raw snapshot fields reach the restore owner"
         );
-        loaded.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut loaded.substrate.raw_cell_occupation,
+            &mut loaded.session,
+            &mut loaded.main_rng,
+            &mut loaded.mapgen_rng,
+            &mut loaded.map.resolved_terrain,
+            &mut loaded.map.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         loaded.restore_after_snapshot_load().unwrap();
-        loaded.resolve_type_handles(&rules);
+        resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &rules);
         assert_eq!(
             actor_state(&loaded, id),
             expected_state(&row["after"]),
@@ -353,7 +416,7 @@ fn native_foot_load_reset_runs_through_snapshot_restore_then_the_next_visit() {
         // Native Scenario reload reseeds separately. This bounded raw-object
         // load fixture does not execute that operation; restore the explicitly
         // supplied Scenario boundary before comparing its next Foot visit.
-        *loaded.scenario_rng = SimRng::from_native_state_hex_for_test(
+        loaded.scenario_rng = SimRng::from_native_state_hex_for_test(
             row["next_visit"]["before"]["rng"]["scenario"]
                 .as_str()
                 .unwrap(),
@@ -378,7 +441,7 @@ fn ordinary_uninit_then_physical_destruction_detaches_without_a_foot_hard_stop()
         .unwrap();
     for active in [false, true] {
         let (mut sim, id) = scene(&json!({"seed":31}), &original_limbo["before"], &rules);
-        sim.substrate.entities.get_mut(id).unwrap().move_sound =
+        *sim.substrate.entities.move_sound_mut(id).unwrap() =
             MoveSoundState::from_raw_for_test(active, 3);
         sim.uninit_with_rules(id, &rules);
         assert_eq!(
@@ -404,6 +467,7 @@ fn ordinary_uninit_then_physical_destruction_detaches_without_a_foot_hard_stop()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_idle_squid_production_frames_match_native_counter_and_sound_cadence() {
     let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -421,7 +485,8 @@ fn retail_idle_squid_production_frames_match_native_counter_and_sound_cadence() 
 }
 
 /// Foot4DAA01 precedes idle Scatter4DAE59, whose Infantry receiver51D478
-/// can synchronously produce a Walk head. The next Foot visit hears it.
+/// can synchronously produce a Walk head. The next Foot visit hears it; the
+/// same turn's Movement_Actions, after FootAI, already walks.
 #[test]
 fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit() {
     use std::cell::{Cell, RefCell};
@@ -431,7 +496,7 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
         visits: RefCell<Vec<(u64, u32, crate::sim::anim_class::AnimWorldCoord, bool)>>,
     }
     impl super::SoundBoundary for LoopPhase {
-        fn consume(&mut self, _: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, _: super::ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             self.delivered.set(events.len());
         }
         fn delivered(&self) -> usize {
@@ -439,16 +504,15 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
         }
         fn update_looping_sound(
             &mut self,
-            sim: &Simulation,
+            sim: super::ClientWorld<'_>,
             owner: u64,
             world: crate::sim::anim_class::AnimWorldCoord,
         ) {
             self.visits.borrow_mut().push((
                 owner,
-                sim.session.binary_frame(),
+                sim.session().binary_frame(),
                 world,
-                sim.substrate
-                    .entities
+                sim.entities()
                     .get(owner)
                     .unwrap()
                     .navigation
@@ -474,7 +538,8 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
         .unwrap();
     // Supplied authored cliff, as in the original joined Foot/Scatter/Walk
     // comparison; movement, NavCom, head and sound state are not supplied.
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(11, 11)
@@ -508,7 +573,18 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
         "the real synchronous Walk Process produced motion"
     );
     assert_ne!(sim.scenario_rng.native_state_hex(), scenario);
-    assert!(!entity.move_sound.is_active());
+    assert_eq!(
+        entity.mission_leaf.as_infantry().map(|leaf| leaf.doing()),
+        Some(crate::sim::movement::infantry_action::DO_WALK),
+        "the Scatter came before the same turn's Movement_Actions"
+    );
+    assert!(
+        !sim.substrate
+            .entities
+            .move_sound(actor)
+            .unwrap()
+            .is_active()
+    );
     assert_eq!(sim.main_rng.native_state_hex(), main);
     assert_eq!(
         phase.visits.borrow().as_slice(),
@@ -530,9 +606,8 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
     assert!(
         sim.substrate
             .entities
-            .get(actor)
+            .move_sound(actor)
             .unwrap()
-            .move_sound
             .is_active()
     );
     assert_ne!(sim.main_rng.native_state_hex(), main);
@@ -557,6 +632,7 @@ fn assert_retail_idle_timeline(retail_dir: &std::path::Path, row: &Value) {
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let water: Vec<_> = runtime
         .simulation
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -589,7 +665,7 @@ fn assert_retail_idle_timeline(retail_dir: &std::path::Path, row: &Value) {
     // dispatch intact. This is not a whole-map startup RNG comparison.
     sim.session
         .set_binary_frame_for_test(steps[0]["frame"].as_u64().unwrap() as u32);
-    *sim.main_rng =
+    sim.main_rng =
         SimRng::from_native_state_hex_for_test(steps[0]["before"]["rng"]["main"].as_str().unwrap());
     for step in steps {
         let native_frame = step["frame"].as_u64().unwrap() as u32;

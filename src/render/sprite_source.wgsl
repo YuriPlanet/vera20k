@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The source page every SHP-family blitter reads. An RGBA page binds its
 // colour at binding 0 and, when it has one, its palette-index plane at
 // binding 3 (a 1x1 placeholder otherwise). A palette-indexed SHP atlas page
@@ -8,7 +12,7 @@
 @group(1) @binding(0) var t_sprite: texture_2d<f32>;
 @group(1) @binding(1) var s_sprite: sampler;
 @group(1) @binding(3) var source_indices: texture_2d<u32>;
-// VERA-only, experimental (docs/zoom-one-pass.md): an RGBA HD page's
+// VERA-only, experimental (docs/en/zoom-one-pass.md): an RGBA HD page's
 // binding (a picture page, `picture_zoom::PictureHdPage`, the only binding
 // it has; or the overlay atlas's HD art twin, `hd_terrain::RgbaTwin`) binds
 // premultiplied encoded colour with mipmaps at 0 and a linear sampler at 1,

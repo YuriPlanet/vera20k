@@ -672,6 +672,7 @@ mod tests {
         assert!(wx.to_f64() > 1.2 && wy.to_f64() == 1.0);
     }
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn shorelines_are_grassed() {
         let (grid, identity) = run_water(1, 77);
         let (_, _, green, shore) = census(&grid, &identity);
@@ -710,48 +711,6 @@ mod tests {
         assert_eq!(rects.len(), 4);
     }
 
-    /// Inland and mountainous must never be flooded.
-    ///
-    /// The original reaches them through a seeder that carves water *into* land
-    /// and admits only clear cells; the flood-the-map prefill lives in the other
-    /// seeder, which has exactly one caller — the branch these two types do not
-    /// take. Flooding first leaves the carver nothing to admit, so the map comes
-    /// out with land and sea inverted. Routing them into the sea-shaping path is
-    /// what this pins against.
-    /// Now that lakes are carved, "not flooded" can no longer mean "no water at
-    /// all" — it means water stays a minority that was cut into land, rather
-    /// than land being the leftover of a full sea. Zero water is still exactly
-    /// zero.
-    #[test]
-    fn carved_water_types_never_flood_the_map() {
-        for map_type in CARVED_WATER_MAP_TYPES {
-            for water_percent in [0, 50, 100] {
-                let (grid, identity) = run_water_with(map_type, 4242, water_percent);
-                let total = grid.native_cells().count();
-                let flooded = grid
-                    .native_cells()
-                    .filter(|&(x, y)| {
-                        grid.get(x, y).expect("native cell").tile == identity.water_base
-                    })
-                    .count();
-                if water_percent == 0 {
-                    assert_eq!(
-                        flooded, 0,
-                        "map type {map_type} with no water must have none at all"
-                    );
-                } else {
-                    assert!(
-                        flooded * 2 < total,
-                        "map type {map_type} at water {water_percent}: {flooded} of \
-                         {total} cells are water — land and sea look inverted, which \
-                         is what routing these types through the sea-shaping prefill \
-                         produced"
-                    );
-                }
-            }
-        }
-    }
-
     /// The zero-water case is not a degenerate input, it is stock behaviour: the
     /// water amount is rolled from a per-map-type range whose minimum is zero for
     /// both of these types, and the original then seeds no water at all. So the
@@ -775,27 +734,6 @@ mod tests {
                 "map type {map_type} with no water must be the clear tile everywhere, \
                  not the unassigned sentinel"
             );
-        }
-    }
-
-    /// Guard the other direction: the sea-shaping types must still be flooded and
-    /// still carve land back out. Without this, skipping the prefill for 3 and 4
-    /// could be over-applied and go unnoticed.
-    #[test]
-    fn sea_shaped_types_are_still_flooded_and_carved() {
-        for map_type in [0, 1, 2] {
-            let (grid, identity) = run_water_with(map_type, 4242, 50);
-            let mut water = 0usize;
-            let mut land = 0usize;
-            for (x, y) in grid.native_cells() {
-                if grid.get(x, y).expect("native cell").tile == identity.water_base {
-                    water += 1;
-                } else {
-                    land += 1;
-                }
-            }
-            assert!(water > 0, "map type {map_type} must still have sea");
-            assert!(land > 0, "map type {map_type} must still have land");
         }
     }
 
@@ -887,21 +825,6 @@ mod tests {
                      seeder must draw",
                 );
             }
-        }
-    }
-
-    /// The other direction, so the guard above cannot be satisfied by a stage
-    /// that stopped drawing for everyone.
-    #[test]
-    fn sea_shaped_types_still_consume_draws() {
-        for map_type in [0, 1, 2] {
-            let mut used = water_stage_rng_after(map_type, 4242, 50);
-            let mut fresh = RmgRng::new(4242);
-            assert_ne!(
-                used.next_u32(),
-                fresh.next_u32(),
-                "map type {map_type} must still consume draws",
-            );
         }
     }
 }

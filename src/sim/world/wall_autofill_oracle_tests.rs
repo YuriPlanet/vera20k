@@ -12,11 +12,15 @@ use crate::sim::components::DriveCoord;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::power_system::PowerState;
 use crate::sim::rng::SimRng;
 use crate::sim::vision::OwnerVisibility;
 use crate::sim::world::load_object_lifecycle::LoadOverlayHandle;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::substrate::DeferredDeleteTicket;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 use serde_json::Value;
 
 fn int(value: &Value) -> i32 {
@@ -37,9 +41,9 @@ fn stream<'a>(corpus: &'a Value, state: &Value, name: &str) -> &'a str {
 }
 
 fn restore_rng(sim: &mut Simulation, corpus: &Value, state: &Value) {
-    *sim.main_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "main"));
-    *sim.scenario_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "scenario"));
-    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "mapgen"));
+    sim.main_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "main"));
+    sim.scenario_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "scenario"));
+    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(stream(corpus, state, "mapgen"));
 }
 
 fn assert_rng(sim: &Simulation, corpus: &Value, state: &Value, label: &str) {
@@ -81,10 +85,10 @@ impl Scene {
         // Reuse the existing flat-map/graph owner only. Actual behavior/type
         // values below come from retail startup -> Battle -> Hills and fixed ART.
         let (mut sim, _, _) = entry_test_fixture::fixture();
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let bounds = &control["input"]["map"]["coordinate_bounds"];
-        *sim.playfield_bounds = Some(
+        sim.playfield_bounds = Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
                 int(&control["input"]["map"]["size"][0]),
                 int(&bounds[0]),
@@ -93,7 +97,7 @@ impl Scene {
                 int(&bounds[3]),
             ),
         );
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
         let clear = rules.terrain_rules.semantics_for_land_type(0).unwrap();
         for cell in terrain.cells_mut_for_test() {
@@ -126,7 +130,7 @@ impl Scene {
             visibility.mark_visible(x, y);
         }
         sim.fog.by_owner_mut_for_test().insert(owner, visibility);
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(3));
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(3));
         let wall_type = sim.interner.get("GAWALL").unwrap();
         Some(Self {
             sim,
@@ -138,18 +142,25 @@ impl Scene {
     }
 
     fn construct(&mut self, coord: (u16, u16)) -> u64 {
-        self.sim
-            .construct_object_limbo_at_height(
-                "GAWALL",
-                "Americans",
-                coord.0,
-                coord.1,
-                0,
-                0,
-                &self.rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap()
+        construct_object_limbo_at_height(
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.session,
+            &self.sim.object_placement_scope,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.houses,
+            &mut self.sim.planning,
+            "GAWALL",
+            "Americans",
+            coord.0,
+            coord.1,
+            0,
+            0,
+            &self.rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap()
     }
 
     fn reveal(&mut self, id: u64, coord: (u16, u16)) -> Option<u64> {
@@ -177,7 +188,7 @@ impl Scene {
     fn assert_boundary(&self, corpus: &Value, control: &Value, state: &Value, label: &str) {
         assert_rng(&self.sim, corpus, state, label);
         assert_eq!(
-            self.sim.native_identity_cursor(),
+            native_identity_cursor(self.sim.native_unique_ids.as_ref()),
             Some(int(&state["cursor"]) as u32),
             "{label}: cursor"
         );
@@ -315,10 +326,16 @@ impl Scene {
                 u8::from(entity.lifecycle.cell_marked()),
                 int(&native["marked"]) as u8
             );
+            let passive = self
+                .sim
+                .substrate
+                .entities
+                .passive_scan(entity.stable_id())
+                .unwrap();
             assert_eq!(
                 [
-                    entity.passive_scan.timer().start_frame() as i32,
-                    entity.passive_scan.timer().duration() as i32
+                    passive.timer().start_frame() as i32,
+                    passive.timer().duration() as i32
                 ],
                 [
                     int(&native["passive_scan_timer"][0]),
@@ -340,8 +357,8 @@ impl Scene {
                 );
             }
         }
-        let grid = self.sim.overlay_grid.as_ref().unwrap();
-        let terrain = self.sim.resolved_terrain.as_ref().unwrap();
+        let grid = self.sim.map.overlay_grid.as_ref().unwrap();
+        let terrain = self.sim.map.resolved_terrain.as_ref().unwrap();
         let field = |name: &str| {
             corpus["patch_fields"]
                 .as_array()
@@ -447,6 +464,7 @@ impl Scene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_whole_wall_autofill_constructs_retires_and_keeps_the_refused_middle() {
     let corpus =
         crate::test_fixture::json("tools/spatial_oracle/building_death_anims_wall_autofill.json");
@@ -493,6 +511,7 @@ fn native_whole_wall_autofill_constructs_retires_and_keeps_the_refused_middle() 
                 .unwrap();
             let cell = scene
                 .sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()

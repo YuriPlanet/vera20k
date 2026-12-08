@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Explicit core-only test tool; normal game binaries have no fault hook.
 use std::io::{self, BufRead, Read, Write};
 use std::sync::mpsc;

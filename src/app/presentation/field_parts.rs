@@ -8,7 +8,7 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -32,7 +32,7 @@ pub(crate) fn rect(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     part: FieldPart,
 ) -> [i32; 4] {
     let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
@@ -40,7 +40,7 @@ pub(crate) fn rect(
         renderer,
         screen,
         presentation,
-        persistence,
+        settings,
     );
     layout(presentation).part_rect(part, [x as i32, y as i32, width as i32, height as i32])
 }
@@ -53,7 +53,7 @@ pub(crate) fn lane_camera(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     part: FieldPart,
 ) -> [f32; 2] {
     let [x, y, _, _] = rect(
@@ -61,7 +61,7 @@ pub(crate) fn lane_camera(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
         part,
     );
     [

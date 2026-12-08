@@ -223,10 +223,10 @@ const YR_WORLD_LIGHT: Vec3 = Vec3::new(
     f32::from_bits(0x3eff_ffed),
 );
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the world light
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the world light
 /// in the voxel camera's space ([`YR_WORLD_LIGHT`]), viewer +Z, for the
 /// declared models' GPU lighting.
-pub(crate) fn world_light() -> Vec3 {
+pub fn world_light() -> Vec3 {
     YR_WORLD_LIGHT
 }
 

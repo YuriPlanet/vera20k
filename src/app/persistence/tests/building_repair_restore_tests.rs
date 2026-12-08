@@ -25,6 +25,7 @@ fn paid_health(runtime: &SimRuntime, tank: u64) -> (i32, i32, i32) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn player_load_restarts_the_paid_depot_repair_interval() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

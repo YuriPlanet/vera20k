@@ -304,7 +304,7 @@ pub fn combo_enabled(
 
 /// Whether the combo takes a pick wherever its row shows: the row's player
 /// type and the mode's `AlliesAllowed` decide.
-pub(crate) fn combo_open(state: &SkirmishShellState, id: SkirmishComboId) -> bool {
+pub fn combo_open(state: &SkirmishShellState, id: SkirmishComboId) -> bool {
     match id {
         SkirmishComboId::AiType(_) => true,
         SkirmishComboId::Side(0) | SkirmishComboId::Color(0) | SkirmishComboId::Start(0) => true,
@@ -433,7 +433,7 @@ fn evict_other_color_claimants(state: &mut SkirmishShellState, row: usize, color
     }
 }
 
-pub(crate) fn apply_combo_selection(
+pub fn apply_combo_selection(
     state: &mut SkirmishShellState,
     id: SkirmishComboId,
     item: SkirmishComboItem,

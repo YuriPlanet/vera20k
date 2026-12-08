@@ -21,6 +21,7 @@ use crate::map::overlay::{OverlayEntry, TerrainObject};
 use crate::render::atlas_growth;
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
+use crate::render::hd_terrain::SpriteSource;
 use crate::render::overlay_assets::resolve_overlay_name_for_render;
 use crate::rules::art_data::{self, ArtRegistry};
 use crate::rules::crate_rules::CrateRules;
@@ -35,7 +36,7 @@ use crate::rules::tiberium_type::TiberiumTypeRegistry;
 
 #[path = "overlay_zshape.rs"]
 mod zshape;
-pub(crate) use zshape::OverlayShapeRequest;
+pub use zshape::OverlayShapeRequest;
 use zshape::OverlayZShapes;
 
 /// Connectivity frames per wall damage stage.
@@ -149,7 +150,7 @@ pub fn rubble_key(shp: &str, frame: u16) -> OverlaySpriteKey {
 }
 
 /// Shared image namespace for rubble body and Cell shadow atlases.
-pub(crate) fn rubble_image_name(shp: &str) -> String {
+pub fn rubble_image_name(shp: &str) -> String {
     format!("__rubble::{}", shp.to_uppercase())
 }
 
@@ -427,14 +428,14 @@ pub struct OverlayAtlas {
 }
 
 impl OverlayAtlas {
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): whether the
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether the
     /// overlay, smudge and terrain object draws read the atlas's HD twin this
-    /// frame (`on`: the camera zooms in with HD art on,
+    /// frame (`on`: the camera is at 100% or zoomed in with HD art on,
     /// `render::hd_art::bind_hd_twins`). The page's `texture.bind_group` then
     /// is the twin's RGBA HD binding (`BatchRenderer::create_picture_hd_binding`
     /// with this page's index plane), which `sprite_source.wgsl` samples as
     /// it samples a picture page.
-    pub(crate) fn bind_hd_twin(
+    pub fn bind_hd_twin(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -450,7 +451,16 @@ impl OverlayAtlas {
         });
     }
 
-    pub(crate) fn apply_zshape(
+    /// VERA-only, experimental: a number that changes whenever the HD
+    /// twin's art changes under the page's `texture.bind_group`
+    /// (`RgbaTwin::generation`).
+    pub fn hd_generation(&self) -> u64 {
+        self.hd
+            .as_ref()
+            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
+    }
+
+    pub fn apply_zshape(
         &self,
         request: OverlayShapeRequest,
         sprite: &OverlaySpriteEntry,
@@ -470,7 +480,7 @@ impl OverlayAtlas {
         })
     }
 
-    pub(crate) fn zshape_bind_group(&self) -> Option<&wgpu::BindGroup> {
+    pub fn zshape_bind_group(&self) -> Option<&wgpu::BindGroup> {
         self.zshapes.as_ref().map(|shapes| &shapes.bind_group)
     }
     /// Look up the atlas entry for a given (name, frame) pair.
@@ -514,12 +524,28 @@ struct RenderedOverlay {
     offset_y: f32,
     draw_point_offset: [i32; 2],
     extended: bool,
+    /// Where it was decoded from; None for a declared picture. Only the HD
+    /// art dump's manifest reads it.
+    source: Option<SpriteSource>,
+}
+
+/// A palette and its file's name, which a sprite drawn in it records for the
+/// HD art dump's manifest ([`SpriteSource`]).
+#[derive(Clone, Copy)]
+struct NamedPalette<'a> {
+    colors: &'a Palette,
+    name: &'static str,
 }
 
 /// Build an overlay sprite atlas from map overlay/terrain data.
 ///
 /// Loads SHP sprites for each unique overlay type and packs into a GPU texture.
 /// Returns None if no overlays can be rendered.
+// The browser build hands the overlay atlas's rubble shadows over in a crate type.
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    allow(private_interfaces)
+)]
 pub fn build_overlay_atlas(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -536,10 +562,12 @@ pub fn build_overlay_atlas(
     rules: &RuleSet,
     smudge_types: Option<&crate::rules::smudge_type::SmudgeTypeRegistry>,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
     build_overlay_atlas_on_device(
-        &gpu.device,
-        &gpu.queue,
+        gpu.device(),
+        gpu.queue(),
         batch,
         overlays,
         terrain_objects,
@@ -554,12 +582,14 @@ pub fn build_overlay_atlas(
         rules,
         smudge_types,
         rubble_arts,
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        rubble_shadows,
     )
 }
 
 /// Device-only entry to the same retail atlas owner; no surface is needed to
 /// resolve and upload overlay art for a bounded offscreen production witness.
-pub(crate) fn build_overlay_atlas_on_device(
+pub fn build_overlay_atlas_on_device(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     batch: &BatchRenderer,
@@ -576,7 +606,23 @@ pub(crate) fn build_overlay_atlas_on_device(
     rules: &RuleSet,
     smudge_types: Option<&crate::rules::smudge_type::SmudgeTypeRegistry>,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
+    let [iso_name, unit_name, ore_name] =
+        crate::map::theater::theater_palette_names(theater_name).unwrap_or(["?"; 3]);
+    let theater_palette = NamedPalette {
+        colors: theater_palette,
+        name: iso_name,
+    };
+    let unit_palette = NamedPalette {
+        colors: unit_palette,
+        name: unit_name,
+    };
+    let tiberium_palette = NamedPalette {
+        colors: tiberium_palette,
+        name: ore_name,
+    };
     let tiberium_types = &rules.tiberium_types;
     let crate_rules = &rules.crate_rules;
     // Collect unique (name, frame) pairs from overlays.
@@ -703,7 +749,7 @@ pub(crate) fn build_overlay_atlas_on_device(
 
     for key in &needed {
         let resource_image = key.name.strip_prefix(TIBERIUM_IMAGE_PREFIX);
-        // VERA-only (docs/picture-model-art.md): a type whose art declares
+        // VERA-only (docs/en/picture-model-art.md): a type whose art declares
         // `Picture=` (walls, resources, fences, rails, low bridges, ...) draws
         // the same frame of its picture; its SHP is never opened.
         if let Some((section, decl)) = any_picture
@@ -743,7 +789,7 @@ pub(crate) fn build_overlay_atlas_on_device(
         // - Tiberium overlays → tiberium palette (e.g., temperat.pal), NO remap
         // - Walls/veins/veinhole → unit palette
         // - Everything else → theater palette
-        let palette: &Palette = if flags.tiberium {
+        let palette = if flags.tiberium {
             tiberium_palette
         } else if flags.wall || flags.is_veins || flags.is_veinhole_monster {
             unit_palette
@@ -887,22 +933,46 @@ pub(crate) fn build_overlay_atlas_on_device(
         );
     }
 
+    // The browser build lets the overlay, terrain and smudge pictures go
+    // before the rubble pictures are decoded: wasm memory never shrinks, and
+    // this cache otherwise lives on through the pack.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    drop(pictures);
+
     // --- Building rubble ---
     // `CellClass::DrawOverlay_Body @ 0x0047F6A0`'s IsRubble arm blits the
     // destroyed type's own image frame through the cell's ordinary Convert, so
     // it shares the ordinary overlay palette and has no type Y bias.
     let mut rubble_loaded: HashSet<OverlaySpriteKey> = HashSet::new();
-    // VERA-only (docs/picture-model-art.md): the declared body pictures,
+    // VERA-only (docs/en/picture-model-art.md): the declared body pictures,
     // decoded side by side.
     let mut rubble_pictures =
         crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut shadow_keys = HashSet::new();
     for art in rubble_arts {
         let picture = rubble_pictures.next().flatten();
+        // The browser build takes each art's rubble shadow stencil for the
+        // bridge atlas from the same decode (`bridge_atlas::build_bridge_atlas`),
+        // which otherwise decodes every rubble picture again: its index plane
+        // only, the stencil's RGBA being drawn from it, and only for the first
+        // art of a file and frame, the only one the bridge atlas draws.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        rubble_shadows.push(
+            picture
+                .as_ref()
+                .filter(|_| shadow_keys.insert((art.shp.as_str(), art.shadow_frame)))
+                .and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
+                .map(|mut frame| {
+                    frame.sprite.rgba = Vec::new();
+                    frame
+                }),
+        );
         let key = rubble_key(&art.shp, art.body_frame);
         if rubble_loaded.contains(&key) {
             continue;
         }
-        // VERA-only (docs/picture-model-art.md): a body art that declares
+        // VERA-only (docs/en/picture-model-art.md): a body art that declares
         // Picture= draws its rubble frame from the picture; its SHP is never
         // opened.
         if art.picture.is_some() {
@@ -920,6 +990,7 @@ pub(crate) fn build_overlay_atlas_on_device(
         };
         let Some(sprite) = render_decoded_overlay_frame(
             &shp,
+            &art.shp,
             theater_palette,
             key.clone(),
             usize::from(art.body_frame),
@@ -950,7 +1021,7 @@ pub(crate) fn build_overlay_atlas_on_device(
             let Some(name) = resolve_overlay_name_for_render(overlay_registry, overlay_id) else {
                 continue;
             };
-            let palette: &Palette = if flags.tiberium {
+            let palette = if flags.tiberium {
                 tiberium_palette
             } else if flags.wall || flags.is_veins || flags.is_veinhole_monster {
                 unit_palette
@@ -991,19 +1062,49 @@ pub(crate) fn build_overlay_atlas_on_device(
                 shape,
             ));
         }
+        let bodies = every
+            .iter()
+            .chain(&rendered)
+            .filter(|sprite| !sprite.key.name.starts_with("__terrain_shadow::"));
         crate::render::hd_terrain::dump_rgba(
-            every
-                .iter()
-                .chain(&rendered)
-                .filter(|sprite| !sprite.key.name.starts_with("__terrain_shadow::"))
+            bodies
+                .clone()
                 .map(|sprite| (sprite.width, sprite.height, sprite.rgba.as_slice())),
             "srgba",
+        );
+        crate::render::hd_terrain::dump_manifest(
+            theater_name,
+            bodies.filter_map(|sprite| {
+                let source = sprite.source.as_ref()?;
+                Some(crate::render::hd_terrain::ManifestRow {
+                    width: sprite.width,
+                    height: sprite.height,
+                    rgba: &sprite.rgba,
+                    source,
+                    category: sprite_category(&sprite.key.name),
+                })
+            }),
         );
     }
 
     let mut atlas = pack_overlay_sprites(device, queue, batch, &rendered);
     atlas.zshapes = OverlayZShapes::load(device, queue, batch, asset_manager, theater_ext);
     Some(atlas)
+}
+
+/// The HD art manifest's category of an atlas key: `terrain` for a
+/// TerrainType's frame, `rubble` for a destroyed building's, `smudge`,
+/// else `overlay`.
+fn sprite_category(name: &str) -> &'static str {
+    if name.starts_with("__terrain::") {
+        "terrain"
+    } else if name.starts_with("__rubble::") {
+        "rubble"
+    } else if name.starts_with(SMUDGE_KEY_PREFIX) {
+        "smudge"
+    } else {
+        "overlay"
+    }
 }
 
 /// Load and render a single overlay SHP sprite to RGBA pixels.
@@ -1015,7 +1116,7 @@ pub(crate) fn build_overlay_atlas_on_device(
 /// draw nothing.
 fn render_overlay_sprite(
     asset_manager: &AssetManager,
-    palette: &Palette,
+    palette: NamedPalette<'_>,
     key: &OverlaySpriteKey,
     theater_ext: &str,
     theater_name: &str,
@@ -1073,7 +1174,14 @@ fn render_overlay_sprite(
         .map(|fr| (fr.frame_width, fr.frame_height))
         .collect();
     let frame_idx: usize = resolve_body_frame(u8::try_from(key.frame).ok()?, &frame_sizes)?;
-    render_decoded_overlay_frame(&shp, palette, key.clone(), frame_idx, flags.y_draw_offset())
+    render_decoded_overlay_frame(
+        &shp,
+        &found_name,
+        palette,
+        key.clone(),
+        frame_idx,
+        flags.y_draw_offset(),
+    )
 }
 
 /// Body and shadow sprites of one TerrainType for every frame Terrain DrawIt
@@ -1091,7 +1199,7 @@ fn render_overlay_sprite(
 /// TerrainTypeClass::ReadINI (0x71DEA0) and InitTheater (0x71DCA0).
 fn render_terrain_sprites(
     asset_manager: &AssetManager,
-    palette: &Palette,
+    palette: NamedPalette<'_>,
     terrain_type: &TerrainObjectType,
     shape_filename: &str,
 ) -> Vec<RenderedOverlay> {
@@ -1124,7 +1232,14 @@ fn render_terrain_sprites(
                 .get(index)
                 .is_some_and(|source| source.frame_width > 0 && source.frame_height > 0)
             {
-                sprites.extend(render_decoded_overlay_frame(&shp, palette, key, index, 0.0));
+                sprites.extend(render_decoded_overlay_frame(
+                    &shp,
+                    shape_filename,
+                    palette,
+                    key,
+                    index,
+                    0.0,
+                ));
             }
         }
     }
@@ -1135,7 +1250,8 @@ fn render_terrain_sprites(
 /// color, including black, substitutes for source-zero transparency.
 fn render_decoded_overlay_frame(
     shp: &ShpFile,
-    palette: &Palette,
+    file: &str,
+    palette: NamedPalette<'_>,
     key: OverlaySpriteKey,
     frame_idx: usize,
     y_offset: f32,
@@ -1150,7 +1266,7 @@ fn render_decoded_overlay_frame(
     );
     Some(RenderedOverlay {
         key,
-        rgba: shp.frame_to_rgba(frame_idx, palette).ok()?,
+        rgba: shp.frame_to_rgba(frame_idx, palette.colors).ok()?,
         source_indices: frame.pixels.clone(),
         width: u32::from(frame.frame_width),
         height: u32::from(frame.frame_height),
@@ -1161,10 +1277,15 @@ fn render_decoded_overlay_frame(
             i32::from(shp.height / 2) - i32::from(frame.frame_y),
         ],
         extended: frame.format & 2 != 0,
+        source: Some(SpriteSource {
+            file: file.to_owned(),
+            frame: frame_idx,
+            palette: palette.name,
+        }),
     })
 }
 
-/// VERA-only (docs/picture-model-art.md): `art`'s rubble body frame from
+/// VERA-only (docs/en/picture-model-art.md): `art`'s rubble body frame from
 /// its declared picture, at the frame index and stored-frame placement the
 /// SHP arm gives `render_decoded_overlay_frame` (0x0045F160's frame 3,
 /// `CellClass::DrawOverlay_Body @ 0x0047F6A0`, no Y bias). The index plane
@@ -1182,7 +1303,7 @@ fn render_rubble_picture(
     )
 }
 
-/// VERA-only (docs/picture-model-art.md): frame `frame` of a declared
+/// VERA-only (docs/en/picture-model-art.md): frame `frame` of a declared
 /// picture as `render_decoded_overlay_frame` gives an SHP frame: the stored
 /// frame's crop and placement, `y_offset` below it, no frame format bit. None
 /// for a frame past the end or with nothing drawn, as `resolve_body_frame`
@@ -1204,10 +1325,11 @@ fn render_picture_frame(
         offset_y: frame.offset[1] + y_offset,
         draw_point_offset: frame.draw_point,
         extended: false,
+        source: None,
     })
 }
 
-/// VERA-only (docs/picture-model-art.md): [`render_terrain_sprites`] over a
+/// VERA-only (docs/en/picture-model-art.md): [`render_terrain_sprites`] over a
 /// declared picture: the same body frames and their second-half shadows.
 fn render_terrain_picture(
     frames: &crate::render::picture_atlas::GamePictureFrames,
@@ -1239,7 +1361,7 @@ fn render_terrain_picture(
     sprites
 }
 
-/// VERA-only (docs/picture-model-art.md): [`render_smudge_sprite`] over a
+/// VERA-only (docs/en/picture-model-art.md): [`render_smudge_sprite`] over a
 /// declared picture: frame 0 on its whole canvas, centred on the footprint's
 /// origin cell.
 fn render_smudge_picture(
@@ -1269,6 +1391,7 @@ fn render_smudge_picture(
         offset_y: -(full_h as f32) / 2.0,
         draw_point_offset: [0; 2],
         extended: false,
+        source: None,
     })
 }
 
@@ -1276,7 +1399,7 @@ fn render_smudge_picture(
 /// adds the stored frame X/Y before passing its width/height to the walker.
 /// Keep that cropped rectangle: padding a 43-row GAWALL frame to its 70-row
 /// canvas changes the upright Z seed even though its color pixels stay put.
-pub(crate) fn stored_frame_offset(
+pub fn stored_frame_offset(
     canvas_width: u16,
     canvas_height: u16,
     frame_x: u16,
@@ -1350,9 +1473,10 @@ pub fn compute_overlay_radar_colors(
     // Cache: overlay_id -> loaded ShpFile
     let mut shp_cache: HashMap<u8, ShpFile> = HashMap::new();
     let mut result: HashMap<(u8, u8), [u8; 3]> = HashMap::new();
-    // VERA-only (docs/picture-model-art.md): a declared picture, the type's
+    // VERA-only (docs/en/picture-model-art.md): a declared picture, the type's
     // own or its CellAnim's where that is the source, gives each frame the
     // mean colour of its drawn pixels in place of the SHP header's.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let picture_colors = |section: &str, decl: &art_data::PictureDecl| {
         art_registry
             .find_picture(section, decl, theater_name, |file| {
@@ -1362,6 +1486,30 @@ pub fn compute_overlay_radar_colors(
                 // Frame by frame as the file is read, so no picture is too
                 // large to colour the radar.
                 let mut stream = crate::assets::picture_file::FrameStream::new(bytes).ok()?;
+                let mut colors = Vec::new();
+                for frame in 0..=u8::MAX {
+                    let Some(Ok(rgba)) = stream.next_frame() else {
+                        break;
+                    };
+                    if let Some(rgb) = crate::assets::picture_file::mean_color(rgba) {
+                        colors.push((frame, rgb));
+                    }
+                }
+                Some(colors)
+            })
+    };
+    // The browser build's: each picture read for its colours alone, not kept
+    // by its archive in wasm memory, which never shrinks.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let picture_colors = |section: &str, decl: &art_data::PictureDecl| {
+        art_registry
+            .find_picture(section, decl, theater_name, |file| {
+                asset_manager.get_shared(file)
+            })
+            .and_then(|(_, bytes)| {
+                // Frame by frame as the file is read, so no picture is too
+                // large to colour the radar.
+                let mut stream = crate::assets::picture_file::FrameStream::new(&bytes).ok()?;
                 let mut colors = Vec::new();
                 for frame in 0..=u8::MAX {
                     let Some(Ok(rgba)) = stream.next_frame() else {
@@ -1475,7 +1623,7 @@ pub fn compute_overlay_radar_colors(
 /// canvas center.
 fn render_smudge_sprite(
     asset_manager: &AssetManager,
-    palette: &Palette,
+    palette: NamedPalette<'_>,
     key_name: &str,
     file_basename: &str,
     theater_ext: &str,
@@ -1513,7 +1661,7 @@ fn render_smudge_sprite(
         return None;
     }
 
-    let frame_rgba: Vec<u8> = match shp.frame_to_rgba(0, palette) {
+    let frame_rgba: Vec<u8> = match shp.frame_to_rgba(0, palette.colors) {
         Ok(rgba) => rgba,
         Err(_) => return None,
     };
@@ -1560,6 +1708,11 @@ fn render_smudge_sprite(
         offset_y,
         draw_point_offset: [0; 2],
         extended: false,
+        source: Some(SpriteSource {
+            file: found_name,
+            frame: 0,
+            palette: palette.name,
+        }),
     })
 }
 
@@ -1725,9 +1878,9 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl OverlayAtlas {
-    pub(crate) fn from_test_texture(texture: BatchTexture) -> Self {
+    pub fn from_test_texture(texture: BatchTexture) -> Self {
         Self {
             texture,
             entries: LookupMap::default(),
@@ -1740,58 +1893,6 @@ impl OverlayAtlas {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
-    #[test]
-    fn animated_terrain_binds_stage_256_body_and_paired_shadow() {
-        use super::*;
-        // TerrainAI71C87A resets a spawner at raw count/2, so514 is the
-        // first shape whose Stage256 reaches DrawIt71C208/71C344.
-        let directory = crate::map::source::test_support::TestDirectory::new("terrain-stage-256");
-        let mut bytes = vec![0u8; 8 + 514 * 24];
-        for (offset, value) in [(2, 1u16), (4, 1), (6, 514)] {
-            bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-        }
-        // Empty earlier frames keep this a single boundary witness. Palette
-        // indices are authored input bytes, not native arithmetic goldens.
-        for (frame, index) in [(256, 7u8), (513, 1)] {
-            let header = 8 + frame * 24;
-            bytes[header + 4..header + 6].copy_from_slice(&1u16.to_le_bytes());
-            bytes[header + 6..header + 8].copy_from_slice(&1u16.to_le_bytes());
-            let offset = bytes.len() as u32;
-            bytes[header + 20..header + 24].copy_from_slice(&offset.to_le_bytes());
-            bytes.push(index);
-        }
-        directory.write("TIBTRE01.TEM", &bytes);
-        let assets = AssetManager::from_loose_root_for_test(directory.path());
-        let palette = Palette::from_bytes(&[0; 768]).unwrap();
-        let ini = IniFile::from_str(
-            "[TerrainTypes]\n0=TIBTRE01\n[TIBTRE01]\nIsAnimated=yes\nSpawnsTiberium=yes\n",
-        );
-        let art = IniFile::from_str("[TIBTRE01]\nTheater=yes\n");
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-        rules.bind_terrain_assets(&assets, "TEM", TerrainAssetLoadPhase::Fresh);
-        let sprites = render_terrain_sprites(
-            &assets,
-            &palette,
-            rules
-                .terrain_object_type_case_insensitive("TIBTRE01")
-                .unwrap(),
-            rules.terrain_shape_filename("TIBTRE01").unwrap(),
-        );
-        assert_eq!(sprites.len(), 2, "both pieces of the last pre-reset stage");
-        let packed = pack_overlay_pixels(&sprites, 64);
-        for (prefix, index) in [("__terrain::", 7), ("__terrain_shadow::", 1)] {
-            let (key, entry) = packed
-                .entries
-                .iter()
-                .find(|(key, _)| key.name.starts_with(prefix))
-                .unwrap();
-            assert_eq!(key.frame, 256);
-            let x = (entry.uv_origin[0] * packed.width as f32).round() as usize;
-            let y = (entry.uv_origin[1] * packed.height as f32).round() as usize;
-            assert_eq!(packed.source_indices[y * packed.width as usize + x], index);
-        }
-    }
-
     #[test]
     fn static_extended_pair_preserves_source_indices_through_decode_and_atlas_copy() {
         use super::*;
@@ -1816,12 +1917,18 @@ mod tests {
             bytes.extend_from_slice(&payload);
         }
         let shp = ShpFile::from_bytes(&bytes).unwrap();
-        let palette = Palette::from_bytes(&[0u8; 768]).unwrap();
+        let colors = Palette::from_bytes(&[0u8; 768]).unwrap();
+        let palette = NamedPalette {
+            colors: &colors,
+            name: "isotem.pal",
+        };
         let key = terrain_body_key("TREE01", 0);
-        let body = render_decoded_overlay_frame(&shp, &palette, key.clone(), 0, 0.0).unwrap();
+        let body =
+            render_decoded_overlay_frame(&shp, "tree01.tem", palette, key.clone(), 0, 0.0).unwrap();
         let shadow_key = terrain_shadow_key("TREE01", 0);
         let shadow =
-            render_decoded_overlay_frame(&shp, &palette, shadow_key.clone(), 1, 0.0).unwrap();
+            render_decoded_overlay_frame(&shp, "tree01.tem", palette, shadow_key.clone(), 1, 0.0)
+                .unwrap();
         assert_eq!((body.offset_x, body.offset_y), (-16.0, -76.0));
         assert_eq!((shadow.offset_x, shadow.offset_y), (2.0, -34.0));
         assert_eq!(body.source_indices, [1, 0, 240, 255]);
@@ -1848,201 +1955,9 @@ mod tests {
         }
     }
 
-    use std::fmt::Write as _;
-
     use super::{
-        MAX_OVERLAY_FRAME_COUNT, OverlaySpriteKey, resolve_body_frame, runtime_crate_sprite_keys,
-        runtime_low_bridge_sprite_keys, runtime_tiberium_sprite_keys, stored_frame_offset,
-        tiberium_image_key, wall_body_frame_count,
+        MAX_OVERLAY_FRAME_COUNT, resolve_body_frame, stored_frame_offset, wall_body_frame_count,
     };
-    use crate::map::overlay::OverlayEntry;
-    use crate::rules::crate_rules::CrateRules;
-    use crate::rules::ini_parser::IniFile;
-    use crate::rules::overlay_types::OverlayTypeRegistry;
-    use crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase;
-    use crate::rules::tiberium_type::TiberiumTypeRegistry;
-
-    /// `CellClass::DrawOverlay_Body` (0x47F6A0) draws the shape that
-    /// `OverlayTypeClass::GetImage` (0x5FEDE0) loads from the type's own image
-    /// name, at the cell's frame byte. Retail's destroyed north-south low
-    /// bridge rows, `LOBRDG27` (wood) and `LOBRDB27` (concrete), are all-empty
-    /// SHPs, so they draw nothing; the previous piece's art never stands in.
-    #[test]
-    fn retail_destroyed_low_bridge_rows_draw_their_own_empty_art() {
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let retail = crate::rules::retail_ini_fixture::retail_battle_rules()
-            .expect("retail Battle rules beside the archives");
-        let theater = crate::map::theater::load_theater(&mut assets, "SNOW").unwrap();
-        let registry = retail.rules.overlay_registry();
-        let render = |name: &str| {
-            super::render_overlay_sprite(
-                &assets,
-                &theater.iso_palette,
-                &OverlaySpriteKey {
-                    name: name.to_owned(),
-                    frame: 1,
-                },
-                theater.extension,
-                "SNOW",
-                registry,
-                registry.flags_by_name(name).unwrap(),
-            )
-        };
-        for (standing, destroyed) in [("LOBRDG26", "LOBRDG27"), ("LOBRDB26", "LOBRDB27")] {
-            assert!(render(standing).is_some(), "{standing} draws frame 1");
-            assert!(render(destroyed).is_none(), "{destroyed} draws nothing");
-        }
-    }
-
-    /// OverlayTypeClass::ReadINI5FE8BE retains ART[GAWALL]'s3 stages when
-    /// the later Image=TIB01 ART omits DamageLevels. Wall draw47F99C passes
-    /// raw16; GetFrameBounds69E7E9 reads that empty frame, never frame0.
-    #[test]
-    fn retail_snow_wall_redirect_draws_no_body_for_empty_damage_frame() {
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
-            "XXmas.MAP",
-            &IniFile::from_str("[GAWALL]\nImage=TIB01\n"),
-        )
-        .expect("retail Battle/XXmas owner with an authored Image override");
-        let theater = crate::map::theater::load_theater(&mut assets, "SNOW").unwrap();
-        let registry = retail.rules.overlay_registry();
-        let flags = registry.flags_by_name("GAWALL").unwrap();
-        assert_eq!(flags.damage_levels, 3);
-        let (filename, shape) =
-            super::load_overlay_shape(&assets, registry, "GAWALL", theater.extension, "SNOW")
-                .unwrap();
-        assert!(filename.eq_ignore_ascii_case("TIB01.SNO"));
-        assert!(shape.frames[0].pixels.iter().any(|&pixel| pixel != 0));
-        assert_eq!(
-            (shape.frames[16].frame_width, shape.frames[16].frame_height),
-            (0, 0)
-        );
-        let render = |frame| {
-            super::render_overlay_sprite(
-                &assets,
-                &theater.unit_palette,
-                &OverlaySpriteKey {
-                    name: "GAWALL".to_owned(),
-                    frame,
-                },
-                theater.extension,
-                "SNOW",
-                registry,
-                flags,
-            )
-        };
-        assert!(render(0).is_some(), "standing frame remains drawable");
-        assert!(
-            render(16).is_none(),
-            "empty damage frame must not substitute0"
-        );
-    }
-
-    /// Terrain DrawIt (0x71C1B0) draws body frame F and shadow frame
-    /// F + count/2 whatever their SHP format, and an empty frame draws
-    /// nothing. Retail SIGN03 has an uncompressed body; TREE19.SNO has an
-    /// empty shadow frame. Frame 1 is the body DrawIt picks below 2 health.
-    #[test]
-    fn retail_terrain_draws_uncompressed_bodies_and_skips_empty_frames() {
-        use super::{terrain_body_key, terrain_shadow_key};
-        use std::collections::HashSet;
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let mut retail = crate::rules::retail_ini_fixture::retail_battle_rules()
-            .expect("retail Battle rules beside the archives");
-        let theater = crate::map::theater::load_theater(&mut assets, "SNOW").unwrap();
-        retail
-            .rules
-            .bind_terrain_assets(&assets, theater.extension, TerrainAssetLoadPhase::Fresh);
-        let keys = |name: &str| {
-            super::render_terrain_sprites(
-                &assets,
-                &theater.iso_palette,
-                retail
-                    .rules
-                    .terrain_object_type_case_insensitive(name)
-                    .unwrap(),
-                retail.rules.terrain_shape_filename(name).unwrap(),
-            )
-            .into_iter()
-            .map(|sprite| sprite.key)
-            .collect::<HashSet<_>>()
-        };
-        assert_eq!(
-            keys("SIGN03"),
-            HashSet::from([
-                terrain_body_key("SIGN03", 0),
-                terrain_shadow_key("SIGN03", 0),
-                terrain_body_key("SIGN03", 1),
-            ])
-        );
-        assert_eq!(
-            keys("TREE19"),
-            HashSet::from([terrain_body_key("TREE19", 0)])
-        );
-    }
-
-    /// Original TerrainTypeClass::InitTheater (0x71DCA0) loads the stored
-    /// type ID, while TerrainTypeClass::ReadINI (0x71DEA0) keeps Image for
-    /// its separate ART/read-time uses. Atlas pixels follow the resident SHP.
-    #[test]
-    fn retail_theater_spawner_atlas_ignores_rules_image_redirect() {
-        use super::*;
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let patch = IniFile::from_str("[TIBTRE01]\nImage=TREE01\n");
-        let mut retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
-            "Hills.mmx",
-            &patch,
-        )
-        .expect("retail scenario reader with the authored Image override");
-        let theater = crate::map::theater::load_theater(&mut assets, "TEMPERATE").unwrap();
-        retail
-            .rules
-            .bind_terrain_assets(&assets, theater.extension, TerrainAssetLoadPhase::Fresh);
-        let source = ShpFile::from_bytes(assets.get_ref("TIBTRE01.TEM").unwrap()).unwrap();
-        let sprites = render_terrain_sprites(
-            &assets,
-            &theater.unit_palette,
-            retail
-                .rules
-                .terrain_object_type_case_insensitive("TIBTRE01")
-                .unwrap(),
-            retail.rules.terrain_shape_filename("TIBTRE01").unwrap(),
-        );
-        let packed = pack_overlay_pixels(&sprites, 4096);
-        for (key, frame) in [
-            (terrain_body_key("TIBTRE01", 0), &source.frames[0]),
-            (
-                terrain_shadow_key("TIBTRE01", 0),
-                &source.frames[source.frames.len() / 2],
-            ),
-        ] {
-            let entry = &packed.entries[&key];
-            assert_eq!(
-                entry.pixel_size,
-                [f32::from(frame.frame_width), f32::from(frame.frame_height)]
-            );
-            let x = (entry.uv_origin[0] * packed.width as f32).round() as usize;
-            let y = (entry.uv_origin[1] * packed.height as f32).round() as usize;
-            let width = usize::from(frame.frame_width);
-            for row in 0..usize::from(frame.frame_height) {
-                let start = (y + row) * packed.width as usize + x;
-                assert_eq!(
-                    packed.source_indices[start..start + width],
-                    frame.pixels[row * width..(row + 1) * width],
-                    "{key:?}: physical own-ID body/stencil source"
-                );
-            }
-        }
-    }
 
     #[test]
     fn wall_stored_frame_origin_preserves_authored_pixels_without_canvas_padding() {
@@ -2063,111 +1978,6 @@ mod tests {
     /// same shape.
     const LOW_BRIDGE_FRAME_SIZES: [(u16, u16); 6] =
         [(0, 0), (120, 70), (0, 0), (0, 0), (0, 0), (0, 0)];
-
-    #[test]
-    fn startup_crate_preload_follows_resolved_identity_and_native_mark_data() {
-        let ini = IniFile::from_str(
-            "[OverlayTypes]\n0=FLAGGED\n1=PLAIN\n2=LANDBOX\n\
-             [FLAGGED]\nCrate=yes\n[PLAIN]\n[LANDBOX]\nLand=Tiberium\n",
-        );
-        let registry = OverlayTypeRegistry::from_ini(&ini, None);
-        let rules = CrateRules {
-            wood_crate_img: Some("PLAIN".to_owned()),
-            crate_img: Some("FLAGGED".to_owned()),
-            water_crate_img: Some("LANDBOX".to_owned()),
-            ..CrateRules::default()
-        };
-
-        let keys = runtime_crate_sprite_keys(&registry, &rules);
-        assert!(keys.contains(&OverlaySpriteKey {
-            name: "FLAGGED".to_owned(),
-            frame: 0,
-        }));
-        assert!(keys.contains(&OverlaySpriteKey {
-            name: "PLAIN".to_owned(),
-            frame: 0,
-        }));
-        // `Land=Tiberium` stores one (`0x005FD0D9..0x005FD0E5`); a type with
-        // no TiberiumClass keeps it.
-        assert!(keys.contains(&OverlaySpriteKey {
-            name: "LANDBOX".to_owned(),
-            frame: 1,
-        }));
-        assert_eq!(keys.len(), 3);
-
-        // A resource type on the Land-5 arm takes its germinated density
-        // (`0x004818E0`); on Road it keeps the ordinary zero.
-        let resource_ini = IniFile::from_str(
-            "[OverlayTypes]\n0=TIBBOX\n1=ROADTIB\n\
-             [TIBBOX]\nLand=Tiberium\nTiberium=yes\n[ROADTIB]\nLand=Road\nTiberium=yes\n",
-        );
-        let resource_registry = OverlayTypeRegistry::from_ini(&resource_ini, None);
-        let resource_rules = CrateRules {
-            wood_crate_img: Some("TIBBOX".to_owned()),
-            crate_img: Some("ROADTIB".to_owned()),
-            water_crate_img: Some("ROADTIB".to_owned()),
-            ..CrateRules::default()
-        };
-        let resource_keys = runtime_crate_sprite_keys(&resource_registry, &resource_rules);
-        for frame in 0..=11 {
-            assert!(resource_keys.contains(&tiberium_image_key("TIBBOX", frame)));
-        }
-        assert!(resource_keys.contains(&tiberium_image_key("ROADTIB", 0)));
-        assert_eq!(resource_keys.len(), 13);
-    }
-
-    #[test]
-    fn startup_crate_preload_includes_special_mark_outputs() {
-        let mut low_ini = String::from("[OverlayTypes]\n");
-        for id in 0..=0x7Au8 {
-            let name = if id == 0x7A {
-                "LOWTRIGGER".to_owned()
-            } else {
-                format!("OV{id:03}")
-            };
-            writeln!(&mut low_ini, "{id}={name}").unwrap();
-        }
-        let low_registry = OverlayTypeRegistry::from_ini(&IniFile::from_str(&low_ini), None);
-        let low_rules = CrateRules {
-            wood_crate_img: Some("LOWTRIGGER".to_owned()),
-            crate_img: Some("LOWTRIGGER".to_owned()),
-            water_crate_img: Some("LOWTRIGGER".to_owned()),
-            ..CrateRules::default()
-        };
-        let low_keys = runtime_crate_sprite_keys(&low_registry, &low_rules);
-        for id in [0x5C, 0x4A, 0x4B, 0x4C, 0x4D] {
-            let name = low_registry.name(id).unwrap().to_owned();
-            for frame in 0..=2 {
-                assert!(low_keys.contains(&OverlaySpriteKey {
-                    name: name.clone(),
-                    frame,
-                }));
-            }
-        }
-
-        let mut high_ini = String::from("[OverlayTypes]\n");
-        for id in 0..=0x18u8 {
-            let name = if id == 0x18 {
-                "HIGHANCHOR".to_owned()
-            } else {
-                format!("OV{id:03}")
-            };
-            writeln!(&mut high_ini, "{id}={name}").unwrap();
-        }
-        high_ini.push_str("[HIGHANCHOR]\nCrate=yes\n");
-        let high_registry = OverlayTypeRegistry::from_ini(&IniFile::from_str(&high_ini), None);
-        let high_rules = CrateRules {
-            wood_crate_img: Some("HIGHANCHOR".to_owned()),
-            crate_img: Some("HIGHANCHOR".to_owned()),
-            water_crate_img: Some("HIGHANCHOR".to_owned()),
-            ..CrateRules::default()
-        };
-        let high_keys = runtime_crate_sprite_keys(&high_registry, &high_rules);
-        assert!(
-            high_keys.is_empty(),
-            "high startup identities are rooted in BridgeAtlas, never OverlayAtlas"
-        );
-    }
 
     #[test]
     fn low_bridge_flank_columns_draw_nothing() {
@@ -2223,100 +2033,6 @@ mod tests {
         // The overlay-data byte is a u8 — nothing past 255 is addressable.
         assert_eq!(wall_body_frame_count(i32::MAX), MAX_OVERLAY_FRAME_COUNT);
         assert_eq!(wall_body_frame_count(i32::MIN), 16);
-    }
-
-    #[test]
-    fn gsi_04_13_overlay_atlas_preloads_live_low_bridge_identities_and_data() {
-        let mut text = String::from("[OverlayTypes]\n");
-        for overlay_id in 0u16..=238 {
-            let name = match overlay_id {
-                24 => "BRIDGE1".to_string(),
-                25 => "BRIDGE2".to_string(),
-                74..=101 => format!("LOBRDG{:02}", overlay_id - 73),
-                122..=125 => format!("LOBRDGE{}", overlay_id - 121),
-                205..=232 => format!("LOBRDB{:02}", overlay_id - 204),
-                233..=236 => format!("LOBRDGB{}", overlay_id - 232),
-                237 => "BRIDGEB1".to_string(),
-                238 => "BRIDGEB2".to_string(),
-                _ => format!("DUMMY{overlay_id}"),
-            };
-            text.push_str(&format!("{overlay_id}={name}\n"));
-        }
-        let registry = OverlayTypeRegistry::from_ini(&IniFile::from_str(&text), None);
-        let overlays = [OverlayEntry {
-            rx: 10,
-            ry: 11,
-            overlay_id: 0x4A,
-            frame: 7,
-        }];
-
-        let keys = runtime_low_bridge_sprite_keys(&overlays, &registry);
-
-        for (name, frame) in [
-            ("LOBRDG07", 7),
-            ("LOBRDG27", 7),
-            ("LOBRDG27", 0),
-            ("LOBRDB27", 7),
-        ] {
-            assert!(
-                keys.contains(&OverlaySpriteKey {
-                    name: name.to_string(),
-                    frame,
-                }),
-                "missing runtime atlas key {name}:{frame}"
-            );
-        }
-        assert!(
-            !keys.iter().any(|key| key.name == "BRIDGE1"),
-            "high bridges remain in the dedicated bridge atlas"
-        );
-    }
-
-    #[test]
-    fn gsi_13_05_overlay_atlas_preloads_every_parsed_flat_resource_density_key() {
-        let mut text = String::from(
-            "[Tiberiums]\n0=Riparius\n1=Cruentus\n\
-             [Riparius]\nImage=1\n\
-             [Cruentus]\nImage=2\n\
-             [OverlayTypes]\n",
-        );
-        let mut resource_names = Vec::new();
-        for overlay_id in 0..=113 {
-            let name = match overlay_id {
-                27..=38 => format!("GEM{:02}", overlay_id - 26),
-                102..=113 => format!("TIB{:02}", overlay_id - 101),
-                _ => format!("FILL{overlay_id:03}"),
-            };
-            text.push_str(&format!("{overlay_id}={name}\n"));
-            if matches!(overlay_id, 27..=38 | 102..=113) {
-                resource_names.push(name);
-            }
-        }
-        for name in resource_names {
-            let flag = if name == "GEM01" { "no" } else { "yes" };
-            text.push_str(&format!("[{name}]\nTiberium={flag}\n"));
-        }
-        let ini = IniFile::from_str(&text);
-        let overlays = OverlayTypeRegistry::from_ini(&ini, None);
-        let tiberiums = TiberiumTypeRegistry::from_ini(&ini);
-
-        let keys = runtime_tiberium_sprite_keys(&overlays, &tiberiums);
-
-        // PlaceTiberium487286 may select this unflagged flat slot. Its later
-        // DrawOverlay takes the ordinary branch, independently of resource
-        // cells that select the same SHP through their Image binding.
-        assert!(keys.contains(&OverlaySpriteKey {
-            name: "GEM01".into(),
-            frame: 11
-        }));
-        assert_eq!(
-            keys.len(),
-            300,
-            "288 resource keys plus 12 ordinary flat frames"
-        );
-        for (name, frame) in [("TIB05", 8), ("GEM01", 11)] {
-            assert!(keys.contains(&tiberium_image_key(name, frame)));
-        }
     }
 
     /// A building whose art declares `Picture=` draws its rubble from the

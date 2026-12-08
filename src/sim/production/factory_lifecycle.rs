@@ -12,24 +12,37 @@ use super::can_build::{check_build_limit, find_factory};
 use super::factory::{
     AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build, object_time_to_build,
 };
-use super::production_tech::{
-    factory_category_for_building, production_category_for_object, strip_keeps,
-};
+use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::ProductionCategory;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::debug_flags_for;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::trainer_owner;
 use crate::sim::command::CommandRefusal;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::movement::ground_pose::Position;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::LifecycleOutput;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::cost_of;
+use crate::sim::world::encode_selected_production_record;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::lifecycle::raise_factory_building_limbo;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// An admitted HouseAbandon4FAA10 keeps this registry identity through
@@ -45,8 +58,13 @@ struct HouseFactoryAbandonment {
 }
 
 impl HouseFactoryAbandonment {
-    fn capture(sim: &Simulation, owner: InternedId, category: ProductionCategory) -> Option<Self> {
-        let factory = sim.production.factories().view(owner, category)?;
+    fn capture(
+        entities: &EntityStore,
+        production: &ProductionState,
+        owner: InternedId,
+        category: ProductionCategory,
+    ) -> Option<Self> {
+        let factory = production.factories().view(owner, category)?;
         Some(Self {
             owner,
             category,
@@ -55,8 +73,7 @@ impl HouseFactoryAbandonment {
             // RTTI before abandonment can destroy it, then clears734270.
             held_building: factory.object.and_then(|object| object.entity_id).filter(
                 |&stable_id| {
-                    sim.substrate
-                        .entities
+                    entities
                         .get(stable_id)
                         .is_some_and(|entity| entity.category() == EntityCategory::Structure)
                 },
@@ -86,12 +103,28 @@ impl HouseFactoryAbandonment {
         session: &ScenarioSession,
         lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
     ) {
-        if session.current_house() == Some(self.owner) {
+        Self::emit_unlinked(
+            self.owner,
+            self.category,
+            self.construction_order,
+            session,
+            lifecycle_outputs,
+        );
+    }
+
+    fn emit_unlinked(
+        owner: InternedId,
+        category: ProductionCategory,
+        construction_order: u64,
+        session: &ScenarioSession,
+        lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    ) {
+        if session.current_house() == Some(owner) {
             lifecycle_outputs.emit(
                 crate::sim::world::LifecycleOutput::ProductionFactoryUnlinked {
-                    owner: self.owner,
-                    category: self.category,
-                    construction_order: self.construction_order,
+                    owner,
+                    category,
+                    construction_order,
                 },
             );
         }
@@ -140,6 +173,10 @@ impl HouseFactoryAbandonment {
 /// receiver refuses silently): no factory is `Prerequisite`, the busy
 /// building factory and a refused append `QueueFull`, a module's
 /// `ProductionQueued` refusal `Vetoed`.
+///
+/// For tests: the PRODUCE executor resolves the selection
+/// ([`production_selection`]) and enqueues it ([`enqueue_selected`]) itself.
+#[cfg(any(test, feature = "test-support"))]
 pub fn enqueue_by_type<'k>(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -148,13 +185,21 @@ pub fn enqueue_by_type<'k>(
     effects: &mut FrameEffects<'_>,
     force: bool,
 ) -> Result<(), CommandRefusal> {
-    let Some(obj) = sim.interner.key_object_type(type_id.into(), rules) else {
-        return Err(CommandRefusal::Other);
-    };
-    let Some(selection) = super::ProductionSelection::for_type(rules, obj) else {
-        return Err(CommandRefusal::Other);
-    };
+    let selection = production_selection(&sim.interner, rules, type_id)?;
     enqueue_selected(sim, rules, owner, selection, effects, force)
+}
+
+/// The PRODUCE event's type as a production selection; `Other` for a type
+/// with none.
+pub(crate) fn production_selection<'k>(
+    interner: &StringInterner,
+    rules: &RuleSet,
+    type_id: impl Into<InternKey<'k>>,
+) -> Result<super::ProductionSelection, CommandRefusal> {
+    interner
+        .key_object_type(type_id.into(), rules)
+        .and_then(|object| super::ProductionSelection::for_type(rules, object))
+        .ok_or(CommandRefusal::Other)
 }
 
 /// Shared BeginProduction4FA350 body. The native selector is independent
@@ -188,9 +233,46 @@ pub(crate) fn enqueue_selected<'k>(
             },
         );
     }
-    let held_start = if find_factory(sim, rules, owner_id, obj, false, true, true).is_some() {
+    let held_start = if find_factory(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner_id,
+        obj,
+        false,
+        true,
+        true,
+    )
+    .is_some()
+    {
         false
-    } else if force && find_factory(sim, rules, owner_id, obj, true, false, true).is_some() {
+    } else if force
+        && find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner_id,
+            obj,
+            true,
+            false,
+            true,
+        )
+        .is_some()
+    {
         // House4FA45B's forced fallback alone supplies Resume(1).
         true
     } else {
@@ -222,7 +304,17 @@ pub(crate) fn enqueue_selected<'k>(
             .factories()
             .view(owner_id, category)
             .and_then(|factory| factory.object)
-            .map_or(0, |held| held_time_to_build(sim, rules, held));
+            .map_or(0, |held| {
+                held_time_to_build(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.power_states,
+                    sim.production.live_rules(),
+                    rules,
+                    held,
+                )
+            });
         let frame = sim.session.binary_frame();
         let money = crate::sim::credit_income::available_money(&sim.houses, owner_id);
         sim.production.edit_factories().resume(
@@ -245,7 +337,16 @@ pub(crate) fn enqueue_selected<'k>(
     // VERA: a Wasm module `ProductionQueued` decision may refuse a PRODUCE
     // before StartProduction (RFC 0001 6f, `sim::ext_modules::decide`);
     // StartNext's reissue (`force`) is already queued.
-    if !force && !sim.module_allows_production(rules, owner_id, obj) {
+    if !force
+        && crate::sim::ext_modules::production_queued_ask(
+            &sim.trigger_runtime,
+            &sim.houses,
+            rules,
+            owner_id,
+            obj,
+        )
+        .is_some_and(|ask| sim.decide(rules, ask).refuses())
+    {
         return Err(CommandRefusal::Vetoed);
     }
     let holder = FactoryHolder::House(owner_id, category);
@@ -256,10 +357,35 @@ pub(crate) fn enqueue_selected<'k>(
         && !building_production_queue
         && let Some(abandoned) = sim.production.factories().pending_abandonment(holder)
     {
-        settle_abandoned(sim, rules, owner_id, holder, abandoned, effects);
+        settle_abandoned(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &mut sim.production,
+            &sim.session,
+            &mut sim.houses,
+            rules,
+            owner_id,
+            holder,
+            abandoned,
+        );
+        sim.apply_call_follow_ups(rules, effects);
     }
-    let cost = sim.cost_of(owner_id, obj, rules);
-    let at_build_limit = check_build_limit(sim, rules, owner_id, obj);
+    let cost = cost_of(&sim.interner, &sim.houses, owner_id, obj, rules);
+    let at_build_limit = check_build_limit(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner_id,
+        obj,
+    );
     let outcome = sim.production.enqueue(
         owner_id,
         category,
@@ -357,7 +483,7 @@ pub(super) fn start_active_production(
     // constructed Techno's owner once for both debt and its retained +300.
     // Resume and queue append never construct here or replace this quote.
     let product_owner = sim.substrate.entities.get(stable_id)?.owner();
-    let start_price = sim.cost_of(product_owner, obj, rules);
+    let start_price = cost_of(&sim.interner, &sim.houses, product_owner, obj, rules);
     let linked = sim
         .production
         .edit_factories()
@@ -370,7 +496,15 @@ pub(super) fn start_active_production(
         .entities
         .get_mut(stable_id)?
         .record_production_start_price(start_price);
-    let time_to_build = object_time_to_build(sim, rules, owner_id, obj);
+    let time_to_build = object_time_to_build(
+        &sim.interner,
+        &sim.houses,
+        &sim.power_states,
+        sim.production.live_rules(),
+        rules,
+        owner_id,
+        obj,
+    );
     let frame = sim.session.binary_frame();
     let money = crate::sim::credit_income::available_money(&sim.houses, owner_id);
     sim.production
@@ -419,67 +553,77 @@ fn publish_cameo_factory_link(
 /// let go: refund it ([`refund_abandoned`]); a house no human controls then
 /// forgets its choice of that kind (`0x004CA082..0x004CA0DD`: the building
 /// choice of `sim::ai_base_building`, or a choice of `sim::ai_unit_choice`);
-/// then the held limbo object is destroyed without rewinding RNG
-/// (`0x004CA0E0`).
-pub(super) fn settle_abandoned(
-    sim: &mut Simulation,
+/// then the held limbo object's destruction without rewinding RNG and the
+/// factory's held=NULL (`0x004CA0E0..0x004CA109`), which it leaves for the
+/// world caller as its last act ([`crate::sim::world::CallFollowUp::AbandonTail`]).
+pub(crate) fn settle_abandoned(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    houses: &mut Houses,
     rules: &RuleSet,
     owner_id: InternedId,
     holder: FactoryHolder,
     abandoned: AbandonedObject,
-    effects: &mut FrameEffects<'_>,
 ) {
     // NPSE 2.0 AbandonProduction C2EFB4..C2F06D releases the held
     // object's House before refund, even for human factories or while the
     // switch is off. Later choice cleanup keeps the Factory's own House.
     if rules.npatch()
         && let Some((owner, category, naval)) = abandoned.entity_id.and_then(|id| {
-            let entity = sim.substrate.entities.get(id)?;
-            let ty = sim.entity_object_type(entity, rules)?;
+            let entity = entities.get(id)?;
+            let ty = entity_object_type(interner, entity, rules)?;
             Some((entity.owner(), ty.category, ty.naval))
         })
-        && let Some(house) = sim.houses.get_mut(&owner)
+        && let Some(house) = houses.get_mut(&owner)
     {
         house.ai_production_mut().release_parallel(category, naval);
     }
-    let category = sim
-        .production
+    let category = production
         .factories()
         .factory(holder)
         .map(|factory| factory.category());
     if let Some(category) = category {
-        refund_abandoned(sim, rules, owner_id, category, &abandoned);
+        refund_abandoned(
+            entities,
+            interner,
+            &mut *houses,
+            rules,
+            owner_id,
+            category,
+            &abandoned,
+        );
     }
-    clear_abandoned_parallel_factory(sim, rules, holder, owner_id, abandoned.type_id);
+    clear_abandoned_parallel_factory(
+        interner,
+        &mut *houses,
+        rules,
+        holder,
+        owner_id,
+        abandoned.type_id,
+    );
     let category = category.map(ProductionCategory::object_category);
     // NPSE 2.0 AbandonProduction C33B50..C33B79 reads product Naval.
-    let naval = sim
+    let naval = interner
         .object_type(abandoned.type_id, rules)
         .is_some_and(|ty| ty.naval);
-    sim.production
+    production
         .edit_factories()
-        .reset_for_abandon(holder, sim.session.binary_frame());
+        .reset_for_abandon(holder, session.binary_frame());
     if let Some(category) = category
-        && let Some(house) = sim.houses.get_mut(&owner_id)
-        && !house.is_controlled_by_human(sim.session.rule_policy())
+        && let Some(house) = houses.get_mut(&owner_id)
+        && !house.is_controlled_by_human(session.rule_policy())
     {
         match UnitChoiceKind::of(category, naval, rules.npatch()) {
             Some(kind) => house.ai_unit_choices_mut().clear(kind),
             None => house.ai_production_mut().clear_building_choice(),
         }
     }
-    //4CA0E3..4CA109 brackets the scalar destructor AND final held=NULL.
-    // The authoritative Factory remains registered/held through the nested
-    // CanBuild/expiry callbacks; no constructor or RNG rewind occurs here.
-    sim.with_object_placement_scope(|sim| {
-        if let Some(entity_id) = abandoned.entity_id {
-            let discarded = sim.discard_constructed_limbo(entity_id, rules, effects);
-            debug_assert!(
-                discarded,
-                "AbandonProduction destroys the held limbo object"
-            );
-        }
-        sim.production.edit_factories().finish_abandon(holder);
+    call_follow_ups.push(crate::sim::world::CallFollowUp::AbandonTail {
+        holder,
+        entity: abandoned.entity_id,
     });
 }
 
@@ -488,7 +632,11 @@ pub(super) fn settle_abandoned(
 /// each that house `owner` owns (`+0x6C`) is held (`Suspend(1) @
 /// 0x004C9E60`, whose writes the delete drops), abandoned and deleted
 /// ([`abandon_production`]; the destructor's own AbandonProduction finds no
-/// object left).
+/// object left). Each pass settles and deletes before the next reads its
+/// factory: discarding a product that is itself a factory building runs its
+/// Limbo's queue callback (`0x00445DF4..0x00445E14`, also on the
+/// already-limbo branch `0x004458CE`), which can abandon a later factory's
+/// object.
 pub(crate) fn abandon_house_factories(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -496,24 +644,37 @@ pub(crate) fn abandon_house_factories(
     effects: &mut FrameEffects<'_>,
 ) {
     for holder in sim.production.factories().owner_holders_last_first(owner) {
-        abandon_production(sim, rules, holder, owner, effects);
+        abandon_production(
+            &mut sim.substrate.call_follow_ups,
+            &sim.production,
+            holder,
+            owner,
+        );
+        sim.apply_call_follow_ups(rules, effects);
     }
 }
 
 /// `FactoryClass::AbandonProduction @ 0x004C9FF0` and the delete (`vt+0x20`)
 /// of `holder`'s factory, whose house (`+0x6C`) is `owner`: the object it
-/// holds is settled ([`settle_abandoned`]).
+/// holds is settled ([`settle_abandoned`]), then the factory is deleted, as
+/// the caller's last acts: left for it
+/// ([`crate::sim::world::CallFollowUp::SettleAbandoned`],
+/// [`crate::sim::world::CallFollowUp::DeleteFactory`]), which makes them
+/// when its call returns.
 pub(super) fn abandon_production(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
     holder: FactoryHolder,
     owner: InternedId,
-    effects: &mut FrameEffects<'_>,
 ) {
-    if let Some(abandoned) = sim.production.factories().pending_abandonment(holder) {
-        settle_abandoned(sim, rules, owner, holder, abandoned, effects);
+    if let Some(abandoned) = production.factories().pending_abandonment(holder) {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::SettleAbandoned {
+            owner,
+            holder,
+            abandoned,
+        });
     }
-    sim.production.edit_factories().remove_factory(holder);
+    call_follow_ups.push(crate::sim::world::CallFollowUp::DeleteFactory { holder });
 }
 
 /// `FactoryClass_AbandonProduction` at `0x4CA07A`, after the refund: the
@@ -522,7 +683,8 @@ pub(super) fn abandon_production(
 /// product, Phobos for a building's factory and a forbidden category or
 /// product.
 fn clear_abandoned_parallel_factory(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    houses: &mut Houses,
     rules: &RuleSet,
     holder: FactoryHolder,
     owner: InternedId,
@@ -533,7 +695,7 @@ fn clear_abandoned_parallel_factory(
     {
         return;
     }
-    let product = sim.object_type(type_id, rules).map(|object| {
+    let product = interner.object_type(type_id, rules).map(|object| {
         (
             object.category,
             object.naval,
@@ -547,7 +709,7 @@ fn clear_abandoned_parallel_factory(
         return;
     }
     let slot = crate::sim::ai_base_building::AiFactorySlot::for_product(category, naval);
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = houses.get_mut(&owner) {
         house.ai_production_mut().set_parallel_factory(slot, None);
     }
 }
@@ -558,7 +720,9 @@ fn clear_abandoned_parallel_factory(
 /// changes that Cost_Of, so the refund can differ from what was paid, negative
 /// included.
 fn refund_abandoned(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &mut Houses,
     rules: &RuleSet,
     owner_id: InternedId,
     category: ProductionCategory,
@@ -569,27 +733,26 @@ fn refund_abandoned(
     // factory's concrete type family for identity-free registry fixtures.
     let (cost_owner, object) = abandoned
         .entity_id
-        .and_then(|id| sim.substrate.entities.get(id))
+        .and_then(|id| entities.get(id))
         .map_or_else(
             || {
                 (
                     owner_id,
-                    sim.interner.object_type_in_category(
+                    interner.object_type_in_category(
                         abandoned.type_id,
                         category.object_category(),
                         rules,
                     ),
                 )
             },
-            |entity| (entity.owner(), sim.entity_object_type(entity, rules)),
+            |entity| (entity.owner(), entity_object_type(interner, entity, rules)),
         );
     let Some(object) = object else {
         return;
     };
-    let refund = sim
-        .cost_of(cost_owner, object, rules)
-        .wrapping_sub(abandoned.balance);
-    crate::sim::credit_income::add_credits(&mut sim.houses, owner_id, refund);
+    let refund =
+        cost_of(interner, &*houses, cost_owner, object, rules).wrapping_sub(abandoned.balance);
+    crate::sim::credit_income::add_credits(&mut *houses, owner_id, refund);
 }
 
 /// Native HouseAbandon selects either an indexed type or the wildcard -1
@@ -602,10 +765,11 @@ pub enum ProductionCancellation<'a> {
     Selected(super::ProductionSelection),
 }
 
-/// HouseAbandon4FAA10 for ABANDON/ALL, BuildingDetach and successful or
-/// failed PLACE. The indexed branch prefers a matching queued copy for
-/// BuildCat0; wildcard -1 admits NULL-held cleanup after Completed. One
-/// owner publishes the local prefix, settles and selects queue/delete policy.
+/// Test composite for [`cancel_production_notes`] + `apply_call_follow_ups`
+/// (production DRAINs: `apply_production_record`, `apply_command_with_overlays`,
+/// `place_production_with_overlays`, `release_delivered_mobile`,
+/// `recheck_commander_orders`, `exit_finished_object`, and building detach).
+#[cfg(any(test, feature = "test-support"))]
 pub fn cancel_production_for_owner<'k>(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -614,9 +778,47 @@ pub fn cancel_production_for_owner<'k>(
     all: bool,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
+    let cancelled = cancel_production_notes(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
+        &mut sim.production,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.houses,
+        rules,
+        owner,
+        request,
+        all,
+    );
+    if cancelled {
+        sim.apply_call_follow_ups(rules, effects);
+    }
+    cancelled
+}
+
+/// HouseAbandon4FAA10 for ABANDON/ALL, BuildingDetach and successful or
+/// failed PLACE. The indexed branch prefers a matching queued copy for
+/// BuildCat0; wildcard -1 admits NULL-held cleanup after Completed. One
+/// owner publishes the local prefix, settles and leaves any abandon tail,
+/// unlinked output and next-queued start as [`CallFollowUp`] notes for the
+/// world caller to drain.
+pub(in crate::sim) fn cancel_production_notes<'k>(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    houses: &mut Houses,
+    rules: &RuleSet,
+    owner: impl Into<InternKey<'k>>,
+    request: ProductionCancellation<'_>,
+    all: bool,
+) -> bool {
     let request = match request {
         ProductionCancellation::Type { type_id, naval } => {
-            let Some(object) = sim.interner.key_object_type(type_id, rules) else {
+            let Some(object) = interner.key_object_type(type_id, rules) else {
                 return false;
             };
             let Some(mut selection) = super::ProductionSelection::for_type(rules, object) else {
@@ -644,7 +846,7 @@ pub fn cancel_production_for_owner<'k>(
                 };
                 (
                     category,
-                    Some(sim.interner.intern(&object.id)),
+                    Some(interner.intern(&object.id)),
                     object
                         .build_cat
                         .filter(|_| object.category == ObjectCategory::Building),
@@ -654,10 +856,10 @@ pub fn cancel_production_for_owner<'k>(
         ProductionCancellation::Type { .. } => unreachable!("normalized the type selector above"),
         ProductionCancellation::Category(category) => (category, None, None),
     };
-    let owner_id = sim.interner.intern_key(owner.into());
-    let abandonment = HouseFactoryAbandonment::capture(sim, owner_id, category);
+    let owner_id = interner.intern_key(owner.into());
+    let abandonment = HouseFactoryAbandonment::capture(entities, production, owner_id, category);
     let building_queue = rules.general.building_production_queue;
-    let outcome = sim.production.edit_factories().cancel_one(
+    let outcome = production.edit_factories().cancel_one(
         owner_id,
         category,
         type_id,
@@ -668,24 +870,97 @@ pub fn cancel_production_for_owner<'k>(
     match outcome {
         CancelOutcome::NoMatch => false,
         CancelOutcome::QueuedRemoved => true,
-        CancelOutcome::AdmittedEmpty | CancelOutcome::AbandonedActive(_) => {
+        CancelOutcome::AdmittedEmpty => {
             let abandonment = abandonment.expect("admitted House abandon has a Factory");
-            abandonment.begin(&sim.session, &mut sim.lifecycle_outputs);
-            if let CancelOutcome::AbandonedActive(object) = outcome {
-                settle_abandoned(
-                    sim,
-                    rules,
-                    owner_id,
-                    FactoryHolder::House(owner_id, category),
-                    object,
-                    effects,
-                );
-            }
-            abandonment.finish(&sim.session, &mut sim.lifecycle_outputs);
-            finish_house_abandon(sim, rules, owner_id, category, effects);
+            abandonment.begin(session, lifecycle_outputs);
+            abandonment.finish(session, lifecycle_outputs);
+            finish_house_abandon(
+                call_follow_ups,
+                interner,
+                production,
+                rules,
+                owner_id,
+                category,
+            );
+            true
+        }
+        CancelOutcome::AbandonedActive(object) => {
+            let abandonment = abandonment.expect("admitted House abandon has a Factory");
+            abandonment.begin(session, lifecycle_outputs);
+            settle_abandoned(
+                entities,
+                call_follow_ups,
+                interner,
+                production,
+                session,
+                houses,
+                rules,
+                owner_id,
+                FactoryHolder::House(owner_id, category),
+                object,
+            );
+            call_follow_ups.push(crate::sim::world::CallFollowUp::FinishHouseAbandon {
+                owner: owner_id,
+                category,
+                construction_order: abandonment.construction_order,
+            });
             true
         }
     }
+}
+
+/// Apply [`crate::sim::world::CallFollowUp::FinishHouseAbandon`] after
+/// `AbandonTail` destroyed any held limbo object: emit the local unlink
+/// notice and either start the next queued build or delete the empty factory.
+pub(crate) fn finish_house_abandon_note(
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    rules: &RuleSet,
+    owner: InternedId,
+    category: ProductionCategory,
+    construction_order: u64,
+) {
+    HouseFactoryAbandonment::emit_unlinked(
+        owner,
+        category,
+        construction_order,
+        session,
+        lifecycle_outputs,
+    );
+    finish_house_abandon(
+        call_follow_ups,
+        interner,
+        production,
+        rules,
+        owner,
+        category,
+    );
+}
+
+/// Apply [`crate::sim::world::CallFollowUp::UpdateFactoryQueueTail`] after
+/// `AbandonTail` settled an unbuildable active product: start the next queued
+/// build and leave [`crate::sim::world::CallFollowUp::DeleteEmptyFactory`]
+/// behind it.
+pub(crate) fn finish_factory_queue_abandon(
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    rules: &RuleSet,
+    owner: InternedId,
+    category: ProductionCategory,
+) {
+    start_next_queued(
+        call_follow_ups,
+        interner,
+        production,
+        rules,
+        owner,
+        category,
+    );
+    call_follow_ups.push(crate::sim::world::CallFollowUp::DeleteEmptyFactory { owner, category });
 }
 
 /// HouseAbandon4FABAB samples the queue before StartNext. A nonempty queue
@@ -693,62 +968,71 @@ pub fn cancel_production_for_owner<'k>(
 /// entry;509140's later empty check owns that deletion. An empty queue
 /// clears the House slot/deletes Factory at4FAC21/4FAC2D instead.
 fn finish_house_abandon(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    production: &mut ProductionState,
     rules: &RuleSet,
     owner_id: InternedId,
     category: ProductionCategory,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let queued = sim
-        .production
+    let queued = production
         .factories()
         .view(owner_id, category)
         .is_some_and(|factory| !factory.queue.is_empty());
     if queued {
-        start_next_queued(sim, rules, owner_id, category, effects);
+        start_next_queued(
+            call_follow_ups,
+            interner,
+            production,
+            rules,
+            owner_id,
+            category,
+        );
     } else {
-        sim.production
-            .edit_factories()
-            .remove_factory(FactoryHolder::House(owner_id, category));
+        production.delete_factory(FactoryHolder::House(owner_id, category));
     }
 }
 
 /// FactoryStartNext4CA5A0 pops exactly one type, then calls the single
-/// HouseBeginProduction port with force1 (4CA60A). FindFactory admission
-/// precedes StartProduction and the constructor/RNG/identity allocation.
+/// HouseBeginProduction port with force1 (4CA60A), which it leaves for the
+/// world caller as its last act, unread
+/// ([`crate::sim::world::CallFollowUp::BeginProduction`]). FindFactory
+/// admission precedes StartProduction and the constructor/RNG/identity
+/// allocation.
 pub(super) fn start_next_queued(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    production: &mut ProductionState,
     rules: &RuleSet,
     owner: InternedId,
     category: ProductionCategory,
-    effects: &mut FrameEffects<'_>,
 ) {
-    if let Some(type_id) = sim
-        .production
+    if let Some(type_id) = production
         .edit_factories()
         .start_next_queued(owner, category)
     {
         //4CA5EE..4CA60A reissues the popped type's own RTTI/index/Naval.
         if let Some(object) =
-            sim.interner
-                .object_type_in_category(type_id, category.object_category(), rules)
+            interner.object_type_in_category(type_id, category.object_category(), rules)
             && let Some(selection) = super::ProductionSelection::for_type(rules, object)
         {
-            let _ = enqueue_selected(sim, rules, owner, selection, effects, true);
+            call_follow_ups
+                .push(crate::sim::world::CallFollowUp::BeginProduction { owner, selection });
         }
     }
 }
 
 pub(super) fn active_entity_id(
-    sim: &Simulation,
+    entities: &EntityStore,
+    production: &ProductionState,
     owner_id: InternedId,
     category: ProductionCategory,
 ) -> Option<u64> {
-    sim.production
+    production
         .factories()
         .view(owner_id, category)
         .and_then(|view| view.object.and_then(|object| object.entity_id))
-        .filter(|&stable_id| sim.substrate.entities.contains(stable_id))
+        .filter(|&stable_id| entities.contains(stable_id))
 }
 /// Publish the completion edge once, without releasing the held object.
 pub(super) fn publish_completion(
@@ -806,11 +1090,25 @@ pub(in crate::sim) fn release_delivered_mobile(
         category,
         sim.session.binary_frame(),
     );
-    let _ = cancel_production_for_owner(sim, rules, owner, cancellation, false, effects);
+    if cancel_production_notes(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
+        &mut sim.production,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.houses,
+        rules,
+        owner,
+        cancellation,
+        false,
+    ) {
+        sim.apply_call_follow_ups(rules, effects);
+    }
     // HousePlace4FB66D joins4FB4B4 after Abandon/StartNext, then records the
     // successfully delivered type at4FB4B7. Never score the promoted type.
     if let Some(product) = product {
-        let object = BuiltObject::capture(sim, product);
+        let object = BuiltObject::capture(&sim.substrate.entities, product);
         record_last_built(
             &sim.interner,
             &mut sim.sound_events,
@@ -820,7 +1118,7 @@ pub(in crate::sim) fn release_delivered_mobile(
             object,
         );
         // Wasm module `Birth` (RFC 0001 appendix 4.3).
-        sim.raise_module_birth(rules, effects, product, None);
+        sim.raise_module_event(rules, effects, ModuleEvent::birth(product, None));
     }
 }
 
@@ -837,8 +1135,8 @@ pub(super) struct BuiltObject {
 }
 
 impl BuiltObject {
-    pub(super) fn capture(sim: &Simulation, product: u64) -> Self {
-        let entity = sim.substrate.entities.get(product).unwrap_or_else(|| {
+    pub(super) fn capture(entities: &EntityStore, product: u64) -> Self {
+        let entity = entities.get(product).unwrap_or_else(|| {
             panic!("successfully produced object {product} must remain available for recording")
         });
         Self {
@@ -905,19 +1203,6 @@ pub(super) fn record_last_built(
     }
 }
 
-/// HousePlace4FB663 forwards its original selector after terminal mobile failure.
-/// The shared Abandon owner decides whether it matches; a matching finished
-/// object refunds its whole Cost_Of and may start a successor.
-pub(super) fn refund_failed_delivery(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-    cancellation: ProductionCancellation<'_>,
-    effects: &mut FrameEffects<'_>,
-) {
-    let _ = cancel_production_for_owner(sim, rules, owner, cancellation, false, effects);
-}
-
 /// Matching identity captured by a successful placement admission. The caller
 /// cannot combine an entity ID with another owner's type or factory category.
 pub(super) struct ReadyFactoryObject {
@@ -946,24 +1231,16 @@ impl ReadyFactoryObject {
 
     /// HousePlace4FB2C7 abandons only AFTER radio C4FB2AD. A consumed upgrade
     /// or wall still follows this tail; its pending object stays resolvable.
+    /// The owner and request its caller passes to
+    /// [`cancel_production_notes`]: HousePlace4FB2C7 retains its original
+    /// nonnegative index, and HouseAbandon's shared BuildCat0/NULL-held
+    /// admission decides retention, including a consumed wall whose entity
+    /// has already expired.
     pub(super) fn abandon_after_placement(
         self,
-        sim: &mut Simulation,
-        rules: &RuleSet,
         selection: super::ProductionSelection,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        // HousePlace4FB2C7 retains its original nonnegative index. Let
-        // HouseAbandon's shared BuildCat0/NULL-held admission decide retention,
-        // including a consumed wall whose entity has already expired.
-        let _ = cancel_production_for_owner(
-            sim,
-            rules,
-            self.owner,
-            ProductionCancellation::Selected(selection),
-            false,
-            effects,
-        );
+    ) -> (InternedId, ProductionCancellation<'static>) {
+        (self.owner, ProductionCancellation::Selected(selection))
     }
 }
 
@@ -974,22 +1251,20 @@ impl ReadyFactoryObject {
 /// The placement caller resolves the actual held type after selecting the
 /// Factory. Other callers use this equality check for their typed UI query.
 pub(super) fn ready_object(
-    sim: &Simulation,
+    entities: &EntityStore,
+    production: &ProductionState,
     owner: InternedId,
     category: ProductionCategory,
     type_id: InternedId,
 ) -> Option<ReadyFactoryObject> {
-    let object = sim
-        .production
+    let object = production
         .factories()
         .view(owner, category)?
         .complete_object()?;
     if object.type_id != type_id {
         return None;
     }
-    let entity_id = object
-        .entity_id
-        .filter(|&id| sim.substrate.entities.contains(id))?;
+    let entity_id = object.entity_id.filter(|&id| entities.contains(id))?;
     Some(ReadyFactoryObject {
         owner,
         category,
@@ -1011,7 +1286,14 @@ pub fn ready_building_entity_for_owner(
         return None;
     }
     let category = production_category_for_object(object_type);
-    ready_object(sim, owner, category, type_id).map(|object| object.entity_id())
+    ready_object(
+        &sim.substrate.entities,
+        &sim.production,
+        owner,
+        category,
+        type_id,
+    )
+    .map(|object| object.entity_id())
 }
 
 /// Fixture: `owner`'s `type_id` completed in its House factory and held there
@@ -1088,8 +1370,12 @@ pub(in crate::sim) fn construct_active_factory_fixture(
 /// A retained head with only offline factories enters Suspend(0); a later
 /// callback with an online factory resumes only a system hold (+70 && !+71).
 /// Temporal start/stop has no native509140 callback; Ares adds one (hooks
-/// `0x004521C8`, `0x00452218`: `Simulation::ares_refresh_temporal_factories`).
+/// `0x004521C8`, `0x00452218`: `building_power::ares_refresh_temporal_factories`).
 /// The independent GoOnline/GoOffline owner calls here at452337/452403.
+/// Test composite for [`queue_factory_update`] + `apply_call_follow_ups`
+/// (production DRAINs: `CallFollowUp::FactoryQueues`, `change_owner_inherited`,
+/// `techno_limbo_with_context`, `try_reveal_entity_with_context`).
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) fn update_factory_queue(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -1097,87 +1383,258 @@ pub(in crate::sim) fn update_factory_queue(
     category: ProductionCategory,
     effects: &mut FrameEffects<'_>,
 ) {
-    // Ares 3.0 HouseClass_Update_Factories_Queues 10025100 (hook 0x00509140)
-    // first runs the BuildingType/DontCare call again for BuildCat::Combat,
-    // so the defense strip's queue follows its construction yards too.
+    queue_factory_update(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &mut sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.houses,
+        &sim.power_states,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner,
+        category,
+    );
+    sim.apply_call_follow_ups(rules, effects);
+}
+
+/// `HouseClass::Update_FactoriesQueues @ 0x00509140` for `owner`'s `category`,
+/// leaving any abandon/next-start/delete work as [`CallFollowUp`] notes for
+/// the caller to drain. Under Ares (`10025100`), `Building` runs `Defense`
+/// first and queues `FactoryQueueSingle(Building)` behind `Defense`'s notes
+/// when `Defense` left any, preserving exact recursive order.
+pub(in crate::sim) fn queue_factory_update(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &mut Houses,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    category: ProductionCategory,
+) {
     if rules.ares_form() && category == ProductionCategory::Building {
-        update_factory_queue(sim, rules, owner, ProductionCategory::Defense, effects);
+        let before = call_follow_ups.len();
+        update_single_factory_queue(
+            entities,
+            call_follow_ups,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            power_states,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            ProductionCategory::Defense,
+        );
+        if call_follow_ups.len() != before {
+            call_follow_ups.push(crate::sim::world::CallFollowUp::FactoryQueueSingle {
+                owner,
+                category: ProductionCategory::Building,
+            });
+            return;
+        }
     }
-    let queued: Vec<_> = sim
-        .production
+    update_single_factory_queue(
+        entities,
+        call_follow_ups,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        power_states,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        category,
+    );
+}
+
+/// Single-category body of `HouseClass::Update_FactoriesQueues @ 0x00509140`
+/// without Ares's Building->Defense recursion.
+pub(in crate::sim) fn update_single_factory_queue(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &mut Houses,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    category: ProductionCategory,
+) {
+    let queued: Vec<_> = production
         .factories()
         .view(owner, category)
         .map(|factory| factory.queue.iter().map(|entry| entry.type_id).collect())
         .unwrap_or_default();
     for (index, type_id) in queued.into_iter().enumerate().rev() {
-        let lost = sim
-            .interner
+        let lost = interner
             .object_type_in_category(type_id, category.object_category(), rules)
             .is_none_or(|object| {
-                find_factory(sim, rules, owner, object, true, false, true).is_none()
+                find_factory(
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    houses,
+                    triggers,
+                    ext_modules,
+                    rules,
+                    owner,
+                    object,
+                    true,
+                    false,
+                    true,
+                )
+                .is_none()
             });
         if lost {
-            sim.production
+            production
                 .edit_factories()
                 .remove_queued(owner, category, index);
         }
     }
-    let active = sim
-        .production
+    let active = production
         .factories()
         .view(owner, category)
         .and_then(|factory| factory.object.map(|object| object.type_id));
     if active.is_some_and(|type_id| {
-        sim.interner
+        interner
             .object_type_in_category(type_id, category.object_category(), rules)
             .is_none_or(|object| {
-                find_factory(sim, rules, owner, object, true, false, true).is_none()
+                find_factory(
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    houses,
+                    triggers,
+                    ext_modules,
+                    rules,
+                    owner,
+                    object,
+                    true,
+                    false,
+                    true,
+                )
+                .is_none()
             })
     }) {
-        if let Some(abandoned) = sim
-            .production
+        if let Some(abandoned) = production
             .factories()
             .pending_abandonment(FactoryHolder::House(owner, category))
         {
             settle_abandoned(
-                sim,
+                entities,
+                call_follow_ups,
+                interner,
+                production,
+                session,
+                houses,
                 rules,
                 owner,
                 FactoryHolder::House(owner, category),
                 abandoned,
-                effects,
             );
+            call_follow_ups
+                .push(crate::sim::world::CallFollowUp::UpdateFactoryQueueTail { owner, category });
+            return;
         }
-        start_next_queued(sim, rules, owner, category, effects);
+        let before = call_follow_ups.len();
+        start_next_queued(
+            call_follow_ups,
+            interner,
+            production,
+            rules,
+            owner,
+            category,
+        );
+        if call_follow_ups.len() != before {
+            call_follow_ups
+                .push(crate::sim::world::CallFollowUp::DeleteEmptyFactory { owner, category });
+            return;
+        }
     } else if let Some(type_id) = active
         && let Some(object) =
-            sim.interner
-                .object_type_in_category(type_id, category.object_category(), rules)
+            interner.object_type_in_category(type_id, category.object_category(), rules)
     {
         //50922A..509287 only visits the ORIGINAL retained head. The loss
         //branch above jumps past this even if StartNext constructs a successor.
-        if find_factory(sim, rules, owner, object, true, true, true).is_none() {
-            let frame = sim.session.binary_frame();
-            sim.production
+        if find_factory(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            object,
+            true,
+            true,
+            true,
+        )
+        .is_none()
+        {
+            let frame = session.binary_frame();
+            production
                 .edit_factories()
                 .suspend(owner, category, frame, false);
             //509252..50926E requests repaint of the active strip, without
             //selection/EVA/membership changes. The client already redraws its
             //existing FactoryView each frame; no second dirty-state owner.
-        } else if sim
-            .production
+        } else if production
             .factories()
             .automatic_resume_pending(owner, category)
         {
-            let time_to_build = sim
-                .production
+            let time_to_build = production
                 .factories()
                 .view(owner, category)
                 .and_then(|factory| factory.object)
-                .map_or(0, |held| held_time_to_build(sim, rules, held));
-            let frame = sim.session.binary_frame();
-            let money = crate::sim::credit_income::available_money(&sim.houses, owner);
-            sim.production.edit_factories().resume(
+                .map_or(0, |held| {
+                    held_time_to_build(
+                        entities,
+                        interner,
+                        houses,
+                        power_states,
+                        production.live_rules(),
+                        rules,
+                        held,
+                    )
+                });
+            let frame = session.binary_frame();
+            let money = crate::sim::credit_income::available_money(houses, owner);
+            production.edit_factories().resume(
                 FactoryHolder::House(owner, category),
                 time_to_build,
                 frame,
@@ -1186,37 +1643,35 @@ pub(in crate::sim) fn update_factory_queue(
             );
         }
     }
-    if sim
-        .production
+    if production
         .factories()
         .view(owner, category)
         .is_some_and(|factory| factory.object.is_none() && factory.queue.is_empty())
     {
         // Scalar Factory expiry clears the House pointer, without SidebarAbandon.
         // Existing cameo identity/live checks reject any stale raw link.
-        sim.production
-            .edit_factories()
-            .remove_factory(FactoryHolder::House(owner, category));
+        production.delete_factory(FactoryHolder::House(owner, category));
     }
 }
 
 /// The Building destructor's scalar delete of its Factory (`+0x524`,
 /// `0x0043BF40..0x0043BF51`). `FactoryClass::~FactoryClass @ 0x004C9A10`
 /// leaves the factory vector and, while the game is active, abandons what it
-/// holds first (`0x004C9A7F..0x004C9A8A` -> `0x004C9FF0`).
+/// holds first (`0x004C9A7F..0x004C9A8A` -> `0x004C9FF0`). The delete is left
+/// for the world caller after what the abandon leaves, so the settlement
+/// still finds the factory it refunds from.
 pub(in crate::sim) fn delete_building_factory(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
     building: u64,
-    effects: &mut FrameEffects<'_>,
     game_active: bool,
 ) {
     if game_active {
-        super::factory_ai::detach_all(sim, rules, building, effects);
+        super::factory_ai::detach_all(call_follow_ups, production, building);
     }
-    sim.production
-        .edit_factories()
-        .remove_building_factory(building);
+    call_follow_ups.push(crate::sim::world::CallFollowUp::DeleteFactory {
+        holder: FactoryHolder::Building(building),
+    });
 }
 
 /// BuildingDetach44EBF0's production prelude, shared by Conceal and the
@@ -1224,101 +1679,177 @@ pub(in crate::sim) fn delete_building_factory(
 /// first. House slots have no retained human producer binding: test the held
 /// type with this building temporarily InLimbo, then ordinary HouseAbandon.
 /// Source: original44EC01..44EF24; consumed factory_loss sale-queue controls.
-pub(in crate::sim) fn detach_building_production(
-    sim: &mut Simulation,
+/// Categories of House production a detaching factory building must check
+/// ([`plan_building_production_detach`], [`detach_building_category_cancel`]).
+#[must_use = "for each category, run detach_building_category_cancel + drain + restore limbo"]
+pub(in crate::sim) struct BuildingProductionDetach {
+    owner: InternedId,
+    factory_rtti: i32,
+    category: ProductionCategory,
+}
+
+impl BuildingProductionDetach {
+    pub(in crate::sim) fn categories(&self) -> &'static [ProductionCategory] {
+        // Native yards scan five literal slots53BC..53CC. BC/CC are represented
+        // here. No assigning writer for the middle three was found in the bounded
+        // literal-field inspection; alias writes and loaded native saves stay open.
+        match self.category {
+            ProductionCategory::Building => {
+                &[ProductionCategory::Building, ProductionCategory::Defense]
+            }
+            ProductionCategory::Defense => &[ProductionCategory::Defense],
+            ProductionCategory::Infantry => &[ProductionCategory::Infantry],
+            ProductionCategory::Vehicle => &[ProductionCategory::Vehicle],
+            ProductionCategory::Ship => &[ProductionCategory::Ship],
+            ProductionCategory::Aircraft => &[ProductionCategory::Aircraft],
+        }
+    }
+}
+
+/// After `factory_ai::detach_all`'s notes drained, identify the detaching
+/// factory building's owner, Factory RTTI and category list for
+/// [`detach_building_category_cancel`].
+pub(in crate::sim) fn plan_building_production_detach(
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     building: u64,
-    effects: &mut FrameEffects<'_>,
-) {
-    super::factory_ai::detach_all(sim, rules, building, effects);
-    let Some((owner, category, factory_rtti)) =
-        sim.substrate.entities.get(building).and_then(|entity| {
-            let object = sim.entity_object_type(entity, rules)?;
-            Some((
-                entity.owner(),
-                factory_category_for_building(object)?,
-                object.factory_rtti(),
-            ))
+) -> Option<BuildingProductionDetach> {
+    let entity = entities.get(building)?;
+    let object = entity_object_type(interner, entity, rules)?;
+    Some(BuildingProductionDetach {
+        owner: entity.owner(),
+        factory_rtti: object.factory_rtti(),
+        category: factory_category_for_building(object)?,
+    })
+}
+
+/// Check one category of a detaching building: if that House factory holds an
+/// object, temporarily raise `building`'s limbo flag, queue cancellation notes
+/// via [`cancel_production_notes`] if no other factory can build it, and
+/// return `Some((prior_limbo, cancelled))` so the caller drains before
+/// calling `restore_factory_building_limbo`.
+#[must_use = "drain follow-ups if cancelled, then call restore_factory_building_limbo"]
+pub(in crate::sim) fn detach_building_category_cancel(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    rules: &RuleSet,
+    building: u64,
+    plan: &BuildingProductionDetach,
+    category: ProductionCategory,
+) -> Option<(Option<bool>, bool)> {
+    let type_id = production
+        .factories()
+        .view(plan.owner, category)
+        .and_then(|factory| factory.object.map(|object| object.type_id))?;
+    let prior = raise_factory_building_limbo(entities, building);
+    let selection = interner
+        .object_type_in_category(type_id, category.object_category(), rules)
+        .filter(|object| {
+            find_factory(
+                entities,
+                interner,
+                type_tech_levels,
+                production,
+                session,
+                debug_tools,
+                houses,
+                triggers,
+                ext_modules,
+                rules,
+                plan.owner,
+                object,
+                true,
+                false,
+                false,
+            )
+            .is_none()
         })
-    else {
-        return;
-    };
-    // Native yards scan five literal slots53BC..53CC. BC/CC are represented
-    // here. No assigning writer for the middle three was found in the bounded
-    // literal-field inspection; alias writes and loaded native saves stay open.
-    let categories = if category == ProductionCategory::Building {
-        &[ProductionCategory::Building, ProductionCategory::Defense][..]
-    } else {
-        std::slice::from_ref(&category)
-    };
-    for &category in categories {
-        let Some(type_id) = sim
-            .production
-            .factories()
-            .view(owner, category)
-            .and_then(|factory| factory.object.map(|object| object.type_id))
-        else {
-            continue;
-        };
-        sim.with_factory_building_in_limbo(building, |sim| {
-            let selection = sim
-                .interner
-                .object_type_in_category(type_id, category.object_category(), rules)
-                .filter(|object| {
-                    find_factory(sim, rules, owner, object, true, false, false).is_none()
-                })
-                .and_then(|object| {
-                    // Detach44EE9E..44EEC3 uses the held type's array index,
-                    // the producer's Factory RTTI, and literal Naval0/all0.
-                    // Keep that selector out of the broad-name Type adapter.
-                    Some(super::ProductionSelection {
-                        rtti: factory_rtti,
-                        type_index: rules.type_array_index(object.category, &object.id)?,
-                        naval: false,
-                    })
-                });
-            if let Some(selection) = selection {
-                let _ = cancel_production_for_owner(
-                    sim,
-                    rules,
-                    owner,
-                    ProductionCancellation::Selected(selection),
-                    false,
-                    effects,
-                );
-            }
+        .and_then(|object| {
+            // Detach44EE9E..44EEC3 uses the held type's array index,
+            // the producer's Factory RTTI, and literal Naval0/all0.
+            // Keep that selector out of the broad-name Type adapter.
+            Some(super::ProductionSelection {
+                rtti: plan.factory_rtti,
+                type_index: rules.type_array_index(object.category, &object.id)?,
+                naval: false,
+            })
         });
-    }
+    let cancelled = selection.is_some_and(|selection| {
+        cancel_production_notes(
+            entities,
+            call_follow_ups,
+            interner,
+            production,
+            session,
+            lifecycle_outputs,
+            houses,
+            rules,
+            plan.owner,
+            ProductionCancellation::Selected(selection),
+            false,
+        )
+    });
+    Some((prior, cancelled))
 }
 
 /// The global FactoryAI charge sweep55B66A runs after all live-object
 /// callbacks and before the late House strip recheck/command tail.
-pub(in crate::sim) fn step_factories(sim: &mut Simulation) {
-    sim.production
-        .edit_factories()
-        .step_all(&mut sim.houses, sim.session.binary_frame());
+///
+/// VERA-only instant production follows the sweep: the trainer's Instant
+/// Build for its house, then each house a Wasm module gave
+/// `InstantProduction` (RFC 0001 appendix 7.5), in house array order.
+pub(in crate::sim) fn step_factories(
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    houses: &mut Houses,
+) {
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = debug_tools;
+    let frame = session.binary_frame();
+    production.edit_factories().step_all(&mut *houses, frame);
     #[cfg(feature = "debug-tools")]
-    if let Some(owner) = sim.trainer_owner()
-        && sim.debug_flags_for(owner).instant_build
+    if let Some(owner) = trainer_owner(debug_tools)
+        && debug_flags_for(session, debug_tools, &*houses, owner).instant_build
     {
-        sim.production.edit_factories().debug_complete(
-            &mut sim.houses,
-            sim.session.binary_frame(),
+        production.edit_factories().complete_now(
+            &mut *houses,
+            frame,
             owner,
+            super::factory::ALL_FACTORY_KINDS,
         );
+    }
+    for (index, kinds) in ext_modules.instant_production() {
+        let Some(owner) = houses.order().get(index).copied() else {
+            continue;
+        };
+        production
+            .edit_factories()
+            .complete_now(&mut *houses, frame, owner, kinds);
     }
 }
 
 /// `StripClass::Recalculate @ 0x006AA600` over the current player's builds.
 /// HouseClass::Update004F8440 (4F9265..4F92E2) admits the sidebar only for
 /// PlayerPtr; remote Houses still run their superweapon recheck. A type it no
-/// longer keeps ([`strip_keeps`]) sends ABANDON (event `0x10`) when it is its
+/// longer keeps ([`Simulation::strip_keeps`]) sends ABANDON (event `0x10`) when it is its
 /// category's active build, whose cameo holds the factory (`0x006AA7B6`),
 /// and ABANDON_ALL (event `0x2E`) when the house has a factory for the
 /// type's kind (`HouseClass::GetPrimaryFactory @ 0x00500510` with build
 /// category 0, so a defense asks the Buildings factory; `0x006AA809..`),
 /// through the existing typed native event dispatcher and
-/// [`cancel_production_for_owner`]. Every event is decided before any runs.
+/// [`cancel_production_notes`]. Every event is decided before any runs.
 ///
 /// Local MainTick55DC9E -> ProcessCommandQueues647260 (55DE40) executes
 /// these events in the same binary-frame tail, before increment55DE7E.
@@ -1341,13 +1872,15 @@ pub(in crate::sim) fn recalculate_strips(
     owner: InternedId,
 ) -> Vec<crate::sim::command::CommandEnvelope> {
     use crate::sim::command::{CommandEnvelope, ProductionEvent};
-    if !sim.houses.get(&owner).is_some_and(|house| house.is_human()) {
+    let houses = &sim.houses;
+    let production = &sim.production;
+    let session = &sim.session;
+    if !houses.get(&owner).is_some_and(|house| house.is_human()) {
         return Vec::new();
     }
     let mut abandons = Vec::new();
-    for (category, types) in sim.production.factories().house_build_types(owner) {
-        let active = sim
-            .production
+    for (category, types) in production.factories().house_build_types(owner) {
+        let active = production
             .factories()
             .active_object(owner, category)
             .map(|(type_id, ..)| type_id);
@@ -1355,13 +1888,13 @@ pub(in crate::sim) fn recalculate_strips(
             ProductionCategory::Defense => ProductionCategory::Building,
             other => other,
         };
-        let kind_factory = sim.production.factories().view(owner, kind).is_some();
+        let kind_factory = production.factories().view(owner, kind).is_some();
         for type_id in types {
             let object =
                 sim.interner
                     .object_type_in_category(type_id, category.object_category(), rules);
             if let Some(object) = object
-                && !strip_keeps(sim, rules, owner, object)
+                && !sim.strip_keeps(rules, owner, object)
                 && let Some(selection) = super::ProductionSelection::for_type(rules, object)
             {
                 abandons.push((type_id, selection, active == Some(type_id), kind_factory));
@@ -1369,7 +1902,7 @@ pub(in crate::sim) fn recalculate_strips(
         }
     }
     let mut events = Vec::new();
-    let execute_tick = sim.session.tick().saturating_add(1);
+    let execute_tick = session.tick().saturating_add(1);
     for (_, selection, own_factory, kind_factory) in abandons {
         for event in [
             own_factory.then_some(ProductionEvent::Abandon),
@@ -1378,12 +1911,72 @@ pub(in crate::sim) fn recalculate_strips(
         .into_iter()
         .flatten()
         {
-            if let Some(record) = sim.encode_selected_production_record(owner, event, selection) {
+            if let Some(record) =
+                encode_selected_production_record(session, houses, owner, event, selection)
+            {
                 events.push(CommandEnvelope::synchronized(record, execute_tick));
             }
         }
     }
     events
+}
+
+/// A commander has no local sidebar to publish abandon records. At the same
+/// tech-tree recheck, settle its own rejected purchases on every peer. A
+/// scripted head or a successor that was promoted stays with its controller.
+pub(in crate::sim) fn recheck_commander_orders(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    effects: &mut FrameEffects<'_>,
+) {
+    let rejected: Vec<_> = sim
+        .production
+        .factories()
+        .holders_insertion_ordered()
+        .filter_map(|(holder, factory)| {
+            let FactoryHolder::House(house, category) = holder else {
+                return None;
+            };
+            if house != owner {
+                return None;
+            }
+            let order = factory.object().filter(|order| order.commander_order)?;
+            let product = order.entity_id?;
+            let ty = sim.interner.object_type_in_category(
+                order.type_id,
+                category.object_category(),
+                rules,
+            )?;
+            (!sim.strip_keeps(rules, owner, ty)).then_some((category, product))
+        })
+        .collect();
+    for (category, product) in rejected {
+        if sim
+            .production
+            .factories()
+            .view(owner, category)
+            .and_then(|factory| factory.object)
+            .and_then(|order| order.entity_id)
+            == Some(product)
+        {
+            if cancel_production_notes(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.interner,
+                &mut sim.production,
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                &mut sim.houses,
+                rules,
+                owner,
+                ProductionCancellation::Category(category),
+                false,
+            ) {
+                sim.apply_call_follow_ups(rules, effects);
+            }
+        }
+    }
 }
 
 /// `HouseClass::RecalcFactoryRates @ 0x004CA6E0`, called by the
@@ -1393,23 +1986,34 @@ pub(in crate::sim) fn recalculate_strips(
 /// receives1. SetRate never restarts the already armed timer.
 /// Native comparisons: engineer-repair power/rate consumer packet.
 pub(in crate::sim) fn refresh_factory_rates_for_house(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    houses: &Houses,
+    power_states: &PowerStates,
     rules: &RuleSet,
     owner: InternedId,
 ) {
-    let rates: Vec<_> = sim
-        .production
+    let rates: Vec<_> = production
         .factories()
         .holders_insertion_ordered()
         .filter(|(_, factory)| factory.owner() == owner)
         .map(|(holder, factory)| {
-            let time = factory
-                .object()
-                .map_or(0, |held| held_time_to_build(sim, rules, held));
+            let time = factory.object().map_or(0, |held| {
+                held_time_to_build(
+                    entities,
+                    interner,
+                    houses,
+                    power_states,
+                    production.live_rules(),
+                    rules,
+                    held,
+                )
+            });
             (holder, time)
         })
         .collect();
-    let mut factories = sim.production.edit_factories();
+    let mut factories = production.edit_factories();
     for (holder, time) in rates {
         factories.set_build_rate(holder, time);
     }
@@ -1433,14 +2037,16 @@ pub struct FactoryRestoreError {
 /// VERA-only: checks each held object's InLimbo, Marked and LogicVector facts and its
 /// spawn/slave links against the loaded store, their source of truth.
 pub(crate) fn validate_restored_factory_state(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
     rules: &RuleSet,
 ) -> Result<(), FactoryRestoreError> {
     use std::collections::BTreeSet;
 
     let fail = |owner, reason| FactoryRestoreError { owner, reason };
     let mut roots = BTreeSet::new();
-    for (&holder, factory) in sim.production.factories().keyed_factories() {
+    for (&holder, factory) in production.factories().keyed_factories() {
         let (owner, category) = (factory.owner(), factory.category());
         match holder {
             FactoryHolder::House(key_owner, key_category) => {
@@ -1453,7 +2059,7 @@ pub(crate) fn validate_restored_factory_state(
             // completion. PointerExpired4CA580 may clear the held pointer
             // while retaining the Factory and all its other state.
             FactoryHolder::Building(building) => {
-                let held_by_owner = sim.substrate.entities.get(building).is_some_and(|entity| {
+                let held_by_owner = entities.get(building).is_some_and(|entity| {
                     entity.category() == EntityCategory::Structure && entity.owner() == owner
                 });
                 if !held_by_owner {
@@ -1474,12 +2080,11 @@ pub(crate) fn validate_restored_factory_state(
                 }
             }
         }
-        if sim.interner.try_resolve(owner).is_none() {
+        if interner.try_resolve(owner).is_none() {
             return Err(fail(owner, "factory owner is absent from the interner"));
         }
         for queued in factory.queue() {
-            let object = sim
-                .interner
+            let object = interner
                 .try_resolve(queued.type_id)
                 .and_then(|name| rules.object_in_category(category.object_category(), name))
                 .ok_or_else(|| fail(owner, "queued type is absent from bound rules"))?;
@@ -1501,8 +2106,7 @@ pub(crate) fn validate_restored_factory_state(
         let Some(held) = &factory.object() else {
             continue;
         };
-        let object = sim
-            .interner
+        let object = interner
             .try_resolve(held.type_id)
             .and_then(|name| rules.object_in_category(category.object_category(), name))
             .ok_or_else(|| fail(owner, "active type is absent from bound rules"))?;
@@ -1520,13 +2124,13 @@ pub(crate) fn validate_restored_factory_state(
                 "constructed identity belongs to multiple factories",
             ));
         }
-        let entity = sim.substrate.entities.get(entity_id).ok_or_else(|| {
+        let entity = entities.get(entity_id).ok_or_else(|| {
             fail(
                 owner,
                 "constructed identity is absent from the entity store",
             )
         })?;
-        if sim.interner.try_resolve(entity.owner()).is_none() {
+        if interner.try_resolve(entity.owner()).is_none() {
             return Err(fail(owner, "constructed identity owner is not interned"));
         }
         // Limbo ChangeOwner7014A0 reached by Action36 can transfer the
@@ -1569,17 +2173,13 @@ pub(crate) fn validate_restored_factory_state(
 
     // Restrict only factory roots: native manager pointers elsewhere can alias
     // without implying reciprocal ownership, and ordinary limbo is not a root.
-    for (_, factory) in sim.production.factories().keyed_factories() {
+    for (_, factory) in production.factories().keyed_factories() {
         let owner = factory.owner();
         let Some(parent) = factory.object().and_then(|object| object.entity_id) else {
             continue;
         };
-        let entity = sim
-            .substrate
-            .entities
-            .get(parent)
-            .expect("validated factory root");
-        let spawn_alias = entity.spawn_manager.as_ref().is_some_and(|manager| {
+        let entity = entities.get(parent).expect("validated factory root");
+        let spawn_alias = entity.spawn_manager().is_some_and(|manager| {
             manager
                 .slots()
                 .iter()
@@ -1587,8 +2187,7 @@ pub(crate) fn validate_restored_factory_state(
                 .any(|id| roots.contains(&id))
         });
         let slave_alias = entity
-            .slave_manager
-            .as_ref()
+            .slave_manager()
             .is_some_and(|manager| manager.slaves().any(|id| roots.contains(&id)));
         if spawn_alias || slave_alias {
             return Err(fail(owner, "factory root aliases a held constructor child"));

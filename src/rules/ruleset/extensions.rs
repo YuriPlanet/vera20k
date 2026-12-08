@@ -20,23 +20,38 @@ impl RuleSet {
 
     /// CollectSelectedIDs732D47 -> Ares10041990/10041A3F gates the
     /// DeploysInto/UndeploysInto seeds. A stock game keeps retail behavior.
+    ///
+    /// NPATCH (NPExt bug-fix changelog item 45, issue #2980) drops the seeds:
+    /// native `TypeSelect__BuildSeedTypeIDs @ 0x00732D10` adds each selected
+    /// type's counterpart (Type+0x404/+0x408), so T with an MCV selected also
+    /// gathers Construction Yards and the reverse. Ares's explicit key wins.
     pub fn type_select_uses_deploy(&self) -> bool {
         if self.ares {
             self.ares_global_controls.type_select_use_deploy()
         } else {
-            true
+            !self.npatch_fixes()
+        }
+    }
+
+    /// `[General] PrismSupportModifier=`, the percent each supporter adds:
+    /// native's compounded value, or NPATCH's retained one (issue #2928).
+    pub fn prism_support_modifier(&self) -> i32 {
+        if self.npatch_fixes() {
+            self.general.prism_support.npatch_modifier
+        } else {
+            self.general.prism_support.modifier
         }
     }
 
     /// RulesExt `[General] ChronoInfantryCrush` (constructor true): whether
     /// warping infantry may land on a cell holding anything but infantry.
-    pub(crate) fn ares_chrono_infantry_crush(&self) -> bool {
+    pub fn ares_chrono_infantry_crush(&self) -> bool {
         self.ares_global_controls.chrono_infantry_crush()
     }
 
     /// RulesExt `[General]`/`[AudioVisual]` keys of the team, starting-unit,
     /// wrench, disk-laser and electric-death hooks.
-    pub(crate) fn ares_general(&self) -> &crate::rules::native_processing::AresGeneralRules {
+    pub fn ares_general(&self) -> &crate::rules::native_processing::AresGeneralRules {
         self.ares_global_controls.general()
     }
 
@@ -53,17 +68,17 @@ impl RuleSet {
     }
 
     /// RulesExt `[CrateRules] RandomCrateMoney` (constructor 900).
-    pub(crate) fn ares_random_crate_money(&self) -> i32 {
+    pub fn ares_random_crate_money(&self) -> i32 {
         self.ares_global_controls.random_crate_money()
     }
 
     /// RulesExt `[General] RepairStopOnInsufficientFunds` (constructor true).
-    pub(crate) fn ares_repair_stop_on_insufficient_funds(&self) -> bool {
+    pub fn ares_repair_stop_on_insufficient_funds(&self) -> bool {
         self.ares_global_controls
             .repair_stop_on_insufficient_funds()
     }
 
-    pub(crate) fn bounty_rules(&self) -> &crate::rules::ares_bounty::BountyGlobalRules {
+    pub fn bounty_rules(&self) -> &crate::rules::ares_bounty::BountyGlobalRules {
         self.ares_global_controls.bounty()
     }
 
@@ -73,7 +88,7 @@ impl RuleSet {
     }
 
     /// RulesExt `[AudioVisual] VeteranFlashTimer` (`rules::ares_veterancy`).
-    pub(crate) fn ares_veterancy(&self) -> &crate::rules::ares_veterancy::VeterancyGlobalRules {
+    pub fn ares_veterancy(&self) -> &crate::rules::ares_veterancy::VeterancyGlobalRules {
         self.ares_global_controls.veterancy()
     }
 
@@ -113,53 +128,45 @@ impl RuleSet {
     }
 
     /// RulesExt BerserkROFMultiplier, AutoRepel and PlayerAutoRepel.
-    pub(crate) fn ares_techno_combat(
-        &self,
-    ) -> &crate::rules::ares_techno_type::TechnoCombatGlobalRules {
+    pub fn ares_techno_combat(&self) -> &crate::rules::ares_techno_type::TechnoCombatGlobalRules {
         self.ares_global_controls.techno_combat()
     }
 
     /// RulesExt EngineerDamage and EngineerAlwaysCaptureTech.
-    pub(crate) fn ares_building_globals(
-        &self,
-    ) -> &crate::rules::ares_building_type::BuildingGlobalRules {
+    pub fn ares_building_globals(&self) -> &crate::rules::ares_building_type::BuildingGlobalRules {
         self.ares_global_controls.building()
     }
 
     /// RulesExt DamageAirConsiderBridges and IronCurtainFlash.
-    pub(crate) fn ares_warhead_globals(&self) -> &crate::rules::ares_warhead::WarheadGlobalRules {
+    pub fn ares_warhead_globals(&self) -> &crate::rules::ares_warhead::WarheadGlobalRules {
         self.ares_global_controls.warhead()
     }
 
     /// RulesExt TiberiumDamageEnabled, TiberiumHealEnabled, the explosive
     /// warhead and anim, and OverlayExplodeThreshold.
-    pub(crate) fn ares_tiberium_globals(
-        &self,
-    ) -> &crate::rules::ares_tiberium::TiberiumGlobalRules {
+    pub fn ares_tiberium_globals(&self) -> &crate::rules::ares_tiberium::TiberiumGlobalRules {
         self.ares_global_controls.tiberium()
     }
 
     /// RulesExt's firestorm anims, warhead and damage coefficient
     /// (`+0xF0..+0x108`, `sim::ares_firestorm`).
-    pub(crate) fn ares_firestorm_globals(
-        &self,
-    ) -> &crate::rules::ares_firestorm::FirestormGlobalRules {
+    pub fn ares_firestorm_globals(&self) -> &crate::rules::ares_firestorm::FirestormGlobalRules {
         self.ares_global_controls.firestorm()
     }
 
     /// Ares RulesExt+70, used by SW_HunterSeeker::Activate100728EB.
-    pub(crate) fn hunter_seeker_buildings(&self) -> &[String] {
+    pub fn hunter_seeker_buildings(&self) -> &[String] {
         self.ares_global_controls.hunter_seeker_buildings()
     }
 
     /// Ares RulesExt's DropPod globals with the stock locomotor keys, used by
     /// SW_DropPod::Activate (10070E40) and the DropPod locomotor.
-    pub(crate) fn ares_drop_pod(&self) -> &crate::rules::superweapon_type::AresDropPodGlobalRules {
+    pub fn ares_drop_pod(&self) -> &crate::rules::superweapon_type::AresDropPodGlobalRules {
         self.ares_global_controls.drop_pod()
     }
 
     /// `TreeFire=` and `TreeFlammability=`, read by the Ares terrain fire.
-    pub(crate) fn forest_fire(&self) -> &crate::rules::terrain_object_type::ForestFireRules {
+    pub fn forest_fire(&self) -> &crate::rules::terrain_object_type::ForestFireRules {
         self.ares_global_controls.forest_fire()
     }
 
@@ -176,9 +183,7 @@ impl RuleSet {
 
     /// RulesExt+160/+164 retained nullable named mission. A stock game
     /// neither reads this extension key nor supplies an AI EMP recovery producer.
-    pub(crate) fn ares_emp_ai_recover_mission(
-        &self,
-    ) -> Option<crate::rules::mission_data::MissionType> {
+    pub fn ares_emp_ai_recover_mission(&self) -> Option<crate::rules::mission_data::MissionType> {
         if self.ares {
             self.ares_global_controls.emp_ai_recover_mission()
         } else {
@@ -189,11 +194,11 @@ impl RuleSet {
     pub(crate) fn bind_emp_sparkles(&mut self, name: Option<String>) {
         self.emp_sparkles = name;
     }
-    pub(crate) fn emp_sparkles(&self) -> Option<&str> {
+    pub fn emp_sparkles(&self) -> Option<&str> {
         self.emp_sparkles.as_deref()
     }
 
-    pub(crate) fn reveal_trigger_radius(&self) -> i32 {
+    pub fn reveal_trigger_radius(&self) -> i32 {
         self.reveal_trigger_radius
     }
 
@@ -226,13 +231,11 @@ impl RuleSet {
 
     /// Phobos `[ShieldTypes]` entry by name (case-insensitive, first spelling
     /// retained). No entry in a build without the capability.
-    #[cfg(feature = "phobos")]
     pub fn shield_type(&self, name: &str) -> Option<&crate::rules::phobos_shields::ShieldType> {
         self.shield_types.entry(name)
     }
 
     /// Phobos shield globals (`[CombatDamage]`/`[AudioVisual]`).
-    #[cfg(feature = "phobos")]
     pub fn shield_globals(&self) -> &crate::rules::phobos_shields::ShieldGlobals {
         &self.shield_globals
     }
@@ -252,7 +255,6 @@ impl RuleSet {
     }
 
     /// Phobos `[DigitalDisplayTypes]` catalog.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_types(
         &self,
     ) -> &crate::rules::digital_display::DigitalDisplayTypeCatalog {
@@ -279,7 +281,6 @@ impl RuleSet {
     }
 
     /// Phobos DigitalDisplay globals (`[AudioVisual]`).
-    #[cfg(feature = "phobos")]
     pub fn digital_display_globals(&self) -> &crate::rules::digital_display::DigitalDisplayGlobals {
         &self.digital_display_globals
     }
@@ -288,7 +289,6 @@ impl RuleSet {
     /// `DigitalDisplayTypes=` wins; unknown names are skipped; otherwise the
     /// category's `[AudioVisual]` default list applies. Yields catalog
     /// indices in list order without allocating.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_indices<'a>(
         &'a self,
         object: &'a crate::rules::object_type::ObjectType,

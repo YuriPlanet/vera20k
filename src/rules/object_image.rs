@@ -9,7 +9,7 @@ use crate::rules::ini_parser::{IniFile, IniSection};
 
 /// Scenario's theater at a Rules/resource phase, not another scenario owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ImageTheater {
+pub enum ImageTheater {
     Uninitialized,
     Temperate,
     Snow,
@@ -23,7 +23,7 @@ impl ImageTheater {
     /// FindTheater48DBE0 scans the six names at7E1B78 with case-insensitive
     /// comparison; Snow is ordinal1. Unknown names return-1. The map's
     /// theater data finds its theater through this too (`map::theater`).
-    pub(crate) fn from_name(name: &str) -> Self {
+    pub fn from_name(name: &str) -> Self {
         if name.eq_ignore_ascii_case("SNOW") {
             Self::Snow
         } else if name.eq_ignore_ascii_case("TEMPERATE") {
@@ -44,7 +44,7 @@ impl ImageTheater {
     /// The TheaterType ordinal FindTheater48DBE0 returns: Temperate0 to
     /// Lunar5, and -1 for an unknown name (Ares `Theater::FindIndex
     /// @ 1003DAE0` and `ScenarioClass+Theater`).
-    pub(crate) const fn native_index(self) -> i32 {
+    pub const fn native_index(self) -> i32 {
         match self {
             Self::Uninitialized => -1,
             Self::Temperate => 0,
@@ -59,7 +59,7 @@ impl ImageTheater {
     /// The theater's `TheaterData.Letter` string (`0x007E1BCE`, one per
     /// 0x70-byte entry from `0x007E1B78`): one letter, T A U D N L. None for
     /// an unknown theater, whose entry gamemd would read before the table.
-    pub(crate) const fn letter(self) -> Option<char> {
+    pub const fn letter(self) -> Option<char> {
         match self {
             Self::Uninitialized => None,
             Self::Temperate => Some('T'),
@@ -74,7 +74,7 @@ impl ImageTheater {
     /// Full_Init687633..687649 invokes ReadTheater475870 with default0
     /// before resetting Types. This reads the raw map, not the merged Rules,
     /// with the map header's read ([`read_map_theater`]).
-    pub(crate) fn from_map(map: &IniFile) -> Self {
+    pub fn from_map(map: &IniFile) -> Self {
         Self::from_name(&read_map_theater(map))
     }
 }
@@ -86,7 +86,7 @@ impl ImageTheater {
 /// theater lookups match names without regard to case, as FindTheater
 /// (0x0048DBE0) does. Rules reads it for the image theater, so it lives here
 /// rather than in the map reader (rules must not import map).
-pub(crate) fn read_map_theater(ini: &IniFile) -> String {
+pub fn read_map_theater(ini: &IniFile) -> String {
     ini.section_or_empty("Map")
         .read_name("Theater", 0x80)
         .unwrap_or("TEMPERATE")
@@ -94,7 +94,7 @@ pub(crate) fn read_map_theater(ini: &IniFile) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ObjectImageKind {
+pub enum ObjectImageKind {
     Ordinary,
     Animation,
     Terrain,
@@ -145,8 +145,8 @@ impl ObjectImageLoad {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ObjectImageState {
-    image: String,
+pub struct ObjectImageState {
+    pub image: String,
     alternate_arctic_art: bool,
     /// Ares TechnoTypeExt `AlternateTheaterArt` (+0x17A, Valueable<bool>,
     /// constructor false); only a TechnoType read the Ares way sets it.
@@ -175,7 +175,7 @@ pub(crate) struct ObjectImageState {
 impl ObjectImageState {
     /// ObjectTypeConstructor5F7090/5F7148/5F714E: ImageFile starts with
     /// stored ID; the alternate-art input and applied latch both start false.
-    pub(crate) fn new(stored_id: &str) -> Self {
+    pub fn new(stored_id: &str) -> Self {
         Self {
             image: stored_id.chars().take(24).collect(),
             alternate_arctic_art: false,
@@ -195,7 +195,7 @@ impl ObjectImageState {
 
     /// ObjectTypeReadINI5F933B/5F9460/5F95F4..5F964D. ART retains the
     /// pre-load section: its pointer cache can survive mutation of ImageFile.
-    pub(crate) fn read_ini<'a>(
+    pub fn read_ini<'a>(
         &mut self,
         input: &IniSection,
         fixed_art: &'a IniFile,
@@ -253,7 +253,7 @@ impl ObjectImageState {
 
     /// The name this object's SHP or VXL files load from: the Phobos
     /// ArtImageSwap name when on, otherwise the retained rules `Image=`.
-    pub(crate) fn visual_image(&self) -> &str {
+    pub fn visual_image(&self) -> &str {
         self.image_swap.as_deref().unwrap_or(&self.image)
     }
 
@@ -263,7 +263,13 @@ impl ObjectImageState {
         theater: ImageTheater,
         art: Option<&IniFile>,
     ) {
-        if !self.voxel && kind != ObjectImageKind::Animation {
+        // A blank RA2 animation Image skips its final resolver at 425710.
+        // Its inherited non-voxel load at 5D7B76 still replaces the drawing
+        // image, leaving the constructor's earlier numeric bounds in place.
+        let blank_ra2_anim = kind == ObjectImageKind::Animation
+            && self.image.is_empty()
+            && crate::util::ra2_launch::enabled();
+        if !self.voxel && (kind != ObjectImageKind::Animation || blank_ra2_anim) {
             self.load_unowned_shp(kind, theater, art);
         }
     }
@@ -324,6 +330,22 @@ impl ObjectImageState {
             new_theater: false,
             generic_retry: false,
         }];
+    }
+
+    /// RA2 game.exe 4250F7..425104 loads a named animation's own SHP at
+    /// construction. An unread ART body leaves those bounds in force. A
+    /// restored type can already have a later request for its drawing image.
+    pub(crate) fn load_ra2_anim_constructor(&mut self, stored_id: &str) {
+        let load = ObjectImageLoad {
+            image: stored_id.to_owned(),
+            theater: false,
+            new_theater: false,
+            generic_retry: true,
+        };
+        if self.shp_loads.is_empty() {
+            self.shp_loads.push(load.clone());
+        }
+        self.anim_bounds_loads = Some(vec![load]);
     }
 
     /// AnimTypeClass::LoadImageAndResolveFrameBounds427B50 calls generic
@@ -444,7 +466,7 @@ impl ObjectImageState {
     /// at most24 source characters plus the terminating NUL. Load descriptors
     /// retain prior contents of that same buffer. Later reads can validly
     /// change Image without changing a prior descriptor or the arctic latch.
-    pub(crate) fn validate_saved_state(&self) -> Result<(), crate::rules::error::RulesError> {
+    pub fn validate_saved_state(&self) -> Result<(), crate::rules::error::RulesError> {
         let valid_name = |name: &str| name.chars().count() <= 24 && !name.contains('\0');
         if !valid_name(&self.image)
             || self.shp_loads.iter().any(|load| !valid_name(&load.image))
@@ -474,16 +496,16 @@ impl ObjectImageState {
         Ok(())
     }
 
-    pub(crate) fn image(&self) -> &str {
+    pub fn image(&self) -> &str {
         &self.image
     }
-    pub(crate) fn theater(&self) -> bool {
+    pub fn theater(&self) -> bool {
         self.theater
     }
-    pub(crate) fn new_theater(&self) -> bool {
+    pub fn new_theater(&self) -> bool {
         self.new_theater
     }
-    pub(crate) fn voxel(&self) -> bool {
+    pub fn voxel(&self) -> bool {
         self.voxel
     }
     pub(crate) fn shp_loads(&self) -> &[ObjectImageLoad] {

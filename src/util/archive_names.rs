@@ -69,14 +69,14 @@ impl ArchiveNames {
     }
 }
 
-fn plain_stem(name: &str) -> bool {
+pub fn plain_stem(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-fn reserved_device(stem: &str) -> bool {
+pub fn reserved_device(stem: &str) -> bool {
     let upper = stem.to_ascii_uppercase();
     matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || (upper.len() == 4

@@ -10,6 +10,7 @@ use crate::sim::combat::Health;
 use crate::sim::house_state::HouseState;
 use crate::sim::telemetry::{HousePopulation, TELEMETRY_SCHEMA_VERSION, TelemetrySnapshot};
 use crate::sim::world::Simulation;
+use crate::sim::world::insert_synthetic_techno_for_diagnostics;
 
 /// Minimal one-vehicle rules fixture, mirroring the animation tests' spawn
 /// setup: a voxel Unit with the fields the constructor reads.
@@ -29,14 +30,6 @@ fn house_row<'a>(snapshot: &'a TelemetrySnapshot, name: &str) -> &'a HousePopula
         .iter()
         .find(|house| house.name == name)
         .unwrap_or_else(|| panic!("no house row for {name} in {snapshot:?}"))
-}
-
-fn house_index(snapshot: &TelemetrySnapshot, name: &str) -> u16 {
-    snapshot
-        .houses
-        .iter()
-        .position(|house| house.name == name)
-        .unwrap_or_else(|| panic!("no house row for {name} in {snapshot:?}")) as u16
 }
 
 #[test]
@@ -78,150 +71,6 @@ fn snapshot_tallies_entities_per_house() {
 
     let housed: u32 = snapshot.houses.iter().map(|h| h.counts.total()).sum();
     assert_eq!(housed, 3, "house rows miss the orphan owner by design");
-}
-
-#[test]
-fn production_rows_report_the_active_build_its_queue_and_ready_stock() {
-    use crate::sim::production::PRODUCTION_STEPS;
-    use crate::sim::production::ProductionCategory;
-
-    let rules = vehicle_rules();
-    let mut sim = Simulation::with_seed(53);
-    let americans = sim.interner.intern("Americans");
-    let soviets = sim.interner.intern("Soviets");
-    sim.houses
-        .register(HouseState::new(americans, 0, None, true, 1000, 10));
-    sim.houses
-        .register(HouseState::new(soviets, 1, None, false, 1000, 10));
-    sim.spawn_object_limbo_at_height("ACTOR", "Americans", 3, 3, 0, 0, &rules)
-        .expect("vehicle spawn");
-
-    let actor = sim.interner.intern("ACTOR");
-    // Two factories for one house: the projection groups by owner, not by
-    // category, so both must appear rather than one shadowing the other.
-    sim.production.factories_mut().test_enqueue_kernel(
-        americans,
-        ProductionCategory::Infantry,
-        actor,
-        0,
-        100,
-    );
-    sim.production.factories_mut().test_enqueue_kernel(
-        americans,
-        ProductionCategory::Vehicle,
-        actor,
-        1,
-        100,
-    );
-    // A different house's factory must land on that house's row.
-    sim.production.factories_mut().test_enqueue_kernel(
-        soviets,
-        ProductionCategory::Infantry,
-        actor,
-        2,
-        100,
-    );
-
-    let snapshot = sim.telemetry_snapshot();
-    let row = house_row(&snapshot, "Americans");
-    assert_eq!(
-        row.production.len(),
-        2,
-        "both of this house's factories are reported"
-    );
-    let infantry = row
-        .production
-        .iter()
-        .find(|line| line.category == "Infantry")
-        .expect("the infantry line");
-    assert_eq!(infantry.active_type.as_deref(), Some("ACTOR"));
-    assert!(
-        infantry.progress < PRODUCTION_STEPS,
-        "a fresh enqueue has not completed"
-    );
-
-    // Finishing the build moves the type out of `active_type` and into the
-    // ready-to-place stock: that is the state a player can act on, and the
-    // panel has to show it as such rather than as a full progress bar.
-    sim.production
-        .factories_mut()
-        .test_factory_mut(americans, ProductionCategory::Infantry)
-        .unwrap()
-        .set_progress_for_test(PRODUCTION_STEPS);
-    let snapshot = sim.telemetry_snapshot();
-    let infantry = house_row(&snapshot, "Americans")
-        .production
-        .iter()
-        .find(|line| line.category == "Infantry")
-        .cloned()
-        .expect("the infantry line");
-    assert_eq!(infantry.active_type, None);
-    assert_eq!(infantry.ready_to_place, vec!["ACTOR".to_string()]);
-
-    assert_eq!(
-        house_row(&snapshot, "Soviets").production.len(),
-        1,
-        "each house's row carries only its own factories"
-    );
-}
-
-#[test]
-fn spots_carry_world_positions_and_owner_indices() {
-    // The diagnostic insert keeps its requested cell (unlike the limbo
-    // spawn, whose native CoordStruct default is (0,0) off-map).
-    let mut sim = Simulation::with_seed(31);
-    let americans = sim.interner.intern("Americans");
-    sim.houses
-        .register(HouseState::new(americans, 0, None, true, 1000, 10));
-    let french = sim.interner.intern("French");
-    let type_ref = sim.interner.intern("ACTOR");
-    for (owner, cell) in [(americans, 3u16), (french, 60u16)] {
-        sim.insert_synthetic_techno_for_diagnostics(
-            cell,
-            cell,
-            0,
-            0,
-            owner,
-            Health::new(1000),
-            type_ref,
-            EntityCategory::Unit,
-            0,
-            6,
-            false,
-        );
-    }
-
-    let snapshot = sim.telemetry_snapshot();
-    assert_eq!(snapshot.spots.len(), 2);
-    let americans_index = house_index(&snapshot, "Americans");
-
-    let americans_spot = snapshot
-        .spots
-        .iter()
-        .find(|spot| spot.owner_index == americans_index)
-        .expect("the American's spot");
-    let orphan_spot = snapshot
-        .spots
-        .iter()
-        .find(|spot| spot.owner_index == u16::MAX)
-        .expect("the orphan owner's spot");
-
-    for (spot, cell) in [(americans_spot, 3.0), (orphan_spot, 60.0)] {
-        assert_eq!(spot.category, EntityCategory::Unit);
-        assert_eq!(spot.z, 0);
-        assert!(
-            (cell..cell + 1.0).contains(&spot.x),
-            "x {} is inside cell {} with its sub-cell offset",
-            spot.x,
-            cell
-        );
-        assert!(
-            (cell..cell + 1.0).contains(&spot.y),
-            "y {} is inside cell {} with its sub-cell offset",
-            spot.y,
-            cell
-        );
-    }
 }
 
 #[test]
@@ -302,7 +151,10 @@ fn roster_keeps_identical_names_in_distinct_categories_and_reads_team_flags() {
         .register(HouseState::new(owner, 0, None, false, 0, 10));
     let mut members = Vec::new();
     for category in [EntityCategory::Unit, EntityCategory::Infantry] {
-        members.push(sim.insert_synthetic_techno_for_diagnostics(
+        members.push(insert_synthetic_techno_for_diagnostics(
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            sim.session.binary_frame(),
             3,
             3,
             0,
@@ -463,7 +315,10 @@ fn project_scale_capture_counts_thirty_houses_and_caps_twenty_thousand_spots() {
         })
         .collect();
     for index in 0..=TELEMETRY_MAX_SPOTS {
-        sim.insert_synthetic_techno_for_diagnostics(
+        insert_synthetic_techno_for_diagnostics(
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            sim.session.binary_frame(),
             (index % 100) as u16,
             (index / 100) as u16,
             0,

@@ -15,13 +15,8 @@ use crate::rules::sound_ini::{EvaRegistry, SoundRegistry};
 use crate::rules::object_image::ImageTheater;
 #[cfg(test)]
 use crate::rules::object_type::ObjectCategory;
-#[cfg(test)]
-use crate::rules::prerequisite::Prerequisite;
-#[cfg(test)]
-use crate::rules::prerequisite::PrerequisiteGroup;
-#[cfg(test)]
-use crate::rules::projectile_type::ProjectileArtState;
 use crate::rules::ruleset::RuleSet;
+use crate::util::phobos_launch::PhobosSetting;
 #[cfg(test)]
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -29,30 +24,29 @@ use std::hash::{Hash, Hasher};
 use super::{threat_coefficients, voxel_frame_catalog, voxel_model_plan};
 
 mod ares_house_state;
-mod ares_rules_ext;
+pub mod ares_rules_ext;
 mod general_projections;
 mod pass_families;
 mod pass_houses;
-mod pass_processor;
+pub mod pass_processor;
 mod pass_references;
 mod pass_techno;
 mod processed_layers;
-mod processed_type;
-mod registry_state;
+pub mod processed_type;
+mod ra2_base_defense;
+pub mod registry_state;
 mod type_projections;
 
-#[cfg(test)]
-use ares_house_state::AresCountryState;
 use ares_house_state::{
     AresSideState, SideRegisteredTypes, default_curtain_modifiers, read_ares_type_ref,
     read_valueable_int_vector, read_valueable_type, read_valueable_type_vector,
 };
-pub(crate) use ares_house_state::{
+pub use ares_house_state::{
     CountryProjection, CountryVeterancyState, SideProjection, read_nullable_type_vector,
 };
-pub(crate) use ares_rules_ext::{AresGeneralRules, AresGlobalControls};
+pub use ares_rules_ext::{AresGeneralRules, AresGlobalControls};
 use pass_processor::RulesPassProcessor;
-pub(crate) use processed_type::{
+pub use processed_type::{
     AnimTypeReferences, AresExplicitFactory, AresFactoryOwners, TechnoTypeReferences,
     UrbanTypeKind, VoxelAnimTypeReferences, WeaponSlots, WeaponState,
 };
@@ -60,7 +54,7 @@ use processed_type::{
     EXPLICIT_RULE_TYPE_FAMILIES, PROJECTED_RULE_TYPE_FAMILIES, ProcessedType, RulesTypeFamily,
     SelectAnimRulesState, find_existing_type, find_or_construct_type, read_member,
 };
-pub(crate) use registry_state::{
+pub use registry_state::{
     NativeRulesRegistryState, NativeTypeConstructionEvent, NativeTypeConstructionTrace,
     NativeTypeConstructorFamily,
 };
@@ -187,20 +181,37 @@ pub(crate) fn super_weapon_index_of_name<'a>(
     ids.position(|id| id.eq_ignore_ascii_case(incoming))
 }
 
+/// VERA offline extension: the most player rows a Skirmish map may seat.
+///
+/// The full House roster is split into three bands, all inside the native
+/// signed-byte positive half (0..=127) and the 128-bit reservation word:
+///
+/// - `0..SKIRMISH_MAX_SLOT_COUNT` — the player rows (120).
+/// - the next two — the Neutral and Special Houses (see
+///   `skirmish_launch::SKIRMISH_NEUTRAL_HOUSE_COUNT`).
+/// - the remaining `skirmish_launch::SKIRMISH_RESERVED_HOUSE_COUNT` — intentionally unused,
+///   kept for mods and future special Houses.
+///
+/// Nothing widens the on-the-wire House id: it stays the native signed byte,
+/// so command bytes, replay hashes and lockstep traffic are unchanged.
+/// Network rooms keep `skirmish_launch::NETWORK_PLAYER_SLOT_COUNT`: their protocol counts
+/// sources in a `u32` mask.
+pub const SKIRMISH_MAX_SLOT_COUNT: usize = 120;
+
 /// HouseClass::GetPlayerAtFromString @ 0x00510FB0 and ReadHouseType
 /// @ 0x00475540 use selectors starting at 0x117B. VERA extends their eight
 /// entries to the offline Skirmish row count, preserving the original A..H
 /// identities.
-pub(crate) const HOUSE_TYPE_PLAYER_AT_SELECTORS: std::ops::Range<i32> =
-    0x117B..0x117B + crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as i32;
+pub const HOUSE_TYPE_PLAYER_AT_SELECTORS: std::ops::Range<i32> =
+    0x117B..0x117B + SKIRMISH_MAX_SLOT_COUNT as i32;
 
 /// Shared case-sensitive player token reader for Session and TeamType House.
 /// VERA extension: A..Z, then AA..AZ through DA..DP, represent the
 /// one hundred twenty start slots.
-pub(crate) fn house_type_player_at(incoming: &str) -> Option<u8> {
+pub fn house_type_player_at(incoming: &str) -> Option<u8> {
     // A..Z plus the four two-letter blocks A..D cover 130 selectors; the
     // slot bound below stops at DP, the one hundred twentieth.
-    const _: () = assert!(crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT <= 26 + 26 * 4);
+    const _: () = assert!(SKIRMISH_MAX_SLOT_COUNT <= 26 + 26 * 4);
     let letters = incoming.strip_prefix("<Player @ ")?.strip_suffix('>')?;
     let slot = match letters.as_bytes() {
         [letter @ b'A'..=b'Z'] => letter - b'A',
@@ -208,7 +219,7 @@ pub(crate) fn house_type_player_at(incoming: &str) -> Option<u8> {
         [first @ b'A'..=b'D', letter @ b'A'..=b'Z'] => 26 + (first - b'A') * 26 + (letter - b'A'),
         _ => return None,
     };
-    (usize::from(slot) < crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT).then_some(slot)
+    (usize::from(slot) < SKIRMISH_MAX_SLOT_COUNT).then_some(slot)
 }
 
 /// INIClass::Put_HouseType @ 0x00475610 player-selector text, extended to
@@ -271,7 +282,7 @@ pub trait ExtRulesHook {
 
 /// Whether these passes continue a live registry or enter Full_Init's reset.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum RulesProcessContext {
+pub enum RulesProcessContext {
     Ordinary,
     ScenarioReset {
         theater: ImageTheater,
@@ -305,6 +316,36 @@ pub struct RulesLayerStack {
     /// VERA: the player's Kratos setting (`AssetManager::kratos_setting`);
     /// Auto lets the game's data decide (`rules::kratos_switch`).
     kratos_setting: crate::util::kratos_launch::KratosSetting,
+    /// VERA: the player's NPatch setting (`AssetManager::npatch_setting`);
+    /// Auto lets the game's data decide (`rules::npatch_switch`).
+    npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// VERA: the player's Phobos setting (`AssetManager::phobos_setting`);
+    /// Auto lets the game's data decide (`rules::phobos_switch`).
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
+}
+
+/// Whether the Phobos image swap may act while these Rules layers are read.
+///
+/// `layers` must run from the last layer to the first, since a later
+/// `[General] Phobos=` replaces an earlier one. The launch setting is the
+/// outer answer. Under Auto, an absent master switch leaves the `ArtImageSwap`
+/// key itself to decide; a master switch that says `no` keeps the swap off.
+pub(crate) fn phobos_art_image_swap_from_layers<'a>(
+    setting: PhobosSetting,
+    mut layers: impl Iterator<Item = &'a IniFile>,
+) -> bool {
+    match setting {
+        PhobosSetting::On => true,
+        PhobosSetting::Off => false,
+        PhobosSetting::Auto => {
+            let master = layers.find_map(|layer| {
+                layer
+                    .section("General")
+                    .and_then(|section| section.read_bool_value("Phobos"))
+            });
+            master != Some(false)
+        }
+    }
 }
 
 impl RulesLayerStack {
@@ -321,6 +362,8 @@ impl RulesLayerStack {
             ships_ares: crate::rules::ares_switch::ares_way(),
             ares_keys_off: false,
             kratos_setting: crate::util::kratos_launch::KratosSetting::Auto,
+            npatch_setting: crate::util::npatch_launch::NpatchSetting::Auto,
+            phobos_setting: crate::util::phobos_launch::PhobosSetting::Auto,
         }
     }
 
@@ -353,6 +396,62 @@ impl RulesLayerStack {
     ) -> Self {
         self.kratos_setting = setting;
         self
+    }
+
+    /// VERA: the stack of a launch whose player chose an NPatch setting
+    /// (`util::npatch_launch::NpatchSetting`). The game's owner sets it from
+    /// the launch (`NativeRulesProcessOwner::startup_layers`); a stack built
+    /// without saying reads as Auto.
+    pub fn with_npatch_setting(
+        mut self,
+        setting: crate::util::npatch_launch::NpatchSetting,
+    ) -> Self {
+        self.npatch_setting = setting;
+        self
+    }
+
+    /// VERA: the stack of a launch whose player chose a Phobos setting
+    /// (`util::phobos_launch::PhobosSetting`). The game's owner sets it from
+    /// the launch (`NativeRulesProcessOwner::startup_layers`); a stack built
+    /// without saying reads as Auto.
+    pub fn with_phobos_setting(
+        mut self,
+        setting: crate::util::phobos_launch::PhobosSetting,
+    ) -> Self {
+        self.phobos_setting = setting;
+        self
+    }
+
+    fn npatch_fixes(&self) -> bool {
+        crate::rules::npatch_switch::NPatchInputs::fixes_from_layers(
+            self.npatch_setting,
+            self.layers.iter().map(|layer| &layer.ini),
+        )
+    }
+
+    /// Whether the Phobos image swap may act in this stack. The answer is
+    /// needed before the first pass because the swap changes the image a
+    /// later pass's ART reads and the load request it records. The launch
+    /// setting is the outer answer; under Auto, the final `[General] Phobos=`
+    /// master switch decides, and an absent one leaves the key itself to turn
+    /// Phobos on (the image swap is only read when its own key is on).
+    fn phobos_art_image_swap(&self) -> bool {
+        phobos_art_image_swap_from_layers(
+            self.phobos_setting,
+            self.layers.iter().rev().map(|layer| &layer.ini),
+        )
+    }
+
+    /// Whether NPatch's extra-Side layer is active. Shared SideExt fields are
+    /// then read from the same Ares per-Side sections even when Ares is off;
+    /// NPatch's own keys only supply the gates, wall overlays and Country
+    /// bound Ares does not have.
+    fn npatch_side_extensions(&self) -> bool {
+        use crate::rules::npatch_side_features::NpatchSideFeatures;
+        NpatchSideFeatures::applies(
+            self.npatch_setting,
+            self.layers.iter().map(|layer| &layer.ini),
+        )
     }
 
     pub fn push(&mut self, kind: RulesLayerKind, ini: IniFile) {
@@ -436,7 +535,7 @@ impl RulesLayerStack {
     /// Shell preview and gameplay Full_Init share native Type registries even
     /// though their numeric-ID cursors have distinct reset rules. This move-only
     /// input prevents a second Rust registry authority from being synthesized.
-    pub(crate) fn process_with_fixed_art_and_registry_state(
+    pub fn process_with_fixed_art_and_registry_state(
         &self,
         fixed_art: &IniFile,
         registry_state: NativeRulesRegistryState,
@@ -460,7 +559,7 @@ impl RulesLayerStack {
     /// therefore recover that partial state instead of rolling back to the
     /// pre-call owner or synthesizing a fresh registry from the compatibility
     /// projection.
-    pub(crate) fn process_with_fixed_art_and_registry_state_recovering(
+    pub fn process_with_fixed_art_and_registry_state_recovering(
         &self,
         fixed_art: &IniFile,
         registry_state: NativeRulesRegistryState,
@@ -543,7 +642,12 @@ impl RulesLayerStack {
                 ),
             };
         let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
-        let mut processor = RulesPassProcessor::with_registry_state(registry_state);
+        let mut processor = RulesPassProcessor::with_registry_and_image_swap(
+            registry_state,
+            self.phobos_art_image_swap(),
+        );
+        processor.npatch_fixes = self.npatch_fixes();
+        processor.npatch_side_extensions = self.npatch_side_extensions();
         processor.image_theater = theater;
         let mut after_map_result = None;
         for (index, (kind, ini)) in self.iter_passes().enumerate() {
@@ -672,9 +776,21 @@ impl RulesLayerStack {
             &processor.ares_reads,
             self.kratos_setting,
         );
-        let npatch_inputs =
-            crate::rules::npatch_switch::NPatchInputs::from_passes(&processor.ares_reads);
+        let mut npatch_inputs = crate::rules::npatch_switch::NPatchInputs::from_passes(
+            &processor.ares_reads,
+            self.npatch_setting,
+        );
+        let phobos_inputs = crate::rules::phobos_switch::PhobosInputs::from_passes(
+            &processor.ares_reads,
+            self.phobos_setting,
+        );
         let (ini, native_type_construction_trace) = processor.finish();
+        npatch_inputs.record_superweapon_actions(
+            &ini,
+            native_type_construction_trace
+                .registry_state()
+                .reads_ares_way(),
+        );
         ProcessedRulesLayers {
             ini,
             content_hash,
@@ -682,6 +798,7 @@ impl RulesLayerStack {
             ares_inputs,
             kratos_inputs,
             npatch_inputs,
+            phobos_inputs,
         }
     }
 
@@ -728,13 +845,13 @@ impl RulesLayerStack {
 
 /// A failed native Process call plus the state already mutated before failure.
 #[derive(Debug)]
-pub(crate) struct NativeRulesProcessingFailure {
+pub struct NativeRulesProcessingFailure {
     error: RulesError,
     partial_trace: Box<NativeTypeConstructionTrace>,
 }
 
 impl NativeRulesProcessingFailure {
-    pub(crate) fn into_parts(self) -> (RulesError, NativeTypeConstructionTrace) {
+    pub fn into_parts(self) -> (RulesError, NativeTypeConstructionTrace) {
         (self.error, *self.partial_trace)
     }
 
@@ -756,7 +873,7 @@ impl NativeRulesProcessingFailure {
 /// cold call supplies [`NativeRulesRegistryState::default`]; a repeat without a
 /// destructive reset continues the retained registries and emits only new
 /// successful constructor events.
-pub(crate) fn process_native_rules_cold_start(
+pub fn process_native_rules_cold_start(
     registry_state: NativeRulesRegistryState,
     selected_rules_root: &IniFile,
     fixed_art: &IniFile,
@@ -854,15 +971,19 @@ pub(crate) fn process_native_noncampaign_rules_prepass(
 /// against the retained registry, then destroys Types. It skips Countries,
 /// General and HouseType multiplayer prepass reads. The same Process body
 /// handles every key; an absent named source performs no pass.
-pub(crate) fn process_native_campaign_rules_prepass(
+pub fn process_native_campaign_rules_prepass(
     registry_state: NativeRulesRegistryState,
     scenario_named_ini: Option<&IniFile>,
     fixed_art: &IniFile,
     fixed_eva: &EvaRegistry,
     fixed_sounds: &SoundRegistry,
+    npatch_fixes: bool,
+    phobos_art_image_swap: bool,
 ) -> Result<NativeTypeConstructionTrace, NativeRulesProcessingFailure> {
     let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
-    let mut processor = RulesPassProcessor::with_registry_state(registry_state);
+    let mut processor =
+        RulesPassProcessor::with_registry_and_image_swap(registry_state, phobos_art_image_swap);
+    processor.npatch_fixes = npatch_fixes;
     if let Some(ini) = scenario_named_ini
         && let Err(error) = processor.apply_pass(ini, fixed_art, fixed_eva, false, fixed_sounds)
     {
@@ -1035,11 +1156,13 @@ pub struct ProcessedRulesLayers {
     /// saved before the switch existed reads as no NPatch key.
     #[serde(default)]
     npatch_inputs: crate::rules::npatch_switch::NPatchInputs,
+    /// What the passes give the per-game Phobos switch (its pass reads, the
+    /// image swap among them, and the launch's setting); saved with the rules
+    /// for the same reason. A rules set saved before the switch existed reads
+    /// as no Phobos key under the setting Auto.
+    #[serde(default)]
+    phobos_inputs: crate::rules::phobos_switch::PhobosInputs,
 }
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "native_processing_tests.rs"]
-mod tests;
 
 #[cfg(all(test, tests_rules_a_n))]
 #[path = "ares_country_veterancy_tests.rs"]
@@ -1078,14 +1201,6 @@ mod ares_side_defaults_tests;
 mod native_tech_level_tests;
 
 #[cfg(all(test, tests_rules_a_n))]
-#[path = "projectile_art_tests.rs"]
-mod projectile_art_tests;
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "weapon_speed_tests.rs"]
-mod weapon_speed_tests;
-
-#[cfg(all(test, tests_rules_a_n))]
 #[path = "weapon_registry_tests.rs"]
 mod weapon_registry_tests;
 
@@ -1106,16 +1221,8 @@ mod approach_rules_tests;
 mod chrono_beam_rules_tests;
 
 #[cfg(all(test, tests_rules_a_n))]
-#[path = "control_line_rules_tests.rs"]
-mod control_line_rules_tests;
-
-#[cfg(all(test, tests_rules_a_n))]
 #[path = "disguise_cursor_rules_tests.rs"]
 mod disguise_cursor_rules_tests;
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "native_type_reader_tests.rs"]
-mod native_type_reader_tests;
 
 #[cfg(all(test, tests_rules_a_n))]
 #[path = "ares_side_eva_tests.rs"]

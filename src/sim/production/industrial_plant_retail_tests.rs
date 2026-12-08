@@ -10,6 +10,7 @@ use crate::map::entities::EntityCategory;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
+use crate::sim::world::cost_of;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::skirmish_launch::{
     AiDifficulty, LaunchCountry, LaunchStartPosition, SkirmishLaunchOptions,
@@ -46,6 +47,9 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         tiberium_grows: true,
         multi_engineer: false,
         harvester_truce: false,
+        no_harvester_auto_attack: false,
+        upgrade_crate_limit: 0,
+        extra_upgrade_crates: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,
@@ -154,7 +158,7 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
             }
             let carrying_before = miner
                 .and_then(|id| sim.entities().get(id))
-                .and_then(|entity| entity.miner.as_ref())
+                .and_then(|entity| entity.miner())
                 .is_some_and(|miner| !miner.cargo().is_empty());
             let wallet = sim.houses[&owner].economy();
             let money_before = (wallet.credits(), wallet.spent_credits(), wallet.score());
@@ -173,7 +177,13 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                         .is_empty()
                 );
                 assert_eq!(
-                    sim.cost_of(owner, rules.object("HTNK").unwrap(), rules),
+                    cost_of(
+                        &sim.interner,
+                        &sim.houses,
+                        owner,
+                        rules.object("HTNK").unwrap(),
+                        rules
+                    ),
                     900
                 );
             }
@@ -193,7 +203,8 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                 for cell in preview.cells {
                     assert_eq!((cell.level, cell.slope), (4, 0));
                     assert!(
-                        sim.resolved_terrain
+                        sim.map
+                            .resolved_terrain
                             .as_ref()
                             .unwrap()
                             .cell(cell.coord.0, cell.coord.1)
@@ -209,7 +220,13 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                 (
                     factory.object().unwrap().entity_id.unwrap(),
                     factory.balance(),
-                    sim.cost_of(owner, rules.object("HTNK").unwrap(), rules),
+                    cost_of(
+                        &sim.interner,
+                        &sim.houses,
+                        owner,
+                        rules.object("HTNK").unwrap(),
+                        rules,
+                    ),
                 )
             });
             let plant_was_present = plant.is_some_and(|id| {
@@ -258,7 +275,7 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
             if step < 11800 && carrying_before {
                 earned_income |= miner
                     .and_then(|id| sim.entities().get(id))
-                    .and_then(|entity| entity.miner.as_ref())
+                    .and_then(|entity| entity.miner())
                     .is_some_and(|miner| miner.cargo().is_empty())
                     && i64::from(wallet.credits()) + i64::from(wallet.spent_credits())
                         > gross_before;
@@ -296,7 +313,13 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                 assert_eq!(entity.building_ready_latch(), 0);
                 assert_eq!(sim.houses[&owner].base_projection().factory_plants(), [id]);
                 assert_eq!(
-                    sim.cost_of(owner, rules.object("HTNK").unwrap(), rules),
+                    cost_of(
+                        &sim.interner,
+                        &sim.houses,
+                        owner,
+                        rules.object("HTNK").unwrap(),
+                        rules
+                    ),
                     675
                 );
             }
@@ -338,7 +361,13 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
             if step >= 12400 {
                 if let Some(entity) = sim.entities().get(plant.unwrap()) {
                     assert_eq!(
-                        sim.cost_of(owner, rules.object("HTNK").unwrap(), rules),
+                        cost_of(
+                            &sim.interner,
+                            &sim.houses,
+                            owner,
+                            rules.object("HTNK").unwrap(),
+                            rules
+                        ),
                         675
                     );
                     if sell {
@@ -358,7 +387,13 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                             .is_empty()
                     );
                     assert_eq!(
-                        sim.cost_of(owner, rules.object("HTNK").unwrap(), rules),
+                        cost_of(
+                            &sim.interner,
+                            &sim.houses,
+                            owner,
+                            rules.object("HTNK").unwrap(),
+                            rules
+                        ),
                         900
                     );
                     sale_finished = true;

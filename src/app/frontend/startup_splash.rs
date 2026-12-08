@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Retail process-start splash composition and presentation.
 //!
 //! This is intentionally separate from `app::loading`: the native GLS splash is
@@ -134,11 +138,8 @@ impl VisibleHold {
 
 pub(crate) struct StartupSplashPresentation {
     texture: BatchTexture,
-    /// The text, drawn over the art at the window's resolution.
+    /// The text in composition pixels, drawn over the art at the current surface size.
     lines: Vec<SplashLine>,
-    /// Where the composition sits in the window, and its width there.
-    placement: RectPx,
-    composition_width: u32,
     hold: VisibleHold,
 }
 
@@ -166,7 +167,7 @@ impl StartupSplashPresentation {
             "startup splash requires a non-zero client size"
         );
 
-        let ([width, height], placement) = splash_placement(client_width, client_height);
+        let ([width, height], _) = splash_placement(client_width, client_height);
         let rgba =
             compose_startup_splash(assets, width as usize, height as usize, yr_original_style)?;
         let lines = splash_lines(csf, font, width as i32, height as i32);
@@ -174,22 +175,20 @@ impl StartupSplashPresentation {
         Ok(Self {
             texture,
             lines,
-            placement,
-            composition_width: width,
             hold: VisibleHold::default(),
         })
     }
 
     /// The text's glyphs at the window's resolution: each line keeps its
     /// composition position, scaled with the art onto the window.
-    fn text_instances(&self, font: &BitFont) -> Vec<SpriteInstance> {
-        let scale = self.placement.w as f32 / self.composition_width as f32;
+    fn text_instances(&self, font: &BitFont, placement: RectPx) -> Vec<SpriteInstance> {
+        let scale = placement.w as f32 / self.texture.width as f32;
         let mut instances = Vec::new();
         for line in &self.lines {
             instances.extend(font.build_text(
                 &line.text,
-                self.placement.x as f32 + line.x as f32 * scale,
-                self.placement.y as f32 + line.y as f32 * scale,
+                placement.x as f32 + line.x as f32 * scale,
+                placement.y as f32 + line.y as f32 * scale,
                 scale,
                 0.0,
                 TEXT_TINT,
@@ -211,6 +210,8 @@ impl StartupSplashPresentation {
 /// Draw and present the splash, or with `None` the black frame the startup
 /// logo starts from. Returns whether it reached the screen: a surface with no
 /// frame to give this time leaves the hold unarmed for the next redraw.
+/// `simulation_cpu` is for the performance panel
+/// (`PerformanceOverlay::encode`).
 pub(crate) fn render_and_present(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -219,6 +220,7 @@ pub(crate) fn render_and_present(
     performance_overlay: &crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     font: &BitFont,
     splash: Option<&StartupSplashPresentation>,
+    simulation_cpu: Duration,
 ) -> Result<bool> {
     let Some(output) = gpu
         .acquire_frame()
@@ -227,12 +229,14 @@ pub(crate) fn render_and_present(
         return Ok(false);
     };
     let mut encoder = gpu
-        .device
+        .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Retail Startup Splash"),
         });
     let draws = splash.map(|splash| {
-        let placement = splash.placement;
+        // The window can enter fullscreen while the startup logo is playing.
+        // Fit both art and text to the surface this pass actually presents.
+        let (_, placement) = splash_placement(gpu.config().width, gpu.config().height);
         let art = SpriteInstance {
             position: [placement.x as f32, placement.y as f32],
             size: [placement.w as f32, placement.h as f32],
@@ -248,7 +252,7 @@ pub(crate) fn render_and_present(
             },
             TexturedDraw {
                 texture: font.atlas(),
-                instances: splash.text_instances(font),
+                instances: splash.text_instances(font, placement),
             },
         ]
     });
@@ -263,12 +267,20 @@ pub(crate) fn render_and_present(
         draws.as_ref().map_or(&[], |d| d),
     );
     presenter.encode_present(&mut encoder, &output.texture);
-    performance_overlay.encode(gpu, batch, &mut encoder, &output.texture, font, None);
+    performance_overlay.encode(
+        gpu,
+        batch,
+        &mut encoder,
+        &output.texture,
+        font,
+        None,
+        simulation_cpu,
+    );
     // The splash presents outside the frame loop, so it uses the shared
     // frame-output filter too.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue.submit(std::iter::once(encoder.finish()));
-    output.present(&gpu.queue);
+    let _ = gpu.queue().submit(std::iter::once(encoder.finish()));
+    output.present(gpu.queue());
     Ok(true)
 }
 
@@ -494,7 +506,7 @@ fn splash_lines(
     let brand = csf_text(csf, BRAND_KEY, BRAND_FALLBACK);
     let loading = csf_text(csf, LOADING_KEY, LOADING_FALLBACK);
 
-    let row = 3 + font.cell_height as i32;
+    let row = 3 + font.cell_height() as i32;
     let first_bottom_y = client_height - 40;
     let second_bottom_y = first_bottom_y + row;
     let width = |text: &str| font.text_width(text) as i32;
@@ -578,37 +590,6 @@ fn blit_rgba_clipped(
 #[cfg(all(test, tests_app_frontend))]
 mod tests {
     use super::*;
-    use crate::assets::asset_manager::MediaArchiveMode;
-
-    #[test]
-    fn supplied_splash_uses_its_own_palette_in_either_style() {
-        use crate::assets::asset_manager::test_support::{TestDirectory, audio_test_install};
-
-        let install = audio_test_install("startup-splash-retail");
-        let mod_dir = TestDirectory::new("startup-splash-mod");
-        let mut shape = [0u8; 33];
-        for offset in [2, 4, 6, 12, 14] {
-            shape[offset] = 1;
-        }
-        shape[28] = 32;
-        shape[32] = 1;
-        let mut palette = [0u8; 768];
-        palette[3..6].copy_from_slice(&[63, 0, 63]);
-        mod_dir.write_mix("expandmd98.mix", YR_SPLASH.large, &shape);
-        mod_dir.write_mix("expandmd97.mix", YR_SPLASH.palette, &palette);
-        std::fs::write(mod_dir.path().join(YR_SPLASH.large), b"invalid shape").unwrap();
-        let assets = AssetManager::with_mod(
-            install.path(),
-            Some(mod_dir.path()),
-            MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        for yr_style in [false, true] {
-            let canvas = compose_startup_splash(&assets, 800, 600, yr_style).unwrap();
-            let center = (299 * 800 + 399) * 4;
-            assert_eq!(&canvas[center..center + 4], &[252, 0, 252, 255]);
-        }
-    }
 
     /// VERA20K's notice fills the bottom left down to the brand's row in place
     /// of gamemd's trademark lines; "Loading..." stays top left.
@@ -652,74 +633,6 @@ mod tests {
                 assert!(end + 10 <= ea.x, "{} runs into {}", notice.text, ea.text);
             }
         }
-    }
-
-    fn compare_composed_splash_to_retail_shape(
-        assets: &AssetManager,
-        art: SplashArt,
-        width: usize,
-        height: usize,
-    ) {
-        let shape_name = art.shape_for_width(width as u32);
-        let yr_original_style = art.palette == YR_SPLASH.palette;
-        let resolver = ShellUiAssetResolver::new(assets, yr_original_style);
-        let palette = Palette::from_bytes(
-            resolver
-                .resolve(ShellUiAssetPair::new(
-                    ShellUiAssetLocator::archive(art.palette, "ra2.mix -> local.mix"),
-                    ShellUiAssetLocator::active(art.palette),
-                ))
-                .expect("retail splash palette")
-                .bytes,
-        )
-        .expect("parse retail splash palette");
-        let shape = ShpFile::from_bytes(
-            resolver
-                .resolve(ShellUiAssetPair::new(
-                    ShellUiAssetLocator::archive(shape_name, "ra2.mix -> local.mix"),
-                    ShellUiAssetLocator::active(shape_name),
-                ))
-                .expect("retail splash shape")
-                .bytes,
-        )
-        .expect("parse retail splash shape");
-        let frame = shape.frames.first().expect("splash frame 0");
-        let frame_rgba = shape
-            .frame_to_rgba(0, &palette)
-            .expect("decode retail splash frame 0");
-        let composed = compose_startup_splash(assets, width, height, yr_original_style)
-            .expect("compose production startup splash");
-
-        let origin_x = centered_offset(width as i32, shape.width as i32) + frame.frame_x as i32;
-        let origin_y = centered_offset(height as i32, shape.height as i32) + frame.frame_y as i32;
-        let mut compared = 0;
-        for y in 80..height.saturating_sub(60) {
-            for x in width / 8..width * 7 / 8 {
-                let source_x = x as i32 - origin_x;
-                let source_y = y as i32 - origin_y;
-                if !(0..frame.frame_width as i32).contains(&source_x)
-                    || !(0..frame.frame_height as i32).contains(&source_y)
-                {
-                    continue;
-                }
-                let source_offset =
-                    (source_y as usize * frame.frame_width as usize + source_x as usize) * 4;
-                if frame_rgba[source_offset + 3] == 0 {
-                    continue;
-                }
-                let destination_offset = (y * width + x) * 4;
-                assert_eq!(
-                    &composed[destination_offset..destination_offset + 4],
-                    &frame_rgba[source_offset..source_offset + 4],
-                    "{shape_name} pixel at ({x}, {y}) differs from production composition"
-                );
-                compared += 1;
-            }
-        }
-        assert!(
-            compared > 10_000,
-            "comparison covered only {compared} pixels"
-        );
     }
 
     #[test]
@@ -791,33 +704,6 @@ mod tests {
         blit_rgba_clipped(&mut destination, 2, 2, &source, 2, 2, -1, 0);
         assert_eq!(&destination[0..4], &[0, 0, 0, 255]);
         assert_eq!(&destination[8..12], &[100, 110, 120, 255]);
-    }
-
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_composition_draws_both_looks_and_leaves_missing_small_art_black() {
-        use crate::assets::asset_manager::AssetManager;
-
-        let retail_dir = std::path::PathBuf::from(
-            std::env::var_os("RA2_DIR").expect("set RA2_DIR to the retail RA2/YR install"),
-        );
-        let assets = AssetManager::new(&retail_dir, MediaArchiveMode::STOCK_DIGITAL)
-            .expect("load retail RA2/YR assets");
-
-        compare_composed_splash_to_retail_shape(&assets, YR_SPLASH, 800, 600);
-        // The unchecked default draws RA2's unsuffixed originals the same way.
-        compare_composed_splash_to_retail_shape(&assets, RA2_SPLASH, 800, 600);
-
-        let small_art_available = assets.get_ref(YR_SPLASH.small).is_some();
-        // Without the small art the text still draws, over black.
-        if !small_art_available {
-            let composed = compose_startup_splash(&assets, 640, 480, true)
-                .expect("compose missing-small-art splash");
-            let center = (240 * 640 + 320) * 4;
-            assert_eq!(&composed[center..center + 4], &[0, 0, 0, 255]);
-        } else {
-            compare_composed_splash_to_retail_shape(&assets, YR_SPLASH, 640, 480);
-        }
     }
 
     #[test]

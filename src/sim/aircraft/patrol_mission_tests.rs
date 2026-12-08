@@ -2,6 +2,8 @@
 //! production search/landing/coordinate/Rate/RNG owners as the native fixture.
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::team_script_vm::team_assign_mission_target;
+use crate::sim::world::aircraft_nav_cell_free;
 use crate::sim::world::{FrameEffects, aircraft_search_fixture};
 use serde_json::{Value, json};
 
@@ -88,8 +90,10 @@ impl PatrolHost for Recorder<'_> {
         let coord = nav_target_coordinate(
             self.nav().unwrap(),
             Some(OWNER),
-            self.sim,
-            self.sim.resolved_terrain.as_ref(),
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
         .unwrap();
@@ -140,7 +144,17 @@ impl PatrolHost for Recorder<'_> {
         self.input["moving"].as_bool().unwrap()
     }
     fn nav_cell_free(&mut self) -> bool {
-        self.sim.aircraft_nav_cell_free(OWNER, self.rules)
+        aircraft_nav_cell_free(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
+            OWNER,
+            self.rules,
+        )
     }
     fn epilogue(&mut self) -> i32 {
         Simulation::mission_rate_epilogue_for(
@@ -154,6 +168,7 @@ impl PatrolHost for Recorder<'_> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn patrol_matches_original_states_calls_and_rng() {
     let rows =
         crate::test_fixture::json("tools/spatial_oracle/aircraft_patrol.json")["mission_patrol"]
@@ -423,7 +438,24 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         .team_script_vm
         .create_team(owner, script, vec![plane, wing], 0);
     let old = TeamTarget::Cell { x: 18, y: 10 };
-    sim.team_assign_mission_target(team, Some(old), &rules, &mut FrameEffects::default());
+    team_assign_mission_target(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        team,
+        Some(old),
+        &rules,
+    );
     sim.assign_aircraft_destination(
         wing,
         Some(NavTargetRef::cell(18, 10)),

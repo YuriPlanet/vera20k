@@ -110,7 +110,7 @@ impl<'a> PeSections<'a> {
 }
 
 /// Translate a VA to initialized section bytes, excluding virtual zero-fill.
-pub(crate) fn file_offset_of(image: &[u8], va: u32) -> Result<usize, TrigTableError> {
+pub fn file_offset_of(image: &[u8], va: u32) -> Result<usize, TrigTableError> {
     PeSections::parse(image)?
         .at_va(va)
         .ok_or(TrigTableError::UnmappedAddress(va))

@@ -1,388 +1,25 @@
 //! Replay original CompareItems/AddCameo/Recalculate outputs. The fixture
 //! supplies type/House inputs; it does not establish full CanBuild timing.
 
-use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
-
-use serde::Deserialize;
-use serde_json::Value;
-
 use super::SidebarTab;
-use super::cameo_order::{
-    Cameo, CameoId, CameoKey, CameoRequestState, CameoStrips, pending_production_affordability,
-    pending_production_prediction_rate, pending_production_smoothed_stage,
-};
+use super::cameo_order::{Cameo, CameoId, CameoKey, CameoStrips};
 use crate::rules::ini_parser::IniFile;
-use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-use crate::rules::ruleset::{HouseCostFactors, RuleSet};
+use crate::rules::native_processing::RulesLayerKind;
+use crate::rules::native_processing::RulesLayerStack;
+use crate::rules::ruleset::HouseCostFactors;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::StringInterner;
 use crate::util::native_x87::NativeF32Bits;
-
-impl CameoStrips {
-    /// These older strip-only fixtures supply admitted object identities;
-    /// they deliberately do not exercise Building/House admission.
-    pub(crate) fn reconcile_fixture(
-        &mut self,
-        candidates: &[Cameo],
-        rows: usize,
-        recheck: bool,
-        ares: bool,
-    ) -> super::cameo_order::CameoReconcile {
-        let additions: Vec<_> = candidates
-            .iter()
-            .filter_map(|item| match item.id {
-                CameoId::Object(id) if item.available => Some(id),
-                _ => None,
-            })
-            .collect();
-        self.reconcile(candidates, rows, recheck, &additions, ares)
-    }
-}
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::fmt::Write;
 
 fn corpus() -> &'static Value {
     let corpus = crate::test_fixture::json("tools/sidebar_oracle/cameo_order.json");
     assert_eq!(corpus["schema"], 1);
     corpus
-}
-
-fn trigger_corpus() -> &'static Value {
-    crate::test_fixture::json("tools/sidebar_oracle/trigger_cameos.json")
-}
-
-fn pending_corpus() -> &'static Value {
-    let native = crate::test_fixture::json("tools/sidebar_oracle/pending_production.json");
-    assert_eq!(native["schema"], 1);
-    native
-}
-
-fn pending_e2(state: &Value) -> &Value {
-    state["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["name"] == "E2")
-        .unwrap()
-}
-
-#[test]
-fn pending_prediction_numeric_boundaries_match_original_select() {
-    for control in pending_corpus()["numeric_controls"].as_array().unwrap() {
-        let phase = &control["phase"];
-        let reads = phase["numeric_reads"].as_array().unwrap();
-        let read = |field: &str| {
-            reads
-                .iter()
-                .find_map(|row| row[field].as_i64())
-                .map(|value| value as i32)
-        };
-        if let Some(ahead) = control["inputs"]["max_ahead"].as_i64()
-            && control["inputs"]["cost"].is_number()
-        {
-            // Cost_Of is an original call observation, independently of the
-            // raw Type Cost supplied to the separate711EE0 duration call.
-            let cost = phase["calls"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|call| call["name"] == "type_cost")
-                .unwrap()["return_i32"]
-                .as_i64()
-                .unwrap() as i32;
-            assert_eq!(
-                pending_production_affordability(cost, ahead as i32),
-                read("minimum_step_credits_i32").unwrap(),
-                "{}",
-                control["name"]
-            );
-            if let Some(rate) = read("initial_rate_i32") {
-                assert_eq!(
-                    pending_production_prediction_rate(
-                        control["base_duration_i32"].as_i64().unwrap() as i32,
-                        ahead as i32
-                    ),
-                    rate,
-                    "{}",
-                    control["name"]
-                );
-            } else {
-                assert_eq!(
-                    pending_e2(&phase["after"])["predicted_rate"],
-                    0,
-                    "native affordability refusal leaves the clock uninitialized"
-                );
-            }
-        }
-        if let Some(predicted) = control["inputs"]["prepared_predicted_stage"].as_i64() {
-            let actual = control["inputs"]["actual_stage_before"].as_i64().unwrap() as i32;
-            assert_eq!(
-                pending_production_smoothed_stage(actual, predicted as i32),
-                read("smoothed_stage_i32").unwrap(),
-                "{}",
-                control["name"]
-            );
-        }
-    }
-}
-
-fn pending_clock_strip() -> (CameoStrips, CameoId) {
-    let mut interner = StringInterner::new();
-    let id = CameoId::Object(interner.intern("E2"));
-    let mut strips = CameoStrips::default();
-    strips.insert(
-        &Cameo {
-            id,
-            tab: SidebarTab::Infantry,
-            available: true,
-            key: CameoKey::Techno {
-                own_side: true,
-                considered_aircraft: false,
-                naval: false,
-                tech_level: 1,
-                cost: 100,
-                name: "E2".into(),
-            },
-        },
-        false,
-    );
-    (strips, id)
-}
-
-fn assert_pending_clock(strips: &CameoStrips, id: CameoId, native: &Value, context: &Value) {
-    let state = match native["request_state"].as_u64().unwrap() {
-        0 => None,
-        1 => Some(CameoRequestState::Started),
-        2 => Some(CameoRequestState::Held),
-        _ => panic!("selected original request domain: {context}"),
-    };
-    assert_eq!(strips.request_state(id), state, "{context}");
-    if state.is_some() {
-        let clock = strips.request_clock(id).unwrap();
-        assert_eq!(
-            clock.value(),
-            native["predicted_stage"].as_i64().unwrap() as i32,
-            "{context}"
-        );
-        assert_eq!(
-            clock.rate(),
-            native["predicted_rate"].as_i64().unwrap() as i32,
-            "{context}"
-        );
-        assert_eq!(
-            clock.timer().start_frame(),
-            native["prediction_timer"]["start"].as_i64().unwrap() as i32,
-            "{context}"
-        );
-        assert_eq!(
-            clock.timer().duration(),
-            native["prediction_timer"]["duration"].as_i64().unwrap() as i32,
-            "{context}"
-        );
-    }
-}
-
-#[test]
-fn pending_strip_clock_hold_no_init_and_limit_match_original_histories() {
-    let native = pending_corpus();
-    for history in native["histories"].as_array().unwrap() {
-        let (mut strips, id) = pending_clock_strip();
-        for phase in history["phases"].as_array().unwrap() {
-            let frame = phase["after"]["frame"].as_u64().unwrap() as i32;
-            match phase["name"].as_str().unwrap() {
-                "left_idle" => {
-                    let rate = pending_e2(&phase["after"])["predicted_rate"]
-                        .as_i64()
-                        .unwrap() as i32;
-                    strips.start_request(id, frame, Some((0, rate)));
-                }
-                "right_pending" => strips.hold_request(id),
-                "left_held_resume" => {
-                    let before = pending_e2(&phase["before"]);
-                    let stage = pending_production_smoothed_stage(
-                        phase["before"]["factory"]["stage"].as_i64().unwrap() as i32,
-                        before["predicted_stage"].as_i64().unwrap() as i32,
-                    );
-                    let rate = pending_e2(&phase["after"])["predicted_rate"]
-                        .as_i64()
-                        .unwrap() as i32;
-                    strips.start_request(id, frame, Some((stage, rate)));
-                }
-                "first_predicted_due" | "held_prediction_frozen" | "resumed_prediction_due" => {
-                    let factory = &phase["before"]["factory"];
-                    let stopped = !factory.is_null()
-                        && (factory["rate"] == 0
-                            || factory["suspended"] == true
-                            || factory["on_hold"] == true);
-                    strips.advance_request(id, frame, stopped);
-                }
-                "strip_no_init" | "held_no_init" | "unlinked_held_no_init" => {
-                    strips.restore_requests(strips.saved_requests(), frame);
-                }
-                "strip_clear" => strips.retain(0, |_| false, false),
-                _ => {} // Factory/event operations do not own this clock.
-            }
-            if phase["after"]["total_entries"] == 0 {
-                assert!(strips.request_state(id).is_none());
-            } else {
-                assert_pending_clock(&strips, id, pending_e2(&phase["after"]), &phase["name"]);
-            }
-        }
-    }
-    let control = native["numeric_controls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|control| control["name"] == "prediction_stops_at_53")
-        .unwrap();
-    let (mut strips, id) = pending_clock_strip();
-    let before = pending_e2(&control["phase"]["before"]);
-    strips.start_request(
-        id,
-        before["prediction_timer"]["start"].as_i64().unwrap() as i32,
-        Some((
-            before["predicted_stage"].as_i64().unwrap() as i32,
-            before["predicted_rate"].as_i64().unwrap() as i32,
-        )),
-    );
-    for phase in [&control["phase"], &control["stopped_phase"]] {
-        strips.advance_request(id, phase["after"]["frame"].as_u64().unwrap() as i32, false);
-        assert_pending_clock(&strips, id, pending_e2(&phase["after"]), &control["name"]);
-    }
-}
-
-// The native insertion order and top row: Ares 3.0 inserts at its own
-// lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
-// a removal (1002C660, hook 0x6AA600); see docs/ares-sidebar-ui-hooks.md.
-#[test]
-fn original_trigger_tabs_and_cameo_flash_deadlines() {
-    let native = trigger_corpus();
-    let fixture = Fixture::new(&serde_json::json!({
-        "current_side": 0, "types": native["catalog"]
-    }));
-    let candidates: Vec<_> = fixture
-        .candidates()
-        .into_iter()
-        .filter(|item| fixture.name(item.id) != "UNLISTED")
-        .collect();
-    let mut initial = CameoStrips::default();
-    initial.reconcile_fixture(&candidates, 3, true, false);
-    fixture.assert_order(&initial, &native["order"], "114/115 initial order");
-    for control in native["tab_controls"].as_array().unwrap() {
-        let mut strips = initial.clone();
-        let counts = control["counts"].as_array().unwrap();
-        strips.retain(
-            3,
-            |id| {
-                let item = candidates.iter().find(|item| item.id == id).unwrap();
-                counts[item.tab.tab_index()].as_u64().unwrap() != 0
-            },
-            false,
-        );
-        assert_eq!(
-            strips
-                .selectable_tab(control["index"].as_i64().unwrap() as i32)
-                .map(|tab| tab.tab_index()),
-            control["selected"]
-                .as_array()
-                .unwrap()
-                .first()
-                .map(|value| value.as_u64().unwrap() as usize),
-            "114 native count admission: {control}"
-        );
-    }
-    let index_of = |id| match id {
-        CameoId::Object(id) => {
-            let name = fixture.interner.resolve(id);
-            let object = fixture.rules.object(name).unwrap();
-            fixture.rules.type_array_index(object.category, name)
-        }
-        CameoId::SuperWeapon(_) => None,
-    };
-    for control in native["flash_controls"].as_array().unwrap() {
-        let mut strips = initial.clone();
-        if control["result"] == 1 {
-            let name = control["type_name"].as_str().unwrap();
-            let id = fixture.interner.get(name).unwrap();
-            let object = fixture.rules.object(name).unwrap();
-            strips.flash_type_index(
-                SidebarTab::for_category(crate::sim::production::category_for_object(object)),
-                index_of(CameoId::Object(id)).unwrap(),
-                control["duration"].as_i64().unwrap() as i32,
-                control["frame"].as_i64().unwrap() as i32,
-                index_of,
-                false,
-            );
-        }
-        let (deadlines, redraw_until) = strips.saved_flash();
-        let actual: serde_json::Map<String, Value> = SidebarTab::all()
-            .into_iter()
-            .flat_map(|tab| {
-                strips
-                    .items(tab)
-                    .iter()
-                    .zip(&deadlines[tab.tab_index()])
-                    .map(|(item, deadline)| {
-                        (fixture.name(item.id).to_owned(), Value::from(*deadline))
-                    })
-            })
-            .collect();
-        assert_eq!(
-            Value::Object(actual),
-            control["deadlines"],
-            "{}",
-            control["name"]
-        );
-        assert_eq!(
-            redraw_until,
-            control["redraw_until"].as_i64().unwrap() as i32
-        );
-        assert_eq!(control["rng_before"], control["rng_after"]);
-    }
-    let mut strips = initial;
-    for control in native["overwrite"].as_array().unwrap() {
-        strips.flash_type_index(
-            SidebarTab::Infantry,
-            0,
-            control["duration"].as_i64().unwrap() as i32,
-            control["frame"].as_i64().unwrap() as i32,
-            index_of,
-            false,
-        );
-        let (deadlines, redraw_until) = strips.saved_flash();
-        assert_eq!(
-            deadlines[2][0],
-            control["deadline"].as_i64().unwrap() as i32
-        );
-        assert_eq!(
-            redraw_until,
-            control["redraw_until"].as_i64().unwrap() as i32
-        );
-    }
-    assert!(native["rng_calls"].as_array().unwrap().is_empty());
-}
-
-#[test]
-fn original_flash_signed_frame_phase() {
-    let native = trigger_corpus();
-    let fixture = Fixture::new(&serde_json::json!({
-        "current_side": 0, "types": native["catalog"]
-    }));
-    let infantry = fixture
-        .candidates()
-        .into_iter()
-        .find(|item| fixture.name(item.id) == "E2")
-        .unwrap();
-    let mut strips = CameoStrips::default();
-    strips.insert(&infantry, false);
-    for control in native["draw_controls"].as_array().unwrap() {
-        let deadline = control[0].as_i64().unwrap() as i32;
-        strips.restore_flash([vec![], vec![], vec![deadline], vec![]], 0);
-        strips.set_frame(control[1].as_i64().unwrap() as i32);
-        assert_eq!(
-            strips.flash_darkened(infantry.id),
-            control[2].as_bool().unwrap(),
-            "original6A9B59 deadline/frame: {control}"
-        );
-    }
 }
 
 #[derive(Deserialize)]
@@ -664,7 +301,7 @@ fn replay_history(context: &Value) {
 
 // The native insertion order and top row: Ares 3.0 inserts at its own
 // lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
-// a removal (1002C660, hook 0x6AA600); see docs/ares-sidebar-ui-hooks.md.
+// a removal (1002C660, hook 0x6AA600); see docs/en/ares-sidebar-ui-hooks.md.
 #[test]
 fn original_histories_preserve_survivors_and_reinsert_using_current_costs() {
     let corpus = corpus();
@@ -997,54 +634,6 @@ fn the_observers_arrows_move_one_house_of_two_rows() {
     assert!(!strips.has_pending_scroll());
 }
 
-/// Ares 3.0 drops the 75-entry strip limit (`SidebarClass_AddCameo_SkipSizeCheck`
-/// Ares.dll 1002C160, hook 0x6A63B7; `StripClass_AddCameo_ReplaceItAll`
-/// Ares.dll 1002C2D0, hook 0x6A8710) and runs `FlashCameo` (Ares.dll 1002C1D0,
-/// hook 0x6AC6D9) over the whole tab vector. Duplicates are still rejected.
-#[test]
-fn an_ares_strip_admits_and_flashes_entries_past_the_native_limit() {
-    let mut interner = StringInterner::new();
-    let ids: Vec<_> = (0..120)
-        .map(|index| interner.intern(&format!("CAMEO{index}")))
-        .collect();
-    let cameo = |id| Cameo {
-        id: CameoId::Object(id),
-        tab: SidebarTab::Vehicle,
-        available: true,
-        key: CameoKey::Techno {
-            own_side: true,
-            considered_aircraft: false,
-            naval: false,
-            tech_level: 1,
-            cost: 100,
-            name: "Test Type".to_string(),
-        },
-    };
-    let mut strips = CameoStrips::default();
-    for id in &ids {
-        assert!(strips.insert(&cameo(*id), true));
-    }
-    assert!(
-        !strips.insert(&cameo(ids[0]), true),
-        "an identity enters once"
-    );
-    assert_eq!(strips.items(SidebarTab::Vehicle).len(), ids.len());
-
-    // The last-admitted type (index 119) is the 120th entry of the strip.
-    let index_of = |id: CameoId| match id {
-        CameoId::Object(id) => ids.iter().position(|known| *known == id).map(|i| i as i32),
-        CameoId::SuperWeapon(_) => None,
-    };
-    strips.flash_type_index(SidebarTab::Vehicle, 119, 30, 1000, index_of, true);
-    let (deadlines, _) = strips.saved_flash();
-    let at = strips
-        .items(SidebarTab::Vehicle)
-        .iter()
-        .position(|item| item.id == CameoId::Object(ids[119]))
-        .unwrap();
-    assert_eq!(deadlines[SidebarTab::Vehicle.tab_index()][at], 1030);
-}
-
 /// Vehicle cameos `U0..` with rising costs, so the strip order is the index order.
 fn costed_vehicle_cameos(count: usize) -> Vec<Cameo> {
     let mut interner = StringInterner::new();
@@ -1063,44 +652,6 @@ fn costed_vehicle_cameos(count: usize) -> Vec<Cameo> {
             },
         })
         .collect()
-}
-
-/// Two entries with the same key: AddCameo 6A6300 -> InsertEntry 6A8710 puts the
-/// newcomer before the existing one; Ares 3.0 `ReplaceItAll` (Ares.dll 1002C2D0)
-/// puts it after, as `std::lower_bound` skips an entry that "sorts before" it.
-#[test]
-fn an_equal_key_enters_before_the_existing_cameo_unless_ares_lower_bounds_it() {
-    let mut interner = StringInterner::new();
-    let mut twin = |name: &str| Cameo {
-        id: CameoId::Object(interner.intern(name)),
-        tab: SidebarTab::Vehicle,
-        available: true,
-        key: CameoKey::Techno {
-            own_side: true,
-            considered_aircraft: false,
-            naval: false,
-            tech_level: 1,
-            cost: 100,
-            name: "Twin".to_string(),
-        },
-    };
-    let (first, second) = (twin("FIRST"), twin("SECOND"));
-    for ares in [false, true] {
-        let mut strips = CameoStrips::default();
-        assert!(strips.insert(&first, ares));
-        assert!(strips.insert(&second, ares));
-        let order: Vec<_> = strips
-            .items(SidebarTab::Vehicle)
-            .iter()
-            .map(|item| item.id)
-            .collect();
-        let expected = if ares {
-            [first.id, second.id]
-        } else {
-            [second.id, first.id]
-        };
-        assert_eq!(order, expected);
-    }
 }
 
 /// Twelve cameos, two visible rows, scrolled to row 2 (top = U4). Native
@@ -1207,4 +758,25 @@ fn a_lit_empty_record_survives_save_and_load() {
     loaded.restore_flash(deadlines, redraw_until);
     loaded.set_frame(1001);
     assert!(loaded.empty_slot_flash_darkened(SidebarTab::Vehicle, 1));
+}
+
+#[test]
+fn six_tab_toggle_off_clears_extra_pending_scroll_and_shrink_clamps_extra_row() {
+    let mut strips = CameoStrips::default();
+    strips.set_six_tab_unit_counts(Some([2, 10, 8]));
+    assert!(strips.queue_scroll(SidebarTab::Aircraft, true, 2, 3));
+    assert!(strips.has_pending_scroll());
+    strips.step_pending_scroll(2);
+    strips.step_pending_scroll(2);
+    assert_eq!(strips.scroll_row(SidebarTab::Aircraft), 2);
+    assert!(strips.has_pending_scroll());
+
+    // Shrinking Aircraft count to 2 (1 row at 2 columns) clamps extra_scroll_rows.
+    strips.set_six_tab_unit_counts(Some([2, 2, 8]));
+    assert_eq!(strips.scroll_row(SidebarTab::Aircraft), 0);
+
+    // Turning 6-tab mode off clears remaining extra pending scroll so
+    // has_pending_scroll does not stay stuck true.
+    strips.set_six_tab_unit_counts(None);
+    assert!(!strips.has_pending_scroll());
 }

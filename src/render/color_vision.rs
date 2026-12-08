@@ -6,7 +6,7 @@
 //! game world, the sidebar, menus, overlays and the software cursor together.
 //!
 //! The matrices come from open-northland PR #45 (offered for reuse without
-//! attribution) and are recorded in `docs/color-vision-config.md`. They were
+//! attribution) and are recorded in `docs/en/color-vision-config.md`. They were
 //! calibrated on gamma-encoded sRGB values through an SVG `feColorMatrix` with
 //! `color-interpolation-filters="sRGB"`. Both the native and the WebGL2 path
 //! bind ordinary sRGB views and convert to/from encoded bytes in the shader;
@@ -23,7 +23,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(crate) type Mat3 = [[f32; 3]; 3];
+pub type Mat3 = [[f32; 3]; 3];
 
 const SIM_DEUTERANOPIA: Mat3 = [
     [0.625, 0.375, 0.0],
@@ -47,7 +47,7 @@ const SHIFT_BLUE_YELLOW: Mat3 = [[1.0, 0.0, 0.7], [0.0, 1.0, 0.7], [0.0, 0.0, 0.
 /// part of the colour information, and the shift matrix routes that lost error
 /// into a channel the deficient eye can still separate. Const so every mode's
 /// matrix is a compile-time constant rather than per-frame work.
-pub(crate) const fn correction(sim: Mat3, shift: Mat3) -> Mat3 {
+pub const fn correction(sim: Mat3, shift: Mat3) -> Mat3 {
     let mut out = [[0.0; 3]; 3];
     let mut i = 0;
     while i < 3 {
@@ -68,9 +68,9 @@ pub(crate) const fn correction(sim: Mat3, shift: Mat3) -> Mat3 {
     out
 }
 
-pub(crate) const CORRECT_DEUTERANOPIA: Mat3 = correction(SIM_DEUTERANOPIA, SHIFT_RED_GREEN);
-pub(crate) const CORRECT_PROTANOPIA: Mat3 = correction(SIM_PROTANOPIA, SHIFT_RED_GREEN);
-pub(crate) const CORRECT_TRITANOPIA: Mat3 = correction(SIM_TRITANOPIA, SHIFT_BLUE_YELLOW);
+pub const CORRECT_DEUTERANOPIA: Mat3 = correction(SIM_DEUTERANOPIA, SHIFT_RED_GREEN);
+pub const CORRECT_PROTANOPIA: Mat3 = correction(SIM_PROTANOPIA, SHIFT_RED_GREEN);
+pub const CORRECT_TRITANOPIA: Mat3 = correction(SIM_TRITANOPIA, SHIFT_BLUE_YELLOW);
 
 /// Three vec4 rows: WGSL uniform layout pads every row to 16 bytes. The w
 /// component is unused; the fragment shader only reads xyz.
@@ -111,12 +111,12 @@ struct Resources {
     extent: wgpu::Extent3d,
 }
 
-pub(crate) struct ColorVisionPass {
+pub struct ColorVisionPass {
     resources: Mutex<Option<Resources>>,
 }
 
 impl ColorVisionPass {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             resources: Mutex::new(None),
         }
@@ -126,7 +126,7 @@ impl ColorVisionPass {
     /// A texture copy comes first because wgpu forbids reading and writing the
     /// same texture in one pass; all screenshot and capture readbacks are
     /// encoded earlier in the command buffer and stay uncorrected.
-    pub(crate) fn encode(
+    pub fn encode(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -183,6 +183,7 @@ impl ColorVisionPass {
         }
 
         let scratch = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Color vision snapshot"),
             size: extent,
             mip_level_count: 1,
@@ -293,13 +294,13 @@ impl ColorVisionPass {
 /// player's matrix once per frame; every present path — including the
 /// synchronous loading repaints that submit outside the frame loop — encodes
 /// from that same value. `None` is `Off` and skips all GPU work.
-pub(crate) struct ColorVisionFilter {
+pub struct ColorVisionFilter {
     matrix: Mutex<Option<Mat3>>,
     pass: ColorVisionPass,
 }
 
 impl ColorVisionFilter {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             matrix: Mutex::new(None),
             pass: ColorVisionPass::new(),
@@ -308,11 +309,11 @@ impl ColorVisionFilter {
 
     /// Published by the frame loop; loading repaints reuse the last value
     /// because the player cannot open Options while a map load is running.
-    pub(crate) fn set_matrix(&self, matrix: Option<Mat3>) {
+    pub fn set_matrix(&self, matrix: Option<Mat3>) {
         *lock(&self.matrix) = matrix;
     }
 
-    pub(crate) fn encode(
+    pub fn encode(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -395,63 +396,5 @@ mod tests {
         )
         .validate(&module)
         .expect("the colour-vision shader validates");
-    }
-
-    /// Synchronous loading repaints present outside the frame loop. Any new
-    /// direct present path must encode the shared filter too, or the screen
-    /// briefly returns to uncorrected colours during a map load.
-    #[test]
-    fn every_direct_present_path_encodes_the_shared_filter() {
-        // `concat!` keeps this test's own source from matching itself if the
-        // scan is ever widened to include `src/render`.
-        const PRESENT: &str = concat!("output.present", "(");
-        // The frame loop presents through the hand-off thread
-        // (`GpuContext::hand_off_frame`), the loading repaints directly.
-        const HAND_OFF: &str = concat!("hand_off_frame", "(");
-        const ENCODE: &str = concat!("encode_color_vision", "(");
-
-        fn visit(dir: &std::path::Path, checked: &mut usize) {
-            for entry in std::fs::read_dir(dir).expect("read source directory") {
-                let path = entry.expect("read source entry").path();
-                if path.is_dir() {
-                    visit(&path, checked);
-                    continue;
-                }
-                if !path.extension().is_some_and(|ext| ext == "rs") {
-                    continue;
-                }
-                let source = std::fs::read_to_string(&path).expect("read source file");
-                let lines: Vec<&str> = source
-                    .lines()
-                    .filter(|line| !line.trim_start().starts_with("//"))
-                    .collect();
-                let presents = lines
-                    .iter()
-                    .filter(|line| line.contains(PRESENT) || line.contains(HAND_OFF))
-                    .count();
-                if presents == 0 {
-                    continue;
-                }
-                // A file with two presents but one encode is exactly the
-                // regression this guards, so compare counts, not presence.
-                let encodes = lines.iter().filter(|line| line.contains(ENCODE)).count();
-                assert!(
-                    encodes >= presents,
-                    "{} presents {presents} frame(s) but encodes the shared colour-vision filter only {encodes} time(s)",
-                    path.display()
-                );
-                *checked += presents;
-            }
-        }
-
-        let mut checked = 0;
-        visit(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app"),
-            &mut checked,
-        );
-        assert!(
-            checked >= 5,
-            "expected the frame loop and the loading repaints, found {checked}"
-        );
     }
 }

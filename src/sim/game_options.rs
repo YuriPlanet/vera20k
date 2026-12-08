@@ -25,6 +25,14 @@ pub const fn is_selectable_game_speed(speed: u8) -> bool {
     speed <= IN_GAME_OPTIONS_MAX_SPEED || speed == GAME_SPEED_90_TPS
 }
 
+/// Whether a match can run at stored `speed`: SpeedNormalize
+/// ([`GameOptions::speed_normalize`]) has a table column for it (0..=7), or it
+/// is VERA's 90-tick preset. The menus offer fewer
+/// ([`is_selectable_game_speed`]).
+pub const fn is_stored_game_speed(speed: i32) -> bool {
+    matches!(speed, 0..=7) || speed == GAME_SPEED_90_TPS as i32
+}
+
 /// Bound a raw setting for the dialog and wall-clock consumers, preserving
 /// VERA's extra preset as well as every existing selectable stored value.
 pub const fn clamp_game_speed(speed: i32) -> u8 {
@@ -81,6 +89,26 @@ pub struct GameOptions {
     pub multi_engineer: bool,
     /// Harvesters immune to enemy fire. Rules+0x14B3.
     pub harvester_truce: bool,
+    /// VERA's No Harvester Auto-Attack, an option gamemd never had
+    /// (`docs/en/no-harvester-auto-attack.md`): no automatic target pick takes a
+    /// harvester, yet harvesters still take damage. The match reads it through
+    /// [`ScenarioSession::no_harvester_auto_attack`](crate::sim::scenario_session::ScenarioSession::no_harvester_auto_attack).
+    #[serde(default)]
+    pub no_harvester_auto_attack: bool,
+    /// VERA's Upgrade Crate Limit, an option gamemd never had: how often one
+    /// object may take the same upgrade crate (Armor, Firepower, Speed), each
+    /// adding the first one's bonus. 0 plays gamemd's own, once. The match
+    /// reads it through
+    /// [`ScenarioSession::upgrade_crate_limit`](crate::sim::scenario_session::ScenarioSession::upgrade_crate_limit).
+    #[serde(default)]
+    pub upgrade_crate_limit: u16,
+    /// VERA's Extra Upgrade Crates, an option gamemd never had: Range, Rate
+    /// of Fire, HP and Healing upgrade crates take the crate slots retail
+    /// weights 0 (Explosion, Napalm, Gas, Tiberium), at Firepower's weight.
+    /// Read through
+    /// [`ScenarioSession::extra_upgrade_crates`](crate::sim::scenario_session::ScenarioSession::extra_upgrade_crates).
+    #[serde(default)]
+    pub extra_upgrade_crates: bool,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -105,6 +133,22 @@ pub struct GameOptions {
     pub ai_players: i32,
 }
 
+/// The most a match lets one object take the same upgrade crate
+/// ([`GameOptions::upgrade_crate_limit`]).
+pub const UPGRADE_CRATE_LIMIT_MAX: u16 = 1024;
+
+/// An Upgrade Crate Limit as a match plays it: 0 and 1 are gamemd's own
+/// (0), larger ones stop at [`UPGRADE_CRATE_LIMIT_MAX`].
+pub const fn admitted_upgrade_crate_limit(limit: i64) -> u16 {
+    if limit <= 1 {
+        0
+    } else if limit >= UPGRADE_CRATE_LIMIT_MAX as i64 {
+        UPGRADE_CRATE_LIMIT_MAX
+    } else {
+        limit as u16
+    }
+}
+
 impl Default for GameOptions {
     /// Defaults from `[MultiplayerDialogSettings]` in rulesmd.ini (YR).
     fn default() -> Self {
@@ -121,6 +165,9 @@ impl Default for GameOptions {
             tiberium_grows: true,
             multi_engineer: false,
             harvester_truce: false,
+            no_harvester_auto_attack: false,
+            upgrade_crate_limit: 0,
+            extra_upgrade_crates: false,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,
@@ -197,7 +244,10 @@ impl GameOptions {
         if let Some(launch_options) = launch_options {
             *self = launch_options.clone();
         } else {
-            // Main_Tick55D767..55D796 uses two 16-ms buckets for a campaign.
+            // Main_Tick55D767..55D796 uses two 16-ms buckets for a campaign,
+            // and SessionClass::Resume 69BAE7 stores speed2 as each campaign
+            // mission starts, with -SPEEDCONTROL too. VERA's Restart and next
+            // mission bring the speed played at instead (app::match_bootstrap).
             self.game_speed = 2;
         }
         self.fog_of_war = authored_fog_of_war.unwrap_or(false);

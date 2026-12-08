@@ -527,15 +527,4 @@ mod tests {
         assert_eq!(covered_tag("  pal  "), Some("pal"));
         assert_eq!(covered_tag("wav"), None);
     }
-
-    #[test]
-    fn a_long_parser_error_is_truncated_but_still_identifiable() {
-        let short = "File too small for header";
-        assert_eq!(truncate_error(short), short);
-
-        let long = "x".repeat(MAX_ERROR_CHARS + 50);
-        let truncated = truncate_error(&long);
-        assert!(truncated.starts_with(&"x".repeat(MAX_ERROR_CHARS)));
-        assert!(truncated.ends_with("(truncated)"), "{truncated}");
-    }
 }

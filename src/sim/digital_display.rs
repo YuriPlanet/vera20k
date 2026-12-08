@@ -6,13 +6,13 @@
 //! and never reaches into another module's private fields. It only reads;
 //! it never advances timers, draws RNG or writes state.
 //!
-//! Two native info types have no owner in VERA and therefore return `None`:
-//! `PassengerKill` (Phobos passenger deletion) and `AutoDeath` (Phobos
-//! auto-death). A display whose value is absent draws nothing, matching
-//! Phobos's `value <= -1 || maxValue <= 0` skip.
+//! `Shield` reads the runtime-switched Phobos shield state. `PassengerKill`
+//! reads the PassengerDeletion clock; a display whose value is absent draws
+//! nothing, matching Phobos's `value <= -1 || maxValue <= 0` skip.
 
 use crate::rules::digital_display::DigitalInfoType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::capture_manager::capture_effective_count;
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
@@ -70,14 +70,18 @@ pub fn values_for_display(
         }
         DigitalInfoType::Ammo => (entity.ammo()?.current(), object.ammo),
         DigitalInfoType::MindControl => {
-            let manager = entity.capture_manager.as_ref()?;
-            let count = sim
-                .capture_effective_count(entity.stable_id(), rules)
-                .unwrap_or_else(|| manager.count());
+            let manager = entity.capture_manager()?;
+            let count = capture_effective_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                entity.stable_id(),
+                rules,
+            )
+            .unwrap_or_else(|| manager.count());
             (count, manager.max_control())
         }
         DigitalInfoType::Spawns => {
-            let manager = entity.spawn_manager.as_ref()?;
+            let manager = entity.spawn_manager()?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }
@@ -97,16 +101,21 @@ pub fn values_for_display(
         ),
         DigitalInfoType::Tiberium => {
             let bales = entity.storage_bales();
+            // Native `StorageClass` holds float credit amounts; VERA stores
+            // whole bales, each carrying its `TiberiumClass Value=`. Summing
+            // those values in the selected slot reproduces the credit amount
+            // for every whole bale it can represent.
             let amount = if info_index > 0 && info_index as usize <= rules.tiberium_types.len() {
                 let wanted = info_index - 1;
                 bales
                     .iter()
                     .filter(|bale| i32::from(bale.tiberium_type.0) == wanted)
-                    .count()
+                    .map(|bale| i32::from(bale.value))
+                    .sum()
             } else {
-                bales.len()
+                bales.iter().map(|bale| i32::from(bale.value)).sum()
             };
-            (amount as i32, object.storage)
+            (amount, object.storage)
         }
         DigitalInfoType::Experience => {
             let raw = f32::from_bits(entity.veterancy.raw().bits());
@@ -176,7 +185,7 @@ pub fn values_for_display(
             (value, maximum)
         }
         DigitalInfoType::SpawnTimer => {
-            let manager = entity.spawn_manager.as_ref()?;
+            let manager = entity.spawn_manager()?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }
@@ -222,11 +231,41 @@ pub fn values_for_display(
             {
                 return None;
             }
-            let timer = entity.produce_cash.timer();
+            let timer = sim
+                .entities()
+                .produce_cash(entity.stable_id())
+                .unwrap_or_default()
+                .timer();
             (timer.remaining(frame), timer.duration())
         }
-        // No Phobos PassengerDeletion or AutoDeath owner exists in VERA.
-        DigitalInfoType::PassengerKill | DigitalInfoType::AutoDeath => return None,
+        // Phobos `Body.Visuals.cpp:687-698`: a type without a
+        // PassengerDeletion config draws nothing; otherwise the deletion
+        // clock's remaining and full duration.
+        DigitalInfoType::PassengerKill => {
+            if object.phobos_passenger_deletion().is_none() {
+                return None;
+            }
+            let timer = entity.passenger_deletion_timer();
+            (timer.remaining(frame), timer.duration())
+        }
+        // Phobos `Body.Visuals.cpp:696-717`: `Behavior=` off draws nothing;
+        // the timed arm reads `AutoDeathTimer`, the ammo arm reads the current
+        // and type `Ammo=`.
+        DigitalInfoType::AutoDeath => {
+            let settings = object.phobos_auto_death();
+            if settings.behavior.is_none() {
+                return None;
+            }
+            if settings.after_delay > 0 {
+                let timer = entity.auto_death_timer();
+                (timer.remaining(frame), timer.duration())
+            } else if settings.on_ammo_depletion {
+                let current = entity.ammo().map_or(0, |ammo| ammo.current());
+                (current, object.ammo)
+            } else {
+                return None;
+            }
+        }
         DigitalInfoType::SuperWeapon => {
             if entity.category() != crate::map::entities::EntityCategory::Structure {
                 return None;
@@ -282,29 +321,48 @@ pub fn values_for_display(
             if entity.category() != crate::map::entities::EntityCategory::Structure {
                 return None;
             }
-            // Phobos index 2 selects the human player's separate defense
-            // primary; VERA has one primary per factory category, so only the
-            // building's own factory is shown.
-            if info_index == 2 {
-                return None;
-            }
-            if sim
+            let owner = entity.owner();
+            let human = sim
                 .houses()
-                .get(&entity.owner())
-                .is_some_and(|house| house.is_human())
-                && !sim.production().is_primary_factory(entity.stable_id())
-            {
-                // Human index 0 natively reads the house's primary factory
-                // even from a secondary building. This chain keeps the
-                // building's own factory and leaves that lookup open.
-                return None;
-            }
-            let factory = sim
-                .production()
-                .factories()
-                .building_factory(entity.stable_id())?;
-            factory.object()?;
-            (i32::from(factory.progress()), 54)
+                .get(&owner)
+                .is_some_and(|house| house.is_human());
+            let primary = sim.production().is_primary_factory(entity.stable_id());
+            let own = || {
+                sim.production()
+                    .factories()
+                    .building_factory(entity.stable_id())
+                    .filter(|factory| factory.object().is_some())
+                    .map(|factory| factory.progress())
+            };
+            let house = |category| {
+                sim.production()
+                    .factories()
+                    .view(owner, category)
+                    .filter(|factory| factory.object.is_some())
+                    .map(|factory| factory.progress)
+            };
+            let factory_ty = object.factory_type();
+            let category = crate::sim::production::factory_category_for_building(object);
+            let selected = if !human {
+                own()
+            } else if !primary {
+                None
+            } else if info_index == 2 {
+                // `Primary_ForDefenses`, only for `Factory=BuildingType`.
+                (factory_ty == Some(crate::rules::object_type::FactoryType::BuildingType))
+                    .then(|| house(crate::sim::production::ProductionCategory::Defense))
+                    .flatten()
+            } else if info_index == 1 {
+                category.and_then(house)
+            } else {
+                category.and_then(house).or_else(|| {
+                    (factory_ty == Some(crate::rules::object_type::FactoryType::BuildingType))
+                        .then(|| house(crate::sim::production::ProductionCategory::Defense))
+                        .flatten()
+                })
+            };
+            let progress = selected?;
+            (i32::from(progress), 54)
         }
     };
     Some(value)
@@ -425,6 +483,51 @@ mod tests {
                 None
             ),
             Some((100, 0))
+        );
+    }
+
+    #[test]
+    fn tiberium_sums_whole_bale_values_by_type() {
+        use crate::rules::tiberium_type::TiberiumTypeId;
+        use crate::sim::miner::{CargoBale, ResourceType};
+
+        let (mut sim, rules) = fixture(
+            "[Tiberiums]\n0=ORE\n1=GEM\n[ORE]\nValue=25\n[GEM]\nValue=50\n\
+             [VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\nStorage=100\n",
+        );
+        let ore = CargoBale {
+            tiberium_type: TiberiumTypeId(0),
+            resource_type: ResourceType::Ore,
+            value: 25,
+        };
+        let gem = CargoBale {
+            tiberium_type: TiberiumTypeId(1),
+            resource_type: ResourceType::Gem,
+            value: 50,
+        };
+        sim.substrate.add_storage_bales(1, ore, 2);
+        sim.substrate.add_storage_bales(1, gem, 1);
+        let type_ref = sim.entities().get(1).unwrap().type_ref();
+        let object = sim
+            .interner()
+            .object_type(type_ref, &rules)
+            .unwrap()
+            .clone();
+        let entity = sim.entities().get(1).unwrap();
+        assert_eq!(
+            values_for_display(&sim, entity, &object, &rules, DigitalInfoType::Tiberium, 0, None),
+            Some((100, 100)),
+            "two ore bales plus one gem bale"
+        );
+        assert_eq!(
+            values_for_display(&sim, entity, &object, &rules, DigitalInfoType::Tiberium, 1, None),
+            Some((50, 100)),
+            "the first Tiberium slot sums only its own bales"
+        );
+        assert_eq!(
+            values_for_display(&sim, entity, &object, &rules, DigitalInfoType::Tiberium, 2, None),
+            Some((50, 100)),
+            "the second Tiberium slot sums only its own bales"
         );
     }
 }

@@ -33,6 +33,7 @@ pub mod saved_games;
 pub mod slide;
 pub mod sound;
 pub mod static_reveal;
+pub mod trackbar_frames;
 pub mod warning_monitor;
 pub mod keyboard;
 

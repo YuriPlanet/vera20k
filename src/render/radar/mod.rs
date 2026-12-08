@@ -4,23 +4,24 @@
 //! optional HD radar.
 
 pub mod anim;
-pub(super) mod compose;
-mod current_cell;
-mod events;
-#[cfg(test)]
-pub(crate) use events::saved_radar_fixture;
-pub(crate) use events::{ClientRadarEvents, SavedRadarEventsError};
-pub(super) mod geometry;
-mod hd;
-mod helpers;
-mod interaction;
-pub(crate) use interaction::{NativeRadarCameraTarget, NativeRadarInputTarget};
+pub mod compose;
+pub mod current_cell;
+pub mod events;
+#[cfg(any(test, feature = "test-support"))]
+pub use events::saved_radar_fixture;
+pub use events::{ClientRadarEvents, SavedRadarEventsError};
+pub mod geometry;
+pub mod hd;
+pub mod helpers;
+pub mod interaction;
+pub use interaction::{NativeRadarCameraTarget, NativeRadarInputTarget};
 pub mod minimap;
-pub(super) mod projection;
-mod terrain;
-mod terrain_updates;
+pub mod projection;
+pub mod terrain;
+pub mod terrain_updates;
 pub use terrain_updates::RadarTerrainBacklog;
-mod tracker;
-mod viewport;
-mod visibility;
-pub(crate) use visibility::RadarFacts;
+pub mod tracker;
+pub mod viewport;
+pub mod visibility;
+pub mod visibility_cache;
+pub use visibility::RadarFacts;

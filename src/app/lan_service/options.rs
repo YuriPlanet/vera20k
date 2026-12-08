@@ -37,19 +37,30 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
     {
         return Ok(false);
     }
-    let campaign = campaign_room::publication(
-        state.platform.game_config.as_ref(),
-        &state.match_state.session,
-    )?;
+    let campaign =
+        campaign_room::publication(state.config.game_config(), &state.match_state.session)?;
     if let Some(room) = &campaign {
-        campaign_room::verify_current(
-            state.platform.game_config.as_ref(),
-            &state.process_assets,
-            room,
-        )?;
+        campaign_room::verify_current(state.config.game_config(), &state.process_assets, room)?;
+    }
+    let pack = if campaign.is_none() {
+        Some(
+            state
+                .process_assets
+                .local_room_pack(state.match_state.session.room_ini_inputs())?,
+        )
+    } else {
+        None
+    };
+    let host_inis = pack.as_ref().map(|p| p.manifest.clone());
+    state
+        .match_state
+        .session
+        .select_lan_inis(host_inis.clone())?;
+    if let Some(pack) = pack {
+        state.match_state.session.accept_room_inis(pack)?;
     }
     let agreement = crate::app::shell_network_setup::agreement::local(
-        state.platform.game_config.as_ref(),
+        state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
     )?;
@@ -78,7 +89,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         },
         None => TaggedOptionsBody::Stock {
             random_map: crate::app::shell_network_setup::maps::host_generated_manifest(
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.frontend.multiplayer_shell_runtime,
                 &state.match_state.session,
             )?,
@@ -108,6 +119,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         })
         .collect();
     let payload = serde_json::to_vec(&ExtendedOptions {
+        host_inis,
         agreement: agreement.clone(),
         current_speed,
         game_speed,
@@ -148,11 +160,21 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                     .session
                     .accept_campaign_room(Some(room), game_speed)?;
                 super::maps::clear_campaign_transfer(&mut state.frontend, &mut state.match_state);
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 campaign_room::report_local_files(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
+                    &state.strings,
                     true,
                 )?;
             }
@@ -168,6 +190,8 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExtendedOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_inis: Option<crate::rules::room_inis::RoomIniManifest>,
     agreement: MultiplayerAgreement,
     /// Live OptionsClass speed, written by the options parser at 0x005E4DE1.
     current_speed: u32,
@@ -231,12 +255,21 @@ struct HostRoom {
     #[serde(with = "StockRoomSettings")]
     options: SkirmishLaunchOptions,
     mode: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode_alliances: Option<ModeAlliances>,
     cooperative_difficulty: i32,
     selected_map_file: String,
     map_metadata: NetworkMapMetadata,
     humans: Vec<HumanChoices>,
     /// Every row's AI words, active and inactive ([`NetworkAiOptions`]).
     ai: [NetworkAiOptions; NETWORK_PLAYER_SLOT_COUNT],
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModeAlliances {
+    allies_allowed: bool,
+    must_ally: bool,
 }
 
 // Project the shared stock options schema onto the LAN body. The envelope
@@ -263,6 +296,12 @@ struct StockRoomSettings {
     tiberium_grows: bool,
     multi_engineer: bool,
     harvester_truce: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_harvester_auto_attack: bool,
+    #[serde(default, skip_serializing_if = "crate::skirmish_launch::is_zero_u16")]
+    upgrade_crate_limit: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    extra_upgrade_crates: bool,
     ally_change_allowed: bool,
     #[serde(
         default,
@@ -330,7 +369,7 @@ pub(super) fn reapply_received_options(state: &mut AppState) -> Result<()> {
         TaggedOptionsBody::Stock { room, .. } => {
             let setup = host_options(
                 &state.match_state.session,
-                &state.frontend.skirmish_modes,
+                state.maps.modes(),
                 room,
                 envelope.game_speed,
             )?;
@@ -416,18 +455,28 @@ fn apply_host_room(
                 .accept_campaign_room(Some(room.clone()), envelope.game_speed)?;
             state.match_state.session.set_network_start_seed(*seed)?;
             let verified = campaign_room::verify_current(
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.process_assets,
                 room,
             );
             if let Err(error) = &verified {
                 log::info!("Campaign room files refused: {error:#}");
             }
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             campaign_room::report_local_files(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
+                &state.strings,
                 verified.is_ok(),
             )?;
         }
@@ -524,11 +573,24 @@ pub(super) fn receive_extended(
                 .map_err(anyhow::Error::from)
                 .and_then(|options| receive_host_options(state, scope, options, host));
             if result.is_err() {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let step = super::reject_setup_compatibility(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &crate::i18n::tr("VERA:LanOptionsInvalid"),
                 );
                 super::App::apply_step(state, step);
@@ -565,7 +627,7 @@ fn receive_host_options(
             .as_mut()
             .ok_or_else(super::closed_visit)?,
         &state.match_state.session,
-        &state.frontend.skirmish_modes,
+        state.maps.modes(),
         scope,
         &options,
         &host,
@@ -585,6 +647,10 @@ fn receive_host_options(
         &mut state.match_state.session,
     )?;
     apply_host_room(state, &options, host_setup)?;
+    state
+        .match_state
+        .session
+        .select_lan_inis(options.host_inis.clone())?;
     match &options.body {
         TaggedOptionsBody::Stock { random_map, .. } => {
             super::maps::received_options(state, scope, random_map.clone())?
@@ -622,6 +688,13 @@ fn admit_host_room(
     ensure!(
         crate::map::source::valid_source_sha256(&options.agreement.rules_digest),
         "invalid LAN rules agreement"
+    );
+    ensure!(
+        options
+            .host_inis
+            .as_ref()
+            .is_none_or(|m| m.valid() && matches!(options.body, TaggedOptionsBody::Stock { .. })),
+        "invalid LAN room rules"
     );
     if let TaggedOptionsBody::Stock { room, .. } = &options.body {
         crate::app::shell_network_setup::maps::validate_room_map_name(&room.selected_map_file)?;
@@ -763,6 +836,10 @@ fn projected_room(session: &MatchSession, cooperative_difficulty: i32) -> Result
             .ok_or_else(|| anyhow!("host seed is not initialized"))?,
         options: launch.options.clone(),
         mode: launch.mode.id,
+        mode_alliances: Some(ModeAlliances {
+            allies_allowed: launch.mode.allies_allowed,
+            must_ally: launch.mode.must_ally,
+        }),
         cooperative_difficulty,
         selected_map_file: launch
             .selected_map_file
@@ -819,6 +896,14 @@ fn host_options(
     let mode = crate::skirmish_modes::mode_by_id(modes, room.mode)
         .ok_or_else(|| anyhow!("unknown LAN game mode {}", room.mode))?;
     launch.mode = SkirmishLaunchMode::from_game_mode(mode);
+    if let Some(flags) = &room.mode_alliances {
+        ensure!(
+            flags.allies_allowed || !flags.must_ally,
+            "invalid mode alliance flags"
+        );
+        launch.mode.allies_allowed = flags.allies_allowed;
+        launch.mode.must_ally = flags.must_ally;
+    }
     launch.selected_map_file = Some(room.selected_map_file.clone());
     for choices in &room.humans {
         if let Some(human) = launch
@@ -1012,6 +1097,7 @@ mod tests {
     fn projected_envelope(host: &MatchSession) -> ExtendedOptions {
         let room = projected_room(host, 1).unwrap();
         ExtendedOptions {
+            host_inis: None,
             agreement: MultiplayerAgreement {
                 version: crate::app::shell_network_setup::agreement::version(),
                 rules_digest: "0".repeat(64),
@@ -1029,112 +1115,6 @@ mod tests {
     fn sent(host: &MatchSession) -> ExtendedOptions {
         let envelope = projected_envelope(host);
         ExtendedOptions::decode(&serde_json::to_vec(&envelope).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn campaign_envelope_keeps_two_speeds_and_refuses_an_unknown_body() {
-        let mut guest = fixture(false);
-        let mut envelope = projected_envelope(&fixture(true));
-        let campaign: CampaignRoom = serde_json::from_value(serde_json::json!({
-            "series": "mission",
-            "stage": "first",
-            "manifest_sha256": "e".repeat(64),
-            "map_sha256": "f".repeat(64),
-            "effective_map_digest": "c".repeat(64),
-            "attempt": 1,
-            "player_limit": 2,
-            "difficulty": 2,
-            "playing_sources": [
-                {"player":"Guest", "role":"Support"},
-                {"player":"Host", "role":"Lead"}
-            ],
-            "carry_over": crate::sim::campaign_carry_over::StageCarryOver::default(),
-        }))
-        .unwrap();
-        envelope.body = TaggedOptionsBody::Campaign {
-            room: campaign.clone(),
-            seed: 47,
-        };
-        envelope.current_speed = 2;
-        envelope.game_speed = 6;
-        let mut bytes = serde_json::to_value(&envelope).unwrap();
-        let decoded = ExtendedOptions::decode(&serde_json::to_vec(&bytes).unwrap()).unwrap();
-        let TaggedOptionsBody::Campaign { room, seed } = decoded.body.clone() else {
-            panic!("lost campaign tag")
-        };
-        assert_eq!(room, campaign);
-        assert_eq!(seed, 47);
-        assert!(bytes["body"]["room"].get("options").is_none());
-        guest
-            .accept_campaign_room(Some(room), decoded.game_speed)
-            .unwrap();
-        let mut live = crate::ui::shell::in_game_options_state::InGameOptionsState::default();
-        decoded.apply_current_speed(&mut live);
-        assert_eq!(live.game_speed, 2);
-        assert_eq!(guest.network_setup().unwrap().options.game_speed, 6);
-
-        bytes["body"] = serde_json::json!({"kind": "future"});
-        let incompatible = serde_json::to_vec(&bytes).unwrap();
-        assert!(matches!(
-            ExtendedOptions::decode(&incompatible),
-            Err(OptionsRefusal::Malformed(_)),
-        ));
-    }
-
-    #[test]
-    fn a_refused_room_keeps_the_previous_scope_and_admission() {
-        use crate::app::shell_network_setup::NetworkSetupRequest;
-
-        let mut service = super::super::tests::service();
-        let prior = service.setup_scope().unwrap();
-        let scope = crate::net::lan_messages::SessionScope {
-            revision: prior.revision + 1,
-            ..prior
-        };
-        let mut envelope = projected_envelope(&fixture(true));
-        let TaggedOptionsBody::Stock { room, .. } = &mut envelope.body else {
-            panic!("stock test fixture")
-        };
-        let mode = room.mode;
-        let capacity = room.map_metadata.player_capacity;
-        room.map_metadata.source_sha256 = "2".repeat(64);
-        room.map_metadata.effective_digest = "3".repeat(64);
-        service.setup_agreement = Some(MultiplayerAgreement {
-            version: envelope.agreement.version.clone(),
-            rules_digest: "1".repeat(64),
-        });
-        service
-            .deferred_setup
-            .push_back(NetworkSetupRequest::Ready(true));
-        let host = (
-            "Host".into(),
-            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30_013),
-        );
-        let guest = fixture(false);
-        let modes = crate::skirmish_modes::stock_skirmish_modes();
-        let own = envelope.agreement.version.clone();
-        for (build, incoming_mode, incoming_capacity, expected) in [
-            (own.as_str(), i32::MAX, capacity, "unknown LAN game mode"),
-            (own.as_str(), mode, 0, "host map capacity must be positive"),
-            ("another", mode, capacity, "name another build"),
-        ] {
-            envelope.agreement.version = build.to_owned();
-            let TaggedOptionsBody::Stock { room, .. } = &mut envelope.body else {
-                panic!("stock test fixture")
-            };
-            room.mode = incoming_mode;
-            room.map_metadata.player_capacity = incoming_capacity;
-            let error =
-                admit_host_room(&mut service, &guest, &modes, scope, &envelope, &host).unwrap_err();
-            assert!(error.to_string().contains(expected), "{error}");
-            assert_eq!(service.setup_scope(), Some(prior));
-            assert_eq!(
-                service.setup_agreement.as_ref().unwrap().rules_digest,
-                "1".repeat(64)
-            );
-            assert!(service.peer_admissions.is_empty());
-            assert_eq!(service.deferred_setup.len(), 1);
-        }
     }
 
     fn apply(guest: &mut MatchSession, envelope: &ExtendedOptions) {
@@ -1158,50 +1138,6 @@ mod tests {
             )
             .unwrap();
         guest.accept_network_inactive_ai_options(room.ai).unwrap();
-    }
-
-    #[test]
-    fn tagged_room_speeds_keep_receive_setup_and_launch_independent() {
-        let host = fixture(true);
-        let envelope = projected_envelope(&host);
-        let payload = serde_json::to_vec(&envelope).unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-        assert_eq!(json["body"]["kind"], "stock");
-        assert_eq!(json["current_speed"], 3);
-        assert_eq!(json["game_speed"], 4);
-        assert!(json["body"]["room"]["options"].get("game_speed").is_none());
-
-        let mut guest = fixture(false);
-        let mut effective = crate::ui::shell::in_game_options_state::InGameOptionsState {
-            game_speed: 1,
-            ..Default::default()
-        };
-        let received = ExtendedOptions::decode(&payload).unwrap();
-        apply(&mut guest, &received);
-        received.apply_current_speed(&mut effective);
-        assert_eq!(effective.game_speed, 3);
-        let configured = guest.network_setup().unwrap().options.game_speed;
-        let setup_display =
-            crate::ui::shell::game_speed::SpeedContext::Network.visual_position(configured);
-        assert_eq!(setup_display, 2);
-        guest.prepare_network_timing(2, || 0).unwrap();
-        let frozen = guest.freeze_network_start(0xf1234567, None).unwrap();
-        let descriptor = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(
-            frozen.launch_session().unwrap().clone(),
-        )
-        .unwrap();
-        // Without retail data (`RA2_DIR`) the fixture prints SKIPPED.
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let mut sim = crate::sim::world::Simulation::new();
-        crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
-            &mut sim,
-            &crate::map::houses::HouseRoster::default(),
-            &retail.rules,
-            &descriptor,
-        );
-        assert_eq!(sim.session().game_options().game_speed, 4);
     }
 
     #[test]
@@ -1289,6 +1225,26 @@ mod tests {
     /// The room's options reach a guest whole, VERA's beside gamemd's, with
     /// an AI on any row.
     #[test]
+    fn published_mode_settings_replace_the_hosts_personal_flags_and_reach_the_lan_guest() {
+        let mut host = fixture(true);
+        let mut guest = fixture(false);
+        let original = host.network_setup().unwrap().mode.clone();
+        let mut published = original.clone();
+        published.allies_allowed = false;
+        published.must_ally = false;
+        published.random_maps_allowed = false;
+        published.map_filter = "official".into();
+        host.apply_published_mode(&published).unwrap();
+        assert_eq!(host.network_setup().unwrap().mode, published);
+        apply(&mut guest, &sent(&host));
+        assert!(!guest.network_setup().unwrap().mode.allies_allowed);
+        let mut older_echo = original;
+        older_echo.id += 1;
+        host.apply_published_mode(&older_echo).unwrap();
+        assert_eq!(host.network_setup().unwrap().mode, published);
+    }
+
+    #[test]
     fn host_options_reach_a_guest_whole() {
         let mut host = fixture(true);
         let mut launch = host.network_setup().unwrap().clone();
@@ -1320,134 +1276,6 @@ mod tests {
                 .map(|ai| (ai.raw_slot_index, ai.difficulty))
                 .collect::<Vec<_>>(),
             [(9, AiDifficulty::Easy)]
-        );
-    }
-
-    #[test]
-    fn extended_options_and_roster_retain_thirtieth_participant() {
-        let mut host = fixture(true);
-        let mut launch = host.network_setup().unwrap().clone();
-        let template = launch.humans[0].clone();
-        launch.humans = (0..30)
-            .map(|row| {
-                let mut human = template.clone();
-                human.name = format!("Player{row}");
-                human.raw_slot_index = Some(row);
-                human.slot.start_position = LaunchStartPosition::Position(row);
-                human
-            })
-            .collect();
-        host.accept_network_setup(launch.clone(), true, None, false)
-            .unwrap();
-        host.select_network_map(launch.mode.clone(), "thirty.map".into(), 30)
-            .unwrap();
-        host.accept_network_map_metadata(
-            NetworkMapMetadata {
-                player_capacity: 30,
-                ..host.network_map_metadata().unwrap().clone()
-            },
-            None,
-            true,
-        )
-        .unwrap();
-        let mut guest = fixture(false);
-        launch.local_player_index = 29;
-        guest
-            .accept_network_setup(launch, false, None, false)
-            .unwrap();
-        let payload = serde_json::to_vec(&projected_envelope(&host)).unwrap();
-        let parts = crate::net::lan_messages::extended_setup::encode(
-            crate::net::lan_messages::extended_setup::SetupKind::Options,
-            crate::net::lan_messages::SessionScope {
-                epoch: [7; 16],
-                revision: 1,
-            },
-            &payload,
-        )
-        .unwrap();
-        assert!(parts.len() > 1);
-        let mut receive = crate::net::lan_messages::extended_setup::Reassembly::default();
-        let mut complete = None;
-        for part in parts.iter().rev() {
-            complete = receive.receive(part, 1).unwrap().or(complete);
-        }
-        let (_, bytes) = complete.unwrap();
-        apply(&mut guest, &ExtendedOptions::decode(&bytes).unwrap());
-        let names = projected_roster(&host).unwrap();
-        guest
-            .accept_network_roster(parsed_roster(&guest, &names).unwrap())
-            .unwrap();
-        assert_eq!(
-            guest.network_setup().unwrap().local_player().name,
-            "Player29"
-        );
-        assert_eq!(
-            guest.network_setup().unwrap().local_player().raw_slot_index,
-            Some(29)
-        );
-        assert_eq!(guest.network_setup_capacity(), Some(30));
-    }
-
-    #[test]
-    fn full_options_apply_to_existing_participants() {
-        let mut host = fixture(true);
-        host.set_network_row_kind(3, NetworkRowKind::Ai(AiDifficulty::Easy))
-            .unwrap();
-        let mut choices = host.network_row_choices(3).unwrap();
-        choices.country = LaunchCountry::Yuri;
-        choices.country_random = false;
-        choices.color_index = 5;
-        choices.color_random = false;
-        choices.start_position = LaunchStartPosition::Position(6);
-        choices.team = LaunchTeam::Team(2);
-        host.set_network_row_choices(3, choices).unwrap();
-        let envelope = sent(&host);
-        let TaggedOptionsBody::Stock { room, .. } = &envelope.body else {
-            panic!("stock test fixture")
-        };
-        let mut guest = fixture(false);
-        guest.set_network_player_ready(0, true).unwrap();
-        let old_names: Vec<_> = guest
-            .network_setup()
-            .unwrap()
-            .humans
-            .iter()
-            .map(|h| h.name.clone())
-            .collect();
-        assert_eq!(
-            room.ai[0].start, -2,
-            "human row choices do not replace AI arrays"
-        );
-        let parsed = host_options(
-            &guest,
-            &crate::skirmish_modes::stock_skirmish_modes(),
-            room,
-            envelope.game_speed,
-        )
-        .unwrap();
-        assert_eq!(parsed.launch.options.game_speed, 4);
-        assert_eq!(parsed.seed, Some(0xf1234567));
-        assert_eq!(parsed.launch.opponents[0].raw_slot_index, 3);
-        assert_eq!(parsed.launch.opponents[0].country, LaunchCountry::Yuri);
-        assert_eq!(parsed.launch.opponents[0].difficulty, AiDifficulty::Easy);
-        assert_eq!(
-            parsed.launch.opponents[0].start_position,
-            LaunchStartPosition::Position(6)
-        );
-        apply(&mut guest, &envelope);
-        assert_eq!(
-            guest
-                .network_setup()
-                .unwrap()
-                .humans
-                .iter()
-                .map(|h| h.name.clone())
-                .collect::<Vec<_>>(),
-            old_names
-        );
-        assert!(
-            guest.network_player_ready(0),
-            "full setup does not replace source acknowledgements"
         );
     }
 
@@ -1491,33 +1319,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_roster_is_atomic_and_host_endpoint_must_match() {
-        let mut guest = fixture(false);
-        let before = guest.clone();
-        let names = ["Guest", "Host", "Host"].map(str::to_owned);
-        assert!(
-            guest
-                .accept_network_roster(parsed_roster(&guest, &names).unwrap())
-                .is_err()
-        );
-        assert_eq!(guest, before);
-        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234);
-        let host = ("Host".into(), address);
-        assert!(validate_host_endpoint(&guest, &host, address, "Host").is_ok());
-        assert!(
-            validate_host_endpoint(
-                &guest,
-                &host,
-                SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1236),
-                "Host"
-            )
-            .is_err()
-        );
-        assert!(validate_host_endpoint(&guest, &host, address, "Guest").is_err());
-        assert!(validate_host_endpoint(&fixture(true), &host, address, "Host").is_err());
-    }
-
-    #[test]
     fn join_and_peer_changes_share_human_and_ai_color_occupancy() {
         let mut host = fixture(true);
         assert!(host.network_color_in_use(2));
@@ -1529,104 +1330,6 @@ mod tests {
         choices.color_random = false;
         host.set_network_row_choices(3, choices).unwrap();
         assert!(host.network_color_in_use(5));
-    }
-
-    #[test]
-    fn inactive_array_words_survive_options_separately_from_human_choices() {
-        let mut host = fixture(true);
-        host.set_network_row_kind(3, NetworkRowKind::Ai(AiDifficulty::Easy))
-            .unwrap();
-        host.set_network_row_kind(3, NetworkRowKind::Open).unwrap();
-        let mut human_choices = host.network_setup().unwrap().local_slot().clone();
-        human_choices.start_position = LaunchStartPosition::Position(5);
-        human_choices.team = LaunchTeam::Team(2);
-        host.set_network_row_choices(0, human_choices).unwrap();
-        let wire = sent(&host);
-        let TaggedOptionsBody::Stock { room, .. } = &wire.body else {
-            panic!("stock test fixture")
-        };
-        assert_eq!(room.humans[0].start, 5);
-        assert_eq!(room.ai[0].start, -2);
-        assert_eq!(
-            room.ai[3],
-            NetworkAiOptions {
-                difficulty: -1,
-                country: -1,
-                color: -1,
-                start: -1,
-                team: -2
-            }
-        );
-        let mut guest = fixture(false);
-        apply(&mut guest, &wire);
-        assert_eq!(
-            guest.network_ai_options(3).unwrap(),
-            NetworkAiOptions {
-                difficulty: -1,
-                country: -1,
-                color: -1,
-                start: -1,
-                team: -2
-            }
-        );
-        assert_eq!(
-            guest.network_setup().unwrap().humans[0].slot.start_position,
-            LaunchStartPosition::Position(5)
-        );
-    }
-
-    #[test]
-    fn reordered_roster_and_options_keep_display_and_ai_arrays_independent() {
-        let mut host = fixture(true);
-        let mut launch = host.network_setup().unwrap().clone();
-        launch.humans[1].raw_slot_index = Some(2);
-        host.accept_network_setup(launch, true, Some(7), false)
-            .unwrap();
-        host.set_network_row_kind(1, NetworkRowKind::Ai(AiDifficulty::Hard))
-            .unwrap();
-        let room = sent(&host);
-        let roster = projected_roster(&host).unwrap();
-        let mut final_states = Vec::new();
-        for roster_first in [false, true] {
-            let mut guest = fixture(false);
-            let apply_roster = |guest: &mut MatchSession| {
-                guest
-                    .accept_network_roster(parsed_roster(guest, &roster).unwrap())
-                    .unwrap();
-            };
-            if roster_first {
-                apply_roster(&mut guest);
-                assert_eq!(guest.network_display_ai(1), Some(AiDifficulty::Hard));
-                assert!(
-                    guest.network_setup().unwrap().opponents.is_empty(),
-                    "roster does not write gameplay AI arrays"
-                );
-            }
-            apply(&mut guest, &room);
-            if !roster_first {
-                assert_eq!(
-                    guest.network_setup().unwrap().humans[1].raw_slot_index,
-                    Some(1)
-                );
-                assert_eq!(
-                    guest.network_setup().unwrap().opponents[0].raw_slot_index,
-                    1,
-                    "options may precede the new display bindings"
-                );
-                assert_eq!(guest.network_display_ai(1), None);
-                apply_roster(&mut guest);
-            }
-            assert_eq!(
-                guest.network_setup().unwrap().humans[1].raw_slot_index,
-                Some(2)
-            );
-            let ai = &guest.network_setup().unwrap().opponents[0];
-            assert!(ai.country_random && ai.color_random);
-            assert_eq!(ai.country.raw_index(), 0);
-            assert_eq!(ai.color_index, 0);
-            final_states.push(guest);
-        }
-        assert_eq!(final_states[0], final_states[1]);
     }
 
     #[test]

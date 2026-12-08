@@ -5,8 +5,8 @@
 //! [`DomainClaims`] is the one owner: per house array index, the claimed
 //! `Domain` bits (appendix 8.3, enum 25) and which module source owns each.
 //! It is saved with the modules and folded into the state hash and the
-//! multiplayer checksum only while it holds a claim, so stock play hashes as
-//! before. [`Simulation::module_claims`] is the read the native AI asks; with
+//! multiplayer checksum only once a house has been claimed, so stock play
+//! hashes as before. [`Simulation::module_claims`] is the read the native AI asks; with
 //! no claim it costs one emptiness check.
 //!
 //! Writes (`set` of `ControlDomains` on a house reference): the value is the
@@ -27,6 +27,16 @@
 //! house all four bits, owned by the mod module, when the mod says
 //! `[VeraWasm] Controller=yes` and its module runs. Otherwise the seat keeps
 //! the native AI and the log says so.
+//!
+//! Sight: each house a module claims is a "seat" (RFC 6i) and keeps a sight
+//! map as a player's, under the same rules (`Houses::module_seats`, read by
+//! `shroud_refresh::fog_viewers`), so `Visible` and `Revealed` answer for it
+//! what that player's screen would show. It stays a seat to the end of the
+//! match, also once its claims are released ([`SEAT_SIGHT`]): its map keeps
+//! following its sight and never notifies. [`sync_module_seats`] derives
+//! the seats from the claims after every claim write and after a load (a
+//! release keeps every seat); a house that becomes a seat during a match first takes every
+//! source's sight on its map (`Simulation::admit_module_seat_sight`).
 //!
 //! Where the native AI yields (each gate asks [`Simulation::module_claims`]
 //! at the decision's entry; what the units do on their own is untouched):
@@ -111,8 +121,13 @@ use std::collections::BTreeMap;
 use vera20k_wasm_ext::{DOMAIN_ALL, DOMAIN_PRODUCTION, Invalid, Status};
 
 use super::{Host, ModuleSource};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::Simulation;
 
 /// One house's claimed bits, by owner.
@@ -120,33 +135,55 @@ use crate::sim::world::Simulation;
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 struct HouseClaim {
-    /// Bits the mod module holds.
+    /// Bits the mod module holds; [`SEAT_SIGHT`] beside them.
     by_mod: u8,
     /// Bits the map module holds.
     by_map: u8,
 }
 
+/// Kept in `by_mod` above the `Domain` bits: a module has claimed this house
+/// during the match, so it is a seat whose sight map the engine keeps to the
+/// end, claimed or not (module docs, "Sight"). The saved claim layout holds
+/// it without a new field.
+const SEAT_SIGHT: u8 = 0x80;
+
 impl HouseClaim {
     const fn of(self, source: ModuleSource) -> u8 {
         match source {
-            ModuleSource::Mod => self.by_mod,
+            ModuleSource::Mod => self.by_mod & DOMAIN_ALL as u8,
             ModuleSource::Map => self.by_map,
         }
     }
 
+    /// `source` holds exactly `bits`. A house whose last bit goes takes
+    /// [`SEAT_SIGHT`]; a claim drops it again, so a claimed house's entry
+    /// is the bits alone.
     fn set(&mut self, source: ModuleSource, bits: u8) {
+        let claimed = self.mask() != 0;
         match source {
-            ModuleSource::Mod => self.by_mod = bits,
+            ModuleSource::Mod => self.by_mod = (self.by_mod & SEAT_SIGHT) | bits,
             ModuleSource::Map => self.by_map = bits,
+        }
+        if self.mask() != 0 {
+            self.by_mod &= !SEAT_SIGHT;
+        } else if claimed {
+            self.by_mod |= SEAT_SIGHT;
         }
     }
 
+    /// Every claimed `Domain` bit.
     const fn mask(self) -> u8 {
-        self.by_mod | self.by_map
+        (self.by_mod | self.by_map) & DOMAIN_ALL as u8
+    }
+
+    /// Whether the house is a seat: claimed now or before.
+    const fn seat(self) -> bool {
+        self.mask() != 0 || self.by_mod & SEAT_SIGHT != 0
     }
 }
 
-/// The claim store (module docs). A house without a claim has no entry.
+/// The claim store (module docs). A house never claimed has no entry; one
+/// whose claims were all released keeps an entry with [`SEAT_SIGHT`] alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DomainClaims {
     /// By house array index.
@@ -180,27 +217,33 @@ impl DomainClaims {
     fn write(&mut self, index: u32, source: ModuleSource, bits: u8) -> Status {
         let mut claim = self.houses.get(&index).copied().unwrap_or_default();
         let other = match source {
-            ModuleSource::Mod => claim.by_map,
-            ModuleSource::Map => claim.by_mod,
+            ModuleSource::Mod => claim.of(ModuleSource::Map),
+            ModuleSource::Map => claim.of(ModuleSource::Mod),
         };
         if bits & other != 0 {
             return Status::Refused;
         }
         claim.set(source, bits);
-        if claim.mask() == 0 {
-            self.houses.remove(&index);
-        } else {
+        if claim.seat() {
             self.houses.insert(index, claim);
         }
         Status::Ok
     }
 
-    /// Releases every bit `source` holds.
+    /// Releases every bit `source` holds; the seats stay seats.
     pub(crate) fn release(&mut self, source: ModuleSource) {
         for claim in self.houses.values_mut() {
             claim.set(source, 0);
         }
-        self.houses.retain(|_, claim| claim.mask() != 0);
+    }
+
+    /// The seats' house indices, ascending (registration order): every
+    /// house claimed during the match.
+    fn seat_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.houses
+            .iter()
+            .filter(|(_, claim)| claim.seat())
+            .map(|(&index, _)| index as usize)
     }
 
     /// The store as checksum bytes, in house order.
@@ -226,84 +269,227 @@ impl Simulation {
     /// Whether a module claimed `domain` (a `Domain` bit, e.g.
     /// `vera20k_wasm_ext::DOMAIN_PRODUCTION`) of house `house`, so the native
     /// AI yields that decision (module docs).
-    pub(crate) fn module_claims(&self, house: InternedId, domain: i64) -> bool {
-        let claims = &self.ext_modules.claims;
-        !claims.is_empty()
-            && self
-                .houses
-                .index_of(house)
-                .is_some_and(|index| claims.mask(index) & domain != 0)
-    }
-
-    /// `source` holds exactly `bits` on house `owner` (array index `index`;
-    /// [`DomainClaims::write`]). A claim that newly covers `Production`
-    /// turns the house AI's MCV Hunt into Guard
-    /// ([`crate::sim::mcv_deploy::yield_base_hunts`]).
-    fn write_claim(
-        &mut self,
-        owner: InternedId,
-        index: u32,
-        source: ModuleSource,
-        bits: u8,
-        rules: &RuleSet,
-    ) -> Status {
-        let claims = &mut self.ext_modules.claims;
-        let had_production = claims.mask(index as usize) & DOMAIN_PRODUCTION != 0;
-        let status = claims.write(index, source, bits);
-        if !had_production && claims.mask(index as usize) & DOMAIN_PRODUCTION != 0 {
-            crate::sim::mcv_deploy::yield_base_hunts(self, owner, rules);
-        }
-        status
-    }
-
-    /// The mod module claims `bits` of house `name`, as its `ControlDomains`
-    /// write does.
     #[cfg(test)]
-    pub(crate) fn claim_for_test(&mut self, name: &str, bits: u8, rules: &RuleSet) -> Status {
-        let owner = self.interner.get(name).expect("house");
-        let index = self.houses.index_of(owner).expect("house index") as u32;
-        self.write_claim(owner, index, ModuleSource::Mod, bits, rules)
+    pub(crate) fn module_claims(&self, house: InternedId, domain: i64) -> bool {
+        module_claims(&self.houses, &self.ext_modules, house, domain)
     }
+}
 
-    /// "Mod AI" seats (module docs): each house named in `houses` starts
-    /// with every domain claimed by the mod module when the mod is a
-    /// controller and its module runs; otherwise the native AI plays it and
-    /// the log says so.
-    pub fn seat_mod_ai_houses(&mut self, houses: &[String]) {
-        if houses.is_empty() {
-            return;
-        }
-        let modules = &self.ext_modules;
-        let controller = modules.controller
-            && modules
-                .slots
-                .iter()
-                .any(|slot| slot.source == ModuleSource::Mod && slot.disabled.is_none());
-        for name in houses {
-            let index = self
-                .interner
-                .get(name)
-                .filter(|id| self.houses.get(id).is_some_and(|house| !house.is_human()))
-                .and_then(|id| self.houses.index_of(id))
-                .and_then(|index| u32::try_from(index).ok());
-            let notice = match index {
-                Some(index) if controller => {
-                    let bits = DOMAIN_ALL as u8;
-                    let _ = self
-                        .ext_modules
-                        .claims
-                        .write(index, ModuleSource::Mod, bits);
-                    continue;
-                }
-                Some(_) => format!(
-                    "mod AI seat {name}: the mod has no controller module \
-                     ([VeraWasm] Controller=yes and a rules.wasm); the native AI plays it"
-                ),
-                None => format!("mod AI seat {name}: no such computer house"),
-            };
-            log::warn!(target: "ext_module", "{notice}");
-            self.ext_modules.keep_log(notice);
-        }
+/// Whether a module claimed `domain` (a `Domain` bit, e.g.
+/// `vera20k_wasm_ext::DOMAIN_PRODUCTION`) of house `house`, so the native
+/// AI yields that decision (module docs).
+pub(crate) fn module_claims(
+    houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    house: InternedId,
+    domain: i64,
+) -> bool {
+    let claims = &ext_modules.claims;
+    !claims.is_empty()
+        && houses
+            .index_of(house)
+            .is_some_and(|index| claims.mask(index) & domain != 0)
+}
+
+/// `source` holds exactly `bits` on house `owner` (array index `index`;
+/// [`DomainClaims::write`]). A claim that newly covers `Production`
+/// turns the house AI's MCV Hunt into Guard
+/// ([`crate::sim::mcv_deploy::yield_base_hunts`]).
+fn write_claim(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    binary_frame: u32,
+    owner: InternedId,
+    index: u32,
+    source: ModuleSource,
+    bits: u8,
+    rules: &RuleSet,
+) -> Status {
+    let claims = &mut ext_modules.claims;
+    let had_production = claims.mask(index as usize) & DOMAIN_PRODUCTION != 0;
+    let status = claims.write(index, source, bits);
+    if !had_production && claims.mask(index as usize) & DOMAIN_PRODUCTION != 0 {
+        crate::sim::mcv_deploy::yield_base_hunts(
+            occupancy,
+            entities,
+            interner,
+            houses,
+            terrain,
+            binary_frame,
+            owner,
+            rules,
+        );
+    }
+    status
+}
+
+/// The mod module claims `bits` of house `name`, as its `ControlDomains`
+/// write does.
+#[cfg(test)]
+pub(crate) fn claim_for_test(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    binary_frame: u32,
+    name: &str,
+    bits: u8,
+    rules: &RuleSet,
+) -> Status {
+    let owner = interner.get(name).expect("house");
+    let index = houses.index_of(owner).expect("house index") as u32;
+    let status = write_claim(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        ext_modules,
+        binary_frame,
+        owner,
+        index,
+        ModuleSource::Mod,
+        bits,
+        rules,
+    );
+    sync_module_seats(houses, &ext_modules.claims);
+    status
+}
+
+/// "Mod AI" seats (module docs): each house named in `houses` starts
+/// with every domain claimed by the mod module when the mod is a
+/// controller and its module runs; otherwise the native AI plays it and
+/// the log says so.
+pub fn seat_mod_ai_houses(
+    interner: &StringInterner,
+    houses_owner: &mut Houses,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    houses: &[String],
+) {
+    if houses.is_empty() {
+        return;
+    }
+    let modules = &*ext_modules;
+    let controller = modules.controller
+        && modules
+            .slots
+            .iter()
+            .any(|slot| slot.source == ModuleSource::Mod && slot.disabled.is_none());
+    for name in houses {
+        let index = interner
+            .get(name)
+            .filter(|id| houses_owner.get(id).is_some_and(|house| !house.is_human()))
+            .and_then(|id| houses_owner.index_of(id))
+            .and_then(|index| u32::try_from(index).ok());
+        let notice = match index {
+            Some(index) if controller => {
+                let bits = DOMAIN_ALL as u8;
+                let _ = ext_modules.claims.write(index, ModuleSource::Mod, bits);
+                continue;
+            }
+            Some(_) => format!(
+                "mod AI seat {name}: the mod has no controller module \
+                 ([VeraWasm] Controller=yes and a rules.wasm); the native AI plays it"
+            ),
+            None => format!("mod AI seat {name}: no such computer house"),
+        };
+        log::warn!(target: "ext_module", "{notice}");
+        ext_modules.keep_log(notice);
+    }
+    sync_module_seats(houses_owner, &ext_modules.claims);
+}
+
+/// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
+/// in registration order. Every claim writer calls it, and so does a load
+/// (`restore_ext_modules`), so the seats always follow the saved claims; a
+/// release keeps every seat ([`SEAT_SIGHT`]). Returns the houses that became
+/// seats.
+pub(crate) fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<InternedId> {
+    if claims.is_empty() && houses.module_seats().is_empty() {
+        return Vec::new();
+    }
+    houses.seat_module_houses(claims.seat_indices())
+}
+
+impl Simulation {
+    /// [`settle_module_seats`] on the world's owners.
+    pub(crate) fn settle_module_seats(&mut self, rules: &RuleSet) {
+        settle_module_seats(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            &self.ext_modules.claims,
+            rules,
+        )
+    }
+}
+
+/// [`sync_module_seats`], then each new seat's map takes its sight
+/// (`world::admit_module_seat_sight`). The object pass, whose sight walks
+/// keep its viewers, runs it at its end for a claim made inside it (an
+/// atomic `SetProperty` at an event's safe point).
+pub(crate) fn settle_module_seats(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    fog: &mut crate::sim::vision::FogState,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &crate::sim::vision::RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<
+        crate::map::resolved_terrain::NativeAllocatedCellCursor,
+    >,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    power_states: &mut crate::sim::power_system::PowerStates,
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    claims: &DomainClaims,
+    rules: &RuleSet,
+) {
+    for seat in sync_module_seats(houses, claims) {
+        crate::sim::world::admit_module_seat_sight(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            native_allocated_cell_cursor_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+            seat,
+            rules,
+        );
     }
 }
 
@@ -334,8 +520,25 @@ impl Host<'_, '_> {
         let Ok(index) = u32::try_from(index) else {
             return Ok(Status::Gone);
         };
-        Ok(self
-            .sim
-            .write_claim(owner, index, self.source, value as u8, self.rules))
+        let status = write_claim(
+            &self.sim.substrate.occupancy,
+            &mut self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.houses,
+            self.sim.map.resolved_terrain.as_ref(),
+            &mut self.sim.ext_modules,
+            self.sim.session.binary_frame(),
+            owner,
+            index,
+            self.source,
+            value as u8,
+            self.rules,
+        );
+        // Inside the object pass its sight walks keep their viewers; the
+        // pass seats the house at its end (`settle_module_seats`).
+        if self.sim.reveal_viewers.pass_clients().is_none() {
+            self.sim.settle_module_seats(self.rules);
+        }
+        Ok(status)
     }
 }

@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # Match android/app/build.gradle.kts.
+      # Match android/app/build.gradle.kts and android/vera-activity/build.gradle.kts.
       NDK_VERSION: '28.2.13676358'
       BUILD_TOOLS_VERSION: '36.1.0'
       # Hosted runners hit Maven Central's shared rate limit. Resolve through
@@ -66,7 +66,7 @@ jobs:
         if: inputs.release
         env:
           VERSION_CODE: ${{ inputs.version_code }}
-        run: ./android/gradlew -p android "-PveraVersionCode=$VERSION_CODE" :app:testReleaseUnitTest
+        run: ./android/gradlew -p android "-PveraVersionCode=$VERSION_CODE" :vera-activity:testReleaseUnitTest :app:testReleaseUnitTest
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -77,7 +77,7 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked
 
-      - name: Build native library
+      - name: Build native libraries
         env:
           CARGO_PROFILE_SHIPPING_STRIP: symbols
           VERA20K_COMMIT: ${{ inputs.release && github.sha || '' }}
@@ -85,8 +85,12 @@ jobs:
           # cargo-ndk otherwise picks the runner's default NDK. AAudio needs API 26.
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-          cargo ndk -t arm64-v8a --platform 26 -o android/app/src/main/jniLibs build \
+          cargo ndk -t arm64-v8a --platform 26 -o android/vera-activity/src/main/jniLibs build \
             --locked --profile shipping -p vera20k-android --no-default-features
+          # The map-picture helper in a run of its own: built beside the game's
+          # library it would get that library's Wasm engine and fonts.
+          cargo ndk -t arm64-v8a --platform 26 -o android/vera-activity/src/main/jniLibs build \
+            --locked --profile shipping -p vera20k-mappic
 
       - name: Assemble and verify debug APK
         if: ${{ !inputs.release }}
@@ -101,7 +105,8 @@ jobs:
           build_tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
           "$build_tools/apksigner" verify "$apk"
           "$build_tools/zipalign" -c -P 16 4 "$apk"
-          unzip -tq "$apk" lib/arm64-v8a/libvera20k_android.so
+          unzip -tq "$apk" lib/arm64-v8a/libvera20k_android.so \
+            lib/arm64-v8a/libvera20k_mappic.so
           mv "$apk" vera20k-android-arm64-debug.apk
 
       - name: Upload test APK

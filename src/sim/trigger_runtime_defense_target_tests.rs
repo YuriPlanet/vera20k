@@ -9,6 +9,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::world::intern_rule_type_ids;
 
 fn fixture() -> (Simulation, InternedId, InternedId) {
     let mut sim = Simulation::with_seed(0);
@@ -199,8 +200,16 @@ fn scripted_alerts_drive_the_original_force_shield_timing_controls() {
     for row in rows {
         compared += 1;
         let (mut sim, owner, _) = fixture();
-        sim.intern_rule_type_ids(&rules);
-        crate::sim::superweapon::construct_house_supers(&mut sim, &rules, owner, false);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        crate::sim::superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            &rules,
+            owner,
+            false,
+        );
         let shield = sim.interner.get(&shield).unwrap();
         // Original controls supply ready, ungranted Supers: observe the actual
         // AI -> Fire_SW call; ClickFire then refuses, so nothing launches.

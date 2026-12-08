@@ -3,19 +3,19 @@
 //! BBB's settings: which way the Game Speed slider runs, whether its row
 //! shows and the speed it stands at.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
+use crate::net::live_commands::MatchSpeedStatus;
 use crate::sim::world::Simulation;
-use crate::ui::shell::game_speed::SpeedContext;
+use crate::ui::shell::game_speed::{MAX_POSITION, SpeedContext};
 use crate::ui::shell::in_game_options_state::InGameOptionsState;
 
 /// Every opening of the menu's page runs BBB's init ([`init`]).
-pub(crate) fn on_open(frontend: &FrontendState, match_state: &mut MatchState) {
-    let sequenced_lockstep = match_state
+pub(crate) fn on_open(match_state: &mut MatchState) {
+    let relay_speed = match_state
         .live_network
         .as_ref()
-        .is_some_and(|live| live.uses_sequenced_lockstep());
+        .and_then(|live| live.match_speed());
     let mode = match_state.session_mode();
     let world = match_state
         .sim_runtime
@@ -25,59 +25,98 @@ pub(crate) fn on_open(frontend: &FrontendState, match_state: &mut MatchState) {
         &mut match_state.match_presentation.in_game_options,
         world,
         mode,
-        sequenced_lockstep,
-        frontend.campaign_speed_control,
+        relay_speed,
     );
 }
 
-/// BBB's init: the GameSpeed row hides as [`game_speed_hidden`] decides, and
-/// under sequenced lockstep, where the relay owns the pace. The slider stands
-/// at the speed in effect: BBB reads `[0xA8EB60]` (`0x004E209E`), which every
-/// player's GAMESPEED event writes (`0x004C794E`), so here the world's speed.
+/// BBB's init: the GameSpeed row hides after the local defeat (below). The
+/// slider stands at the speed in effect: BBB reads `[0xA8EB60]`
+/// (`0x004E209E`), which every player's GAMESPEED event writes
+/// (`0x004C794E`), so here the world's speed.
+///
+/// VERA: under the relay's clock (`relay_speed`) the row sets the match's
+/// speed for every player instead (relay README "Speed"). It shows while the
+/// relay takes speed changes, stands at the speed players last set, and runs
+/// from Slowest to the lobby's speed.
 fn init(
     options: &mut InGameOptionsState,
     world: Option<&Simulation>,
     mode: SessionMode,
-    sequenced_lockstep: bool,
-    speed_control: bool,
+    relay_speed: Option<MatchSpeedStatus>,
 ) {
-    options.game_speed_hidden = sequenced_lockstep
-        || game_speed_hidden(
-            mode,
-            world.is_some_and(|world| world.local_player_defeated()),
-            speed_control,
-        );
-    options.speed_context = if matches!(mode, SessionMode::Lan | SessionMode::Wol) {
+    let context = if matches!(mode, SessionMode::Lan | SessionMode::Wol) {
         SpeedContext::Network
     } else {
         SpeedContext::Offline
     };
-    crate::app::loading::transitions::mirror_world_speed(options, world);
-}
-
-/// BBB init hides the GameSpeed row in GameMode 0 without `-SPEEDCONTROL`
-/// ([0xA8EDDC]), or with Session+0x300, which MPlayer_Defeated (4FC205) sets
-/// only for the local House.
-///
-/// Options init4E2036..4E2079 reads the retained process flag. Ordinary
-/// campaign startup installs Main_Tick's speed2 unless that flag is set.
-fn game_speed_hidden(mode: SessionMode, local_defeated: bool, speed_control: bool) -> bool {
-    (mode == SessionMode::Campaign && !speed_control) || local_defeated
+    let position = |frames_per_second| {
+        crate::net::lockstep::game_speed_for_frame_rate(frames_per_second)
+            .map(|speed| (speed, context.visual_position(speed)))
+            .filter(|&(_, position)| position >= 0)
+    };
+    // Under the relay's clock: the speed set and the fastest position, or
+    // None while the relay takes no speed change.
+    let relay = relay_speed.map(|speed| {
+        speed
+            .available
+            .then(|| position(speed.frames_per_second).zip(position(speed.fastest)))
+            .flatten()
+    });
+    // BBB init hides the row in GameMode 0 without `-SPEEDCONTROL`
+    // ([0xA8EDDC], read at 4E2036..4E2079), or with Session+0x300, which
+    // MPlayer_Defeated (4FC205) sets only for the local House. VERA shows it
+    // in every campaign mission (`docs/en/campaign-game-speed.md`).
+    options.game_speed_hidden =
+        matches!(relay, Some(None)) || world.is_some_and(|world| world.local_player_defeated());
+    options.speed_context = context;
+    options.game_speed_fastest = MAX_POSITION as u32;
+    match relay.flatten() {
+        Some(((speed, _), (_, fastest))) => {
+            options.game_speed = speed as u32;
+            options.game_speed_fastest = fastest as u32;
+        }
+        None => crate::app::loading::transitions::mirror_world_speed(options, world),
+    }
 }
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
 
+    /// VERA shows the Game Speed row in every campaign mission, where BBB's
+    /// init hides it without `-SPEEDCONTROL` (`docs/en/campaign-game-speed.md`).
     #[test]
-    fn gamespeed_row_hides_in_campaign_and_after_local_defeat() {
-        assert!(game_speed_hidden(SessionMode::Campaign, false, false));
-        assert!(!game_speed_hidden(SessionMode::Campaign, false, true));
-        assert!(game_speed_hidden(SessionMode::Campaign, true, true));
-        for mode in [SessionMode::Skirmish, SessionMode::Lan, SessionMode::Wol] {
-            assert!(!game_speed_hidden(mode, false, false), "{mode:?}");
-            assert!(game_speed_hidden(mode, true, true), "{mode:?}");
+    fn gamespeed_row_shows_in_a_campaign_too() {
+        for mode in [
+            SessionMode::Campaign,
+            SessionMode::Skirmish,
+            SessionMode::Lan,
+            SessionMode::Wol,
+        ] {
+            let mut options = InGameOptionsState::default();
+            options.game_speed_hidden = true;
+            init(&mut options, None, mode, None);
+            assert!(!options.game_speed_hidden, "{mode:?}");
         }
+    }
+
+    /// VERA (relay README "Speed"): under the relay's clock the row stands
+    /// at the speed players set and ends at the lobby's, and hides while the
+    /// relay takes no change.
+    #[test]
+    fn the_relay_speed_row_stands_at_the_speed_set_and_ends_at_the_lobbys() {
+        let mut options = InGameOptionsState::default();
+        let relay = |available| MatchSpeedStatus {
+            available,
+            frames_per_second: 30,
+            fastest: 45,
+        };
+        init(&mut options, None, SessionMode::Wol, Some(relay(true)));
+        assert!(!options.game_speed_hidden);
+        assert_eq!(options.game_speed_position(), 4, "Fast, 30 a second");
+        assert_eq!(options.game_speed_fastest, 5, "Faster, 45 a second");
+        init(&mut options, None, SessionMode::Wol, Some(relay(false)));
+        assert!(options.game_speed_hidden);
     }
 
     /// Another player's speed event changes the world, not the app's copy:
@@ -120,7 +159,7 @@ mod tests {
         let due = world.take_due_commands();
         world.advance_tick(&due, None, None, None, 33);
         assert_eq!(world.session().game_options().game_speed, 1);
-        init(&mut options, Some(&world), SessionMode::Lan, false, false);
+        init(&mut options, Some(&world), SessionMode::Lan, None);
         assert_eq!(options.game_speed_position(), 5, "Faster, which Other set");
     }
 }

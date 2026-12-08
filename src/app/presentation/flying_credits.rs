@@ -7,12 +7,14 @@ use crate::{
     rules::ruleset::RuleSet,
     sim::{
         bounty::BountyText, cloak_disguise::VisualCharacterQuery, components::DriveCoord,
-        projectile::ProjectileCoord, world::Simulation,
+        projectile::ProjectileCoord, world::ClientWorld,
     },
 };
 
 struct CreditText {
     coord: ProjectileCoord,
+    /// Screen pixels added after the centred anchor.
+    pixel_offset: [i32; 2],
     text: String,
     rgb: [u8; 3],
     life: i32,
@@ -28,7 +30,7 @@ pub(crate) struct FlyingCredits {
 impl FlyingCredits {
     ///10044497..1004459D has already consumed the pending sum/deadline.
     /// Test visibility at GetCoords BEFORE adding the text's height lift.
-    pub(crate) fn admit(&mut self, sim: &Simulation, rules: &RuleSet, event: BountyText) {
+    pub(crate) fn admit(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, event: BountyText) {
         let Some(viewer) = sim.session().current_house() else {
             return;
         };
@@ -47,6 +49,27 @@ impl FlyingCredits {
             },
         ) {
             return;
+        }
+        // `FlyingStrings::AddMoneyString`'s display filter compares the
+        // source House (or the explicit `pOwner`) with the viewer before the
+        // anchor's visual-character test.
+        if let Some(display_to) = event.display_to {
+            let source = event
+                .display_owner
+                .or_else(|| sim.entities().get(event.entity_id).map(|actor| actor.owner()));
+            let Some(source) = source else {
+                return;
+            };
+            if !crate::sim::combat::can_target_house(
+                display_to,
+                source,
+                viewer,
+                sim.houses(),
+                sim.house_alliances(),
+                sim.interner(),
+            ) {
+                return;
+            }
         }
         let Some(actor) = sim.entities().get(event.entity_id) else {
             return;
@@ -86,6 +109,7 @@ impl FlyingCredits {
         coord.z = coord.z.wrapping_add(event.z_offset);
         self.live.push(CreditText {
             coord,
+            pixel_offset: event.pixel_offset,
             text,
             // Native RGB literals1009E814/1009E810, packed by10015830.
             rgb: if positive { [0, 255, 0] } else { [255, 0, 0] },
@@ -142,6 +166,10 @@ impl FlyingCredits {
             // before Tactical's text pass. Keep glyph size/rise in frame pixels
             // while placing the anchor on the same zoomed map point.
             let (x, y) = shifted(((x - camera[0]) * zoom, (y - camera[1]) * zoom), offset);
+            let (x, y) = (
+                x + record.pixel_offset[0] as f32,
+                y + record.pixel_offset[1] as f32,
+            );
             let [left, top, width, height] = viewport.map(|side| side as f32);
             if x >= left && y >= top && x < left + width && y < top + height {
                 let rise = (record.life - 70).min(0);
@@ -194,16 +222,19 @@ mod tests {
                 z: 0,
             },
             z_offset: 256,
+            display_to: None,
+            display_owner: None,
+            pixel_offset: [0, 0],
         };
         let mut credits = FlyingCredits::default();
-        credits.admit(&sim, &rules, event);
+        credits.admit(sim.client_world(), &rules, event);
         assert!(credits.live.is_empty(), "unmapped origin refuses a label");
         sim.fog_mut_for_test().reveal_all_for_owner(viewer);
-        credits.admit(&sim, &rules, event);
+        credits.admit(sim.client_world(), &rules, event);
         assert_eq!(credits.live[0].text, "+$30");
         assert_eq!(credits.live[0].rgb, [0, 255, 0]);
         credits.admit(
-            &sim,
+            sim.client_world(),
             &rules,
             BountyText {
                 amount: -7,
@@ -241,7 +272,7 @@ mod tests {
             assert!(composite(&mut credits, [1e6, 1e6], [0, 0, 1, 1]).is_empty());
         }
         assert!(credits.live.is_empty(), "offscreen labels still expire");
-        credits.admit(&sim, &rules, event);
+        credits.admit(sim.client_world(), &rules, event);
         credits.clear_on_load();
         assert!(credits.live.is_empty());
     }

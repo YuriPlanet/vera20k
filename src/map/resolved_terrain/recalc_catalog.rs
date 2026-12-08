@@ -772,6 +772,34 @@ impl ResolvedTerrainGrid {
             &mut RejectUnadmittedEffects,
         )
     }
+
+    /// Pure read-only fixed-point check matching [`Self::recalc_resident_bridge_cell`]
+    /// with `level_override = -1`. Returns `true` when `recalc_resident_bridge_cell`
+    /// would leave the cell, overlay, and `shared_cell_dummy` completely unchanged
+    /// (including when no resident bridge catalog is loaded).
+    pub(crate) fn recalc_resident_bridge_cell_is_noop(
+        &self,
+        index: usize,
+        overlay: FinalizedOverlayCell,
+        overlay_types: &OverlayTypeRegistry,
+        current_bounds: Option<PlayfieldBounds>,
+    ) -> bool {
+        let Some(catalog) = self.bridge_recalc_catalog.as_deref() else {
+            return true;
+        };
+        let Some(cell) = self.cells.get(index) else {
+            return true;
+        };
+        if catalog
+            .metadata(cell.final_tile_index, cell.final_sub_tile)
+            .is_err()
+        {
+            return false;
+        }
+        let mut state =
+            LoadCellRecalcState::for_resident_bridge(catalog, overlay_types, current_bounds);
+        self.recalc_resident_cell_is_noop(&mut state, index, overlay)
+    }
 }
 
 /// The admitted stock source set has no lifecycle callbacks. Preserve an error

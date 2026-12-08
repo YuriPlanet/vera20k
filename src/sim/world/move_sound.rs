@@ -11,12 +11,11 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
-use crate::util::forked::Forked;
 
 /// Foot+0x53C and signed dword+0x540. The sound may have finished (or playback
 /// may have been rejected) while the latch remains set. Device state must
 /// never rewrite this state or decide whether simulation spends a Main draw.
-#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MoveSoundState {
     active: bool,
     countdown: i32,
@@ -31,9 +30,78 @@ impl MoveSoundState {
         self.countdown
     }
 
+    /// Update only the move-sound countdown when the sound remains active (or
+    /// refreshes to 3 without starting a new sound).
+    pub(crate) fn update_countdown(&mut self, countdown: i32) {
+        self.countdown = countdown;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn from_raw_for_test(active: bool, countdown: i32) -> Self {
         Self { active, countdown }
+    }
+}
+
+/// Pure parallel classification of one Foot's post-Process move-sound step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MoveSoundPlan {
+    /// Sound state and channels are unchanged.
+    NoOp,
+    /// Only the countdown field updates (no RNG draw or sound event).
+    UpdateCountdown(i32),
+    /// Starts or releases a sound (needs `main_rng` / `sound_events` in order).
+    RunFull,
+}
+
+/// Read-only move-sound classifier reusing already-resolved `object` and
+/// optional cached `moving_now`, returning `(plan, active_after)` where
+/// `active_after` is the exact `MoveSoundState::is_active()` left after
+/// applying `plan` or running `tick_move_sound_after_process`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_move_sound_with_facts(
+    entity: &crate::sim::game_entity::GameEntity,
+    state: MoveSoundState,
+    body_frame_before_process: u32,
+    body_frame_after_process: u32,
+    cached_moving_now: Option<bool>,
+    object: Option<&crate::rules::object_type::ObjectType>,
+    speed_rules: crate::sim::movement::SpeedRules<'_>,
+    binary_frame: u32,
+    rules: &RuleSet,
+) -> (MoveSoundPlan, bool) {
+    if entity.category() == EntityCategory::Structure || entity.locomotor.is_none() {
+        return (MoveSoundPlan::NoOp, state.active);
+    }
+    let changed_or_moving = body_frame_before_process != body_frame_after_process
+        || cached_moving_now.unwrap_or_else(|| {
+            crate::sim::movement::motion_query::is_moving_now(entity, speed_rules, binary_frame)
+        });
+    let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
+    let magnetron_held = rules.npatch_fixes() && entity.lift.source().is_some();
+    if changed_or_moving && !falling_or_crashing && !magnetron_held {
+        if !state.active {
+            let has_sounds = object.is_some_and(|object| !object.move_sound.is_empty());
+            if has_sounds {
+                return (MoveSoundPlan::RunFull, true);
+            }
+        }
+        let plan = if state.countdown != 3 {
+            MoveSoundPlan::UpdateCountdown(3)
+        } else {
+            MoveSoundPlan::NoOp
+        };
+        (plan, state.active)
+    } else if state.active {
+        if state.countdown == 0 || falling_or_crashing {
+            (MoveSoundPlan::RunFull, false)
+        } else {
+            (
+                MoveSoundPlan::UpdateCountdown(state.countdown.wrapping_sub(1)),
+                true,
+            )
+        }
+    } else {
+        (MoveSoundPlan::NoOp, false)
     }
 }
 
@@ -54,21 +122,22 @@ impl Simulation {
     pub(super) fn tick_move_sound_after_process(
         interner: &StringInterner,
         session: &ScenarioSession,
-        main_rng: &mut Forked<SimRng>,
+        main_rng: &mut SimRng,
         substrate: &mut ObjectSubstrate,
-        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
+        sound_events: &mut FrameChannel<SimSoundEvent>,
         houses: &Houses,
         stable_id: u64,
         body_frame_before_process: u32,
         rules: &RuleSet,
     ) {
-        let Some(entity) = substrate.entities.get(stable_id) else {
+        let Some((slot, entity)) = substrate.entities.get_in_hot_slot(stable_id) else {
             return;
         };
         if entity.category() == EntityCategory::Structure || entity.locomotor.is_none() {
             return;
         }
-        let changed_or_moving = body_frame_before_process != entity.body_frame_counter.get()
+        let changed_or_moving = body_frame_before_process
+            != substrate.entities.body_frame_counter_at(slot).get()
             || crate::sim::movement::motion_query::is_moving_now(
                 entity,
                 crate::sim::movement::SpeedRules::new(rules, interner, houses),
@@ -76,8 +145,14 @@ impl Simulation {
             );
         // Native +8D/+425. A retained parachute object alone is not this gate.
         let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
-        let state = entity.move_sound;
-        if changed_or_moving && !falling_or_crashing {
+        let state = substrate.entities.move_sound_at(slot);
+        // NPatch (NPExt bug-fix changelog item 19, issue #2956): a unit the
+        // Magnetron lifts is not self-propelled — held locomotion plays no
+        // move sounds. Native `FootClass::AI @ 0x004DA530` reads no lift
+        // field and plays the victim's own move-sound tail. The skip also
+        // skips that tail's Main RNG draw (`0x004DAACB`).
+        let magnetron_held = rules.npatch_fixes() && entity.lift.source().is_some();
+        if changed_or_moving && !falling_or_crashing && !magnetron_held {
             let sounds = interner
                 .object_type(entity.type_ref(), rules)
                 .map_or(&[][..], |object| object.move_sound.as_slice());
@@ -103,19 +178,19 @@ impl Simulation {
             // 0x4DAA87 reaches this even when the configured vector is empty.
             // A sound already running with a full countdown keeps both.
             if started || state.countdown != 3 {
-                let entity = substrate.entities.get_mut(stable_id).unwrap();
-                entity.move_sound.active = state.active || started;
-                entity.move_sound.countdown = 3;
+                let move_sound = substrate.entities.move_sound_mut(stable_id).unwrap();
+                move_sound.active = state.active || started;
+                move_sound.countdown = 3;
             }
         } else if state.active {
-            let entity = substrate.entities.get_mut(stable_id).unwrap();
+            let move_sound = substrate.entities.move_sound_mut(stable_id).unwrap();
             if state.countdown == 0 || falling_or_crashing {
                 // 0x4DAB2B Release (0x406060) lets a one-shot play out. It is distinct
                 // from the Stop405D40 before a new selection and Limbo405FD0.
                 sound_events.emit(SimSoundEvent::ObjectSoundReleased { owner: stable_id });
-                entity.move_sound = MoveSoundState::default();
+                *move_sound = MoveSoundState::default();
             } else {
-                entity.move_sound.countdown = state.countdown.wrapping_sub(1);
+                move_sound.countdown = state.countdown.wrapping_sub(1);
             }
         }
     }
@@ -126,10 +201,13 @@ impl crate::sim::world::ObjectSubstrate {
     /// of logical sound state, regardless of sinking/crash state. The next
     /// ordinary paid Foot visit may start a new sound and spends its own draw.
     pub(crate) fn restore_move_sound_state_after_load(&mut self, id: u64) {
-        if let Some(entity) = self.entities.get_mut(id)
-            && entity.category() != EntityCategory::Structure
+        if self
+            .entities
+            .category_of(id)
+            .is_some_and(|category| category != EntityCategory::Structure)
+            && let Some(move_sound) = self.entities.move_sound_mut(id)
         {
-            entity.move_sound = MoveSoundState::default();
+            *move_sound = MoveSoundState::default();
         }
     }
 }

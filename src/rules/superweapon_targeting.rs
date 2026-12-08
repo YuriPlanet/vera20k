@@ -4,7 +4,7 @@
 //!
 //! The decision is pure: commands, AI and cursor queries pass observations
 //! from their existing world owners. It never spends charge or changes fog/RNG.
-//! Source mapping and intentional adaptations: docs/ares-generic-warhead.md.
+//! Source mapping and intentional adaptations: docs/en/ares-generic-warhead.md.
 //! The target and house masks are read with Ares's own readers, not the
 //! donor's alias parser.
 
@@ -27,7 +27,7 @@ impl TargetMask {
     pub const ALL_CONTENTS: Self = Self(60);
     pub const ALL: Self = Self(255);
 
-    pub(crate) fn intersects(self, other: Self) -> bool {
+    pub fn intersects(self, other: Self) -> bool {
         self.0 & other.0 != 0
     }
 
@@ -50,7 +50,7 @@ impl HouseMask {
     pub const TEAM: Self = Self(3);
     pub const ALL: Self = Self(7);
 
-    pub(crate) fn intersects(self, other: Self) -> bool {
+    pub fn intersects(self, other: Self) -> bool {
         self.0 & other.0 != 0
     }
 
@@ -199,7 +199,7 @@ pub struct TargetRequirements {
 /// An Ares AITargeting mode, in the order of its names at 1009BAF8 (reader
 /// 10034350), which is SWTypeExt+0x210's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AiTargetingMode {
+pub enum AiTargetingMode {
     None,
     Nuke,
     LightningStorm,
@@ -226,7 +226,7 @@ pub(crate) enum AiTargetingMode {
 /// `SW.AITargeting.Preference`: the names at 1009BAB4 in reader order
 /// (100343C0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AiTargetPreference {
+pub enum AiTargetPreference {
     None,
     Offensive,
     Defensive,
@@ -314,7 +314,7 @@ fn handler_initial_mode(type_name: &str) -> u8 {
 /// `SW.AIRequiresTarget`/`SW.AIRequiresHouse` (+0x242/+0x23E) and
 /// SW.RangeMinimum/Maximum (+0x460/+0x468).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresSuperWeaponTargetingState {
+pub struct AresSuperWeaponTargetingState {
     /// LoadFromINIFile10033250 has left state+4 = 0.
     initialized: bool,
     mode: u8,
@@ -384,7 +384,7 @@ impl AresSuperWeaponTargetingState {
     /// (100343C0) readers need the whole value to `_strcmpi` a name; anything
     /// else keeps the prior value. The Nullable wrappers set their flag only
     /// on a successful read.
-    pub(crate) fn read_pass(&mut self, section: &IniSection, type_name: Option<&str>) -> bool {
+    pub fn read_pass(&mut self, section: &IniSection, type_name: Option<&str>) -> bool {
         let _ares = crate::rules::ares_switch::ares_reads();
         let initialize = !self.initialized;
         let is =
@@ -488,7 +488,7 @@ impl AresSuperWeaponTargetingState {
     }
 
     /// `Chronosphere.AffectsBuildings`.
-    pub(crate) fn chrono_affect_buildings(self) -> bool {
+    pub fn chrono_affect_buildings(self) -> bool {
         self.chrono_affect_buildings
     }
 
@@ -498,42 +498,42 @@ impl AresSuperWeaponTargetingState {
         self.initialized = true;
     }
 
-    pub(crate) fn mode(self) -> AiTargetingMode {
+    pub fn mode(self) -> AiTargetingMode {
         AI_TARGETING_MODES[self.mode as usize].1
     }
 
-    pub(crate) fn use_ai_targeting(self) -> bool {
+    pub fn use_ai_targeting(self) -> bool {
         self.use_ai_targeting
     }
 
-    pub(crate) fn auto_fire(self) -> bool {
+    pub fn auto_fire(self) -> bool {
         self.auto_fire
     }
 
-    pub(crate) fn manual_fire(self) -> bool {
+    pub fn manual_fire(self) -> bool {
         self.manual_fire
     }
 
-    pub(crate) fn fire_into_shroud(self) -> bool {
+    pub fn fire_into_shroud(self) -> bool {
         self.fire_into_shroud
     }
 
     /// `SW.AffectsHouse` (+0x23C).
-    pub(crate) fn affects_house(self) -> HouseMask {
+    pub fn affects_house(self) -> HouseMask {
         self.affects_house
     }
 
     /// `SW.AffectsTarget` (+0x240).
-    pub(crate) fn affects_target(self) -> TargetMask {
+    pub fn affects_target(self) -> TargetMask {
         self.affects_target
     }
 
-    pub(crate) fn manual(self) -> TargetRequirements {
+    pub fn manual(self) -> TargetRequirements {
         self.manual
     }
 
     /// 10032110..10032135: the flagged constraints, else the mode row's.
-    pub(crate) fn constraints(self) -> TargetConstraints {
+    pub fn constraints(self) -> TargetConstraints {
         TargetConstraints(
             self.constraints
                 .unwrap_or(AI_TARGETING_MODES[self.mode as usize].2),
@@ -541,7 +541,7 @@ impl AresSuperWeaponTargetingState {
     }
 
     /// The flagged preference, else the mode row's byte +4.
-    pub(crate) fn preference(self) -> AiTargetPreference {
+    pub fn preference(self) -> AiTargetPreference {
         let index = self
             .preference
             .unwrap_or(AI_TARGETING_MODES[self.mode as usize].3);
@@ -550,7 +550,7 @@ impl AresSuperWeaponTargetingState {
 
     /// 10032270..10032322 and100328D0: an unset AI mask falls back to its
     /// mode's row.
-    pub(crate) fn automatic(self) -> TargetRequirements {
+    pub fn automatic(self) -> TargetRequirements {
         let (_, _, _, _, target, house) = AI_TARGETING_MODES[self.mode as usize];
         TargetRequirements {
             target: self.ai_target.unwrap_or(TargetMask(target)),
@@ -558,7 +558,7 @@ impl AresSuperWeaponTargetingState {
         }
     }
 
-    pub(crate) fn range(self) -> (f64, f64) {
+    pub fn range(self) -> (f64, f64) {
         (
             f64::from_bits(self.range_minimum.bits()),
             f64::from_bits(self.range_maximum.bits()),

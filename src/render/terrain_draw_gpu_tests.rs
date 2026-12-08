@@ -20,14 +20,14 @@ fn terrain_command(index: u32, piece: TerrainPiece) -> DestinationEditCommand {
     }
 }
 
-pub(crate) struct Gpu {
-    pub(crate) device: wgpu::Device,
-    pub(crate) queue: wgpu::Queue,
+pub struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
 }
 
 /// Shared production-draw timing interval. Query resources are reused; asset,
 /// upload and attachment setup stay outside the measured encoder callback.
-pub(crate) struct GpuFrameTimer {
+pub struct GpuFrameTimer {
     queries: [wgpu::QuerySet; 2],
     resolved: wgpu::Buffer,
     mapped: wgpu::Buffer,
@@ -36,7 +36,7 @@ pub(crate) struct GpuFrameTimer {
 }
 
 impl GpuFrameTimer {
-    pub(crate) fn new(gpu: &Gpu) -> Self {
+    pub fn new(gpu: &Gpu) -> Self {
         // Real dispatches make both pass-boundary samples observable on Metal.
         // The prior encoder-only interval failed its monotonicity check on M4.
         // Upstream27.0.4 documents empty-encoder sampling pitfalls:
@@ -113,7 +113,7 @@ impl GpuFrameTimer {
 
     /// CPU includes encoder construction/commands, excluding final submit/wait.
     /// GPU includes callback commands/intermediate submits and the final marker.
-    pub(crate) fn measure<T>(
+    pub fn measure<T>(
         &self,
         gpu: &Gpu,
         encode: impl FnOnce(&mut wgpu::CommandEncoder) -> T,
@@ -129,7 +129,7 @@ impl GpuFrameTimer {
         // the producer command buffer yielded a zero final sample on this M4.
         gpu.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();
@@ -152,7 +152,7 @@ impl GpuFrameTimer {
             .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
         gpu.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();
@@ -176,10 +176,10 @@ impl GpuFrameTimer {
 }
 
 impl Gpu {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_features(wgpu::Features::empty())
     }
-    pub(crate) fn with_features(features: wgpu::Features) -> Self {
+    pub fn with_features(features: wgpu::Features) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             // Use the production owner's standard WGPU_BACKEND override so
             // the same native readbacks can exercise Windows DX12 explicitly.
@@ -200,8 +200,9 @@ impl Gpu {
         .unwrap();
         Self { device, queue }
     }
-    pub(crate) fn target(&self, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
+    pub fn target(&self, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Terrain production owner test attachment"),
             size: extent(size),
             mip_level_count: 1,
@@ -223,7 +224,7 @@ impl Gpu {
     }
     /// Read back one rectangle of an unsigned-integer texture (e.g. palette
     /// indices) through `textureLoad`; atlas textures have no COPY_SRC.
-    pub(crate) fn read_uint_texels(
+    pub fn read_uint_texels(
         &self,
         view: &wgpu::TextureView,
         origin: [u32; 2],
@@ -238,7 +239,7 @@ impl Gpu {
     }
     /// Read back one rectangle of a float texture as the values `textureLoad`
     /// returns (linear for sRGB formats).
-    pub(crate) fn read_float_texels(
+    pub fn read_float_texels(
         &self,
         view: &wgpu::TextureView,
         origin: [u32; 2],
@@ -314,7 +315,7 @@ impl Gpu {
             pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
         }
         encoder.copy_buffer_to_buffer(&out, 0, &read, 0, out.size());
-        self.queue.submit([encoder.finish()]);
+        let _ = self.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..)
             .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
@@ -333,7 +334,7 @@ impl Gpu {
             .collect()
     }
 
-    pub(crate) fn read(
+    pub fn read(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
@@ -368,7 +369,7 @@ impl Gpu {
         );
         (buffer, pitch)
     }
-    pub(crate) fn finish(
+    pub fn finish(
         &self,
         encoder: wgpu::CommandEncoder,
         reads: &[(wgpu::Buffer, u32)],
@@ -389,7 +390,7 @@ impl Gpu {
             .collect::<Vec<_>>();
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();
@@ -414,14 +415,14 @@ impl Gpu {
             .collect()
     }
 }
-pub(crate) fn extent(size: [u32; 2]) -> wgpu::Extent3d {
+pub fn extent(size: [u32; 2]) -> wgpu::Extent3d {
     wgpu::Extent3d {
         width: size[0],
         height: size[1],
         depth_or_array_layers: 1,
     }
 }
-pub(crate) fn camera(size: [u32; 2]) -> CameraUniform {
+pub fn camera(size: [u32; 2]) -> CameraUniform {
     CameraUniform {
         screen_size: size.map(|v| v as f32),
         camera_pos: [0.0; 2],
@@ -433,7 +434,7 @@ pub(crate) fn camera(size: [u32; 2]) -> CameraUniform {
         native_z_pan: 0.0,
     }
 }
-pub(crate) fn encoded(word: u16, format: wgpu::TextureFormat) -> [u8; 4] {
+pub fn encoded(word: u16, format: wgpu::TextureFormat) -> [u8; 4] {
     let p = super::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION;
     let mut rgba = [
         p.five_bit[(word >> 11) as usize],
@@ -449,7 +450,7 @@ pub(crate) fn encoded(word: u16, format: wgpu::TextureFormat) -> [u8; 4] {
     }
     rgba
 }
-pub(crate) fn clear(
+pub fn clear(
     encoder: &mut wgpu::CommandEncoder,
     color: &wgpu::TextureView,
     depth: &wgpu::TextureView,
@@ -482,7 +483,7 @@ pub(crate) fn clear(
 }
 /// Draw `strokes` through the production stroke draw over the loaded
 /// `color` and `depth`.
-pub(crate) fn draw_strokes(
+pub fn draw_strokes(
     gpu: &Gpu,
     batch: &crate::render::batch::BatchRenderer,
     encoder: &mut wgpu::CommandEncoder,
@@ -529,7 +530,7 @@ pub(crate) fn draw_strokes(
     batch.draw_surface_strokes(&mut pass, &buffer, pieces.len() as u32);
 }
 
-pub(crate) fn sprite(position: [f32; 2], size: [f32; 2], z_adjust: f32) -> SpriteInstance {
+pub fn sprite(position: [f32; 2], size: [f32; 2], z_adjust: f32) -> SpriteInstance {
     SpriteInstance {
         position,
         size,
@@ -1098,723 +1099,7 @@ fn production_tree_clipping_and_viewport_origin_match_original_rows() {
     }
 }
 
-#[test]
-#[ignore = "requires a GPU; native empty clear, zero stencil, resize and depth-view replacement"]
-fn production_tree_empty_depth_holes_and_target_rebinding_are_preserved() {
-    let gpu = Gpu::new();
-    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
-    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-    let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-    // Nonzero black source1 must write; source0 must not write either target.
-    let atlas = batch.create_texture_on_device(
-        &gpu.device,
-        &gpu.queue,
-        &[0, 0, 0, 255, 0, 0, 0, 255],
-        2,
-        1,
-        Some(&[1, 0]),
-    );
-    for size in [[16, 4], [24, 8], [24, 8], [16, 4]] {
-        let cam = camera(size);
-        batch.write_camera(&gpu.queue, cam);
-        let color = gpu.target(size, format);
-        let cv = color.create_view(&Default::default());
-        let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
-        let dv = depth.create_view(&Default::default());
-        terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
-        let candidates = [32768i32, 32769, 65533, 65534, 65535, 65536];
-        let instances = candidates
-            .iter()
-            .enumerate()
-            .map(|(i, &z)| sprite([i as f32 * 2.0, 0.0], [2.0, 1.0], (z - 32768) as f32))
-            .collect::<Vec<_>>();
-        let buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Native clear boundary ABI"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        assert_eq!(
-            super::native_z::stored_z(super::native_z::STORED_DEPTH_CLEAR),
-            65535
-        );
-        clear(
-            &mut encoder,
-            &cv,
-            &dv,
-            super::native_z::EMPTY_Z,
-            wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-        );
-        for (i, instance) in instances.iter().enumerate() {
-            terrain.draw_piece(
-                &mut encoder,
-                &cv,
-                &dv,
-                &batch,
-                &atlas,
-                &buffer,
-                instance,
-                terrain_command(i as u32, TerrainPiece::Body),
-                [0, 0, size[0], size[1]],
-            );
-        }
-        let reads = [
-            gpu.read(&mut encoder, &color),
-            gpu.read(&mut encoder, &depth),
-        ];
-        let output = gpu.finish(encoder, &reads, size);
-        for (i, &z) in candidates.iter().enumerate() {
-            for hole in [false, true] {
-                let pixel = i * 2 + usize::from(hole);
-                let admitted = !hole && z < 65535;
-                assert_eq!(
-                    output[0][pixel * 4..pixel * 4 + 4],
-                    encoded(if admitted { 0 } else { 0xffff }, format)
-                );
-                let depth =
-                    f32::from_le_bytes(output[1][pixel * 4..pixel * 4 + 4].try_into().unwrap());
-                assert_eq!(
-                    super::native_z::stored_z(depth),
-                    if admitted { z as u16 } else { 65535 }
-                );
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore = "requires GPU; actual camera writes, zoom raster and per-piece scissor"]
-fn production_tree_camera_zoom_matches_unscissored_shp_coverage() {
-    let gpu = Gpu::new();
-    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
-    let size = [48, 48];
-    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-    let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-    let atlas = batch.create_texture_on_device(
-        &gpu.device,
-        &gpu.queue,
-        &[80, 180, 80, 255],
-        1,
-        1,
-        Some(&[1]),
-    );
-    let color = gpu.target(size, format);
-    let cv = color.create_view(&Default::default());
-    let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
-    let dv = depth.create_view(&Default::default());
-    for zoom in [0.75, 1.0, 1.25, 1.5, 2.0] {
-        for raw_camera in [[-0.6f32, -0.4], [0.4, 0.6], [42.4, 100.6]] {
-            batch.update_camera_on_queue(
-                &gpu.queue,
-                48.0,
-                48.0,
-                raw_camera[0],
-                raw_camera[1],
-                zoom,
-                super::batch::DepthAxis {
-                    origin_y: -100.0,
-                    world_height: 1000.0,
-                },
-            );
-            assert_eq!(
-                batch.camera_uniform().native_z_origin_y,
-                0.0,
-                "frame camera must reset previous origin"
-            );
-            batch.update_native_z_origin(&gpu.queue, 7.0 / zoom, 0);
-            let cam = batch.camera_uniform();
-            assert_eq!(cam.camera_pos, raw_camera.map(f32::round));
-            assert_eq!(cam.native_z_origin_y, 7.0 / zoom);
-            terrain.prepare(&gpu.device, &color, &dv, cam);
-            let instance = SpriteInstance {
-                z_gradient: 2,
-                ..sprite(
-                    [cam.camera_pos[0] + 2.25, cam.camera_pos[1] + 7.25 / zoom],
-                    [11.5, 17.5],
-                    -12.0,
-                )
-            };
-            let buffer = gpu
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Fractional camera actual ABI"),
-                    contents: bytemuck::bytes_of(&instance),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-            let mut outputs = Vec::new();
-            for tree in [false, true] {
-                let mut encoder = gpu.device.create_command_encoder(&Default::default());
-                clear(
-                    &mut encoder,
-                    &cv,
-                    &dv,
-                    65535,
-                    wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                );
-                if tree {
-                    terrain.draw_piece(
-                        &mut encoder,
-                        &cv,
-                        &dv,
-                        &batch,
-                        &atlas,
-                        &buffer,
-                        &instance,
-                        terrain_command(0, TerrainPiece::Body),
-                        [0, 7, 48, 41],
-                    );
-                } else {
-                    // Full tactical scissor is deliberately larger than the tree
-                    // bounds, exposing any crop introduced by piece_scissor.
-                    let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                        &mut encoder,
-                        &cv,
-                        &dv,
-                    );
-                    pass.set_scissor_rect(0, 7, 48, 41);
-                    batch.draw_zsprite_range(
-                        &mut pass,
-                        &atlas,
-                        batch.default_zshape_bind_group(),
-                        &buffer,
-                        0,
-                        1,
-                        true,
-                    );
-                }
-                let reads = [
-                    gpu.read(&mut encoder, &color),
-                    gpu.read(&mut encoder, &depth),
-                ];
-                outputs.push(gpu.finish(encoder, &reads, size));
-            }
-            assert_eq!(outputs[0], outputs[1], "zoom{zoom}, camera{raw_camera:?}");
-            assert!(
-                outputs[1][0]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|p| *p == encoded(0x55aa, format)),
-                "empty comparison"
-            );
-        }
-    }
-}
-
-#[test]
-#[ignore = "requires GPU; actual Batch stamp/bracket/UI pipelines and production compatibility depth"]
-fn production_batch_stamp_bracket_and_ui_keep_near_equal_and_map_edge_policies() {
-    let gpu = Gpu::new();
-    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
-    let size = [8, 8];
-    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-    batch.write_camera(&gpu.queue, camera(size));
-    let atlas = batch.create_texture_on_device(
-        &gpu.device,
-        &gpu.queue,
-        &[0, 0, 0, 255, 0, 0, 0, 0],
-        2,
-        1,
-        Some(&[1, 0]),
-    );
-    let bracket = batch.create_texture_on_device(
-        &gpu.device,
-        &gpu.queue,
-        &[248, 0, 0, 255],
-        1,
-        1,
-        Some(&[1]),
-    );
-    let color = gpu.target(size, format);
-    let cv = color.create_view(&Default::default());
-    let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
-    let dv = depth.create_view(&Default::default());
-    // Actual legacy producer clamps outside the world extent. These tests
-    // preserve ordering of the resulting scalar; they do not recover lost rows.
-    for row in [-200.0, -99.0, 0.0, 899.0, 1200.0] {
-        let base = crate::app::presentation::instances::compute_sprite_depth_params(
-            -100.0, 1000.0, row, 0,
-        );
-        for delta in [0.0, -0.0001, 0.0001] {
-            let stamp = SpriteInstance {
-                depth: base,
-                ..sprite([0.0; 2], [8.0; 2], 0.0)
-            };
-            let test = SpriteInstance {
-                depth: base + delta,
-                ..stamp
-            };
-            let stampbuf = gpu
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Stamp actual ABI"),
-                    contents: bytemuck::bytes_of(&stamp),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-            let testbuf = gpu
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Bracket actual ABI"),
-                    contents: bytemuck::bytes_of(&test),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-            let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            clear(
-                &mut encoder,
-                &cv,
-                &dv,
-                65535,
-                wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-            );
-            {
-                let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                    &mut encoder,
-                    &cv,
-                    &dv,
-                );
-                batch.draw_with_buffer_depth_stamp(&mut pass, &atlas, &stampbuf, 1);
-            }
-            let stamped = gpu.read(&mut encoder, &depth);
-            {
-                let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                    &mut encoder,
-                    &cv,
-                    &dv,
-                );
-                batch.draw_with_buffer_depth_test(&mut pass, &bracket, &testbuf, 1);
-            }
-            let reads = [
-                gpu.read(&mut encoder, &color),
-                gpu.read(&mut encoder, &depth),
-                stamped,
-            ];
-            let output = gpu.finish(encoder, &reads, size);
-            assert_eq!(output[1], output[2], "bracket must not store Z");
-            for y in 0..8usize {
-                for x in 0..8usize {
-                    let passes = x >= 4 || delta < 0.0;
-                    assert_eq!(
-                        output[0][(y * 8 + x) * 4..(y * 8 + x + 1) * 4],
-                        encoded(if passes { 0xf800 } else { 0xffff }, format),
-                        "row{row},delta{delta},x{x}"
-                    );
-                }
-            }
-            // The real screen-fixed UI overlay uses LessEqual+write, so an
-            // equal candidate must overwrite. Its UI camera retains zoom1.
-            let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            {
-                let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                    &mut encoder,
-                    &cv,
-                    &dv,
-                );
-                pass.set_pipeline(batch.overlay_pipeline());
-                pass.set_bind_group(0, batch.ui_camera_bind_group(), &[]);
-                pass.set_bind_group(1, &bracket.bind_group, &[]);
-                pass.set_vertex_buffer(0, stampbuf.slice(..));
-                pass.draw(0..6, 0..1);
-            }
-            let reads = [gpu.read(&mut encoder, &color)];
-            let output = gpu.finish(encoder, &reads, size);
-            assert!(
-                output[0]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .all(|p| *p == encoded(0xf800, format)),
-                "UI equality row{row}"
-            );
-        }
-    }
-}
-
-#[test]
-#[ignore = "requires GPU; multi-piece wave equivalence, clips, camera and target reuse"]
-fn production_mixed_destination_waves_preserve_pixels_depth_and_atlas_order() {
-    let gpu = Gpu::new();
-    let mut cases = 0;
-    for format in [
-        wgpu::TextureFormat::Bgra8UnormSrgb,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-    ] {
-        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-        let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-        // Actual source-zero stencil and alternating nonzero palette entries.
-        // Native leaf goldens cover each operation; these generated mixtures
-        // compare the optimized schedule to that sequential production owner.
-        let indices = [1, 0, 1, 2, 2, 1, 0, 1, 0, 2, 1, 1, 1, 1, 2, 0];
-        let rgba: Vec<u8> = indices
-            .iter()
-            .flat_map(|&index| {
-                if index == 2 {
-                    [240, 96, 16, 255]
-                } else {
-                    [80, 180, 80, 255]
-                }
-            })
-            .collect();
-        let atlas =
-            batch.create_texture_on_device(&gpu.device, &gpu.queue, &rgba, 4, 4, Some(&indices));
-        let second_rgba: Vec<u8> = indices.iter().flat_map(|_| [16, 64, 240, 255]).collect();
-        let second_atlas = batch.create_texture_on_device(
-            &gpu.device,
-            &gpu.queue,
-            &second_rgba,
-            4,
-            4,
-            Some(&indices),
-        );
-        let atlases = [&atlas, &second_atlas];
-        let specs = [
-            ([2., 2.], [24., 28.], TerrainPiece::Body, -33000.),
-            ([66., 2.], [24., 28.], TerrainPiece::Body, -33000.),
-            ([2., 2.], [24., 28.], TerrainPiece::Shadow, -33000.),
-            ([66., 2.], [24., 28.], TerrainPiece::Shadow, -33000.),
-            ([2., 2.], [24., 28.], TerrainPiece::Shadow, -33000.),
-            ([22., 12.], [60., 18.], TerrainPiece::Shadow, -33001.),
-            ([10., 66.], [32., 28.], TerrainPiece::Body, -32800.),
-            ([10., 66.], [32., 28.], TerrainPiece::Shadow, -32800.),
-            ([31.5, 32.], [32., 1.], TerrainPiece::Body, -1.),
-            ([64., 32.], [32., 1.], TerrainPiece::Shadow, -2.),
-            ([-40., -40.], [5., 5.], TerrainPiece::Shadow, -33000.),
-            ([140., 88.], [30., 30.], TerrainPiece::Body, -32768.),
-            ([0., 0.], [0., 0.], TerrainPiece::Shadow, -33000.),
-            // Read-only Bullet-like pieces cross both atlas pages and overlap
-            // stored Terrain depth. Native leaf tests independently establish
-            // admission/color semantics; this tests scheduling and page order.
-            ([2., 2.], [24., 28.], TerrainPiece::Body, -33000.),
-            ([66., 2.], [24., 28.], TerrainPiece::Body, -33000.),
-            ([2., 2.], [24., 28.], TerrainPiece::Shadow, -33000.),
-            ([66., 2.], [24., 28.], TerrainPiece::Shadow, -33000.),
-            ([2., 2.], [24., 28.], TerrainPiece::Shadow, -33000.),
-        ];
-        let command = |index: usize| DestinationEditCommand {
-            index: index as u32,
-            piece: specs[index].2,
-            render_z: if index < 13 {
-                RenderZPolicy::ReadWrite
-            } else {
-                RenderZPolicy::ReadOnly
-            },
-            atlas_slot: if index < 13 { 0 } else { index % 2 },
-        };
-        let instances = specs
-            .iter()
-            .map(|&(position, size, _, z)| sprite(position, size, z))
-            .collect::<Vec<_>>();
-        let buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Multi-wave exact production inputs"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        // Reuse the same scheduler through growth, shrink and source-handle
-        // changes. Every case contains disjoint members and overlapping chains.
-        for size in [[160, 96], [224, 144], [160, 96]] {
-            for (camera_pos, zoom) in [
-                ([0., 0.], 1.),
-                ([0.25, 0.75], 1.),
-                ([2.25, -1.25], 0.75),
-                ([-3.5, 2.5], 1.25),
-                ([0., 0.], 2.),
-            ] {
-                let mut camera = camera(size);
-                camera.camera_pos = camera_pos;
-                camera.zoom = zoom;
-                camera.native_z_origin_y = 37.;
-                batch.write_camera(&gpu.queue, camera);
-                let mut outputs = Vec::new();
-                for batched in [false, true] {
-                    let color = gpu.target(size, format);
-                    let cv = color.create_view(&Default::default());
-                    let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
-                    let dv = depth.create_view(&Default::default());
-                    terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
-                    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-                    clear(
-                        &mut encoder,
-                        &cv,
-                        &dv,
-                        65535,
-                        wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                    );
-                    let tactical = [1, 2, size[0] - 3, size[1] - 4];
-                    if batched {
-                        let stats = terrain.draw_span(
-                            &mut encoder,
-                            &cv,
-                            &dv,
-                            &batch,
-                            |slot| atlases.get(slot).copied(),
-                            &buffer,
-                            &instances,
-                            (0..specs.len()).map(command),
-                            tactical,
-                        );
-                        assert!(
-                            stats.waves > 1 && stats.waves < stats.pieces,
-                            "actual multi-member waves: {stats:?}"
-                        );
-                    } else {
-                        for (i, instance) in instances.iter().enumerate() {
-                            terrain.draw_piece(
-                                &mut encoder,
-                                &cv,
-                                &dv,
-                                &batch,
-                                atlases[command(i).atlas_slot],
-                                &buffer,
-                                instance,
-                                command(i),
-                                tactical,
-                            );
-                        }
-                    }
-                    let reads = [
-                        gpu.read(&mut encoder, &color),
-                        gpu.read(&mut encoder, &depth),
-                    ];
-                    outputs.push(gpu.finish(encoder, &reads, size));
-                }
-                for (attachment, (first, second)) in outputs[0].iter().zip(&outputs[1]).enumerate()
-                {
-                    assert_eq!(first.len(), second.len());
-                    let mismatches = first
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .zip(second.as_chunks::<4>().0)
-                        .enumerate()
-                        .filter(|(_, (a, b))| a != b)
-                        .take(8)
-                        .collect::<Vec<_>>();
-                    assert!(
-                        mismatches.is_empty(),
-                        "{format:?}, {size:?}, {camera_pos:?}, zoom{zoom}, attachment{attachment}: {mismatches:?}"
-                    );
-                }
-                cases += 1;
-            }
-        }
-        let size = [64, 64];
-        batch.write_camera(&gpu.queue, camera(size));
-        let color = gpu.target(size, format);
-        let cv = color.create_view(&Default::default());
-        let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
-        let dv = depth.create_view(&Default::default());
-        terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        clear(
-            &mut encoder,
-            &cv,
-            &dv,
-            65535,
-            wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-        );
-        let stats = terrain.draw_span(
-            &mut encoder,
-            &cv,
-            &dv,
-            &batch,
-            |slot| atlases.get(slot).copied(),
-            &buffer,
-            &instances,
-            [
-                terrain_command(0, TerrainPiece::Body),
-                terrain_command(1, TerrainPiece::Shadow),
-            ],
-            [10, 10, 0, 0],
-        );
-        assert_eq!(stats, Default::default(), "empty clip submits no passes");
-        let reads = [
-            gpu.read(&mut encoder, &color),
-            gpu.read(&mut encoder, &depth),
-        ];
-        let output = gpu.finish(encoder, &reads, size);
-        assert!(
-            output[0]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|p| *p == encoded(0xffff, format))
-        );
-        assert!(
-            output[1]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|p| super::native_z::stored_z(f32::from_le_bytes(*p)) == 65535)
-        );
-    }
-    eprintln!(
-        "Mixed Terrain/Bullet batching: {cases} multi-wave/page/source/target/camera cases matched sequential color+depth in both target formats; empty clips preserved"
-    );
-}
-
-#[test]
-#[ignore = "requires GPU; overlapping read-write edits replayed inside waves"]
-fn production_replayed_wave_edits_match_one_pass_each() {
-    let gpu = Gpu::new();
-    for format in [
-        wgpu::TextureFormat::Bgra8UnormSrgb,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-    ] {
-        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-        let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-        // Replays and strict waves alone, as on an adapter without the live
-        // depth test; `terrain` draws what still needs two waves against it.
-        let mut waves_only = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-        waves_only.disable_depth_tested_edits();
-        // Pages of a texel per pixel with source holes; the second draws
-        // other colours.
-        let indices: Vec<u8> = (0..256u32)
-            .map(|i| if i % 7 == 3 { 0 } else { 1 + (i % 4) as u8 })
-            .collect();
-        let page = |green: u8| {
-            let rgba: Vec<u8> = indices
-                .iter()
-                .flat_map(|&i| [40 * i, green, 255 - 50 * i, 255])
-                .collect();
-            batch.create_texture_on_device(&gpu.device, &gpu.queue, &rgba, 16, 16, Some(&indices))
-        };
-        let pages = [page(30), page(200)];
-        // Overlapping bodies and shadows with varied Z, more of them than a
-        // window or a tile's list holds. A compat body before shadows, a
-        // second page and a fractional quad each send their later overlaps to
-        // another wave.
-        let mut instances = Vec::new();
-        let mut commands = Vec::new();
-        for i in 0..150u32 {
-            let position = [(i * 5 % 23) as f32, (i * 3 % 17) as f32];
-            let mut instance = sprite(position, [16.0; 2], (i * 13 % 29) as f32 - 14.0);
-            if i == 9 {
-                instance.palette_light = Default::default();
-            }
-            if i == 30 {
-                instance.position[0] += 0.5;
-            }
-            instances.push(instance);
-            commands.push(DestinationEditCommand {
-                index: i,
-                piece: if i % 3 == 1 {
-                    TerrainPiece::Shadow
-                } else {
-                    TerrainPiece::Body
-                },
-                render_z: RenderZPolicy::ReadWrite,
-                atlas_slot: usize::from(i == 20),
-            });
-        }
-        let buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Replayed wave inputs"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let size = [48, 40];
-        let tactical = [1, 2, size[0] - 3, size[1] - 4];
-        let mut waves = Vec::new();
-        for (camera_pos, zoom) in [
-            ([0., 0.], 1.),
-            ([3., -2.], 1.),
-            ([0.5, 0.25], 1.),
-            ([1., 1.], 1.25),
-        ] {
-            let mut camera = camera(size);
-            camera.camera_pos = camera_pos;
-            camera.zoom = zoom;
-            batch.write_camera(&gpu.queue, camera);
-            let mut outputs = Vec::new();
-            for mode in ["serial", "waves", "depth-tested"] {
-                let terrain = if mode == "waves" {
-                    &mut waves_only
-                } else {
-                    &mut terrain
-                };
-                let color = gpu.target(size, format);
-                let cv = color.create_view(&Default::default());
-                let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
-                let dv = depth.create_view(&Default::default());
-                terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
-                let mut encoder = gpu.device.create_command_encoder(&Default::default());
-                clear(
-                    &mut encoder,
-                    &cv,
-                    &dv,
-                    32760,
-                    wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                );
-                if mode != "serial" {
-                    let stats = terrain.draw_span(
-                        &mut encoder,
-                        &cv,
-                        &dv,
-                        &batch,
-                        |slot| pages.get(slot),
-                        &buffer,
-                        &instances,
-                        commands.iter().copied(),
-                        tactical,
-                    );
-                    if mode == "waves" {
-                        waves.push(stats.waves);
-                    } else {
-                        assert_eq!(stats.waves, 1, "{stats:?}");
-                    }
-                } else {
-                    for (instance, &command) in instances.iter().zip(&commands) {
-                        terrain.draw_piece(
-                            &mut encoder,
-                            &cv,
-                            &dv,
-                            &batch,
-                            &pages[command.atlas_slot],
-                            &buffer,
-                            instance,
-                            command,
-                            tactical,
-                        );
-                    }
-                }
-                let reads = [
-                    gpu.read(&mut encoder, &color),
-                    gpu.read(&mut encoder, &depth),
-                ];
-                outputs.push(gpu.finish(encoder, &reads, size));
-            }
-            for (mode, scheduled) in ["waves", "depth-tested"].iter().zip(&outputs[1..]) {
-                for (attachment, (serial, batched)) in outputs[0].iter().zip(scheduled).enumerate()
-                {
-                    let mismatches = serial
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .zip(batched.as_chunks::<4>().0)
-                        .enumerate()
-                        .filter(|(_, (a, b))| a != b)
-                        .take(8)
-                        .collect::<Vec<_>>();
-                    assert!(
-                        mismatches.is_empty(),
-                        "{mode}, {format:?}, {camera_pos:?}, zoom {zoom}, attachment {attachment}: {mismatches:?}"
-                    );
-                }
-            }
-        }
-        // Whole-pixel cameras at zoom 1 replay; the others keep strict waves.
-        assert!(
-            waves[0] * 4 < waves[2] && waves[1] * 4 < waves[2],
-            "waves {waves:?}"
-        );
-    }
-}
-
-pub(crate) fn seed_depth(
+pub fn seed_depth(
     gpu: &Gpu,
     encoder: &mut wgpu::CommandEncoder,
     depth: &wgpu::TextureView,
@@ -1825,7 +1110,7 @@ pub(crate) fn seed_depth(
 
 /// Prepare arbitrary native destination Z words, without passing through any
 /// renderer admission logic under test. This shader only writes fixture data.
-pub(crate) fn seed_depth_grid(
+pub fn seed_depth_grid(
     gpu: &Gpu,
     encoder: &mut wgpu::CommandEncoder,
     depth: &wgpu::TextureView,
@@ -1922,12 +1207,7 @@ fn retail_pips2_centered_strip_preserves_native_frames_palette_and_scissor() {
 
     let root = std::env::var("RA2_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            crate::util::config::GameConfig::load()
-                .unwrap()
-                .paths
-                .ra2_dir
-        });
+        .unwrap_or_else(|_| crate::test_fixture::game_config().unwrap().paths.ra2_dir);
     let assets = AssetManager::new(&root, MediaArchiveMode::STOCK_DIGITAL).unwrap();
     let shp = ShpFile::from_bytes(&assets.get("pips2.shp").unwrap()).unwrap();
     let palette = Palette::from_bytes(&assets.get("palette.pal").unwrap()).unwrap();
@@ -2008,11 +1288,8 @@ fn retail_pips2_centered_strip_preserves_native_frames_palette_and_scissor() {
             {
                 // The production status path is named no_depth but uses its
                 // real LessEqual/write attachment. Keep its camera and shader.
-                let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                    &mut encoder,
-                    &cv,
-                    &dv,
-                );
+                let mut pass =
+                    crate::render::main_pass::begin_main_load_pass(&mut encoder, &cv, &dv);
                 pass.set_scissor_rect(clip[0], clip[1], clip[2], clip[3]);
                 batch.draw_with_buffer_no_depth(&mut pass, strip.texture(), buffer, count);
             }
@@ -2065,7 +1342,7 @@ fn retail_pips2_centered_strip_preserves_native_frames_palette_and_scissor() {
 
 /// Compare losslessly captured native RGB565/Z runs with both GPU attachments.
 /// Shared by terrain, bridge and ordinary Cell caller witnesses.
-pub(crate) fn assert_native_color_and_depth(
+pub fn assert_native_color_and_depth(
     output: &[Vec<u8>],
     row: &serde_json::Value,
     format: wgpu::TextureFormat,
@@ -2133,11 +1410,7 @@ fn recorded_uploads_reach_the_passes_after_them_frame_after_frame() {
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
         );
         {
-            let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                &mut encoder,
-                &cv,
-                &dv,
-            );
+            let mut pass = crate::render::main_pass::begin_main_load_pass(&mut encoder, &cv, &dv);
             let (buffer, drawn) = pool.get("recorded").unwrap();
             assert_eq!(drawn, count as u32);
             batch.draw_with_buffer_no_depth(&mut pass, &atlas, buffer, drawn);

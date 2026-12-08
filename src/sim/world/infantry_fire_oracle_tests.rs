@@ -84,21 +84,21 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     row["rng_before"] = case["rng_initial"].clone();
     let mut fixture = SuppliedFootFixture::new(&row, rules);
     install_recorded_cell_coordinates(&mut fixture);
-    let actor = fixture
+    let (actor, stage) = fixture
         .sim
         .substrate
         .entities
-        .get_mut(fixture.actor)
+        .get_mut_with_stage(fixture.actor)
         .unwrap();
     let before = &case["actor_before"];
     let words = &before["stage_timer_words"];
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
+    *stage = StageClass::from_native_fixture(
         signed(&before["frame_f8"]),
         signed(&before["stage_changed_fc"]) as u8,
         CdTimer::from_raw(signed(&words[0]), signed(&words[2])),
         signed(&words[3]),
         signed(&words[4]),
-    ));
+    );
     actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
         signed(&before["rearm_timer_words"][0]),
         signed(&before["rearm_timer_words"][2]),
@@ -154,7 +154,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         let cell = &pose["cell_after"];
         let x = signed(&cell["cell"][0]) as i16;
         let y = signed(&cell["cell"][1]) as i16;
-        let terrain = fixture.sim.resolved_terrain.as_mut().unwrap();
+        let terrain = fixture.sim.map.resolved_terrain.as_mut().unwrap();
         let identity = terrain.native_cell_identity((x, y));
         terrain.write_native_cell_flags(identity, cell["flags"].as_u64().unwrap() as u32);
         let occupants = fixture
@@ -178,7 +178,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
 fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
     let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
     let leaf = actor.mission_leaf.as_infantry().unwrap();
-    let stage = actor.native_stage();
+    let stage = fixture.sim.substrate.entities.stage(fixture.actor).unwrap();
     let words = &expected["stage_timer_words"];
     let position = position_world_coord(&actor.position);
     assert_eq!(
@@ -235,7 +235,12 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: status"
     );
     assert_eq!(
-        actor.mission.ai_counter(),
+        fixture
+            .sim
+            .substrate
+            .entities
+            .mission_ai_counter(fixture.actor)
+            .unwrap(),
         signed(&expected["mission_visit"]) as u32,
         "{name}: visits"
     );
@@ -286,10 +291,16 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         ),
         "{name}: rearm"
     );
+    let scan = fixture
+        .sim
+        .substrate
+        .entities
+        .passive_scan(actor.stable_id())
+        .unwrap();
     assert_eq!(
         (
-            actor.passive_scan.timer().start_frame() as i32,
-            actor.passive_scan.timer().duration() as i32
+            scan.timer().start_frame() as i32,
+            scan.timer().duration() as i32
         ),
         (
             signed(&expected["targeting_timer_words"][0]),
@@ -351,7 +362,19 @@ fn command_attack(fixture: &mut SuppliedFootFixture, case: &Value, rules: &RuleS
 fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &RuleSet) -> i32 {
     let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
     FireSubject {
-        world: &fixture.sim,
+        occupancy: &fixture.sim.substrate.occupancy,
+        entities: &fixture.sim.substrate.entities,
+        bombs: &fixture.sim.bombs,
+        voxel_anims: &fixture.sim.substrate.voxel_anims,
+        interner: &fixture.sim.interner,
+        terrain_objects: &fixture.sim.terrain_objects,
+        session: &fixture.sim.session,
+        alliances: &fixture.sim.house_alliances,
+        active_wave_links: &fixture.sim.active_wave_links,
+        houses: &fixture.sim.houses,
+        terrain: fixture.sim.map.resolved_terrain.as_ref(),
+        overlays: fixture.sim.map.overlay_grid.as_ref(),
+        power_states: &fixture.sim.power_states,
         rules,
         fog: None,
         firer: actor,
@@ -507,7 +530,7 @@ fn emission_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             signed(&cell["cell"][0]) as u16,
             signed(&cell["cell"][1]) as u16,
         );
-        let terrain = fixture.sim.resolved_terrain.as_mut().unwrap();
+        let terrain = fixture.sim.map.resolved_terrain.as_mut().unwrap();
         let identity = terrain.native_cell_identity((x as i16, y as i16));
         terrain.write_native_cell_flags(identity, cell["flags"].as_u64().unwrap() as u32);
         // The original controls alter XYZ/OnBridge AFTER ground registration.
@@ -1081,7 +1104,7 @@ fn original_whole_ai_shot_dynamic_logic_damage_and_deferred_lifetimes_match_nati
             );
             // The original caller increments A8ED84 before725C70. Object AI
             // and both clocks saw the previous absolute frame throughout.
-            let session = &mut *fixture.sim.session;
+            let session = &mut fixture.sim.session;
             session.set_binary_frame_for_test(session.binary_frame() + 1);
             fixture.sim.process_pending_delete_with(
                 &rules,

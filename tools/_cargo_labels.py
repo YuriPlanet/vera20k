@@ -95,7 +95,7 @@ def _finish_receipt(path: Path | None, volume: Path | None, receipt: dict):
         receipt['errors'].append(f'Cannot persist final retirement receipt: {error}')
 
 def _inventory(store: Path, label: str):
-    from tools.cargo_run import _label_path, preserved_artifact, preserved_manifest
+    from tools.cargo_run import TERRAIN_SIDECAR, _label_path, preserved_artifact, preserved_manifest
     manifest = _label_path(store.parent.resolve(), f'{store.name}/artifacts/{label}/manifest.json')
     verified = {manifest: _identity(manifest)}
     directory, _, artifacts = preserved_manifest(store, label)
@@ -112,6 +112,17 @@ def _inventory(store: Path, label: str):
             raise ValueError(f'Duplicate/overlapping saved artifact: {path}')
         expected.add(path)
         paths.append(path)
+    # The runner copies these files beside each executable without a manifest
+    # entry. Include each Terrain directory once, even if executables share it.
+    for sidecar in sorted({path.parent / 'Terrain' for path in paths}):
+        for name in TERRAIN_SIDECAR:
+            candidate = sidecar / name
+            if candidate in expected or not candidate.is_file():
+                continue
+            extra = _label_path(directory, candidate.relative_to(directory).as_posix())
+            verified[extra] = _identity(extra)
+            expected.add(extra)
+            paths.append(extra)
     allowed_dirs = {directory}
     for path in expected:
         allowed_dirs.update(parent for parent in path.parents if parent.is_relative_to(directory))
@@ -257,6 +268,17 @@ def _reference(value: dict):
         raise ValueError(f'Evidence reference changed or SHA mismatch: {path}')
     return path, before
 
+# A `vera20k_<name>` crate path segment in a legacy-mangled symbol.
+_ENGINE_CRATE_SYMBOL = re.compile(r'(?<![0-9])[1-9][0-9]vera20k_[a-z0-9_]+')
+
+
+def _test_packages() -> list[str]:
+    """The workspace packages whose library tests the runner records: those of
+    this checkout's workspace that list test groups."""
+    from tools.group_tests import manifests
+    return list(manifests(Path(__file__).resolve().parents[1]))
+
+
 def _libtest(binary: Path) -> set[Path]:
     """Inspect, never execute, an unstripped native Rust VERA libtest.
 
@@ -281,9 +303,10 @@ def _libtest(binary: Path) -> set[Path]:
         for line in lines:
             name = line.strip()
             harness |= ('4test' in name and 'test_main_static' in name)
-            # Legacy mangling prefixes each path segment with its length:
-            # the client crate `vera20k` or the engine crate `vera20k_core`.
-            tests |= (('7vera20k' in name or '12vera20k_core' in name) and '5tests' in name)
+            # Legacy mangling prefixes each path segment with its length: the
+            # client crate `vera20k` or a `vera20k_<name>` engine crate.
+            tests |= (('7vera20k' in name or _ENGINE_CRATE_SYMBOL.search(name) is not None)
+                      and '5tests' in name)
         if not harness or not tests:
             raise ValueError(f'Cannot identify VERA Rust libtest symbols: {binary}')
     _stream(command, symbols)
@@ -320,7 +343,8 @@ def _replacement(store: Path, root: Path, value: dict):
             or not isinstance(command, list) or command[:2] != ['cargo', 'test']
             or '--lib' not in command or '--no-run' not in command
             or '-p' not in command
-            or command[command.index('-p') + 1:command.index('-p') + 2] not in (['vera20k'], ['vera20k-core'])):
+            or command[command.index('-p') + 1:command.index('-p') + 2] not in [[name] for name in
+                                                                              _test_packages()]):
         raise ValueError('Replacement is not a recorded same-checkout VERA libtest build')
     directory, target, artifacts = preserved_manifest(store, value['label'])
     matches = [entry for entry in artifacts if entry['file'] == value['file']]

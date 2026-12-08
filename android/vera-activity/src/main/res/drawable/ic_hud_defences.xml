@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RA2 Defences production tab icon (adapted from ra2-defense.svg). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M465.6 -854L185.6 -744.8C170 -738.8 160 -724 160 -707.6V-512C160 -314 294.4 -133.6 469.2 -90.4C476.4 -88.8 483.6 -88.8 490.8 -90.4C665.6 -133.6 800 -314 800 -512V-707.6C800 -724 790 -738.8 774.4 -744.8L494.4 -854C485.2 -857.6 474.8 -857.6 465.6 -854Z" />
+    </group>
+</vector>

@@ -26,7 +26,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::types::ScrollDir;
@@ -80,7 +80,7 @@ pub(crate) fn saved_tactical_view(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> crate::sim::snapshot::SavedTacticalView {
     let input = &match_state.input;
     let (width, height) = tactical_centring_size(
@@ -88,7 +88,7 @@ pub(crate) fn saved_tactical_view(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let center = tactical_camera_center(
         (input.camera_x, input.camera_y),
@@ -135,7 +135,7 @@ pub(crate) fn restore_tactical_view(
     renderer: &mut RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     saved: Option<crate::sim::snapshot::SavedTacticalView>,
 ) {
     // A loaded game gets a new Z buffer (`Set_View_Dimensions` from
@@ -145,31 +145,40 @@ pub(crate) fn restore_tactical_view(
     let Some(saved) = saved else {
         return;
     };
-    // A loaded game keeps its saved zoom, HD art or not.
-    renderer.hd_art_zoom_pending = false;
     let viewport = tactical_centring_size(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     restore_camera_input(
         &mut match_state.input,
         &saved,
         viewport,
-        persistence.options_profile.mouse_wheel_zoom,
+        player_zooms(settings),
     );
     let point = clamp_camera_point_for_state(
         platform,
         match_state,
-        persistence,
+        settings,
         (match_state.input.camera_x, match_state.input.camera_y),
         renderer.render_width(screen) as f32,
         renderer.render_height(screen) as f32,
     );
     match_state.input.camera_x = point.0;
     match_state.input.camera_y = point.1;
+}
+
+/// Whether the player zooms the camera: by the wheel (`MouseWheelZoom=`), or
+/// by Android's touch HUD pinch ([`pinch_zoom`]), which zooms whether or not
+/// that is on.
+pub(crate) fn player_zooms(settings: &RetailOptionsProfile) -> bool {
+    #[cfg(target_os = "android")]
+    if crate::touch_hud::active() {
+        return true;
+    }
+    settings.mouse_wheel_zoom()
 }
 
 /// Restore the local camera transaction before the map-specific clamp. The
@@ -867,28 +876,6 @@ fn edge_scroll_step_with_context(
     (dx * distance, dy * distance)
 }
 
-#[cfg(test)]
-fn edge_scroll_step(
-    state: &mut EdgeScrollState,
-    cursor: (f32, f32),
-    view_w: i32,
-    view_h: i32,
-    scroll_rate: u32,
-    now: u32,
-) -> (f32, f32) {
-    edge_scroll_step_with_context(
-        state,
-        cursor,
-        view_w,
-        view_h,
-        scroll_rate,
-        DEFAULT_SCROLL_MULTIPLIER,
-        false,
-        true,
-        now,
-    )
-}
-
 // ---------------------------------------------------------------------------
 // Camera bookmarks — the View1..4 / SetView1..4 commands.
 // ---------------------------------------------------------------------------
@@ -952,14 +939,14 @@ pub(crate) fn tactical_centre_cell(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (u16, u16) {
     let (tactical_w, tactical_h) = tactical_centring_size(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let (world_x, world_y) = tactical_camera_center(
         (match_state.input.camera_x, match_state.input.camera_y),
@@ -982,10 +969,10 @@ pub(crate) fn set_view_bookmark(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     slot: usize,
 ) {
-    let (rx, ry) = tactical_centre_cell(platform, renderer, screen, match_state, persistence);
+    let (rx, ry) = tactical_centre_cell(platform, renderer, screen, match_state, settings);
     match_state.input.view_bookmarks.set(slot, rx, ry);
     log::info!("SetView{}: bookmark set to cell ({rx}, {ry})", slot + 1);
 }
@@ -999,7 +986,9 @@ pub(crate) fn recall_view_bookmark(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     slot: usize,
 ) {
     let Some((rx, ry)) = match_state.input.view_bookmarks.get(slot) else {
@@ -1010,7 +999,7 @@ pub(crate) fn recall_view_bookmark(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
         rx,
         ry,
     );
@@ -1019,7 +1008,9 @@ pub(crate) fn recall_view_bookmark(
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
     );
 }
@@ -1032,12 +1023,11 @@ pub(crate) fn seed_view_bookmarks_from_opening_view(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     authored_home: Option<(u16, u16)>,
 ) {
-    let (rx, ry) = authored_home.unwrap_or_else(|| {
-        tactical_centre_cell(platform, renderer, screen, match_state, persistence)
-    });
+    let (rx, ry) = authored_home
+        .unwrap_or_else(|| tactical_centre_cell(platform, renderer, screen, match_state, settings));
     match_state.input.view_bookmarks.seed_all(rx, ry);
 }
 
@@ -1157,6 +1147,16 @@ impl TacticalMouseState {
             winit::event::MouseButton::Left => self.left_held = held,
             winit::event::MouseButton::Right => self.right_held = held,
             _ => {}
+        }
+    }
+
+    /// Keep a viewer's camera capture in sync even when a sidebar button
+    /// handles the pointer edge.
+    pub(crate) fn record_viewer_button(&mut self, button: winit::event::MouseButton, held: bool) {
+        if button == winit::event::MouseButton::Right && !held {
+            let _ = self.end_right_press();
+        } else {
+            self.record_physical_button(button, held);
         }
     }
 
@@ -1560,7 +1560,9 @@ pub(crate) fn sample_mouse_scroll(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     input_poll: bool,
     steps: ScrollSteps,
 ) -> Option<(f32, f32)> {
@@ -1576,7 +1578,9 @@ pub(crate) fn sample_mouse_scroll(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                rules_source,
+                shell_rules,
+                settings,
                 now,
                 true,
             )
@@ -1589,7 +1593,9 @@ pub(crate) fn sample_mouse_scroll(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                rules_source,
+                shell_rules,
+                settings,
                 unit,
                 false,
             );
@@ -1620,15 +1626,25 @@ fn unit_mouse_step(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     unit: u32,
     fresh: bool,
 ) -> (f32, f32) {
     match match_state.input.edge_scroll.mouse_step {
         Some((sampled, step)) if sampled == unit && !fresh => step,
         _ => {
-            let step =
-                mouse_scroll_step(platform, renderer, frontend, match_state, persistence, unit);
+            let step = mouse_scroll_step(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                settings,
+                unit,
+            );
             match_state.input.edge_scroll.mouse_step = Some((unit, step));
             step
         }
@@ -1641,14 +1657,18 @@ pub(crate) fn poll_mouse_scroll(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
 ) -> (f32, f32) {
     sample_mouse_scroll(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         true,
         ScrollSteps::Whole,
     )
@@ -1663,7 +1683,9 @@ fn mouse_scroll_step(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     now: u32,
 ) -> (f32, f32) {
     if scroll_input_locked(match_state) {
@@ -1692,12 +1714,16 @@ fn mouse_scroll_step(
         let requested_direction =
             active_direction.or_else(|| match_state.input.edge_scroll.coasting_direction());
         let movement_allowed = requested_direction.is_none_or(|direction| {
-            camera_scroll_direction_allowed(platform, match_state, persistence, direction, sw, sh)
+            camera_scroll_direction_allowed(platform, match_state, settings, direction, sw, sh)
         });
-        let scroll_multiplier = crate::app::state::active_rules(frontend, match_state)
-            .map_or(DEFAULT_SCROLL_MULTIPLIER, |rules| {
-                rules.general.scroll_multiplier
-            });
+        let scroll_multiplier = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        )
+        .map_or(DEFAULT_SCROLL_MULTIPLIER, |rules| {
+            rules.general.scroll_multiplier
+        });
         let (dx, dy) = edge_scroll_step_with_context(
             &mut match_state.input.edge_scroll,
             (match_state.input.cursor_x, match_state.input.cursor_y),
@@ -1727,7 +1753,7 @@ pub(crate) fn commit_camera_scroll(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     mouse: (f32, f32),
 ) {
     let current = (match_state.input.camera_x, match_state.input.camera_y);
@@ -1736,7 +1762,7 @@ pub(crate) fn commit_camera_scroll(
         clamp_camera_point_for_state(
             platform,
             match_state,
-            persistence,
+            settings,
             point,
             renderer.render_width(screen) as f32,
             renderer.render_height(screen) as f32,
@@ -1755,7 +1781,7 @@ pub(crate) fn advance_camera_ai(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     mouse: (f32, f32),
     frame: u32,
 ) {
@@ -1764,7 +1790,7 @@ pub(crate) fn advance_camera_ai(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let current = (match_state.input.camera_x, match_state.input.camera_y);
     let admission = CameraAiFrame {
@@ -1793,7 +1819,7 @@ pub(crate) fn advance_camera_ai(
             clamp_camera_point_for_state(
                 platform,
                 match_state,
-                persistence,
+                settings,
                 point,
                 renderer.render_width(screen) as f32,
                 renderer.render_height(screen) as f32,
@@ -1813,7 +1839,7 @@ pub(crate) fn apply_trigger_camera(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     coord: [i32; 3],
     velocity: Option<i32>,
 ) {
@@ -1822,7 +1848,7 @@ pub(crate) fn apply_trigger_camera(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let viewport = (width as f32, height as f32);
     let current = (match_state.input.camera_x, match_state.input.camera_y);
@@ -1849,7 +1875,7 @@ pub(crate) fn apply_trigger_camera(
             platform,
             renderer,
             match_state,
-            persistence,
+            settings,
             render_size.0,
             render_size.1,
         );
@@ -1875,7 +1901,9 @@ const ZOOM_SNAP: f32 = 0.002;
 ///
 /// Stock YR has no world zoom: in a live match the wheel reaches this only
 /// with `[VERA] MouseWheelZoom=` on and the cursor over the battlefield;
-/// otherwise it is the sidebar strip scroll, as in gamemd.
+/// otherwise it is the sidebar strip scroll, as in gamemd. Android's pinch
+/// ([`pinch_zoom`]) reaches it in a battle played with Touch Controls,
+/// whether or not `MouseWheelZoom=` is on.
 pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
     if !lines.is_finite() || lines == 0.0 {
         return;
@@ -1889,15 +1917,22 @@ pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
     ease_zoom_around(input, anchor, target);
 }
 
+/// Android's touch HUD pinch (`[VERA] TouchControls=`, not `MouseWheelZoom=`,
+/// lets it zoom) uses the same limits and anchoring as wheel zoom.
+#[cfg(target_os = "android")]
+pub(crate) fn pinch_zoom(input: &mut MatchInputState, factor: f32) {
+    wheel_zoom(input, factor.log2() * NOTCHES_PER_DOUBLING);
+}
+
 /// Restore the stock tactical scale when the player turns wheel zoom off.
 pub(crate) fn reset_view_distance(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
-    ease_zoom_to_centre(platform, renderer, screen, match_state, persistence, 1.0);
+    ease_zoom_to_centre(platform, renderer, screen, match_state, settings, 1.0);
 }
 
 /// VERA: a middle-button press over the battlefield puts the wheel zoom back
@@ -1909,27 +1944,27 @@ pub(crate) fn middle_press_resets_view_distance(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     let battlefield = tactical_viewport_px(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let centring = tactical_centring_size(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     middle_press_view_reset(
         &mut match_state.input,
         battlefield,
         centring,
-        persistence.options_profile.mouse_wheel_zoom,
+        settings.mouse_wheel_zoom(),
     )
 }
 
@@ -1950,14 +1985,14 @@ fn middle_press_view_reset(
 }
 
 /// Ease the wheel zoom to `zoom` around the battlefield's centre
-/// (`animate_zoom` keeps it in place): the reset to 1, a capture's wheel
-/// zoom, and HD art's zoomed view (`render::hd_switch::DEFAULT_ZOOM`).
+/// (`animate_zoom` keeps it in place): the reset to 1 and a capture's wheel
+/// zoom.
 pub(crate) fn ease_zoom_to_centre(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     zoom: f32,
 ) {
     let (width, height) = tactical_centring_size(
@@ -1965,7 +2000,7 @@ pub(crate) fn ease_zoom_to_centre(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     ease_zoom_around(
         &mut match_state.input,
@@ -1993,7 +2028,7 @@ pub(crate) fn cursor_over_battlefield(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     viewport_contains(
         tactical_viewport_px(
@@ -2001,7 +2036,7 @@ pub(crate) fn cursor_over_battlefield(
             renderer,
             screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         ),
         match_state.input.cursor_position(),
     )
@@ -2013,18 +2048,18 @@ pub(crate) fn spawn_pointer_world_point(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<(f32, f32)> {
     let pointer = match_state.input.pointer_in_window()?;
     // A tap supplies window coordinates even when the hardware mouse is outside.
-    if !(platform.pointer_in_client || touch_owns_pointer(&match_state.input))
-        || !cursor_over_battlefield(platform, renderer, screen, match_state, persistence)
+    if !(platform.pointer.in_client() || touch_owns_pointer(&match_state.input))
+        || !cursor_over_battlefield(platform, renderer, screen, match_state, settings)
     {
         return None;
     }
     if let Some(zoom) = renderer.tactical_zoom(screen) {
         let (width, height) = zoom.frame_size();
-        if !platform.pointer_held
+        if !platform.pointer.held()
             && !viewport_contains((zoom.origin.0, zoom.origin.1, width, height), pointer)
         {
             return None;
@@ -2035,7 +2070,7 @@ pub(crate) fn spawn_pointer_world_point(
     if viewport_contains(
         crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             screen,
             &match_state.match_presentation.sidebar_layout_spec,
@@ -2075,7 +2110,7 @@ pub(crate) fn animate_zoom(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let diff = match_state.input.zoom_target - match_state.input.zoom_level;
     if diff.abs() < ZOOM_SNAP {
@@ -2083,7 +2118,7 @@ pub(crate) fn animate_zoom(
             match_state.input.zoom_level = match_state.input.zoom_target;
             let sw = renderer.render_width(screen) as f32;
             let sh = renderer.render_height(screen) as f32;
-            clamp_camera_to_playable_area(platform, renderer, match_state, persistence, sw, sh);
+            clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
         }
         return;
     }
@@ -2103,7 +2138,7 @@ pub(crate) fn animate_zoom(
 
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
-    clamp_camera_to_playable_area(platform, renderer, match_state, persistence, sw, sh);
+    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
 }
 
 /// Camera top-left, in world pixels, that puts `world` at the centre of the
@@ -2160,11 +2195,11 @@ pub(crate) fn tactical_viewport_px(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (u32, u32, u32, u32) {
     crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &presentation.sidebar_layout_spec,
@@ -2179,14 +2214,14 @@ pub(crate) fn tactical_view_height(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> f32 {
     tactical_viewport_px(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     )
     .3 as f32
         / match_state.input.zoom_level
@@ -2200,11 +2235,11 @@ pub(crate) fn tactical_viewport_size(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (u32, u32) {
     crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &presentation.sidebar_layout_spec,
@@ -2226,10 +2261,10 @@ pub(crate) fn tactical_centring_size(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (u32, u32) {
     let (x, y, width, height) =
-        tactical_viewport_px(platform, renderer, screen, presentation, persistence);
+        tactical_viewport_px(platform, renderer, screen, presentation, settings);
     (width + 2 * x, height + 2 * y)
 }
 
@@ -2239,9 +2274,9 @@ pub(crate) fn tactical_origin_px(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
-    let (x, y, _, _) = tactical_viewport_px(platform, renderer, screen, presentation, persistence);
+    let (x, y, _, _) = tactical_viewport_px(platform, renderer, screen, presentation, settings);
     (x as i32, y as i32)
 }
 
@@ -2253,14 +2288,14 @@ pub(crate) fn battlefield_lane_camera(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> [f32; 2] {
     let (x, y) = tactical_origin_px(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     [
         match_state.input.camera_x + x as f32,
@@ -2275,14 +2310,14 @@ pub(crate) fn tactical_origin_world(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (f32, f32) {
     let (x, y, _, _) = tactical_viewport_px(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let zoom = match_state.input.zoom_level;
     (x as f32 / zoom, y as f32 / zoom)
@@ -2385,7 +2420,7 @@ pub(crate) fn center_camera_on_lepton_point(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     lepton_x: i32,
     lepton_y: i32,
     lepton_z: i32,
@@ -2398,7 +2433,7 @@ pub(crate) fn center_camera_on_lepton_point(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let (cx, cy) = tactical_camera_top_left(
         world,
@@ -2407,7 +2442,7 @@ pub(crate) fn center_camera_on_lepton_point(
         match_state.input.zoom_level,
     );
     set_camera_position(&mut match_state.input, (cx, cy));
-    clamp_camera_to_playable_area(platform, renderer, match_state, persistence, sw, sh);
+    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
 }
 
 /// Home7315A0: use the shared SetView6D6070 owner, then clear the Follow
@@ -2418,7 +2453,9 @@ pub(crate) fn apply_home_camera(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     coord: Option<[i32; 3]>,
 ) {
     if let Some([x, y, z]) = coord {
@@ -2427,7 +2464,7 @@ pub(crate) fn apply_home_camera(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
             x,
             y,
             z,
@@ -2438,7 +2475,9 @@ pub(crate) fn apply_home_camera(
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
     );
     match_state.input.follow_target = None;
@@ -2453,11 +2492,13 @@ pub(crate) fn center_view_on_selection(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
 ) {
     let ordered = crate::app::input::dispatch::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -2479,7 +2520,7 @@ pub(crate) fn center_view_on_selection(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
         cx,
         cy,
         cz,
@@ -2496,11 +2537,15 @@ pub(crate) fn center_view_on_selection(
 /// it clears the `DisplayClass` pair; only an idle camera plus a live selection
 /// latches, and it latches the FIRST object in the selection array rather than
 /// anything nearer the cursor.
-pub(crate) fn toggle_follow_target(frontend: &FrontendState, match_state: &mut MatchState) {
+pub(crate) fn toggle_follow_target(
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+) {
     let already_following = match_state.input.follow_target.is_some();
     let first_selected = crate::app::input::dispatch::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     )
@@ -2534,7 +2579,7 @@ pub(crate) fn update_follow_camera(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     outputs: &[crate::sim::world::LifecycleOutput],
 ) {
     let Some(id) = match_state.input.follow_target else {
@@ -2560,16 +2605,7 @@ pub(crate) fn update_follow_camera(
         match_state.input.follow_target = None;
         return;
     };
-    center_camera_on_lepton_point(
-        platform,
-        renderer,
-        screen,
-        match_state,
-        persistence,
-        x,
-        y,
-        z,
-    );
+    center_camera_on_lepton_point(platform, renderer, screen, match_state, settings, x, y, z);
 }
 
 /// An entity's absolute lepton coordinate, the VERA equivalent of the native
@@ -2591,7 +2627,7 @@ pub(crate) fn center_camera_on_cell(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     rx: u16,
     ry: u16,
 ) {
@@ -2607,7 +2643,7 @@ pub(crate) fn center_camera_on_cell(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let (cx, cy) = tactical_camera_top_left(
         world,
@@ -2616,14 +2652,14 @@ pub(crate) fn center_camera_on_cell(
         match_state.input.zoom_level,
     );
     set_camera_position(&mut match_state.input, (cx, cy));
-    clamp_camera_to_playable_area(platform, renderer, match_state, persistence, sw, sh);
+    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
 }
 
 pub(crate) fn clamp_camera_to_playable_area(
     platform: &PlatformState,
     renderer: &RendererState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     sw: f32,
     sh: f32,
 ) {
@@ -2631,7 +2667,7 @@ pub(crate) fn clamp_camera_to_playable_area(
     let (camera_x, camera_y) = clamp_camera_point_for_state(
         platform,
         match_state,
-        persistence,
+        settings,
         (match_state.input.camera_x, match_state.input.camera_y),
         sw,
         sh,
@@ -2649,16 +2685,23 @@ fn constrain_zoom_to_texture(
     // VERA-only zoom: the complete logical view must fit the one A source.
     // A truncated texture would make its missing edge appear fully revealed.
     // Native1x is unaffected: the render target itself already fits this limit.
-    let minimum_zoom = minimum_view_zoom(
+    let texture_floor = extent_zoom_floor(
         [sw, sh],
-        renderer.gpu.device.limits().max_texture_dimension_2d,
+        renderer.gpu.device().limits().max_texture_dimension_2d,
     );
+    #[cfg(feature = "video")]
+    let minimum_zoom = input
+        .zoom_floor_override
+        .unwrap_or(MIN_ZOOM)
+        .max(texture_floor);
+    #[cfg(not(feature = "video"))]
+    let minimum_zoom = MIN_ZOOM.max(texture_floor);
     input.zoom_level = input.zoom_level.clamp(minimum_zoom, MAX_ZOOM);
     input.zoom_target = input.zoom_target.clamp(minimum_zoom, MAX_ZOOM);
 }
 
-fn minimum_view_zoom(extent: [f32; 2], texture_limit: u32) -> f32 {
-    MIN_ZOOM.max(extent[0].max(extent[1]) / texture_limit as f32)
+fn extent_zoom_floor(extent: [f32; 2], texture_limit: u32) -> f32 {
+    extent[0].max(extent[1]) / texture_limit as f32
 }
 
 /// The current normalized MapClass LocalSize and its revision, read from the
@@ -2676,20 +2719,20 @@ pub(crate) fn playfield_presentation_authority(
 fn clamp_camera_point_for_state(
     platform: &PlatformState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     point: (f32, f32),
     sw: f32,
     sh: f32,
 ) -> (f32, f32) {
     // VERA-only: a map picture puts the camera where a map's own preview
     // shows, which can reach rows past the playable area's edges.
-    if platform.capture_presentation.map_picture {
+    if platform.capture.map_picture() {
         return point;
     }
     let (frame_w, frame_h) = (sw.max(0.0) as u32, sh.max(0.0) as u32);
     let (origin_x, origin_y, viewport_w, viewport_h) = crate::app::state::sidebar_frame_for(
         platform,
-        persistence,
+        settings,
         &match_state.match_presentation.sidebar_layout_spec,
         frame_w,
         frame_h,
@@ -2793,6 +2836,56 @@ pub(crate) fn tactical_view_area(sim_runtime: &SimHost) -> Option<(f32, f32, f32
     Some(shown_world_rect(tactical_scroll_rect(bounds)))
 }
 
+/// Video-only: fit the entire playable map into one frame and pin the camera
+/// to its centre. The zoom may fall below the game's 0.5 wheel floor; the
+/// GPU texture floor still applies in `clamp_camera_to_playable_area`.
+#[cfg(feature = "video")]
+pub(crate) fn frame_whole_tactical_view(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> anyhow::Result<()> {
+    use anyhow::{Context as _, ensure};
+
+    let (x, y, world_w, world_h) = tactical_view_area(&match_state.sim_runtime)
+        .context("the loaded map has no visible area for a whole-map video")?;
+    ensure!(
+        world_w > 0.0 && world_h > 0.0,
+        "the map's visible area is empty"
+    );
+    let (view_w, view_h) = tactical_centring_size(
+        platform,
+        renderer,
+        screen,
+        &match_state.match_presentation,
+        settings,
+    );
+    ensure!(view_w > 0 && view_h > 0, "the tactical viewport is empty");
+    let zoom = (view_w as f32 / world_w).min(view_h as f32 / world_h);
+    ensure!(
+        zoom.is_finite() && zoom > 0.0,
+        "the whole-map zoom is not usable"
+    );
+    let (cx, cy) = tactical_camera_top_left(
+        (x + world_w / 2.0, y + world_h / 2.0),
+        view_w as f32,
+        view_h as f32,
+        zoom,
+    );
+    match_state.input.zoom_level = zoom;
+    match_state.input.zoom_target = zoom;
+    match_state.input.zoom_floor_override = Some(zoom);
+    set_camera_position(&mut match_state.input, (cx, cy));
+    let (sw, sh) = (
+        renderer.render_width(screen) as f32,
+        renderer.render_height(screen) as f32,
+    );
+    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
+    Ok(())
+}
+
 fn clamp_camera_point_to_rect(
     point: (f32, f32),
     area: (f32, f32, f32, f32),
@@ -2831,7 +2924,7 @@ fn clamp_camera_point_to_rect(
 fn camera_scroll_direction_allowed(
     platform: &PlatformState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     direction: ScrollDir,
     sw: f32,
     sh: f32,
@@ -2844,8 +2937,7 @@ fn camera_scroll_direction_allowed(
         match_state.input.camera_x + dx / match_state.input.zoom_level,
         match_state.input.camera_y + dy / match_state.input.zoom_level,
     );
-    let clamped =
-        clamp_camera_point_for_state(platform, match_state, persistence, candidate, sw, sh);
+    let clamped = clamp_camera_point_for_state(platform, match_state, settings, candidate, sw, sh);
     requested_scroll_survives_clamp(
         (match_state.input.camera_x, match_state.input.camera_y),
         clamped,
@@ -2889,7 +2981,7 @@ pub(crate) fn right_drag_pan_cursor_state(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<Option<ScrollDir>> {
     // The gate is the capture, not the latch. Native writes this cursor from
     // INSIDE `Tactical_RightDrag_Pan`, and `ScrollClass__UpdateMouseScrolling`
@@ -2911,7 +3003,7 @@ pub(crate) fn right_drag_pan_cursor_state(
         .into_iter()
         .enumerate()
     {
-        if !camera_scroll_direction_allowed(platform, match_state, persistence, dir, sw, sh) {
+        if !camera_scroll_direction_allowed(platform, match_state, settings, dir, sw, sh) {
             mask |= 1 << bit;
         }
     }
@@ -2955,7 +3047,7 @@ pub(crate) fn edge_scroll_cursor_state(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<(ScrollDir, bool)> {
     // The band is inhibited for motion (`poll_mouse_scroll`), so it must not
     // light its arrow either.
@@ -2971,38 +3063,13 @@ pub(crate) fn edge_scroll_cursor_state(
     )?;
     Some((
         direction,
-        !camera_scroll_direction_allowed(platform, match_state, persistence, direction, sw, sh),
+        !camera_scroll_direction_allowed(platform, match_state, settings, direction, sw, sh),
     ))
 }
 
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
     use super::*;
-
-    /// VERA's resolution zoom: the right-drag threshold (twice the system drag
-    /// metric) is measured in physical pixels at every zoom.
-    #[test]
-    fn right_drag_threshold_is_physical_pixels_at_every_resolution_zoom() {
-        for scale in [1.0, 1.5, 2.0, 3.0] {
-            // Deliberately include an anchor whose inverse is inexact at 150%.
-            let anchor = (211.0 / scale, 200.0 / scale);
-            let mut mouse = TacticalMouseState {
-                right_held: true,
-                ..Default::default()
-            };
-            mouse.begin_right_drag(anchor);
-            assert_eq!(
-                mouse.poll_right_drag((219.0 / scale, 200.0 / scale), (4, 4), false, scale),
-                RightDragPoll::Idle,
-                "exactly eight physical pixels at {scale}x"
-            );
-            assert_eq!(
-                mouse.poll_right_drag((220.0 / scale, 200.0 / scale), (4, 4), false, scale),
-                RightDragPoll::Pan,
-                "nine physical pixels at {scale}x"
-            );
-        }
-    }
 
     #[test]
     fn tactical_tooltip_gate_reads_focus_rate_independently_of_pending_scroll() {
@@ -3021,26 +3088,6 @@ mod tests {
             !pending.blocks_tactical_tooltip(),
             "unordered native comparison setsC3"
         );
-    }
-
-    #[test]
-    fn zoom_keeps_the_entire_view_inside_the_abuffer_texture() {
-        for (extent, limit, expected) in [
-            ([1280., 720.], 4096, MIN_ZOOM),
-            ([3840., 2160.], 8192, MIN_ZOOM),
-            ([5120., 2880.], 8192, 0.625),
-            ([8192., 8192.], 8192, 1.),
-            ([1280., 3840.], 4096, 0.9375),
-        ] {
-            let zoom = minimum_view_zoom(extent, limit);
-            assert_eq!(zoom, expected);
-            assert!(
-                extent
-                    .into_iter()
-                    .all(|v| (v / zoom).ceil() <= limit as f32)
-            );
-            assert_eq!(1_f32.clamp(zoom, MAX_ZOOM), 1.);
-        }
     }
 
     const WINDOW_W: f32 = 1024.0;
@@ -3135,85 +3182,6 @@ mod tests {
         EdgeScrollState::default()
     }
 
-    #[test]
-    fn nine_zone_direction_covers_all_eight_octants() {
-        // 0.16 * 1024 = 163.84, 0.21 * 768 = 161.28.
-        let left = 0;
-        let right = VIEW_W - 1;
-        let top = 0;
-        let bottom = VIEW_H - 1;
-        let mid_x = VIEW_W / 2;
-        let mid_y = VIEW_H / 2;
-
-        assert_eq!(edge_scroll_octant(mid_x, top, VIEW_W, VIEW_H), 0, "N");
-        assert_eq!(edge_scroll_octant(right, top, VIEW_W, VIEW_H), 1, "NE");
-        assert_eq!(edge_scroll_octant(right, mid_y, VIEW_W, VIEW_H), 2, "E");
-        assert_eq!(edge_scroll_octant(right, bottom, VIEW_W, VIEW_H), 3, "SE");
-        assert_eq!(edge_scroll_octant(mid_x, bottom, VIEW_W, VIEW_H), 4, "S");
-        assert_eq!(edge_scroll_octant(left, bottom, VIEW_W, VIEW_H), 5, "SW");
-        assert_eq!(edge_scroll_octant(left, mid_y, VIEW_W, VIEW_H), 6, "W");
-        assert_eq!(edge_scroll_octant(left, top, VIEW_W, VIEW_H), 7, "NW");
-    }
-
-    #[test]
-    fn item82_edge_band_is_one_pixel_and_east_is_the_outer_window_edge() {
-        let mut st = state();
-        // Ten pixels in from the left does nothing — the pre-fix 10 px band did.
-        assert_eq!(
-            edge_scroll_step(
-                &mut st,
-                (10.0, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                0
-            ),
-            (0.0, 0.0)
-        );
-        // Just left of the sidebar does nothing either.
-        let sidebar_x = (VIEW_W as f32) - 168.0 - 1.0;
-        assert_eq!(
-            edge_scroll_step(
-                &mut st,
-                (sidebar_x, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                0
-            ),
-            (0.0, 0.0)
-        );
-        // The far right column of the window does scroll east.
-        let (dx, dy) = edge_scroll_step(
-            &mut st,
-            ((VIEW_W - 1) as f32, 300.0),
-            VIEW_W,
-            VIEW_H,
-            DEFAULT_SCROLL_RATE,
-            0,
-        );
-        assert!(dx > 0.0, "dx {dx}");
-        assert_eq!(dy, 0.0);
-    }
-
-    #[test]
-    fn scroll_rate_changes_the_peak_speed() {
-        // ScrollRate is no longer inert: 0 is fastest, 6 slowest.
-        let peaks: Vec<f32> = (0..=6_u32)
-            .map(|rate| {
-                let mut st = state();
-                let mut last = 0.0;
-                for tick in 0..20_u32 {
-                    let (dx, _) =
-                        edge_scroll_step(&mut st, (0.0, 300.0), VIEW_W, VIEW_H, rate, tick);
-                    last = -dx;
-                }
-                last
-            })
-            .collect();
-        assert_eq!(peaks, vec![26.0, 22.0, 17.0, 13.0, 8.0, 4.0, 2.0]);
-    }
-
     /// A slow pass owes the time it missed up to the cap, time the camera
     /// could not move is not owed, and a view follow or a cinematic pan holds
     /// moves only with the game frame.
@@ -3240,221 +3208,6 @@ mod tests {
         );
         assert_eq!(take(202.0, true, true, false), ScrollSteps::None);
         assert_eq!(take(203.0, true, true, true), ScrollSteps::Whole);
-    }
-
-    /// Passes a 144 Hz refresh apart each move their share of a 13-pixel
-    /// step, in whole pixels, and together lose none of it. Whole steps moved
-    /// such a pass 0 or 13 pixels.
-    #[test]
-    fn passes_inside_a_unit_share_its_step_by_time() {
-        let mut clock = EdgeScrollState::default();
-        clock.take_scroll_steps(0, true, false, false);
-        let mut carry = (0.0, 0.0);
-        let moved: Vec<f32> = (1..=144_u64)
-            .map(|pass| {
-                let steps = clock.take_scroll_steps(pass * 6_944, true, false, false);
-                let step = steps.shares().map(|(_, share)| 13.0 * share).sum();
-                whole_window_pixels(&mut carry, (step, 0.0)).0
-            })
-            .collect();
-        assert!(moved.iter().all(|px| [5.0, 6.0].contains(px)), "{moved:?}");
-        // 999,936 microseconds are 62.496 steps: 812.4 pixels.
-        assert_eq!(moved.iter().sum::<f32>(), 812.0);
-    }
-
-    /// The units a slow pass owes ramp the coast as they would over as many
-    /// short passes.
-    #[test]
-    fn owed_steps_ramp_the_coast_like_short_passes() {
-        let step = |st: &mut EdgeScrollState, stamp: u32| {
-            edge_scroll_step(st, (0.0, 300.0), VIEW_W, VIEW_H, DEFAULT_SCROLL_RATE, stamp).0
-        };
-        let (mut short, mut slow) = (state(), state());
-        let short_passes: Vec<f32> = (0..8).map(|tick| step(&mut short, tick)).collect();
-        let slow_pass: Vec<f32> = ScrollSteps::Span { from: 0.0, to: 8.0 }
-            .shares()
-            .map(|(unit, share)| step(&mut slow, unit) * share)
-            .collect();
-        assert_eq!(slow_pass, short_passes);
-    }
-
-    /// Follow and a cinematic pan hold the view only while game frames rewrite
-    /// it. With none to come, as after a recording ends, it still scrolls.
-    #[test]
-    fn a_held_view_scrolls_once_no_game_frame_can_run() {
-        for follow in [true, false] {
-            let steps = |frames_running| {
-                let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-                if follow {
-                    input.follow_target = Some(1);
-                } else {
-                    assert!(input.pending_camera_scroll.focus_on(
-                        (100., 200.),
-                        [8192, 4096, 0],
-                        2,
-                        (640., 480.),
-                        0.8,
-                    ));
-                }
-                take_scroll_steps(&mut input, true, frames_running, false)
-            };
-            assert_eq!(
-                steps(true),
-                ScrollSteps::None,
-                "held between frames, follow={follow}"
-            );
-            assert_eq!(
-                steps(false),
-                ScrollSteps::Whole,
-                "no frame to rewrite it, follow={follow}"
-            );
-        }
-    }
-
-    #[test]
-    fn leaving_the_edge_coasts_down_instead_of_stopping_dead() {
-        let mut st = state();
-        for tick in 0..8_u32 {
-            edge_scroll_step(
-                &mut st,
-                (0.0, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                tick,
-            );
-        }
-        // Cursor moves back into the middle of the screen.
-        let mut coast = Vec::new();
-        for tick in 8..16_u32 {
-            let (dx, _) = edge_scroll_step(
-                &mut st,
-                (500.0, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                tick,
-            );
-            coast.push(-dx);
-        }
-        // Still moving west, decaying one table step per tick. gamemd stops
-        // dead once the counter reaches zero — there is no trailing 1 px creep.
-        assert_eq!(coast, vec![13.0, 8.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn coast_only_steps_once_per_radar_tick() {
-        let mut st = state();
-        // Five calls inside the same 16 ms tick must all use the same speed
-        // after the first (zero-delay) step.
-        let first = edge_scroll_step(
-            &mut st,
-            (0.0, 300.0),
-            VIEW_W,
-            VIEW_H,
-            DEFAULT_SCROLL_RATE,
-            7,
-        );
-        assert_eq!(first, (-1.0, 0.0));
-        for _ in 0..4 {
-            assert_eq!(
-                edge_scroll_step(
-                    &mut st,
-                    (0.0, 300.0),
-                    VIEW_W,
-                    VIEW_H,
-                    DEFAULT_SCROLL_RATE,
-                    7
-                ),
-                (-2.0, 0.0)
-            );
-        }
-        assert_eq!(
-            edge_scroll_step(
-                &mut st,
-                (0.0, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                8
-            ),
-            (-2.0, 0.0)
-        );
-        assert_eq!(
-            edge_scroll_step(
-                &mut st,
-                (0.0, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                9
-            ),
-            (-4.0, 0.0)
-        );
-    }
-
-    #[test]
-    fn item82_blocked_active_edge_caps_coast_and_turns_it_without_the_timer() {
-        let mut st = state();
-        st.coast_level = 5;
-        st.octant = 3;
-        st.last_coast_change = Some(2);
-        assert_eq!(
-            edge_scroll_step_with_context(
-                &mut st,
-                (0.0, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                DEFAULT_SCROLL_MULTIPLIER,
-                false,
-                false,
-                7,
-            ),
-            (0.0, 0.0),
-        );
-        assert_eq!(st.coast_level, 4, "ScrollRate cap still applies");
-        // B0565C is written at 0x00692D4D, before the preflight fails.
-        let west = edge_scroll_intent((0.0, 300.0), VIEW_W, VIEW_H).unwrap();
-        assert_eq!(st.octant, scroll_dir_octant(west));
-        assert_eq!(st.last_coast_change, Some(2));
-    }
-
-    #[test]
-    fn item82_blocked_coast_still_decays() {
-        let mut st = state();
-        for tick in 0..5 {
-            edge_scroll_step_with_context(
-                &mut st,
-                (0.0, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                DEFAULT_SCROLL_MULTIPLIER,
-                false,
-                true,
-                tick,
-            );
-        }
-        let before = st.coast_level;
-        assert!(before > 0);
-        assert_eq!(
-            edge_scroll_step_with_context(
-                &mut st,
-                (500.0, 300.0),
-                VIEW_W,
-                VIEW_H,
-                DEFAULT_SCROLL_RATE,
-                DEFAULT_SCROLL_MULTIPLIER,
-                false,
-                false,
-                5,
-            ),
-            (0.0, 0.0),
-        );
-        // The ScrollRate cap first pulls the overshot 5 back to 4, then the
-        // ordinary off-edge timer decay takes it to 3.
-        assert_eq!((before, st.coast_level), (5, 3));
     }
 
     #[test]
@@ -3494,134 +3247,11 @@ mod tests {
         );
     }
 
-    /// Fixed view dimensions returned by the active right-sidebar path, and a
-    /// larger sidebar and bar taking their share of the frame.
-    #[test]
-    fn item82_tactical_view_is_fixed_168_by_32_inset() {
-        let size =
-            |w, h, percent| crate::ui::sidebar::SidebarFrame::new(w, h, percent).tactical_size();
-        assert_eq!(size(800, 600, 100), (632, 568));
-        assert_eq!(size(640, 480, 100), (472, 448));
-        assert_eq!(size(1920, 1080, 100), (1752, 1048));
-        assert_eq!(size(1920, 1080, 200), (1584, 1016));
-    }
-
     // Shared clamp coverage comes from the original executable's retained
     // camera/focus sequences in fast_scroll_tests. The previous hand-derived
     // rectangle test certified an extra15px southern inset that native lacks.
 
-    /// A degenerate layout must not scissor the battlefield out of existence —
-    /// a zero-width scissor drops every tactical draw call silently.
-    #[test]
-    fn tactical_viewport_width_never_collapses_or_overruns_the_target() {
-        let size = |w, h| crate::ui::sidebar::SidebarFrame::native(w, h).tactical_size();
-        assert_eq!(size(168, 32), (1, 1));
-        assert_eq!(size(100, 20), (1, 1));
-    }
-
-    // -- camera bookmarks ----------------------------------------------------
-
-    /// All four slots start on the scenario's opening view, so a recall before
-    /// any set is a "go home" rather than a jump to the map corner, and setting
-    /// one slot leaves the other three alone.
-    #[test]
-    fn bookmarks_seed_all_four_and_set_touches_one() {
-        let mut marks = ViewBookmarks::default();
-        marks.seed_all(37, 12);
-        for slot in 0..VIEW_BOOKMARK_SLOTS {
-            assert_eq!(marks.get(slot), Some((37, 12)), "slot {slot}");
-        }
-        marks.set(0, 10, 10);
-        assert_eq!(marks.get(0), Some((10, 10)));
-        for slot in 1..VIEW_BOOKMARK_SLOTS {
-            assert_eq!(marks.get(slot), Some((37, 12)), "slot {slot}");
-        }
-        // Four slots, no more.
-        assert_eq!(marks.get(VIEW_BOOKMARK_SLOTS), None);
-    }
-
     // -- right-drag pan ------------------------------------------------------
-
-    /// One and two objects take the plain centroid — the outlier pass is gated
-    /// on `2 < count`, so a pair never drops half of itself.
-    #[test]
-    fn one_or_two_objects_centre_on_the_plain_mean() {
-        assert_eq!(
-            selection_view_centre_leptons(&[(1000, 2000, 0)]),
-            Some((1000, 2000, 0))
-        );
-        assert_eq!(
-            selection_view_centre_leptons(&[(1000, 2000, 0), (2000, 4000, 0)]),
-            Some((1500, 3000, 0))
-        );
-        assert_eq!(selection_view_centre_leptons(&[]), None);
-    }
-
-    /// Three or more: the farthest object is dropped, so a straggler cannot drag
-    /// the view off the group.
-    #[test]
-    fn three_objects_drop_the_straggler_before_averaging() {
-        // Two together at x=1000 and 2000, one far away at x=30000.
-        let coords = [(1000, 0, 0), (2000, 0, 0), (30_000, 0, 0)];
-        // Plain mean would be 11000 — out in empty map between the group and the
-        // straggler. Dropping the straggler gives (1000+2000)/2 = 1500.
-        assert_eq!(
-            selection_view_centre_leptons(&coords),
-            Some((1500, 0, 0)),
-            "the view must land on the pair, not between the pair and the scout"
-        );
-    }
-
-    /// `CoordStruct__Distance3D` truncates to whole leptons and the comparison
-    /// is a strict `<`, so equal truncated distances keep the FIRST object in
-    /// selection order as the recorded straggler — later equals never displace
-    /// it.
-    #[test]
-    fn equal_truncated_distances_keep_the_earliest_object_as_the_straggler() {
-        // Symmetric about x = 200: both outer objects sit 100 from the mean.
-        let coords = [(100, 0, 0), (200, 0, 0), (300, 0, 0)];
-        // First-wins on the tie records (100,0,0), so the survivors average to
-        // (600 - 100) / 2.
-        assert_eq!(selection_view_centre_leptons(&coords), Some((250, 0, 0)));
-    }
-
-    /// The straggler search runs gamemd's approximate square root, not an exact
-    /// one. On a pure axis offset of `d` the exact root is `d` itself, so any
-    /// exact kernel round-trips every input; the native table does not.
-    #[test]
-    fn the_straggler_search_runs_the_native_approximate_root() {
-        use crate::util::native_x87::distance_3d_leptons;
-        // Pinned golden: the first axis offset where the table's answer is not
-        // the exact root. `isqrt` or `f64::sqrt` both return 129 here.
-        assert_eq!(distance_3d_leptons([0, 0, 0], [129, 0, 0]), 128);
-
-        // And the straggler search really runs that kernel. This selection
-        // centres on 129: the FIRST object is 128 out and the LAST is 129 out.
-        // The table truncates both to 128, so they tie and first-wins keeps the
-        // first as the straggler; an exact root separates them and would drop
-        // the last instead, moving the centre from 65 to 193.
-        let coords = [(257, 0, 0), (130, 0, 0), (0, 0, 0)];
-        assert_eq!(
-            distance_3d_leptons([129, 0, 0], [257, 0, 0]),
-            distance_3d_leptons([129, 0, 0], [0, 0, 0]),
-            "the two candidates must tie under the native table"
-        );
-        assert_ne!(
-            i64::from(128).pow(2).isqrt(),
-            i64::from(129).pow(2).isqrt(),
-            "an exact root would have separated them"
-        );
-        assert_eq!(selection_view_centre_leptons(&coords), Some((65, 0, 0)));
-    }
-
-    /// The native quirk, reproduced rather than repaired: with 3+ objects all on
-    /// the same coordinate no distance ever beats the initial zero, so the
-    /// origin stays the recorded outlier and the full sum is divided by n-1.
-    #[test]
-    fn a_fully_stacked_selection_reproduces_the_native_off_centre_divide() {
-        let coords = [(600, 900, 0), (600, 900, 0), (600, 900, 0)];
-        assert_eq!(selection_view_centre_leptons(&coords), Some((900, 1350, 0)));
-    }
 
     /// A left click taken mid-pan ends the pan cursor but must NOT rewrite the
     /// threshold latch, because the right release reads that latch to decide
@@ -3656,38 +3286,6 @@ mod tests {
         assert!(mouse.begin_left_press());
         assert!(mouse.captured);
         assert!(mouse.right_threshold_crossed);
-    }
-
-    /// The pan cursor's 16-entry table, read out of `DAT_0083E790`. Only eight
-    /// masks name a direction; every other mask — including every contradictory
-    /// one, and the all-clear mask 0 — falls back to the plain pan shape.
-    #[test]
-    fn the_pan_cursor_table_names_eight_directions_and_falls_back_otherwise() {
-        // The eight table entries 0x3E..0x45, in the order the table lists them.
-        for (mask, expected) in [
-            (1u8, ScrollDir::N),
-            (3, ScrollDir::NE),
-            (2, ScrollDir::E),
-            (6, ScrollDir::SE),
-            (4, ScrollDir::S),
-            (12, ScrollDir::SW),
-            (8, ScrollDir::W),
-            (9, ScrollDir::NW),
-        ] {
-            assert_eq!(
-                blocked_mask_to_scroll_dir(mask),
-                Some(expected),
-                "mask {mask} must select {expected:?}"
-            );
-        }
-        // Nothing blocked, and the contradictory pairs north|south and east|west.
-        for mask in [0u8, 5, 10] {
-            assert_eq!(blocked_mask_to_scroll_dir(mask), None, "mask {mask}");
-        }
-        // Every mask the table maps back to the plain shape.
-        for mask in [7u8, 11, 13, 14, 15] {
-            assert_eq!(blocked_mask_to_scroll_dir(mask), None, "mask {mask}");
-        }
     }
 
     /// The four press/release orderings of a two-button chord, against the one

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{TeamScriptState, TeamTarget};
 use crate::util::lookup_hash::LookupMap;
+use crate::util::small_ids::SmallIds;
 
 /// Live teams in id order. Ids rise with construction, so that is
 /// TeamClass::Array order. Saved as the map of teams by id.
@@ -31,15 +32,23 @@ use crate::util::lookup_hash::LookupMap;
 /// [`Self::get`]: a team handed out for writing on every object's step would
 /// be read again at every expiry.
 ///
-/// Neither index is saved or hashed; a load builds the slots and starts
-/// with every team unread. Debug builds under the live-read check compare
-/// each slot with its id and each [`Self::naming`] answer with a walk of the
-/// teams.
+/// VERA-only too: each team's write stamp ([`Self::write_stamp`]), which
+/// those same ways change, so that a pass can tell a team it read is as it
+/// was.
+///
+/// Neither index nor the stamps are saved or hashed; a load builds the
+/// slots and starts with every team unread. Debug builds under the
+/// live-read check compare each slot with its id and each [`Self::naming`]
+/// answer with a walk of the teams.
 #[derive(Debug, Clone, Default)]
 pub(super) struct TeamArray {
     slots: Vec<Slot>,
     slot_of: LookupMap<u64, u32>,
     named: NamedObjects,
+    /// The ways to a team for writing taken so far: the last one's stamp.
+    writes: u64,
+    /// The stamp of the last walk of every team for writing.
+    all_written: u64,
 }
 
 /// One place in the array: a team, or the gap a removed one left.
@@ -47,6 +56,8 @@ pub(super) struct TeamArray {
 struct Slot {
     id: u64,
     team: Option<TeamScriptState>,
+    /// The stamp of the last way to this team for writing.
+    written: u64,
 }
 
 /// The gaps the array keeps beyond as many as it has teams before it closes
@@ -100,52 +111,17 @@ impl Names {
     }
 }
 
-/// How many of the teams that name one object [`NamedBy`] lists: a dying
-/// unit is named by its own team and the few that attack it.
-const LISTED_TEAMS: usize = 3;
-
-/// The teams that name one object: the first [`LISTED_TEAMS`] to do so, and
-/// how many more, which only a search of every team's names finds.
-#[derive(Debug, Clone, Copy, Default)]
-struct NamedBy {
-    teams: [u64; LISTED_TEAMS],
-    listed: u8,
-    unlisted: u32,
-}
-
-impl NamedBy {
-    fn add(&mut self, team: u64) {
-        match self.teams.get_mut(usize::from(self.listed)) {
-            Some(place) => {
-                *place = team;
-                self.listed += 1;
-            }
-            None => self.unlisted += 1,
-        }
-    }
-
-    /// Take `team` out; true when no team is left.
-    fn remove(&mut self, team: u64) -> bool {
-        let listed = usize::from(self.listed);
-        match self.teams[..listed].iter().position(|&id| id == team) {
-            Some(place) => {
-                self.teams[place] = self.teams[listed - 1];
-                self.listed -= 1;
-            }
-            None => self.unlisted = self.unlisted.saturating_sub(1),
-        }
-        self.listed == 0 && self.unlisted == 0
-    }
-}
+/// The teams that name one object, in no order: most objects are named by
+/// one team, and a dying unit by its own team and the few that attack it,
+/// which stay in place; a target many teams share keeps the rest in a list.
+type NamedBy = SmallIds<3>;
 
 /// What the teams named when each was last read.
 #[derive(Debug, Clone, Default)]
 struct NamedObjects {
     /// The teams that name each object, by object.
     by_object: LookupMap<u64, NamedBy>,
-    /// What each team names. Only looked up, and, for an object with
-    /// unlisted teams, searched for those that name it, which are then
-    /// sorted.
+    /// What each team names. Only looked up.
     by_team: LookupMap<u64, Names>,
     /// The teams marked unread since they were read, some more than once.
     unread: Vec<u64>,
@@ -185,11 +161,17 @@ impl NamedObjects {
             if now.is_some_and(|now| now.names(id)) {
                 continue;
             }
-            if let Entry::Occupied(mut by) = self.by_object.entry(id)
-                && by.get_mut().remove(team)
-            {
-                by.remove();
-            }
+            let listed = match self.by_object.entry(id) {
+                Entry::Occupied(mut by) => {
+                    let listed = by.get_mut().remove(team);
+                    if by.get().is_empty() {
+                        by.remove();
+                    }
+                    listed
+                }
+                Entry::Vacant(_) => false,
+            };
+            debug_assert!(listed, "team {team} was not listed under object {id}");
         }
         for id in now.iter().flat_map(Names::objects) {
             if !before.is_some_and(|before| before.names(id)) {
@@ -227,8 +209,18 @@ impl TeamArray {
             slot.id
         );
         let team = slot.team.as_mut()?;
+        self.writes += 1;
+        slot.written = self.writes;
         self.named.mark(*id, self.slot_of.len());
         Some(team)
+    }
+
+    /// Team `id`'s write stamp, which changes with every way to it for
+    /// writing: while it stays the same, the team does.
+    pub(super) fn write_stamp(&self, id: &u64) -> Option<u64> {
+        let slot = self.slots.get(*self.slot_of.get(id)? as usize)?;
+        slot.team.as_ref()?;
+        Some(slot.written.max(self.all_written))
     }
 
     pub(super) fn contains_key(&self, id: &u64) -> bool {
@@ -238,11 +230,13 @@ impl TeamArray {
     /// Add team `id`, or replace it. Ids rise with construction, so a new
     /// team joins the end; any other id takes its place in id order.
     pub(super) fn insert(&mut self, id: u64, team: TeamScriptState) -> Option<TeamScriptState> {
+        self.writes += 1;
+        let written = self.writes;
         let replaced = match self.slot_of.get(&id) {
-            Some(&slot) => self
-                .slots
-                .get_mut(slot as usize)
-                .and_then(|slot| slot.team.replace(team)),
+            Some(&slot) => self.slots.get_mut(slot as usize).and_then(|slot| {
+                slot.written = written;
+                slot.team.replace(team)
+            }),
             None => {
                 let place = match self.slots.last() {
                     Some(last) if last.id >= id => self.slots.partition_point(|slot| slot.id < id),
@@ -250,10 +244,13 @@ impl TeamArray {
                 };
                 match self.slots.get_mut(place) {
                     // The gap this id left.
-                    Some(gap) if gap.id == id => gap.team = Some(team),
+                    Some(gap) if gap.id == id => {
+                        gap.team = Some(team);
+                        gap.written = written;
+                    }
                     _ => {
                         let team = Some(team);
-                        self.slots.insert(place, Slot { id, team });
+                        self.slots.insert(place, Slot { id, team, written });
                     }
                 }
                 self.index_from(place);
@@ -290,11 +287,6 @@ impl TeamArray {
         self.slot_of.len()
     }
 
-    #[cfg(test)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.slot_of.is_empty()
-    }
-
     /// The teams with their ids, in id order.
     pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = (&u64, &TeamScriptState)> {
         self.slots
@@ -312,6 +304,8 @@ impl TeamArray {
 
     pub(super) fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut TeamScriptState> {
         self.named.mark_all();
+        self.writes += 1;
+        self.all_written = self.writes;
         self.slots.iter_mut().filter_map(|slot| slot.team.as_mut())
     }
 
@@ -323,23 +317,12 @@ impl TeamArray {
         let named = &self.named;
         let mut naming = Vec::new();
         if let Some(by) = named.by_object.get(&expired) {
-            if by.unlisted == 0 {
-                let listed = by.teams[..usize::from(by.listed)].iter().copied();
-                naming.extend(listed.filter(|team| {
-                    named
-                        .by_team
-                        .get(team)
-                        .is_some_and(|names| names.holds(expired, all))
-                }));
-            } else {
-                naming.extend(
-                    named
-                        .by_team
-                        .iter()
-                        .filter(|(_, names)| names.holds(expired, all))
-                        .map(|(&team, _)| team),
-                );
-            }
+            naming.extend(by.iter().filter(|team| {
+                named
+                    .by_team
+                    .get(team)
+                    .is_some_and(|names| names.holds(expired, all))
+            }));
             naming.sort_unstable();
         }
         debug_assert!(
@@ -401,7 +384,11 @@ impl<'de> Deserialize<'de> for TeamArray {
         let mut array = Self::default();
         array.slots.extend(teams.into_iter().map(|(id, team)| {
             let team = Some(team);
-            Slot { id, team }
+            Slot {
+                id,
+                team,
+                written: 0,
+            }
         }));
         array.index_from(0);
         array.named.mark_all();
@@ -471,5 +458,97 @@ mod tests {
         let loaded: TeamArray = serde_json::from_str(&saved).unwrap();
         assert_eq!(ids(&loaded), ids(&array));
         assert_eq!(loaded[&4].cursor, 7);
+    }
+
+    /// The teams `PointerExpired` of an object reaches, by a walk of every
+    /// team.
+    fn walked_naming(array: &TeamArray, expired: u64, all: bool) -> Vec<u64> {
+        array
+            .iter()
+            .filter(|(_, team)| TeamScriptState::clone(team).forget(expired, all).0)
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
+    /// An object many teams name, more than stay in place, is found by
+    /// every team naming it, in team order, as teams take it up, drop it and
+    /// go, as a walk of every team finds them.
+    #[test]
+    fn naming_finds_every_team_however_many_share_a_target() {
+        const TARGET: u64 = 1_000;
+        let mut array = TeamArray::default();
+        for id in 1..=9 {
+            let mut team = team(id);
+            match id % 3 {
+                0 => team.mission_target = Some(TeamTarget::Object(TARGET)),
+                1 => team.focus = Some(TeamTarget::Object(TARGET)),
+                _ => team.closest_member = Some(TARGET + id),
+            }
+            array.insert(id, team);
+        }
+        let check = |array: &mut TeamArray, expected: &[u64]| {
+            for all in [false, true] {
+                let naming = array.naming(TARGET, all);
+                assert_eq!(naming, expected, "all: {all}");
+                assert_eq!(naming, walked_naming(array, TARGET, all), "all: {all}");
+            }
+        };
+        check(&mut array, &[1, 3, 4, 6, 7, 9]);
+        for id in [2, 5, 8] {
+            array.get_mut(&id).unwrap().zone = Some(TeamTarget::Object(TARGET));
+        }
+        check(&mut array, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        array.get_mut(&1).unwrap().focus = None;
+        array.get_mut(&6).unwrap().mission_target = Some(TeamTarget::Cell { x: 3, y: 4 });
+        array.remove(&4);
+        check(&mut array, &[2, 3, 5, 7, 8, 9]);
+        for id in [2, 3, 5, 7, 8, 9] {
+            let team = array.get_mut(&id).unwrap();
+            team.zone = None;
+            team.mission_target = None;
+            team.focus = None;
+        }
+        check(&mut array, &[]);
+        assert!(array.named.by_object.get(&TARGET).is_none());
+    }
+
+    /// A team's write stamp changes with every way to it for writing, even
+    /// one that changes nothing, and with nothing else: a read and another
+    /// team's write leave it.
+    #[test]
+    fn a_write_stamp_changes_with_each_way_to_write_the_team() {
+        let mut array = TeamArray::default();
+        for id in [1, 2, 3] {
+            array.insert(id, team(id));
+        }
+        let stamps = |array: &TeamArray| [1, 2, 3].map(|id| array.write_stamp(&id));
+        let before = stamps(&array);
+        assert!(array.get(&2).is_some());
+        array.get_mut(&1).expect("team 1 is live");
+        let after = stamps(&array);
+        assert_ne!(after[0], before[0], "a write that changes nothing");
+        assert_eq!(after[1..], before[1..], "a read and another team's write");
+        array.insert(3, team(3));
+        assert_ne!(stamps(&array)[2], after[2], "a replacement");
+        let before = stamps(&array);
+        for team in array.values_mut() {
+            team.cursor = 0;
+        }
+        let after = stamps(&array);
+        assert!(
+            before
+                .iter()
+                .zip(&after)
+                .all(|(before, after)| before != after),
+            "a walk for writing reaches every team"
+        );
+        array.remove(&2);
+        assert_eq!(array.write_stamp(&2), None);
+        array.insert(2, team(2));
+        assert!(
+            array
+                .write_stamp(&2)
+                .is_some_and(|stamp| Some(stamp) != after[1])
+        );
     }
 }

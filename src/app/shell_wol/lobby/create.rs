@@ -2,6 +2,7 @@
 //! record and its ExInfo, a room's republished limits, and the leave before
 //! a create.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_wol::service::WolServiceRequest;
 use crate::app::{App, AppState};
 use crate::ui::wol_lobby::*;
@@ -12,24 +13,40 @@ use super::{
     lobby_mut, local_ini_hash, message_line, modern_lobby, nickname, options_screen, request,
     retext_wait, show_wait,
 };
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// Create's slide has run: `UI__BeginDialog(0xC2)` over a hidden `0x113`.
 pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
     commit_hide(state);
     if App::open_host_setup(state, observe) && modern_lobby(state.frontend.wol.as_ref()) {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         message_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             crate::i18n::tr(HOST_ROOM_LINE),
         );
@@ -42,8 +59,9 @@ pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
 /// to the setup owner that creates C2 ([`App::open_host_setup`]).
 pub(super) fn send_create(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     channel: WolChannel,
     key: String,
     observe: bool,
@@ -53,8 +71,10 @@ pub(super) fn send_create(
     // no registry), the nickname's persona Country and Color become the
     // MultiPlayer picks the host node then takes (0x0069B700/0x0069B720).
     let nickname = nickname(&frontend.wol_account);
-    super::persona::take_side_and_color(frontend, game_config, process_assets, &nickname);
+    super::persona::take_side_and_color(frontend, game_config, strings, &nickname);
     if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
+        // VERA: a player who makes their own room no longer waits for another.
+        lobby.next_room = None;
         lobby.step = Step::Creating {
             observe,
             channel: channel.clone(),
@@ -69,7 +89,7 @@ pub(super) fn send_create(
             ranked,
         },
     );
-    show_wait(frontend, process_assets, "GUI:CreatingChannel");
+    show_wait(frontend, dialogs, strings, "GUI:CreatingChannel");
 }
 
 /// `0x00789B60`'s record (`0x10C` bytes): type `0x29`, `"%s's_game"` of the
@@ -117,12 +137,13 @@ pub(super) fn created_channel(
 /// native's Create publishes instead.
 pub(super) fn ex_info(
     frontend: &FrontendState,
+    maps: &Maps,
     session: &MatchSession,
     process_assets: &ProcessAssets,
 ) -> String {
     let index = frontend.multiplayer_shell_runtime.scenario_index();
-    let scenario = frontend
-        .scenario_catalog
+    let scenario = maps
+        .catalog()
         .records()
         .get(index)
         .map(|record| record.file_name.clone())
@@ -207,6 +228,7 @@ pub(super) fn republished_limit(
 /// native room's list adds its AI to the count but not to the capacity.
 pub(crate) fn republish_channel(
     frontend: &mut FrontendState,
+    maps: &Maps,
     session: &MatchSession,
     process_assets: &ProcessAssets,
 ) -> Option<WolChannel> {
@@ -214,7 +236,7 @@ pub(crate) fn republish_channel(
     let max_users = session
         .network_people_capacity()
         .or_else(|| republished_limit(session, observer))?;
-    let ex_info = ex_info(frontend, session, process_assets);
+    let ex_info = ex_info(frontend, maps, session, process_assets);
     let current = lobby_mut(frontend.wol.as_mut())?.current.as_mut()?;
     current.max_users = max_users;
     current.ex_info = ex_info;
@@ -224,9 +246,12 @@ pub(crate) fn republish_channel(
 /// `0x00789B60` after `0xC3` OK.
 pub(super) fn create_confirmed(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     password: String,
@@ -241,7 +266,7 @@ pub(super) fn create_confirmed(
     let globals = &mut frontend.wol_lobby_globals;
     globals.limit_resolution = limit;
     let lobby_number = globals.lobby_number;
-    let ex_info = ex_info(frontend, session, process_assets);
+    let ex_info = ex_info(frontend, maps, session, process_assets);
     let mut channel = created_channel(&nickname, clan, limit, width, lobby_number, ex_info);
     // VERA's online lobby names the room as its host typed.
     if let Some(name) = name {
@@ -258,8 +283,9 @@ pub(super) fn create_confirmed(
     lobby.ui.set_observer(observe);
     leave_then_create(
         frontend,
+        dialogs,
         game_config,
-        process_assets,
+        strings,
         channel,
         key,
         observe,
@@ -273,8 +299,9 @@ pub(super) fn create_confirmed(
 /// `ranked` false asks VERA's lobby to keep the room's games unranked.
 pub(super) fn leave_then_create(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     channel: WolChannel,
     key: String,
     observe: bool,
@@ -298,12 +325,13 @@ pub(super) fn leave_then_create(
     request(frontend.wol.as_mut(), WolServiceRequest::LeaveChannel);
     if joined {
         request(frontend.wol.as_mut(), WolServiceRequest::LeaveChannel);
-        retext_wait(frontend.wol.as_mut(), process_assets, "WOL:LeavingChannel");
+        retext_wait(frontend.wol.as_mut(), strings, "WOL:LeavingChannel");
     } else {
         send_create(
             frontend,
+            dialogs,
             game_config,
-            process_assets,
+            strings,
             channel,
             key,
             observe,
@@ -316,19 +344,29 @@ pub(super) fn leave_then_create(
 /// (`0x0078AC10`'s 0x62B tail), focus on the chat edit. The Buddy List
 /// runner takes its stop path back to `0x116`.
 pub(super) fn create_ended(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
-    window: &Window,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
     if buddy_runner(frontend.wol.as_ref()) {
         super::buddy::stopped(
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             window,
             match_state,
             process_assets,
+            strings,
             renderer,
             options_profile,
         );
@@ -339,5 +377,5 @@ pub(super) fn create_ended(
         lobby.step = Step::Ready;
         lobby.ui.set_commands(true, false, false);
     }
-    frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
+    dialogs.reset_to(super::WOL_LOBBY_DIALOG);
 }

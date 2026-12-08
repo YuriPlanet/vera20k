@@ -25,9 +25,14 @@ use crate::sim::campaign_carry_over::StageCarryOver;
 use crate::sim::control_authority::ControlGrant;
 use crate::sim::control_authority::ControlGrantLevel;
 use crate::sim::house_state::HouseDifficulty;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::rng::{SimRng, SimRngLogicalState};
 use crate::sim::scenario_session::ScenarioGameMode;
-use crate::sim::world::Simulation;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::install_control_grants;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::install_watcher;
 use crate::skirmish_launch::{PreFillHouseRoster, SkirmishLaunchSession};
 use std::collections::HashMap;
 
@@ -314,7 +319,8 @@ impl AuthoredCampaignStart {
 impl AuthoredCampaignLaunch<'_> {
     pub(super) fn admit_sources(
         self,
-        sim: &mut Simulation,
+        session: &mut ScenarioSession,
+        mapgen_rng: &mut SimRng,
         roster: &HouseRoster,
         ini: &crate::rules::ini_parser::IniFile,
     ) -> anyhow::Result<(usize, Vec<ControlGrant>)> {
@@ -331,35 +337,36 @@ impl AuthoredCampaignLaunch<'_> {
             .get(view_source)
             .copied()
             .ok_or_else(|| anyhow::anyhow!("unknown local campaign source {view_source}"))?;
-        sim.install_session_admission(self.mode, None, self.start.rule_policy);
-        sim.session
-            .install_shared_house_sources(sources, self.local_source);
+        install_session_admission(session, mapgen_rng, self.mode, None, self.start.rule_policy);
+        session.install_shared_house_sources(sources, self.local_source);
         if self.local_source.is_none() {
-            sim.install_watcher();
+            install_watcher(session);
         }
         Ok((usize::from(view_house), grants))
     }
 }
 
 pub(super) fn finish_campaign_roster(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    houses: &mut Houses,
     view_house: usize,
     grants: Vec<ControlGrant>,
 ) -> anyhow::Result<()> {
-    for house in sim.houses.in_order() {
+    for house in houses.in_order() {
         anyhow::ensure!(
             !house.is_human() || !house.multiplay_passive(),
             "campaign role binds passive House '{}'",
-            sim.interner.resolve(house.name())
+            interner.resolve(house.name())
         );
     }
-    let view_house = sim.houses.order().get(view_house).copied();
+    let view_house = houses.order().get(view_house).copied();
     anyhow::ensure!(
         view_house.is_some(),
         "campaign view House was not constructed"
     );
-    sim.session.install_current_house(view_house);
-    sim.install_control_grants(grants)?;
+    session.install_current_house(view_house);
+    install_control_grants(session, &*houses, grants)?;
     Ok(())
 }
 
@@ -590,12 +597,29 @@ pub fn prepare_stock_offline_scenario_prefix_plan(
     let scenario_rng_before = scenario_rng.logical_state();
     let scenario_rng_before_fingerprint = scenario_rng.state();
 
+    // VERA shared control: Cooperative's callback seats its AI after the
+    // map's human start spots. Gather counts every playing person there, so
+    // partners who share a House leave the other spot free and the AI's
+    // starts still last; with no share this is the roster's count.
+    let gather_count = if !descriptor.quick_coop_starts
+        && family == StockOfflineStartCallbackFamily::Cooperative
+    {
+        let people = session
+            .humans
+            .iter()
+            .filter(|human| !human.is_observer())
+            .count();
+        roster_start_count + people.saturating_sub(roster.nonobserver_human_count())
+    } else {
+        roster_start_count
+    };
+
     let first_house_timers = advance_pre_fill_house_constructor_pass(&roster, &mut scenario_rng);
     #[cfg(any(test, feature = "test-support"))]
     let after_first_house_pass = scenario_rng.logical_state();
     let first_gathered_starts = native_gather_pre_fill_start_positions(
         start_waypoints,
-        roster_start_count,
+        gather_count,
         map_data,
         &mut scenario_rng,
     )?;
@@ -605,7 +629,7 @@ pub fn prepare_stock_offline_scenario_prefix_plan(
 
     let final_gathered_starts = native_gather_pre_fill_start_positions(
         start_waypoints,
-        roster_start_count,
+        gather_count,
         map_data,
         &mut scenario_rng,
     )?;

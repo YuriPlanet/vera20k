@@ -47,8 +47,9 @@ if [ -n "$base" ]; then
     if [ -z "$title" ]; then
       title="$(git log -1 --format=%s "$sha")"
     fi
+    # Capitalize ASCII initials and preserve UTF-8 bytes, including on macOS awk.
     changes+=("$(sed -E 's/^[a-z]+(\([^)]*\))?!?: //; s/ \(#[0-9]+\)$//' <<< "$title" \
-      | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')")
+      | LC_ALL=C awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')")
   done < <(git rev-list --first-parent "$base..$COMMIT")
 fi
 
@@ -73,10 +74,10 @@ You need your own copy of Yuri's Revenge.
 
 - **Windows:** run the `-setup.exe`. If SmartScreen warns, click More info, then Run anyway.
 - **macOS:** open the `macos-arm64.dmg` (Apple Silicon) or `macos-x64.dmg` (Intel) and drag VERA20K into Applications.
-- **Linux:** make the `.AppImage` executable and start it.
+- **Linux:** make the `linux-x64.AppImage` (most PCs) or `linux-arm64.AppImage` (64-bit ARM systems, such as a Raspberry Pi 5 with 64-bit Raspberry Pi OS) executable and start it.
 - **Android (ARM64)** — open the `.apk` on your device to install or update VERA20K. On first launch, choose **Import Game Files** and select your game folder.
 EOF
   echo
-  echo "Free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL)."
+  echo "Source code is free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL) (see [LEGAL.md]($repo_url/blob/$COMMIT/LEGAL.md))."
 } > "$out"
 cat "$out"

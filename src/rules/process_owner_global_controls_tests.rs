@@ -64,30 +64,3 @@ fn ordinary_new_scenario_clears_previous_map_flags_before_early_campaign_process
         "an authored INI flag cannot impersonate the generated Full_Init admission",
     );
 }
-
-#[test]
-fn admitted_random_map_preserves_rules_extension_and_later_mode_prefix_writes() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let mut owner = owner();
-    let first = load(
-        &mut owner,
-        NativeScenarioRulesPrefix::NonCampaign(None),
-        "[GlobalControls]\nAllowBypassBuildLimit=yes,no,yes\n",
-    );
-    assert_eq!(flags(&first), [true, false, true]);
-    let generated = load(&mut owner, NativeScenarioRulesPrefix::RandomMap(None), "");
-    assert_eq!(
-        flags(&generated),
-        [true, false, true],
-        "saved DL skips real ScenarioClear and TypeReset retains RulesExt",
-    );
-    let mode = IniFile::from_str("[GlobalControls]\nAllowBypassBuildLimit=no,yes\n");
-    let generated = load(
-        &mut owner,
-        NativeScenarioRulesPrefix::RandomMap(Some(&mode)),
-        "",
-    );
-    assert_eq!(flags(&generated), [true, true, false]);
-    let ordinary = load(&mut owner, NativeScenarioRulesPrefix::NonCampaign(None), "");
-    assert_eq!(flags(&ordinary), [false; 3]);
-}

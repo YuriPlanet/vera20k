@@ -51,21 +51,4 @@ mod tests {
             SelectionFlashGlobals::default()
         );
     }
-
-    #[test]
-    fn the_duration_is_read_from_audiovisual_without_a_clamp() {
-        let ini = IniFile::from_str("[AudioVisual]\nSelectionFlashDuration=12\n");
-        assert_eq!(SelectionFlashGlobals::from_ini(&ini).duration_frames, 12);
-        // The native Valueable<int> stores the reader's signed result raw; the
-        // hook (not the reader) turns values <= 0 into "disabled".
-        let negative = IniFile::from_str("[AudioVisual]\nSelectionFlashDuration=-3\n");
-        assert_eq!(
-            SelectionFlashGlobals::from_ini(&negative).duration_frames,
-            -3
-        );
-        // Phobos's Parser<int> scans `$10` as decimal; stock ReadInteger
-        // would read hex 16.
-        let dollar = IniFile::from_str("[AudioVisual]\nSelectionFlashDuration=$10\n");
-        assert_eq!(SelectionFlashGlobals::from_ini(&dollar).duration_frames, 10);
-    }
 }

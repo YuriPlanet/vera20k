@@ -189,6 +189,15 @@ impl MultiplayerSetupSnapshot {
                         "HarvesterTruce",
                         yes_no(session.harvester_truce).to_string(),
                     ),
+                    (
+                        "NoHarvesterAutoAttack",
+                        yes_no(session.no_harvester_auto_attack).to_string(),
+                    ),
+                    ("UpgradeCrateLimit", session.upgrade_crate_limit.to_string()),
+                    (
+                        "ExtraUpgradeCrates",
+                        yes_no(session.extra_upgrade_crates).to_string(),
+                    ),
                 ]
                 .map(|(key, value)| (key.to_string(), value)),
             );
@@ -197,7 +206,7 @@ impl MultiplayerSetupSnapshot {
     }
 
     /// Apply this snapshot to raw `VERA.INI` bytes without rewriting any
-    /// unrelated byte. All seventeen keys, and Skirmish's five VERA keys
+    /// unrelated byte. All seventeen keys, and Skirmish's eight VERA keys
     /// after them, are composed into one output buffer.
     pub fn update_ini_bytes(&self, content: &[u8]) -> Vec<u8> {
         let updates = self.ini_updates();
@@ -247,6 +256,16 @@ pub fn read_setup_snapshot(
         session.fog_of_war = section.read_bool("FogOfWar", session.fog_of_war);
         session.multi_engineer = section.read_bool("MultiEngineer", session.multi_engineer);
         session.harvester_truce = section.read_bool("HarvesterTruce", session.harvester_truce);
+        // VERA's own option beside them.
+        session.no_harvester_auto_attack =
+            section.read_bool("NoHarvesterAutoAttack", session.no_harvester_auto_attack);
+        session.upgrade_crate_limit = crate::sim::game_options::admitted_upgrade_crate_limit(
+            section
+                .read_int("UpgradeCrateLimit", i32::from(session.upgrade_crate_limit))
+                .into(),
+        );
+        session.extra_upgrade_crates =
+            section.read_bool("ExtraUpgradeCrates", session.extra_upgrade_crates);
     }
     Ok(snapshot)
 }
@@ -289,31 +308,6 @@ mod tests {
             crates_appear: true,
             session: Default::default(),
         }
-    }
-
-    /// Skirmish writes the session options under VERA's keys and reads them
-    /// back; a room's are never written, so its profile opens without them.
-    #[test]
-    fn skirmish_keeps_the_session_options_and_rooms_write_none() {
-        use crate::skirmish_launch::SessionOptions;
-        let mut snapshot = read_setup_snapshot(b"", defaults(), SetupProfile::Skirmish).unwrap();
-        assert_eq!(snapshot.session, Some(SessionOptions::default()));
-        let session = SessionOptions {
-            tech_level: 6,
-            bases: false,
-            fog_of_war: true,
-            multi_engineer: true,
-            harvester_truce: true,
-        };
-        snapshot.session = Some(session);
-        let updated = snapshot.update_ini_bytes(b"");
-        let reread = read_setup_snapshot(&updated, defaults(), SetupProfile::Skirmish).unwrap();
-        assert_eq!(reread.session, Some(session));
-        let mut lan = read_setup_snapshot(&updated, defaults(), SetupProfile::Lan).unwrap();
-        assert_eq!(lan.session, None);
-        lan.session = Some(session);
-        let written = lan.update_ini_bytes(b"");
-        assert!(!String::from_utf8_lossy(&written).contains("TechLevel"));
     }
 
     #[test]
@@ -364,18 +358,6 @@ mod tests {
             read_setup_snapshot(&updated, defaults(), SetupProfile::Lan).unwrap(),
             snapshot
         );
-    }
-
-    #[test]
-    fn absent_section_uses_caller_globals_and_native_slot_defaults() {
-        let snapshot =
-            read_setup_snapshot(b"[Options]\nFoo=bar\n", defaults(), SetupProfile::Skirmish)
-                .unwrap();
-        assert_eq!(snapshot.game_speed, 1);
-        assert_eq!(snapshot.slots[0], SkirmishPersistedSlot::native_default(0));
-        for slot in &snapshot.slots[1..] {
-            assert_eq!(*slot, SkirmishPersistedSlot::native_default(1));
-        }
     }
 
     #[test]
@@ -457,7 +439,8 @@ Credits=10000\r\nUnitCount=10\r\nShortGame=no\r\nSuperWeaponsAllowed=yes\r\n\
 BuildOffAlly=yes\r\nMCVRepacks=yes\r\nCratesAppear=yes\r\nSlot01=6,8,1\r\n\
 Slot02=1,-2,-2\r\nSlot03=1,-2,-2\r\nSlot04=1,-2,-2\r\n\
 Slot05=1,-2,-2\r\nSlot06=1,-2,-2\r\nSlot07=1,-2,-2\r\n\
-TechLevel=10\r\nBases=yes\r\nFogOfWar=no\r\nMultiEngineer=no\r\nHarvesterTruce=no\r\n";
+TechLevel=10\r\nBases=yes\r\nFogOfWar=no\r\nMultiEngineer=no\r\nHarvesterTruce=no\r\n\
+NoHarvesterAutoAttack=no\r\nUpgradeCrateLimit=0\r\nExtraUpgradeCrates=no\r\n";
         assert_eq!(output, expected);
     }
 

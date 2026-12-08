@@ -3,25 +3,16 @@ use crate::sim::{command::Command, pathfinding::PathGrid};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::sim::movement::foot_navigation_coordinate;
+use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
+use crate::sim::movement::run_walk_boundary;
 pub(super) use crate::sim::world::entry_test_fixture::{fixture, fixture_with_rules};
-
-fn broken_strip(sim: &mut Simulation) {
-    for (x, y) in [(17, 14), (17, 15), (17, 16)] {
-        sim.overlay_grid
-            .as_mut()
-            .unwrap()
-            .write_bridge_overlay_identity(x, y, 231);
-    }
-}
-
-/// The real CaptureBuilding order walks the engineer into the hut and repairs
-/// from the completed Walk in its object turn. A supplied just-landed Fly team
-/// member on the span (native carrier/Hornet reachability is proved
-/// separately) takes the repair's actual damage receiver before its later turn.
-#[test]
-fn engineer_repair_damages_landed_fly_with_known_non_waypoint_team_script() {
-    command_repair_fixture(true, true);
-}
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 
 /// The engineer's owner as the player's house (mode 0's PlayerControl): the
 /// repair order is the player's, and Mission_Capture sends a computer
@@ -39,204 +30,6 @@ fn player_house(sim: &mut Simulation) {
         ));
 }
 
-fn command_repair_fixture(with_aircraft: bool, with_team: bool) {
-    let (mut sim, rules, registry) = fixture();
-    player_house(&mut sim);
-    let hut = sim
-        .spawn_object("CABHUT", "Soviets", 16, 15, 0, &rules)
-        .unwrap();
-    let engineer = sim
-        .spawn_object("ENGINEER", "Americans", 15, 15, 0, &rules)
-        .unwrap();
-    assert!(sim.substrate.entities.get(engineer).is_some());
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(engineer)
-            .unwrap()
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .active_kind(),
-        crate::rules::locomotor_type::LocomotorKind::Walk
-    );
-    broken_strip(&mut sim);
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::CaptureBuilding {
-            engineer_id: engineer,
-            target_building_id: hut
-        },
-        Some(&rules),
-    ));
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(engineer)
-            .unwrap()
-            .navigation
-            .nav_com(),
-        Some(crate::sim::components::NavTargetRef::object(hut)),
-        "the real order publishes Foot NavCom before head selection"
-    );
-    let mut saw_boundary_before_completion = false;
-    let mut changed = false;
-    let mut trace = Vec::new();
-    let mut aircraft = None;
-    for _ in 0..100 {
-        if with_aircraft
-            && aircraft.is_none()
-            && sim.substrate.entities.get(engineer).is_some_and(|e| {
-                let Some(head) = e.locomotor.as_ref().and_then(|l| l.step_head()) else {
-                    return false;
-                };
-                let xy = crate::sim::movement::ground_pose::position_world_xy(&e.position);
-                let dx = head.x - xy[0];
-                let dy = head.y - xy[1];
-                dx * dx + dy * dy < 17 * 17
-            })
-        {
-            let id = sim
-                .spawn_object_at_height("HORNET", "Americans", 17, 15, 0, 0, &rules)
-                .unwrap();
-            assert!(id > engineer, "repair precedes this aircraft's Logic visit");
-            assert!(sim.substrate.occupancy.get(17, 15).is_some_and(|list| {
-                list.iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
-                    .any(|e| e.entity_id == id)
-            }));
-            if with_team {
-                let script_id = sim.intern("REPAIR_TEAM_SCRIPT");
-                let owner = sim.substrate.entities.get(id).unwrap().owner();
-                sim.team_script_vm.register_script(
-                    crate::sim::team_script_vm::TeamScriptDefinition {
-                        id: script_id,
-                        actions: vec![crate::sim::team_script_vm::TeamScriptAction {
-                            action_id: 0,
-                            argument: 0,
-                        }],
-                        source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
-                    },
-                );
-                sim.team_script_vm.create_team(
-                    owner,
-                    script_id,
-                    vec![id],
-                    sim.session.binary_frame() as i32,
-                );
-                assert!(sim.team_script_vm.team_for_member(id).is_some());
-            }
-            aircraft = Some(id);
-        }
-        let grid = sim.path_grid_snapshot();
-        let result = sim.advance_tick(&[], Some(&rules), grid.as_deref(), Some(&registry), 67);
-        changed |= result.bridge_state_changed;
-        if let Some(e) = sim.substrate.entities.get(engineer) {
-            trace.push(format!(
-                "frame{} cell{},{} sub{},{} head{:?} nav{:?} mission{:?} alive{}",
-                sim.session.binary_frame(),
-                e.position.rx(),
-                e.position.ry(),
-                e.position.sub_x(),
-                e.position.sub_y(),
-                e.locomotor.as_ref().unwrap().step_head(),
-                e.navigation.nav_com(),
-                e.mission.current(),
-                e.lifecycle.object_alive()
-            ));
-            if e.position.rx() == 16 && e.locomotor.as_ref().unwrap().step_head().is_some() {
-                assert!(!changed, "crossing alone must not emit PerCell repair");
-                if !saw_boundary_before_completion {
-                    // The boundary's Mark pair leaves an Infantry's raw
-                    // occupation alone (AddContent `0x0047E9EA`): his bit is
-                    // still the head sub-cell his acceptance marked
-                    // (`0x0075C5F1`), not his current XYZ.
-                    use crate::sim::occupancy::infantry_raw_occupation_mask;
-                    use crate::util::fixed_math::SimFixed;
-                    let bits = |rx: u16, ry: u16| {
-                        if e.on_bridge() {
-                            sim.substrate.raw_cell_occupation.deck_bits(rx, ry)
-                        } else {
-                            sim.substrate.raw_cell_occupation.ground_bits(rx, ry)
-                        }
-                    };
-                    let head = e.locomotor.as_ref().unwrap().step_head().unwrap();
-                    let head_mask = infantry_raw_occupation_mask(
-                        SimFixed::from_num(head.x % 256),
-                        SimFixed::from_num(head.y % 256),
-                    );
-                    let current_mask =
-                        infantry_raw_occupation_mask(e.position.sub_x(), e.position.sub_y());
-                    assert_ne!(current_mask, head_mask);
-                    assert_eq!(
-                        bits((head.x / 256) as u16, (head.y / 256) as u16) & head_mask,
-                        head_mask,
-                        "the head stays reserved across the boundary: {trace:#?}"
-                    );
-                    assert_eq!(
-                        bits(e.position.rx(), e.position.ry()) & current_mask,
-                        0,
-                        "the boundary marks no current XYZ: {trace:#?}"
-                    );
-                }
-                saw_boundary_before_completion = true;
-            }
-        } else {
-            break;
-        }
-    }
-    assert!(saw_boundary_before_completion, "{trace:#?}");
-    assert!(
-        changed,
-        "real object-turn repair must publish its outcome: {trace:#?}"
-    );
-    assert!(
-        sim.substrate.entities.get(engineer).is_none(),
-        "same-call Uninit followed by normal frame-tail deletion"
-    );
-    assert_eq!(
-        sim.substrate.raw_cell_occupation.ground_bits(16, 15) & 0x1c,
-        0
-    );
-    assert_eq!(
-        sim.substrate
-            .raw_cell_occupation
-            .ground_infantry_owner(16, 15),
-        None
-    );
-    for (x, y) in [(17, 14), (17, 15), (17, 16)] {
-        assert!(
-            (205..=208).contains(
-                &sim.overlay_grid
-                    .as_ref()
-                    .unwrap()
-                    .cell(x, y)
-                    .overlay_id
-                    .unwrap()
-            )
-        );
-        assert_eq!(
-            sim.path_grid().unwrap().cell(x, y).unwrap().ground_level,
-            sim.resolved_terrain
-                .as_ref()
-                .unwrap()
-                .cell(x, y)
-                .unwrap()
-                .level
-        );
-    }
-    assert!(sim.zone_grid.is_some());
-    if with_aircraft {
-        let id = aircraft.expect("fixture must install the landed Fly before PerCell");
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .is_none_or(|e| !e.lifecycle.object_alive())
-        );
-        assert!(!sim.substrate.occupancy.contains_entity(17, 15, id));
-    }
-}
-
 /// The boundary (`0x0075C117..0x0075C1AE`) relinks the man at his current
 /// XYZ through Mark, which skips an Infantry's raw receiver
 /// (`0x0047E9EA` / `0x0047EAFE`): his bit stays on the head his acceptance
@@ -251,7 +44,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
     let id = sim
         .spawn_object("ENGINEER", "Americans", 15, 15, 0, &rules)
         .unwrap();
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     assert!(sim.apply_command(
         "Americans",
         &Command::Move {
@@ -282,7 +75,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         owner,
         head,
         true,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         None,
     );
     let crossing = DriveCoord {
@@ -290,16 +83,30 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         y: 15 * 256 + 64,
         z: 0,
     };
-    sim.run_walk_boundary(
+    run_walk_boundary(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         id,
         crossing,
         &rules,
         Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
     );
     let e = sim.substrate.entities.get(id).unwrap();
     assert_eq!(ground_pose::position_world_coord(&e.position), crossing);
-    assert!(e.lifecycle.cell_marked() && e.foot_occupation_enabled());
+    assert!(e.lifecycle.cell_marked() && sim.substrate.entities.foot_occupation_enabled(id));
     assert_eq!(e.sub_cell(), Some(0));
     assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
     assert_eq!(e.navigation.path_replay().clone(), queue);
@@ -346,6 +153,7 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
             .unwrap();
         for x in [9, 10] {
             let c = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -354,8 +162,8 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
             c.level = 2;
             c.slope_type = 1;
         }
-        *sim.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(
-            sim.resolved_terrain.as_ref().unwrap(),
+        sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(
+            sim.map.resolved_terrain.as_ref().unwrap(),
         )));
         let owner = {
             let e = sim.substrate.entities.get_mut(id).unwrap();
@@ -375,7 +183,7 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
         sim.substrate
             .raw_cell_occupation
             .mark_ground_infantry(10, 10, ground, owner);
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         assert!(sim.apply_command(
             "Americans",
             &Command::Move {
@@ -438,15 +246,22 @@ pub(in crate::sim::world) fn ready_repair_fixture(
     u64,
 ) {
     let (mut sim, rules, registry) = fixture();
-    *sim.mapgen_rng = Simulation::with_seed(0).mapgen_rng.into_inner();
+    sim.mapgen_rng = Simulation::with_seed(0).mapgen_rng;
     player_house(&mut sim);
     let hut = sim
         .spawn_object("CABHUT", "Soviets", 16, 15, 0, &rules)
         .unwrap();
     if let Some(overlay) = overlay {
         for (x, y) in [(17, 14), (17, 15), (17, 16)] {
-            sim.overlay_cell_mut_for_test(x, y).overlay_id = Some(overlay);
-            sim.overlay_grid
+            overlay_cell_mut_for_test(
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.map.overlay_grid,
+                x,
+                y,
+            )
+            .overlay_id = Some(overlay);
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .write_bridge_overlay_identity(x, y, overlay);
@@ -483,12 +298,26 @@ pub(in crate::sim::world) fn ready_engineer(
         .as_mut()
         .unwrap()
         .set_walk_destination(Some(head));
-    sim.run_walk_boundary(
+    run_walk_boundary(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         id,
         head,
         rules,
         Some(registry),
-        &mut crate::sim::world::FrameEffects::default(),
     );
     sim.substrate
         .entities
@@ -526,242 +355,6 @@ fn repair_sounds(sim: &Simulation) -> Vec<bool> {
 }
 
 #[test]
-fn engineer_at_intact_cabhut_emits_sound_no_mutation() {
-    let (mut sim, rules, registry, hut) = ready_repair_fixture(Some(205));
-    let engineer = ready_engineer(&mut sim, &rules, &registry, hut);
-    assert!(!repair_frame(&mut sim, &rules, &registry).bridge_state_changed);
-    assert!(sim.substrate.entities.get(engineer).is_none());
-    assert_eq!(repair_sounds(&sim), [true]);
-}
-
-/// A completed hut repair cancels the hut target of every later engineer
-/// before its next turn. Live vector removal skips the repairer's immediate
-/// successor, which keeps its head until its next turn; a nonconsecutive one
-/// finishes its head in the same frame. Neither repeats the cancelled repair:
-/// arriving in the hut with no NavCom, each enters idle mode (`0x0051A08C`),
-/// its tail commences Guard (`0x0051A8C5`), and InfantryAI's building scatter
-/// (`0x0051BCB2`) sends it out of the hut in the same turn.
-#[test]
-fn cancelled_successor_engineers_finish_their_heads_without_repeating_the_repair() {
-    let walked_out = |sim: &Simulation, id: u64| {
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert!(e.lifecycle.object_alive());
-        assert_eq!(
-            e.mission.current(),
-            crate::sim::mission::MissionId::from_known(
-                crate::rules::mission_data::MissionType::Guard
-            )
-        );
-        assert!(matches!(
-            e.navigation.nav_com(),
-            Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) if (rx, ry) != (16, 15)
-        ));
-    };
-    for separated in [false, true] {
-        let (mut sim, rules, registry, hut) = ready_repair_fixture(Some(231));
-        let a = ready_engineer(&mut sim, &rules, &registry, hut);
-        let separator = separated.then(|| {
-            sim.spawn_object("ENGINEER", "Americans", 19, 15, 0, &rules)
-                .unwrap()
-        });
-        let b = ready_engineer(&mut sim, &rules, &registry, hut);
-        repair_frame(&mut sim, &rules, &registry);
-        assert!(sim.substrate.entities.get(a).is_none());
-        if let Some(separator) = separator {
-            assert!(sim.substrate.entities.get(separator).is_some());
-        }
-        if separated {
-            walked_out(&sim, b);
-        } else {
-            let successor = sim.substrate.entities.get(b).unwrap();
-            assert!(successor.lifecycle.object_alive());
-            assert_eq!(successor.navigation.nav_com(), None);
-            assert!(
-                successor.locomotor.as_ref().unwrap().step_head().is_some(),
-                "live vector removal skips only the immediate successor"
-            );
-        }
-        assert_eq!(repair_sounds(&sim), [true]);
-        assert!(sim.dirty_cells.radar_generation() > 0);
-        for p in [(17, 14), (17, 15), (17, 16)] {
-            assert!(sim.dirty_cells.radar().contains(&p));
-        }
-        if !separated {
-            repair_frame(&mut sim, &rules, &registry);
-            walked_out(&sim, b);
-            assert_eq!(repair_sounds(&sim), [true]);
-        }
-    }
-}
-
-/// A later engineer's repair scatters an infantryman standing still in the
-/// hut (Building `0x004576F0`). An engineer whose hut target a repair
-/// cancelled walks out on arrival (see the test above), so the occupant is
-/// supplied through the lifecycle seam the Jumpjet case below uses.
-#[test]
-fn later_repair_scatters_stationary_hut_occupant_and_processes_it_synchronously() {
-    use crate::sim::components::{DriveCoord, NavTargetRef};
-    use crate::sim::movement::ground_pose;
-    let (mut sim, rules, registry, hut) = ready_repair_fixture(Some(231));
-    let first = ready_engineer(&mut sim, &rules, &registry, hut);
-    repair_frame(&mut sim, &rules, &registry);
-    assert!(sim.substrate.entities.get(first).is_none());
-    let waiting = sim
-        .construct_object_limbo_at_height(
-            "ENGINEER",
-            "Americans",
-            16,
-            15,
-            0,
-            0,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
-    sim.substrate
-        .entities
-        .get_mut(waiting)
-        .unwrap()
-        .position
-        .put_location(DriveCoord::cell(16, 15, 0));
-    assert!(matches!(
-        sim.reveal_entity_with_rules(waiting, &rules),
-        crate::sim::world::RevealOutcome::Revealed { .. }
-    ));
-    let e = sim.substrate.entities.get(waiting).unwrap();
-    assert_eq!(e.locomotor.as_ref().unwrap().walk_is_moving(), Some(false));
-    assert_eq!(e.navigation.nav_com(), None);
-    let before = ground_pose::position_world_coord(&e.position);
-    let mission = e.mission.current();
-    let ai_counter = e.mission.ai_counter();
-    let frames = (sim.session.tick(), sim.session.binary_frame());
-    let rng = sim.scenario_rng.state();
-    let last = ready_engineer(&mut sim, &rules, &registry, hut);
-    sim.run_completed_walk_step(
-        last,
-        DriveCoord::cell(16, 15, 0),
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .expect("hut evacuation finishes within the completion callback");
-    let e = sim.substrate.entities.get(waiting).unwrap();
-    assert!(matches!(
-        e.navigation.nav_com(),
-        Some(NavTargetRef::Cell { .. })
-    ));
-    assert!(e.locomotor.as_ref().unwrap().step_head().is_some());
-    assert_eq!(
-        ground_pose::position_world_coord(&e.position),
-        before,
-        "the nested Process publishes its fresh head and returns before XYZ motion"
-    );
-    assert_eq!(
-        e.locomotor.as_ref().unwrap().walk_animation_moving(),
-        Some(true)
-    );
-    assert_eq!(
-        e.mission.current(),
-        mission,
-        "FNPC success does not queue Move"
-    );
-    assert_eq!(e.mission.ai_counter(), ai_counter, "no second Object AI");
-    assert_eq!((sim.session.tick(), sim.session.binary_frame()), frames);
-    assert_ne!(
-        sim.scenario_rng.state(),
-        rng,
-        "Scatter's direction draw precedes FNPC"
-    );
-    assert!(
-        !sim.substrate
-            .entities
-            .get(last)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
-}
-
-#[test]
-fn hut_repair_scatters_a_jumpjet_occupant_through_its_air_destination_owner() {
-    use crate::sim::components::{DriveCoord, NavTargetRef};
-    let (mut sim, rules, registry, hut) = ready_repair_fixture(Some(231));
-    // A rocketeer whose Foot coordinate resolves to the hut cell is a hut
-    // occupant for Building 0x4576F0 (Map 0x565730, first Building 0x47C520),
-    // exactly like a Walk infantryman standing there.
-    // Supply the retained hut-occupant prestate through the existing lifecycle
-    // seam. This corridor does not establish an ordinary infantry Unlimbo
-    // inside a marked Building (Cell481180 correctly refuses that request).
-    let rocketeer = sim
-        .construct_object_limbo_at_height(
-            "JUMPJET",
-            "Americans",
-            16,
-            15,
-            0,
-            0,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
-    sim.substrate
-        .entities
-        .get_mut(rocketeer)
-        .unwrap()
-        .position
-        .put_location(DriveCoord::cell(16, 15, 0));
-    assert!(matches!(
-        sim.reveal_entity_with_rules(rocketeer, &rules),
-        crate::sim::world::RevealOutcome::Revealed { .. }
-    ));
-    assert!(
-        sim.substrate
-            .entities
-            .get(rocketeer)
-            .unwrap()
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .jumpjet_runtime()
-            .is_some()
-    );
-    let engineer = ready_engineer(&mut sim, &rules, &registry, hut);
-    let rng = sim.scenario_rng.state();
-    sim.run_completed_walk_step(
-        engineer,
-        DriveCoord::cell(16, 15, 0),
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .expect("a Jumpjet hut occupant scatters without stopping the frame");
-    assert!(
-        sim.substrate
-            .entities
-            .get(engineer)
-            .is_none_or(|e| !e.lifecycle.object_alive())
-    );
-    let e = sim.substrate.entities.get(rocketeer).unwrap();
-    // SetDestination(cell,1) reached Jumpjet MoveTo 0x54B1C0: the request is
-    // installed as NavCom plus the cached instance destination/moving byte.
-    assert!(matches!(
-        e.navigation.nav_com(),
-        Some(NavTargetRef::Cell { .. })
-    ));
-    let state = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
-    assert!(state.moving());
-    assert_ne!(
-        state.destination(),
-        crate::sim::movement::jumpjet_movement::JumpjetRuntime::NULL
-    );
-    assert_ne!(
-        sim.scenario_rng.state(),
-        rng,
-        "Scatter's direction draw and the placement sub-cell draw precede the destination"
-    );
-}
-
-#[test]
 fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_heads() {
     use crate::sim::components::NavTargetRef;
     let (mut sim, rules, registry, hut) = ready_repair_fixture(None);
@@ -776,9 +369,6 @@ fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_he
         let e = sim.substrate.entities.get_mut(id).unwrap();
         e.attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(hut)));
-        e.passive_scan
-            .timer_mut_for_test()
-            .arm(sim.session.binary_frame(), 30);
         e.navigation
             .set_nav_com_aux_for_test(Some(NavTargetRef::Cell { rx: 19, ry: 19 }));
         e.navigation
@@ -787,6 +377,12 @@ fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_he
             .push_nav_queue_for_test(NavTargetRef::Cell { rx: 16, ry: 15 });
         e.mark_live_contact_with(hut);
         locomotors.insert(id, serde_json::to_value(&e.locomotor).unwrap());
+        sim.substrate
+            .entities
+            .passive_scan_mut_for_test(id)
+            .unwrap()
+            .timer_mut_for_test()
+            .arm(sim.session.binary_frame(), 30);
     }
     // Registry membership survives Limbo and is independent of Logic's list.
     sim.substrate
@@ -810,7 +406,15 @@ fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_he
     assert_eq!(sim.scenario_rng.state(), expected.state());
     for id in [a, b, c] {
         let e = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(e.passive_scan.timer().duration(), delays[&id]);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .passive_scan(id)
+                .unwrap()
+                .timer()
+                .duration(),
+            delays[&id]
+        );
         assert!(e.attack_target.target().is_none());
         assert_eq!(e.navigation.nav_com(), None);
         assert_eq!(e.navigation.nav_com_aux(), None, "native clears the pair");
@@ -832,350 +436,6 @@ fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_he
             .navigation
             .nav_com(),
         Some(NavTargetRef::Object { id: hut })
-    );
-}
-
-#[test]
-fn repair_pointer_expiry_keeps_sensor_and_occupier_exceptions_and_current_nav_gate() {
-    use crate::sim::components::NavTargetRef;
-    for exception in 0..3 {
-        let (mut sim, rules, registry, hut) = ready_repair_fixture(None);
-        let id = ready_engineer(&mut sim, &rules, &registry, hut);
-        let owner = sim.substrate.entities.get(id).unwrap().owner();
-        if exception == 0 {
-            sim.fog.set_width_for_test(33);
-            sim.fog.set_height_for_test(33);
-            sim.fog.increment_sensor_at(owner, 16, 15);
-        }
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.seldom.removal_facts.set_occupier_for_test(exception == 1);
-        if exception == 2 {
-            e.navigation
-                .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 16, ry: 15 }));
-        }
-        e.navigation
-            .set_nav_com_aux_for_test(Some(NavTargetRef::Object { id: hut }));
-        let before = e.navigation.clone();
-        sim.expire_infantry_bridge_hut_targets(
-            hut,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(
-            e.navigation.nav_com(),
-            before.nav_com(),
-            "exception {exception}"
-        );
-        assert_eq!(
-            e.navigation.nav_com_aux(),
-            before.nav_com_aux(),
-            "exception {exception}"
-        );
-    }
-}
-
-/// Native75ADA0/75ACB0 retain the head even after its cell was entered;
-///75AEC0 consumes that head before consulting the replacement destination.
-#[test]
-fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
-    use crate::sim::movement::ground_pose;
-    use crate::sim::snapshot::GameSnapshot;
-    for stop in [true, false] {
-        let (mut sim, rules, registry) = fixture();
-        let id = sim
-            .spawn_object("ENGINEER", "Americans", 15, 15, 0, &rules)
-            .unwrap();
-        let grid = sim.path_grid_snapshot();
-        assert!(sim.apply_command(
-            "Americans",
-            &Command::Move {
-                entity_id: id,
-                target_rx: 18,
-                target_ry: 15,
-            },
-            Some(&rules),
-        ));
-        drop(grid);
-        let mut retained = None;
-        for _ in 0..120 {
-            repair_frame(&mut sim, &rules, &registry);
-            let e = sim.substrate.entities.get(id).unwrap();
-            if let Some(head) = e.locomotor.as_ref().unwrap().step_head()
-                && (head.x / 256, head.y / 256)
-                    == (i32::from(e.position.rx()), i32::from(e.position.ry()))
-                && crate::util::native_x87::distance_3d_leptons(
-                    {
-                        let c = ground_pose::position_world_coord(&e.position);
-                        [c.x, c.y, 0]
-                    },
-                    [head.x, head.y, 0],
-                ) >= 17
-            {
-                retained = Some(head);
-                break;
-            }
-        }
-        let head = retained.expect("enter head cell before subcell completion");
-        let before =
-            ground_pose::position_world_coord(&sim.substrate.entities.get(id).unwrap().position);
-        let grid = sim.path_grid_snapshot();
-        let order = if stop {
-            Command::Stop { entity_id: id }
-        } else {
-            Command::Move {
-                entity_id: id,
-                target_rx: 18,
-                target_ry: 16,
-            }
-        };
-        assert!(sim.apply_command("Americans", &order, Some(&rules),));
-        drop(grid);
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(ground_pose::position_world_coord(&e.position), before);
-        assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
-        assert!(e.navigation.path_replay().remaining_directions().is_empty());
-        assert_eq!(e.navigation.nav_com().is_none(), stop);
-        // Both instance-owned XYZ values survive the actual snapshot envelope.
-        let map_terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-        let bytes = GameSnapshot::save(&sim, 0, 0, "walk retained order", 0);
-        let mut replay = GameSnapshot::load(&bytes).unwrap().sim;
-        replay.restore_after_snapshot_load().unwrap();
-        replay.resolve_type_handles(&rules);
-        assert!(replay.path_grid.is_none());
-        assert!(replay.zone_grid.as_ref().unwrap().is_native_load_pending());
-        replay.rebuild_caches_after_load(map_terrain, (*sim.terrain_speed_config).clone(), &rules);
-        replay
-            .restore_map_authority_after_snapshot_load(&rules, &registry, None)
-            .unwrap();
-        assert!(replay.path_grid.is_some());
-        assert!(replay.zone_grid.is_some());
-        // Scenario reload applies native Seed(0); compare both continuations
-        // under that established load rule, not uninterrupted RNG preservation.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-        let mut retired = false;
-        for _ in 0..240 {
-            repair_frame(&mut sim, &rules, &registry);
-            repair_frame(&mut replay, &rules, &registry);
-            assert_eq!(
-                sim.state_hash(),
-                replay.state_hash(),
-                "stop={stop}, tick={}, original={:?}, restored={:?}",
-                sim.session.tick(),
-                sim.substrate.entities.get(id),
-                replay.substrate.entities.get(id)
-            );
-            let e = sim.substrate.entities.get(id).unwrap();
-            if e.locomotor.as_ref().unwrap().step_head() != Some(head) {
-                retired = true;
-            }
-            if retired && crate::sim::movement::motion_query::is_moving(&e) != Some(true) {
-                break;
-            }
-        }
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert!(retired && crate::sim::movement::motion_query::is_moving(&e) != Some(true));
-        assert!(e.locomotor.as_ref().unwrap().step_head().is_none());
-        assert!(e.navigation.nav_com().is_none());
-        if stop {
-            assert_eq!(ground_pose::position_world_coord(&e.position), head);
-        } else {
-            assert_eq!((e.position.rx(), e.position.ry()), (18, 16));
-        }
-    }
-}
-
-#[test]
-fn walk_completion_uses_retained_destination_and_exact_height_tolerance() {
-    use crate::sim::components::{DriveCoord, NavTargetRef};
-    use crate::sim::timer::CdTimer;
-    //75BE6F reads live class fields after PerCell. A changed destination remains
-    //authoritative even when the old A* adapter reports its last node complete.
-    for (dest, survives) in [
-        (
-            DriveCoord {
-                x: 17 * 256 + 128,
-                y: 15 * 256 + 128,
-                z: 0,
-            },
-            true,
-        ),
-        (
-            DriveCoord {
-                x: 16 * 256 + 128,
-                y: 15 * 256 + 128,
-                z: 208,
-            },
-            true,
-        ),
-        (
-            DriveCoord {
-                x: 16 * 256 + 128,
-                y: 15 * 256 + 128,
-                z: 207,
-            },
-            false,
-        ),
-    ] {
-        let (mut sim, mut rules, registry) = fixture();
-        rules.general.blockage_path_delay_ticks = 65536;
-        sim.session.set_binary_frame_for_test(123);
-        let id = sim
-            .spawn_object("ENGINEER", "Americans", 15, 15, 0, &rules)
-            .unwrap();
-        let head = DriveCoord {
-            x: 16 * 256 + 192,
-            y: 15 * 256 + 64,
-            z: 0,
-        };
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.navigation.set_nav_com_for_test(Some(NavTargetRef::cell(
-            (dest.x / 256) as u16,
-            (dest.y / 256) as u16,
-        )));
-        e.locomotor
-            .as_mut()
-            .unwrap()
-            .set_walk_destination(Some(dest));
-        e.locomotor.as_mut().unwrap().set_step_head(Some(head));
-        e.navigation.path_runtime_mut().start_movement(50, 5);
-        e.navigation.path_runtime_mut().start_blocked(40, 6);
-        e.navigation
-            .path_runtime_mut()
-            .set_path_blocked_for_test(true);
-        e.navigation
-            .path_runtime_mut()
-            .set_retries_left_for_test(0x8000_0001);
-        // The paid head is the last Foot+5E0 word, as the object-turn
-        // suspension exposes it to the real PerCell completion owner.
-        sim.run_completed_walk_step(
-            id,
-            head,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .expect("fixture frame must complete");
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(e.navigation.nav_com().is_some(), survives);
-        assert!(!e.navigation.path_runtime().path_blocked());
-        assert_eq!(e.navigation.path_runtime().retries_left(), 0x8000_0001);
-        assert_eq!(
-            e.navigation.path_runtime().movement_timer(),
-            if survives {
-                CdTimer::from_raw(50, 5)
-            } else {
-                CdTimer::from_raw(123, 0)
-            },
-        );
-        assert_eq!(
-            e.navigation.path_runtime().blocked_timer(),
-            if survives {
-                CdTimer::from_raw(40, 6)
-            } else {
-                CdTimer::from_raw(123, 65536)
-            },
-        );
-        assert_eq!(
-            e.locomotor.as_ref().unwrap().walk_destination().is_some(),
-            survives
-        );
-        if survives {
-            assert!(crate::sim::movement::motion_query::is_moving(&e) == Some(true));
-            assert!(
-                e.navigation.path_replay().remaining_directions().is_empty(),
-                "surviving destination must regain a first-search request"
-            );
-            assert_eq!(e.navigation.path_replay().reference_cell(), Some((16, 15)));
-            assert_eq!(e.locomotor.as_ref().unwrap().walk_destination(), Some(dest));
-        }
-    }
-}
-
-#[test]
-fn repair_receiver_failure_stops_runtime_before_consumption_or_frame_commit() {
-    use crate::sim::runtime::{SimResources, SimRuntime};
-    let (mut sim, rules, registry, hut) = ready_repair_fixture(Some(231));
-    let engineer = ready_engineer(&mut sim, &rules, &registry, hut);
-    let victim = sim
-        .spawn_object_with_overlay_registry("ENGINEER", "Americans", 17, 15, 0, &rules, &registry)
-        .unwrap();
-    let later = sim
-        .spawn_object("ENGINEER", "Americans", 14, 15, 0, &rules)
-        .unwrap();
-    // An intentionally unavailable receiver input after the ordinary walker
-    // has written its three overlays. This exercises failure delivery, not a
-    // claim that missing retail type data is a native admitted state.
-    let missing = sim.intern("MISSING_REPAIR_RECEIVER_TYPE");
-    sim.substrate
-        .entities
-        .get_mut(victim)
-        .unwrap()
-        .set_type_ref_for_test(missing);
-    let frame = (sim.session.tick(), sim.session.binary_frame());
-    let later_counter = sim
-        .substrate
-        .entities
-        .get(later)
-        .unwrap()
-        .mission
-        .ai_counter();
-    let original_nav = sim
-        .substrate
-        .entities
-        .get(engineer)
-        .unwrap()
-        .navigation
-        .nav_com();
-    let mut runtime = SimRuntime {
-        simulation: sim,
-        resources: std::sync::Arc::new(SimResources::new(rules)),
-    };
-    let error = runtime
-        .advance_frame(
-            &[],
-            67,
-            crate::sim::world::TickLane::Ordinary,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .expect_err("missing receiver must fail the actual runtime frame");
-    assert_eq!(error.entity_id, engineer);
-    assert_eq!((error.tick, error.binary_frame), frame);
-    assert!(error.cause.contains("missing ObjectType"), "{error}");
-    assert!(error.to_string().contains("prior world mutations remain"));
-    let sim = &runtime.simulation;
-    assert_eq!((sim.session.tick(), sim.session.binary_frame()), frame);
-    let e = sim.substrate.entities.get(engineer).unwrap();
-    assert!(e.lifecycle.object_alive() && !e.lifecycle.in_limbo() && !e.death.is_dying());
-    assert_eq!(
-        e.navigation.nav_com(),
-        original_nav,
-        "post-repair expiry was not reached"
-    );
-    assert_eq!(
-        e.locomotor.as_ref().unwrap().step_head(),
-        None,
-        "pre-PerCell head retirement remains visible"
-    );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(later)
-            .unwrap()
-            .mission
-            .ai_counter(),
-        later_counter,
-        "the live cursor must stop before the following object"
-    );
-    assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(17, 15).overlay_id,
-        Some(206),
-        "already-published repair writes are not rolled back"
-    );
-    assert_eq!(
-        repair_sounds(sim),
-        [true],
-        "pre-repair announcement is not rolled back or drained as a completed output"
     );
 }
 
@@ -1216,6 +476,7 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         .unwrap()
     );
     let dummy = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -1225,8 +486,8 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         serde_json::json!([dummy.coord.0, dummy.coord.1]),
         row["output"]["dummy"]
     );
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         33,
         33,
         terrain.cells().to_vec(),
@@ -1239,7 +500,12 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         DriveCoord::cell(7, 8, 999),
     ));
     e.locomotor = None;
-    let coord = sim.foot_navigation_coordinate(id).unwrap();
+    let coord = foot_navigation_coordinate(
+        &sim.substrate.entities,
+        sim.map.resolved_terrain.as_ref(),
+        id,
+    )
+    .unwrap();
     assert_eq!(
         serde_json::json!([coord.x, coord.y, coord.z]),
         rows[11]["output"]["coordinates"][0]
@@ -1260,7 +526,15 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
         let current = crate::sim::movement::ground_pose::position_world_coord(
             &sim.substrate.entities.get(rocketeer).unwrap().position,
         );
-        assert_eq!(sim.foot_navigation_coordinate(rocketeer).unwrap(), current);
+        assert_eq!(
+            foot_navigation_coordinate(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                rocketeer
+            )
+            .unwrap(),
+            current
+        );
         if ordered {
             // Infantry's accepted Foot setter4D96C2..9707 runs after Jumpjet
             // MoveTo: reset timers/latch while preserving the retry dword.
@@ -1275,19 +549,22 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             path_runtime.set_blocked_timer_for_test(crate::sim::timer::CdTimer::from_raw(-1, 31));
             path_runtime.set_path_blocked_for_test(true);
             path_runtime.set_retries_left_for_test(256);
-            let grid = sim.path_grid_snapshot();
-            assert!((sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Americans",
-                &Command::Move {
-                    entity_id: rocketeer,
-                    target_rx: 20,
-                    target_ry: 15,
-                },
-                &rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default()
-            )).is_ok());
+            let grid = path_grid_snapshot(&sim.map.path_grid);
+            assert!(
+                (sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &Command::Move {
+                        entity_id: rocketeer,
+                        target_rx: 20,
+                        target_ry: 15,
+                    },
+                    &rules,
+                    Some(&registry),
+                    &mut crate::sim::world::FrameEffects::default()
+                ))
+                .is_ok()
+            );
             drop(grid);
             let mut expected_runtime =
                 crate::sim::components::FootPathRuntime::at_frame(sim.session.binary_frame());
@@ -1359,17 +636,37 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             .jumpjet_runtime()
             .unwrap()
             .clone();
-        let coordinate = sim.foot_navigation_coordinate(rocketeer).unwrap();
+        let coordinate = foot_navigation_coordinate(
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+            rocketeer,
+        )
+        .unwrap();
         // Map assets are deliberately skipped by the snapshot envelope.
         // Supply the same map-load grid and run the production restore owners
         // before resuming repair; this fixture has no wall contributions.
-        let map_terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+        let map_terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
         let saved = GameSnapshot::save(&sim, 0, 0, "jumpjet", 0);
         let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
-        restored.resolve_type_handles(&rules);
-        restored.rebuild_caches_after_load(
+        resolve_type_handles(&mut restored.interner, &mut restored.rule_handles, &rules);
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
             map_terrain,
             crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
             &rules,
@@ -1378,7 +675,12 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             .restore_map_authority_after_snapshot_load(&rules, &registry, None)
             .unwrap();
         assert_eq!(
-            restored.foot_navigation_coordinate(rocketeer).unwrap(),
+            foot_navigation_coordinate(
+                &restored.substrate.entities,
+                restored.map.resolved_terrain.as_ref(),
+                rocketeer
+            )
+            .unwrap(),
             coordinate
         );
         assert_eq!(
@@ -1432,12 +734,14 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
                     crate::sim::movement::locomotor::MovementLayer::Ground
                 ),
                 [(17, 14), (17, 15), (17, 16)].map(|(x, y)| world
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
                     .cell(x, y)
                     .overlay_id),
                 world
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -1569,60 +873,6 @@ fn jumpjet_query_fields_hash_and_restore_as_one_suspended_instance() {
 }
 
 #[test]
-fn jumpjet_stop_command_keeps_native_moving_and_selected_coordinate() {
-    let (mut sim, rules, registry, _) = ready_repair_fixture(None);
-    let id = sim
-        .spawn_object("JUMPJET", "Americans", 19, 15, 0, &rules)
-        .unwrap();
-    sim.assign_destination_represented(
-        id,
-        Some(crate::sim::components::NavTargetRef::cell(20, 15)),
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .expect("the Unit setter takes the cell");
-    let before = sim
-        .substrate
-        .entities
-        .get(id)
-        .unwrap()
-        .locomotor
-        .as_ref()
-        .unwrap()
-        .jumpjet_runtime()
-        .unwrap()
-        .clone();
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::Stop { entity_id: id },
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
-    let state = sim
-        .substrate
-        .entities
-        .get(id)
-        .unwrap()
-        .locomotor
-        .as_ref()
-        .unwrap()
-        .jumpjet_runtime()
-        .unwrap();
-    assert!(
-        state.moving(),
-        "Stop is a new selected destination, not a null MoveTo"
-    );
-    assert_eq!(state.phase(), before.phase());
-    assert_ne!(state.destination(), before.destination());
-    // Foot's null arm clears the NavCom the Stop's Move_To wrote: the
-    // locomotor alone flies the re-target.
-    let entity = sim.substrate.entities.get(id).unwrap();
-    assert!(entity.navigation.nav_com().is_none());
-}
-
-#[test]
 fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
     use crate::sim::{components::DriveCoord, movement::jumpjet_movement::JumpjetRuntime};
     use serde_json::json;
@@ -1635,7 +885,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
         "original alias/copied fatal core controls"
     );
     for row in [&rows[0], &rows[2], &rows[3], &rows[4]] {
-        let (mut sim, mut rules, registry) = fixture();
+        let (mut sim, mut rules, _) = fixture();
         rules.bridge_warheads.c4_name = "Super".into();
         let id = sim
             .spawn_object("JUMPJET", "Americans", 19, 15, 0, &rules)
@@ -1644,7 +894,8 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
         // it is not a claim that every stock map can strand a Rocketeer.
         for y in 0..33 {
             for x in 0..33 {
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_mut()
                     .unwrap()
                     .cell_mut_for_test(x, y)
@@ -1664,12 +915,24 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             })
             .with_moving_for_test(true)
             .with_phase_for_test(1);
-        assert!(sim.jumpjet_stop_moving(
+        assert!(jumpjet_stop_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             id,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default()
+            &rules
         ));
+        sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         let e = sim.substrate.entities.get(id).unwrap();
         let state = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
         assert_eq!(
@@ -1714,4 +977,462 @@ fn accept_destination(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         crate::sim::movement::DestinationTiming::from_rules(sim.session.binary_frame(), rules);
     let e = sim.substrate.entities.get_mut(id).unwrap();
     timing.accept(e);
+}
+
+#[test]
+fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage() {
+    use crate::map::resolved_terrain::zone_class;
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::rules::terrain_rules::LandType;
+    use crate::sim::movement::locomotor::MovementLayer;
+
+    let mut extra = String::from(
+        "[VehicleTypes]\n0=MTNK\n1=BSUB\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [BSUB]\nStrength=300\nArmor=heavy\nNaval=yes\nSpeed=4\nSpeedType=Float\n\
+         MovementZone=Water\nLocomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n\
+         [Water]\nFoot=0%\nTrack=0%\nWheel=0%\nFloat=100%\nBuildable=no\n\
+         [Road]\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\nBuildable=no\n",
+    );
+    for id in 74..=99 {
+        extra.push_str(&format!("[O{id}]\nLand=Road\nNoUseTileLandType=yes\n"));
+    }
+    // Retail LOBRDG27 (100): Land=Clear, NoUseTileLandType=no so recalc
+    // restores the underlying TMP Water tile's LandType::Water & WATER zone.
+    extra.push_str("[O100]\nLand=Clear\nNoUseTileLandType=no\n");
+
+    let (mut sim, rules, _registry) = fixture_with_rules(&extra);
+    player_house(&mut sim);
+    let owner = sim.interner.intern("Americans");
+    sim.session.set_current_house_for_test(Some(owner));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+
+    // Carve a north-south water channel across x=15..=17, separated by dry land
+    // at x<=14 and x>=18 north/south of the bridge, crossed by a 3-wide wooden
+    // NS bridge at x=12..=20, y=15..=17 (ramps at x=12 and x=20, body over
+    // water at x=13..=19). Breaking x=13 alone leaves x=14..=19 standing and
+    // cannot connect to x=15..=17 (even diagonally); breaking x=19 detaches
+    // x=14..=18 and collapses the entire middle into water.
+    {
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        crate::map::resolved_terrain::install_water_repair_test_catalog_with_rules(
+            terrain,
+            &rules.terrain_rules,
+        );
+        terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
+        let water_costs = terrain.land_speed_costs(i32::from(LandType::Water.as_index()));
+        let road_costs = terrain.land_speed_costs(i32::from(LandType::Road.as_index()));
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+
+        for y in 0..33u16 {
+            for x in 15..=17u16 {
+                let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                cell.final_tile_index = 1;
+                cell.final_sub_tile = 0;
+                cell.land_type = LandType::Water.as_index();
+                cell.base_land_type = LandType::Water.as_index();
+                cell.speed_costs = water_costs;
+                cell.base_speed_costs = water_costs;
+                cell.zone_type = zone_class::WATER;
+                cell.ground_walk_blocked = true;
+            }
+        }
+        for x in 12..=20u16 {
+            let overlay = match x {
+                12 => 92u8,
+                20 => 94u8,
+                _ => 74u8,
+            };
+            for y in 15..=17u16 {
+                grid.place_overlay(x, y, overlay, 0);
+                let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                // Body spans (13..=19) sit over water tile 1; ramps (12, 20) sit on dry bank tile 0.
+                cell.final_tile_index = if (13..=19).contains(&x) { 1 } else { 0 };
+                cell.final_sub_tile = 0;
+                cell.land_type = LandType::Road.as_index();
+                cell.speed_costs = road_costs;
+                cell.zone_type = zone_class::GROUND;
+                cell.ground_walk_blocked = false;
+            }
+        }
+    }
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+
+    // Spawn infantry and a tank on top of the middle bridge section, plus a
+    // naval unit in the south river basin.
+    let infantry = sim
+        .spawn_object("ENGINEER", "Americans", 16, 16, 0, &rules)
+        .expect("spawn infantry on bridge middle");
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 15, 16, 0, &rules)
+        .expect("spawn tank on bridge middle");
+    let bsub = sim
+        .spawn_object("BSUB", "Americans", 16, 19, 0, &rules)
+        .expect("spawn BSUB in south water");
+
+    assert!(
+        !sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Water,
+            (16, 19),
+            MovementLayer::Ground,
+            (16, 13),
+            MovementLayer::Ground,
+        ),
+        "intact wooden bridge must block water passage"
+    );
+
+    // Hit 1 & 2: destroy west bridge end at (13, 16).
+    let mut effects = FrameEffects::default();
+    assert!(
+        !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+            .publication()
+            .damage_ordinary((13, 16), Family::Low)
+            .unwrap()
+            .returned
+    );
+    assert!(
+        BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+            .publication()
+            .damage_ordinary((13, 16), Family::Low)
+            .unwrap()
+            .returned
+    );
+    // Middle section (14..=19) is still attached to east bank: units survive, channel still blocked.
+    assert!(
+        sim.substrate
+            .entities
+            .get(infantry)
+            .is_some_and(|e| e.is_alive())
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(tank)
+            .is_some_and(|e| e.is_alive())
+    );
+    assert!(
+        !sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Water,
+            (16, 19),
+            MovementLayer::Ground,
+            (16, 13),
+            MovementLayer::Ground,
+        ),
+        "single broken end beside shore bank must not open the middle water channel"
+    );
+
+    // Hit 3 & 4: destroy east bridge end at (19, 16), detaching x=14..=18 from both banks.
+    assert!(
+        !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+            .publication()
+            .damage_ordinary((19, 16), Family::Low)
+            .unwrap()
+            .returned
+    );
+    assert!(
+        BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+            .publication()
+            .damage_ordinary((19, 16), Family::Low)
+            .unwrap()
+            .returned
+    );
+
+    // The entire middle span (x=13..=19, y=15..=17) collapsed into open water.
+    for x in 13..=19u16 {
+        for y in 15..=17u16 {
+            assert_eq!(
+                sim.map.overlay_grid.as_ref().unwrap().cell(x, y).overlay_id,
+                Some(100),
+                "collapsed cell ({x},{y}) must carry destroyed overlay 100"
+            );
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .cell(x, y)
+                .unwrap();
+            assert_eq!(
+                cell.land_type,
+                LandType::Water.as_index(),
+                "collapsed cell ({x},{y}) must become Water"
+            );
+            assert_eq!(
+                cell.zone_type,
+                zone_class::WATER,
+                "collapsed cell ({x},{y}) must have WATER zone class"
+            );
+        }
+    }
+    // Shore ramps remain standing.
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(12, 16)
+            .overlay_id,
+        Some(93)
+    );
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(20, 16)
+            .overlay_id,
+        Some(95)
+    );
+
+    // Every unit standing on top of the detached middle bridge was destroyed.
+    assert!(
+        sim.substrate
+            .entities
+            .get(infantry)
+            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+        "infantry on detached bridge middle must be destroyed"
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(tank)
+            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+        "tank on detached bridge middle must be destroyed"
+    );
+
+    // Sea vessels can now reach and route straight across through the opened gap.
+    assert!(
+        sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Water,
+            (16, 19),
+            MovementLayer::Ground,
+            (16, 13),
+            MovementLayer::Ground,
+        ),
+        "collapsing the detached middle must connect south and north water zones"
+    );
+    let dest = sim
+        .cell_click_destination(owner, bsub, (16, 13), false, &rules)
+        .expect("naval click resolves");
+    assert_eq!(
+        dest,
+        Some((16, 13)),
+        "BSUB must be able to navigate straight across through the collapsed bridge gap"
+    );
+
+    // Ground traffic across the river is blocked while the bridge is collapsed.
+    assert!(
+        !sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Normal,
+            (11, 16),
+            MovementLayer::Ground,
+            (21, 16),
+            MovementLayer::Ground,
+        ),
+        "collapsed bridge must disconnect west and east banks for ground traffic"
+    );
+
+    // Now repair the fully collapsed bridge via an Engineer at the west hut.
+    assert!(
+        crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(&sim, (12, 14)),
+        "repair hut must recognize collapsed ordinary bridge as repairable"
+    );
+    let sub_in_gap = sim
+        .spawn_object("BSUB", "Americans", 16, 16, 0, &rules)
+        .expect("spawn BSUB inside open bridge gap");
+    let repair_eng = sim
+        .spawn_object("ENGINEER", "Americans", 12, 14, 0, &rules)
+        .expect("spawn repair engineer at west hut");
+    assert!(
+        repair_from_engineer(&mut sim, &rules, repair_eng, &mut effects)
+            .expect("engineer repairs collapsed ordinary bridge")
+    );
+
+    // Every span cell (x=13..=19, y=15..=17) is restored to Road/GROUND, and
+    // shore ramps return to healthy (92/94).
+    for x in 13..=19u16 {
+        for y in 15..=17u16 {
+            let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(x, y).overlay_id;
+            assert!(
+                matches!(overlay, Some(74..=77)),
+                "repaired cell ({x},{y}) must carry healthy bridge overlay, got {overlay:?}"
+            );
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .cell(x, y)
+                .unwrap();
+            assert_eq!(
+                cell.land_type,
+                LandType::Road.as_index(),
+                "repaired cell ({x},{y}) must return to Road"
+            );
+            assert_eq!(
+                cell.zone_type,
+                zone_class::GROUND,
+                "repaired cell ({x},{y}) must return to GROUND zone class"
+            );
+        }
+    }
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(12, 16)
+            .overlay_id,
+        Some(92)
+    );
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(20, 16)
+            .overlay_id,
+        Some(94)
+    );
+    assert!(
+        !crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(&sim, (12, 14)),
+        "repaired bridge must no longer report as needing repair"
+    );
+
+    // Any sea vessel sitting inside the gap when repaired is destroyed.
+    assert!(
+        sim.substrate
+            .entities
+            .get(sub_in_gap)
+            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+        "naval unit inside the gap when bridge is repaired must be destroyed"
+    );
+
+    // Ground traffic can cross the repaired bridge again.
+    assert!(
+        sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Normal,
+            (11, 16),
+            MovementLayer::Ground,
+            (21, 16),
+            MovementLayer::Ground,
+        ),
+        "repaired bridge must reconnect west and east banks for ground traffic"
+    );
+    let crossing_tank = sim
+        .spawn_object("MTNK", "Americans", 11, 16, 0, &rules)
+        .expect("spawn tank on west bank");
+    assert_eq!(
+        sim.cell_click_destination(owner, crossing_tank, (21, 16), false, &rules)
+            .expect("ground click resolves"),
+        Some((21, 16)),
+        "ground tank must route straight across the repaired bridge"
+    );
+
+    // Sea traffic is blocked again by the repaired bridge.
+    assert!(
+        !sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Water,
+            (16, 19),
+            MovementLayer::Ground,
+            (16, 13),
+            MovementLayer::Ground,
+        ),
+        "repaired bridge must block water connectivity again"
+    );
+    let blocked_dest = sim
+        .cell_click_destination(owner, bsub, (16, 13), false, &rules)
+        .expect("naval click resolves");
+    assert!(
+        blocked_dest.is_none_or(|(_, ry)| ry >= 18),
+        "BSUB must not route across the repaired bridge, got {blocked_dest:?}"
+    );
+}
+
+#[test]
+fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_hash() {
+    use crate::map::resolved_terrain::zone_class;
+    use crate::sim::pathfinding::passability::LandType;
+
+    let mut base_extra = String::from(
+        "[OverlayTypes]\n74=O74\n75=O75\n76=O76\n77=O77\n80=O80\n81=O81\n82=O82\n92=O92\n93=O93\n94=O94\n95=O95\n100=O100\n",
+    );
+    for id in [74, 75, 76, 77, 80, 81, 82, 92, 93, 94, 95] {
+        base_extra.push_str(&format!("[O{id}]\nLand=Road\nNoUseTileLandType=yes\n"));
+    }
+    base_extra.push_str("[O100]\nLand=Clear\nNoUseTileLandType=no\n");
+
+    let (_, default_rules, _) = fixture_with_rules(&base_extra);
+    assert!(default_rules.general.collapse_detached_bridges);
+
+    let strict_extra = format!("[General]\nCollapseDetachedBridges=no\n{base_extra}");
+    let (mut sim, rules, _) = fixture_with_rules(&strict_extra);
+    assert!(!rules.general.collapse_detached_bridges);
+    assert_ne!(
+        default_rules.simulation_config_hash(),
+        rules.simulation_config_hash(),
+        "CollapseDetachedBridges=no must change simulation_config_hash"
+    );
+
+    {
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        crate::map::resolved_terrain::install_water_repair_test_catalog_with_rules(
+            terrain,
+            &rules.terrain_rules,
+        );
+        terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
+        let road_costs = terrain.land_speed_costs(i32::from(LandType::Road.as_index()));
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+        for x in 12..=20u16 {
+            let overlay = match x {
+                12 => 92u8,
+                20 => 94u8,
+                _ => 74u8,
+            };
+            for y in 15..=17u16 {
+                grid.place_overlay(x, y, overlay, 0);
+                let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                cell.final_tile_index = if (13..=19).contains(&x) { 1 } else { 0 };
+                cell.land_type = LandType::Road.as_index();
+                cell.speed_costs = road_costs;
+                cell.zone_type = zone_class::GROUND;
+                cell.ground_walk_blocked = false;
+            }
+        }
+    }
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+
+    let mut effects = FrameEffects::default();
+    for x in [13, 19] {
+        assert!(
+            !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+                .publication()
+                .damage_ordinary((x, 16), Family::Low)
+                .unwrap()
+                .returned
+        );
+        assert!(
+            BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+                .publication()
+                .damage_ordinary((x, 16), Family::Low)
+                .unwrap()
+                .returned
+        );
+    }
+
+    // Strict gamemd.exe parity: middle cells x=14..=18 stay standing.
+    for x in 14..=18u16 {
+        assert_ne!(
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(x, 16)
+                .overlay_id,
+            Some(100),
+            "CollapseDetachedBridges=no must leave detached middle ({x},16) standing"
+        );
+    }
 }

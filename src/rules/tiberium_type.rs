@@ -91,7 +91,7 @@ impl TiberiumImageState {
     /// The selected pointer is captured now, without name or Tiberium-flag
     /// lookup. A missing array slot would read invalid memory natively; the
     /// rules failure boundary reports it without inventing a null binding.
-    pub(crate) fn read_ini(
+    pub fn read_ini(
         &mut self,
         section: &IniSection,
         overlay_count: usize,
@@ -134,7 +134,7 @@ impl TiberiumImageState {
     }
 
     /// PointerExpired722191..72219C clears E0 while leaving E4/E8/EC.
-    pub(crate) fn clear_overlay(&mut self) {
+    pub fn clear_overlay(&mut self) {
         self.base_overlay = None;
     }
 
@@ -161,7 +161,7 @@ pub struct TiberiumType {
     /// TiberiumRead721B40..721C1E's ordered, duplicate-preserving nonnull
     /// AnimType428B80 answers, used by AnimStart424DCC.
     debris: Vec<String>,
-    image: TiberiumImageState,
+    pub image: TiberiumImageState,
     /// Set once by `TiberiumTypeRegistry::from_processed_rules` for an entry
     /// whose retained Image state no runtime read can use: the type keeps its
     /// `[Tiberiums]` position, matches no overlay and is never placed.
@@ -210,7 +210,7 @@ impl TiberiumTypeRegistry {
         Self::from_processed_rules(&processed)
     }
 
-    pub(crate) fn from_processed_rules(processed: &ProcessedRulesLayers) -> Self {
+    pub fn from_processed_rules(processed: &ProcessedRulesLayers) -> Self {
         let mut types = Vec::new();
         for (index, (name, section, color, debris, image)) in
             processed.tiberium_read_states().enumerate()
@@ -298,13 +298,13 @@ impl TiberiumType {
     }
 
     /// The Ares TiberiumExt keys of this type.
-    pub(crate) fn ares(&self) -> &crate::rules::ares_tiberium::TiberiumExtRules {
+    pub fn ares(&self) -> &crate::rules::ares_tiberium::TiberiumExtRules {
         &self.ares
     }
 
     /// `TiberiumClass::ReadINI @ 0x00721A50`: every read passes the current
     /// field, which starts at the constructor's value.
-    fn from_ini_section(id: TiberiumTypeId, section_name: &str, section: &IniSection) -> Self {
+    pub fn from_ini_section(id: TiberiumTypeId, section_name: &str, section: &IniSection) -> Self {
         Self {
             id,
             section: section_name.to_string(),
@@ -342,6 +342,7 @@ mod tests {
     // Selected original constructor/ReadINI instructions and physical RULESMD
     // inputs; fixture bounds: ore_queue.md.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn timer_and_percentage_readers_match_original_constructor_and_read_ini() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/ore_queue.json",
@@ -477,6 +478,7 @@ SpreadPercentage=.06
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn image_reader_retains_pointer_and_counts_across_physical_layers() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 
@@ -589,6 +591,7 @@ SpreadPercentage=.06
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn scenario_reset_and_save_keep_tiberium_objects_but_detach_image() {
         use crate::rules::native_processing::{
             ProcessedRulesLayers, RulesLayerKind, RulesLayerStack, RulesProcessContext,

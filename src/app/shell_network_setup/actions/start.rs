@@ -3,7 +3,10 @@
 //! server's OnGameStart complete later, never the Start click.
 
 use super::*;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
+use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfArg;
 use crate::skirmish_modes::ModeStartEffect;
 
@@ -12,11 +15,18 @@ use super::super::chat_notice as message;
 pub(super) fn request_start(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
+    strings: &Strings,
 ) -> anyhow::Result<()> {
-    let dialog = super::super::dialog(frontend, match_state);
+    let dialog = super::super::dialog(frontend, shell_layout, match_state);
     let wol = dialog.wol();
     anyhow::ensure!(
         match_state.session.host(),
@@ -33,16 +43,40 @@ pub(super) fn request_start(
     if super::super::start_phase(frontend.network_setup_protocol.as_ref()).in_progress() {
         return Ok(());
     }
+    if !crate::app::shell_wol::host_start_rules_ready(
+        frontend.wol.as_ref(),
+        &match_state.session,
+        process_assets,
+    ) {
+        return Ok(());
+    }
+    // Applying a pack can precede the next service poll. Project its Countries
+    // before consulting mode rules or consuming any Random assignments.
+    if match_state.session.room_inis().is_some() {
+        process_assets.refresh_room_countries(
+            true,
+            shell_rules,
+            &mut frontend.skirmish_shell_state,
+            &mut frontend.multiplayer_shell_runtime,
+        );
+    }
     if match_state.session.campaign_room().is_some() {
         return request_campaign_start(
             game_config,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
         );
     }
-    super::super::remember_setup(frontend, match_state);
+    super::super::remember_setup(frontend, shell_layout, maps, match_state);
     let launch = match_state
         .session
         .network_setup()
@@ -58,8 +92,17 @@ pub(super) fn request_start(
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             "TXT_ONLY_ONE",
             &[],
         );
@@ -75,8 +118,17 @@ pub(super) fn request_start(
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             "TXT_NO_AI_OBSERVATION",
             &[],
         );
@@ -87,15 +139,23 @@ pub(super) fn request_start(
         if index != launch.local_player_index
             && match_state.session.network_map_status(index).unwrap_or(0) == 0
         {
-            let map_name =
-                super::super::map_display_name(&frontend.scenario_catalog, &match_state.session)
-                    .unwrap_or_default()
-                    .to_owned();
+            let map_name = super::super::map_display_name(maps.catalog(), &match_state.session)
+                .unwrap_or_default()
+                .to_owned();
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 "GUI:HostNoMap",
                 &[
                     CsfArg::Str(&launch.humans[index].name),
@@ -108,7 +168,7 @@ pub(super) fn request_start(
     if missing_map {
         return Ok(());
     }
-    let mode = crate::skirmish_modes::mode_by_id(&frontend.skirmish_modes, launch.mode.id)
+    let mode = crate::skirmish_modes::mode_by_id(maps.modes(), launch.mode.id)
         .ok_or_else(|| anyhow::anyhow!("unknown mode"))?
         .clone();
     let capacity = match_state.session.network_setup_capacity().unwrap_or(0);
@@ -122,22 +182,54 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 "TXT_CANNOT_ALLY",
                 &[],
             );
             return Ok(());
         }
-        if !all_ready(renderer, frontend, match_state, process_assets) {
+        if !all_ready(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+            strings,
+        ) {
             return Ok(());
         }
         if capacity < needed {
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 "TXT_SCENARIO_TOO_SMALL",
                 &[CsfArg::Int(i64::from(capacity))],
             );
@@ -149,14 +241,35 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 "TXT_TOO_MANY_PLAYERS",
                 &[],
             );
             return Ok(());
         }
-        if !mode_start(renderer, frontend, match_state, process_assets, &mode)? {
+        if !mode_start(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            &mode,
+        )? {
             return Ok(());
         }
         // 0x79096A..0x790B18: a clan room starts only with two squads of
@@ -179,8 +292,17 @@ pub(super) fn request_start(
                 message(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
                     match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     process_assets,
+                    strings,
                     "TXT_CLAN_NOSTART",
                     &[],
                 );
@@ -193,15 +315,36 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 "TXT_SCENARIO_TOO_SMALL",
                 &[CsfArg::Int(i64::from(capacity))],
             );
         }
         // The virtual14 callback still runs after a failed capacity check
         // and may mutate roles or the retained Cooperative partner record.
-        let mode_ok = mode_start(renderer, frontend, match_state, process_assets, &mode)?;
+        let mode_ok = mode_start(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            &mode,
+        )?;
         if !capacity_ok || !mode_ok {
             return Ok(());
         }
@@ -209,14 +352,37 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 "TXT_CANNOT_ALLY",
                 &[],
             );
             return Ok(());
         }
-        if !all_ready(renderer, frontend, match_state, process_assets) {
+        if !all_ready(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+            strings,
+        ) {
             return Ok(());
         }
     }
@@ -243,8 +409,8 @@ pub(super) fn request_start(
     // 0x790B38). The callback's declared-count write can survive a false
     // result while existing AI rows remain, so commit its two effects
     // independently.
-    let map = frontend
-        .scenario_catalog
+    let map = maps
+        .catalog()
         .shell_maps()
         .iter()
         .find(|map| {
@@ -265,6 +431,7 @@ pub(super) fn request_start(
     super::super::teams::team_starts(
         game_config,
         frontend,
+        maps,
         &mut match_state.session,
         process_assets,
         true,
@@ -275,8 +442,8 @@ pub(super) fn request_start(
         .expect("mode callback retains setup")
         .clone();
     let banned = crate::app::shell_network_setup::bans::banned_countries(
-        frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         launch.options.bans,
     );
     let resolved = frontend
@@ -335,25 +502,41 @@ pub(super) fn request_start(
     if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
         queue_lan_go(protocol, launch, agreed_seed, max_ahead_frames);
     }
-    frontend.skirmish_preview_texture = None;
+    shell_art.clear_map_preview();
     Ok(())
 }
 
 pub(in crate::app::shell_network_setup) fn request_campaign_start(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> anyhow::Result<()> {
     use super::super::campaign_room;
-    let wol = super::super::dialog(frontend, match_state).wol();
+    let wol = super::super::dialog(frontend, shell_layout, match_state).wol();
     if wol && !crate::app::shell_wol::lobby_campaign_rooms(frontend.wol.as_ref()) {
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             "VERA:CampaignRoomOnlineUnsupported",
             &[],
         );
@@ -367,8 +550,17 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 "VERA:CampaignRoomUnavailable",
                 &[],
             );
@@ -384,15 +576,39 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             "VERA:CampaignRoomObservers",
             &[],
         );
         return Ok(());
     }
     if !wol && let Some(notice) = campaign_file_notice(&match_state.session, &launch) {
-        super::super::room_notice(renderer, frontend, match_state, process_assets, &notice);
+        super::super::room_notice(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+            strings,
+            &notice,
+        );
         return Ok(());
     }
     if let Err(error) =
@@ -402,8 +618,17 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             "VERA:CampaignRoomRoster",
             &[],
         );
@@ -422,7 +647,21 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             protocol.submit_start(users);
         }
     } else {
-        if !all_ready(renderer, frontend, match_state, process_assets) {
+        if !all_ready(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+            strings,
+        ) {
             return Ok(());
         }
         crate::app::lan_service::prepare_host_timing(match_state)?;
@@ -437,7 +676,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             queue_lan_go(protocol, &launch, seed, max_ahead);
         }
     }
-    frontend.skirmish_preview_texture = None;
+    shell_art.clear_map_preview();
     Ok(())
 }
 
@@ -476,17 +715,18 @@ fn queue_lan_go(
     protocol.lan_go = Some(super::super::LanGoWait::HostSending { pending });
 }
 
-/// A direct spawn host's start (docs/spawn.md): the launcher already
+/// A direct spawn host's start (docs/en/spawn.md): the launcher already
 /// validated the roster, teams and map, so only BC's tail runs: LAN start
 /// timing, then GO to every admitted guest. GO's replies, drain and
 /// completion are the ordinary LAN owners'.
 pub(crate) fn begin_external_lan_go(
     frontend: &mut FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut MatchState,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         super::super::external(frontend.network_setup_protocol.as_ref())
-            && !super::super::dialog(frontend, match_state).wol(),
+            && !super::super::dialog(frontend, shell_layout, match_state).wol(),
         "no direct spawn setup"
     );
     anyhow::ensure!(match_state.session.host(), "only the direct host sends GO");
@@ -524,14 +764,25 @@ pub(crate) fn begin_external_lan_go(
 /// VERA's shared LAN/online admission allows a human to play the ordinary
 /// skirmish AI without creating another network participant. Observers and
 /// a stale declared AI count cannot stand in for an actual opponent slot,
-/// and players sharing a House count once. VERA's own room (`watch_ai`)
-/// also starts with everyone watching while two or more AI play.
+/// and players sharing a House count once, except in Cooperative: Start
+/// adds its AI rows after this check (mode+68, `0x005C30C0`), so its two
+/// partners count even on one start. VERA's own room (`watch_ai`) also
+/// starts with everyone watching while two or more AI play.
 fn has_minimum_players(launch: &SkirmishLaunchSession, watch_ai: bool) -> bool {
     let houses = launch
         .humans_with_house_leaders()
         .filter(|(index, human, leader)| index == leader && !human.is_observer())
         .count();
-    (houses >= 1 || watch_ai) && houses + launch.opponents.len() >= 2
+    let players = if launch.mode.class.uses_cooperative_setup() {
+        launch
+            .humans
+            .iter()
+            .filter(|human| !human.is_observer())
+            .count()
+    } else {
+        houses
+    };
+    (houses >= 1 || watch_ai) && players + launch.opponents.len() >= 2
 }
 
 fn all_allied(session: &MatchSession) -> bool {
@@ -546,8 +797,13 @@ fn all_allied(session: &MatchSession) -> bool {
 fn all_ready(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> bool {
     let count = match_state
         .session
@@ -565,8 +821,13 @@ fn all_ready(
     message(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         "GUI:HostGameStartHost",
         &[],
     );
@@ -577,8 +838,14 @@ fn all_ready(
 fn mode_start(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     mode: &crate::skirmish_modes::SkirmishGameMode,
 ) -> anyhow::Result<bool> {
     let launch = match_state
@@ -608,7 +875,23 @@ fn mode_start(
         }
         Err(key) => {
             if let Some(key) = key {
-                message(renderer, frontend, match_state, process_assets, key, &[]);
+                message(
+                    renderer,
+                    frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
+                    match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                    process_assets,
+                    strings,
+                    key,
+                    &[],
+                );
             }
             return Ok(false);
         }
@@ -685,6 +968,31 @@ mod tests {
 
         // VERA shared control: two players on one start are one House.
         launch.humans[0].set_observer(false);
+        assert!(!has_minimum_players(&launch, false));
+    }
+
+    /// Start adds Cooperative's AI rows after this check, so its two
+    /// partners count even when they share one start's House; one alone
+    /// still cannot start, nor can two on one start in Battle.
+    #[test]
+    fn cooperative_partners_on_one_start_may_start() {
+        let mut launch = fixture();
+        launch.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
+        launch.opponents.clear();
+        launch.humans[0].slot.start_position =
+            crate::skirmish_launch::LaunchStartPosition::Position(0);
+        assert!(!has_minimum_players(&launch, false));
+        let mut partner = launch.local_player().clone();
+        partner.name = "Partner".into();
+        partner.raw_slot_index = Some(1);
+        launch.humans.push(partner);
+        let leaders: Vec<_> = launch
+            .humans_with_house_leaders()
+            .map(|(.., leader)| leader)
+            .collect();
+        assert_eq!(leaders, [0, 0]);
+        assert!(has_minimum_players(&launch, false));
+        launch.mode.class = crate::skirmish_modes::MpModeClass::Battle;
         assert!(!has_minimum_players(&launch, false));
     }
 }

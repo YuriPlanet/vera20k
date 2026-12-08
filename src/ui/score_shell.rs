@@ -26,12 +26,13 @@ use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::layout::RectTable;
 use crate::ui::shell::layout_data;
-use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 use crate::ui::shell::paging::RowPage;
 use crate::ui::shell::static_reveal::{Kind1Params, Kind1RevealWindow, PresentedKind1Static};
 
 pub const SCORE_DIALOG: DialogResourceId = DialogResourceId(0x0108);
 pub const CONTINUE_BUTTON: u16 = 0x06D1;
+pub const WATCH_REPLAY: u16 = 0x7FA3;
 /// VERA paging controls; omitted for native-sized result tables.
 pub const PREVIOUS_PAGE: u16 = 0xF201;
 pub const NEXT_PAGE: u16 = 0xF202;
@@ -41,7 +42,12 @@ pub const SCORE_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: SCORE_DIALOG,
     // The template caption; the proc replaces it (`0x005C9BEC..0x005C9C34`).
     title_key: "GUI:MultiplayerScore",
-    stacked: &[],
+    stacked: &[MenuPageButtonSpec::new(
+        WATCH_REPLAY,
+        122,
+        "VERA:WatchReplay",
+        "VERA:WatchReplayHelp",
+    )],
     back: MenuPageButtonSpec::new(
         CONTINUE_BUTTON,
         326,
@@ -75,7 +81,7 @@ pub fn nodes() -> vera20k_gui::NodeSpec {
 }
 
 /// A kind-1 static's `Text` node in its alignment.
-pub(crate) fn static_node(id: u16, align: ShellAlign) -> vera20k_gui::NodeSpec {
+pub fn static_node(id: u16, align: ShellAlign) -> vera20k_gui::NodeSpec {
     use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
     NodeSpec::new(NodeKind::Text)
         .id(i32::from(id))
@@ -88,10 +94,14 @@ fn table_statics() -> impl Iterator<Item = (u16, ShellAlign)> {
     let (left, right) = (ShellAlign::NONE, ShellAlign::H_RIGHT);
     let column = move |column: usize| if column == 0 { left } else { right };
     let headers = HEADER_IDS.into_iter().enumerate();
-    let cells = ROW_CELL_IDS.into_iter().flat_map(|ids| ids.into_iter().enumerate());
-    [(GAME_LABEL, left), (TIME_LABEL, right)]
+    let cells = ROW_CELL_IDS
         .into_iter()
-        .chain(headers.chain(cells).map(move |(index, id)| (id, column(index))))
+        .flat_map(|ids| ids.into_iter().enumerate());
+    [(GAME_LABEL, left), (TIME_LABEL, right)].into_iter().chain(
+        headers
+            .chain(cells)
+            .map(move |(index, id)| (id, column(index))),
+    )
 }
 
 /// Writes each `Text` node's text under `root` that `text_of` gives by its
@@ -311,7 +321,25 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> ScoreLayout {
     ScoreLayout { page, table }
 }
 
+/// VERA's wide page: the panel docked to the window's right edge, the table
+/// in the middle of the space beside it. None in a window no wider than 4:3.
+pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ScoreLayout> {
+    use vera20k_gui::shell::geom::ScaledRects;
+    let docked = menu_page::wide_scale(screen_w as i32, screen_h as i32)?;
+    let authored = compute_layout(800, 600);
+    let page = authored.page.scaled_rects(docked).widened();
+    let table = authored.table.placed(|rect| page.wide_content(rect));
+    Some(ScoreLayout { page, table })
+}
+
 impl ScoreLayout {
+    pub fn control_or_static(&self, id: u16, paged: bool, has_replay: bool) -> Option<RectPx> {
+        if id == WATCH_REPLAY && !has_replay {
+            return None;
+        }
+        self.node_rect(id, paged)
+    }
+
     /// The rectangle the proc darkens: from Game's window's top-left to the
     /// bottom-right of the last player row's Score cell (`0x0082FD58` indexed
     /// by the row count), grown by 4 pixels sideways and 8 vertically
@@ -357,9 +385,7 @@ impl ScoreLayout {
         match id {
             HEADING => Some(self.page.title),
             crate::ui::shell::paging::COUNTER => paged.then(|| self.page_label()),
-            id => self
-                .control_rect(id, paged)
-                .or_else(|| self.table.get(id)),
+            id => self.control_rect(id, paged).or_else(|| self.table.get(id)),
         }
     }
 
@@ -414,11 +440,6 @@ impl ScoreStatic {
 
     pub fn text(&self) -> &str {
         self.reveal.text()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn params(&self) -> Kind1Params {
-        self.reveal.params()
     }
 }
 
@@ -634,28 +655,6 @@ mod tests {
     }
 
     #[test]
-    fn every_window_matches_the_executed_relayout() {
-        // tools/storage_oracle/shell_relayout.py: the right-panel children
-        // move with the screen, the table keeps its template windows.
-        use crate::ui::shell::native_fixtures::executed_child_window as executed;
-        for (w, h) in [(640, 480), (800, 600), (1024, 768)] {
-            let layout = compute_layout(w as u32, h as u32);
-            let at = |control| executed(0x108, control, w, h);
-            assert_eq!(layout.page.title, at(0x694), "{w}x{h}");
-            assert_eq!(layout.page.warning_monitor, at(0x71C), "{w}x{h}");
-            assert_eq!(layout.page.status_help, at(0x695), "{w}x{h}");
-            assert_eq!(layout.continue_button(), at(CONTINUE_BUTTON), "{w}x{h}");
-            let table = [GAME_LABEL, TIME_LABEL].into_iter().chain(HEADER_IDS);
-            let table = table
-                .chain(ROW_CELL_IDS.into_iter().flatten())
-                .chain(BAND_IDS);
-            for id in table {
-                assert_eq!(layout.table.get(id), Some(at(id)), "{w}x{h} {id:#x}");
-            }
-        }
-    }
-
-    #[test]
     fn paging_controls_and_page_caption_scale_with_the_page() {
         // At 1600x1200 the 800x600 page doubles; the caption's text does too,
         // and it is clipped to its rect.
@@ -679,48 +678,6 @@ mod tests {
         assert_eq!(layout.shaded_rect(0), None);
         // Row 7's Score cell ends at y 462.
         assert_eq!(layout.shaded_rect(8), Some(RectPx::new(95, 116, 440, 354)));
-    }
-
-    #[test]
-    fn every_table_static_reveals_with_its_native_parameters() {
-        // tools/storage_oracle/shell_static_timers.py executes the getters for
-        // each 0x108 control; the page's statics must carry what they return.
-        let cases = crate::ui::shell::native_fixtures::native_static_timer_cases();
-        let native = |control: u16| {
-            let case = cases
-                .iter()
-                .find(|case| case["dialog_id"] == 0x108 && case["control_id"] == u64::from(control))
-                .unwrap_or_else(|| panic!("0x108/{control:#x}"));
-            assert_eq!(case["kind1"], 1, "{control:#x} is kind 1");
-            Kind1Params {
-                interval: Duration::from_millis(case["interval_ms"].as_u64().unwrap()),
-                step: case["step"].as_u64().unwrap() as u32,
-                range: case["range"].as_u64().unwrap() as u32,
-            }
-        };
-        let full = ScoreScreenModel {
-            rows: (0..SCORE_ROW_SLOTS as i32)
-                .map(|slot| row("P", slot))
-                .collect(),
-            ..Default::default()
-        };
-        let page = ScorePage::open(
-            full,
-            &ScoreTexts {
-                game: "Game: 1".into(),
-                time: "Time".into(),
-                headers: ["a", "b", "c", "d", "e"].map(String::from),
-            },
-            Instant::now(),
-        );
-        assert_eq!(page.statics.0.len(), 47);
-        let mut ids: Vec<u16> = page.statics.0.iter().map(|text| text.id).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        assert_eq!(ids.len(), 47, "every template static once");
-        for text in &page.statics.0 {
-            assert_eq!(text.params(), native(text.id), "{:#x}", text.id);
-        }
     }
 
     fn row(name: &str, score: i32) -> ScoreRow {

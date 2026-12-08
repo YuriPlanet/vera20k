@@ -131,6 +131,7 @@ pub(crate) fn place_tiberium(
         .id_for_name(name)
         .expect("fixture overlay is registered");
     let grid = sim
+        .map
         .overlay_grid
         .get_or_insert_with(|| OverlayGrid::new(TEST_GRID_SIZE, TEST_GRID_SIZE));
     grid.place_overlay(rx, ry, overlay_id, bales.clamp(1, 11));
@@ -164,15 +165,17 @@ pub(crate) fn place_tiberium_on_map(
     bales: u8,
 ) {
     place_tiberium(sim, cell.0, cell.1, resource, bales);
-    if let (Some(grid), Some(terrain)) = (sim.overlay_grid.as_mut(), sim.resolved_terrain.as_mut())
-    {
+    if let (Some(grid), Some(terrain)) = (
+        sim.map.overlay_grid.as_mut(),
+        sim.map.resolved_terrain.as_mut(),
+    ) {
         grid.recalculate_runtime_cell(terrain, overlay_registry_with_land(), cell);
     }
 }
 
 /// Bales left on a cell (its density byte), or 0 when it holds no tiberium.
 pub(crate) fn bales_at(sim: &Simulation, rx: u16, ry: u16) -> u8 {
-    let Some(grid) = sim.overlay_grid.as_ref() else {
+    let Some(grid) = sim.map.overlay_grid.as_ref() else {
         return 0;
     };
     let cell = grid.cell(rx, ry);
@@ -222,41 +225,42 @@ pub(crate) fn with_placement_fixture<R>(
         .unwrap_or_else(|| RuleSet::empty_for_test().clone());
     rules.tiberium_types = ctx.tiberium_types.clone();
     let mut sim = Simulation::new();
-    *sim.native_unique_ids =
+    sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(0));
-    *sim.overlay_grid = Some(ctx.overlay_grid.clone());
-    *sim.resolved_terrain = ctx.resolved_terrain.cloned();
-    *sim.ore_growth_state = ctx.ore_growth_state.clone();
-    *sim.scenario_rng = ctx.rng.clone();
+    sim.map.overlay_grid = Some(ctx.overlay_grid.clone());
+    sim.map.resolved_terrain = ctx.resolved_terrain.cloned();
+    sim.ore_growth_state = ctx.ore_growth_state.clone();
+    sim.scenario_rng = ctx.rng.clone();
     sim.session.set_binary_frame_for_test(ctx.binary_frame);
-    *sim.ore_growth_config = crate::sim::ore_growth::OreGrowthConfig::for_test(
+    sim.ore_growth_config = crate::sim::ore_growth::OreGrowthConfig::for_test(
         ctx.growth_enabled,
         ctx.spread_enabled,
         false,
     );
     *sim.terrain_objects.spawning_cells_mut_for_test() = ctx.source_object_cells.clone();
     if let Some(objects) = objects {
-        *sim.substrate.entities = objects.entities.clone();
-        *sim.substrate.occupancy = objects.occupancy.clone();
-        *sim.substrate.raw_cell_occupation = objects.raw_occupation.clone();
-        *sim.interner = objects.interner.clone();
+        sim.substrate.entities = objects.entities.clone();
+        sim.substrate.occupancy = objects.occupancy.clone();
+        sim.substrate.raw_cell_occupation = objects.raw_occupation.clone();
+        sim.interner = objects.interner.clone();
         *sim.terrain_objects.cell_index_mut_for_test() = objects.terrain_object_cells.clone();
     } else if let Some(objects) = ctx.live_objects {
-        *sim.substrate.occupancy = objects.occupancy.clone();
+        sim.substrate.occupancy = objects.occupancy.clone();
         *sim.terrain_objects.cell_index_mut_for_test() = objects.terrain_object_cells.clone();
     }
     if let Some(dirty) = ctx.dirty_cells.as_deref() {
-        *sim.dirty_cells = dirty.clone();
+        sim.dirty_cells = dirty.clone();
     }
     let result = run(&mut sim, &rules, ctx.overlay_registry);
     *ctx.overlay_grid = sim
+        .map
         .overlay_grid
         .take()
         .expect("fixture operation preserves the grid");
-    *ctx.ore_growth_state = sim.ore_growth_state.into_inner();
-    *ctx.rng = sim.scenario_rng.into_inner();
+    *ctx.ore_growth_state = sim.ore_growth_state;
+    *ctx.rng = sim.scenario_rng;
     if let Some(dirty) = ctx.dirty_cells.as_deref_mut() {
-        *dirty = sim.dirty_cells.into_inner();
+        *dirty = sim.dirty_cells;
     }
     result
 }

@@ -1,18 +1,18 @@
 use super::*;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_tree_color_survives_progress_and_thumbnail_persistence() {
     let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
     };
     let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-    let (_, _, owner) = crate::rules::retail_sources::load_startup_rules(
+    let owner = crate::rules::retail_sources::load_startup_rules(
         &assets,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
     )
-    .unwrap()
-    .into_parts();
+    .unwrap();
     let options = crate::map::rmg::RmgOptions {
         theater: 0,
         map_type: 3,

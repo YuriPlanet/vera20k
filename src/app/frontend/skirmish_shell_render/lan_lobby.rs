@@ -6,16 +6,22 @@ use super::chrome::*;
 use super::in_game_shell::{
     self, InGameShellFrame, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay,
 };
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_lan::LanShellRuntime;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text_reveal::PathAReveal;
 use crate::ui::lan_shell::{CHAT_LOG, GAMES, JOIN, PAGE, PLAYERS, STATUS, TITLE};
 use crate::ui::shell::controller::DialogController;
@@ -35,9 +41,10 @@ fn box_pressed(shell_controller: &DialogController, id: i32) -> bool {
 fn paint_create_box(
     ime: &ImeState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
     overlay: &mut ShellFrameOverlay,
 ) {
@@ -50,7 +57,7 @@ fn paint_create_box(
         layout.dialog,
         layout.scale,
     ));
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     let Some(root) = controller.root_in(MODAL) else {
         return;
     };
@@ -65,9 +72,10 @@ fn paint_create_box(
     let widgets = super::gui_paint::paint_gui_ids(
         ime,
         &renderer.bit_font,
-        frontend,
-        match_state,
-        process_assets,
+        shell_art,
+        dialogs,
+        rules,
+        strings,
         controller.gui(),
         root,
         ids,
@@ -83,29 +91,37 @@ fn paint_create_box(
 /// BB's message box as it shows, when one is up.
 fn lan_notice(
     lan: &Option<LanShellRuntime>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Option<crate::ui::shell::modal::ShellBox> {
     use crate::app::shell_lan::{MODAL, OK};
     let runtime = lan.as_ref()?;
     let key = runtime.modal?;
-    let body = (runtime.modal_body.clone()).unwrap_or_else(|| process_assets.csf_label(key, key));
-    let ok = process_assets.csf_label("TXT_OK", "OK");
+    let body = (runtime.modal_body.clone()).unwrap_or_else(|| strings.label(key, key));
+    let ok = strings.label("TXT_OK", "OK");
     Some(crate::ui::shell::modal::ShellBox::new(MODAL, body).button(OK, ok))
 }
 
-pub(crate) fn render_lan_lobby(
+pub(crate) fn render_lan_lobby<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
-    crate::app::shell_lan::sync_gui(renderer, frontend);
+    crate::app::shell_lan::sync_gui(renderer, frontend, dialogs, shell_layout);
     // The message box on its widgets (built as it opened) before it paints.
-    let notice = lan_notice(&frontend.lan, process_assets);
+    let notice = lan_notice(&frontend.lan, strings);
     let size = (
         renderer.render_width(&frontend.screen) as i32,
         renderer.render_height(&frontend.screen) as i32,
@@ -114,14 +130,14 @@ pub(crate) fn render_lan_lobby(
         .as_ref()
         .map(|notice| super::shell_box::skirmish_parts(notice, size));
     if let (Some(notice), Some(parts)) = (notice.as_ref(), notice_parts.as_ref()) {
-        let controller = &mut frontend.shell_controller;
+        let controller = &mut *dialogs;
         if let Some(root) = controller.root_in(notice.dialog) {
             notice.sync(controller.gui_mut(), root, parts);
         }
     }
     let now = Instant::now();
-    let layout = crate::app::shell_lan::layout(&renderer.gpu)
-        .with_touch_send(platform.touch_send);
+    let layout = crate::app::shell_lan::layout(&renderer.gpu, shell_layout.wide())
+        .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
     let width = renderer.render_width(&frontend.screen);
     let height = renderer.render_height(&frontend.screen);
@@ -133,12 +149,18 @@ pub(crate) fn render_lan_lobby(
     let leaving = exit.is_some();
     let wave = exit.or_else(|| frontend.shell_first_paint_slide.clone());
     let sliding = wave.is_some();
+    let heading = strings.text(crate::ui::lan_shell::PAGE.title_key);
     let title = (!sliding)
-        .then(|| frontend.shell_page_title.paint(now))
+        .then(|| {
+            crate::app::frontend::menu_page_render::paint_shell_page_title(
+                &mut frontend.shell_page_title,
+                &heading,
+                now,
+            )
+        })
         .flatten();
-    let frames = frontend
-        .skirmish_shell_chrome
-        .as_ref()
+    let frames = shell_art
+        .skirmish_chrome()
         .map_or(0, |atlas| atlas.launcher_warning_frames.len());
     let monitor = if leaving {
         None
@@ -148,7 +170,7 @@ pub(crate) fn render_lan_lobby(
     let status = if sliding {
         None
     } else {
-        let gui = frontend.shell_controller.gui();
+        let gui = dialogs.gui();
         // VERA's send key answers the emote button's hint, whose tile it borrows.
         let send_help = layout.touch_send && {
             let (px, py) = match_state.input.cursor_px();
@@ -157,10 +179,10 @@ pub(crate) fn render_lan_lobby(
             })
         };
         let help = if send_help {
-            process_assets.csf_text("STT:EmoteButton")
+            strings.text("STT:EmoteButton")
         } else {
             crate::ui::shell::page::hovered_key(gui)
-                .map(|key| process_assets.csf_label(key, ""))
+                .map(|key| strings.label(key, ""))
                 .unwrap_or_default()
         };
         crate::app::frontend::menu_page_render::paint_shell_status_line(
@@ -171,13 +193,22 @@ pub(crate) fn render_lan_lobby(
     };
     let runtime = frontend.lan.as_ref().expect("active BB");
     let lobby = &runtime.lobby;
-    let atlas = frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .expect("BB control art");
+    let atlas = shell_art.skirmish_chrome().expect("BB control art");
     // BB's native background is precisely the ordinary MNSCRN shell family.
-    let mut art =
-        super::launcher_options::launcher_background_instances(atlas, width, height, scale);
+    let wide_panel = (layout.page.is_wide())
+        .then(|| crate::ui::skirmish_shell::compute_layout_on(scale, width, height));
+    let mut art = match &wide_panel {
+        Some(common) => {
+            let mut art = super::launcher_options::wide_panel_instances(atlas, common);
+            if !leaving {
+                super::modals::push_wide_shades(&mut art, atlas, &[layout.wide_ground()]);
+            }
+            art
+        }
+        None => {
+            super::launcher_options::launcher_background_instances(atlas, width, height, scale)
+        }
+    };
     if let Some(frame) = monitor.and_then(|frame| atlas.launcher_warning_frames.get(frame)) {
         push_flag_entry_clipped_centered(
             &mut art,
@@ -198,11 +229,15 @@ pub(crate) fn render_lan_lobby(
     }
     let mut controls = Vec::new();
     let mut texts = Vec::new();
-    let mut overlay = ShellFrameOverlay::default();
+    let mut overlay = ShellFrameOverlay {
+        wide_background: (wide_panel.as_ref())
+            .map(|common| super::launcher_options::wide_background(WidePage::LanLobby, common)),
+        ..Default::default()
+    };
     // VERA's Create Game box shows over the bare backdrop, as the online
     // lobby's does.
-    let gui = frontend.shell_controller.gui();
-    let root = frontend.shell_controller.root_in(PAGE.dialog);
+    let gui = dialogs.gui();
+    let root = dialogs.root_in(PAGE.dialog);
     if !leaving {
         let observer = frontend.multiplayer_shell_runtime.lan_observer();
         // The column's buttons (left to the slide while it runs), the lists
@@ -212,11 +247,10 @@ pub(crate) fn render_lan_lobby(
             Some(match u16::try_from(id).ok()? {
                 GAMES => (0..lobby.game_count())
                     .map(|index| match index.checked_sub(1) {
-                        None => yellow(process_assets.csf_label("TXT_LOBBY", "Lobby")),
+                        None => yellow(strings.label("TXT_LOBBY", "Lobby")),
                         Some(game) => {
                             let game = &lobby.games[game];
-                            let format =
-                                process_assets.csf_label(game.label_key(), game.label_key());
+                            let format = strings.label(game.label_key(), game.label_key());
                             yellow(format.replacen("%s", &game.name, 1))
                         }
                     })
@@ -244,13 +278,13 @@ pub(crate) fn render_lan_lobby(
             let id = u16::try_from(id).ok()?;
             let key = match id {
                 TITLE => {
-                    return title.map(|_| process_assets.csf_label(PAGE.title_key, "Lobby"));
+                    return title.map(|_| strings.label(PAGE.title_key, "Lobby"));
                 }
                 STATUS => return status.as_ref().map(|status| status.text.to_string()),
                 JOIN if observer => "GUI:Observe",
                 id => PAGE.button(id)?.csf_key,
             };
-            Some(process_assets.csf_label(key, key))
+            Some(strings.label(key, key))
         };
         let reveal_of = |id: i32| match u16::try_from(id).ok()? {
             TITLE => title.map(|reveal| PathAReveal {
@@ -270,7 +304,7 @@ pub(crate) fn render_lan_lobby(
         };
         // An edit's caret blinks while it has BB's focus, under the message
         // box too.
-        let controller = &frontend.shell_controller;
+        let controller = &*dialogs;
         let caret_of = |node| lobby.enabled && controller.caret_visible_in(PAGE.dialog, node);
         let style = super::gui_paint::GuiStyle {
             caret_of: Some(&caret_of),
@@ -290,9 +324,14 @@ pub(crate) fn render_lan_lobby(
             let paint = super::gui_paint::paint_gui_styled(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 gui,
                 root,
                 scale,
@@ -304,17 +343,22 @@ pub(crate) fn render_lan_lobby(
         }
         if let (Some(notice), Some(parts)) = (notice.as_ref(), notice_parts.as_ref()) {
             use crate::app::shell_lan::OK;
-            let pressed = box_pressed(&frontend.shell_controller, OK.into());
+            let pressed = box_pressed(dialogs, OK.into());
             let look = super::BoxLook::skirmish(atlas.mode_two_dialog_background(None));
             let (sprites, texts) = (&mut overlay.controls, (&mut overlay.texts, false));
             let pressed = |id| pressed && id == OK;
-            let tree = super::controller_tree(&frontend.shell_controller, notice.dialog);
+            let tree = super::controller_tree(dialogs, notice.dialog);
             super::shell_box::push_skirmish_box(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 Some(atlas),
                 tree,
                 notice,
@@ -330,9 +374,14 @@ pub(crate) fn render_lan_lobby(
         paint_create_box(
             &platform.ime,
             renderer,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
             atlas,
             &mut overlay,
         );
@@ -345,9 +394,16 @@ pub(crate) fn render_lan_lobby(
     in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        shell_layout,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
+        saved_games,
         encoder,
         destination,
         InGameShellFrame {

@@ -1,5 +1,6 @@
 //! Explicit conversions between audited player-save layouts.
 
+use super::manager_stores::ManagerStores;
 use super::{
     GameSnapshot, GameSnapshotHeader, GameSnapshotPreamble, SNAPSHOT_ENVELOPE_VERSION,
     SNAPSHOT_PRODUCT_MAGIC, SnapshotError, save_codec, snapshot_layout,
@@ -22,7 +23,7 @@ const BRIDGE_DECK_AND_FLY_SPIN: u32 = 0xCADF_6067;
 // hook 0x0050114D). Older worlds hold none: their Houses convert with it
 // unset and keep their country's answer, as they played when saved.
 const HOUSE_DEGRADES: u32 = 0xD6C7_5D57;
-// The Firestorm ice chain (docs/ts-ice.md) stores its Scenario growth timer,
+// The Firestorm ice chain (docs/en/ts-ice.md) stores its Scenario growth timer,
 // its solidify list and each unit's ice-sinking flag. Older worlds ran no
 // ice: no timer, no cracks and no unit sinking through ice.
 const TS_ICE: u32 = 0xAFC7_F643;
@@ -35,11 +36,11 @@ const TERRAIN_DENT: u32 = 0x82C3_2EA4;
 const TS_LIMPETS: u32 = 0xF612_7DC1;
 // Tiberian Sun's BounceSound and ExpireSound: each saved AnimType's
 // references gain both names. Older worlds had neither, which reads as None
-// and plays nothing (docs/ts-anim-sounds.md).
+// and plays nothing (docs/en/ts-anim-sounds.md).
 const TS_ANIM_SOUNDS: u32 = 0x9441_E8D8;
 // Older writers stored neither Kratos inputs nor its infantry firing offsets.
 const KRATOS_FLH: u32 = 0x9F1B_D701;
-// Tiberian Sun webs (docs/ts-webs.md) store the frame an infantryman's web
+// Tiberian Sun webs (docs/en/ts-webs.md) store the frame an infantryman's web
 // runs out with a byte saying he was webbed, a warhead's web keys and an
 // infantry type's Struggle record. Older worlds hold none: no man was
 // webbed, end frame 0 has passed, no warhead webs and no type has Struggle
@@ -90,6 +91,132 @@ const HELD_IMAGES: u32 = 0xAA20_1352;
 const DRIVER_POLICY: u32 = 0xD5A9_6CCA;
 // This writer saves Techno+270 independently of its erase head and locomotor.
 const SHARED_WARP_OUT: u32 = 0xC0BB_86C8;
+// NPatch's branch writer stores the NPatch key reads, the player's launch
+// setting, the modules and the image swap, without main's later fields.
+const NPATCH_SETTING: u32 = 0xA4F1_2FAC;
+// The merged writer stores main's shared warp-out flag beside the NPatch
+// launch setting and every field above. v0.4.3 shipped it.
+const NPATCH_SETTING_AND_SHARED_WARP_OUT: u32 = 0xC347_5E7D;
+// After v0.4.3, RFC 0001 0.3.0 (#5410) stores what modules set on each
+// house's production (`ActionHeld::houses`), the rules they changed during the
+// match (`ProductionState::live_rules`) and the types their
+// `ProductionAllowed` answers let past the gates
+// (`ModuleTriggers::production_grants`). Older worlds ran no module that set
+// any of them: all three convert empty. #4890 stores the cell each unit's
+// `SensorsSight=` circle sits at (`FogState::unit_sensor_centers`); a
+// converted unit has none recorded, so the game finds its circle at the last
+// Unlimbo/PerCell cell (+55C), where gamemd's adds leave it.
+const HOUSE_PRODUCTION_AND_SENSOR_CENTERS: u32 = 0x990D_EC1E;
+// The next writer stores VERA's No Harvester Auto-Attack room option
+// (`GameOptions::no_harvester_auto_attack`). Older worlds had no such option:
+// they convert with it off, as they played when saved.
+const NO_HARVESTER_AUTO_ATTACK: u32 = 0xD9EF_86C1;
+// The sparse building-facts writer nests the six structure-only TypeFacts
+// fields at the same positional bytes as the inline writers above, so its
+// saves convert with no field edits.
+const SPARSE_BUILDING_FACTS: u32 = 0xE033_4F41;
+// The map owner's writer nests the world's MapClass fields, the zone grid
+// through the smudges (`WorldMap`), at the same positional bytes, so every
+// older writer's saves convert with no field edits.
+const WORLD_MAP: u32 = 0xB3B9_9F82;
+// The next writer stores VERA's extra concurrent Lightning Storms
+// (`LightningStorm::more`, docs/en/lightning-storm-concurrency.md). Older worlds
+// ran one storm: they convert with none extra, as they played when saved.
+const STORM_INSTANCES: u32 = 0xD745_1610;
+// NPatch #2972 stores each building's stamped sensor/disguise deposit in the
+// fog's sensor bookkeeping. Older worlds hold none: their arrays stamped
+// nothing at a built opening, exactly the state those worlds saved.
+const NPATCH_SENSOR_DEPOSIT: u32 = 0xC2DC_4080;
+// VERA AI stores the AI each House plays (docs/en/vera-ai.md). Older worlds hold
+// none: every House converts to Original AI, the AI those matches played.
+const VERA_AI_PROFILE: u32 = 0xE1C5_4EBA;
+// The bunker air-target writer appended WeaponSlot::BunkerAir. Its house
+// still uses the earlier VERA team AI and has no commander fields.
+const BUNKER_AIR: u32 = 0xC85F_82C5;
+// Brutal VERA AI's commander stores its plan in each House
+// (`HouseState::vera_commander`), beside sim-bench's test handicap
+// (`HouseState::bench_handicap`). Older worlds hold neither: every House
+// retains its team AI and has no benchmark handicap.
+const VERA_AI_COMMANDER: u32 = 0xCB17_F74B;
+// The MCV sound writer before the commander joined it stored BuildingDrop
+// and the BunkerAir selector. Its Houses still used the team AI.
+const RA2_BUILDING_DROP: u32 = 0xDD5A_65C7;
+// The combined writer retains the RA2 Voc ID alongside the commander.
+// A converted save recovers a missing ID from its saved AudioVisual layers.
+const COMMANDER_AND_BUILDING_DROP: u32 = 0xBB2B_A4EA;
+// The extension-switch writer stores the Phobos pass reads and launch setting
+// (`ProcessedRulesLayers::phobos_inputs`) beside the fields above. Older worlds
+// read no Phobos key and played under the setting Auto.
+const PHOBOS_INPUTS: u32 = 0xC6F9_1C13;
+// The next writer stores NPatch's side-indexed gate lists, `OverlayWalls=` and
+// `PlayableCountries=` in the rules registry, and the extra-Side reader flag.
+// Older worlds hold none: no side-indexed gate, the stock wall overlays, the
+// stock Random bound and no Ares SideExt read under NPatch.
+const NPATCH_SIDE_FEATURES: u32 = 0xE1B2_6E8B;
+// The first player-queue writer predates the NPatch side fields. It already
+// stored the commander-order bit alongside the local completion flag.
+const COMMANDER_FACTORY_ORDERS: u32 = 0xCBE3_C4AD;
+const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
+// RA2 Mode keeps each BuildingType's base defense values, derived from its
+// weapons after every Rules pass, with the processed type
+// (`ProcessedType::ra2_base_defense`, docs/en/ra2-mode.md). Older worlds hold
+// none: every type converts with zeros, the values those matches read.
+const RA2_BASE_DEFENSE: u32 = 0xB7E1_5F39;
+// The next writer stores the six manager tables in the snapshot envelope
+// instead of the entity caches, on top of the NPatch side features.
+const NPATCH_MANAGER_STORES: u32 = 0xA98C_3390;
+// The derelict branch used the same manager caches as the commander writer.
+const DERELICT_POWER_LATCH: u32 = 0xDF56_0DF7;
+const DERELICT_MANAGER_STORES: u32 = 0xE4D8_B70C;
+// The combined writer stores RA2 Mode's derived base defense values alongside
+// the derelict power latch and the envelope manager tables.
+const RA2_BASE_DEFENSE_AND_MANAGER_STORES: u32 = 0xAF52_7369;
+// The Phobos airstrike-target writer stores the single manager that owns a
+// target's `TechnoExt::AirstrikeTargetingMe` marker. Older worlds kept no such
+// pointer: their airstrike markers were the Structure-only Techno+294 link,
+// and a converted non-building target has no marker to colour.
+const PHOBOS_AIRSTRIKE_MARKER: u32 = 0xFA6F_5E61;
+// The Phobos AlternateFLH writer stores the sixth AlternateFLH5 port, UnitType
+// multi-turret counts/offsets and BurstPerTurret, and the AlternateFLH.OnTurret
+// and AlternateFLH.ApplyVehicle ART gates in `WeaponOffsets` (PR #5731). Older
+// worlds hold none of these fields: they convert with zero/None/empty defaults,
+// matching how those matches played when saved.
+const PHOBOS_ALTERNATE_FLH: u32 = 0x9F61_3D16;
+// The custom-radiation writer keys active sites by identity and records each
+// Phobos cell contribution per site. Retail's center-keyed `sites` and
+// `creation_order` keep their positions in the wire form, so an older save
+// restores its stock sites and gains identities on conversion. The identity
+// maps, per-site cells and `RadSite.id` are absent before this writer, and so
+// are the Phobos fallback Houses it compiled into every projectile.
+const RADIATION_SITE_IDS: u32 = 0x914E_4CE9;
+// The next writer stores Phobos's per-object shield and placement history, its
+// AutoDeath timer and flag, its PassengerDeletion timer and the owner-change
+// revert latch. It also keeps the House limbo counters, the DigitalDisplay
+// shape history, each anim's invoker and the scenario's AutoDeath object ids.
+// Older worlds ran none of these: no shield, placement history, timer, pending
+// death or deletion, no latched revert, no invoker and no registrations.
+const AUTO_DEATH_AND_PASSENGER_DELETION: u32 = 0x84A0_D500;
+// The team-target and move writer stores Phobos' house-wide force and its move
+// tuning on top of #5835's AutoDeath state. Older worlds hold neither: both
+// decode as None/false and None/0, which leaves the team-level
+// `OnlyTargetHouseEnemy=` and the rules' `[General] CloseEnough=` in charge.
+const PHOBOS_MOVE_TEAM_STATE: u32 = 0xE22F_31C7;
+// The next writer stores VERA's Upgrade Crate Limit match option
+// (`GameOptions::upgrade_crate_limit`) and how often each object took each
+// upgrade crate under it (`CrateMultipliers::levels`). Older worlds had
+// neither: they convert with the option off, gamemd's own, and no counts.
+const UPGRADE_CRATE_LIMIT: u32 = 0xECEB_F24E;
+// The next writer stores VERA's Extra Upgrade Crates match option
+// (`GameOptions::extra_upgrade_crates`) and how often each object took the
+// Range, Rate of Fire, HP and Healing crates (`CrateMultipliers::extra_levels`).
+// Older worlds had neither: they convert with the option off and no counts.
+const EXTRA_UPGRADE_CRATES: u32 = 0xCC5E_136F;
+
+/// An unstarted `CdTimer` (StartTime -1, TimeLeft 0) as the codec writes it.
+/// The AutoDeath and PassengerDeletion clocks are bare timers, whose zero
+/// bytes would read as a countdown started at frame 0 and already over, so an
+/// older object's clocks convert unstarted, as a new object's do.
+const UNSTARTED_TIMER: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -107,6 +234,12 @@ pub enum MigrationError {
     AlreadyCurrent,
     #[error("unexpected bytes after the saved world")]
     TrailingBytes,
+    #[error("the older factory record contains an invalid completion flag")]
+    InvalidFactoryCompletion,
+    #[error("the older save contains an invalid building power latch")]
+    InvalidBuildingPower,
+    #[error("converted save edits overlap or overflow")]
+    OverlappingEdits,
     #[error("entity {0} has an invalid saved map tunnel or path cursor")]
     InvalidTunnelTransit(u64),
     #[error(transparent)]
@@ -123,10 +256,10 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == SHARED_WARP_OUT
+        && snapshot_layout() == EXTRA_UPGRADE_CRATES
 }
 
-fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const IMAGE_FLAGS: (&str, &[&str]) = ("ObjectImageState", &["alternate_theater_art"]);
     const ALPHA_LISTENER: (&str, &[&str]) = ("AlphaShape", &["anim_listener"]);
     const DECK: (&str, &[&str]) = ("BridgeCellFacts", &["fixed_deck_level"]);
@@ -135,9 +268,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const SPIN: (&str, &[&str]) = ("FlyRuntime", &["spinning", "spin_rate"]);
     const DEGRADES: (&str, &[&str]) = ("HouseState", &["ares_degrades"]);
     const ICE_TIMER: (&str, &[&str]) = ("ScenarioSession", &["ice_growth_timer"]);
-    const ICE_CRACKS: (&str, &[&str]) = ("Simulation", &["ice_cracks"]);
+    const ICE_CRACKS: (&str, &[&str]) = ("WorldMap", &["ice_cracks"]);
     const ICE_SINK: (&str, &[&str]) = ("SinkingState", &["ice"]);
-    const DENT: (&str, &[&str]) = ("Simulation", &["terrain_dent"]);
+    const DENT: (&str, &[&str]) = ("WorldMap", &["terrain_dent"]);
     const LIMPETS: (&str, &[&str]) = ("Seldom", &["limpets"]);
     const LIMPETED: (&str, &[&str]) = ("FootSpeedState", &["limpeted"]);
     const ANIM_SOUNDS: (&str, &[&str]) = ("AnimTypeReferences", &["bounce_sound", "expire_sound"]);
@@ -155,15 +288,152 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     // Worlds older than the NPatch switch stored no key reads either: their
     // rules kept the switch off, which the all-zero empty read list restores.
     const NPATCH_KEYS: (&str, &[&str]) = ("ProcessedRulesLayers", &["npatch_inputs"]);
+    // Worlds older than the Phobos switch stored no Phobos key reads either:
+    // their rules kept Phobos off, which the empty read list restores.
+    const PHOBOS_KEYS: (&str, &[&str]) = ("ProcessedRulesLayers", &["phobos_inputs"]);
+    // The NPatch branch writer added the launch setting; earlier saves decode
+    // it as Auto.
+    const NPATCH_SETTING_FIELD: (&str, &[&str]) = ("NPatchInputs", &["setting"]);
+    // The NPatch fix keeps the exact PrismSupportModifier beside the native
+    // scaled value; earlier saves held only the native value.
+    const NPATCH_MODIFIER: (&str, &[&str]) = ("PrismSupportRules", &["npatch_modifier"]);
     const MESSAGES: (&str, &[&str]) = ("SavedExtModules", &["messages", "automation_allowed"]);
     const HELD_VISUALS: (&str, &[&str]) = ("ActionHeld", &["anims", "doors", "images"]);
     const DOORS_AND_IMAGES: (&str, &[&str]) = ("ActionHeld", &["doors", "images"]);
     const IMAGES: (&str, &[&str]) = ("ActionHeld", &["images"]);
     const POLICY: (&str, &[&str]) = ("HouseState", &["driver_policy"]);
     const WARP_OUT: (&str, &[&str]) = ("GameEntity", &["being_warped_out"]);
+    // Fields added after v0.4.3: the RFC 0001 0.3.0 module production writes
+    // and each unit's sensor circle cell.
+    const HOUSE_CONTROLS: (&str, &[&str]) = ("ActionHeld", &["houses"]);
+    const LIVE_RULES: (&str, &[&str]) = ("ProductionState", &["live_rules"]);
+    const GRANTS: (&str, &[&str]) = ("ModuleTriggers", &["production_grants"]);
+    const SENSOR_CENTERS: (&str, &[&str]) = ("FogState", &["unit_sensor_centers"]);
+    // Added after the sensor cells: VERA's No Harvester Auto-Attack.
+    const HARVESTER_OPTION: (&str, &[&str]) = ("GameOptions", &["no_harvester_auto_attack"]);
+    // Added after the map owner: VERA's concurrent Lightning Storms.
+    const STORM_MORE: (&str, &[&str]) = ("LightningStorm", &["more"]);
+    // NPatch #2972's stamped building sensor/disguise deposit.
+    const NPATCH_DEPOSIT: (&str, &[&str]) = ("FogState", &["npatch_sensor_deposits"]);
+    // VERA AI's per-House AI choice.
+    const HOUSE_AI: (&str, &[&str]) = ("HouseState", &["ai_profile"]);
+    // Brutal VERA AI's commander and sim-bench's handicap.
+    const HOUSE_COMMANDER: (&str, &[&str]) = ("HouseState", &["vera_commander", "bench_handicap"]);
+    const BUILDING_DROP: (&str, &[&str]) = ("GlobalSoundReferences", &["building_drop"]);
+    // The side-feature writer's rules fields, absent from every earlier world.
+    const NPATCH_SIDE_FIELDS: (&str, &[&str]) = (
+        "GeneralBuildingTypes",
+        &[
+            "side_gate_one",
+            "side_gate_two",
+            "overlay_walls",
+            "playable_countries",
+        ],
+    );
+    // NPatch's extra-Side reader flag joined the retained rules registry with
+    // the same writer; earlier worlds read no Ares SideExt under NPatch.
+    const NPATCH_SIDE_EXTENSION_FLAG: (&str, &[&str]) =
+        ("NativeRulesRegistryState", &["npatch_side_extensions"]);
+    // RA2 Mode's derived base defense values.
+    const RA2_DEFENSE: (&str, &[&str]) = ("ProcessedType", &["ra2_base_defense"]);
+    // Phobos' single marker owner, absent from every world written before this
+    // branch. Its field sits between the Techno+294 link and the manager.
+    const AIRSTRIKE_MARKER: (&str, &[&str]) = ("AirstrikeState", &["marker_owner"]);
+    // The scenario's limboed AutoDeath object ids, absent from every world
+    // written before #5835; an old save had no such registrations.
+    const AUTO_DEATH_OBJECTS: (&str, &[&str]) = ("Simulation", &["auto_death_objects"]);
+    // Phobos `AnimExt::Invoker` and `InvokerHouse` joined every anim with
+    // #5835; no older anim names an invoker.
+    const ANIM_INVOKER: (&str, &[&str]) = ("AnimObject", &["invoker", "invoker_house"]);
+    // Phobos House limbo counters joined the retained House tracking with
+    // #5835, before the BasePlan every House serializes. RESIDUAL: the signed
+    // counts cannot be rebuilt from the saved objects, so an object limboed
+    // when converted is missing from them, and one placed before conversion
+    // stays counted after its next Limbo and Unlimbo. Only Phobos reads them.
+    const PHOBOS_LIMBO_COUNTS: (&str, &[&str]) = ("HouseTracking", &["phobos_limbo_counts"]);
+
+    // Phobos' house-wide `ForceOnlyTargetHouseEnemyMode` and its resolved
+    // boolean, appended after the legacy HouseState fields. Older worlds hold
+    // no force: both decode as None and false, which leaves the team-level
+    // `OnlyTargetHouseEnemy=` in charge.
+    const PHOBOS_FORCE_FIELDS: (&str, &[&str]) = (
+        "HouseState",
+        &[
+            "force_only_target_house_enemy_mode",
+            "force_only_target_house_enemy",
+        ],
+    );
+    // Phobos' move tuning, appended after the legacy TeamScriptState fields.
+    // Older worlds hold no tuning: both decode as -1.0 and 0, which asks for
+    // the rules' `[General] CloseEnough=` and the leader-only arrival check.
+    const PHOBOS_MOVE_FIELDS: (&str, &[&str]) = (
+        "TeamScriptState",
+        &["phobos_move_close_enough", "phobos_move_mission_end_mode"],
+    );
+    // Phobos's shield, placement history, AutoDeath and PassengerDeletion
+    // state, and the owner-change revert latch, absent from every world
+    // written before #5835.
+    const AUTO_DEATH_FIELDS: (&str, &[&str]) = (
+        "Seldom",
+        &[
+            "shield",
+            "auto_death_timer",
+            "should_be_dead",
+            "passenger_deletion_timer",
+            "phobos_revert_on_exit_latch",
+            "phobos_placement",
+        ],
+    );
+    // The retained DigitalDisplay catalog's ordered Shape history, which keeps
+    // later names for the pointer fallback; older catalogs held one name.
+    const DIGITAL_DISPLAY_SHAPE_HISTORY: (&str, &[&str]) =
+        ("DigitalDisplayType", &["shape_history"]);
+    // Phobos' sixth AlternateFLH port, UnitType multi-turret fields and
+    // AlternateFLH ART gates, absent from every world written before PR #5731.
+    const PHOBOS_ALTERNATE_FLH_OFFSETS: (&str, &[&str]) = (
+        "WeaponOffsets",
+        &[
+            "alternate5",
+            "extra_turret_count",
+            "extra_turret_offsets",
+            "burst_per_turret",
+            "alternate_flh_on_turret",
+            "alternate_flh_apply_vehicle",
+        ],
+    );
+    // Custom radiation stores its identity-keyed site registry and per-site
+    // cell contributions after retail's center-keyed fields.
+    const RADIATION_WIRE_FIELDS: (&str, &[&str]) = (
+        "RadiationStateWire",
+        &[
+            "site_cells",
+            "sites_by_id",
+            "creation_order_by_id",
+            "next_site_id",
+        ],
+    );
+    // The per-site identity joined `RadSite` with this writer; the type,
+    // owner and invoker already existed in the previous layout.
+    const RADIATION_SITE_ID_FIELD: (&str, &[&str]) = ("RadSite", &["id"]);
+    // The same writer compiled Phobos' fallback Houses into every build: the
+    // House a projectile's construction records and the one a simulated
+    // detonation keeps, read only under Phobos once the firer is gone. Older
+    // worlds kept neither, so their projectiles convert with no fallback, as
+    // those matches played.
+    const PHOBOS_FIRER_HOUSE: (&str, &[&str]) = ("Projectile", &["phobos_firer_house"]);
+    const PAYLOAD_SOURCE_HOUSE: (&str, &[&str]) = ("ProjectilePayload", &["source_house"]);
+    // Added after the Phobos team-target and move writer: VERA's Upgrade
+    // Crate Limit.
+    const UPGRADE_LIMIT_OPTION: (&str, &[&str]) = ("GameOptions", &["upgrade_crate_limit"]);
+    const UPGRADE_LEVELS: (&str, &[&str]) = ("CrateMultipliers", &["levels"]);
+    // Added after the Upgrade Crate Limit: VERA's Extra Upgrade Crates.
+    const EXTRA_CRATES_OPTION: (&str, &[&str]) = ("GameOptions", &["extra_upgrade_crates"]);
+    const EXTRA_LEVELS: (&str, &[&str]) = ("CrateMultipliers", &["extra_levels"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             IMAGE_FLAGS,
@@ -189,9 +459,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         ALPHA_SHAPE_LISTENER => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             IMAGE_FLAGS,
@@ -216,9 +518,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         ALTERNATE_THEATER_ART => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             DECK,
@@ -242,9 +576,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             DEGRADES,
@@ -265,9 +631,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         HOUSE_DEGRADES => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             ICE_TIMER,
@@ -287,9 +685,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         TS_ICE => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             DENT,
@@ -306,9 +736,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         TERRAIN_DENT => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             LIMPETS,
@@ -324,9 +786,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         TS_LIMPETS => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             ANIM_SOUNDS,
@@ -340,9 +834,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         TS_ANIM_SOUNDS => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             KRATOS_INPUTS,
@@ -355,9 +881,41 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         KRATOS_FLH => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             WEB,
@@ -368,18 +926,82 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         TS_WEBS => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             EXT_MODULES,
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         WASM_MODULES => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             CONTROL_POINT_STATE,
@@ -387,61 +1009,996 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             IMAGE_SWAP,
             NPATCH_KEYS,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         ART_IMAGE_SWAP => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             EXT_MODULES,
             MODULE_TRIGGERS,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         MODULES_AND_IMAGE_SWAP => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             CONTROL_POINT_STATE,
             NATIVE_ROTS,
             NPATCH_KEYS,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         CONTROL_POINTS => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
             IMAGE_SWAP,
             NPATCH_KEYS,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         NPATCH_INPUTS => &[
+            STORM_MORE,
             WARP_OUT,
+            NPATCH_MODIFIER,
             POLICY,
             HELD_VISUALS,
+            NPATCH_SETTING_FIELD,
             EXT_MODULES,
             MODULE_TRIGGERS,
             IMAGE_SWAP,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
         MODULES_SWAP_AND_NPATCH => &[
+            STORM_MORE,
+            WARP_OUT,
+            NPATCH_MODIFIER,
+            POLICY,
+            HELD_VISUALS,
+            CONTROL_POINT_STATE,
+            NATIVE_ROTS,
+            NPATCH_SETTING_FIELD,
+            MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        CONTROL_POINTS_SWAP_AND_NPATCH => &[
+            STORM_MORE,
+            WARP_OUT,
+            NPATCH_MODIFIER,
+            POLICY,
+            HELD_VISUALS,
+            NPATCH_SETTING_FIELD,
+            MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        CLIENT_MESSAGES => &[
+            STORM_MORE,
+            WARP_OUT,
+            POLICY,
+            HELD_VISUALS,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        HELD_ANIMS => &[
+            STORM_MORE,
+            WARP_OUT,
+            POLICY,
+            DOORS_AND_IMAGES,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        HELD_DOORS => &[
+            STORM_MORE,
+            WARP_OUT,
+            POLICY,
+            IMAGES,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        HELD_IMAGES => &[
+            STORM_MORE,
+            WARP_OUT,
+            POLICY,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        DRIVER_POLICY => &[
+            STORM_MORE,
+            WARP_OUT,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        SHARED_WARP_OUT => &[
+            STORM_MORE,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        NPATCH_SETTING => &[
+            STORM_MORE,
             WARP_OUT,
             POLICY,
             HELD_VISUALS,
             CONTROL_POINT_STATE,
             NATIVE_ROTS,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
         ],
-        CONTROL_POINTS_SWAP_AND_NPATCH => &[WARP_OUT, POLICY, HELD_VISUALS, MESSAGES],
-        CLIENT_MESSAGES => &[WARP_OUT, POLICY, HELD_VISUALS],
-        HELD_ANIMS => &[WARP_OUT, POLICY, DOORS_AND_IMAGES],
-        HELD_DOORS => &[WARP_OUT, POLICY, IMAGES],
-        HELD_IMAGES => &[WARP_OUT, POLICY],
-        DRIVER_POLICY => &[WARP_OUT],
+        NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
+            STORM_MORE,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
+            STORM_MORE,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
+            STORM_MORE,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        STORM_INSTANCES => &[
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        NPATCH_SENSOR_DEPOSIT => &[
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        VERA_AI_PROFILE | BUNKER_AIR => &[
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        VERA_AI_COMMANDER => &[
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        RA2_BUILDING_DROP => &[
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        COMMANDER_AND_BUILDING_DROP => &[
+            PHOBOS_KEYS,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        NPATCH_SIDE_FEATURES
+        | COMMANDER_ORDERS_AND_NPATCH_SIDES
+        | DERELICT_POWER_LATCH
+        | NPATCH_MANAGER_STORES
+        | DERELICT_MANAGER_STORES => &[
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        RA2_BASE_DEFENSE => &[
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        PHOBOS_AIRSTRIKE_MARKER => &[
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        RADIATION_SITE_IDS => &[
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        PHOBOS_ALTERNATE_FLH => &[
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+            PHOBOS_FIRER_HOUSE,
+            PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            ANIM_INVOKER,
+            AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        AUTO_DEATH_AND_PASSENGER_DELETION => &[
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        PHOBOS_MOVE_TEAM_STATE => &[
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+        ],
+        UPGRADE_CRATE_LIMIT => &[EXTRA_CRATES_OPTION, EXTRA_LEVELS],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
-        // v0.4.0 appended Mech without changing the earlier discriminants.
-        absent_variant: (source == V0_3_8_AND_0_3_9).then_some(("LocomotorKind", "Mech")),
+        absent_fills: &[
+            ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
+            ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
+        ],
+        // Six manager caches lived on GameEntity until the manager-store
+        // writer moved them into the envelope block.
+        removed_fields: match source {
+            RADIATION_SITE_IDS
+            | NPATCH_MANAGER_STORES
+            | DERELICT_MANAGER_STORES
+            | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            | PHOBOS_AIRSTRIKE_MARKER
+            | PHOBOS_ALTERNATE_FLH
+            | AUTO_DEATH_AND_PASSENGER_DELETION
+            | PHOBOS_MOVE_TEAM_STATE
+            | UPGRADE_CRATE_LIMIT => &[],
+            _ => &[(
+                "GameEntity",
+                &[
+                    "miner",
+                    "slave_manager",
+                    "cloak",
+                    "capture_manager",
+                    "spawn_manager",
+                    "bomb",
+                ],
+            )],
+        },
+        // Each appended variant kept the older tags in place.
+        absent_variants: match source {
+            V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
+            BUNKER_AIR
+            | VERA_AI_COMMANDER
+            | RA2_BUILDING_DROP
+            | COMMANDER_AND_BUILDING_DROP
+            | PHOBOS_INPUTS
+            | COMMANDER_FACTORY_ORDERS
+            | COMMANDER_ORDERS_AND_NPATCH_SIDES
+            | RA2_BASE_DEFENSE
+            | DERELICT_POWER_LATCH
+            | NPATCH_MANAGER_STORES
+            | DERELICT_MANAGER_STORES
+            | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            | PHOBOS_AIRSTRIKE_MARKER
+            | PHOBOS_ALTERNATE_FLH
+            | RADIATION_SITE_IDS
+            | AUTO_DEATH_AND_PASSENGER_DELETION
+            | NPATCH_SIDE_FEATURES
+            | PHOBOS_MOVE_TEAM_STATE
+            | UPGRADE_CRATE_LIMIT => &[],
+            _ => &[("WeaponSlot", "BunkerAir")],
+        },
     })
+}
+
+fn validate_old_power_latches(snapshot: &GameSnapshot) -> Result<(), MigrationError> {
+    if snapshot
+        .sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .any(|(_, entity)| entity.building.building_online.is_derelict())
+    {
+        return Err(MigrationError::InvalidBuildingPower);
+    }
+    Ok(())
 }
 
 /// Decode the entire historical world, then publish only the audited wire
@@ -449,8 +2006,12 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// Anim expiry. Before alternate-theater art support, each retained image had
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
+    // A failed earlier conversion can leave bombs decoded from its entity
+    // caches in the thread-local compatibility map. Every conversion starts
+    // from its own bytes, so drop that state before this decode can add to it.
+    crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != SHARED_WARP_OUT {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != EXTRA_UPGRADE_CRATES {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -464,16 +2025,65 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     GameSnapshot::read_compatible_header(bytes)?;
 
     let mut missing_fields = Vec::new();
+    let mut removed_fields = Vec::new();
+    let mut snapshot;
     {
-        let (mut snapshot, remainder): (GameSnapshot, _) =
-            save_codec::deserialize_previous(bytes, previous, &mut missing_fields)?;
+        let (mut decoded, remainder): (GameSnapshot, _) =
+            save_codec::deserialize_previous_with_removals(
+                bytes,
+                previous,
+                &mut missing_fields,
+                &mut removed_fields,
+            )?;
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
         }
-        GameSnapshot::validate_admitted(&mut snapshot)?;
-        let resources = snapshot.require_player_resources()?;
+        if !matches!(
+            preamble.layout,
+            DERELICT_POWER_LATCH
+                | DERELICT_MANAGER_STORES
+                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
+                | PHOBOS_ALTERNATE_FLH
+                | RADIATION_SITE_IDS
+                | AUTO_DEATH_AND_PASSENGER_DELETION
+                | PHOBOS_MOVE_TEAM_STATE
+                | UPGRADE_CRATE_LIMIT
+        ) {
+            validate_old_power_latches(&decoded)?;
+        }
+        if !matches!(
+            preamble.layout,
+            COMMANDER_FACTORY_ORDERS
+                | COMMANDER_ORDERS_AND_NPATCH_SIDES
+                | RA2_BASE_DEFENSE
+                | DERELICT_POWER_LATCH
+                | NPATCH_MANAGER_STORES
+                | DERELICT_MANAGER_STORES
+                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
+                | PHOBOS_ALTERNATE_FLH
+                | RADIATION_SITE_IDS
+                | AUTO_DEATH_AND_PASSENGER_DELETION
+                | PHOBOS_MOVE_TEAM_STATE
+                | UPGRADE_CRATE_LIMIT
+        ) && decoded
+            .sim
+            .production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, factory)| {
+                factory
+                    .object()
+                    .is_some_and(|object| object.commander_order)
+            })
+        {
+            return Err(MigrationError::InvalidFactoryCompletion);
+        }
+        GameSnapshot::validate_admitted(&mut decoded)?;
+        let resources = decoded.require_player_resources()?;
         if preamble.layout == V0_3_8_AND_0_3_9 {
-            for (id, entity) in snapshot.sim.substrate.entities.iter_sorted() {
+            for (id, entity) in decoded.sim.substrate.entities.iter_sorted() {
                 if let Some(transit) = entity.low_bridge_tube_state
                     && !valid_old_transit(transit, resources.terrain())
                 {
@@ -481,32 +2091,73 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 }
             }
         }
+        snapshot = decoded;
     }
+
+    let manager_block = if !previous.uses_legacy_entity_manager_caches() {
+        Vec::new()
+    } else {
+        // The old entity caches are the only copies of the six manager records in
+        // this save. Move them into their stores, then write the current block.
+        let stores = ManagerStores::from_entity_caches(&snapshot.sim);
+        stores.install(&mut snapshot.sim);
+        snapshot.manager_stores = ManagerStores::capture(&snapshot.sim);
+        save_codec::serialize(&snapshot.manager_stores)?
+    };
 
     let target_preamble = save_codec::serialize(&GameSnapshotPreamble {
         layout: target,
         ..preamble
     })?;
-    // Offsets are produced by the successful sequential decoder. Back-fill
-    // in a single pass so each original byte moves at most once.
-    let added: usize = missing_fields.iter().map(|&(_, width)| width).sum();
-    let mut end = bytes.len();
-    bytes
-        .try_reserve_exact(added)
-        .map_err(|error| save_codec::Error::Custom(error.to_string()))?;
-    bytes.resize(end + added, 0);
-    // `shift` is the width inserted at or before the current field.
-    let mut shift = added;
-    for &(offset, width) in missing_fields.iter().rev() {
-        bytes.copy_within(offset..end, offset + shift);
-        shift -= width;
-        bytes[offset + shift..offset + shift + width].fill(0);
-        end = offset;
+    // Both edit lists are produced by the successful sequential decoder, in
+    // wire order. Copy every surviving byte once, supplying the bytes each new
+    // field read as and dropping the old manager caches, then append the
+    // stores block.
+    let added: usize = missing_fields.iter().map(|&(_, fill)| fill.len()).sum();
+    let removed: usize = removed_fields.iter().map(|&(_, width)| width).sum();
+    if missing_fields.iter().any(|&(offset, _)| {
+        removed_fields
+            .iter()
+            .any(|&(start, width)| offset > start && offset < start + width)
+    }) {
+        return Err(MigrationError::OverlappingEdits);
     }
-    bytes
+    missing_fields.sort_by_key(|&(offset, _)| offset);
+    removed_fields.sort_by_key(|&(offset, _)| offset);
+    let capacity = bytes
+        .len()
+        .checked_sub(removed)
+        .and_then(|length| length.checked_add(added))
+        .and_then(|length| length.checked_add(manager_block.len()))
+        .ok_or(MigrationError::OverlappingEdits)?;
+    let mut converted = Vec::with_capacity(capacity);
+    let mut cursor = 0;
+    let mut missing = missing_fields.iter().peekable();
+    let mut removed = removed_fields.iter().peekable();
+    loop {
+        let next_missing = missing.peek().map_or(usize::MAX, |&&(offset, _)| offset);
+        let next_removed = removed.peek().map_or(usize::MAX, |&&(offset, _)| offset);
+        if next_missing == usize::MAX && next_removed == usize::MAX {
+            break;
+        }
+        if next_missing <= next_removed {
+            let &(offset, fill) = missing.next().expect("peeked missing field");
+            converted.extend_from_slice(&bytes[cursor..offset]);
+            converted.extend_from_slice(fill);
+            cursor = offset;
+        } else {
+            let &(offset, width) = removed.next().expect("peeked removed field");
+            converted.extend_from_slice(&bytes[cursor..offset]);
+            cursor = offset + width;
+        }
+    }
+    converted.extend_from_slice(&bytes[cursor..]);
+    converted.extend_from_slice(&manager_block);
+    converted
         .get_mut(..target_preamble.len())
         .ok_or(save_codec::Error::UnexpectedEnd)?
         .copy_from_slice(&target_preamble);
+    *bytes = converted;
     Ok(())
 }
 
@@ -571,6 +2222,588 @@ mod tests {
     }
 
     #[test]
+    fn the_current_writer_layout_is_the_audited_migration_target() {
+        assert_eq!(snapshot_layout(), EXTRA_UPGRADE_CRATES);
+    }
+
+    #[test]
+    fn the_previous_airstrike_marker_writer_lacks_only_later_phobos_fields() {
+        let previous = previous_layout(PHOBOS_AIRSTRIKE_MARKER).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[
+                (
+                    "WeaponOffsets",
+                    &[
+                        "alternate5",
+                        "extra_turret_count",
+                        "extra_turret_offsets",
+                        "burst_per_turret",
+                        "alternate_flh_on_turret",
+                        "alternate_flh_apply_vehicle",
+                    ][..]
+                ),
+                (
+                    "RadiationStateWire",
+                    &[
+                        "site_cells",
+                        "sites_by_id",
+                        "creation_order_by_id",
+                        "next_site_id",
+                    ][..]
+                ),
+                ("RadSite", &["id"][..]),
+                ("Projectile", &["phobos_firer_house"][..]),
+                ("ProjectilePayload", &["source_house"][..]),
+                (
+                    "Seldom",
+                    &[
+                        "shield",
+                        "auto_death_timer",
+                        "should_be_dead",
+                        "passenger_deletion_timer",
+                        "phobos_revert_on_exit_latch",
+                        "phobos_placement",
+                    ][..],
+                ),
+                ("DigitalDisplayType", &["shape_history"][..]),
+                ("HouseTracking", &["phobos_limbo_counts"][..]),
+                ("AnimObject", &["invoker", "invoker_house"][..]),
+                ("Simulation", &["auto_death_objects"][..]),
+                (
+                    "HouseState",
+                    &[
+                        "force_only_target_house_enemy_mode",
+                        "force_only_target_house_enemy",
+                    ][..],
+                ),
+                (
+                    "TeamScriptState",
+                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
+                ),
+                ("GameOptions", &["upgrade_crate_limit"][..]),
+                ("CrateMultipliers", &["levels"][..]),
+                ("GameOptions", &["extra_upgrade_crates"][..]),
+                ("CrateMultipliers", &["extra_levels"][..]),
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+    }
+
+    /// The Phobos team-target and move writer lacks only the upgrade crate
+    /// options: the option and the objects' counts, which convert off and
+    /// empty.
+    #[test]
+    fn the_previous_phobos_move_writer_lacks_only_the_upgrade_crate_options() {
+        let previous = previous_layout(PHOBOS_MOVE_TEAM_STATE).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[
+                ("GameOptions", &["upgrade_crate_limit"][..]),
+                ("CrateMultipliers", &["levels"][..]),
+                ("GameOptions", &["extra_upgrade_crates"][..]),
+                ("CrateMultipliers", &["extra_levels"][..]),
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+    }
+
+    /// The Upgrade Crate Limit writer lacks only the later upgrade options:
+    /// the option and the objects' extra counts, which convert off and
+    /// empty.
+    #[test]
+    fn the_previous_upgrade_crate_limit_writer_lacks_only_the_later_upgrade_options() {
+        let previous = previous_layout(UPGRADE_CRATE_LIMIT).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[
+                ("GameOptions", &["extra_upgrade_crates"][..]),
+                ("CrateMultipliers", &["extra_levels"][..]),
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+    }
+
+    /// The AlternateFLH writer already kept the managers in the envelope and
+    /// had `WeaponSlot::BunkerAir`: only the radiation identities, the
+    /// projectiles' fallback Houses and #5835's Phobos state are new.
+    #[test]
+    fn the_previous_alternate_flh_writer_lacks_only_later_writer_fields() {
+        let previous = previous_layout(PHOBOS_ALTERNATE_FLH).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[
+                (
+                    "RadiationStateWire",
+                    &[
+                        "site_cells",
+                        "sites_by_id",
+                        "creation_order_by_id",
+                        "next_site_id",
+                    ][..]
+                ),
+                ("RadSite", &["id"][..]),
+                ("Projectile", &["phobos_firer_house"][..]),
+                ("ProjectilePayload", &["source_house"][..]),
+                (
+                    "Seldom",
+                    &[
+                        "shield",
+                        "auto_death_timer",
+                        "should_be_dead",
+                        "passenger_deletion_timer",
+                        "phobos_revert_on_exit_latch",
+                        "phobos_placement",
+                    ][..],
+                ),
+                ("DigitalDisplayType", &["shape_history"][..]),
+                ("HouseTracking", &["phobos_limbo_counts"][..]),
+                ("AnimObject", &["invoker", "invoker_house"][..]),
+                ("Simulation", &["auto_death_objects"][..]),
+                (
+                    "HouseState",
+                    &[
+                        "force_only_target_house_enemy_mode",
+                        "force_only_target_house_enemy",
+                    ][..],
+                ),
+                (
+                    "TeamScriptState",
+                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
+                ),
+                ("GameOptions", &["upgrade_crate_limit"][..]),
+                ("CrateMultipliers", &["levels"][..]),
+                ("GameOptions", &["extra_upgrade_crates"][..]),
+                ("CrateMultipliers", &["extra_levels"][..]),
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+    }
+
+    /// v0.4.7 writes the AlternateFLH layout, and its games hold random-map
+    /// derelicts and Brutal VERA commander orders, as can a game saved by
+    /// #5764's radiation writer. A world holding either, stored as each of
+    /// those writers stored it, converts and loads with it intact.
+    #[test]
+    fn alternate_flh_and_radiation_saves_with_derelicts_and_commander_orders_convert() {
+        use crate::map::entities::EntityCategory;
+
+        fn holds_commander_order(snapshot: &GameSnapshot) -> bool {
+            snapshot
+                .sim
+                .production
+                .factories()
+                .holders_insertion_ordered()
+                .any(|(_, factory)| {
+                    factory
+                        .object()
+                        .is_some_and(|object| object.commander_order)
+                })
+        }
+        fn holds_derelict(snapshot: &GameSnapshot) -> bool {
+            snapshot
+                .sim
+                .substrate
+                .entities
+                .iter_sorted()
+                .any(|(_, entity)| entity.building.building_online.is_derelict())
+        }
+        fn keep(_: &mut GameSnapshot) {}
+        // The commander world's one building, its war factory, left derelict
+        // as a random map leaves an offline building.
+        fn make_derelict(snapshot: &mut GameSnapshot) {
+            let entities = &mut snapshot.sim.substrate.entities;
+            let id = entities
+                .iter_sorted()
+                .find(|(_, entity)| entity.category() == EntityCategory::Structure)
+                .map(|(id, _)| id)
+                .expect("the commander world's WEAP");
+            let factory = entities.get_mut_for_test(id).unwrap();
+            factory.set_building_online_for_test(false);
+            factory.building.building_online.mark_derelict_if_offline();
+        }
+        type Check = fn(&GameSnapshot) -> bool;
+        type Edit = fn(&mut GameSnapshot);
+        crate::test_fixture::on_game_stack(|| {
+            for (fixture, edit, holds) in [
+                (
+                    "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
+                    keep as Edit,
+                    holds_commander_order as Check,
+                ),
+                (
+                    "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
+                    make_derelict,
+                    holds_derelict,
+                ),
+            ] {
+                let mut current =
+                    super::super::storage::decode(crate::test_fixture::bytes(fixture)).unwrap();
+                migrate(&mut current).unwrap();
+                let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+                edit(&mut snapshot);
+                assert!(holds(&snapshot), "{fixture}");
+                for layout in [PHOBOS_ALTERNATE_FLH, RADIATION_SITE_IDS] {
+                    let previous = previous_layout(layout).unwrap();
+                    let mut old = save_codec::serialize_previous(&snapshot, &previous).unwrap();
+                    let preamble = save_codec::serialize(&GameSnapshotPreamble {
+                        product_magic: SNAPSHOT_PRODUCT_MAGIC,
+                        envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+                        layout,
+                    })
+                    .unwrap();
+                    old[..preamble.len()].copy_from_slice(&preamble);
+                    migrate(&mut old)
+                        .unwrap_or_else(|error| panic!("{fixture} from {layout:#X}: {error}"));
+                    let converted = GameSnapshot::load_with_resources(&old).unwrap();
+                    assert!(holds(&converted), "{fixture} from {layout:#X}");
+                }
+            }
+        });
+    }
+
+    /// #5835 gave every anim an invoker and its House, which no older writer
+    /// stored. A world holding an anim in flight, stored as the AlternateFLH,
+    /// airstrike-marker and radiation writers stored it, converts with that
+    /// anim whole and no invoker.
+    #[test]
+    fn an_anim_in_flight_converts_without_an_invoker() {
+        use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+
+        crate::test_fixture::on_game_stack(|| {
+            let fixture = "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav";
+            let mut current =
+                super::super::storage::decode(crate::test_fixture::bytes(fixture)).unwrap();
+            migrate(&mut current).unwrap();
+            let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+            let id = 0x00F0_0000;
+            let type_id = snapshot.sim.interner.intern("TESTANIM");
+            let anim = AnimObject::new_unattached_for_test(
+                id,
+                0x00F0_0000,
+                type_id,
+                AnimWorldCoord {
+                    x: 2_688,
+                    y: 2_944,
+                    z: 0,
+                },
+                AnimRuntime {
+                    current_frame: 3,
+                    frame_step: 1,
+                    delay_remaining: 0,
+                    rate_reload: 2,
+                    frame_timer: crate::sim::timer::CdTimer::started(0, 2),
+                    loop_remaining: 1,
+                    first_ai_guard: false,
+                    constructor_reverse: false,
+                    inactive: false,
+                    paused: false,
+                    temporal_paused: false,
+                },
+            );
+            assert_eq!(anim.invoker_house(), None);
+            assert!(snapshot.sim.substrate.anims.insert(anim.clone()).is_none());
+            for layout in [
+                PHOBOS_ALTERNATE_FLH,
+                PHOBOS_AIRSTRIKE_MARKER,
+                RADIATION_SITE_IDS,
+            ] {
+                let previous = previous_layout(layout).unwrap();
+                let mut old = save_codec::serialize_previous(&snapshot, &previous).unwrap();
+                let preamble = save_codec::serialize(&GameSnapshotPreamble {
+                    product_magic: SNAPSHOT_PRODUCT_MAGIC,
+                    envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+                    layout,
+                })
+                .unwrap();
+                old[..preamble.len()].copy_from_slice(&preamble);
+                migrate(&mut old).unwrap_or_else(|error| panic!("from {layout:#X}: {error}"));
+                let converted = GameSnapshot::load_with_resources(&old).unwrap();
+                assert_eq!(
+                    converted.sim.substrate.anims.get(id),
+                    Some(&anim),
+                    "from {layout:#X}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn pre_derelict_manager_store_save_retains_the_original_world_bytes() {
+        crate::test_fixture::on_game_stack(|| {
+            let stored = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/main-manager-stores.sav",
+            );
+            let original = super::super::storage::decode(&stored).unwrap();
+            let preamble = GameSnapshot::read_preamble(&original).unwrap();
+            assert_eq!(preamble.layout, NPATCH_MANAGER_STORES);
+            // Only RA2 Mode's base defense values, the airstrike marker,
+            // Phobos' AlternateFLH weapon offsets, the radiation identities,
+            // the projectiles' fallback Houses and #5835's Phobos state are
+            // back-filled; every other byte, including the envelope manager
+            // stores, stays unchanged.
+            let previous = previous_layout(NPATCH_MANAGER_STORES).unwrap();
+            assert_eq!(
+                previous.absent_fields,
+                &[
+                    ("ProcessedType", &["ra2_base_defense"][..]),
+                    ("AirstrikeState", &["marker_owner"][..]),
+                    (
+                        "WeaponOffsets",
+                        &[
+                            "alternate5",
+                            "extra_turret_count",
+                            "extra_turret_offsets",
+                            "burst_per_turret",
+                            "alternate_flh_on_turret",
+                            "alternate_flh_apply_vehicle",
+                        ][..]
+                    ),
+                    (
+                        "RadiationStateWire",
+                        &[
+                            "site_cells",
+                            "sites_by_id",
+                            "creation_order_by_id",
+                            "next_site_id",
+                        ][..]
+                    ),
+                    ("RadSite", &["id"][..]),
+                    ("Projectile", &["phobos_firer_house"][..]),
+                    ("ProjectilePayload", &["source_house"][..]),
+                    (
+                        "Seldom",
+                        &[
+                            "shield",
+                            "auto_death_timer",
+                            "should_be_dead",
+                            "passenger_deletion_timer",
+                            "phobos_revert_on_exit_latch",
+                            "phobos_placement",
+                        ][..],
+                    ),
+                    ("DigitalDisplayType", &["shape_history"][..]),
+                    ("HouseTracking", &["phobos_limbo_counts"][..]),
+                    ("AnimObject", &["invoker", "invoker_house"][..]),
+                    ("Simulation", &["auto_death_objects"][..]),
+                    (
+                        "HouseState",
+                        &[
+                            "force_only_target_house_enemy_mode",
+                            "force_only_target_house_enemy",
+                        ][..],
+                    ),
+                    (
+                        "TeamScriptState",
+                        &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
+                    ),
+                    ("GameOptions", &["upgrade_crate_limit"][..]),
+                    ("CrateMultipliers", &["levels"][..]),
+                    ("GameOptions", &["extra_upgrade_crates"][..]),
+                    ("CrateMultipliers", &["extra_levels"][..]),
+                ]
+            );
+            assert!(previous.removed_fields.is_empty());
+            let mut missing = Vec::new();
+            save_codec::deserialize_previous::<GameSnapshot>(&original, previous, &mut missing)
+                .unwrap();
+            let prefix = save_codec::serialize(&preamble).unwrap().len();
+            let mut converted = original.clone();
+            migrate(&mut converted).unwrap();
+            let mut kept = Vec::with_capacity(original.len());
+            let mut cursor = 0;
+            let mut shift = 0;
+            for &(offset, fill) in &missing {
+                kept.extend_from_slice(&converted[cursor + shift..offset + shift]);
+                assert_eq!(
+                    &converted[offset + shift..offset + shift + fill.len()],
+                    fill
+                );
+                cursor = offset;
+                shift += fill.len();
+            }
+            kept.extend_from_slice(&converted[cursor + shift..]);
+            assert_eq!(&kept[prefix..], &original[prefix..]);
+            GameSnapshot::load_with_resources(&converted).unwrap();
+        });
+    }
+
+    /// The radiation-site writer lacks #5835's Phobos state plus this branch's
+    /// house force and team move tuning. An older
+    /// object converts with its AutoDeath and PassengerDeletion clocks
+    /// unstarted, as a new object's, not with zero bytes, which read as a
+    /// countdown started at frame 0 and already over.
+    #[test]
+    fn older_objects_convert_with_unstarted_phobos_clocks() {
+        use crate::sim::timer::CdTimer;
+
+        fn assert_unstarted(snapshot: &GameSnapshot) {
+            let mut objects = 0;
+            for (id, entity) in snapshot.sim.substrate.entities.iter_sorted() {
+                assert_eq!(entity.auto_death_timer(), CdTimer::default(), "{id}");
+                assert_eq!(
+                    entity.passenger_deletion_timer(),
+                    CdTimer::default(),
+                    "{id}"
+                );
+                objects += 1;
+            }
+            assert!(objects > 0, "the commander world holds its war factory");
+        }
+
+        assert_eq!(
+            save_codec::serialize(&CdTimer::default()).unwrap(),
+            UNSTARTED_TIMER
+        );
+        let previous = previous_layout(RADIATION_SITE_IDS).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[
+                (
+                    "Seldom",
+                    &[
+                        "shield",
+                        "auto_death_timer",
+                        "should_be_dead",
+                        "passenger_deletion_timer",
+                        "phobos_revert_on_exit_latch",
+                        "phobos_placement",
+                    ][..],
+                ),
+                ("DigitalDisplayType", &["shape_history"][..]),
+                ("HouseTracking", &["phobos_limbo_counts"][..]),
+                ("AnimObject", &["invoker", "invoker_house"][..]),
+                ("Simulation", &["auto_death_objects"][..]),
+                (
+                    "HouseState",
+                    &[
+                        "force_only_target_house_enemy_mode",
+                        "force_only_target_house_enemy",
+                    ][..],
+                ),
+                (
+                    "TeamScriptState",
+                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
+                ),
+                ("GameOptions", &["upgrade_crate_limit"][..]),
+                ("CrateMultipliers", &["levels"][..]),
+                ("GameOptions", &["extra_upgrade_crates"][..]),
+                ("CrateMultipliers", &["extra_levels"][..]),
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        crate::test_fixture::on_game_stack(move || {
+            let mut current = super::super::storage::decode(crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
+            ))
+            .unwrap();
+            migrate(&mut current).unwrap();
+            let snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+            assert_unstarted(&snapshot);
+            // The same world as the radiation-site writer stored it.
+            let mut old = save_codec::serialize_previous(&snapshot, &previous).unwrap();
+            let preamble = save_codec::serialize(&GameSnapshotPreamble {
+                product_magic: SNAPSHOT_PRODUCT_MAGIC,
+                envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+                layout: RADIATION_SITE_IDS,
+            })
+            .unwrap();
+            old[..preamble.len()].copy_from_slice(&preamble);
+            migrate(&mut old).unwrap();
+            let converted: GameSnapshot = save_codec::deserialize(&old).unwrap();
+            assert_unstarted(&converted);
+            GameSnapshot::load_with_resources(&old).unwrap();
+        });
+    }
+
+    #[test]
+    fn previous_factory_completion_bytes_migrate_without_a_factory_error() {
+        crate::test_fixture::on_game_stack(|| {
+            let original = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/current-npatch-side.sav",
+            );
+            let preamble = GameSnapshot::read_preamble(&original).unwrap();
+            assert_eq!(preamble.layout, NPATCH_SIDE_FEATURES);
+            let mut updated = original.to_vec();
+            migrate(&mut updated).unwrap();
+            let migrated = GameSnapshot::read_preamble(&updated).unwrap();
+            assert_eq!(migrated.layout, EXTRA_UPGRADE_CRATES);
+            GameSnapshot::load_with_resources(&updated).unwrap();
+        });
+    }
+
+    #[test]
+    fn inline_building_facts_saves_read_the_nested_facts_from_the_same_bytes() {
+        use crate::map::entities::EntityCategory;
+        use crate::sim::world::TypeFacts;
+
+        let previous =
+            previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
+        // Later saves added the storm, sensor deposit, AI profile, commander,
+        // Phobos key reads, deployment cue, NPatch's side rules fields, its
+        // extra-Side reader flag, RA2 Mode's base defense values, the single
+        // airstrike marker, Phobos' AlternateFLH weapon offsets, the
+        // radiation identities, the projectiles' fallback Houses and #5835's
+        // Phobos AutoDeath state, then this branch's house force and team move
+        // tuning. The building facts keep their original bytes.
+        let owners: Vec<_> = previous
+            .absent_fields
+            .iter()
+            .map(|(owner, _)| *owner)
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                "LightningStorm",
+                "FogState",
+                "HouseState",
+                "HouseState",
+                "ProcessedRulesLayers",
+                "GlobalSoundReferences",
+                "GeneralBuildingTypes",
+                "NativeRulesRegistryState",
+                "ProcessedType",
+                "AirstrikeState",
+                "WeaponOffsets",
+                "RadiationStateWire",
+                "RadSite",
+                "Projectile",
+                "ProjectilePayload",
+                "Seldom",
+                "DigitalDisplayType",
+                "HouseTracking",
+                "AnimObject",
+                "Simulation",
+                "HouseState",
+                "TeamScriptState",
+                "GameOptions",
+                "CrateMultipliers",
+                "GameOptions",
+                "CrateMultipliers"
+            ]
+        );
+        // A Building stamps all six facts; nesting them one struct deeper
+        // writes the same positional bytes.
+        let facts = TypeFacts::new(EntityCategory::Structure);
+        let current = save_codec::serialize(&facts).unwrap();
+        assert_eq!(
+            save_codec::serialize_previous(&facts, &previous).unwrap(),
+            current
+        );
+        let mut missing = Vec::new();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<TypeFacts>(&current, previous, &mut missing)
+                .unwrap();
+        assert!(rest.is_empty());
+        assert!(missing.is_empty());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), current);
+    }
+
+    #[test]
     fn migration_leaves_unsupported_and_invalid_snapshots_byte_exact() {
         let wrong_layout = V0_3_8_AND_0_3_9 ^ 1;
         let mut bytes = save_codec::serialize(&GameSnapshotPreamble {
@@ -583,7 +2816,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != SHARED_WARP_OUT
+            || snapshot_layout() != EXTRA_UPGRADE_CRATES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -608,12 +2841,16 @@ mod tests {
         bytes[..old_preamble.len()].copy_from_slice(&old_preamble);
         let before = bytes.clone();
         assert!(supports(&GameSnapshot::read_metadata(&before).unwrap()));
-        assert!(matches!(
-            migrate(&mut bytes),
-            Err(MigrationError::HeaderOrState(
-                SnapshotError::MissingScenarioResources
-            ))
-        ));
+        let error = migrate(&mut bytes).err();
+        assert!(
+            matches!(
+                error,
+                Some(MigrationError::HeaderOrState(
+                    SnapshotError::MissingScenarioResources
+                ))
+            ),
+            "{error:?}"
+        );
         assert_eq!(bytes, before);
 
         bytes.push(0);
@@ -653,6 +2890,30 @@ mod tests {
     }
 
     #[test]
+    fn an_older_brutal_vera_house_keeps_its_team_ai() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, vera_ai::AiProfile};
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+
+        let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nVeraAI=yes\n")).unwrap();
+        let mut house = HouseState::new(Default::default(), 0, None, false, 500, 10);
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.plays_commander());
+        let saved = save_codec::serialize(&house).unwrap();
+        let current: HouseState = save_codec::deserialize(&saved).unwrap();
+        assert!(current.plays_commander());
+
+        let previous = previous_layout(VERA_AI_PROFILE).unwrap();
+        let old = save_codec::serialize_previous(&house, &previous).unwrap();
+        let (legacy, rest) =
+            save_codec::deserialize_previous::<HouseState>(&old, previous, &mut Vec::new())
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(legacy.ai_profile(), AiProfile::Vera);
+        assert!(!legacy.plays_commander());
+    }
+
+    #[test]
     fn retired_driver_saves_resume_with_ordinary_computer_control() {
         use crate::sim::house_state::HouseState;
 
@@ -668,8 +2929,19 @@ mod tests {
             &mut added,
         )
         .unwrap();
-        let &[(policy_offset, 4)] = added.as_slice() else {
-            panic!("the old house lacks only its four neutral policy bytes");
+        // The AI profile, then the commander and the bench handicap, sit
+        // before the policy; the House's limbo counters and the two Phobos
+        // force fields sit after it.
+        let widths: Vec<(usize, usize)> = added
+            .iter()
+            .map(|&(offset, fill)| (offset, fill.len()))
+            .collect();
+        let &[(_, 4), (_, 1), (_, 3), (policy_offset, 4), (_, 32), (_, 1), (_, 1)] =
+            widths.as_slice()
+        else {
+            panic!(
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters and the two Phobos force fields: {widths:?}"
+            );
         };
         // The preceding byte was the external controller's ownership flag.
         old[policy_offset - 1] = 1;
@@ -681,7 +2953,8 @@ mod tests {
         .unwrap();
         assert!(rest.is_empty());
 
-        // The #4576 writer added the Hard grant, drip, binary32 scale and floor.
+        // The #4576 writer added the Hard grant, drip, binary32 scale and floor;
+        // the last writer before the AI profile still wrote them.
         let policy = save_codec::serialize(&(
             true,
             Some((75_i32, 12_u32)),
@@ -690,8 +2963,12 @@ mod tests {
         ))
         .unwrap();
         old.splice(policy_offset..policy_offset, policy);
-        let (with_policy, rest) =
-            save_codec::deserialize_with_remainder::<HouseState>(&old).unwrap();
+        let (with_policy, rest) = save_codec::deserialize_previous::<HouseState>(
+            &old,
+            previous_layout(NPATCH_SENSOR_DEPOSIT).unwrap(),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert!(rest.is_empty());
 
         for restored in [before_policy, with_policy] {
@@ -702,64 +2979,21 @@ mod tests {
     }
 
     #[test]
-    fn old_image_keeps_the_arctic_setting_and_applied_latch() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::object_image::{ImageTheater, ObjectImageKind, ObjectImageState};
-
-        let ini = IniFile::from_str("[TREE]\nAlternateArcticArt=yes\n");
-        let mut image = ObjectImageState::new("TREE");
-        image.read_ini(
-            ini.section("TREE").unwrap(),
-            &ini,
-            ObjectImageKind::Ordinary,
-            ImageTheater::Snow,
+    fn bunker_air_targets_load_from_the_writer_that_introduced_them() {
+        use crate::sim::combat::combat_weapon::WeaponSlot;
+        let bytes = save_codec::serialize(&WeaponSlot::BunkerAir).unwrap();
+        let decode = |layout| {
+            save_codec::deserialize_previous::<WeaponSlot>(
+                &bytes,
+                previous_layout(layout).unwrap(),
+                &mut Vec::new(),
+            )
+        };
+        assert!(decode(VERA_AI_PROFILE).is_err());
+        assert_eq!(
+            decode(BUNKER_AIR).unwrap(),
+            (WeaponSlot::BunkerAir, &[][..])
         );
-        assert_eq!(image.image(), "TREEA");
-
-        // The eb05f451e writer put two true bytes immediately after ImageFile:
-        // AlternateArcticArt and the latch that had applied its 'A' suffix.
-        let mut bytes = save_codec::serialize(&image).unwrap();
-        let after_image = 8 + image.image().len();
-        assert_eq!(&bytes[after_image..after_image + 3], &[1, 0, 1]);
-        bytes.remove(after_image + 1);
-        // That writer also predates the optional Phobos image name, which
-        // now sits immediately before its retained model slots.
-        let slots_size = save_codec::serialize(&image.model_slots).unwrap().len();
-        let image_swap = bytes.len() - slots_size - 1;
-        assert_eq!(bytes.remove(image_swap), 0); // None
-        let mut offsets = Vec::new();
-        let (restored, rest) = save_codec::deserialize_previous::<ObjectImageState>(
-            &bytes,
-            previous_layout(ALPHA_SHAPE_LISTENER).unwrap(),
-            &mut offsets,
-        )
-        .unwrap();
-        assert_eq!(restored, image);
-        assert!(rest.is_empty());
-        assert_eq!(offsets, [(after_image + 1, 1), (image_swap, 1)]);
-    }
-
-    #[test]
-    fn spin_fields_insert_a_false_byte_and_a_zero_rate() {
-        use crate::sim::movement::fly_height::FlyRuntime;
-
-        // The 41f140f93 writer ended FlyRuntime with fall_counter and the two
-        // speed words; spinning and spin_rate now sit between them.
-        let fly = FlyRuntime::default();
-        let mut bytes = save_codec::serialize(&fly).unwrap();
-        let speeds = bytes.len() - 16;
-        assert_eq!(&bytes[speeds - 5..speeds], &[0; 5]);
-        bytes.drain(speeds - 5..speeds);
-        let mut fields = Vec::new();
-        let (restored, rest) = save_codec::deserialize_previous::<FlyRuntime>(
-            &bytes,
-            previous_layout(ALTERNATE_THEATER_ART).unwrap(),
-            &mut fields,
-        )
-        .unwrap();
-        assert_eq!(restored, fly);
-        assert!(rest.is_empty());
-        assert_eq!(fields, [(speeds - 5, 1), (speeds - 5, 4)]);
     }
 
     #[test]

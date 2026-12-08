@@ -1,8 +1,39 @@
 //! Builtin Ares WarheadExt+88 effects, with one TechnoExt+20 instance owner.
-//! Installed10058520/10058E00/100588E0/10042C30; see docs/ares-attach-effect.md.
+//! Installed10058520/10058E00/100588E0/10042C30; see docs/en/ares-attach-effect.md.
 use super::GameEntity;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::InternedId;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::DeferredDeleteQueue;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::NativeF64Bits;
+pub(crate) use receiver::apply_ares_attach_effect_detonation;
+pub(crate) use receiver::destroy_ares_attach_effects;
+pub(crate) use receiver::limbo_ares_attach_effects;
+pub(crate) use receiver::reset_self_attach_effect_for_type_change;
+pub(crate) use receiver::update_ares_attach_effects;
+pub(crate) use receiver::validate_attached_stats_after_restore;
 use std::hash::{Hash, Hasher};
 
 /// Native instance+0 holds the shared descriptor pointer, belonging either
@@ -323,7 +354,7 @@ mod tests {
         registry.bind_anim_frame_count_for_test("VISUAL", 4);
         rules.install_art_data(registry);
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         let target = sim
             .spawn_object("TOWER", "Russians", 10, 10, 0, &rules)
             .unwrap();
@@ -334,11 +365,63 @@ mod tests {
         (sim, rules, target, source)
     }
 
-    fn hit(sim: &mut Simulation, rules: &RuleSet, target: u64, source: Option<InternedId>) {
+    fn hit(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        alliances: &HouseAlliances,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        rules: &RuleSet,
+        target: u64,
+        source: Option<InternedId>,
+    ) {
         let coord = crate::sim::movement::ground_pose::position_world_coord(
-            &sim.entities().get(target).unwrap().position,
+            &substrate.entities.get(target).unwrap().position,
         );
-        sim.apply_ares_attach_effect_detonation(
+        apply_ares_attach_effect_detonation(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
             ProjectileCoord {
                 x: coord.x,
                 y: coord.y,
@@ -372,12 +455,96 @@ mod tests {
             for step in row["steps"].as_array().unwrap() {
                 match step["action"].as_str().unwrap() {
                     "prepared" => {}
-                    "hit" => hit(&mut sim, &rules, target, Some(source_house)),
+                    "hit" => hit(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &sim.building_upgrade_art_names,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.fog,
+                        &sim.house_alliances,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.expiry_listeners,
+                        &mut sim.map.resolved_terrain,
+                        &sim.map.shared_cell_dummy,
+                        &mut sim.map.overlay_grid,
+                        &mut sim.map.smudge_grid,
+                        &mut sim.dirty_cells,
+                        &sim.power_states,
+                        &mut sim.alpha_shapes,
+                        &rules,
+                        target,
+                        Some(source_house),
+                    ),
                     "reapply_other_source" => {
                         let other = sim.entities().get(target).unwrap().owner();
-                        hit(&mut sim, &rules, target, Some(other));
+                        hit(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &sim.building_upgrade_art_names,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.fog,
+                            &sim.house_alliances,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            &mut sim.expiry_listeners,
+                            &mut sim.map.resolved_terrain,
+                            &sim.map.shared_cell_dummy,
+                            &mut sim.map.overlay_grid,
+                            &mut sim.map.smudge_grid,
+                            &mut sim.dirty_cells,
+                            &sim.power_states,
+                            &mut sim.alpha_shapes,
+                            &rules,
+                            target,
+                            Some(other),
+                        );
                     }
-                    "tick" => sim.update_ares_attach_effects(target, &rules),
+                    "tick" => {
+                        crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &sim.building_upgrade_art_names,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.fog,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            &mut sim.expiry_listeners,
+                            &mut sim.map.resolved_terrain,
+                            &sim.map.shared_cell_dummy,
+                            &mut sim.map.overlay_grid,
+                            &mut sim.map.smudge_grid,
+                            &mut sim.dirty_cells,
+                            &sim.power_states,
+                            &mut sim.alpha_shapes,
+                            target,
+                            &rules,
+                        )
+                    }
                     "limbo_on" | "limbo_off" => sim
                         .substrate
                         .entities
@@ -411,7 +578,33 @@ mod tests {
                     }
                     // These are the exact native vector boundaries exercised by
                     // the corpus; production Limbo/DTOR call the same owners.
-                    "remove" => sim.limbo_ares_attach_effects(target, &rules),
+                    "remove" => super::receiver::limbo_ares_attach_effects(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &sim.building_upgrade_art_names,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.fog,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.expiry_listeners,
+                        &mut sim.map.resolved_terrain,
+                        &sim.map.shared_cell_dummy,
+                        &mut sim.map.overlay_grid,
+                        &mut sim.map.smudge_grid,
+                        &mut sim.dirty_cells,
+                        &sim.power_states,
+                        &mut sim.alpha_shapes,
+                        target,
+                        &rules,
+                    ),
                     "dtor" => sim.destroy_ares_attach_effects(target, &rules),
                     action => panic!("unknown native action {action}"),
                 }
@@ -589,7 +782,33 @@ mod tests {
                 .is_none()
         );
         assert!(restored.pending_delete().contains_object(&anim));
-        restored.update_ares_attach_effects(target, &rules);
+        crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects(
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &mut restored.interner,
+            &restored.building_upgrade_art_names,
+            &mut restored.terrain_objects,
+            &restored.ore_growth_config,
+            &mut restored.ore_growth_state,
+            &restored.session,
+            &mut restored.scenario_rng,
+            &mut restored.native_unique_ids,
+            &mut restored.fog,
+            &mut restored.lifecycle_test_events,
+            &mut restored.sound_events,
+            &mut restored.projectiles,
+            &mut restored.waves,
+            &mut restored.expiry_listeners,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
+            &mut restored.map.overlay_grid,
+            &mut restored.map.smudge_grid,
+            &mut restored.dirty_cells,
+            &restored.power_states,
+            &mut restored.alpha_shapes,
+            target,
+            &rules,
+        );
         assert_eq!(
             restored
                 .entities()
@@ -619,6 +838,7 @@ mod receiver {
     impl Simulation {
         /// Bullet46920B ->100536E0 calls AE10052700 after EMP. Source is the
         /// House captured from the live firer before either effect, not a Techno.
+        #[cfg(test)]
         pub(crate) fn apply_ares_attach_effect_detonation(
             &mut self,
             impact: crate::sim::projectile::ProjectileCoord,
@@ -626,514 +846,1128 @@ mod receiver {
             warhead: &WarheadType,
             rules: &RuleSet,
         ) {
-            let Some(extension) = warhead.ares_rules() else {
-                return;
-            };
-            let settings = extension.attach_effect();
-            if settings.duration() == 0 {
-                return;
-            }
-            // Ground WH speed/firepower/armor share the existing aggregate owner.
-            // ROF and Temporal remain explicit
-            // later mechanisms; never apply a misleading visual-only substitute.
-            if !settings.visual_combat_path() {
-                log::debug!(
-                    "Ares AttachEffect {} requires a later dependency chain",
-                    warhead.id
-                );
-                return;
-            }
-            let targets = self.ares_cell_spread_items(impact, warhead.cell_spread_f64, rules);
-            for target in targets {
-                let Some(victim) = self.substrate.entities.get(target) else {
-                    continue;
-                };
-                let Some(kind) = self.interner.object_type(victim.type_ref(), rules) else {
-                    continue;
-                };
-                let allied = source_house.is_some_and(|source| {
-                    crate::sim::combat::combat_weapon::is_ally_by_object(
-                        Some(&self.house_alliances),
-                        &self.interner,
-                        source,
-                        victim.owner(),
-                    )
-                });
-                if victim.lifecycle.in_limbo()
-                    || !victim.lifecycle.object_alive()
-                    || victim.health.current() <= 0
-                    || !extension.can_affect_house(
-                        source_house.is_some(),
-                        source_house == Some(victim.owner()),
-                        allied,
-                        warhead.affects_allies,
-                    )
-                    || f64::from_bits(warhead.interaction(kind.armor_id()).multiplier().bits())
-                        .abs()
-                        < 0.001
-                {
-                    continue;
-                }
-                let wh = self.interner.intern(&warhead.id);
-                self.attach_ares_effect(
-                    target,
-                    EffectOrigin::Warhead(wh),
-                    settings.duration(),
-                    source_house,
-                    rules,
-                );
-            }
+            apply_ares_attach_effect_detonation(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                impact,
+                source_house,
+                warhead,
+                rules,
+            )
         }
+    }
 
-        /// AttachEffectTypeClass::Attach10058520 is shared by ground WH and
-        /// self descriptors. It owns IC admission, refresh, animation creation,
-        /// aggregate publication and forced-uncloak ordering for both callers.
-        fn attach_ares_effect(
-            &mut self,
-            target: u64,
-            origin: EffectOrigin,
-            duration: i32,
-            source_house: Option<InternedId>,
-            rules: &RuleSet,
-        ) -> bool {
-            let Some(settings) = origin.settings(rules, &self.interner) else {
-                return false;
+    /// Bullet46920B ->100536E0 calls AE10052700 after EMP. Source is the
+    /// House captured from the live firer before either effect, not a Techno.
+    pub(crate) fn apply_ares_attach_effect_detonation(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        alliances: &HouseAlliances,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        impact: crate::sim::projectile::ProjectileCoord,
+        source_house: Option<InternedId>,
+        warhead: &WarheadType,
+        rules: &RuleSet,
+    ) {
+        let Some(extension) = warhead.ares_rules() else {
+            return;
+        };
+        let settings = extension.attach_effect();
+        if settings.duration() == 0 {
+            return;
+        }
+        // Ground WH speed/firepower/armor share the existing aggregate owner.
+        // ROF and Temporal remain explicit
+        // later mechanisms; never apply a misleading visual-only substitute.
+        if !settings.visual_combat_path() {
+            log::debug!(
+                "Ares AttachEffect {} requires a later dependency chain",
+                warhead.id
+            );
+            return;
+        }
+        let targets = crate::sim::game_entity::emp::ares_cell_spread_items(
+            &substrate.occupancy,
+            &substrate.entities,
+            &substrate.voxel_anims,
+            &*interner,
+            &*terrain_objects,
+            resolved_terrain.as_ref(),
+            impact,
+            warhead.cell_spread_f64,
+            rules,
+        );
+        for target in targets {
+            let Some(victim) = substrate.entities.get(target) else {
+                continue;
             };
-            let Some(victim) = self.substrate.entities.get(target) else {
-                return false;
+            let Some(kind) = interner.object_type(victim.type_ref(), rules) else {
+                continue;
             };
-            if !settings.penetrates_iron_curtain()
-                && crate::sim::superweapon::invulnerability::is_invulnerable(
-                    victim.invulnerability.as_ref(),
-                    self.session.binary_frame(),
+            let allied = source_house.is_some_and(|source| {
+                crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(alliances),
+                    &*interner,
+                    source,
+                    victim.owner(),
                 )
+            });
+            if victim.lifecycle.in_limbo()
+                || !victim.lifecycle.object_alive()
+                || victim.health.current() <= 0
+                || !extension.can_affect_house(
+                    source_house.is_some(),
+                    source_house == Some(victim.owner()),
+                    allied,
+                    warhead.affects_allies,
+                )
+                || f64::from_bits(warhead.interaction(kind.armor_id()).multiplier().bits()).abs()
+                    < 0.001
             {
-                return false;
+                continue;
             }
-            let repeated = (!settings.cumulative())
-                .then(|| {
-                    self.substrate
-                        .entities
-                        .get(target)
-                        .unwrap()
-                        .seldom
-                        .ares
-                        .attach_effects
-                        .entries
-                        .iter()
-                        .position(|entry| entry.origin == origin)
-                })
-                .flatten();
-            if let Some(index) = repeated {
-                let victim = self.substrate.entities.get_mut(target).unwrap();
-                victim.seldom.ares.attach_effects.entries[index].remaining = settings.duration();
-                //100585BB preserves the first source House on reapplication.
-                if settings.animation().is_some() && settings.anim_reset_on_reapply() {
-                    self.create_attached_effect_anim(target, index, rules);
-                }
-            } else {
-                let victim = self.substrate.entities.get_mut(target).unwrap();
-                let index = victim.seldom.ares.attach_effects.entries.len();
-                victim
+            let wh = interner.intern(&warhead.id);
+            attach_ares_effect(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                target,
+                EffectOrigin::Warhead(wh),
+                settings.duration(),
+                source_house,
+                rules,
+            );
+        }
+    }
+
+    /// AttachEffectTypeClass::Attach10058520 is shared by ground WH and
+    /// self descriptors. It owns IC admission, refresh, animation creation,
+    /// aggregate publication and forced-uncloak ordering for both callers.
+    fn attach_ares_effect(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        target: u64,
+        origin: EffectOrigin,
+        duration: i32,
+        source_house: Option<InternedId>,
+        rules: &RuleSet,
+    ) -> bool {
+        let Some(settings) = origin.settings(rules, &*interner) else {
+            return false;
+        };
+        let Some(victim) = substrate.entities.get(target) else {
+            return false;
+        };
+        if !settings.penetrates_iron_curtain()
+            && crate::sim::superweapon::invulnerability::is_invulnerable(
+                victim.invulnerability.as_ref(),
+                session.binary_frame(),
+            )
+        {
+            return false;
+        }
+        let repeated = (!settings.cumulative())
+            .then(|| {
+                substrate
+                    .entities
+                    .get(target)
+                    .unwrap()
                     .seldom
                     .ares
                     .attach_effects
                     .entries
-                    .push(AttachedEffect {
-                        origin,
-                        animation: None,
-                        remaining: duration,
-                        source_house,
-                    });
-                self.create_attached_effect_anim(target, index, rules);
-                //1005869F follows animation creation; callbacks before
-                //that call still see the previously committed stats.
-                if let Some(victim) = self.substrate.entities.get_mut(target) {
-                    victim.recompute_ares_attached_stats(rules, &self.interner);
-                }
-            }
-            // Ares AttachEffectTypeClass::Attach @100586A4..100586C0:
-            // new and refreshed entries share this tail, after animation
-            // creation and any aggregate. Virtual +45C(true) is stock
-            // StartUncloaking @7036C0; its owner rejects states 0/3 and
-            // suppresses the sound without restarting an active transition.
-            if settings.force_decloak() {
-                let speed = self
-                    .substrate
-                    .entities
-                    .get(target)
-                    .and_then(|victim| self.interner.object_type(victim.type_ref(), rules))
-                    .map(|kind| {
-                        (
-                            kind.cloaking_speed,
-                            kind.cloaking_stages(rules.general.cloaking_stages),
-                        )
-                    });
-                if let Some((speed, stages)) = speed
-                    && let Some(cloak) = self
-                        .substrate
-                        .entities
-                        .get_mut(target)
-                        .and_then(|victim| victim.cloak.as_mut())
-                {
-                    cloak.start_uncloaking(self.session.binary_frame() as i32, speed, stages, true);
-                }
-            }
-
-            true
-        }
-
-        fn create_attached_effect_anim(&mut self, target: u64, index: usize, rules: &RuleSet) {
-            let Some(victim) = self.substrate.entities.get(target) else {
-                return;
-            };
-            if matches!(
-                victim.cloak.as_ref().map(|cloak| cloak.state()),
-                Some(1 | 2)
-            ) {
-                return;
-            }
-            let Some(entry) = victim.seldom.ares.attach_effects.entries.get(index) else {
-                return;
-            };
-            let source = entry.source_house;
-            let Some(name) = entry
-                .origin
-                .settings(rules, &self.interner)
-                .and_then(|settings| settings.animation())
-            else {
-                return;
-            };
-            let coord = crate::sim::movement::ground_pose::position_world_coord(&victim.position);
-            let world = AnimWorldCoord {
-                x: coord.x,
-                y: coord.y,
-                z: coord.z,
-            };
-            let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
-            let name = self.interner.intern(name);
-            let descriptor = AnimClassSpawnDescriptor {
-                draw_flags: 0x600,
-                ..AnimClassSpawnDescriptor::new(name, rx, ry, sub_x, sub_y, z)
-            };
-            if let Ok(anim) = self.spawn_anim_at_world(rules, descriptor, world) {
-                //10058737..10058745 publishes the replacement before calling
-                //old Anim.UnInit. Its pointer-expiry callback must compare
-                //against the new reference, not erase it. Early gates above
-                //leave the previous animation intact.
-                let old = self
-                    .substrate
-                    .entities
-                    .hold_attached_effect_anim(target, index, anim);
-                if let Some(old) = old {
-                    self.destroy_anim_with_context(old, rules);
-                }
-                self.set_anim_owner_object(anim, Some(target), rules);
-                self.substrate.anims.get_mut(anim).unwrap().hold_loops();
-                if let Some(source) = source {
-                    self.substrate.set_anim_owner_house(anim, source);
-                }
-            }
-        }
-
-        fn retire_attached_effect_anim(&mut self, target: u64, index: usize, rules: &RuleSet) {
-            let anim = self
-                .substrate
-                .entities
-                .get_mut(target)
-                .and_then(|victim| victim.seldom.ares.attach_effects.entries.get_mut(index))
-                .and_then(|entry| entry.animation.take());
-            if let Some(anim) = anim {
-                self.destroy_anim_with_context(anim, rules);
-            }
-        }
-
-        /// Common head1004B434, before delayed EMP/power recovery1004B528.
-        /// Actual actor visits own the clock; passenger/chrono/limbo skip it.
-        pub(crate) fn update_ares_attach_effects(&mut self, target: u64, rules: &RuleSet) {
-            let Some(victim) = self.substrate.entities.get(target) else {
-                return;
-            };
-            if victim.lifecycle.in_limbo()
-                || victim.chrono_warp_latch()
-                || victim.passenger_role().inside_transport_id().is_some()
-            {
-                return;
-            }
-            if victim.seldom.ares.attach_effects.entries.is_empty()
-                && !matches!(
-                    victim.seldom.ares.attach_effects.self_effect,
-                    SelfEffectState::Pending(_)
-                )
-            {
-                return;
-            }
-            let own_origin = EffectOrigin::for_type(victim);
-            let own_settings = own_origin.settings(rules, &self.interner);
-            let deactivated = victim.deactivated.is_offline();
-            let hidden = matches!(
-                victim.cloak.as_ref().map(|cloak| cloak.state()),
-                Some(1 | 2)
-            );
-            if !victim.seldom.ares.attach_effects.entries.is_empty()
-                && hidden != victim.seldom.ares.attach_effects.animations_hidden
-            {
-                let len = victim.seldom.ares.attach_effects.entries.len();
-                for index in 0..len {
-                    if hidden {
-                        self.retire_attached_effect_anim(target, index, rules);
-                    } else {
-                        self.create_attached_effect_anim(target, index, rules);
-                    }
-                }
-                self.substrate
-                    .entities
-                    .get_mut(target)
-                    .unwrap()
-                    .seldom
-                    .ares
-                    .attach_effects
-                    .animations_hidden = hidden;
-            }
-            // Update10058EC0..10058EEF decrements positive counters. Only
-            // a descriptor owned by the actor's current Type has self-effect
-            // deactivation/expiry semantics; ordinary WH effects are unchanged.
-            let mut index = 0;
-            let mut expired = false;
-            loop {
-                let Some(victim) = self.substrate.entities.get_mut(target) else {
-                    break;
-                };
-                let effects = &mut victim.seldom.ares.attach_effects;
-                let Some(entry) = effects.entries.get_mut(index) else {
-                    break;
-                };
-                if entry.remaining > 0 {
-                    entry.remaining -= 1;
-                }
-                if entry.origin == own_origin {
-                    if deactivated {
-                        entry.remaining = 0;
-                    }
-                    if entry.remaining == 0 {
-                        effects.self_effect = SelfEffectState::Pending(
-                            own_settings.expect("current self descriptor").delay(),
-                        );
-                    }
-                }
-                if entry.remaining == 0 {
-                    expired = true;
-                    self.retire_attached_effect_anim(target, index, rules);
-                    self.substrate
-                        .entities
-                        .get_mut(target)
-                        .unwrap()
-                        .seldom
-                        .ares
-                        .attach_effects
-                        .entries
-                        .remove(index);
-                } else {
-                    index += 1;
-                }
-            }
-            //10058F70 compacts all expired entries before the single
-            //10058F79 aggregate. Visibility-only work never recomputes it.
-            if expired && let Some(victim) = self.substrate.entities.get_mut(target) {
-                victim.recompute_ares_attached_stats(rules, &self.interner);
-            }
-            //10058F82..10058FE7 runs after compaction/recompute. Positive
-            // delays count even while deactivated; zero retries IC admission,
-            // and a negative delay stays pending without attaching.
-            let Some(SelfEffectState::Pending(saved_delay)) = self
-                .substrate
-                .entities
-                .get(target)
-                .map(|victim| victim.seldom.ares.attach_effects.self_effect)
-            else {
-                return;
-            };
-            let Some(settings) = own_settings else {
-                return;
-            };
-            if settings.duration() == 0 {
-                self.substrate
-                    .entities
-                    .get_mut(target)
-                    .unwrap()
-                    .seldom
-                    .ares
-                    .attach_effects
-                    .self_effect = SelfEffectState::Disabled(saved_delay);
-                return;
-            }
-            if !settings.visual_combat_path() {
-                return;
-            }
-            let delay = if saved_delay == i32::MAX {
-                settings.initial_delay()
-            } else {
-                saved_delay
-            };
-            if delay > 0 {
-                self.substrate
-                    .entities
-                    .get_mut(target)
-                    .unwrap()
-                    .seldom
-                    .ares
-                    .attach_effects
-                    .self_effect = SelfEffectState::Pending(delay - 1);
-            } else if delay == 0 && !deactivated {
-                let owner = self.substrate.entities.get(target).unwrap().owner();
-                if self.attach_ares_effect(
+                    .iter()
+                    .position(|entry| entry.origin == origin)
+            })
+            .flatten();
+        if let Some(index) = repeated {
+            let victim = substrate.entities.get_mut(target).unwrap();
+            victim.seldom.ares.attach_effects.entries[index].remaining = settings.duration();
+            //100585BB preserves the first source House on reapplication.
+            if settings.animation().is_some() && settings.anim_reset_on_reapply() {
+                create_attached_effect_anim(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    building_upgrade_art_names,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    fog,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    expiry_listeners,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    power_states,
+                    alpha_shapes,
                     target,
-                    own_origin,
-                    settings.duration(),
-                    Some(owner),
+                    index,
                     rules,
-                ) {
-                    self.substrate
-                        .entities
-                        .get_mut(target)
-                        .unwrap()
-                        .seldom
-                        .ares
-                        .attach_effects
-                        .self_effect = SelfEffectState::Applied(saved_delay);
-                }
+                );
             }
-        }
-
-        /// Ares conversion10043792 -> vector RemoveType100589F0 clears the
-        /// applied flag without resetting its counter, then erases the first
-        /// descriptor owned by the old Type. Warhead-owned effects survive.
-        pub(crate) fn reset_self_attach_effect_for_type_change(
-            &mut self,
-            target: u64,
-            old_type: InternedId,
-            rules: &RuleSet,
-        ) {
-            let Some(victim) = self.substrate.entities.get_mut(target) else {
-                return;
-            };
-            let origin = EffectOrigin::TechnoType(victim.category().into(), old_type);
-            let delay = match victim.seldom.ares.attach_effects.self_effect {
-                SelfEffectState::Pending(delay)
-                | SelfEffectState::Applied(delay)
-                | SelfEffectState::Disabled(delay) => delay,
-            };
-            victim.seldom.ares.attach_effects.self_effect = SelfEffectState::Pending(delay);
-            let animation = victim
+        } else {
+            let victim = substrate.entities.get_mut(target).unwrap();
+            let index = victim.seldom.ares.attach_effects.entries.len();
+            victim
                 .seldom
                 .ares
                 .attach_effects
                 .entries
-                .iter()
-                .position(|entry| entry.origin == origin)
-                .and_then(|index| {
-                    victim
-                        .seldom
-                        .ares
-                        .attach_effects
-                        .entries
-                        .remove(index)
-                        .animation
+                .push(AttachedEffect {
+                    origin,
+                    animation: None,
+                    remaining: duration,
+                    source_house,
                 });
-            if let Some(animation) = animation {
-                self.destroy_anim_with_context(animation, rules);
+            create_attached_effect_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                target,
+                index,
+                rules,
+            );
+            //1005869F follows animation creation; callbacks before
+            //that call still see the previously committed stats.
+            if let Some(victim) = substrate.entities.get_mut(target) {
+                victim.recompute_ares_attached_stats(rules, &*interner);
+            }
+        }
+        // Ares AttachEffectTypeClass::Attach @100586A4..100586C0:
+        // new and refreshed entries share this tail, after animation
+        // creation and any aggregate. Virtual +45C(true) is stock
+        // StartUncloaking @7036C0; its owner rejects states 0/3 and
+        // suppresses the sound without restarting an active transition.
+        if settings.force_decloak() {
+            let speed = substrate
+                .entities
+                .get(target)
+                .and_then(|victim| interner.object_type(victim.type_ref(), rules))
+                .map(|kind| {
+                    (
+                        kind.cloaking_speed,
+                        kind.cloaking_stages(rules.general.cloaking_stages),
+                    )
+                });
+            if let Some((speed, stages)) = speed {
+                substrate.update_cloak(target, |cloak| {
+                    cloak.start_uncloaking(session.binary_frame() as i32, speed, stages, true);
+                });
             }
         }
 
-        /// Remove6F6AC9 ->1004B140 ->100588E0. Ordinary attachments survive
-        /// boarding with a paused duration; DiscardOnEntry removes the entry.
-        pub(crate) fn limbo_ares_attach_effects(&mut self, target: u64, rules: &RuleSet) {
-            let Some(victim) = self.substrate.entities.get(target) else {
-                return;
-            };
-            if victim.seldom.ares.attach_effects.entries.is_empty() {
-                return;
+        true
+    }
+
+    fn create_attached_effect_anim(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        target: u64,
+        index: usize,
+        rules: &RuleSet,
+    ) {
+        let Some(victim) = substrate.entities.get(target) else {
+            return;
+        };
+        if matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2)) {
+            return;
+        }
+        let Some(entry) = victim.seldom.ares.attach_effects.entries.get(index) else {
+            return;
+        };
+        let source = entry.source_house;
+        let Some(name) = entry
+            .origin
+            .settings(rules, &*interner)
+            .and_then(|settings| settings.animation())
+        else {
+            return;
+        };
+        let coord = crate::sim::movement::ground_pose::position_world_coord(&victim.position);
+        let world = AnimWorldCoord {
+            x: coord.x,
+            y: coord.y,
+            z: coord.z,
+        };
+        let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
+        let name = interner.intern(name);
+        let descriptor = AnimClassSpawnDescriptor {
+            draw_flags: 0x600,
+            ..AnimClassSpawnDescriptor::new(name, rx, ry, sub_x, sub_y, z)
+        };
+        if let Ok(anim) = crate::sim::anim_class::spawn_anim_at_world(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            descriptor,
+            world,
+        ) {
+            //10058737..10058745 publishes the replacement before calling
+            //old Anim.UnInit. Its pointer-expiry callback must compare
+            //against the new reference, not erase it. Early gates above
+            //leave the previous animation intact.
+            let old = substrate
+                .entities
+                .hold_attached_effect_anim(target, index, anim);
+            if let Some(old) = old {
+                crate::sim::anim_class::destroy_anim_with_context(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    building_upgrade_art_names,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    fog,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    expiry_listeners,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    power_states,
+                    alpha_shapes,
+                    old,
+                    rules,
+                );
             }
+            crate::sim::anim_class::set_anim_owner_object(
+                &mut *substrate,
+                &*interner,
+                &mut *terrain_objects,
+                resolved_terrain.as_ref(),
+                anim,
+                Some(target),
+                rules,
+            );
+            substrate.anims.get_mut(anim).unwrap().hold_loops();
+            if let Some(source) = source {
+                substrate.set_anim_owner_house(anim, source);
+            }
+        }
+    }
+
+    fn retire_attached_effect_anim(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        target: u64,
+        index: usize,
+        rules: &RuleSet,
+    ) {
+        let anim = substrate
+            .entities
+            .get_mut(target)
+            .and_then(|victim| victim.seldom.ares.attach_effects.entries.get_mut(index))
+            .and_then(|entry| entry.animation.take());
+        if let Some(anim) = anim {
+            crate::sim::anim_class::destroy_anim_with_context(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                anim,
+                rules,
+            );
+        }
+    }
+
+    /// Common head1004B434, before delayed EMP/power recovery1004B528.
+    /// Actual actor visits own the clock; passenger/chrono/limbo skip it.
+    pub(crate) fn update_ares_attach_effects(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        target: u64,
+        rules: &RuleSet,
+    ) {
+        let Some(victim) = substrate.entities.get(target) else {
+            return;
+        };
+        if victim.lifecycle.in_limbo()
+            || victim.chrono_warp_latch()
+            || victim.passenger_role().inside_transport_id().is_some()
+        {
+            return;
+        }
+        if victim.seldom.ares.attach_effects.entries.is_empty()
+            && !matches!(
+                victim.seldom.ares.attach_effects.self_effect,
+                SelfEffectState::Pending(_)
+            )
+        {
+            return;
+        }
+        let own_origin = EffectOrigin::for_type(victim);
+        let own_settings = own_origin.settings(rules, &*interner);
+        let deactivated = victim.deactivated.is_offline();
+        let hidden = matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2));
+        if !victim.seldom.ares.attach_effects.entries.is_empty()
+            && hidden != victim.seldom.ares.attach_effects.animations_hidden
+        {
             let len = victim.seldom.ares.attach_effects.entries.len();
-            self.substrate
+            for index in 0..len {
+                if hidden {
+                    retire_attached_effect_anim(
+                        object_placement_scope_depth,
+                        substrate,
+                        interner,
+                        building_upgrade_art_names,
+                        terrain_objects,
+                        ore_growth_config,
+                        ore_growth_state,
+                        session,
+                        rng,
+                        native_unique_ids_slot,
+                        fog,
+                        lifecycle_test_events,
+                        sounds,
+                        projectiles,
+                        waves,
+                        expiry_listeners,
+                        resolved_terrain,
+                        shared_cell_dummy,
+                        overlay_grid,
+                        smudge_grid_slot,
+                        dirty_cells,
+                        power_states,
+                        alpha_shapes,
+                        target,
+                        index,
+                        rules,
+                    );
+                } else {
+                    create_attached_effect_anim(
+                        object_placement_scope_depth,
+                        substrate,
+                        interner,
+                        building_upgrade_art_names,
+                        terrain_objects,
+                        ore_growth_config,
+                        ore_growth_state,
+                        session,
+                        rng,
+                        native_unique_ids_slot,
+                        fog,
+                        lifecycle_test_events,
+                        sounds,
+                        projectiles,
+                        waves,
+                        expiry_listeners,
+                        resolved_terrain,
+                        shared_cell_dummy,
+                        overlay_grid,
+                        smudge_grid_slot,
+                        dirty_cells,
+                        power_states,
+                        alpha_shapes,
+                        target,
+                        index,
+                        rules,
+                    );
+                }
+            }
+            substrate
                 .entities
                 .get_mut(target)
                 .unwrap()
                 .seldom
                 .ares
                 .attach_effects
-                .animations_hidden = true;
-            for index in 0..len {
-                self.retire_attached_effect_anim(target, index, rules);
+                .animations_hidden = hidden;
+        }
+        // Update10058EC0..10058EEF decrements positive counters. Only
+        // a descriptor owned by the actor's current Type has self-effect
+        // deactivation/expiry semantics; ordinary WH effects are unchanged.
+        let mut index = 0;
+        let mut expired = false;
+        loop {
+            let Some(victim) = substrate.entities.get_mut(target) else {
+                break;
+            };
+            let effects = &mut victim.seldom.ares.attach_effects;
+            let Some(entry) = effects.entries.get_mut(index) else {
+                break;
+            };
+            if entry.remaining > 0 {
+                entry.remaining -= 1;
             }
-            let interner = &self.interner;
-            let victim = self.substrate.entities.get_mut(target).unwrap();
-            victim.seldom.ares.attach_effects.entries.retain(|entry| {
-                !entry
-                    .origin
-                    .settings(rules, interner)
-                    .is_some_and(|settings| settings.discard_on_entry())
-            });
-            //100588E0's removal result gates1004B197. Merely hiding held
-            //animations leaves the previously committed stats untouched.
-            if victim.seldom.ares.attach_effects.entries.len() != len {
-                victim.recompute_ares_attached_stats(rules, interner);
+            if entry.origin == own_origin {
+                if deactivated {
+                    entry.remaining = 0;
+                }
+                if entry.remaining == 0 {
+                    effects.self_effect = SelfEffectState::Pending(
+                        own_settings.expect("current self descriptor").delay(),
+                    );
+                }
+            }
+            if entry.remaining == 0 {
+                expired = true;
+                retire_attached_effect_anim(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    building_upgrade_art_names,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    fog,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    expiry_listeners,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    power_states,
+                    alpha_shapes,
+                    target,
+                    index,
+                    rules,
+                );
+                substrate
+                    .entities
+                    .get_mut(target)
+                    .unwrap()
+                    .seldom
+                    .ares
+                    .attach_effects
+                    .entries
+                    .remove(index);
+            } else {
+                index += 1;
             }
         }
-
-        /// TechnoDTOR6F4500 ->10046FA0 ->10042C30, before the stock voice tail.
-        pub(crate) fn destroy_ares_attach_effects(&mut self, target: u64, rules: &RuleSet) {
-            let len = self
-                .substrate
+        //10058F70 compacts all expired entries before the single
+        //10058F79 aggregate. Visibility-only work never recomputes it.
+        if expired && let Some(victim) = substrate.entities.get_mut(target) {
+            victim.recompute_ares_attached_stats(rules, &*interner);
+        }
+        //10058F82..10058FE7 runs after compaction/recompute. Positive
+        // delays count even while deactivated; zero retries IC admission,
+        // and a negative delay stays pending without attaching.
+        let Some(SelfEffectState::Pending(saved_delay)) = substrate
+            .entities
+            .get(target)
+            .map(|victim| victim.seldom.ares.attach_effects.self_effect)
+        else {
+            return;
+        };
+        let Some(settings) = own_settings else {
+            return;
+        };
+        if settings.duration() == 0 {
+            substrate
                 .entities
-                .get(target)
-                .map_or(0, |victim| victim.seldom.ares.attach_effects.entries.len());
-            for index in 0..len {
-                self.retire_attached_effect_anim(target, index, rules);
-            }
-            if let Some(victim) = self.substrate.entities.get_mut(target) {
-                victim.seldom.ares.attach_effects.entries.clear();
+                .get_mut(target)
+                .unwrap()
+                .seldom
+                .ares
+                .attach_effects
+                .self_effect = SelfEffectState::Disabled(saved_delay);
+            return;
+        }
+        if !settings.visual_combat_path() {
+            return;
+        }
+        let delay = if saved_delay == i32::MAX {
+            settings.initial_delay()
+        } else {
+            saved_delay
+        };
+        if delay > 0 {
+            substrate
+                .entities
+                .get_mut(target)
+                .unwrap()
+                .seldom
+                .ares
+                .attach_effects
+                .self_effect = SelfEffectState::Pending(delay - 1);
+        } else if delay == 0 && !deactivated {
+            let owner = substrate.entities.get(target).unwrap().owner();
+            if attach_ares_effect(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                target,
+                own_origin,
+                settings.duration(),
+                Some(owner),
+                rules,
+            ) {
+                substrate
+                    .entities
+                    .get_mut(target)
+                    .unwrap()
+                    .seldom
+                    .ares
+                    .attach_effects
+                    .self_effect = SelfEffectState::Applied(saved_delay);
             }
         }
+    }
 
-        pub(crate) fn validate_attached_stats_after_restore(
-            &self,
-            rules: &RuleSet,
-        ) -> Result<(), (u64, &'static str)> {
-            for (id, victim) in self.substrate.entities.iter_sorted() {
-                // DTOR intentionally does not aggregate a retiring actor.
-                if self.substrate.pending_delete.contains_object(&id) {
-                    continue;
-                }
-                let expected = victim
-                    .attached_stats_from_entries(rules, &self.interner)
-                    .map_err(|reason| (id, reason))?;
-                if victim.firepower_multiplier() != expected.firepower {
-                    return Err((
-                        id,
-                        "saved attached firepower differs from its baseline and effects",
-                    ));
-                }
-                if victim.speed_multiplier() != expected.speed {
-                    return Err((
-                        id,
-                        "saved attached speed differs from its baseline and effects",
-                    ));
-                }
-                if victim.armor_multiplier() != expected.armor {
-                    return Err((
-                        id,
-                        "saved attached armor differs from its baseline and effects",
-                    ));
-                }
-                if victim.cloak_attached() != expected.cloak {
-                    return Err((id, "saved attached cloak ability differs from its effects"));
-                }
-                if victim.attached_rof_multiplier() != expected.rof {
-                    return Err((id, "saved attached ROF differs from its effects"));
-                }
-            }
-            Ok(())
+    /// Ares conversion10043792 -> vector RemoveType100589F0 clears the
+    /// applied flag without resetting its counter, then erases the first
+    /// descriptor owned by the old Type. Warhead-owned effects survive.
+    pub(crate) fn reset_self_attach_effect_for_type_change(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        target: u64,
+        old_type: InternedId,
+        rules: &RuleSet,
+    ) {
+        let Some(victim) = substrate.entities.get_mut(target) else {
+            return;
+        };
+        let origin = EffectOrigin::TechnoType(victim.category().into(), old_type);
+        let delay = match victim.seldom.ares.attach_effects.self_effect {
+            SelfEffectState::Pending(delay)
+            | SelfEffectState::Applied(delay)
+            | SelfEffectState::Disabled(delay) => delay,
+        };
+        victim.seldom.ares.attach_effects.self_effect = SelfEffectState::Pending(delay);
+        let animation = victim
+            .seldom
+            .ares
+            .attach_effects
+            .entries
+            .iter()
+            .position(|entry| entry.origin == origin)
+            .and_then(|index| {
+                victim
+                    .seldom
+                    .ares
+                    .attach_effects
+                    .entries
+                    .remove(index)
+                    .animation
+            });
+        if let Some(animation) = animation {
+            crate::sim::anim_class::destroy_anim_with_context(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                animation,
+                rules,
+            );
         }
+    }
+
+    /// Remove6F6AC9 ->1004B140 ->100588E0. Ordinary attachments survive
+    /// boarding with a paused duration; DiscardOnEntry removes the entry.
+    pub(crate) fn limbo_ares_attach_effects(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        string_interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        target: u64,
+        rules: &RuleSet,
+    ) {
+        let Some(victim) = substrate.entities.get(target) else {
+            return;
+        };
+        if victim.seldom.ares.attach_effects.entries.is_empty() {
+            return;
+        }
+        let len = victim.seldom.ares.attach_effects.entries.len();
+        substrate
+            .entities
+            .get_mut(target)
+            .unwrap()
+            .seldom
+            .ares
+            .attach_effects
+            .animations_hidden = true;
+        for index in 0..len {
+            retire_attached_effect_anim(
+                object_placement_scope_depth,
+                substrate,
+                string_interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                target,
+                index,
+                rules,
+            );
+        }
+        let interner = &*string_interner;
+        let victim = substrate.entities.get_mut(target).unwrap();
+        victim.seldom.ares.attach_effects.entries.retain(|entry| {
+            !entry
+                .origin
+                .settings(rules, interner)
+                .is_some_and(|settings| settings.discard_on_entry())
+        });
+        //100588E0's removal result gates1004B197. Merely hiding held
+        //animations leaves the previously committed stats untouched.
+        if victim.seldom.ares.attach_effects.entries.len() != len {
+            victim.recompute_ares_attached_stats(rules, interner);
+        }
+    }
+
+    impl Simulation {
+        /// [`destroy_ares_attach_effects`] on the world's owners, for callers that hold the world.
+        #[cfg(test)]
+        pub(crate) fn destroy_ares_attach_effects(&mut self, target: u64, rules: &RuleSet) {
+            destroy_ares_attach_effects(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                target,
+                rules,
+            )
+        }
+    }
+
+    /// TechnoDTOR6F4500 ->10046FA0 ->10042C30, before the stock voice tail.
+    pub(crate) fn destroy_ares_attach_effects(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut crate::sim::intern::StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        fog: &mut FogState,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        expiry_listeners: &mut ExpiryListeners,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        power_states: &PowerStates,
+        alpha_shapes: &mut AlphaShapes,
+        target: u64,
+        rules: &RuleSet,
+    ) {
+        let len = substrate
+            .entities
+            .get(target)
+            .map_or(0, |victim| victim.seldom.ares.attach_effects.entries.len());
+        for index in 0..len {
+            retire_attached_effect_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                target,
+                index,
+                rules,
+            );
+        }
+        if let Some(victim) = substrate.entities.get_mut(target) {
+            victim.seldom.ares.attach_effects.entries.clear();
+        }
+    }
+
+    pub(crate) fn validate_attached_stats_after_restore(
+        entities: &EntityStore,
+        pending_delete: &DeferredDeleteQueue,
+        interner: &crate::sim::intern::StringInterner,
+        rules: &RuleSet,
+    ) -> Result<(), (u64, &'static str)> {
+        for (id, victim) in entities.iter_sorted() {
+            // DTOR intentionally does not aggregate a retiring actor.
+            if pending_delete.contains_object(&id) {
+                continue;
+            }
+            let expected = victim
+                .attached_stats_from_entries(rules, interner)
+                .map_err(|reason| (id, reason))?;
+            if victim.firepower_multiplier() != expected.firepower {
+                return Err((
+                    id,
+                    "saved attached firepower differs from its baseline and effects",
+                ));
+            }
+            if victim.speed_multiplier() != expected.speed {
+                return Err((
+                    id,
+                    "saved attached speed differs from its baseline and effects",
+                ));
+            }
+            if victim.armor_multiplier() != expected.armor {
+                return Err((
+                    id,
+                    "saved attached armor differs from its baseline and effects",
+                ));
+            }
+            if victim.cloak_attached() != expected.cloak {
+                return Err((id, "saved attached cloak ability differs from its effects"));
+            }
+            if victim.attached_rof_multiplier() != expected.rof {
+                return Err((id, "saved attached ROF differs from its effects"));
+            }
+        }
+        Ok(())
     }
 }

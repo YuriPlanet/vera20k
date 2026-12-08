@@ -8,7 +8,8 @@ VERA20K is copyrighted software. You may copy, change and share its code only un
 - Distributing code in violation of the GPLv3 can terminate your rights under the license.
   Section 8 explains when those rights are reinstated.
 - Willful copyright infringement on a commercial scale is a crime in most countries.
-- Forks and paid builds may not use the VERA20K name; see [The VERA20K name](#the-vera20k-name).
+- Forks and paid builds may not use the VERA20K name or branding; see
+  [The VERA20K name](#the-vera20k-name) and [VERA20K branding](#vera20k-branding).
 - We report infringing copies to stores and hosts to get them taken down.
 - We may block anyone who breaks this notice from our lobby and relays; see
   [Online play](#online-play).
@@ -86,19 +87,54 @@ our servers. You may use them for free to play VERA20K, under these rules:
 - Don't cheat, and don't attack or overload the servers.
 - We may block any client, account or address that breaks these rules or this notice.
 
+## VERA20K branding
+
+VERA20K's standalone branding artwork — its project banners, Android launcher icons, splash
+artwork and future files in `art/branding/` — is **All Rights Reserved** and is **not** licensed
+under the GPLv3 (or CC BY-NC-SA 4.0). Copyright © 2026 Halvor Nikolai Rusten. This covers:
+
+- `docs/images/new-conscirpt-hero-image.png` and `docs/images/social-preview.jpg` (project banners);
+- `android/vera-activity/src/main/res/mipmap-*/ic_launcher_vera*.png` (Android VERA launcher icons);
+- `android/vera-activity/src/main/res/drawable-nodpi/splash_hero.jpg` (Android splash hero image);
+- any future standalone VERA20K branding artwork placed in `art/branding/`.
+
+Without asking, you may:
+
+- keep these standalone files in verbatim copies of this repository;
+- keep them in unchanged official VERA20K builds shared free of charge;
+- display them in news, reviews, videos, streams, guides and mod pages that refer truthfully to
+  VERA20K.
+
+Unless Halvor Nikolai Rusten agrees in writing, you may not reuse, redistribute or modify these
+standalone branding files in any fork, modified build, repack, commercial product, store listing,
+website or third-party service. **Forks and modified builds must replace these files with their
+own artwork (or remove references to them) before distributing.**
+
+The three desktop branding PNGs compiled directly into the Rust executable —
+`src/app/title_bar_logo.png` and `src/app/title_bar_logo@2x.png` (copyright © 2026 Halvor
+Nikolai Rusten), and `src/app/vera_icon.png` (contributed by jamesulip, incorporating VERA20K's
+brand artwork) — remain part of the GPLv3 source tree so the desktop program stays cleanly
+self-contained under the GPLv3. **However, the GPLv3 grants no trademark or branding rights**
+(see [The VERA20K name](#the-vera20k-name) and [Additional terms](#additional-terms)): forks and
+modified desktop builds must replace those PNGs with their own artwork (or remove their use)
+before distributing so the build is not presented as VERA20K.
+
 ## VERA20K's own art
 
-Art made for VERA20K, such as its own logo, music, sound effects and maps, goes in the `art/`
-folder. Unless a file there says otherwise, it is licensed under
-[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), not the GPLv3:
+Other original art made for VERA20K outside branding — such as original music, sound effects and
+maps — goes in the `art/` folder (outside `art/branding/`). Unless a file there says otherwise, it
+is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), not the
+GPLv3:
 
 - You may share and change it in non-commercial projects if you credit the artist and VERA20K
   and share your changes under the same license.
 - You may not use it commercially, for example by selling it or anything that includes it.
 - It gives you no right to the VERA20K name or logo as trademarks.
 
-Art you contribute to that folder is licensed on the same terms. There is no such art yet: the
-current icon and screenshots show Electronic Arts' game art.
+Art you contribute to `art/` (outside `art/branding/`) is licensed on the same terms. The retail
+red-star app icon (`.github/release/icon.png`, `.github/release/windows/vera20k.ico` and
+`android/vera-activity/src/main/res/mipmap-*/ic_launcher_retail*.png`) and game screenshots show
+Electronic Arts' game art and are separate from VERA20K's own branding and art.
 
 ## Code from Ares
 
@@ -112,7 +148,7 @@ This product includes software developed by the Ares Contributors.
 
 Parts of the optional Phobos support are ported from
 [Phobos](https://github.com/Phobos-developers/Phobos), which the
-[Phobos Developers](docs/phobos.md#original-project-and-authors) license under the GPLv3, like
+[Phobos Developers](docs/en/phobos.md#original-project-and-authors) license under the GPLv3, like
 VERA20K. Keep their credit when you share them.
 
 This product includes software developed by the Phobos Developers.
@@ -129,7 +165,7 @@ This product includes software developed by the Kratos Authors.
 
 ## Game files
 
-The [bundled ice archive](Terrain/vera_ice.mix) uses the Yuri's Revenge tile size and snow palette.
+The [bundled ice archive](data/Terrain/vera_ice.mix) uses the Yuri's Revenge tile size and snow palette.
 VERA20K's code and art licenses grant no rights to reuse that artwork separately.
 EA has not endorsed and does not support this product.
 

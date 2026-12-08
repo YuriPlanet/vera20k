@@ -5,6 +5,9 @@ use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
 use crate::sim::command::Command;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget};
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_object_admission::admit_projectile;
+use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 fn consequence_rules() -> RuleSet {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
@@ -41,7 +44,7 @@ fn consequence_rules() -> RuleSet {
 
 fn consequence_world() -> (Simulation, u64, u64) {
     let mut sim = Simulation::with_seed(17);
-    *sim.input_delay_ticks = 0;
+    sim.input_delay_ticks = 0;
     let attacker = sim.substrate.allocate_stable_id();
     let victim = sim.substrate.allocate_stable_id();
     for (id, kind, owner, rx, hp) in [
@@ -52,7 +55,7 @@ fn consequence_world() -> (Simulation, u64, u64) {
         entity.health.set_for_test(hp);
         sim.substrate.entities.insert(entity);
     }
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     for id in [attacker, victim] {
         assert!(matches!(sim.reveal(id), RevealOutcome::Revealed { .. }));
     }
@@ -76,7 +79,18 @@ fn delivered_ids(sim: &Simulation) -> Vec<u64> {
     let live = sim.live_object_order_snapshot();
     let selected: Vec<_> = live.into_iter().filter(|id| ids.contains(id)).collect();
     assert_eq!(selected, ids);
-    sim.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        sim.map.smudge_grid.as_ref(),
+    );
     ids
 }
 
@@ -112,7 +126,7 @@ fn advance_lethal_shot(sim: &mut Simulation, rules: &RuleSet, attacker: u64, vic
         },
     ));
     for _ in 0..60 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(rules), Some(&grid), None, 100);
         if !sim.substrate.voxel_anims.is_empty() {
             return;
@@ -238,7 +252,20 @@ fn immediate_bullet_commits_before_return_with_its_original_sound_order() {
     spawn.target = ProjectileTarget::Entity(victim);
     spawn.initial_target_position = impact;
     spawn.payload = ProjectilePayload::new(40, sim.interner.intern("AP"), None, false);
-    sim.admit_projectile(projectile, spawn);
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        projectile,
+        spawn,
+    );
     // Supply the already-arrived Bullet AI boundary: this consequence-order
     // fixture detonates at the receiver, after native launch placement.
     sim.projectiles

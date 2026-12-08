@@ -15,8 +15,12 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::power_system::PowerState;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::clone_scenario_rng;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -109,7 +113,7 @@ fn scene(row: &Value) -> (Simulation, RuleSet, InternedId) {
         rules.set_buildup_control_for_test(host, [0, 4, 1]);
     }
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(ScenarioGameMode::from_game_mode(signed(
@@ -216,7 +220,7 @@ fn compare(row: &Value, joined: bool) {
     );
     let initial = sim.entities().get(BUILDING).unwrap().initial_owner();
     let next_id = sim.next_stable_object_id();
-    let native_id = sim.native_identity_cursor();
+    let native_id = native_identity_cursor(sim.native_unique_ids.as_ref());
     let rng = sim.scenario_rng().logical_state();
     if joined {
         sim.change_owner_with_rules(
@@ -257,7 +261,7 @@ fn compare(row: &Value, joined: bool) {
         "{label}: stable identity allocation"
     );
     assert_eq!(
-        sim.native_identity_cursor()
+        native_identity_cursor(sim.native_unique_ids.as_ref())
             .unwrap()
             .wrapping_sub(native_id.unwrap()),
         u32::try_from(delta).unwrap(),
@@ -293,7 +297,7 @@ fn ai_capture_sale_uses_admitted_rules_on_the_owner_transition() {
         (campaign, campaign_with_sale, true, false),
     ] {
         let (mut sim, rules, new_owner) = scene(row);
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         sim.houses
             .get_mut(&new_owner)
             .unwrap()
@@ -329,15 +333,15 @@ fn turret_upgrade_selling_matches_original_refund_constructor_and_rng_visits() {
     for row in corpus()["selling_cases"].as_array().unwrap() {
         let (mut sim, rules, owner) = scene(row);
         let next_id = sim.next_stable_object_id();
-        let native_id = sim.native_identity_cursor().unwrap();
+        let native_id = native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap();
         let initial = &row["rng_before"];
-        *sim.scenario_rng = SimRng::from_native_state_hex_for_test(name(&initial["scenario"]));
-        *sim.main_rng = SimRng::from_native_state_hex_for_test(name(&initial["main"]));
-        *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(name(&initial["mapgen"]));
+        sim.scenario_rng = SimRng::from_native_state_hex_for_test(name(&initial["scenario"]));
+        sim.main_rng = SimRng::from_native_state_hex_for_test(name(&initial["main"]));
+        sim.mapgen_rng = SimRng::from_native_state_hex_for_test(name(&initial["mapgen"]));
         let mut constructors = 0;
         for phase in row["phases"].as_array().unwrap() {
             let draws = phase["draws"].as_array().unwrap();
-            let mut expected_rng = sim.clone_scenario_rng();
+            let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
             for draw in draws {
                 assert_eq!(draw["entry"], 0x65C780);
                 assert_eq!(draw["site"], 0x6F3254);
@@ -364,7 +368,7 @@ fn turret_upgrade_selling_matches_original_refund_constructor_and_rng_visits() {
             }
             assert_eq!(sim.next_stable_object_id(), next_id + constructors);
             assert_eq!(
-                sim.native_identity_cursor(),
+                native_identity_cursor(sim.native_unique_ids.as_ref()),
                 Some(native_id + constructors as u32)
             );
         }

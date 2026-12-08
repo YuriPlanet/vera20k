@@ -1,11 +1,13 @@
 # Website downloads
 
-GitHub releases offer the Windows setup, Linux AppImage, Apple Silicon and
-Intel Mac disk images, and the signed Android ARM64 APK from v0.4.3.
+The release workflow builds and verifies six installers: Windows, a Linux
+AppImage each for x64 and ARM64 PCs (`linux-arm64`, which older releases
+lack), a Mac disk image each for Apple Silicon and Intel Macs (`macos-x64`,
+which releases before 0.2.4 lack), and the signed Android ARM64 APK from v0.4.8.
 After a stable release is published, `downloads.yml` runs `publish-r2.sh`
-to mirror its installers to Cloudflare R2. Releases before v0.2.4 have
-only the Apple Silicon Mac image. For releases with an Android APK, the signed
-manifest's `files.android` entry points to the same APK as GitHub, and
+to mirror those exact files to Cloudflare R2; it never rebuilds or uploads game
+data. For releases with an Android APK, the signed manifest's `files.android`
+entry points to the same APK as GitHub, and
 [`/download/android`](https://vera20k.org/download/android) serves it as an
 attachment with the Android package MIME type. Android players open the APK
 to install or update VERA20K.
@@ -19,7 +21,7 @@ are the release page's change list in plain text, the bullets under its first
 lists. Its `updater` is the number in `updater-version` at the commit the
 installers were built from (none before that file), and its `update_key` the
 public key that signs it. Its `build` is the release's multiplayer build
-([build check](../../docs/Networking.md#build-check)), from which the lobby
+([build check](../../docs/en/Networking.md#build-check)), from which the lobby
 tells a game of the release's version that is another build: `downloads.yml`'s
 first job, which holds none of the publisher's secrets, starts the release's
 Linux program with `-h` and reads the `Multiplayer build:` line of its start-up

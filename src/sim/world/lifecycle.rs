@@ -30,15 +30,66 @@ use super::{
     FrameAdvanceError, SimSoundEvent, display_layers, techno_ai_cloak, techno_unlimbo_idle_mode,
 };
 use super::{FrameEffects, Simulation};
+pub(crate) use discovery::discover_techno;
+pub(crate) use discovery::install_watcher;
+pub(crate) use discovery::leave_player_discovery;
+pub(crate) use discovery::leave_techno_discovery;
+pub(crate) use discovery::player_discovery_is_noop;
+pub(crate) use discovery::shared_owned_by_current_house;
+pub(crate) use discovery::techno_discovered_by_viewer;
+pub(crate) use discovery::update_techno_discovery_from_shroud;
+pub(crate) use limbo::raise_factory_building_limbo;
+pub(crate) use limbo::restore_factory_building_limbo;
+pub(crate) use logic_objects::classify_object;
+pub(crate) use logic_objects::conceal_anim;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::conceal_particle_system;
+pub(in crate::sim::world) use logic_objects::conceal_spotlight_logic;
+#[cfg(debug_assertions)]
+pub(in crate::sim::world) use logic_objects::logic_membership_flag;
+#[cfg(debug_assertions)]
+pub(in crate::sim::world) use logic_objects::object_store_holds;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::register_live_object;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::register_open_topped_passenger;
+pub(crate) use logic_objects::register_projectile;
+pub(in crate::sim::world) use logic_objects::register_spotlight_logic;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::register_terrain_object;
+pub(crate) use logic_objects::register_wave;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::reveal_particle_system;
+pub(crate) use logic_objects::reveal_voxel_anim;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::unregister_live_object;
+pub(crate) use logic_objects::unregister_non_entity_object;
+pub(crate) use placement::MarkPut;
+pub(crate) use placement::base_reservation_house_index;
+pub(crate) use placement::begin_mark_entity_put;
+pub(crate) use placement::drop_as_bomb;
+pub(crate) use placement::mark_building_cell_put;
+pub(crate) use placement::mark_entity_put_leaving_discovery;
+pub(crate) use placement::unmark_entity_remove;
+pub(in crate::sim::world) use pointer_expiry::announce_detach_all;
+pub(crate) use pointer_expiry::lose_projectile_targets;
+pub(crate) use pointer_expiry::notify_anim_pointer_expired;
+pub(crate) use pointer_expiry::shorten_passive_scan_timer;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use reveal::clear_lifecycle_test_events_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use reveal::trace_lifecycle_for_test;
+pub(crate) use uninit::begin_particle_system_retirement;
+pub(crate) use uninit::finish_particle_system_retirement;
 
 mod detach;
 mod discovery;
 mod fly_phase;
 mod limbo;
-mod logic_objects;
+pub(crate) mod logic_objects;
 mod placement;
 mod pointer_expiry;
-mod reveal;
+pub(crate) mod reveal;
 mod uninit;
 
 /// A building's `HasSpotlight=` fact and its owned `BuildingLightClass`.
@@ -424,6 +475,7 @@ pub struct UninitContext<'a> {
     terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &'a RuleSet,
     requested_facing: Option<u8>,
+    limbo_game_active: bool,
     effects: FrameEffects<'a>,
 }
 
@@ -435,6 +487,7 @@ impl<'a> UninitContext<'a> {
             terrain: None,
             rules,
             requested_facing: None,
+            limbo_game_active: true,
             effects: FrameEffects::empty(),
         }
     }
@@ -450,6 +503,7 @@ impl<'a> UninitContext<'a> {
             terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
+            limbo_game_active: self.limbo_game_active,
             effects: effects.reborrow(),
         }
     }
@@ -464,8 +518,15 @@ impl<'a> UninitContext<'a> {
             terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
+            limbo_game_active: self.limbo_game_active,
             effects: self.effects.reborrow(),
         }
+    }
+
+    /// The reveal direction this context carries
+    /// ([`Self::with_unlimbo_facing`]).
+    pub(crate) const fn requested_facing(&self) -> Option<u8> {
+        self.requested_facing
     }
 
     /// Techno Unlimbo's direction for this synchronous reveal. The caller's
@@ -539,37 +600,106 @@ pub(crate) struct TargetingSweepReceipt {
     pub cell_detaches: Vec<crate::sim::combat::combat_aoe::CellTargetDetach>,
 }
 
+/// Native `0xA8E7AC`, the synchronous placement/destruction scope: a
+/// wrapping nesting dword, independent of the session's GameMode
+/// (`0xA8B238`). While it is open, Unlimbo, Mark, radio, Scatter and the
+/// immediate Walk/cell callbacks take their placement arms. Callers open
+/// and close it in pairs, so it is balanced at frame boundaries; it is not
+/// saved or hashed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ObjectPlacementScope {
+    depth: u32,
+}
+
+/// The bracket [`ObjectPlacementScope::open`] began, for
+/// [`ObjectPlacementScope::close`] to end.
+#[must_use = "close the placement scope it opened"]
+pub(crate) struct PlacementBracket(());
+
+/// The depth [`ObjectPlacementScope::suspend`] cleared, for
+/// [`ObjectPlacementScope::resume`] to put back.
+#[must_use = "resume the placement scope it suspended"]
+pub(crate) struct SuspendedPlacementScope(u32);
+
+impl ObjectPlacementScope {
+    /// The caller-owned bracket. Native factory `0x00444575..0x00444979` /
+    /// `0x00444EE6` holds it through Unlimbo, Mark and radio callbacks;
+    /// nested scopes increment and decrement the same dword.
+    /// SpawnSurvivors `0x00443141..0x00443288` and passenger escape
+    /// `0x00738030..0x007381A1` hold it through Scatter and the immediate
+    /// Walk/cell callbacks.
+    pub(crate) fn open(&mut self) -> PlacementBracket {
+        self.depth = self.depth.wrapping_add(1);
+        PlacementBracket(())
+    }
+
+    /// End the bracket [`Self::open`] began.
+    pub(crate) fn close(&mut self, bracket: PlacementBracket) {
+        let PlacementBracket(()) = bracket;
+        self.depth = self.depth.wrapping_sub(1);
+    }
+
+    /// Clear the scope until [`Self::resume`] puts it back, so what runs in
+    /// between uses ordinary admission even inside an initial-object scope.
+    /// Each caller cites the native save, clear and restore it follows.
+    pub(crate) fn suspend(&mut self) -> SuspendedPlacementScope {
+        SuspendedPlacementScope(std::mem::take(&mut self.depth))
+    }
+
+    /// Put back the depth [`Self::suspend`] cleared.
+    pub(crate) fn resume(&mut self, suspended: SuspendedPlacementScope) {
+        let SuspendedPlacementScope(depth) = suspended;
+        self.depth = depth;
+    }
+
+    /// How many placement scopes are open.
+    pub(crate) fn depth(&self) -> u32 {
+        self.depth
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        object_placement_scope_active(self.depth)
+    }
+}
+
 impl Simulation {
-    /// A8E7AC's caller-owned bracket. Native factory444575..444979/444EE6
-    /// retains it through Unlimbo, Mark and radio callbacks; nested scopes
-    /// increment/decrement the same dword. SpawnSurvivors443141..443288
-    /// and passenger escape738030..7381A1 retain it through Scatter and
-    /// immediate Walk/cell callbacks. Session GameMode is A8B238.
+    /// `operation` inside an [`ObjectPlacementScope::open`] bracket.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_object_placement_scope<R>(
         &mut self,
         operation: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        *self.object_placement_scope_depth = self.object_placement_scope_depth.wrapping_add(1);
+        let bracket = self.object_placement_scope.open();
         let result = operation(self);
-        *self.object_placement_scope_depth = self.object_placement_scope_depth.wrapping_sub(1);
+        self.object_placement_scope.close(bracket);
         result
     }
 
     pub(crate) fn object_placement_scope_active(&self) -> bool {
-        *self.object_placement_scope_depth != 0
+        self.object_placement_scope.active()
     }
 
-    /// Crate validation4A18F0 saves A8E7AC, clears it at4A190B, and
-    /// restores it on both success4A1A7D and refusal4A1A8E. Its callbacks
-    /// therefore use ordinary admission even inside an initial-object scope.
-    /// Source: original gamemd; crate_pickup and wall-autofill callers.
+    /// How many placement scopes are open (the `0xA8E7AC` nesting dword).
+    pub(crate) fn object_placement_scope_depth(&self) -> u32 {
+        self.object_placement_scope.depth()
+    }
+}
+
+pub(crate) fn object_placement_scope_active(object_placement_scope_depth: u32) -> bool {
+    object_placement_scope_depth != 0
+}
+
+impl Simulation {
+    /// `operation` with the placement scope suspended
+    /// ([`ObjectPlacementScope::suspend`]).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn without_object_placement_scope<R>(
         &mut self,
         operation: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let prior = std::mem::take(&mut *self.object_placement_scope_depth);
+        let suspended = self.object_placement_scope.suspend();
         let result = operation(self);
-        *self.object_placement_scope_depth = prior;
+        self.object_placement_scope.resume(suspended);
         result
     }
 
@@ -581,14 +711,14 @@ impl Simulation {
     /// ([`Self::spawn_object`]), whose buildings stand like a map's. Native's
     /// other readers of the byte keep the clear byte's answer.
     pub(crate) fn with_buildup_bypass<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
-        let saved = std::mem::replace(&mut *self.buildup_bypass, true);
+        let saved = std::mem::replace(&mut self.buildup_bypass, true);
         let result = operation(self);
-        *self.buildup_bypass = saved;
+        self.buildup_bypass = saved;
         result
     }
 
     pub(crate) fn buildup_bypass_active(&self) -> bool {
-        *self.buildup_bypass
+        self.buildup_bypass
     }
 }
 

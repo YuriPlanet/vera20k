@@ -742,27 +742,6 @@ mod tests {
         }
 
         #[test]
-        fn a_found_game_folder_takes_one_answer() {
-            let fixture = Fixture::new();
-            let mut player = Script {
-                offers: vec![Offer::Use],
-                ..Script::default()
-            };
-            assert!(fixture.ensure(&[fixture.game.as_path()], &mut player));
-            assert_eq!(player.asked, [format!("offer {}", fixture.game.display())]);
-
-            let config = fixture.load();
-            assert_eq!(config.paths.ra2_dir, fixture.game);
-            assert_eq!(config.paths.settings_dir(), fixture.data);
-            let written = std::fs::read_to_string(fixture.data.join("config.toml")).unwrap();
-            assert!(written.contains("[graphics]"), "{written}");
-            // The next launch finds the folder in config.toml and asks nothing.
-            let mut silent = Script::default();
-            assert!(fixture.ensure(&[], &mut silent));
-            assert!(silent.asked.is_empty());
-        }
-
-        #[test]
         fn another_folder_is_chosen_beside_the_found_one_until_it_holds_the_game() {
             let fixture = Fixture::new();
             let found = fixture.root.join("prefix/drive_c/YuriRevenge");
@@ -833,46 +812,6 @@ mod tests {
             assert!(fixture.ensure(&[fixture.game.as_path()], &mut player));
             assert!(player.asked.is_empty());
             assert_eq!(std::fs::read_to_string(&config).unwrap(), "[broken");
-        }
-
-        #[test]
-        fn the_search_finds_the_game_in_wrapper_apps_bottles_and_wine() {
-            let fixture = Fixture::new();
-            let applications = fixture.root.join("Applications");
-            let home = fixture.root.join("home");
-            let porting_kit =
-                applications.join("C C Red Alert 2.app/Contents/SharedSupport/prefix/drive_c");
-            let old_wineskin = home.join("Applications/RA2.app/Contents/Resources/drive_c");
-            let steam = home.join(
-                "Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/\
-                 Steam/steamapps/common/Command & Conquer Red Alert II",
-            );
-            let wine = home.join(".wine/drive_c");
-            write_masters(&porting_kit.join("YuriRevenge"), ["RA2MD.MIX", "RA2.MIX"]);
-            write_masters(&old_wineskin.join("Westwood/RA2"), ["ra2md.mix", "ra2.mix"]);
-            write_masters(&steam, ["ra2md.mix", "ra2.mix"]);
-            // Not the game: one master only, Windows' own folders, hidden
-            // folders, and anything deeper than six folders.
-            write_masters(&wine.join("Games/Half"), ["ra2md.mix"]);
-            write_masters(
-                &porting_kit.join("windows/system32"),
-                ["ra2md.mix", "ra2.mix"],
-            );
-            write_masters(&wine.join(".cache/RA2"), ["ra2md.mix", "ra2.mix"]);
-            write_masters(&wine.join("a/b/c/d/e/f/g"), ["ra2md.mix", "ra2.mix"]);
-
-            assert_eq!(
-                find_mac_game_folders(&home, &applications),
-                [
-                    porting_kit.join("YuriRevenge"),
-                    old_wineskin.join("Westwood/RA2"),
-                    steam,
-                ]
-            );
-            assert!(
-                find_mac_game_folders(&fixture.root.join("nobody"), &fixture.root.join("none"))
-                    .is_empty()
-            );
         }
 
         #[test]

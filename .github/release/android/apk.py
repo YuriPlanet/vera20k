@@ -13,7 +13,10 @@ import zipfile
 
 
 CERTIFICATE = Path(__file__).with_name("certificate.sha256")
-ENGINE = "lib/arm64-v8a/libvera20k_android.so"
+LIBRARIES = (
+    "lib/arm64-v8a/libvera20k_android.so",
+    "lib/arm64-v8a/libvera20k_mappic.so",
+)
 
 
 def version_code(stamp):
@@ -62,8 +65,10 @@ def check_package(tools, apk, version, code, unsigned=False):
         raise ValueError("Expected a non-debuggable ARM64 APK supporting API 26")
     subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", apk], check=True)
     with zipfile.ZipFile(apk) as archive:
-        if archive.namelist().count(ENGINE) != 1:
-            raise ValueError(f"Expected exactly one {ENGINE}")
+        names = archive.namelist()
+        for library in LIBRARIES:
+            if names.count(library) != 1:
+                raise ValueError(f"Expected exactly one {library}")
         for entry in archive.infolist():
             if entry.filename.startswith("lib/") and entry.filename.endswith(".so"):
                 check_native_library(archive, entry)

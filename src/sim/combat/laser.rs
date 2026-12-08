@@ -3,12 +3,17 @@
 //! registration. Original: SpawnLaser6FD210, support44ABD0, ctor54FE60.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::world::{FrameChannel, LifecycleOutput, Simulation};
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::{FrameChannel, LifecycleOutput};
 use crate::util::native_x87::NativeF32Bits;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +55,13 @@ pub enum LaserColor {
 /// The caller supplies the support count sampled before ProcessDelayedFire
 /// consumes it; it is not a second stored count.
 pub(crate) fn fired(
-    world: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
     rules: &RuleSet,
     source_id: u64,
     target: super::TargetKind,
@@ -64,23 +75,19 @@ pub(crate) fn fired(
     // 100563D0 reads the fired weapon's extension (EBX), not the building
     // arm's re-read below, so it is sampled before the rebind.
     let thickness = weapon.ares_visuals.laser_thickness;
-    let Some(source) = world.substrate.entities.get(source_id) else {
+    let Some(source) = entities.get(source_id) else {
         return;
     };
-    let Some(obj) = world.interner.object_type(source.type_ref(), rules) else {
+    let Some(obj) = interner.object_type(source.type_ref(), rules) else {
         return;
     };
     // FireAt6FF4CC gates on the fired weapon above, but its building arm
     // 6FF4EA re-reads GetCurrentWeapon after occupant/burst advancement.
     // Only the payload switches: GetFLH still receives the selected index.
     let weapon = if source.category() == EntityCategory::Structure {
-        let Some(current) = super::combat_weapon::current_weapon(
-            source,
-            obj,
-            &world.substrate.entities,
-            rules,
-            &world.interner,
-        ) else {
+        let Some(current) =
+            super::combat_weapon::current_weapon(source, obj, entities, rules, interner)
+        else {
             return;
         };
         current
@@ -129,10 +136,16 @@ pub(crate) fn fired(
         (width, supported)
     };
     if let Some(laser) = create(
-        world,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        lifecycle_outputs,
+        terrain,
+        shared_cell_dummy,
         rules,
         source_id,
-        target.projectile_target(world),
+        target.projectile_target(terrain_objects, terrain),
         weapon_index,
         weapon,
         None,
@@ -150,7 +163,13 @@ pub(crate) fn fired(
 /// StaticInit6F2A50 establishes NullCoordB0EA90 as [0,0,0], so an explicitly
 /// supplied zero coordinate takes the same arm as `None`.
 pub(crate) fn create<'w>(
-    world: &'w mut Simulation,
+    entities: &'w EntityStore,
+    interner: &'w StringInterner,
+    terrain_objects: &'w TerrainObjectStore,
+    session: &'w ScenarioSession,
+    lifecycle_outputs: &'w mut FrameChannel<LifecycleOutput>,
+    terrain: Option<&'w ResolvedTerrainGrid>,
+    shared_cell_dummy: &'w SharedCellDummy,
     rules: &RuleSet,
     source_id: u64,
     target: ProjectileTarget,
@@ -158,7 +177,7 @@ pub(crate) fn create<'w>(
     weapon: &WeaponType,
     from: Option<ProjectileCoord>,
 ) -> Option<&'w mut LaserBirth> {
-    let source = world.substrate.entities.get(source_id)?;
+    let source = entities.get(source_id)?;
     #[cfg(feature = "phobos")]
     let single_color = weapon.phobos_laser_is_single_color;
     #[cfg(not(feature = "phobos"))]
@@ -185,31 +204,43 @@ pub(crate) fn create<'w>(
         if let Some(from) = from.filter(|coord| *coord != ProjectileCoord::new(0, 0, 0)) {
             (from, 0)
         } else {
-            let object = world.interner.object_type(source.type_ref(), rules)?;
+            let object = interner.object_type(source.type_ref(), rules)?;
             let from = super::fire_coord::fire_coordinate(
-                world,
+                entities,
+                interner,
+                terrain_objects,
+                terrain,
+                session.binary_frame(),
                 rules,
                 &super::fire_coord::FireSource::of_entity(source),
                 object,
                 weapon_index,
-                (source.seldom.weapon_burst.index() & 1) as u8,
+                source.seldom.weapon_burst.index(),
                 Default::default(),
             )
             .coord;
             (
                 from,
                 super::fire_coord::effect_z_adjust(
-                    world,
+                    terrain,
                     source,
                     from,
                     super::fire_coord::EffectDepthProjection::ClampedBuilding,
                 ),
             )
         };
-    let to = super::fire_coord::effect_target_coordinate(world, rules, target)?;
+    let to = super::fire_coord::effect_target_coordinate(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
+        rules,
+        target,
+    )?;
     let birth = construct(
-        &world.session,
-        &mut world.lifecycle_outputs,
+        session,
+        &mut *lifecycle_outputs,
         from,
         to,
         z_adjust,
@@ -231,7 +262,8 @@ pub(crate) fn create<'w>(
 /// stock color pair and width; `IsHouseColor` takes the House laser color.
 #[cfg(feature = "phobos")]
 pub(crate) fn create_effect(
-    world: &mut Simulation,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
     house: Option<InternedId>,
     from: ProjectileCoord,
     to: ProjectileCoord,
@@ -261,8 +293,8 @@ pub(crate) fn create_effect(
         )
     };
     let birth = construct(
-        &world.session,
-        &mut world.lifecycle_outputs,
+        session,
+        &mut *lifecycle_outputs,
         from,
         to,
         0,
@@ -307,41 +339,67 @@ pub(crate) fn construct<'a>(
 /// Building44ABD0's delayed support emission is unconditional once due.
 /// It uses weapon0's current FLH and the copied endpoint stored when armed.
 pub(crate) fn support(
-    world: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     source_id: u64,
     to: ProjectileCoord,
 ) {
-    let Some(from) = support_source(world, rules, source_id) else {
+    let Some(from) = support_source(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        session.binary_frame(),
+        rules,
+        source_id,
+    ) else {
         return;
     };
-    let Some(owner) = world
-        .substrate
-        .entities
-        .get(source_id)
-        .map(|source| source.owner())
-    else {
+    let Some(owner) = entities.get(source_id).map(|source| source.owner()) else {
         return;
     };
-    support_beam(world, rules, owner, from, to, None, 0, 0);
+    support_beam(
+        session,
+        lifecycle_outputs,
+        rules,
+        owner,
+        from,
+        to,
+        None,
+        0,
+        0,
+    );
 }
 
 /// The support beam's source, the building's current weapon-0 FLH.
 pub(crate) fn support_source(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     source_id: u64,
 ) -> Option<ProjectileCoord> {
-    let source = world.substrate.entities.get(source_id)?;
-    let obj = world.interner.object_type(source.type_ref(), rules)?;
+    let source = entities.get(source_id)?;
+    let obj = interner.object_type(source.type_ref(), rules)?;
     Some(
         super::fire_coord::fire_coordinate(
-            world,
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
             rules,
             &super::fire_coord::FireSource::of_entity(source),
             obj,
             0,
-            (source.seldom.weapon_burst.index() & 1) as u8,
+            source.seldom.weapon_burst.index(),
             Default::default(),
         )
         .coord,
@@ -356,7 +414,8 @@ pub(crate) fn support_source(
 /// negative one) or `intensity` per link (a positive one), supported above
 /// 5; with none (every stock beam) it stays as drawn.
 pub(crate) fn support_beam(
-    world: &mut Simulation,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
     rules: &RuleSet,
     owner: InternedId,
     from: ProjectileCoord,
@@ -381,8 +440,8 @@ pub(crate) fn support_beam(
         ),
     };
     let birth = construct(
-        &world.session,
-        &mut world.lifecycle_outputs,
+        session,
+        &mut *lifecycle_outputs,
         from,
         to,
         0,

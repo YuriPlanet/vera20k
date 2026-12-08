@@ -218,7 +218,7 @@ impl RuleSet {
 
     /// Ares capture1004524F..10045275 reads CountryExt+1BC when present,
     /// otherwise the live HouseType+1A6 MultiplayPassive byte.
-    pub(crate) fn country_can_be_driven(&self, id: &str) -> bool {
+    pub fn country_can_be_driven(&self, id: &str) -> bool {
         self.country_rules(id).is_some_and(|country| {
             country
                 .veteran_types
@@ -230,7 +230,7 @@ impl RuleSet {
     /// Ares `HouseClass_Update_DamageDelay @ 100247A0`: CountryExt+1BA
     /// `Degrades=` when set; `None` leaves the HouseType's
     /// `!MultiplayPassive` default to the caller.
-    pub(crate) fn country_degrades(&self, id: &str) -> Option<bool> {
+    pub fn country_degrades(&self, id: &str) -> Option<bool> {
         self.country_rules(id)
             .and_then(|country| country.veteran_types.degrades_override())
     }
@@ -238,7 +238,7 @@ impl RuleSet {
     /// CountryExt+1C0 `StartInMultiplayer.Types=` of the country itself
     /// (MPGameMode_SpawnStartingUnits_Types 1001F220 reads House+34's ext);
     /// `None` when unset.
-    pub(crate) fn country_start_in_multiplayer_types(
+    pub fn country_start_in_multiplayer_types(
         &self,
         id: &str,
     ) -> Option<&[crate::rules::superweapon_type::TechnoTypeReference]> {
@@ -248,13 +248,13 @@ impl RuleSet {
 
     /// The country's `StartInMultiplayer.WithConst=` (CountryExt+1D0), which
     /// MPGameMode_SpawnBaseUnit_BuildConst (1001F0B0) tests.
-    pub(crate) fn country_start_in_multiplayer_with_const(&self, id: &str) -> bool {
+    pub fn country_start_in_multiplayer_with_const(&self, id: &str) -> bool {
         self.country_rules(id)
             .is_some_and(|country| country.veteran_types.start_in_multiplayer_with_const())
     }
 
     /// Victim CountryExt+1D1 gate in Ares bounty payout10043279..10043289.
-    pub(crate) fn country_gives_bounty(&self, id: &str) -> bool {
+    pub fn country_gives_bounty(&self, id: &str) -> bool {
         self.country_rules(id)
             .is_some_and(|country| country.veteran_types.gives_bounty())
     }
@@ -262,7 +262,7 @@ impl RuleSet {
     /// HouseType511850 scalar fields used by SetDifficulty4F6EC0. Unknown
     /// countries retain its constructor's neutral doubles. Category cost,
     /// speed and armor getters use their own independent fields.
-    pub(crate) fn country_difficulty_biases(&self, id: &str) -> CountryDifficultyBiases {
+    pub fn country_difficulty_biases(&self, id: &str) -> CountryDifficultyBiases {
         self.country_rules(id)
             .map_or_else(CountryDifficultyBiases::default, |country| {
                 let bits = |value: f64| NativeF64Bits::from_bits(value.to_bits());
@@ -292,7 +292,7 @@ impl RuleSet {
 
     /// A country's `Cost*Mult=` floats (`HouseType+0x114..+0x124`), the
     /// constructor's 1.0 for an unknown country.
-    pub(crate) fn country_cost_mults(&self, id: &str) -> [NativeF32Bits; 5] {
+    pub fn country_cost_mults(&self, id: &str) -> [NativeF32Bits; 5] {
         self.country_rules(id)
             .map_or([NativeF32Bits::ONE; 5], |country| country.cost_mults)
     }
@@ -307,7 +307,7 @@ impl RuleSet {
     /// `HouseClass::GetArmorMultForType @ 0x0050BD30` for a house of country
     /// `id`: its per-category float for `object` (a `BuildCat=Combat`
     /// building takes `ArmorDefensesMult=`), 1.0 for an unknown country.
-    pub(crate) fn country_armor_mult_for_type(&self, id: &str, object: &ObjectType) -> f32 {
+    pub fn country_armor_mult_for_type(&self, id: &str, object: &ObjectType) -> f32 {
         let Some(country) = self.country_rules(id) else {
             return 1.0;
         };
@@ -325,11 +325,7 @@ impl RuleSet {
     /// `HouseClass @ 0x0050C0A0` for a house of country `id`: its
     /// `BuildTime*Mult=` for `object`'s class (a `BuildCat=Combat` building
     /// takes the defenses one), 1.0 for an unknown country.
-    pub(crate) fn country_build_time_mult_for_type(
-        &self,
-        id: &str,
-        object: &ObjectType,
-    ) -> NativeF32Bits {
+    pub fn country_build_time_mult_for_type(&self, id: &str, object: &ObjectType) -> NativeF32Bits {
         let Some(country) = self.country_rules(id) else {
             return NativeF32Bits::ONE;
         };
@@ -388,7 +384,7 @@ impl RuleSet {
     /// caller-1 to entry0; known tokens use the shared alias-before-ID5117D0
     /// lookup. Unknown nonempty tokens need the native factory branch and
     /// return None here, never an invented entry0 binding.
-    pub(crate) fn scenario_country_name(&self, country: Option<&str>) -> Option<&str> {
+    pub fn scenario_country_name(&self, country: Option<&str>) -> Option<&str> {
         let index = match country {
             Some(name) => self.country_index_of_name(name)?,
             None => CountryIdx(0),
@@ -406,7 +402,7 @@ impl RuleSet {
     /// the first Country of the scan for every alias and identity, so a
     /// lookup compares no names. A debug build under the live-read check runs
     /// the scan beside it.
-    pub(crate) fn country_index_of_name(&self, name: &str) -> Option<CountryIdx> {
+    pub fn country_index_of_name(&self, name: &str) -> Option<CountryIdx> {
         // The shared owner answers `<random>` with -2 before its scan.
         let found = (!name.eq_ignore_ascii_case("<random>"))
             .then(|| {
@@ -482,6 +478,19 @@ impl RuleSet {
         &self.personalities
     }
 
+    /// VERA AI's built-in values ([docs/en/vera-ai.md]).
+    pub fn vera_ai(&self) -> &crate::rules::vera_ai::VeraAiRules {
+        &self.vera_ai
+    }
+
+    /// The AI values a house that plays `profile` reads.
+    pub fn ai_rules(
+        &self,
+        profile: crate::rules::vera_ai::AiProfile,
+    ) -> crate::rules::vera_ai::AiRules<'_> {
+        crate::rules::vera_ai::AiRules::new(self, profile)
+    }
+
     /// `[CommanderFeedback]`: whether the talking-head layer runs at all, and
     /// how easily a house is considered to be in trouble.
     pub fn commander_feedback(&self) -> crate::rules::personality::CommanderFeedbackRules {
@@ -511,7 +520,6 @@ impl RuleSet {
 
     /// Phobos `WarheadTypeExt::DecloakDamagedTargets.Get([General] ...)`: the
     /// warhead's own nullable value, then the global, defaulting to true.
-    #[cfg(feature = "phobos")]
     pub fn decloak_damaged_targets_for(&self, warhead: &WarheadType) -> bool {
         warhead
             .decloak_damaged_targets()
@@ -650,9 +658,10 @@ impl RuleSet {
 
     /// Signed SideExt+88. Zero and negative values are intentional native
     /// selector inputs, not missing values or an instruction to clamp to one.
-    /// A stock game has no SideExt configuration.
+    /// A stock three-side game has no SideExt configuration; sides 3 and later
+    /// get the initialized extra-side defaults without Ares.
     pub fn side_sidebar_mix_file_index(&self, index: SideIdx) -> Option<i32> {
-        if self.ares {
+        if self.ares || index.0 >= 3 {
             self.side_extensions
                 .get(usize::from(index.0))
                 .map(|extension| extension.sidebar_mix_file_index)
@@ -664,7 +673,7 @@ impl RuleSet {
     /// SideExt+8C selects Yuri-specific sidebar filenames independently of
     /// the Side array index and Sidebar.MixFileIndex.
     pub fn side_sidebar_yuri_file_names(&self, index: SideIdx) -> Option<bool> {
-        if self.ares {
+        if self.ares || index.0 >= 3 {
             self.side_extensions
                 .get(usize::from(index.0))
                 .map(|extension| extension.sidebar_yuri_file_names)
@@ -704,8 +713,8 @@ impl RuleSet {
     /// `[Side] Crew=` else `AlliedCrew`/`SovietCrew`/`ThirdCrew` by array
     /// index. `Some(None)` is an explicit `none` (no crew), distinct from an
     /// unset key (caller falls back as native `SideExt::GetCrew @ 0x1002DE60`).
-    pub(crate) fn side_crew(&self, side: i32) -> Option<Option<&str>> {
-        if self.ares {
+    pub fn side_crew(&self, side: i32) -> Option<Option<&str>> {
+        if self.ares || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(match &extension.crew {
                 Some(value) => value.as_deref(),
@@ -722,7 +731,7 @@ impl RuleSet {
 
     /// `[Side] Engineer=` else global `[General] Engineer=`
     /// (`SideExt::GetEngineer @ 0x1002DEE0`).
-    pub(crate) fn side_engineer(&self, side: i32) -> Option<Option<&str>> {
+    pub fn side_engineer(&self, side: i32) -> Option<Option<&str>> {
         let extension = self.side_extension(side)?;
         Some(match &extension.engineer {
             Some(value) => value.as_deref(),
@@ -732,8 +741,8 @@ impl RuleSet {
 
     /// `[Side] Technician=` else global `[General] Technician=`
     /// (`SideExt::GetTechnician @ 0x1002E170`).
-    pub(crate) fn side_technician(&self, side: i32) -> Option<Option<&str>> {
-        if self.ares {
+    pub fn side_technician(&self, side: i32) -> Option<Option<&str>> {
+        if self.ares || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(match &extension.technician {
                 Some(value) => value.as_deref(),
@@ -746,8 +755,8 @@ impl RuleSet {
 
     /// `[Side] DefaultDisguise=` else the stock side disguise by array index
     /// (`SideExt::GetDisguise @ 0x1002DEA0`).
-    pub(crate) fn side_disguise(&self, side: i32) -> Option<Option<&str>> {
-        if self.ares {
+    pub fn side_disguise(&self, side: i32) -> Option<Option<&str>> {
+        if self.ares || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(match &extension.default_disguise {
                 Some(value) => value.as_deref(),
@@ -762,8 +771,8 @@ impl RuleSet {
 
     /// `[Side] SurvivorDivisor=` else `Allied/Soviet/ThirdSurvivorDivisor`
     /// (`SideExt::GetSurvivorDivisor @ 0x1002E130`).
-    pub(crate) fn side_survivor_divisor(&self, side: i32) -> Option<i32> {
-        if self.ares {
+    pub fn side_survivor_divisor(&self, side: i32) -> Option<i32> {
+        if self.ares || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(extension.survivor_divisor.unwrap_or(match side {
                 1 => self.general.soviet_survivor_divisor,
@@ -794,8 +803,8 @@ impl RuleSet {
     /// `[Side] AI.BaseDefenseCounts=` else the side-index difficulty vector;
     /// a fourth or later side takes the Allied vector
     /// (`SideExt::GetBaseDefenseCounts @ 0x1002DD40`).
-    pub(crate) fn side_base_defense_counts(&self, side: i32) -> Option<&[i32]> {
-        if self.ares {
+    pub fn side_base_defense_counts(&self, side: i32) -> Option<&[i32]> {
+        if self.ares || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(
                 extension
@@ -816,8 +825,8 @@ impl RuleSet {
     /// otherwise the side-index lists, with a fourth or later side taking the
     /// Allied pair (`SideExt::GetParaDropTypes @ 0x1002E060`,
     /// `GetParaDropNum @ 0x1002DFB0`).
-    pub(crate) fn side_paradrop(&self, side: i32) -> Option<(&[String], &[i32])> {
-        if self.ares {
+    pub fn side_paradrop(&self, side: i32) -> Option<(&[String], &[i32])> {
+        if self.ares || side >= 3 {
             let extension = self.side_extension(side)?;
             if let (Some(types), Some(counts)) =
                 (&extension.paradrop_types, &extension.paradrop_num)
@@ -840,8 +849,8 @@ impl RuleSet {
     /// index (`none`, or PDPLANE unregistered at initialization), where
     /// `HouseTypeExt::GetParadropPlane @ 0x1001BCB0` falls back to
     /// `FindIndex("PDPLANE")` rather than cancelling the drop.
-    pub(crate) fn side_paradrop_aircraft(&self, side: i32) -> Option<&str> {
-        if self.ares {
+    pub fn side_paradrop_aircraft(&self, side: i32) -> Option<&str> {
+        if self.ares || side >= 3 {
             self.side_extension(side)?
                 .paradrop_aircraft
                 .as_ref()?
@@ -855,8 +864,8 @@ impl RuleSet {
     /// `[General] Parachute=`/NPSE `VehicleParachute=` owner in charge.
     /// `Some(None)` is an explicit `none`, which the canopy consumer resolves
     /// to `PARACH` (`HouseTypeExt::GetParachuteAnim @ 0x1001BBC0`).
-    pub(crate) fn side_parachute_override(&self, side: i32) -> Option<Option<&str>> {
-        if self.ares {
+    pub fn side_parachute_override(&self, side: i32) -> Option<Option<&str>> {
+        if self.ares || side >= 3 {
             let extension = self.side_extension(side)?;
             extension
                 .parachute_anim
@@ -870,7 +879,7 @@ impl RuleSet {
     /// `[Side] ToolTipColor=` as RGB (initialized 255,255,0 for Nod/ThirdSide,
     /// 164,210,255 otherwise; `SideExt+80`).
     pub fn side_tooltip_color(&self, side: i32) -> Option<[u8; 3]> {
-        if self.ares {
+        if self.ares || side >= 3 {
             self.side_extension(side)
                 .map(|extension| extension.tooltip_color)
         } else {
@@ -882,7 +891,7 @@ impl RuleSet {
     /// (initialized 11 for Nod, 25 for ThirdSide, 21 otherwise) or -1 for an
     /// explicit `none` (`SideExt+84`).
     pub fn side_message_text_color_index(&self, side: i32) -> Option<i32> {
-        if self.ares {
+        if self.ares || side >= 3 {
             self.side_extension(side)
                 .map(|extension| extension.message_text_color_index)
         } else {
@@ -892,7 +901,7 @@ impl RuleSet {
 
     /// `[Side] HunterSeeker=` (SideExt+0x94), the fallback UnitType of
     /// SW_HunterSeeker::Activate10072885.
-    pub(crate) fn side_hunter_seeker(&self, side: i32) -> Option<&str> {
+    pub fn side_hunter_seeker(&self, side: i32) -> Option<&str> {
         self.side_extension(side)?
             .hunter_seeker
             .as_ref()?
@@ -922,8 +931,12 @@ impl RuleSet {
     /// tactical-overlay slot, and `TacticalClass_DrawOverlay_GraphicalText`
     /// (`0x1002FAD0`, patch site `0x6D4E79`) reads them through `0x1002DF10` /
     /// `0x1002DF00`, which fall back to InitGame's literal `GRFXTXT` files per
-    /// slot. `None` when the game has no SideExt for this index.
+    /// slot. `None` when the game has no SideExt for this index; a stock
+    /// fourth-or-later side returns the initialized default (both unset).
     pub fn side_graphical_text(&self, side: i32) -> Option<(Option<&str>, Option<&str>)> {
+        if !(self.ares || side >= 3) {
+            return None;
+        }
         let extension = self.side_extension(side)?;
         Some((
             extension.graphical_text_image.as_deref(),

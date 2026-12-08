@@ -8,7 +8,7 @@
 /// Logical pixels are unzoomed screen coordinates; ZOrigin remains an explicit
 /// native input and never becomes a second depth buffer.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SurfaceLineViewport {
+pub struct SurfaceLineViewport {
     pub camera: [i32; 2],
     pub clip: [i32; 4],
     pub z_origin_y: i32,
@@ -18,7 +18,7 @@ pub(crate) struct SurfaceLineViewport {
 /// Shared DSurface operation after a presentation producer has resolved its
 /// geometry and color. LaserDraw and EBolt feed the same ordered pixel owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SurfaceLineBlend {
+pub enum SurfaceLineBlend {
     /// Surface4BEAC0: old destination/RGB intensity mix, followed by A.
     Mix { rgb: [u8; 3], strength: i32 },
     /// DSurface4BBCA0: brighten old RGB channels by signed amount/256; no A/WriteZ.
@@ -36,7 +36,7 @@ pub(crate) enum SurfaceLineBlend {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SurfaceLine {
+pub struct SurfaceLine {
     pub from: [i32; 2],
     pub to: [i32; 2],
     pub z_adjust: [i32; 2],
@@ -47,7 +47,7 @@ impl SurfaceLine {
     /// The same line after the camera moved from `from` to `to`: a composite
     /// projected it as world minus camera, and a later draw of the same
     /// Main_Tick shows it again under the moved view.
-    pub(crate) fn follow_camera(&mut self, from: [i32; 2], to: [i32; 2]) {
+    pub fn follow_camera(&mut self, from: [i32; 2], to: [i32; 2]) {
         let shift = [from[0].wrapping_sub(to[0]), from[1].wrapping_sub(to[1])];
         for point in [&mut self.from, &mut self.to] {
             *point = [
@@ -59,7 +59,7 @@ impl SurfaceLine {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SurfaceDraw {
+pub enum SurfaceDraw {
     /// Opaque XSurface stores, already resolved to logical surface rectangles.
     OpaqueRect {
         rect: [i32; 4],
@@ -92,23 +92,18 @@ pub(crate) enum SurfaceDraw {
 #[path = "surface_line_aa.rs"]
 mod antialiased;
 #[cfg(test)]
-pub(crate) use antialiased::CUBIC_TABLE;
-pub(crate) use antialiased::antialiased_line;
+pub use antialiased::CUBIC_TABLE;
+pub use antialiased::antialiased_line;
 
 /// Presentation safety budget for authored shapes. Clipping alone does not
 /// bound the native wrapping midpoint loops. The largest radial native
 /// control (NAPSIS) has a horizontal radius of 657 pixels.
-pub(crate) const MAX_ELLIPSE_RADIUS_PIXELS: i32 = 1024;
+pub const MAX_ELLIPSE_RADIUS_PIXELS: i32 = 1024;
 
 /// Original XSurface::DrawEllipse7BB350. Two midpoint walks start at the
 /// vertical and horizontal axes independently; each updates before storing.
 /// Stores are opaque, including pixels in shroud or behind existing objects.
-pub(crate) fn ellipse(
-    center: [i32; 2],
-    radius: [i32; 2],
-    clip: [i32; 4],
-    mut emit: impl FnMut([i32; 2]),
-) {
+pub fn ellipse(center: [i32; 2], radius: [i32; 2], clip: [i32; 4], mut emit: impl FnMut([i32; 2])) {
     if radius
         .iter()
         .any(|value| !(0..=MAX_ELLIPSE_RADIUS_PIXELS).contains(value))
@@ -178,7 +173,7 @@ pub(crate) fn ellipse(
 /// deliberately reuse those clipped endpoints for their next offset row.
 /// Nearest-f64 retains a one-pixel edge residual versus native chop rounding;
 /// `rally.json::clipping_rounding_controls` preserves the observed cases.
-pub(crate) fn clip_line(a: &mut [i32; 2], b: &mut [i32; 2], clip: [i32; 4]) -> bool {
+pub fn clip_line(a: &mut [i32; 2], b: &mut [i32; 2], clip: [i32; 4]) -> bool {
     let left = f64::from(clip[0]);
     let top = f64::from(clip[1]);
     let right = f64::from(clip[0] + clip[2]);
@@ -238,7 +233,7 @@ pub(crate) fn clip_line(a: &mut [i32; 2], b: &mut [i32; 2], clip: [i32; 4]) -> b
 /// The callback receives lit pixels in native store order. The original leaf's
 /// ABuffer predicate selects pass zero for nonzero samples, pass one for zero.
 /// Neither pass reads or writes Z; the caller partitions these same stores.
-pub(crate) fn patterned_line(
+pub fn patterned_line(
     from: [i32; 2],
     to: [i32; 2],
     pattern: &[u8; 16],
@@ -274,7 +269,7 @@ fn arrange_pattern(
 
 /// Which pixels of a stroke store, by the live tactical A under them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StoreGate {
+pub enum StoreGate {
     /// Every pixel stores (XSurface7BA610, FillRect).
     All,
     /// DSurface4C0750's first pass: only where A is nonzero.
@@ -290,7 +285,7 @@ pub(crate) enum StoreGate {
 /// view's camera. Built by the presentation producers each picture.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct SurfaceStroke {
+pub struct SurfaceStroke {
     /// A line's left endpoint (the walk's start); a rectangle's corner.
     a: [i32; 2],
     /// A line's right endpoint; a rectangle's width and height.
@@ -310,7 +305,7 @@ const STROKE_RECT: u32 = 1 << 23;
 
 impl SurfaceStroke {
     /// XSurface7BA610 between already clipped surface points.
-    pub(crate) fn solid(from: [i32; 2], to: [i32; 2], word: u16, camera: [i32; 2]) -> Self {
+    pub fn solid(from: [i32; 2], to: [i32; 2], word: u16, camera: [i32; 2]) -> Self {
         let (from, to) = if from[0] > to[0] {
             (to, from)
         } else {
@@ -321,7 +316,7 @@ impl SurfaceStroke {
 
     /// [`patterned_line`] between already clipped surface points, its
     /// pixels kept or skipped by `gate`.
-    pub(crate) fn patterned(
+    pub fn patterned(
         from: [i32; 2],
         to: [i32; 2],
         pattern: &[u8; 16],
@@ -355,12 +350,7 @@ impl SurfaceStroke {
 
     /// A filled surface rectangle `[left, top, width, height]`; none when
     /// it is empty.
-    pub(crate) fn rect(
-        rect: [i32; 4],
-        word: u16,
-        gate: StoreGate,
-        camera: [i32; 2],
-    ) -> Option<Self> {
+    pub fn rect(rect: [i32; 4], word: u16, gate: StoreGate, camera: [i32; 2]) -> Option<Self> {
         let [left, top, width, height] = rect;
         (width > 0 && height > 0).then(|| Self {
             a: [left.wrapping_add(camera[0]), top.wrapping_add(camera[1])],
@@ -373,7 +363,7 @@ impl SurfaceStroke {
     /// Append `stroke`, widening the last rectangle instead when `stroke` is
     /// a rectangle of the same row, height, word and gate that starts where
     /// it ends: the two store the same pixels.
-    pub(crate) fn push(strokes: &mut Vec<Self>, stroke: Self) {
+    pub fn push(strokes: &mut Vec<Self>, stroke: Self) {
         if stroke.style & STROKE_RECT != 0
             && let Some(last) = strokes.last_mut()
             && last.style == stroke.style
@@ -388,20 +378,11 @@ impl SurfaceStroke {
         strokes.push(stroke);
     }
 
-    pub(crate) fn word(&self) -> u16 {
+    pub fn word(&self) -> u16 {
         self.word as u16
     }
 
-    /// The same stroke storing `word`.
-    #[cfg(test)]
-    pub(crate) fn with_word(self, word: u16) -> Self {
-        Self {
-            word: u32::from(word),
-            ..self
-        }
-    }
-
-    pub(crate) fn gate(&self) -> StoreGate {
+    pub fn gate(&self) -> StoreGate {
         match (self.style >> STROKE_GATE_SHIFT) & 3 {
             1 => StoreGate::ANonzero,
             2 => StoreGate::AZero,
@@ -410,7 +391,7 @@ impl SurfaceStroke {
     }
 
     /// How many pixels the walk visits, lit or not: the GPU's vertex count.
-    pub(crate) fn pixel_count(&self) -> u32 {
+    pub fn pixel_count(&self) -> u32 {
         if self.style & STROKE_RECT != 0 {
             return (self.b[0] as u32).saturating_mul(self.b[1] as u32);
         }
@@ -421,7 +402,7 @@ impl SurfaceStroke {
 
     /// The stored pixels as world rectangles, in store order: the walks
     /// above, for the CPU surface stream and tests.
-    pub(crate) fn for_each_rect(&self, mut emit: impl FnMut([i32; 4])) {
+    pub fn for_each_rect(&self, mut emit: impl FnMut([i32; 4])) {
         if self.style & STROKE_RECT != 0 {
             emit([self.a[0], self.a[1], self.b[0], self.b[1]]);
         } else if self.style & 0xFFFF == STROKE_SOLID {
@@ -456,7 +437,7 @@ fn gate_bits(gate: StoreGate) -> u32 {
 /// last endpoint after arranging X in ascending order. Consecutive stores
 /// along the major axis are batched without changing coverage. The radar's
 /// rectangle edges therefore remain four rectangles, not per-pixel quads.
-pub(crate) fn solid_line(mut from: [i32; 2], mut to: [i32; 2], mut emit: impl FnMut([i32; 4])) {
+pub fn solid_line(mut from: [i32; 2], mut to: [i32; 2], mut emit: impl FnMut([i32; 4])) {
     if from[0] > to[0] {
         std::mem::swap(&mut from, &mut to);
     }
@@ -493,6 +474,26 @@ pub(crate) fn solid_line(mut from: [i32; 2], mut to: [i32; 2], mut emit: impl Fn
     }
 }
 
+/// XSurface7BAB90 walks a clipped line for a pixel callback (radar event
+/// erasure). It visits both endpoints, including for a zero-length edge.
+pub fn visit_line_inclusive(
+    mut a: [i32; 2],
+    mut b: [i32; 2],
+    clip: [i32; 4],
+    mut visit: impl FnMut([i32; 2]),
+) {
+    if clip[2] <= 0 || clip[3] <= 0 || !clip_line(&mut a, &mut b, clip) {
+        return;
+    }
+    if a[0] > b[0] {
+        std::mem::swap(&mut a, &mut b);
+    }
+    walk_line(a, b, &mut visit);
+    if a[0] != b[0] && a[1] != b[1] {
+        visit(b);
+    }
+}
+
 /// The common strict-error step in7BA610/4C0750. Points are already clipped
 /// and sorted by X. It emits in original store order, including descending Y.
 fn walk_line(mut from: [i32; 2], to: [i32; 2], mut emit: impl FnMut([i32; 2])) {
@@ -522,7 +523,7 @@ fn walk_line(mut from: [i32; 2], to: [i32; 2], mut emit: impl FnMut([i32; 2])) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LinePixel {
+pub struct LinePixel {
     pub point: [i32; 2],
     pub z: u16,
     /// Additive4BDF00 advances A only with Y; its X stays at the clipped
@@ -596,7 +597,7 @@ fn clipped_z_line(
     Some((a, b, za, zb))
 }
 
-pub(crate) fn rasterize_z_clipped(
+pub fn rasterize_z_clipped(
     from: [i32; 2],
     to: [i32; 2],
     z_adjust: [i32; 2],

@@ -282,7 +282,7 @@ impl MouseCursors {
         }
     }
 
-    fn find_or_allocate(&mut self, name: &str) -> usize {
+    pub fn find_or_allocate(&mut self, name: &str) -> usize {
         if let Some(index) = self.position(name) {
             return index;
         }
@@ -329,7 +329,7 @@ impl MouseCursors {
     /// MiniFrame, MiniCount (`Parser<int>::TryParse @ 10076A90`) and the
     /// hotspots (`left`/`center`/`right` @ 10076BC0, `top`/`middle`/`bottom`
     /// @ 10076C40); a token that does not parse keeps its field.
-    pub(crate) fn read_pass(&mut self, pass: &IniFile) {
+    pub fn read_pass(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         let section = pass.section_or_empty("MouseCursors");
         for name in section.keys() {
@@ -386,7 +386,7 @@ impl MouseCursors {
     /// `detail::read<MouseCursorType> @ 1000FB50`: a nonempty value naming an
     /// entry stores its index, `none`/`<none>` (`IsBlank`) stores -1, and
     /// anything else, like an absent key, keeps `current`.
-    pub(crate) fn read(&self, section: &IniSection, key: &str, current: i32) -> i32 {
+    pub fn read(&self, section: &IniSection, key: &str, current: i32) -> i32 {
         let _ares = crate::rules::ares_switch::ares_reads();
         section.read_ares_mouse_cursor(key, current, |name| self.find(name))
     }
@@ -458,7 +458,7 @@ impl Default for WeaponCursors {
 }
 
 impl WeaponCursors {
-    pub(crate) fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
+    pub fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.attack = cursors.read(section, "Cursor.Attack", self.attack);
         self.attack_out_of_range =
@@ -522,7 +522,7 @@ impl SuperWeaponCursors {
         }
     }
 
-    pub(crate) fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
+    pub fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.cursor = cursors.read(section, "Cursor", self.cursor);
         self.no_cursor = cursors.read(section, "NoCursor", self.no_cursor);
@@ -532,11 +532,6 @@ impl SuperWeaponCursors {
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {
     use super::*;
-
-    fn pass(text: &str) -> IniFile {
-        let _ares = crate::rules::ares_switch::ares_reads();
-        IniFile::from_str(text)
-    }
 
     /// The defaults reproduce the compiled table, with the six rows
     /// `0x52BA78` animates and the nine Ares cursors after it.
@@ -582,109 +577,5 @@ mod tests {
             Some(&c(0x163, 1, 0, -1, -1, C, C))
         );
         assert_eq!(cursors.get(index::REPAIR_TRENCH + 1), None);
-    }
-
-    /// New keys append entries; each entry, in list order, copies a named
-    /// entry's current cursor or reads tokens. The token list skips empty
-    /// tokens, keeps a field whose token does not parse and matches hotspot
-    /// names exactly.
-    #[test]
-    fn mouse_cursors_entries_parse_tokens_or_copy_a_named_entry() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let mut cursors = MouseCursors::default();
-        cursors.read_pass(&pass(
-            "[MouseCursors]\n\
-             Spin=100,8,2,,x,5,right,bottom\n\
-             Copy=Spin\n\
-             Move=Spin\n\
-             Short=7,3\n\
-             Spaced=1,1,0,-1,-1, right,bottom\n",
-        ));
-        let spin = cursors.find("spin").unwrap();
-        assert_eq!(spin, index::REPAIR_TRENCH + 1);
-        assert_eq!(cursors.get(spin), Some(&c(100, 8, 2, -1, 5, F, F)));
-        // Copy follows Spin in the list and copies its new cursor; Move comes
-        // first and copies the one Spin had before this pass read it.
-        assert_eq!(
-            cursors.get(cursors.find("Copy").unwrap()),
-            cursors.get(spin)
-        );
-        assert_eq!(cursors.get(index::MOVE), Some(&c(0, 1, 0, -1, -1, N, N)));
-        let short = cursors.find("Short").unwrap();
-        assert_eq!(cursors.get(short), Some(&c(7, 3, 0, -1, -1, N, N)));
-        let spaced = cursors.find("Spaced").unwrap();
-        assert_eq!(cursors.get(spaced), Some(&c(1, 1, 0, -1, -1, N, F)));
-
-        // A later pass finds the entry (strcmpi) instead of appending a second
-        // one, but reads its value under the stored name, an exact-case key.
-        cursors.read_pass(&pass("[MouseCursors]\nSPIN=5\nSpin=6\n"));
-        assert_eq!(cursors.find("Spaced"), Some(spaced));
-        assert_eq!(cursors.get(spin).unwrap().frame, 6);
-        cursors.read_pass(&pass("[MouseCursors]\nSPIN=5\n"));
-        assert_eq!(cursors.find("SPIN"), Some(spin));
-        assert_eq!(cursors.iter().count(), spaced as usize + 1);
-        assert_eq!(cursors.get(spin).unwrap().frame, 6);
-    }
-
-    /// `1000FB50`: a known name stores its index, `none` stores -1, and an
-    /// unknown name or an empty value keeps the current one.
-    #[test]
-    fn cursor_keys_store_an_entry_index_or_none() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let ini = pass(
-            "[MouseCursors]\nSpin=1,1\n\
-             [HTNK]\nCursor.Move=spin\nCursor.NoMove=none\nCursor.Enter=Unknown\nCursor.Deploy=\n\
-             [GAPILE]\nCursor.Spy=Sabotage\n",
-        );
-        let mut cursors = MouseCursors::default();
-        cursors.read_pass(&ini);
-        let mut tank = TechnoCursors::default();
-        tank.read_techno_pass(ini.section("HTNK").unwrap(), &cursors);
-        assert_eq!(tank.move_, cursors.find("Spin").unwrap());
-        assert_eq!(tank.no_move, -1);
-        assert_eq!(tank.enter, index::ENTER);
-        assert_eq!(tank.deploy, index::DEPLOY);
-        let mut barracks = TechnoCursors::default();
-        barracks.read_building_pass(ini.section("GAPILE").unwrap(), &cursors);
-        assert_eq!(barracks.spy, index::SABOTAGE);
-    }
-
-    /// The ordered Rules reader allocates `[MouseCursors]` before the type
-    /// bodies of the same pass and binds every type's keys; a SpyPlane's
-    /// handler Initialize names its cursor.
-    #[test]
-    fn rules_bind_cursor_keys_to_their_types() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
-            &pass(
-                "[MouseCursors]\nSpin=100,8,2\n\
-                 [InfantryTypes]\n0=E1\n[E1]\nPrimary=M60\nCursor.Move=Spin\n\
-                 [BuildingTypes]\n0=GAPILE\n[GAPILE]\nCursor.Spy=Sabotage\n\
-                 [M60]\nCursor.AttackOutOfRange=Spin\n\
-                 [SuperWeaponTypes]\n0=Spy\n[Spy]\nType=SpyPlane\nNoCursor=Spin\n",
-            ),
-            &IniFile::empty(),
-        )
-        .unwrap();
-        let spin = rules.ares_mouse_cursors().find("Spin").unwrap();
-        assert_eq!(rules.object("E1").unwrap().ares_cursors().move_, spin);
-        assert_eq!(
-            rules.object("GAPILE").unwrap().ares_cursors().spy,
-            index::SABOTAGE
-        );
-        assert_eq!(
-            rules.weapon("M60").unwrap().ares_cursors,
-            WeaponCursors {
-                attack: index::ATTACK,
-                attack_out_of_range: spin,
-            }
-        );
-        assert_eq!(
-            rules.ares_super_weapon_cursors("Spy"),
-            Some(SuperWeaponCursors {
-                cursor: index::SPY_PLANE,
-                no_cursor: spin,
-            })
-        );
     }
 }

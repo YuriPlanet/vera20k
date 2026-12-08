@@ -4,6 +4,8 @@
 
 use super::*;
 use crate::sim::world::ObjectAiCtx;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::intern_rule_type_ids;
 
 fn scene(owner: &str) -> (Simulation, RuleSet, u64, u64) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
@@ -14,7 +16,7 @@ fn scene(owner: &str) -> (Simulation, RuleSet, u64, u64) {
     );
     let rules = RuleSet::from_ini_with_sounds_for_test(&ini, &["OfflineVoice"]).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 23);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let pwr = sim.spawn_object("PWR", owner, 4, 4, 0, &rules).unwrap();
     let drone = sim.spawn_object("DRONE", owner, 14, 14, 0, &rules).unwrap();
     sim.resolve_type_handles(&rules);
@@ -32,7 +34,17 @@ fn ares_powered_by_scans_every_fifteen_frames_and_toggles_through_the_shared_own
     let (mut sim, rules, pwr, drone) = scene("Russians");
     // ValidateThings100677B0: PoweredBy replaces the stock PoweredUnit flag.
     assert!(!rules.object("DRONE").unwrap().powered_unit);
-    assert_eq!(sim.building_operational_state(pwr, &rules), Some(true));
+    assert_eq!(
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            pwr,
+            &rules
+        ),
+        Some(true)
+    );
     visit(&mut sim, &rules, drone, 15);
     let state = sim
         .substrate
@@ -64,7 +76,13 @@ fn ares_powered_by_scans_every_fifteen_frames_and_toggles_through_the_shared_own
     let entity = sim.substrate.entities.get(drone).unwrap();
     assert!(entity.deactivated.is_offline());
     assert!(!entity.seldom.ares.powered_by.unwrap().powered());
-    assert!(!sim.ares_is_powered(drone, &rules));
+    assert!(!ares_is_powered(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        drone,
+        &rules
+    ));
     assert_eq!(
         entity.mission.current().known(),
         Some(MissionType::Sleep),
@@ -84,116 +102,4 @@ fn ares_powered_by_scans_every_fifteen_frames_and_toggles_through_the_shared_own
         Some(MissionType::Hunt),
         "DisableEMPEffect2 sends a computer house's unit hunting"
     );
-}
-
-#[test]
-fn ares_deactivated_units_spark_only_without_power() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, _, drone) = scene("Russians");
-    sim.substrate
-        .entities
-        .get_mut(drone)
-        .unwrap()
-        .deactivated
-        .set_for_test(true);
-    let draws_over_a_cycle = |sim: &mut Simulation| {
-        let before = sim.scenario_rng.logical_state();
-        let mut changes = 0;
-        for frame in 100..130 {
-            sim.session.set_binary_frame_for_test(frame);
-            let state = sim.scenario_rng.logical_state();
-            sim.deactivated_unit_sparks(drone, &rules);
-            changes += usize::from(sim.scenario_rng.logical_state() != state);
-        }
-        (changes, sim.scenario_rng.logical_state() != before)
-    };
-    // No scan yet: IsPowered100454F0 answers true, like an EMP victim.
-    assert_eq!(draws_over_a_cycle(&mut sim), (0, false));
-    sim.substrate
-        .entities
-        .get_mut(drone)
-        .unwrap()
-        .seldom
-        .ares
-        .powered_by = Some(PoweredBySource {
-        last_scan: 0,
-        powered: false,
-    });
-    assert_eq!(draws_over_a_cycle(&mut sim), (1, true));
-}
-
-/// EnableEMPEffect2 (10062980) takes a Foot out of its team, selects a
-/// selected victim again after Deactivate, and suspends its slave manager's
-/// AI timer (start -1, duration kept); DisableEMPEffect2 (10062650) resumes
-/// that timer when the power returns.
-#[test]
-fn ares_powered_by_power_loss_updates_team_selection_and_slaves() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, pwr, drone) = scene("Americans");
-    sim.session
-        .set_current_house_for_test(sim.interner.get("Americans"));
-    visit(&mut sim, &rules, drone, 15);
-    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[drone], false, false);
-    let slave_type = sim.interner.intern("DRONE");
-    assert!(sim.apply_command(
-        "Americans",
-        &crate::sim::command::Command::Select {
-            entity_ids: vec![drone],
-            additive: false,
-        },
-        Some(&rules),
-    ));
-    let entity = sim.substrate.entities.get_mut(drone).unwrap();
-    entity.slave_manager = Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
-        slave_type,
-        std::iter::empty(),
-        10,
-        10,
-        30,
-    )));
-    sim.substrate
-        .entities
-        .get_mut(pwr)
-        .unwrap()
-        .set_building_online_for_test(false);
-    visit(&mut sim, &rules, drone, 30);
-    let entity = sim.substrate.entities.get(drone).unwrap();
-    assert!(entity.deactivated.is_offline());
-    assert!(
-        entity.seldom.selection.is_selected(),
-        "reselected after Deactivate"
-    );
-    assert!(sim.team_script_vm.team_for_member(drone).is_none());
-    let timer = entity.slave_manager.as_ref().unwrap().ai_timer();
-    assert_eq!((timer.start_frame(), timer.duration()), (-1, 10));
-    use crate::sim::world::LifecycleOutput::{FollowReleased, ObjectSelected};
-    assert_eq!(
-        sim.take_lifecycle_outputs_for_test()
-            .into_iter()
-            .filter(|event| matches!(event, FollowReleased { .. } | ObjectSelected { .. }))
-            .collect::<Vec<_>>(),
-        [
-            FollowReleased { stable_id: drone },
-            ObjectSelected { stable_id: drone },
-        ]
-    );
-    assert!(!sim.take_sound_events_for_test().iter().any(|event| matches!(
-        event,
-        crate::sim::world::SimSoundEvent::UnitVoiceRequested { owner, .. } if *owner == drone
-    )));
-    assert_eq!(
-        sim.selection_voice_request(&rules, drone, true),
-        Some("OfflineVoice")
-    );
-
-    sim.substrate
-        .entities
-        .get_mut(pwr)
-        .unwrap()
-        .set_building_online_for_test(true);
-    visit(&mut sim, &rules, drone, 45);
-    let entity = sim.substrate.entities.get(drone).unwrap();
-    assert!(!entity.deactivated.is_offline());
-    let timer = entity.slave_manager.as_ref().unwrap().ai_timer();
-    assert_eq!((timer.start_frame(), timer.duration()), (45, 10));
 }

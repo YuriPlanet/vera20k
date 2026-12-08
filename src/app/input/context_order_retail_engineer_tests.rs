@@ -365,7 +365,15 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
         "passive occupation repair is not capture"
     );
     assert_eq!(target.health.current(), 1000);
-    assert_eq!(target.estimated_health.get(), 1000);
+    assert_eq!(
+        runtime
+            .simulation
+            .entities()
+            .estimated_health(target.stable_id())
+            .unwrap()
+            .get(),
+        1000
+    );
     assert!(!target.building.repairing.is_on());
     assert!(!target.building_art.damage_state_active());
     let repaired_slot = target.building_art.anim_slots()[3].unwrap();
@@ -423,9 +431,8 @@ fn retail_building_repair_input_walk_art_sound_house_and_retirement() {
         .expect("retained ordinary construction production placement site");
     runtime
         .simulation
-        .entity_mut_for_test(plant)
-        .unwrap()
-        .finish_building_construction_for_test();
+        .entities_mut_for_test()
+        .finish_building_construction_for_test(plant);
     runtime.simulation.grand_opening(
         plant,
         false,
@@ -438,10 +445,13 @@ fn retail_building_repair_input_walk_art_sound_house_and_retirement() {
     plant_entity
         .health
         .set_for_test(before["actual_hp"].as_i64().unwrap() as i32);
-    plant_entity
-        .estimated_health
-        .reset(before["estimated_hp"].as_i64().unwrap() as i32);
     plant_entity.sample_building_health_for_power();
+    runtime
+        .simulation
+        .entities_mut_for_test()
+        .estimated_health_mut_for_test(plant)
+        .unwrap()
+        .reset(before["estimated_hp"].as_i64().unwrap() as i32);
     runtime
         .simulation
         .refresh_building_damage_state(plant, rules);
@@ -535,7 +545,12 @@ fn retail_building_repair_input_walk_art_sound_house_and_retirement() {
         .unwrap();
     let plant_entity = runtime.simulation.entities().get(plant).unwrap();
     assert_eq!(
-        plant_entity.estimated_health.get(),
+        runtime
+            .simulation
+            .entities()
+            .estimated_health(plant)
+            .unwrap()
+            .get(),
         after["estimated_hp"].as_i64().unwrap() as i32
     );
     assert!(!plant_entity.building.repairing.is_on());

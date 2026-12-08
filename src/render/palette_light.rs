@@ -13,7 +13,7 @@ use crate::map::lighting::CellLightGrid;
 /// ramps remain palette inputs; this is the shared resolved house RGB reader.
 /// The separate normalized laser color at +56FC is not this value.
 /// Native execution: tools/procedural_drawing_oracle/house_color.
-pub(crate) fn house_color_rgb(
+pub fn house_color_rgb(
     ramps: &crate::rules::house_colors::HouseColorRamps,
     index: crate::rules::house_colors::HouseColorIndex,
 ) -> [u8; 3] {
@@ -28,7 +28,7 @@ pub(crate) fn house_color_rgb(
 /// the same bytes. This is separate from palette remapping and radar RGB.
 /// Native execution covers all 65,536 resolved RGB565 inputs and all 21
 /// physical Colors entries: tools/procedural_drawing_oracle/house_color.
-pub(crate) fn house_laser_rgb(
+pub fn house_laser_rgb(
     ramps: &crate::rules::house_colors::HouseColorRamps,
     index: crate::rules::house_colors::HouseColorIndex,
 ) -> [u8; 3] {
@@ -216,33 +216,48 @@ pub fn native_row(brightness: i32, a: u8, rows: u32) -> u32 {
 /// One shared shader implementation and one existing presentation-profile
 /// owner. wgpu27 sRGB texture reads decode RGB; framebuffer writes encode it.
 /// https://docs.rs/wgpu/27.0.1/wgpu/enum.TextureFormat.html
-pub(crate) fn shader_source(body: &str) -> String {
+pub fn shader_source(body: &str) -> String {
     let profile = super::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION;
-    // Decoded here, once, so no pixel pays for the conversion.
-    let linear = |bytes: &[u8]| {
-        bytes
-            .iter()
-            .map(|&byte| {
-                format!(
-                    "{:?}",
-                    super::area_scale::srgb_to_linear(f32::from(byte) / 255.0)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",")
-    };
+    let five = retail_low_bits(&profile.five_bit);
+    let six = retail_low_bits(&profile.six_bit);
     format!(
-        "const RETAIL_FIVE_LINEAR = array<f32,32>({});\n\
-         const RETAIL_SIX_LINEAR = array<f32,64>({});\n{}\n{}",
-        linear(&profile.five_bit),
-        linear(&profile.six_bit),
+        "const RETAIL_FIVE_LOW: u32 = {}u;\n\
+         const RETAIL_SIX_LOW: vec2u = vec2u({}u, {}u);\n{}\n{}",
+        five as u32,
+        six as u32,
+        (six >> 32) as u32,
         include_str!("palette_light.wgsl"),
         body
     )
 }
 
+/// The presented bytes of an RGB565 channel as the shader computes them: each
+/// is `round(i * 255 / max)`, less one where its bit here is set. A table
+/// indexed per pixel cost an Adreno 540 most of a frame: the driver copies a
+/// constant array into each invocation's scratch memory to index it (a
+/// 1440x720 battlefield's moving terrain layer took 52 ms of GPU time; with
+/// the arithmetic a pan holds 60 fps). The retail codebooks are a step of -1
+/// off the rounding at five entries, which the bits carry.
+fn retail_low_bits(bytes: &[u8]) -> u64 {
+    let max = bytes.len() as u32 - 1;
+    let mut bits = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        let rounded = (i as u32 * 255 + max / 2) / max;
+        if u32::from(byte) + 1 == rounded {
+            bits |= 1 << i;
+        } else {
+            assert_eq!(
+                u32::from(byte),
+                rounded,
+                "a retail channel byte off its rounding"
+            );
+        }
+    }
+    bits
+}
+
 #[cfg(test)]
-pub(crate) struct NativePaletteFixture {
+pub struct NativePaletteFixture {
     pub rows: u32,
     pub rgb: [i32; 3],
     pub house: bool,
@@ -251,7 +266,7 @@ pub(crate) struct NativePaletteFixture {
 }
 
 #[cfg(test)]
-pub(crate) fn native_fixtures() -> [NativePaletteFixture; 9] {
+pub fn native_fixtures() -> [NativePaletteFixture; 9] {
     macro_rules! fixture {
         ($n:expr, $rgb:expr, $house:expr, $file:literal) => {
             NativePaletteFixture {
@@ -301,6 +316,23 @@ pub(crate) fn native_fixtures() -> [NativePaletteFixture; 9] {
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shaders_channel_bytes_are_the_retail_codebook() {
+        // `retail_byte5`/`retail_byte6` in palette_light.wgsl.
+        let profile = crate::render::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION;
+        for bytes in [&profile.five_bit[..], &profile.six_bit[..]] {
+            let max = bytes.len() as u32 - 1;
+            let low = retail_low_bits(bytes);
+            for (i, &byte) in bytes.iter().enumerate() {
+                let computed = (i as u32 * 255 + max / 2) / max - ((low >> i) & 1) as u32;
+                assert_eq!(computed, u32::from(byte), "entry {i} of {}", bytes.len());
+            }
+        }
+        let source = shader_source("");
+        assert!(!source.contains("array<f32"), "no table to index per pixel");
+        naga::front::wgsl::parse_str(&source).expect("palette_light.wgsl parses");
+    }
 
     #[test]
     fn retail_house_colors_match_original_normal_and_campaign_initialization() {

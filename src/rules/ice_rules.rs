@@ -1,4 +1,4 @@
-//! The Rules keys of the Firestorm ice chain (docs/ts-ice.md). gamemd still
+//! The Rules keys of the Firestorm ice chain (docs/en/ts-ice.md). gamemd still
 //! constructs and reads all five, though nothing in it uses them.
 
 use crate::rules::ini_parser::IniSection;

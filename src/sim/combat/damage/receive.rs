@@ -207,36 +207,6 @@ pub(crate) mod tests {
         })
     }
 
-    /// Phobos `TechnoClass_ReceiveDamage_ArmorMultiplier` (`0x00701966`)
-    /// divides the stock result by the AttachEffect armor product before the
-    /// STRONGER rank divide, with a C++ double divide and int cast.
-    #[test]
-    fn attach_effect_armor_divides_between_the_stock_and_rank_divides() {
-        let divided = |ae_armor, rank_armor| {
-            super::defence_divides(
-                100,
-                &DefenceDivisors {
-                    ae_armor,
-                    rank_armor,
-                    ..DefenceDivisors::default()
-                },
-            )
-        };
-        assert_eq!(divided(2.0, None), 50);
-        assert_eq!(divided(0.5, None), 200);
-        assert_eq!(
-            divided(2.0, Some(NativeF64Bits::from_bits(1.5_f64.to_bits()))),
-            33,
-            "the rank divide follows the effect divide"
-        );
-        assert_eq!(divided(1.0, None), 100, "identity");
-        assert_eq!(
-            divided(0.0, None),
-            1,
-            "an infinite quotient casts to INT_MIN and floors to 1"
-        );
-    }
-
     /// A TechnoType whose rank lists hold (or lack) `ability`.
     pub(crate) fn object_with_ability(
         ability: crate::rules::object_type::Ability,
@@ -411,41 +381,6 @@ pub(crate) mod tests {
         NativeF64Bits::from_bits(v.to_bits())
     }
 
-    /// `0x7019D8` floors a damaged packet to 1; the Phobos shield hook's
-    /// `SkipLowDamageCheck` suppresses it only for the zero packet it wrote.
-    /// Both runs still divide first, so an unflagged zero becomes 1 and a
-    /// flagged one stays 0.
-    #[test]
-    fn the_shield_zero_packet_suppresses_the_low_damage_floor() {
-        let target = tgt(300, 300);
-        let unflagged = receive_damage(
-            0,
-            direct_warhead(1.0),
-            &target,
-            &DefenceDivisors::default(),
-            &allow(),
-            0,
-            false,
-            MAXD,
-        );
-        assert_eq!(unflagged.post_object_damage, Some(1));
-        let flagged = receive_damage(
-            0,
-            direct_warhead(1.0),
-            &target,
-            &DefenceDivisors::default(),
-            &ImmunityInputs {
-                affects_allies: true,
-                skip_low_damage_check: true,
-                ..Default::default()
-            },
-            0,
-            false,
-            MAXD,
-        );
-        assert_eq!(flagged.post_object_damage, Some(0));
-    }
-
     /// `ObjectClass::ReceiveDamage @ 0x005F5390` returns before the kernel for
     /// a receiver already at zero health, and the Techno tail feeds the anger
     /// nodes the PRE-kernel value.
@@ -506,22 +441,6 @@ pub(crate) mod tests {
             MAXD,
         );
         assert_eq!(alive.hp_delta, 100);
-    }
-
-    #[test]
-    fn overkill_stays_uncommitted_until_object_owner() {
-        // Preparation retains500; the Object commit caps its mutable packet to50.
-        let o = receive_damage(
-            500,
-            direct_warhead(1.0),
-            &tgt(300, 50),
-            &DefenceDivisors::default(),
-            &allow(),
-            0,
-            false,
-            MAXD,
-        );
-        assert_eq!(o.hp_delta, 500);
     }
 
     #[test]

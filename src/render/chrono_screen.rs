@@ -8,7 +8,7 @@ use crate::render::gpu::GpuContext;
 use wgpu::util::DeviceExt;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ChronoScreenDraw {
+pub enum ChronoScreenDraw {
     Warp { step: i32, duration: i32 },
     White,
     Restore,
@@ -33,7 +33,7 @@ struct Params {
     rows: u32,
 }
 
-pub(crate) struct ChronoScreenRenderer {
+pub struct ChronoScreenRenderer {
     snapshot: wgpu::Texture,
     group: wgpu::BindGroup,
     params: wgpu::Buffer,
@@ -44,7 +44,7 @@ pub(crate) struct ChronoScreenRenderer {
 }
 
 impl ChronoScreenRenderer {
-    pub(crate) fn new(gpu: &GpuContext, source: &wgpu::Texture, tactical: [u32; 4]) -> Self {
+    pub fn new(gpu: &GpuContext, source: &wgpu::Texture, tactical: [u32; 4]) -> Self {
         //VideoMode560FCB ->533FD0 ->53417B constructs Composite88731C:
         //tactical width, FULL visible height. Sidebar goes directly to Primary.
         let extent = wgpu::Extent3d {
@@ -53,9 +53,10 @@ impl ChronoScreenRenderer {
             depth_or_array_layers: 1,
         };
         let format = source.format();
-        let encoded_format = super::webgl::encoded_format(&gpu.device, format);
-        let webgl = super::gpu::webgl_fallback(&gpu.device);
-        let snapshot = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        let encoded_format = super::webgl::encoded_format(gpu.device(), format);
+        let webgl = super::gpu::webgl_fallback(gpu.device());
+        let snapshot = gpu.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Chrono native retained scene"),
             size: extent,
             mip_level_count: 1,
@@ -71,7 +72,7 @@ impl ChronoScreenRenderer {
             format: Some(encoded_format),
             ..Default::default()
         });
-        let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let params = gpu.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("Chrono native draw parameters"),
             size: std::mem::size_of::<Params>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -80,7 +81,7 @@ impl ChronoScreenRenderer {
         // One immutable retail table owner; do not regenerate sin/cos.
         // WebGL2 has no storage buffers; the same bytes become a data texture.
         let trig = (!webgl).then(|| {
-            gpu.device
+            gpu.device()
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Chrono shared retail trig table"),
                     contents: crate::util::native_trig::RETAIL_SINE_TABLE,
@@ -89,15 +90,15 @@ impl ChronoScreenRenderer {
         });
         let trig_table = webgl.then(|| {
             super::webgl::table_texture(
-                &gpu.device,
-                &gpu.queue,
+                gpu.device(),
+                gpu.queue(),
                 "Chrono shared retail trig table",
                 wgpu::TextureFormat::R32Float,
                 crate::util::native_trig::RETAIL_SINE_TABLE,
             )
         });
         let layout = gpu
-            .device
+            .device()
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Chrono screen layout"),
                 entries: &[
@@ -141,7 +142,7 @@ impl ChronoScreenRenderer {
                     },
                 ],
             });
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let group = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Chrono screen group"),
             layout: &layout,
             entries: &[
@@ -164,20 +165,20 @@ impl ChronoScreenRenderer {
             ],
         });
         let shader = gpu
-            .device
+            .device()
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Chrono native screen shader"),
                 source: wgpu::ShaderSource::Wgsl(shader_source(webgl).into()),
             });
-        let pipeline_layout = gpu
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Chrono screen pipeline layout"),
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            });
+        let pipeline_layout =
+            gpu.device()
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Chrono screen pipeline layout"),
+                    bind_group_layouts: &[Some(&layout)],
+                    immediate_size: 0,
+                });
         let pipeline = gpu
-            .device
+            .device()
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Chrono screen pipeline"),
                 layout: Some(&pipeline_layout),
@@ -214,20 +215,20 @@ impl ChronoScreenRenderer {
         }
     }
 
-    pub(crate) fn matches(&self, source: &wgpu::Texture, tactical: [u32; 4]) -> bool {
+    pub fn matches(&self, source: &wgpu::Texture, tactical: [u32; 4]) -> bool {
         self.extent.width == tactical[2]
             && self.extent.height == source.height()
             && self.origin[0] == tactical[0]
             && self.encoded_format.remove_srgb_suffix() == source.format().remove_srgb_suffix()
     }
 
-    pub(crate) fn capture(&self, encoder: &mut wgpu::CommandEncoder, source: &wgpu::Texture) {
+    pub fn capture(&self, encoder: &mut wgpu::CommandEncoder, source: &wgpu::Texture) {
         let mut input = source.as_image_copy();
         input.origin.x = self.origin[0];
         encoder.copy_texture_to_texture(input, self.snapshot.as_image_copy(), self.extent);
     }
 
-    pub(crate) fn draw(
+    pub fn draw(
         &self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
@@ -248,7 +249,7 @@ impl ChronoScreenRenderer {
             ChronoScreenDraw::White => (1, 0, 0.0),
             ChronoScreenDraw::Restore => (2, 0, 0.0),
         };
-        gpu.queue.write_buffer(
+        gpu.queue().write_buffer(
             &self.params,
             0,
             bytemuck::bytes_of(&Params {
@@ -294,7 +295,7 @@ impl ChronoScreenRenderer {
 
 /// The WebGL2 fallback reads the trig table from a data texture and the
 /// retained scene through its sRGB view (see `render::webgl`).
-pub(crate) fn shader_source(webgl: bool) -> String {
+pub fn shader_source(webgl: bool) -> String {
     const SOURCE: &str = include_str!("chrono_screen.wgsl");
     if !webgl {
         return SOURCE.to_owned();

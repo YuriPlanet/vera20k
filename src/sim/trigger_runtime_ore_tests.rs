@@ -12,6 +12,8 @@ use crate::sim::ore_growth::{OreGrowthConfig, OreGrowthState};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::TickLane;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use std::collections::HashMap;
 
 fn action(kind: i32, raw: &str, tail: &str) -> RuntimeAction {
@@ -61,9 +63,9 @@ fn scene(rules: &RuleSet) -> Simulation {
     sim.session.set_tiberium_grows_flag_for_test(true);
     sim.session.set_tiberium_spreads_flag_for_test(false);
     sim.install_resolved_terrain_for_new_map(test_grid(16, 16, test_flat_cell));
-    *sim.overlay_grid = Some(OverlayGrid::new(16, 16));
-    *sim.ore_growth_config = OreGrowthConfig::for_test(true, false, true);
-    *sim.ore_growth_state = OreGrowthState::new(16, 16);
+    sim.map.overlay_grid = Some(OverlayGrid::new(16, 16));
+    sim.ore_growth_config = OreGrowthConfig::for_test(true, false, true);
+    sim.ore_growth_state = OreGrowthState::new(16, 16);
     sim.ore_growth_state.reset_native_tiberium_classes_for_rect(
         (8, 8),
         rules.tiberium_types.len(),
@@ -106,9 +108,9 @@ fn fixture() -> (Simulation, RuleSet, &'static OverlayTypeRegistry) {
 
 fn ore(sim: &mut Simulation, registry: &OverlayTypeRegistry, cell: (u16, u16), data: u8) {
     let id = registry.id_for_name("TIB01").unwrap();
-    let grid = sim.overlay_grid.as_mut().unwrap();
+    let grid = sim.map.overlay_grid.as_mut().unwrap();
     grid.place_overlay(cell.0, cell.1, id, data);
-    grid.recalculate_runtime_cell(sim.resolved_terrain.as_mut().unwrap(), registry, cell);
+    grid.recalculate_runtime_cell(sim.map.resolved_terrain.as_mut().unwrap(), registry, cell);
 }
 
 fn seed_growth(
@@ -121,10 +123,10 @@ fn seed_growth(
     assert!(
         sim.ore_growth_state
             .add_native_growth_queue_cell(
-                sim.overlay_grid.as_ref().unwrap(),
+                sim.map.overlay_grid.as_ref().unwrap(),
                 registry,
                 &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 true,
                 type_id,
                 cell.0,
@@ -197,7 +199,7 @@ fn primary_waypoint_and_109_bites_reach_one_centre_without_radius_mutation() {
         Some(&rules),
         Some(registry)
     ));
-    let grid = sim.overlay_grid.as_ref().unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(grid.cell(8, 8).overlay_data, 146);
     assert!(grid.cell(8, 8).overlay_id.is_some());
     assert_eq!(grid.cell(8, 9).overlay_data, 200);
@@ -241,7 +243,7 @@ fn retail_layered_centre_removal_keeps_neighbors_and_uses_existing_spread_radar_
         Some(&rules),
         Some(&registry)
     ));
-    let grid = sim.overlay_grid.as_ref().unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
     assert!(grid.cell(8, 8).overlay_id.is_none());
     for &cell in &neighbors {
         assert_eq!(grid.cell(cell.0, cell.1).overlay_data, 11);
@@ -265,7 +267,8 @@ fn reducer_uses_native_alias_identity_and_does_not_consume_an_unallocated_grid_r
     let (mut sim, rules, registry) = fixture();
     ore(&mut sim, registry, (0, 1), 255);
     ore(&mut sim, registry, (4, 4), 200);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&[(0, 1)]);
@@ -278,7 +281,12 @@ fn reducer_uses_native_alias_identity_and_does_not_consume_an_unallocated_grid_r
         Some(registry)
     ));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(0, 1).overlay_data,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(0, 1)
+            .overlay_data,
         146
     );
     waypoints(&mut sim, &[(0, (4, 4))]);
@@ -289,10 +297,23 @@ fn reducer_uses_native_alias_identity_and_does_not_consume_an_unallocated_grid_r
         Some(registry)
     ));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(4, 4).overlay_data,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(4, 4)
+            .overlay_data,
         200
     );
-    assert_eq!(sim.effective_shared_cell_dummy().snapshot().coord, (4, 4));
+    assert_eq!(
+        effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy
+        )
+        .snapshot()
+        .coord,
+        (4, 4)
+    );
     // A mineral-bearing Dummy remains a declared response gap; do not pin
     // its incorrect no-op as an expected native reduction result.
 }
@@ -304,21 +325,31 @@ fn counted_tag_pauses_drivers_preserves_saved_gate_and_reenables_due_timers() {
     ore(&mut sim, registry, (8, 8), 11);
     ore(&mut sim, registry, (8, 9), 5);
     seed_growth(&mut sim, &rules, registry, (8, 9));
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     waypoints(&mut sim, &[(0, (8, 9)), (1, (8, 8))]);
     sim.session.publish_started();
     sim.advance_triggers(&rules, Some(registry), &mut FrameEffects::default());
     assert!(!sim.ore_growth_config.grows());
     assert!(sim.trigger_runtime.logic_tags.is_empty());
     assert!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(8, 8)
@@ -326,7 +357,12 @@ fn counted_tag_pauses_drivers_preserves_saved_gate_and_reenables_due_timers() {
             .is_none()
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(8, 9).overlay_data,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(8, 9)
+            .overlay_data,
         5
     );
     let queues = serde_json::to_value(&sim.ore_growth_state).unwrap();
@@ -344,7 +380,13 @@ fn counted_tag_pauses_drivers_preserves_saved_gate_and_reenables_due_timers() {
     let saved = GameSnapshot::save(&sim, 0, 0, "Paused ore", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    restored.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.substrate.base_reservations,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
+        &mut restored.trigger_runtime,
+    );
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
         test_grid(16, 16, test_flat_cell),

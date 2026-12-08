@@ -14,13 +14,14 @@ use super::{SessionMode, direct, gameplay_connections};
 /// owner; no private peer is inferred from a colour or UI row.
 pub(crate) fn install_gameplay(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
 ) -> anyhow::Result<()> {
     if !matches!(
         match_state.session_mode(),
         SessionMode::Lan | SessionMode::Wol
-    ) || (platform.capture_client_size.is_some() && match_state.lan_service.is_none())
+    ) || (platform.capture.running() && match_state.lan_service.is_none())
     {
         return Ok(());
     }
@@ -49,7 +50,7 @@ pub(crate) fn install_gameplay(
     // rules too, so a launcher's relay match, which no lobby compared,
     // refuses games that would desync.
     let mut multiplayer = super::shell_network_setup::agreement::local(
-        platform.game_config.as_ref(),
+        config.game_config(),
         &match_state.session,
         process_assets,
     )?;
@@ -247,7 +248,7 @@ pub(crate) fn install_gameplay(
         &multiplayer.rules_digest,
     )?;
     // The lobby keeps a report of at most 64 start parts (`start_hash` in
-    // docs/lobby-protocol.md) and drops a longer one whole.
+    // docs/en/lobby-protocol.md) and drops a longer one whole.
     const _: () = {
         const fn parts<T, const N: usize>(_: fn(&T) -> [(&'static str, u64); N]) -> usize {
             N
@@ -329,6 +330,7 @@ pub(crate) fn return_transport(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
 ) {
+    crate::app::match_runtime::network_quality::capture_pending_desync(match_state);
     if let Some(report) =
         crate::app::match_runtime::network_quality::close(&mut match_state.network_quality)
     {

@@ -3,7 +3,7 @@
 //! in the positive controls is authored [Harvest] Recruitable=yes. These are
 //! Rust composition regressions, not a joined original-executable replay.
 
-use super::{FrameEffects, SimSoundEvent, Simulation};
+use super::{SimSoundEvent, Simulation};
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -15,7 +15,18 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::team_script_vm::trigger_create_team;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::trigger_runtime::object_has_trigger_tag;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::tag_dispatch_trace_for_test;
 use crate::sim::vision::FogState;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::house_base::cost_of;
+use crate::sim::world::sim_map_services::set_input_delay_ticks;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 
 struct Scene {
     sim: Simulation,
@@ -79,11 +90,11 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
     let overlays = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let mut sim =
         super::refinery_dock_oracle_tests::world_with(&rules, &retail.processed_rules, |_| {});
-    *sim.fog = FogState::new(33, 33);
+    sim.fog = FogState::new(33, 33);
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session.publish_started();
-    sim.set_input_delay_ticks(0);
+    set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
     for (name, side) in [("YuriCountry", 2), ("Americans", 0)] {
         let id = sim.interner.intern(name);
         let mut house = HouseState::new(id, side, Some(id), true, 10_000, 10);
@@ -104,18 +115,39 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
     let ore = overlays.id_for_name("TIB01").expect("retail ore overlay");
     for y in 10..=16 {
         for x in 17..=21 {
-            let grid = sim.overlay_grid.as_mut().unwrap();
+            let grid = sim.map.overlay_grid.as_mut().unwrap();
             grid.place_overlay(x, y, ore, 11);
             grid.recalculate_runtime_cell(
-                sim.resolved_terrain.as_mut().unwrap(),
+                sim.map.resolved_terrain.as_mut().unwrap(),
                 &overlays,
                 (x, y),
             );
         }
     }
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
-    sim.classify_map_triggers(&rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     let team_type = sim.interner.get("FREE_SLAVES_TEAM").unwrap();
     let master = sim
         .spawn_object("YAREFN", "YuriCountry", 12, 12, 0, &rules)
@@ -124,8 +156,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
         .entities()
         .get(master)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .nodes()
         .iter()
@@ -153,8 +184,8 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
 
 impl Scene {
     fn frame(&mut self) {
-        let commands = self.sim.take_due_commands();
-        let grid = self.sim.path_grid_snapshot();
+        let commands = take_due_commands(&self.sim.session, &mut self.sim.pending_commands);
+        let grid = path_grid_snapshot(&self.sim.map.path_grid);
         self.sim.advance_tick(
             &commands,
             Some(&self.rules),
@@ -182,14 +213,19 @@ impl Scene {
     fn create_team(&mut self) -> u64 {
         // Enter the existing Action4 creator once all five are harvesting;
         // early Guard/Move recruitment would evade the Harvest admission.
-        self.sim
-            .trigger_create_team(
-                self.team_type,
-                &self.rules,
-                Some(&self.overlays),
-                &mut FrameEffects::default(),
-            )
-            .expect("authored TeamType and Country resolve")
+        trigger_create_team(
+            &self.sim.interner,
+            &self.sim.session,
+            &mut self.sim.object_placement_scope,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            &self.sim.map,
+            &mut self.sim.trigger_runtime,
+            self.team_type,
+            &self.rules,
+        )
+        .expect("authored TeamType and Country resolve")
     }
 
     fn recruit(&mut self, tagged: bool) {
@@ -214,7 +250,10 @@ impl Scene {
                 slaves.sort_unstable();
                 assert_eq!(members, slaves);
                 for id in self.slaves {
-                    assert_eq!(self.sim.object_has_trigger_tag(id), tagged);
+                    assert_eq!(
+                        object_has_trigger_tag(&self.sim.trigger_runtime, id),
+                        tagged
+                    );
                     assert_eq!(
                         self.sim.entities().get(id).unwrap().seldom.slave.owner(),
                         Some(self.master)
@@ -279,8 +318,13 @@ impl Scene {
     }
 
     fn price(&self, typ: &str) -> i32 {
-        self.sim
-            .cost_of(self.old_house, self.rules.object(typ).unwrap(), &self.rules)
+        cost_of(
+            &self.sim.interner,
+            &self.sim.houses,
+            self.old_house,
+            self.rules.object(typ).unwrap(),
+            &self.rules,
+        )
     }
 
     fn assert_released(&self) {
@@ -288,7 +332,7 @@ impl Scene {
             self.sim
                 .entities()
                 .get(self.master)
-                .is_none_or(|master| master.slave_manager.is_none())
+                .is_none_or(|master| master.slave_manager().is_none())
         );
         for id in self.slaves {
             assert_eq!(
@@ -304,6 +348,7 @@ impl Scene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
     let Some(mut s) = scene(true, true) else {
         return;
@@ -320,15 +365,14 @@ fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
         let slave = s.sim.entities().get(id).expect("Die2 retains the corpse");
         assert_eq!(slave.health.current(), 0);
         assert!(slave.lifecycle.object_alive() && !slave.lifecycle.in_limbo());
-        assert_eq!(slave.infantry_sprite_pose().unwrap().0, 12);
+        assert_eq!(s.sim.entities().infantry_sprite_pose(id).unwrap().0, 12);
         assert_eq!(
             slave.owner(),
             if index == 4 { s.new_house } else { s.old_house }
         );
     }
     assert!(
-        s.sim
-            .tag_dispatch_trace_for_test()
+        tag_dispatch_trace_for_test(&s.sim.trigger_runtime)
             .iter()
             .any(|&(_, kind)| kind == 48)
     );
@@ -351,6 +395,7 @@ fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_slaves_without_a_team_tag_all_pass_to_the_killer() {
     let Some(mut s) = scene(true, false) else {
         return;
@@ -364,7 +409,7 @@ fn generated_slaves_without_a_team_tag_all_pass_to_the_killer() {
         let slave = s.sim.entities().get(id).unwrap();
         assert!(slave.is_alive() && !slave.lifecycle.in_limbo());
         assert_eq!(slave.owner(), s.new_house);
-        assert_eq!(slave.infantry_sprite_pose().unwrap().0, 32);
+        assert_eq!(s.sim.entities().infantry_sprite_pose(id).unwrap().0, 32);
     }
     assert_eq!(s.score() - score, s.price("YAREFN") + 5 * s.price("SLAV"));
     for _ in 0..120 {
@@ -398,6 +443,6 @@ fn retail_harvest_mission_refuses_the_slave_team_recruitment() {
     for id in s.slaves {
         let slave = s.sim.entities().get(id).unwrap();
         assert_eq!(slave.seldom.slave.owner(), Some(s.master));
-        assert!(!s.sim.object_has_trigger_tag(id));
+        assert!(!object_has_trigger_tag(&s.sim.trigger_runtime, id));
     }
 }

@@ -10,6 +10,7 @@ use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition, TeamTarget};
 use crate::sim::timer::CdTimer;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 fn integer(value: &Value) -> i32 {
@@ -45,7 +46,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     // Keep the native world-lepton poses without granting this tail fixture
     // a claim about the original map's terrain or preceding placement.
-    let template = sim.resolved_terrain.as_ref().unwrap().cells()[0].clone();
+    let template = sim.map.resolved_terrain.as_ref().unwrap().cells()[0].clone();
     let cells = (0..128)
         .flat_map(|ry| (0..128).map(move |rx| (rx, ry)))
         .map(|(rx, ry)| {
@@ -61,7 +62,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
     sim.session.set_map_width_for_test(128);
     sim.session.set_map_height_for_test(128);
     assert!(sim.rebuild_dynamic_navigation(rules));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -98,7 +99,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
             assert_eq!(before["burst"], 0);
             assert_eq!(before["scan"], 0);
             assert_eq!(before["nav_queue_count"], 0);
-            let actor = sim.substrate.entities.get_mut(id).unwrap();
+            let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
             actor
                 .position
                 .set_sub_x_for_test(SimFixed::from_num(integer(&xyz[0]) & 255));
@@ -163,13 +164,13 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
                     .set_infantry_doing_verified(integer(&before["doing"]))
                     .unwrap();
             }
-            actor.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
+            *stage = crate::sim::stage::StageClass::from_native_fixture(
                 integer(&before["frame_f8"]),
                 0,
                 timer(&before["sequence_timer"]),
                 integer(&before["sequence_timer"][3]),
                 1,
-            ));
+            );
             id
         })
         .collect::<Vec<_>>();
@@ -209,12 +210,12 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
         }
         team["advance_pending"] = row["before"]["team"]["advance_pending"].clone();
         team["leaving_map"] = row["before"]["team"]["is_leaving_map"].clone();
-        *sim.team_script_vm = serde_json::from_value(vm).unwrap();
+        sim.team_script_vm = serde_json::from_value(vm).unwrap();
         Some(id)
     };
-    *sim.main_rng = serde_json::from_value(row["rng_before"]["main"].clone()).unwrap();
-    *sim.scenario_rng = serde_json::from_value(row["rng_before"]["scenario"].clone()).unwrap();
-    *sim.mapgen_rng = serde_json::from_value(row["rng_before"]["mapgen"].clone()).unwrap();
+    sim.main_rng = serde_json::from_value(row["rng_before"]["main"].clone()).unwrap();
+    sim.scenario_rng = serde_json::from_value(row["rng_before"]["scenario"].clone()).unwrap();
+    sim.mapgen_rng = serde_json::from_value(row["rng_before"]["mapgen"].clone()).unwrap();
     (sim, members, targets, team)
 }
 
@@ -297,18 +298,15 @@ fn assert_boundary(
         if let Some(leaf) = actor.mission_leaf.as_infantry() {
             assert_eq!(leaf.doing(), integer(&after["doing"]), "{name}: Doing");
         }
+        let stage = sim.substrate.entities.stage(actor.stable_id()).unwrap();
+        assert_eq!(stage.value(), integer(&after["frame_f8"]), "{name}: Stage");
         assert_eq!(
-            actor.native_stage().value(),
-            integer(&after["frame_f8"]),
-            "{name}: Stage"
-        );
-        assert_eq!(
-            actor.native_stage().timer(),
+            stage.timer(),
             timer(&after["sequence_timer"]),
             "{name}: Stage timer"
         );
         assert_eq!(
-            actor.native_stage().rate(),
+            stage.rate(),
             integer(&after["sequence_timer"][3]),
             "{name}: Stage rate"
         );
@@ -409,7 +407,7 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
             restored.restore_after_snapshot_load().unwrap();
             // Keep the separate save reader's Scenario reseed out of this
             // FireOnce retained-state comparison.
-            *restored.scenario_rng = (*sim.scenario_rng).clone();
+            restored.scenario_rng = sim.scenario_rng.clone();
             assert_boundary(&restored, row, &members, targets, team);
             restored.run_team_ai_pass(
                 &retail.rules,

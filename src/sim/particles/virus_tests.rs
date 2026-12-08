@@ -3,6 +3,9 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_twinkle::construct_post_load_particle_system_id;
+use crate::sim::particles::gas::spawn_gas_particle;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn retail_rules() -> Option<RuleSet> {
@@ -22,8 +25,21 @@ fn check_fatal_virus_shot(
 ) -> Option<(RuleSet, Simulation)> {
     let rules = retail_rules()?;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
-    sim.construct_post_load_particle_system_id(&rules);
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+    construct_post_load_particle_system_id(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.post_load_particle_system_constructed,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        &rules,
+    );
     let victim = sim
         .spawn_object(victim_type, "Americans", 12, 12, 64, &rules)
         .unwrap();
@@ -50,7 +66,7 @@ fn check_fatal_virus_shot(
             .filter(|p| p.type_id == gas)
             .count()
     };
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..400 {
         if count(&sim) != 0 {
             break;
@@ -90,7 +106,7 @@ fn retail_gas_harms_both_houses_but_respects_virus_poison_immunity() {
         // Advance only production particle dispatch: the bystander remains
         // in the cloud and cannot acquire damage from ordinary combat AI.
         for _ in 0..30 {
-            let session = &mut *sim.session;
+            let session = &mut sim.session;
             session.set_binary_frame_for_test(session.binary_frame() + 1);
             super::system_ai::tick_particle_systems(&mut sim, &rules);
         }
@@ -107,8 +123,21 @@ fn retail_gas_harms_both_houses_but_respects_virus_poison_immunity() {
 fn gas_damage_can_append_animal_death_particle_to_the_ticking_system() {
     let Some(rules) = retail_rules() else { return };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
-    sim.construct_post_load_particle_system_id(&rules);
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+    construct_post_load_particle_system_id(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.post_load_particle_system_constructed,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        &rules,
+    );
     let victim = sim
         .spawn_object("ADOG", "Americans", 12, 12, 64, &rules)
         .unwrap();
@@ -124,8 +153,23 @@ fn gas_damage_can_append_animal_death_particle_to_the_ticking_system() {
         &sim.entities().get(victim).unwrap().position,
     );
     let kind = rules.p_type_id_by_name("VirusCloud1").unwrap();
-    sim.spawn_gas_particle(kind, glam::IVec3::new(c.x, c.y, c.z), &rules)
-        .unwrap();
+    spawn_gas_particle(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        kind,
+        glam::IVec3::new(c.x, c.y, c.z),
+        &rules,
+    )
+    .unwrap();
     let system = sim.particle_systems().gas_cloud_system().unwrap();
     sim.substrate
         .particle_systems
@@ -158,11 +202,39 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
     use crate::sim::snapshot::GameSnapshot;
     let Some(rules) = retail_rules() else { return };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
-    sim.construct_post_load_particle_system_id(&rules);
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+    construct_post_load_particle_system_id(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.post_load_particle_system_constructed,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        &rules,
+    );
     let kind = rules.p_type_id_by_name("VirusCloud1").unwrap();
-    sim.spawn_gas_particle(kind, glam::IVec3::new(3200, 3200, 0), &rules)
-        .unwrap();
+    spawn_gas_particle(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        kind,
+        glam::IVec3::new(3200, 3200, 0),
+        &rules,
+    )
+    .unwrap();
     let system = sim.particle_systems().gas_cloud_system().unwrap();
     // Explicit near-expiry boundary exercises both authored particle types
     // without a thousand-frame save test. Native expiry controls pin ordering.
@@ -192,15 +264,28 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
     // Resolved terrain is an asset-derived cache, reinstalled by the normal
     // app loader after snapshot restoration. Supply the same flat arena here.
     restored.rebuild_caches_after_load(
-        (*sim.resolved_terrain).clone().unwrap(),
+        sim.map.resolved_terrain.clone().unwrap(),
         Default::default(),
         &rules,
     );
     assert_eq!(restored.particle_systems().gas_cloud_system(), Some(system));
-    assert!(!restored.construct_post_load_particle_system_id(&rules));
+    assert!(!construct_post_load_particle_system_id(
+        &mut restored.substrate,
+        &restored.interner,
+        &mut restored.terrain_objects,
+        &mut restored.native_unique_ids,
+        &mut restored.post_load_particle_system_constructed,
+        &mut restored.lifecycle_test_events,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        restored.map.resolved_terrain.as_ref(),
+        restored.map.smudge_grid.as_ref(),
+        &mut restored.alpha_shapes,
+        &rules
+    ));
     // The existing native-style load restarts Scenario RNG; align this test's
     // continuation cursor so only the new saved particle state is compared.
-    *restored.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+    restored.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
         &sim.scenario_rng.native_state_hex(),
     );
     assert_eq!(

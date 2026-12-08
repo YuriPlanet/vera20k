@@ -12,7 +12,15 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::docking::bunker_install::BunkerState;
 use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::set_unit_null_destination;
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 fn retail_bunker_rules() -> Option<RuleSet> {
@@ -38,7 +46,7 @@ fn retail_bunker_rules() -> Option<RuleSet> {
 }
 
 fn advance(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 33);
 }
 
@@ -48,8 +56,8 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
         return;
     };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x43C7E9);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let bunker = sim
         .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -85,19 +93,26 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
 
     // The snapshot owns the real contact/NavCom state during approach.
     // Reload it before any arrival, then use ordinary turns to finish.
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-    let path = sim.path_grid_snapshot();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    let path = path_grid_snapshot(&sim.map.path_grid);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bunker approach", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
         .sim;
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         terrain,
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );
-    restored.install_fixture_path_grid(path.as_deref());
+    install_fixture_path_grid(&mut restored.map.path_grid, path.as_deref());
     sim = restored;
     assert_eq!(
         sim.substrate
@@ -163,8 +178,8 @@ fn stock_tank_bunker_stop_releases_the_approach_for_another_tank() {
         return;
     };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4C75E0);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let bunker = sim
         .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -376,8 +391,8 @@ impl NativeScene {
                 &inputs["scenario"]["game_mode"],
             )),
         );
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let map = &inputs["map"];
         assert_eq!(map["allocated"], json!([32, 32]));
         assert_eq!(map["level"], 0);
@@ -393,13 +408,13 @@ impl NativeScene {
             int(&local[2]),
             int(&local[3]),
         );
-        *sim.playfield_bounds = Some(bounds);
-        *sim.playfield_size_height = Some(width);
+        sim.playfield_bounds = Some(bounds);
+        sim.playfield_size_height = Some(width);
         sim.session.set_map_width_for_test(width as u16);
         sim.session.set_map_height_for_test(width as u16);
         let terrain = crate::map::resolved_terrain::test_flat_ground_grid(32);
         let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-        *sim.zone_grid = Some(
+        sim.map.zone_grid = Some(
             crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
                 &path,
                 &terrain,
@@ -409,9 +424,19 @@ impl NativeScene {
             )
             .into(),
         );
-        *sim.path_grid = Some(std::sync::Arc::new(path));
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-        sim.install_resolved_terrain_for_new_map(terrain);
+        sim.map.path_grid = Some(std::sync::Arc::new(path));
+        sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            terrain,
+        );
         let owner = sim.interner.intern("Americans");
         sim.houses
             .register(crate::sim::house_state::HouseState::new(
@@ -499,7 +524,7 @@ impl NativeScene {
                     .ensure_installed_track_state()
             );
         }
-        *sim.scenario_rng =
+        sim.scenario_rng =
             crate::sim::rng::SimRng::new(inputs["scenario"]["seed"].as_u64().unwrap());
         Self {
             sim,
@@ -548,7 +573,7 @@ impl NativeScene {
         };
         let position = crate::sim::movement::ground_pose::object_get_coords(
             unit,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         );
         let rng = self.sim.scenario_rng.logical_view();
         let path = unit.navigation.path_replay();
@@ -654,7 +679,7 @@ impl NativeScene {
                     &self.sim.substrate.entities,
                     self.bunker,
                     Some(self.unit),
-                    self.sim.resolved_terrain.as_ref(),
+                    self.sim.map.resolved_terrain.as_ref(),
                     &self.rules,
                     &self.sim.interner,
                 )
@@ -667,18 +692,69 @@ impl NativeScene {
                     .unit_dock_now(self.unit, &self.rules, None, &mut effects);
             }
             "cancel_destination" => {
-                self.sim
-                    .set_unit_null_destination(self.unit, &self.rules, None, &mut effects);
+                set_unit_null_destination(
+                    self.sim.playfield_bounds(),
+                    self.sim.playfield_size_height(),
+                    self.sim.object_placement_scope_depth(),
+                    &mut self.sim.substrate,
+                    &mut self.sim.interner,
+                    &self.sim.terrain_objects,
+                    &self.sim.session,
+                    &self.sim.debug_tools,
+                    &mut self.sim.scenario_rng,
+                    &self.sim.fog,
+                    &self.sim.house_alliances,
+                    &mut self.sim.lifecycle_test_events,
+                    &mut self.sim.sound_events,
+                    &self.sim.team_script_vm,
+                    &self.sim.houses,
+                    self.sim.map.zone_grid.as_ref(),
+                    &self.sim.map.path_grid,
+                    &self.sim.map.resolved_terrain,
+                    &self.sim.map.shared_cell_dummy,
+                    self.sim.map.overlay_grid.as_ref(),
+                    &self.sim.ares_firestorm,
+                    &self.sim.ares_tunnels,
+                    &self.sim.trigger_runtime,
+                    self.unit,
+                    &self.rules,
+                );
             }
             "idle_event_calls" => {
-                crate::sim::radio::broadcast_break(
+                crate::sim::radio::broadcast(
                     &mut self.sim,
                     self.unit,
+                    crate::sim::radio::RadioMessage::Break,
                     &self.rules,
                     &mut effects,
                 );
-                self.sim
-                    .set_unit_null_destination(self.unit, &self.rules, None, &mut effects);
+                set_unit_null_destination(
+                    self.sim.playfield_bounds(),
+                    self.sim.playfield_size_height(),
+                    self.sim.object_placement_scope_depth(),
+                    &mut self.sim.substrate,
+                    &mut self.sim.interner,
+                    &self.sim.terrain_objects,
+                    &self.sim.session,
+                    &self.sim.debug_tools,
+                    &mut self.sim.scenario_rng,
+                    &self.sim.fog,
+                    &self.sim.house_alliances,
+                    &mut self.sim.lifecycle_test_events,
+                    &mut self.sim.sound_events,
+                    &self.sim.team_script_vm,
+                    &self.sim.houses,
+                    self.sim.map.zone_grid.as_ref(),
+                    &self.sim.map.path_grid,
+                    &self.sim.map.resolved_terrain,
+                    &self.sim.map.shared_cell_dummy,
+                    self.sim.map.overlay_grid.as_ref(),
+                    &self.sim.ares_firestorm,
+                    &self.sim.ares_tunnels,
+                    &self.sim.trigger_runtime,
+                    self.unit,
+                    &self.rules,
+                );
                 self.sim
                     .assign_target_represented(self.unit, None, &self.rules, &mut effects)
                     .unwrap();

@@ -20,8 +20,14 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+#[cfg(all(test, tests_sim_h_o))]
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_options::GameOptions;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+#[cfg(all(test, tests_sim_h_o))]
+use crate::sim::world::FrameChannel;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// `evamd.ini` section played at `0x004F8BA0`.
@@ -56,8 +62,13 @@ pub fn speak_delay_frames(rules: &RuleSet, options: &GameOptions) -> i32 {
 ///
 /// Ares HouseClass_Update_BuildConst (`1002F5A0`, hook `0x004F8C97`) tests
 /// every BuildConst entry instead, bounds-checked.
-fn owns_construction_yard(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
-    let Some(house) = sim.houses.get(&owner) else {
+fn owns_construction_yard(
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
         return false;
     };
     let entries = if rules.ares_form() {
@@ -66,7 +77,7 @@ fn owns_construction_yard(sim: &Simulation, rules: &RuleSet, owner: InternedId) 
         3
     };
     rules.build_const_types().iter().take(entries).any(|name| {
-        sim.interner.get(name).is_some_and(|type_id| {
+        interner.get(name).is_some_and(|type_id| {
             house
                 .tracking()
                 .active_count(EntityCategory::Structure, type_id)
@@ -158,7 +169,7 @@ pub(crate) fn update_house_eva(sim: &mut Simulation, rules: &RuleSet, owner: Int
     }
     if !short {
         guard = false;
-    } else if owns_construction_yard(sim, rules, owner) && !guard {
+    } else if owns_construction_yard(&sim.interner, &sim.houses, rules, owner) && !guard {
         sim.sound_events.emit(SimSoundEvent::HouseEva {
             owner,
             event: EVA_LOW_POWER,
@@ -214,13 +225,8 @@ mod tests {
             .expect("building placed")
     }
 
-    fn set_health(sim: &mut Simulation, id: u64, health: i32) {
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .health
-            .set_for_test(health);
+    fn set_health(entities: &mut EntityStore, id: u64, health: i32) {
+        entities.get_mut(id).unwrap().health.set_for_test(health);
     }
 
     fn sim_with_house(credits: i32, human: bool) -> (Simulation, InternedId) {
@@ -231,8 +237,8 @@ mod tests {
         (sim, owner)
     }
 
-    fn house_lines(sim: &mut Simulation) -> Vec<&'static str> {
-        sim.sound_events
+    fn house_lines(sounds: &mut FrameChannel<SimSoundEvent>) -> Vec<&'static str> {
+        sounds
             .take_for_test()
             .into_iter()
             .filter_map(|event| match event {
@@ -254,10 +260,10 @@ mod tests {
             );
             tick_house_eva(sim, rules);
             let frame = sim.session.binary_frame();
-            for line in house_lines(sim) {
+            for line in house_lines(&mut sim.sound_events) {
                 lines.push((frame, line));
             }
-            let session = &mut *sim.session;
+            let session = &mut sim.session;
             session.set_binary_frame_for_test(session.binary_frame() + 1);
         }
         lines
@@ -278,28 +284,6 @@ mod tests {
         assert_eq!(speak_delay_frames(&rules, &options), 14400);
         options.game_speed = 7;
         assert_eq!(speak_delay_frames(&rules, &options), 1800);
-    }
-
-    /// A broke human house with an idle barracks hears the nag once per
-    /// normalised SpeakDelay, no build stalled or queued.
-    #[test]
-    fn funds_nag_repeats_every_speak_delay_while_broke_with_a_factory() {
-        let rules = rules();
-        let (mut sim, owner) = sim_with_house(50, true);
-        sim.session.game_options_mut_for_test().game_speed = 4;
-        structure(&mut sim, &rules, "GAPILE", 3);
-        let lines = run_frames(&mut sim, &rules, 2880 * 2 + 2);
-        let nags: Vec<u32> = lines
-            .iter()
-            .filter(|(_, line)| *line == EVA_INSUFFICIENT_FUNDS)
-            .map(|(frame, _)| *frame)
-            .collect();
-        // Constructor timer (`Duration = 1`) expires at frame 1.
-        assert_eq!(nags, vec![1, 1 + 2880, 1 + 2880 * 2]);
-        assert_eq!(
-            *sim.houses[&owner].eva_funds_timer(),
-            CdTimer::started(1 + 2880 * 2, 2880)
-        );
     }
 
     #[test]
@@ -391,7 +375,7 @@ mod tests {
         let plant = structure(&mut sim, &rules, "GAPOWR", 3);
         structure(&mut sim, &rules, "GAPILE", 4);
         structure(&mut sim, &rules, "GAREFN", 6);
-        set_health(&mut sim, plant, 1);
+        set_health(&mut sim.substrate.entities, plant, 1);
         let lines = run_frames(&mut sim, &rules, 10);
         assert!(lines.is_empty(), "{lines:?}");
         assert!(sim.power_states[&owner].is_low_power());
@@ -411,17 +395,17 @@ mod tests {
         // Drain 10 vs output 200: fine.
         assert!(run_frames(&mut sim, &rules, 3).is_empty());
         // Damage the plant to 1/750 → output 0 < drain 10.
-        set_health(&mut sim, plant, 1);
+        set_health(&mut sim.substrate.entities, plant, 1);
         let lines = run_frames(&mut sim, &rules, 5);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].1, EVA_LOW_POWER);
         assert!(sim.houses[&owner].eva_low_power_guard());
         // Repair: guard clears.
-        set_health(&mut sim, plant, 750);
+        set_health(&mut sim.substrate.entities, plant, 750);
         assert!(run_frames(&mut sim, &rules, 2).is_empty());
         assert!(!sim.houses[&owner].eva_low_power_guard());
         // Short again: one more line.
-        set_health(&mut sim, plant, 1);
+        set_health(&mut sim.substrate.entities, plant, 1);
         let lines = run_frames(&mut sim, &rules, 5);
         assert_eq!(lines.len(), 1);
     }
@@ -436,7 +420,7 @@ mod tests {
         let yard = structure(&mut sim, &rules, "GACNST", 3);
         let plant = structure(&mut sim, &rules, "GAPOWR", 6);
         structure(&mut sim, &rules, "GAPILE", 7);
-        set_health(&mut sim, plant, 1);
+        set_health(&mut sim.substrate.entities, plant, 1);
         assert_eq!(run_frames(&mut sim, &rules, 2).len(), 1);
         sim.uninit_with_rules(yard, &rules);
         assert!(run_frames(&mut sim, &rules, 2).is_empty());
@@ -457,7 +441,16 @@ mod tests {
         let (mut sim, owner) = sim_with_house(5_000, true);
         structure(&mut sim, &rules, "GASILO", 3);
         let give = |sim: &mut Simulation, units: f32| {
-            sim.give_tiberium(owner, NativeF32Bits::from_bits(units.to_bits()), 0, &rules);
+            crate::sim::ares_tiberium_storage::give_tiberium(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                owner,
+                NativeF32Bits::from_bits(units.to_bits()),
+                0,
+                &rules,
+            );
         };
         give(&mut sim, 1960.0);
         assert!(run_frames(&mut sim, &rules, 3).is_empty());

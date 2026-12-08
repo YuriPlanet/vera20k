@@ -5,6 +5,8 @@ use crate::sim::command::Command;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::SnapshotProcessState;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 
 /// The normal Unload command clears TarCom before its delayed departure.
 /// Continue both the live state and its saved equivalent through that command,
@@ -16,15 +18,30 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
     };
     let rules = &retail.rules;
     let (mut sim, grid, ifv, passenger, target) = temporal_attack_arena(rules);
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let saved = GameSnapshot::save(&sim, 0, 0, "Temporal gunner before unload", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-    restored.retain_process_state_for_load(SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
+        SnapshotProcessState::Live(&sim),
+    );
     // The existing native load owner consumes the saved Scenario bytes, then
     // seeds zero. Compare continuations with that same RNG input; the gunner's
     // retained burst, timer and link must survive independently of this reset.
-    *sim.scenario_rng = SimRng::new(0);
-    assert_eq!(restored.rng_state(), sim.rng_state());
+    sim.scenario_rng = SimRng::new(0);
+    assert_eq!(
+        rng_state(
+            &restored.scenario_rng,
+            &restored.main_rng,
+            &restored.mapgen_rng
+        ),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+    );
     restored.restore_after_snapshot_load().unwrap();
     restored.resolve_type_handles(rules);
     restored.install_resolved_terrain_for_new_map(terrain);

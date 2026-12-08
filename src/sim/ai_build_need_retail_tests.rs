@@ -73,6 +73,9 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         tiberium_grows: true,
         multi_engineer: false,
         harvester_truce: false,
+        no_harvester_auto_attack: false,
+        upgrade_crate_limit: 0,
+        extra_upgrade_crates: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,
@@ -158,7 +161,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
             // production state is reached through ordinary play.
             if prepared_at.is_none()
                 && sim.houses[&owner].tracking().war_factories() > 0
-                && balance_owed(sim, rules, owner, |object| {
+                && balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
                     object.category == ObjectCategory::Vehicle && object.resource_gatherer
                 })
                 .is_some_and(|owed| available_money(&sim.houses, owner) < owed)
@@ -181,13 +184,19 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     1,
                     "processed stock Easy input through the complete rules reader"
                 );
-                assert!(can_make_money(sim, rules, owner));
+                assert!(can_make_money(
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    rules,
+                    owner
+                ));
                 let miner = sim.entities().get(original).unwrap();
                 assert!(
                     sim.fog
                         .is_cell_visible(local, miner.position.rx(), miner.position.ry())
                 );
-                let owed = balance_owed(sim, rules, owner, |object| {
+                let owed = balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
                     object.category == ObjectCategory::Vehicle && object.resource_gatherer
                 })
                 .expect("the earlier retained choice reached an actual Factory");
@@ -254,7 +263,17 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
             }
 
             let before_calls = calls.count();
-            let admission = lost && !first_recovery && check_build_need(sim, rules, owner);
+            let admission = lost
+                && !first_recovery
+                && check_build_need(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.production,
+                    &sim.session,
+                    &sim.houses,
+                    rules,
+                    owner,
+                );
             let due = sim.houses[&owner]
                 .strategy_timer()
                 .expired(sim.session.binary_frame() as i32);
@@ -262,7 +281,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 + i64::from(sim.houses[&owner].economy().spent_credits());
             let carrying_before = recovered
                 .and_then(|id| sim.entities().get(id))
-                .and_then(|entity| entity.miner.as_ref())
+                .and_then(|entity| entity.miner())
                 .is_some_and(|miner| !miner.cargo().is_empty());
             scene
                 .runtime
@@ -307,7 +326,9 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     MissionId::from_known(MissionType::Selling)
                 );
                 let house = &sim.houses[&owner];
-                let harvester = EconomyTypes::of(sim, rules, house).harvester.unwrap();
+                let harvester = EconomyTypes::of(&sim.interner, &sim.session, rules, house)
+                    .harvester
+                    .unwrap();
                 assert_eq!(house.ai_production().mode(), 2);
                 assert_eq!(
                     Some(house.ai_unit_choices().get(UnitChoiceKind::Unit)),
@@ -319,7 +340,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 recovered = recovered.or_else(|| live.first().copied());
                 if let Some(miner) = recovered
                     .and_then(|id| sim.entities().get(id))
-                    .and_then(|entity| entity.miner.as_ref())
+                    .and_then(|entity| entity.miner())
                 {
                     recovered_harvested |= miner.harvesting() && !miner.cargo().is_empty();
                     recovered_unloaded |= miner.unload_active();

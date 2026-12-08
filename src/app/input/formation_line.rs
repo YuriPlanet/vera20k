@@ -2,7 +2,7 @@
 //! to draw a line; on release every selected unit moves to its own point on
 //! it. With Shift held as well the drag pulls out a block, rows of units
 //! behind the dragged front row. A VERA feature; gamemd has no such order
-//! ([docs](../../../docs/formation-line.md)).
+//! ([docs](../../../docs/en/formation-line.md)).
 //!
 //! Which unit takes which point: [`assign`] cuts a large group and the line
 //! into matching pieces and solves each for the least total travel.

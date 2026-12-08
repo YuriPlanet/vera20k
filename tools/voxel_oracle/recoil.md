@@ -101,7 +101,7 @@ This supports a small, explicit presentation precision residual; it does not
 establish exact native floating-point parity or bound arbitrary custom rules.
 No x87 emulation is required for this invisible subpixel discrepancy.
 
-Rust comparisons live in `rules::recoil::tests` and
+Rust comparisons live in `rules_in_core::recoil_tests` and
 `game_entity::voxel_recoil::tests`. They compare the original saved state and
 countdowns exactly, with float tolerances of 0.00002 for the ordinary histories
 and 0.0001 for the forced rapid-refire control. The production

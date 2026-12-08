@@ -300,15 +300,28 @@ fn query_flight_predicate(
     )>,
     high: bool,
 ) -> bool {
+    flight_predicate_with(entity, rules_context, high, || {
+        queried_flight_height(entity, cells)
+    })
+}
+
+/// [`is_high_flying_in_query`] (`high`) or [`is_low_flying_in_query`] with
+/// the height [`queried_flight_height`] gives from `height`, which runs only
+/// when the predicate reads it: a caller asking again may keep the height.
+pub(crate) fn flight_predicate_with(
+    entity: &crate::sim::game_entity::GameEntity,
+    rules_context: Option<(
+        &crate::rules::ruleset::RuleSet,
+        &crate::sim::intern::StringInterner,
+    )>,
+    high: bool,
+    height: impl FnOnce() -> i32,
+) -> bool {
     if let Some(moving) = missile_flight_override(entity, rules_context) {
         // Aircraft41B920 returns moving; Aircraft41B980 returns !moving.
         return moving == high;
     }
-    object_flight_predicate(
-        entity.lifecycle.cell_marked(),
-        || queried_flight_height(entity, cells),
-        high,
-    )
+    object_flight_predicate(entity.lifecycle.cell_marked(), height, high)
 }
 
 /// Shared Object virtual+50/+54 (5F6B60/5F6B90), after class overrides.
@@ -478,14 +491,14 @@ pub(crate) mod tests {
         let mut entity = GameEntity::test_default(1, "ORCA", "Americans", 10, 10);
         entity.locomotor = Some(make_fly_loco());
         sim.substrate.entities.insert(entity);
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
 
         let ok = crate::sim::world::Simulation::move_air_coordinate(
             &mut sim.interner,
             &sim.session,
             &mut sim.substrate,
             &mut sim.sound_events,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             crate::sim::movement::target_cell_coord(20, 15, None),
             None,
@@ -508,7 +521,7 @@ pub(crate) mod tests {
         // Should trigger ascending.
         let loco = e.locomotor.as_ref().expect("has loco");
         assert_eq!(
-            loco.air_phase(current_fly_height(e, sim.resolved_terrain.as_ref())),
+            loco.air_phase(current_fly_height(e, sim.map.resolved_terrain.as_ref())),
             AirMovePhase::Ascending
         );
     }
@@ -571,7 +584,7 @@ pub(crate) mod tests {
             e.locomotor
                 .as_ref()
                 .unwrap()
-                .air_phase(current_fly_height(e, sim.resolved_terrain.as_ref())),
+                .air_phase(current_fly_height(e, sim.map.resolved_terrain.as_ref())),
             AirMovePhase::Landed
         );
     }
@@ -582,14 +595,14 @@ pub(crate) mod tests {
         let mut entity = GameEntity::test_default(1, "ORCA", "Americans", 10, 10);
         entity.locomotor = Some(make_fly_loco());
         sim.substrate.entities.insert(entity);
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
 
         let ok = crate::sim::world::Simulation::move_air_coordinate(
             &mut sim.interner,
             &sim.session,
             &mut sim.substrate,
             &mut sim.sound_events,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             crate::sim::movement::target_cell_coord(10, 10, None),
             None,

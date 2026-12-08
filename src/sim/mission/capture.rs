@@ -14,9 +14,12 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{TargetKind, veterancy};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
+use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// `FootClass::Mission_Capture @ 0x004D4B20`. The MissionClass dispatcher
@@ -110,7 +113,11 @@ pub(crate) fn mission_capture(
 
     let hunts = sim.substrate.entities.get(id).is_some_and(|entity| {
         entity.attack_target.target().is_none()
-            && !sim.owner_is_human(entity.owner())
+            && !owner_is_human(&sim.session, &sim.houses, entity.owner())
+            && !sim
+                .houses
+                .get(&entity.owner())
+                .is_some_and(|house| house.commander_controls_units(rules))
             && !(entity.category() == EntityCategory::Infantry
                 && sim
                     .object_type(entity.type_ref(), rules)
@@ -118,9 +125,42 @@ pub(crate) fn mission_capture(
     });
     if hunts {
         let _ = sim.assign_target_represented(id, None, rules, effects);
-        sim.assign_null_destination(id, rules, registry, effects);
+        assign_null_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
         let now = sim.session.binary_frame();
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Hunt),
             0,

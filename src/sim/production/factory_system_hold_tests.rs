@@ -16,6 +16,7 @@ use crate::sim::production::{self, factory_lifecycle, lifecycle_tests};
 use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::rng_state;
 use serde_json::{Value, json};
 
 const CATEGORY: ProductionCategory = ProductionCategory::Infantry;
@@ -30,7 +31,7 @@ fn explicit_power_toggle_holds_and_resumes_the_existing_paid_factory_head() {
     let before = fixture.head();
     let sim = &mut fixture.runtime.simulation;
     let rules = &fixture.runtime.resources.rules;
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(sim.go_building_offline(fixture.target, rules, &mut FrameEffects::default()));
     assert!(
         !sim.production
@@ -66,7 +67,10 @@ fn explicit_power_toggle_holds_and_resumes_the_existing_paid_factory_head() {
             .collect::<Vec<_>>(),
         queued
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     assert_eq!(fixture.head()["stage"], before["stage"]);
 }
 
@@ -158,9 +162,15 @@ impl PaidHead {
             {
                 break;
             }
-            let session = &mut *sim.session;
+            let session = &mut sim.session;
             session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
-            production::step_factories(sim);
+            production::step_factories(
+                &mut sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.ext_modules,
+                &mut sim.houses,
+            );
         }
         let factory = sim.production.factories().view(owner, CATEGORY).unwrap();
         assert_eq!(factory.progress, target_stage);
@@ -174,11 +184,11 @@ impl PaidHead {
         let type_id = sim.interner.get("E2").unwrap();
         // All fixture constructors/payments precede this recorded boundary.
         // Streams are installed once and retained through every measured phase.
-        *sim.main_rng =
+        sim.main_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-        *sim.scenario_rng =
+        sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        *sim.mapgen_rng =
+        sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         Some(Self {
             runtime,
@@ -285,7 +295,13 @@ impl PaidHead {
             | "release_alone_factory_ai"
             | "after_left_factory_ai"
             | "after_callback_factory_ai"
-            | "promoted_factory_ai" => production::step_factories(sim),
+            | "promoted_factory_ai" => production::step_factories(
+                &mut sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.ext_modules,
+                &mut sim.houses,
+            ),
             "begin_online_barracks_sale" => assert!(production::sell_back(
                 sim,
                 rules,
@@ -310,9 +326,15 @@ impl PaidHead {
                         .is_empty()
                 )
             }
-            "release_rate_refresh" => {
-                production::refresh_factory_rates_for_house(sim, rules, self.owner)
-            }
+            "release_rate_refresh" => production::refresh_factory_rates_for_house(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.production,
+                &sim.houses,
+                &sim.power_states,
+                rules,
+                self.owner,
+            ),
             "later_infantry_factory_callback" => production::update_factory_queue(
                 sim,
                 rules,
@@ -330,12 +352,14 @@ impl PaidHead {
             "original_start_next_queued" => {
                 let next_id = sim.next_stable_object_id();
                 factory_lifecycle::start_next_queued(
-                    sim,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &mut sim.production,
                     rules,
                     self.owner,
                     CATEGORY,
-                    &mut FrameEffects::default(),
                 );
+                sim.apply_call_follow_ups(rules, &mut FrameEffects::default());
                 let successor = sim
                     .production
                     .factories()

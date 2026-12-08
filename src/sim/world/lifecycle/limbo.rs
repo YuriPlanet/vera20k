@@ -12,6 +12,36 @@ use crate::sim::world::{ObjectSubstrate, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{ConcealOutcome, LifecycleOutput, UninitContext};
+use crate::sim::anim_class::clear_building_damage_fire_slots;
+use crate::sim::ares_veterancy::update_ares_academy_membership;
+use crate::sim::bounty::flush_bounty_display;
+use crate::sim::combat::gattling::gattling_limbo;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::limbo_ares_attach_effects;
+use crate::sim::house_threat::spatial_threat_before_limbo;
+use crate::sim::house_tracking::phobos_tracking_before_limbo;
+use crate::sim::movement::foot_stop_driver;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
+use crate::sim::passenger::open_topped_passengers_take_target;
+use crate::sim::radar_jammer::remove_radar_jammer;
+use crate::sim::sensor_lifecycle::remove_building_sensor_before_limbo;
+use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
+use crate::sim::team_script_vm::leave_team;
+use crate::sim::world::house_base::recalculate_house_base_geometry;
+use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::lifecycle::placement::clear_building_base_reservation_and_repair;
+use crate::sim::world::lifecycle::placement::unmark_entity_remove;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
+use crate::sim::world::object_sound::object_sound_conceal;
+use crate::sim::world::shroud_refresh::release_object_sight_with_context;
+use crate::sim::world::shroud_refresh::rereveal_sight_to_current_house;
+use crate::sim::world::sim_house_ownership::begin_house_removed_from_game;
+use crate::sim::world::sim_house_ownership::finish_house_removed_from_game;
+use crate::sim::world::sim_house_ownership::remove_house_self_heal;
+use crate::sim::world::turret_rotate_sound::turret_rotate_sound_limbo;
+use crate::sim::world::world_commands::object_deselect;
 
 impl Simulation {
     /// Compatibility dispatch which keeps AnimClass logic-only and routes every
@@ -19,14 +49,28 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn conceal(&mut self, stable_id: u64) -> ConcealOutcome {
         if self.substrate.anims.contains_key(stable_id) {
-            return if self.conceal_anim(stable_id) {
+            return if crate::sim::world::lifecycle::logic_objects::conceal_anim(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.map.smudge_grid.as_ref(),
+                stable_id,
+            ) {
                 ConcealOutcome::Concealed
             } else {
                 ConcealOutcome::AlreadyConcealed
             };
         }
         if self.substrate.particle_systems.contains_key(stable_id) {
-            return if self.conceal_particle_system(stable_id) {
+            return if crate::sim::world::lifecycle::logic_objects::conceal_particle_system(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.map.smudge_grid.as_ref(),
+                stable_id,
+            ) {
                 ConcealOutcome::Concealed
             } else {
                 ConcealOutcome::AlreadyConcealed
@@ -40,32 +84,36 @@ impl Simulation {
     pub fn object_conceal(&mut self, stable_id: u64) -> ConcealOutcome {
         self.object_conceal_with_context(stable_id, UninitContext::default())
     }
+}
 
-    /// BuildingDetach44EE7F/44EEC8 temporarily excludes only this building
-    /// while the held type queries FindFactory and HouseAbandon runs. Restore
-    /// the old byte after synchronous callbacks; no stored producer binding.
-    pub(crate) fn with_factory_building_in_limbo<R>(
-        &mut self,
-        stable_id: u64,
-        callback: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let prior = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .map(|entity| entity.lifecycle.in_limbo);
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.lifecycle.in_limbo = true;
-        }
-        let result = callback(self);
-        if let Some(prior) = prior
-            && let Some(entity) = self.substrate.entities.get_mut(stable_id)
-        {
-            entity.lifecycle.in_limbo = prior;
-        }
-        result
+/// BuildingDetach44EE7F/44EEC8 temporarily excludes only this building
+/// while the held type queries FindFactory and HouseAbandon runs: raise
+/// its InLimbo byte, answering the old one, which
+/// [`restore_factory_building_limbo`] puts back after the
+/// synchronous callbacks. No stored producer binding.
+pub(crate) fn raise_factory_building_limbo(
+    entities: &mut EntityStore,
+    stable_id: u64,
+) -> Option<bool> {
+    let entity = entities.get_mut(stable_id)?;
+    Some(std::mem::replace(&mut entity.lifecycle.in_limbo, true))
+}
+
+/// The end of [`raise_factory_building_limbo`]: the building, if
+/// it still exists, gets back the byte it had.
+pub(crate) fn restore_factory_building_limbo(
+    entities: &mut EntityStore,
+    stable_id: u64,
+    prior: Option<bool>,
+) {
+    if let Some(prior) = prior
+        && let Some(entity) = entities.get_mut(stable_id)
+    {
+        entity.lifecycle.in_limbo = prior;
     }
+}
 
+impl Simulation {
     pub(super) fn object_conceal_with_context(
         &mut self,
         stable_id: u64,
@@ -97,18 +145,28 @@ impl Simulation {
         // at `0x005F4D45` and returns before Destroy on the already-limbo path.
         if in_limbo {
             #[cfg(any(test, feature = "test-support"))]
-            self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealAlreadyLimboReturn {
-                stable_id,
-                object_alive,
-                resolvable: true,
-            });
+            trace_lifecycle_for_test(
+                &mut self.lifecycle_test_events,
+                LifecycleTestEvent::ConcealAlreadyLimboReturn {
+                    stable_id,
+                    object_alive,
+                    resolvable: true,
+                },
+            );
             return ConcealOutcome::AlreadyConcealed;
         }
 
         // Its Deselect (vt+0x150, `0x005F4D55`).
-        self.object_deselect(stable_id);
+        object_deselect(
+            &mut self.substrate.entities,
+            &mut self.lifecycle_outputs,
+            stable_id,
+        );
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealDeselected);
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::ConcealDeselected,
+        );
 
         // gamemd-derived: active YR `ObjectClass::Conceal @ 0x005F4D30`
         // enters `ObjectClass::Detach_All(1) @ 0x005F5280` after deselection and
@@ -134,12 +192,15 @@ impl Simulation {
                         .map(|(alive, _)| (alive, false))
                 })
                 .unwrap_or((false, false));
-            self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealDestroyNotifyBoundary {
-                stable_id,
-                object_alive,
-                cell_marked,
-                resolvable: true,
-            });
+            trace_lifecycle_for_test(
+                &mut self.lifecycle_test_events,
+                LifecycleTestEvent::ConcealDestroyNotifyBoundary {
+                    stable_id,
+                    object_alive,
+                    cell_marked,
+                    resolvable: true,
+                },
+            );
         }
         // BuildingDetach44EBF0 completes both production arms before the
         // common Object expiry broadcast (44EC01..44EF24).
@@ -149,22 +210,83 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.category() == EntityCategory::Structure)
         {
-            crate::sim::production::detach_building_production(
-                self,
+            crate::sim::production::detach_building_factory(
+                &mut self.substrate.call_follow_ups,
+                &self.production,
+                stable_id,
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
+            if let Some(plan) = crate::sim::production::plan_building_production_detach(
+                &self.substrate.entities,
+                &self.interner,
                 context.rules(),
                 stable_id,
-                context.effects(),
-            );
+            ) {
+                for &category in plan.categories() {
+                    if let Some((prior, cancelled)) =
+                        crate::sim::production::detach_building_category_cancel(
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &mut self.interner,
+                            &self.type_tech_levels,
+                            &mut self.production,
+                            &self.session,
+                            &self.debug_tools,
+                            &mut self.lifecycle_outputs,
+                            &mut self.houses,
+                            &self.trigger_runtime,
+                            &self.ext_modules,
+                            context.rules(),
+                            stable_id,
+                            &plan,
+                            category,
+                        )
+                    {
+                        if cancelled {
+                            self.apply_call_follow_ups(context.rules(), context.effects());
+                        }
+                        restore_factory_building_limbo(
+                            &mut self.substrate.entities,
+                            stable_id,
+                            prior,
+                        );
+                    }
+                }
+            }
             //44EED0 repeats OVER_OUT after production, independently of
             //RadioLimbo65AA91's earlier contact pass. Repeated Conceal
             //returns before this BuildingDetach arm.
-            crate::sim::radio::broadcast_break(self, stable_id, context.rules(), context.effects());
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                stable_id,
+                crate::sim::radio::RadioMessage::Break,
+                context.rules(),
+            );
         }
         // The Foot prelude leaves the object's team before Limbo is set, so
         // the object still takes its idle mode. It skips that inside an
         // object-placement scope (`[0x00A8E7AC]`, `0x004D9736..0x004D9744`).
-        if !self.object_placement_scope_active() {
-            self.leave_team(stable_id, false, context.rules(), context.effects());
+        if !object_placement_scope_active(self.object_placement_scope.depth()) {
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                stable_id,
+                false,
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         // This Detach_All(1) (`0x005F4D61`) also visits the concealed object
         // itself, so a live spawner's Limbo runs its SpawnManager's owner arm:
@@ -172,40 +294,83 @@ impl Simulation {
         // turn kamikaze on the wing's target (`0x006B7100`).
         self.notify_pointer_expired(stable_id, context.reborrow());
 
-        let unmarked = self.unmark_entity_remove(stable_id, context.reborrow())
-            || self
-                .substrate
-                .voxel_anims
-                .get_mut(stable_id)
-                .is_some_and(|piece| {
-                    // Voxel OccupyList74AB40 is null. Generic Mark(UP) still
-                    // clears Object+74 before Display and sound concealment.
-                    piece.lifecycle_mut().admit_mark_up()
-                });
+        let unmarked = unmark_entity_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.lifecycle_test_events,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            stable_id,
+            context.reborrow(),
+        ) || self
+            .substrate
+            .voxel_anims
+            .get_mut(stable_id)
+            .is_some_and(|piece| {
+                // Voxel OccupyList74AB40 is null. Generic Mark(UP) still
+                // clears Object+74 before Display and sound concealment.
+                piece.lifecycle_mut().admit_mark_up()
+            });
         if unmarked {
             #[cfg(any(test, feature = "test-support"))]
-            self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealUnmarked);
+            trace_lifecycle_for_test(
+                &mut self.lifecycle_test_events,
+                LifecycleTestEvent::ConcealUnmarked,
+            );
         }
 
         self.substrate.display.remove(stable_id);
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealDisplayBoundary);
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::ConcealDisplayBoundary,
+        );
         self.lifecycle_outputs
             .emit(LifecycleOutput::DetachAttachedAnims { stable_id });
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealAnimBoundary);
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::ConcealAnimBoundary,
+        );
         // ObjectConceal5F4D81 hard-stops the AmbientSound handle (+3C) and
         //5F4D89 detaches the custom-sound handle (+50): `object_sound`.
         // They are separate from Foot+544/Anim+1A0/Building+6A0.
-        self.object_sound_conceal(stable_id, context.rules());
+        object_sound_conceal(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &mut self.sound_events,
+            &self.object_custom_sounds,
+            stable_id,
+            context.rules(),
+        );
         let rules = context.rules();
-        context.effects().flush_sound(self, rules);
+        context.effects().flush_sound(|| self.client_world(), rules);
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealVocBoundary);
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::ConcealVocBoundary,
+        );
 
-        if self.unregister_logic_object(stable_id) {
+        if unregister_logic_object(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.map.smudge_grid.as_ref(),
+            stable_id,
+        ) {
             #[cfg(any(test, feature = "test-support"))]
-            self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealLogicRemoved);
+            trace_lifecycle_for_test(
+                &mut self.lifecycle_test_events,
+                LifecycleTestEvent::ConcealLogicRemoved,
+            );
         }
 
         let dirty_rect_eligible = self
@@ -217,12 +382,18 @@ impl Simulation {
             self.lifecycle_outputs
                 .emit(LifecycleOutput::DirtyTacticalRect { stable_id });
             #[cfg(any(test, feature = "test-support"))]
-            self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealDirtyTacticalRectBoundary);
+            trace_lifecycle_for_test(
+                &mut self.lifecycle_test_events,
+                LifecycleTestEvent::ConcealDirtyTacticalRectBoundary,
+            );
         }
         self.lifecycle_outputs
             .emit(LifecycleOutput::ClearDrawnState { stable_id });
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealClearDrawnStateBoundary);
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::ConcealClearDrawnStateBoundary,
+        );
 
         // ObjectConceal5F4E98 invokes vt+0x11C here, before +81 Limbo is set
         // at5F4E9E (the same byte tested by the5F4D45 entry guard).
@@ -248,11 +419,17 @@ impl Simulation {
                 .enter_particle_limbo(stable_id);
         }
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealLimboSet);
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::ConcealLimboSet,
+        );
         self.lifecycle_outputs
             .emit(LifecycleOutput::ClearRedraw { stable_id });
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::ConcealClearRedrawBoundary);
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::ConcealClearRedrawBoundary,
+        );
         ConcealOutcome::Concealed
     }
 
@@ -304,6 +481,8 @@ impl Simulation {
         stable_id: u64,
         mut context: UninitContext<'_>,
     ) -> ConcealOutcome {
+        // Only this limbo visit inherits UnInit's GameActive argument.
+        let game_active = std::mem::replace(&mut context.limbo_game_active, true);
         if !self.substrate.entities.contains(stable_id) {
             return ConcealOutcome::MissingOrDead;
         }
@@ -327,7 +506,33 @@ impl Simulation {
                 .get(stable_id)
                 .is_some_and(|entity| entity.category() == EntityCategory::Structure)
             {
-                self.clear_building_damage_fire_slots(stable_id, context.rules());
+                clear_building_damage_fire_slots(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
+                    stable_id,
+                    context.rules(),
+                );
             }
             HouseTracking::unregister_factory(&mut self.substrate, &mut self.houses, stable_id);
             // Building445D99 follows Recount and precedes Techno Limbo.
@@ -342,7 +547,13 @@ impl Simulation {
             // 0x004459AE..0x004459CA (infantry) and the unit arm after it:
             // the building's self-heal counts leave its house on the same
             // first Limbo, each clamped at zero.
-            self.remove_house_self_heal(stable_id, context.rules());
+            remove_house_self_heal(
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.houses,
+                stable_id,
+                context.rules(),
+            );
         }
         // Building445DA6 precedes Techno Limbo445DDA, including its pointer
         // expiry and InLimbo write. Building4458CE skips it on repeated Limbo;
@@ -356,7 +567,23 @@ impl Simulation {
             })
             .map(|entity| entity.owner())
         {
-            self.recalculate_house_base_geometry(owner, context.rules());
+            recalculate_house_base_geometry(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &mut self.houses,
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                owner,
+                context.rules(),
+            );
         }
         // `InfantryClass::Limbo @ 0x0051DF10`, before FootClass::Limbo and
         // whether or not the man is already in limbo: its locomotor's
@@ -416,8 +643,8 @@ impl Simulation {
             });
         Self::foot_neighbors_before_limbo(
             &self.substrate,
-            &self.resolved_terrain,
-            &mut self.overlay_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             stable_id,
         );
         // Foot4DB260 dispatches vt+0x500 on the first Limbo (0x004DB2FB,
@@ -426,7 +653,7 @@ impl Simulation {
         //Unit/Aircraft4D55C0 calls the active locomotor Stop_Moving. This
         //includes Hover/Jumpjet Script37 returns, before occupation release.
         let rules = context.rules();
-        if !self.object_placement_scope_active()
+        if !object_placement_scope_active(self.object_placement_scope.depth())
             && self
                 .substrate
                 .entities
@@ -434,16 +661,51 @@ impl Simulation {
                 .is_some_and(|entity| {
                     entity.category() != EntityCategory::Structure && !entity.lifecycle.in_limbo
                 })
-            && let Err(cause) =
-                self.foot_stop_driver(stable_id, rules, context.registry(), context.effects())
         {
-            log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
+            let answer = foot_stop_driver(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                stable_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, context.effects());
+            if let Err(cause) = answer {
+                log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
+            }
         }
         // 0x004DB324: only the admitted Foot prelude calls +9C(0). Keep
         // the entry admission across Stop_Driver's synchronous callbacks.
         // Native Hover5171C0 itself has no InLimbo gate and retains its head.
         if first_foot_limbo {
-            self.locomotor_mark_all_occupation_bits(stable_id, false, rules.ares_form());
+            locomotor_mark_all_occupation_bits(
+                &mut self.substrate,
+                &mut self.lifecycle_test_events,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                stable_id,
+                false,
+                rules.ares_form(),
+            );
         }
         // FootClass::Limbo (0x004DB260) then Locks the locomotor (+0xB0) on
         // the first Limbo, so a boarded or stored man keeps no Walk
@@ -473,7 +735,20 @@ impl Simulation {
         // before tracker/Techno callbacks, only on the admitted first Limbo.
         // An airborne old-only fringe can survive this native removal.
         if first_foot_limbo {
-            self.remove_unit_sensors_at_current(stable_id, rules, context.registry());
+            remove_unit_sensors_at_current(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                stable_id,
+                rules,
+                context.registry(),
+            );
+            self.apply_call_follow_ups(rules, context.effects());
         }
         self.substrate
             .release_foot_air_tracker_before_limbo(stable_id);
@@ -481,13 +756,43 @@ impl Simulation {
         // source before the attached effects. Only a held source is cleared,
         // so an object without one keeps no Ares part.
         if context.rules.ares() {
-            self.remove_radar_jammer(stable_id);
+            remove_radar_jammer(
+                &mut self.substrate.entities,
+                &mut self.power_states,
+                stable_id,
+            );
             if let Some(entity) = self.substrate.entities.get_mut(stable_id)
                 && entity.seldom.ares.powered_by.is_some()
             {
                 entity.seldom.ares.powered_by = None;
             }
-            self.limbo_ares_attach_effects(stable_id, context.rules());
+            limbo_ares_attach_effects(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                stable_id,
+                context.rules(),
+            );
         }
         // Phobos `TechnoClass_Limbo_Wrapper` replaces the Limbo entry
         // (vtable + the Foot/Building call sites) and runs its
@@ -505,7 +810,21 @@ impl Simulation {
         // Techno Remove6F6AC9 ->1004B140/1004B1A9 flushes even a repeated
         // Limbo, before the base's alive/InLimbo and sight-release branches.
         if context.rules.ares() {
-            self.flush_bounty_display(stable_id, context.rules(), context.effects(), true);
+            flush_bounty_display(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.sound_events,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.rules(),
+                context.effects(),
+                true,
+            );
         }
         if self
             .substrate
@@ -530,9 +849,50 @@ impl Simulation {
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.reveal_to_all);
             if reveal_to_all {
-                self.rereveal_sight_to_current_house(stable_id, rules, false);
+                rereveal_sight_to_current_house(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.map.path_grid,
+                    self.map.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    stable_id,
+                    rules,
+                    false,
+                );
             } else {
-                self.release_object_sight_with_context(stable_id, context.reborrow());
+                release_object_sight_with_context(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.map.path_grid,
+                    self.map.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    stable_id,
+                    context.reborrow(),
+                );
             }
             Self::remove_building_gap(
                 &self.interner,
@@ -540,26 +900,64 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.substrate,
                 &self.houses,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 stable_id,
             );
             // Steam gamemd, TechnoLimbo6F6B98..6F6BA0 clears an
             // OpenTopped hull's own rider targets before HouseRemoved6F6BD1.
             // Cargo, each rider's +82 and Logic membership survive this call.
-            self.open_topped_passengers_take_target(
+            open_topped_passengers_take_target(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                &self.map,
                 stable_id,
                 None,
                 context.rules(),
-                context.effects(),
             );
+            self.apply_call_follow_ups(context.rules(), context.effects());
             // 6F6BD1: Removed_From_Game, also only on the first Limbo.
-            #[cfg(feature = "phobos")]
-            self.phobos_tracking_before_limbo(stable_id);
-            self.house_removed_from_game(stable_id, context.rules(), context.effects());
+            phobos_tracking_before_limbo(
+                &self.substrate.entities,
+                &self.substrate.phobos_limbo_control,
+                &mut self.houses,
+                stable_id,
+            );
+            if let Some((owner, structure)) = begin_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &mut self.houses,
+                stable_id,
+                context.rules(),
+            ) {
+                self.apply_call_follow_ups(context.rules(), context.effects());
+                finish_house_removed_from_game(
+                    &mut self.substrate.entities,
+                    &mut self.houses,
+                    &mut self.power_states,
+                    stable_id,
+                    owner,
+                    structure,
+                    context.rules(),
+                );
+            }
             // Ares BuildingClass_Remove_Academy (hook 0x00445905 ->
             // 10023690) precedes them: a marked academy leaves its owner's list.
             if context.rules.ares() {
-                self.update_ares_academy_membership(stable_id, false, context.rules());
+                update_ares_academy_membership(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.houses,
+                    stable_id,
+                    false,
+                    context.rules(),
+                );
             }
             // BuildingClass::Limbo 0x00445946..0x00445988: an opened
             // Helipad's docks leave its house's AirportDocks.
@@ -578,7 +976,16 @@ impl Simulation {
         }
         //6F6C2A/2F removes the retained contribution and clears+508 before
         //ObjectConceal; its result cannot roll these Techno writes back.
-        self.spatial_threat_before_limbo(stable_id, context.rules(), context.terrain());
+        spatial_threat_before_limbo(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &mut self.houses,
+            self.map.resolved_terrain.as_ref(),
+            stable_id,
+            context.rules(),
+            context.terrain(),
+        );
         // BuildingClass owns this pass before the common TechnoClass Limbo can
         // clear committed type/cell facts or broadcast another expiry callback.
         Self::invalidate_base_plan_from_building_limbo(
@@ -589,11 +996,43 @@ impl Simulation {
         );
         // BuildingClass::Limbo @ 0x00445880 keeps its separate array and
         // disguise removals; Foot's sensor receiver ran in its prelude.
-        self.remove_building_sensor_before_limbo(stable_id, context.rules(), context.registry());
+        remove_building_sensor_before_limbo(
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            stable_id,
+            context.rules(),
+            context.registry(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
         // Dead and InLimbo are independent native state. TechnoClass::Limbo
         // still reaches ObjectClass::Conceal for a stored dead object; the
         // latter's InLimbo branch alone decides whether Conceal is a no-op.
-        self.clear_building_base_reservation_and_repair(stable_id, context.reborrow());
+        clear_building_base_reservation_and_repair(
+            &mut self.substrate,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &self.map.resolved_terrain,
+            stable_id,
+            context.reborrow(),
+        );
+        // 445AC6 tests GameActive before wall cleanup. The departing building
+        // is still on the ground list here, with its current health.
+        if game_active
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|e| !e.lifecycle.in_limbo)
+        {
+            self.refresh_building_walls(stable_id, context.rules(), true);
+        }
         // The same TechnoClass::Limbo sound cleanup releases the turret
         // rotation loop's `+0x488` handle before the gattling report handle,
         // and re-arms its latch.
@@ -607,10 +1046,35 @@ impl Simulation {
             .is_some_and(|entity| entity.lifecycle.in_limbo);
         if !already_in_limbo {
             let rules = context.rules();
-            self.turret_rotate_sound_limbo(stable_id, context.effects(), rules);
+            turret_rotate_sound_limbo(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.effects(),
+                rules,
+            );
             // TechnoClass::Limbo releases the gattling loop and clears the
             // report latch (`0x006F6C6B`, `0x006F6C76`) ahead of its radio pass.
-            self.gattling_limbo(stable_id, context.reborrow());
+            gattling_limbo(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.reborrow(),
+            );
         }
         // RadioLimbo65AA80..65AA99 tests InLimbo before Broadcast(3).
         // CargoAdd4733B0 repeats virtual Limbo after Hospital51A35F's
@@ -621,7 +1085,20 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| !entity.lifecycle.in_limbo)
         {
-            crate::sim::radio::broadcast_break(self, stable_id, context.rules(), context.effects());
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                stable_id,
+                crate::sim::radio::RadioMessage::Break,
+                context.rules(),
+            );
         }
         let outcome = self.object_conceal_with_context(stable_id, context.reborrow());
         // Ares 3.0 UnitClass_Remove (1005D610, hook 0x7440BD), after a Foot
@@ -642,10 +1119,32 @@ impl Simulation {
                 .is_some_and(|building| building.category() == EntityCategory::Structure)
         {
             crate::sim::docking::bunker_link::clear_bunker(
-                self,
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.bunker_wall_events,
+                &self.houses,
+                &mut self.expiry_listeners,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &self.ares_tunnels,
+                &mut self.alpha_shapes,
                 bunker,
                 context.rules(),
-                context.effects(),
             );
         }
         // Ares 3.0 BuildingClass_Remove_FirestormWall (10014A70, hook
@@ -682,13 +1181,23 @@ impl Simulation {
                 ))
             })
         {
-            crate::sim::production::update_factory_queue(
-                self,
+            crate::sim::production::queue_factory_update(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.type_tech_levels,
+                &mut self.production,
+                &self.session,
+                &self.debug_tools,
+                &mut self.houses,
+                &self.power_states,
+                &self.trigger_runtime,
+                &self.ext_modules,
                 rules,
                 owner,
                 category,
-                context.effects(),
             );
+            self.apply_call_follow_ups(rules, context.effects());
         }
         outcome
     }

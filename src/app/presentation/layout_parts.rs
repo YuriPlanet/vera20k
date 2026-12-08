@@ -24,11 +24,11 @@ use crate::app::AppState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::hotkeys::HotkeyCommand;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, HudSpace, Material, NodeDraw, Picture};
@@ -147,6 +147,14 @@ pub(crate) struct Placed {
     /// A button's picture now, when its `Art=` file was found: frame 0, or
     /// frame 1 while the button is held down.
     pub picture: Option<SidebarChromeEntry>,
+    /// The picture sheet `picture` is on, for a picture file a client node
+    /// names (`render::ui_pictures`); `None`: the named pictures' or the
+    /// layout's atlas.
+    pub sheet: Option<u16>,
+    /// `picture` is the button's own picture for its look (a picture
+    /// file's `NAME.hover.png` and the like, `render::ui_pictures`): drawn
+    /// as it is, not dimmed, brightened or darkened.
+    pub own_look: bool,
     /// Whether the button is held down.
     pub pressed: bool,
     /// Whether the pointer is over the button (a client module's or a map
@@ -259,10 +267,10 @@ pub(crate) fn value_text(match_state: &MatchState, value: TextValue) -> String {
 }
 
 /// A button's label: its word looked up as every label of the game is
-/// ([`ProcessAssets::csf_label`]), so a word the string table lacks shows as
+/// ([`Strings::label`]), so a word the string table lacks shows as
 /// `MISSING:'word'`, and the word itself stands in while no table is loaded.
-fn label_text(process_assets: &ProcessAssets, label: &str) -> String {
-    process_assets.csf_label(label, label)
+fn label_text(strings: &Strings, label: &str) -> String {
+    strings.label(label, label)
 }
 
 /// Every added part of the local side's layout, where this frame shows it,
@@ -272,8 +280,9 @@ pub(crate) fn placed(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
 ) -> Vec<Placed> {
     let parts = &match_state.match_presentation.added_parts;
     if parts.is_empty() {
@@ -282,7 +291,7 @@ pub(crate) fn placed(
     let font = &renderer.bit_font;
     let side = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -293,12 +302,11 @@ pub(crate) fn placed(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let field = [x as i32, y as i32, width as i32, height as i32];
-    let art =
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
-            .map(|atlas| &atlas.layout_art);
+    let art = crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
+        .map(|atlas| &atlas.layout_art);
     // Each part's own content and size first, at no place yet.
     let mut placed: Vec<Placed> = parts
         .iter()
@@ -312,7 +320,7 @@ pub(crate) fn placed(
             let written = written.as_ref();
             let label_of = |own: &str| {
                 let label = written.and_then(|w| w.text(Prop::Label)).unwrap_or(own);
-                label_text(process_assets, label)
+                label_text(strings, label)
             };
             // A picture by its name (the module's, else the layout's):
             // frame 0, or frame 1 while held down.
@@ -334,9 +342,9 @@ pub(crate) fn placed(
                 ),
                 AddedKind::Text { shows } => {
                     let text = match (written.and_then(|w| w.text(Prop::Label)), shows) {
-                        (Some(label), _) => label_text(process_assets, label),
+                        (Some(label), _) => label_text(strings, label),
                         (None, TextShows::Value(value)) => value_text(match_state, *value),
-                        (None, TextShows::Label(label)) => label_text(process_assets, label),
+                        (None, TextShows::Label(label)) => label_text(strings, label),
                     };
                     (text, false, None)
                 }
@@ -352,10 +360,7 @@ pub(crate) fn placed(
                 }
                 AddedKind::List => {
                     if let Some(Value::Items(items)) = written.and_then(|w| w.get(Prop::Items)) {
-                        lines = items
-                            .iter()
-                            .map(|item| label_text(process_assets, item))
-                            .collect();
+                        lines = items.iter().map(|item| label_text(strings, item)).collect();
                     }
                     (String::new(), false, None)
                 }
@@ -391,6 +396,8 @@ pub(crate) fn placed(
                 text,
                 button,
                 picture,
+                sheet: None,
+                own_look: false,
                 pressed,
                 hovered: false,
                 group: matches!(
@@ -471,7 +478,7 @@ pub(crate) fn click_rect(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     placed: &Placed,
 ) -> [i32; 4] {
     let [x, y, width, height] = placed.rect;
@@ -479,7 +486,7 @@ pub(crate) fn click_rect(
         Holder::Field | Holder::Group(_) => placed.rect,
         Holder::Side => crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             screen,
             &presentation.sidebar_layout_spec,
@@ -519,18 +526,33 @@ pub(crate) fn clicked(state: &mut AppState, index: usize, right: bool) {
 /// button's, or a built-in button's the layout gives another command.
 pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
     match command {
-        ButtonCommand::Bar(id) => crate::app::input::dispatch::dispatch_command_bar(
-            &mut state.platform,
-            &mut state.renderer,
-            &state.diag,
-            &mut state.frontend,
-            &mut state.match_state,
-            &mut state.process_assets,
-            &mut state.audio,
-            &mut state.persistence,
-            id,
-            right,
-        ),
+        ButtonCommand::Bar(id) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            crate::app::input::dispatch::dispatch_command_bar(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &state.diag,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &state.persistence,
+                &mut state.settings,
+                id,
+                right,
+            )
+        }
         ButtonCommand::Hotkey(command) => crate::app::input::dispatch::handle_hotkey_pressed(
             state,
             crate::app::input::hotkeys::HotkeyResolution::Command(command),
@@ -667,7 +689,7 @@ impl PartsHud {
             let tint = if part.disabled { grey } else { side };
             if let Some(picture) = part.picture {
                 let looks = part.node && part.button;
-                let shade = if !looks {
+                let shade = if !looks || part.own_look {
                     None
                 } else if part.disabled {
                     Some(PICTURE_DISABLED)
@@ -683,6 +705,7 @@ impl PartsHud {
                         uv_origin: picture.uv_origin,
                         uv_size: picture.uv_size,
                         pixel_size: picture.pixel_size,
+                        sheet: part.sheet,
                     }),
                     tint: shade,
                     ..Default::default()
@@ -879,6 +902,8 @@ mod tests {
             text: "aaaa".to_owned(),
             button,
             picture: None,
+            sheet: None,
+            own_look: false,
             pressed,
             hovered: false,
             group: false,

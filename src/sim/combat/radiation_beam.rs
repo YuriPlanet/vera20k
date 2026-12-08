@@ -3,7 +3,15 @@
 //! Tactical-composite progress and drawing. Native evidence is retained in
 //! tools/procedural_drawing_oracle/{rad_beam,chrono_beam}.md.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::rng::SimRng;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::FrameChannel;
 use crate::util::native_x87::{MaskedX87Chop53 as M, NativeF64Bits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +57,13 @@ pub(crate) enum CopiedBeamMode {
 /// Magna mode2 has a separate native caller/lifecycle; eruption kind2 is
 /// [`erupted`]. `weapon_index` is FireAt's own argument.
 pub(crate) fn fired(
-    world: &mut crate::sim::world::Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
     source_id: u64,
     target: super::TargetKind,
@@ -68,10 +82,16 @@ pub(crate) fn fired(
         CopiedBeamMode::Radiation
     };
     create(
-        world,
+        entities,
+        interner,
+        terrain_objects,
+        lifecycle_outputs,
+        terrain,
+        shared_cell_dummy,
+        binary_frame,
         rules,
         source_id,
-        target.projectile_target(world),
+        target.projectile_target(terrain_objects, terrain),
         mode,
         Some((weapon_index, weapon)),
     );
@@ -85,7 +105,13 @@ pub(crate) fn fired(
 /// `fired_weapon` is FireAt's weapon index and weapon, which Ares's hooks
 /// read from FireAt's frame; a game without Ares ignores it.
 pub(crate) fn create(
-    world: &mut crate::sim::world::Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
     source_id: u64,
     target: crate::sim::projectile::ProjectileTarget,
@@ -93,36 +119,49 @@ pub(crate) fn create(
     fired_weapon: Option<(i32, &crate::rules::weapon_type::WeaponType)>,
 ) {
     // Ares TechnoClass_FireRadBeam1 (Ares.dll 10056010, hook 0x6FD64A)
-    // replaces the pushed GetFLH index0 with FireAt's weapon index.
-    let flh_index = if rules.ares() {
+    // replaces the pushed GetFLH index0 with FireAt's weapon index. NPatch
+    // item 14 (#2944) adopts the same index for the beam's anchor.
+    let flh_index = if rules.ares() || rules.npatch_fixes() {
         fired_weapon.map_or(0, |(index, _)| index)
     } else {
         0
     };
-    let Some(source) = world.substrate.entities.get(source_id) else {
+    let Some(source) = entities.get(source_id) else {
         return;
     };
-    let Some(object) = world.interner.object_type(source.type_ref(), rules) else {
+    let Some(object) = interner.object_type(source.type_ref(), rules) else {
         return;
     };
     let from = super::fire_coord::fire_coordinate(
-        world,
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
         rules,
         &super::fire_coord::FireSource::of_entity(source),
         object,
         flh_index,
-        (source.seldom.weapon_burst.index() & 1) as u8,
+        source.seldom.weapon_burst.index(),
         Default::default(),
     )
     .coord;
     let owner = source.owner();
     let z_adjust = super::fire_coord::effect_z_adjust(
-        world,
+        terrain,
         source,
         from,
         super::fire_coord::EffectDepthProjection::ChangedY,
     );
-    let Some(to) = super::fire_coord::effect_target_coordinate(world, rules, target) else {
+    let Some(to) = super::fire_coord::effect_target_coordinate(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
+        rules,
+        target,
+    ) else {
         return;
     };
     // Ares TechnoClass_FireRadBeam2 (Ares.dll 10056080, hook 0x6FD79C)
@@ -143,9 +182,9 @@ pub(crate) fn create(
             rad_color,
         );
         emit(
-            world,
+            lifecycle_outputs,
             RadiationBeamBirth {
-                frame: world.session.binary_frame() as i32,
+                frame: binary_frame as i32,
                 from,
                 to,
                 z_adjust,
@@ -163,7 +202,16 @@ pub(crate) fn create(
         );
         return;
     }
-    create_endpoints(world, rules, from, to, z_adjust, mode, None);
+    create_endpoints(
+        lifecycle_outputs,
+        binary_frame,
+        rules,
+        from,
+        to,
+        z_adjust,
+        mode,
+        None,
+    );
 }
 
 /// 6FD752's mode colour: retained Rules.ChronoBeamColor for mode1, RadColor
@@ -178,19 +226,21 @@ fn mode_color(rules: &crate::rules::ruleset::RuleSet, mode: CopiedBeamMode) -> [
     }
 }
 
-fn emit(world: &mut crate::sim::world::Simulation, birth: RadiationBeamBirth) {
-    world
-        .lifecycle_outputs
-        .emit(crate::sim::world::LifecycleOutput::RadiationBeamCreated(
-            birth,
-        ));
+fn emit(
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    birth: RadiationBeamBirth,
+) {
+    lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::RadiationBeamCreated(
+        birth,
+    ));
 }
 
 /// Phobos `BulletExt::SimulatedFiringRadBeam`: the same copied modes0/1 with
 /// caller-supplied endpoints (the simulated child's source coordinate).
 /// `house` is `Some` when `Beam.IsHouseColor` takes that House's laser color.
 pub(crate) fn create_endpoints(
-    world: &mut crate::sim::world::Simulation,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
     from: ProjectileCoord,
     to: ProjectileCoord,
@@ -200,9 +250,9 @@ pub(crate) fn create_endpoints(
 ) {
     let color = mode_color(rules, mode);
     emit(
-        world,
+        lifecycle_outputs,
         RadiationBeamBirth {
-            frame: world.session.binary_frame() as i32,
+            frame: binary_frame as i32,
             from,
             to,
             z_adjust,
@@ -232,7 +282,13 @@ pub(crate) fn create_endpoints(
 /// stores 0.0, so RadBeam659EE0's travel term is always zero and the drawn
 /// rate is inert.
 pub(crate) fn erupted(
-    world: &mut crate::sim::world::Simulation,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    main_rng: &mut SimRng,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
     source_id: u64,
     weapon: &crate::rules::weapon_type::WeaponType,
@@ -250,12 +306,18 @@ pub(crate) fn erupted(
     let spread = M::ftol_i32_low_masked(M::load_f64(NativeF64Bits::from_bits(
         warhead.cell_spread_f64.to_bits(),
     )));
-    let Some(from) = super::world_fire::object_get_coords(world, source_id) else {
+    let Some(from) = super::world_fire::object_get_coords(
+        entities,
+        voxel_anims,
+        terrain_objects,
+        terrain,
+        source_id,
+    ) else {
         return;
     };
     let cell = [(from.x / 256) as i16, (from.y / 256) as i16];
     let (r, g, b) = rules.radiation.color;
-    let frame = world.session.binary_frame() as i32;
+    let frame = binary_frame as i32;
     for dx in -1_i32..=1 {
         for dy in -1_i32..=1 {
             if dx == 0 && dy == 0 {
@@ -263,13 +325,10 @@ pub(crate) fn erupted(
             }
             let x = cell[0].wrapping_add(dx.wrapping_mul(spread) as i16);
             let y = cell[1].wrapping_add(dy.wrapping_mul(spread) as i16);
-            let center = crate::sim::cell_rect::get_cellclass_fallback(
-                world.resolved_terrain.as_ref(),
-                i32::from(x),
-                i32::from(y),
-            )
-            .get_coords();
-            let main = &mut world.main_rng;
+            let center =
+                crate::sim::cell_rect::get_cellclass_fallback(terrain, i32::from(x), i32::from(y))
+                    .get_coords();
+            let main = &mut *main_rng;
             let to = ProjectileCoord::new(
                 center
                     .x
@@ -282,22 +341,20 @@ pub(crate) fn erupted(
             let duration = main.next_range_i32_inclusive(5, 20);
             let amplitude = main.next_range_i32_inclusive(100, 500);
             let _travel_rate = main.next_range_i32_inclusive(0, 20);
-            world
-                .lifecycle_outputs
-                .emit(crate::sim::world::LifecycleOutput::RadiationBeamCreated(
-                    RadiationBeamBirth {
-                        frame,
-                        from,
-                        to,
-                        z_adjust: 0,
-                        color: [r, g, b],
-                        house: None,
-                        house_color: BeamHouseColor::None,
-                        duration,
-                        amplitude: NativeF64Bits::from_bits(f64::from(amplitude).to_bits()),
-                        eruption: true,
-                    },
-                ));
+            lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::RadiationBeamCreated(
+                RadiationBeamBirth {
+                    frame,
+                    from,
+                    to,
+                    z_adjust: 0,
+                    color: [r, g, b],
+                    house: None,
+                    house_color: BeamHouseColor::None,
+                    duration,
+                    amplitude: NativeF64Bits::from_bits(f64::from(amplitude).to_bits()),
+                    eruption: true,
+                },
+            ));
         }
     }
 }

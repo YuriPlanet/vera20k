@@ -1,4 +1,4 @@
-//! The lobby's event stream (docs/lobby-protocol.md): one WebSocket at a time,
+//! The lobby's event stream (docs/en/lobby-protocol.md): one WebSocket at a time,
 //! read on its own thread, which hands each frame to the serial worker. The
 //! worker keeps the cursor and polls whenever no stream is up. The bearer goes
 //! only into the upgrade request's header.

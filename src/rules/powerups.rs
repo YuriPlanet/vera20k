@@ -146,7 +146,7 @@ impl PowerupTable {
 
     /// RulesClass::ReadPowerups673E80 reads against the AnimType registry at
     /// this physical pass. Unknown names store -1; missing tokens retain.
-    pub(crate) fn apply_pass(
+    pub fn apply_pass(
         &mut self,
         ini: &IniFile,
         mut find_animation: impl FnMut(&str) -> Option<usize>,
@@ -287,74 +287,6 @@ mod tests {
         );
     }
 
-    /// The stock section, parsed exactly. Weights are the selection authority,
-    /// so pin the whole vector and its total.
-    #[test]
-    fn stock_section_parses_the_verified_weight_vector() {
-        let parsed = table(
-            "[Powerups]\n\
-             Armor=10,ARMOR,yes,1.5\n\
-             Firepower=10,FIREPOWR,yes,2.0\n\
-             HealBase=10,HEALALL,yes\n\
-             Money=20,MONEY,yes,2000\n\
-             Reveal=10,REVEAL,yes\n\
-             Speed=10,SPEED,yes,1.2\n\
-             Veteran=20,VETERAN,yes,1\n\
-             Unit=20,<none>,no\n\
-             Invulnerability=0,ARMOR,yes,1.0\n\
-             IonStorm=0,<none>,yes\n\
-             Gas=0,<none>,yes,100\n\
-             Tiberium=0,<none>,no\n\
-             Pod=0,<none>,no\n\
-             Cloak=0,CLOAK,yes\n\
-             Darkness=0,SHROUDX,yes\n\
-             Explosion=0,<none>,yes,500\n\
-             ICBM=0,CHEMISLE,yes\n\
-             Napalm=0,<none>,no,600\n\
-             Squad=0,<none>,no\n",
-        );
-
-        assert_eq!(
-            parsed.weights,
-            [
-                20, 20, 10, 0, 0, 0, 0, 0, 10, 10, 10, 10, 0, 0, 20, 0, 0, 0, 0
-            ]
-        );
-        assert_eq!(parsed.weights.iter().sum::<i32>(), 110);
-
-        // `<none>` is the no-type sentinel; real names resolve immediately.
-        assert_eq!(parsed.animation_index(POWERUP_UNIT), -1);
-        assert_eq!(parsed.animation_index(POWERUP_MONEY), 0);
-        assert_eq!(parsed.animation_index(POWERUP_FIREPOWER), 2);
-
-        // Over-water eligibility, not an enable switch: Unit is weighted 20 and
-        // still drops on land, but is redirected to Money over water.
-        assert!(!parsed.over_water[POWERUP_UNIT]);
-        assert!(parsed.over_water[POWERUP_MONEY]);
-        assert!(!parsed.over_water[17], "Tiberium");
-        assert!(!parsed.over_water[POWERUP_SQUAD]);
-
-        assert_eq!(
-            f64::from_bits(parsed.magnitudes[POWERUP_MONEY].bits()),
-            2000.0
-        );
-        assert_eq!(f64::from_bits(parsed.magnitudes[POWERUP_ARMOR].bits()), 1.5);
-        assert_eq!(f64::from_bits(parsed.magnitudes[POWERUP_SPEED].bits()), 1.2);
-        assert_eq!(
-            f64::from_bits(parsed.magnitudes[POWERUP_VETERAN].bits()),
-            1.0
-        );
-        // Three-token rows never write a magnitude.
-        assert_eq!(
-            f64::from_bits(parsed.magnitudes[POWERUP_HEAL_BASE].bits()),
-            0.0
-        );
-        assert_eq!(
-            f64::from_bits(parsed.magnitudes[POWERUP_REVEAL].bits()),
-            0.0
-        );
-    }
-
     /// The percent branch scales by 0.01 and deliberately skips the trim the
     /// plain branch performs.
     #[test]
@@ -389,26 +321,6 @@ mod tests {
                 "{percent}%"
             );
         }
-    }
-
-    /// Token three recognises exactly two literals; anything else is inert.
-    #[test]
-    fn unrecognised_third_token_leaves_the_live_flag_untouched() {
-        let mut parsed = table("[Powerups]\nArmor=1,ARMOR,yes,1\n");
-        parsed.apply_pass(
-            &IniFile::from_str("[Powerups]\nArmor=1,ARMOR,true,1\n"),
-            find_animation,
-        );
-        assert!(
-            parsed.over_water[POWERUP_ARMOR],
-            "`true` is neither literal, so the `yes` from the earlier pass stands"
-        );
-
-        parsed.apply_pass(
-            &IniFile::from_str("[Powerups]\nArmor=1,ARMOR,no,1\n"),
-            find_animation,
-        );
-        assert!(!parsed.over_water[POWERUP_ARMOR]);
     }
 
     /// A missing token retains the prior index; an unknown name replaces it
@@ -446,49 +358,6 @@ mod tests {
         );
     }
 
-    /// `strtok` skips empty fields, so a doubled or leading comma shifts which
-    /// token feeds which slot.
-    #[test]
-    fn empty_fields_are_not_tokens() {
-        let parsed = table("[Powerups]\nMoney=20,,yes,2000\n");
-        assert_eq!(parsed.weights[POWERUP_MONEY], 20);
-        assert_eq!(
-            parsed.animation_index(POWERUP_MONEY),
-            10,
-            "the third field became the second token"
-        );
-        assert!(
-            !parsed.over_water[POWERUP_MONEY],
-            "`2000` is neither literal, so the flag keeps its default"
-        );
-        assert_eq!(
-            f64::from_bits(parsed.magnitudes[POWERUP_MONEY].bits()),
-            0.0,
-            "there is no fourth token"
-        );
-
-        let parsed = table("[Powerups]\nMoney=,20,MONEY\n");
-        assert_eq!(
-            parsed.weights[POWERUP_MONEY], 20,
-            "a leading delimiter is skipped, not treated as an empty first token"
-        );
-    }
-
-    /// `atof` accepts an exponent, but only with at least one digit after it.
-    #[test]
-    fn magnitude_accepts_exponent_notation() {
-        let parsed = table("[Powerups]\nGas=1,<none>,yes,1e3\nArmor=1,ARMOR,yes,2.5E-2\n");
-        assert_eq!(f64::from_bits(parsed.magnitudes[16].bits()), 1000.0);
-        assert_eq!(
-            f64::from_bits(parsed.magnitudes[POWERUP_ARMOR].bits()),
-            0.025
-        );
-
-        // A trailing `e` with no digits ends the prefix before it.
-        let parsed = table("[Powerups]\nGas=1,<none>,yes,7e\n");
-        assert_eq!(f64::from_bits(parsed.magnitudes[16].bits()), 7.0);
-    }
-
     /// `strtrim` strips bytes <= 0x20, which is not `str::trim`'s Unicode set.
     #[test]
     fn tokens_are_trimmed_with_the_native_ascii_rule() {
@@ -496,29 +365,5 @@ mod tests {
         assert_eq!(parsed.weights[POWERUP_MONEY], 20);
         assert_eq!(parsed.animation_index(POWERUP_MONEY), 0);
         assert_eq!(f64::from_bits(parsed.magnitudes[POWERUP_MONEY].bits()), 3.0);
-    }
-
-    /// Only the literal `<none>` is Find_Index's sentinel; a bare `NONE` is an
-    /// ordinary name that can resolve, including the absent row's default.
-    #[test]
-    fn only_angle_bracket_none_is_the_anim_sentinel() {
-        let parsed = table("[Powerups]\nMoney=1,<NONE>,yes\nArmor=1,none,yes\n");
-        assert_eq!(parsed.animation_index(POWERUP_MONEY), -1);
-        assert_eq!(parsed.animation_index(POWERUP_ARMOR), -1);
-        let mut parsed = PowerupTable::default();
-        parsed.apply_pass(
-            &IniFile::from_str("[Powerups]\nMoney=1,<NONE>,yes\nArmor=1,none,yes\n"),
-            |name| {
-                assert!(!name.eq_ignore_ascii_case("<none>"));
-                name.eq_ignore_ascii_case("none").then_some(5)
-            },
-        );
-        assert_eq!(parsed.animation_index(POWERUP_MONEY), -1);
-        assert_eq!(parsed.animation_index(POWERUP_ARMOR), 5);
-        assert_eq!(
-            parsed.animation_index(POWERUP_UNIT),
-            5,
-            "an absent row looks up its literal NONE default"
-        );
     }
 }

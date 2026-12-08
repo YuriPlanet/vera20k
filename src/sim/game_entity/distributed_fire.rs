@@ -18,10 +18,18 @@ pub(crate) struct DistributedFireCandidate {
     pub(crate) score: i32,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct DistributedFireState {
     candidates: Vec<DistributedFireCandidate>,
     history: Vec<Option<TargetKind>>,
+}
+
+impl crate::util::sparse::SparseDefault for DistributedFireState {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<DistributedFireState> =
+            std::sync::LazyLock::new(DistributedFireState::default);
+        &DEFAULT
+    }
 }
 
 impl DistributedFireState {
@@ -123,7 +131,7 @@ impl GameEntity {
     /// Raw saved vector headers have no element swizzles. Clear BEFORE strong
     /// reference restoration; mechanical serde/Clone does not call this.
     pub(crate) fn clear_distributed_fire_after_load(&mut self) {
-        self.seldom.distributed_fire = DistributedFireState::default();
+        self.seldom.distributed_fire = crate::util::sparse::Sparse::default();
     }
 
     /// Native CRC70C51A..70C599 includes paired order/scores and fired history.
@@ -147,6 +155,29 @@ mod tests {
     fn target(value: &Value) -> Option<TargetKind> {
         let id = value.as_u64().unwrap();
         (id != 0).then_some(TargetKind::Entity(id))
+    }
+
+    #[test]
+    fn sparse_distributed_fire_avoids_default_storage_and_roundtrips() {
+        let mut state = crate::util::sparse::Sparse::<DistributedFireState>::default();
+        assert!(!state.is_stored());
+        let bytes = crate::util::save_codec::serialize(&state).unwrap();
+        assert_eq!(
+            bytes,
+            crate::util::save_codec::serialize(&DistributedFireState::default()).unwrap()
+        );
+
+        state.candidates.push(DistributedFireCandidate {
+            target: Some(TargetKind::Entity(7)),
+            score: 3,
+        });
+        state.history.push(Some(TargetKind::Entity(7)));
+        assert!(state.is_stored());
+        let bytes = crate::util::save_codec::serialize(&state).unwrap();
+        let loaded: crate::util::sparse::Sparse<DistributedFireState> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(loaded.is_stored());
+        assert_eq!(*loaded, *state);
     }
 
     /// Full original selector plus bounded expiry tail. The six artificial

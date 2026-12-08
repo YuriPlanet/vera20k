@@ -6,20 +6,28 @@ use std::borrow::Cow;
 
 use anyhow::Result;
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
 use crate::app::frontend::movies_credits_render::family_list_hovered;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{CellRow, GuiStyle, paint_gui_into};
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::mods::Listed;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
 use crate::ui::mods_shell::{self, PAGE};
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
@@ -62,9 +70,9 @@ fn detail_lines(row: &Listed, in_use: bool) -> [Option<String>; 5] {
 
 /// The page's statics take their texts, written only on a change: the
 /// empty folder's hint and the selected row's lines, or none.
-fn sync_texts(frontend: &mut FrontendState, selected: Option<usize>) {
+fn sync_texts(frontend: &FrontendState, dialogs: &mut DialogController, selected: Option<usize>) {
     let dialog = PAGE.dialog;
-    let Some(root) = frontend.shell_controller.root_in(dialog) else {
+    let Some(root) = dialogs.root_in(dialog) else {
         return;
     };
     let mods = &frontend.mods;
@@ -79,7 +87,7 @@ fn sync_texts(frontend: &mut FrontendState, selected: Option<usize>) {
             }
         }
     }
-    let gui = frontend.shell_controller.gui_mut();
+    let gui = dialogs.gui_mut();
     let count = gui.tree().children(root).map_or(0, <[NodeId]>::len);
     for index in 0..count {
         let Some(child) = gui
@@ -118,53 +126,52 @@ fn mods_status_key(shell_controller: &DialogController) -> Option<&'static str> 
 }
 
 /// Paint the Mods page. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_mods_page(
+pub(crate) fn render_mods_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if !family_art_ready(
-        renderer,
-        frontend,
-        process_assets,
-        &persistence.options_profile,
-    ) {
+    if !family_art_ready(renderer, shell_art, process_assets, settings) {
         return Ok(false);
     }
-    let layout = crate::app::frontend::shell_layout::mods_layout(&renderer.gpu);
+    let layout =
+        crate::app::frontend::shell_layout::mods_layout(&renderer.gpu, shell_layout.wide());
     let (scale, dialog) = (layout.page.scale, PAGE.dialog);
     // Use This Mod is dark while the selection is nothing to change to, Check
     // Files while it is the original game.
     let mods = &frontend.mods;
-    let selected = family_list_selected(&frontend.shell_controller, dialog);
+    let selected = family_list_selected(dialogs, dialog);
     let enabled = [
         (mods_shell::USE, mods.switch_to(selected).is_some()),
         (mods_shell::CHECK, mods.picked_is_mod(selected)),
     ];
     let rect_of = |id| layout.rect_of(id);
-    let tree = page_tree(
-        &mut frontend.shell_controller,
-        dialog,
-        mods_shell::nodes,
-        rect_of,
-        &enabled,
-    );
+    let tree = page_tree(dialogs, dialog, mods_shell::nodes, rect_of, &enabled);
     // Android: the name dialog's widgets; the dialog itself is drawn after
     // the page, in `App::draw_name_dialog_over`.
     #[cfg(target_os = "android")]
-    crate::app::App::sync_name_dialog(&renderer.gpu, frontend);
-    sync_texts(frontend, selected);
-    let status =
-        |frontend: &FrontendState| mods_status_key(&frontend.shell_controller).map(str::to_owned);
+    crate::app::App::sync_name_dialog(&renderer.gpu, shell_art, frontend, dialogs);
+    sync_texts(frontend, dialogs, selected);
+    let status = |_: &FrontendState| mods_status_key(dialogs).map(str::to_owned);
     let kind = ShellSlideKind::Mods;
     let panel = page_panel_state(
+        shell_art,
         frontend,
-        process_assets,
+        strings,
         kind,
         true,
         status,
@@ -173,12 +180,17 @@ pub(crate) fn render_mods_page(
     // As for the movie list: the teardown slide repaints the dialog over its
     // children, and nothing draws them again before it is gone.
     let leaving = panel.leaving;
-    let mut frame = FamilyFrame::new("Mods Shell", &layout.page, panel, PAGE.title_key).on(
-        &frontend.shell_controller,
-        dialog,
-        &tree,
+    let mut frame = FamilyFrame::new("Mods Shell", &layout.page, panel, PAGE.title_key)
+        .on(dialogs, dialog, &tree);
+    let is_wide = layout.page.is_wide();
+    frame.backdrop = !is_wide;
+    frame.wide = main_menu::wide_still_draws(
+        renderer,
+        shell_art,
+        frontend,
+        &layout.page,
+        WidePage::Options,
     );
-    frame.backdrop = true;
     // Android: the name dialog is painted over the finished page, so the
     // page's pass must not draw the cursor under the dialog's art; the
     // dialog's own pass draws it last.
@@ -187,7 +199,7 @@ pub(crate) fn render_mods_page(
         frame.cursor = frontend.mods.name_dialog.is_none();
     }
     let mods = &frontend.mods;
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     let gui = controller.gui();
     if let Some(page) = mods.page.as_ref().filter(|_| !leaving)
         && let Some(node) = find_family_list(controller, dialog)
@@ -230,16 +242,21 @@ pub(crate) fn render_mods_page(
             ..Default::default()
         };
         // Without the control art none of it paints.
-        let atlas = frontend.skirmish_shell_chrome.as_ref();
+        let atlas = shell_art.skirmish_chrome();
         if let Some(atlas) = atlas {
             let over = &mut frame.over;
             paint_gui_into(
                 over,
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 Some(atlas),
                 gui,
                 node,
@@ -248,8 +265,14 @@ pub(crate) fn render_mods_page(
                 style,
             );
         }
-        frame.list_boxes.push((layout.list, geometry.scrollbar));
-        frame.list_boxes.push((layout.details, None));
+        if is_wide {
+            let grounds = [layout.list, layout.details];
+            let draw = main_menu::wide_grounds(shell_art, &grounds);
+            frame.under.extend(draw);
+        } else {
+            frame.list_boxes.push((layout.list, geometry.scrollbar));
+            frame.list_boxes.push((layout.details, None));
+        }
         if let Some(atlas) = atlas {
             frame.over.draw(Material::Controls, |details, _| {
                 crate::app::frontend::skirmish_shell_render::paint_list_frame(
@@ -267,9 +290,14 @@ pub(crate) fn render_mods_page(
                 over,
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 Some(atlas),
                 gui,
                 root,
@@ -282,10 +310,18 @@ pub(crate) fn render_mods_page(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        dialogs,
+        shell_layout,
         match_state,
-        process_assets,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -296,9 +332,17 @@ pub(crate) fn render_mods_page(
     crate::app::App::draw_name_dialog_over(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        dialogs,
+        shell_layout,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
+        saved_games,
         encoder,
         destination,
     );

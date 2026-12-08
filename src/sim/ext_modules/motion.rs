@@ -36,7 +36,7 @@
 //!    displaced by `displacement`. Without bit 0 the native Process runs
 //!    after the stop and the turn.
 //!
-//! The step ([`Simulation::module_ground_step`]): each axis of the
+//! The step ([`module_ground_step`]): each axis of the
 //! displacement is clamped to [`MAX_STEP`] leptons (as `ProjectileFrame`'s);
 //! a zero displacement holds the mover where it is. A step into another cell
 //! checks that cell only (not the cells crossed, as RFC 9's projectile
@@ -49,9 +49,9 @@
 //! height above the ground (SetHeight), marks it again (Mark(DOWN), which
 //! discovers the new cell for the owner), and, when the cell changed, ends
 //! the path queue (`Path[0] = -1`: the next native Process asks Find_Path
-//! from the new cell) and runs `Per_Cell_Process(2)` (crates, tiberium,
-//! mines and cell tags, the arrival arms; the Infantry form's bridge answer
-//! is passed on).
+//! from the new cell); then its caller ([`Simulation::module_locomotor_frame`])
+//! runs `Per_Cell_Process(2)` (crates, tiberium, mines and cell tags, the
+//! arrival arms; the Infantry form's bridge answer is passed on).
 //!
 //! `Push` (100035, code 1035): `cell` the direction (from the object toward
 //! that cell's center), `value` the distance in leptons (negative pushes
@@ -101,15 +101,40 @@ use vera20k_wasm_ext::Status;
 use vera20k_wasm_ext::decide::{EVENT_MOVE_FRAME, MoveStep};
 
 use super::ModuleEvent;
+use super::decide::DecideAsk;
 use super::projectiles::MAX_STEP;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::complete_pending_order;
+use crate::sim::movement::foot_current_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::track_process::TrackFamily;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 
 /// The longest `Push`, in leptons (eight cells).
@@ -219,21 +244,22 @@ pub(crate) struct ModuleFrame {
     pub(crate) bridge_state_changed: bool,
 }
 
-/// What [`Simulation::module_ground_step`] did.
+/// What [`module_ground_step`] did.
 struct Stepped {
     /// The mover moved (or held still on a zero step).
     moved: bool,
-    frame: ModuleFrame,
+    /// The step entered a new cell, whose `Per_Cell_Process(2)` the caller
+    /// runs next.
+    crossed: bool,
+}
+
+/// Whether [`Simulation::module_locomotor_frame`] can take any frame: a push
+/// runs or a `MoveFrame` decider exists. One test per Process.
+pub(crate) fn module_motion_active(triggers: &TriggerRuntime, ext_modules: &ExtModules) -> bool {
+    !ext_modules.motions.is_empty() || triggers.module_decides(EVENT_MOVE_FRAME)
 }
 
 impl Simulation {
-    /// Whether [`Self::module_locomotor_frame`] can take any frame: a push
-    /// runs or a `MoveFrame` decider exists. One test per Process.
-    pub(crate) fn module_motion_active(&self) -> bool {
-        !self.ext_modules.motions.is_empty()
-            || self.trigger_runtime.module_decides(EVENT_MOVE_FRAME)
-    }
-
     /// A push's step or `MoveFrame`'s answer for mover `id` at its
     /// locomotor's Process (module docs); `None` leaves the frame to the
     /// native Process.
@@ -261,134 +287,112 @@ impl Simulation {
             None => (0, None),
         };
         // Every Process entry completes a deferred destination setter first.
-        self.complete_pending_order(id, rules, effects);
-        if pushing {
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
+        let delta = if pushing {
             let Some(delta) = self.ext_modules.motions.next_push_step(id) else {
                 return Ok(None);
             };
-            let stepped = self.module_ground_step(id, delta, rules, registry, effects)?;
-            if !stepped.moved {
-                self.ext_modules.motions.end_push(id);
+            delta
+        } else {
+            let event = ModuleEvent {
+                other,
+                cell,
+                value: i64::from(moving),
+                at_subject: true,
+                ..ModuleEvent::new(EVENT_MOVE_FRAME, id)
+            };
+            let ask =
+                DecideAsk::new(event, 0, Some).with_area(MoveStep::default().to_bytes().to_vec());
+            let decided = self.decide(rules, ask);
+            if decided.answer.is_none() {
+                return Ok(None);
             }
-            return Ok(Some(stepped.frame));
-        }
-        let event = ModuleEvent {
-            other,
-            cell,
-            value: i64::from(moving),
-            at_subject: true,
-            ..ModuleEvent::new(EVENT_MOVE_FRAME, id)
-        };
-        let mut area = MoveStep::default().to_bytes().to_vec();
-        if self.decide_module_area(rules, &event, 0, &mut area).is_none() {
-            return Ok(None);
-        }
-        let Some(step) = MoveStep::from_bytes(&area) else {
-            return Ok(None);
-        };
-        if step.flags & MoveStep::STOP != 0 {
-            self.assign_null_destination(id, rules, registry, effects);
-        }
-        if step.flags & MoveStep::FACING != 0
-            && let Ok(facing) = u8::try_from(step.facing)
-        {
-            self.module_turn(id, facing);
-        }
-        if step.flags & MoveStep::MOVE == 0 {
-            return Ok(None);
-        }
-        let stepped = self.module_ground_step(id, step.displacement, rules, registry, effects)?;
-        Ok(Some(stepped.frame))
-    }
-
-    /// The locomotor's Do_Turn toward body facing `facing` (0..255);
-    /// false without a locomotor.
-    fn module_turn(&mut self, id: u64, facing: u8) -> bool {
-        let frame = self.session.binary_frame();
-        self.substrate.entities.get_mut(id).is_some_and(|entity| {
-            crate::sim::movement::locomotor_do_turn(entity, u16::from(facing) << 8, frame)
-        })
-    }
-
-    /// One module step of mover `id` by `delta` (module docs).
-    fn module_ground_step(
-        &mut self,
-        id: u64,
-        delta: [i32; 2],
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<Stepped, FrameAdvanceError> {
-        let stay = Stepped {
-            moved: false,
-            frame: ModuleFrame::default(),
-        };
-        let [dx, dy] = delta.map(|d| d.clamp(-MAX_STEP, MAX_STEP));
-        let Ok(from) = self.foot_current_coordinate(id) else {
-            return Ok(stay);
-        };
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(stay);
-        };
-        if dx == 0 && dy == 0 {
-            return Ok(Stepped {
-                moved: true,
-                frame: ModuleFrame::default(),
-            });
-        }
-        let height = crate::sim::movement::air_movement::current_fly_height(
-            entity,
-            self.resolved_terrain(),
-        );
-        let (on_bridge, marked) = (entity.on_bridge(), entity.lifecycle.cell_marked());
-        let to = DriveCoord {
-            x: from.x.saturating_add(dx),
-            y: from.y.saturating_add(dy),
-            z: from.z,
-        };
-        let to_cell = crate::sim::movement::coord_cell(to);
-        let crossing = crate::sim::movement::coord_cell(from) != to_cell;
-        if crossing {
-            let on_map = u16::try_from(to_cell.0)
-                .ok()
-                .zip(u16::try_from(to_cell.1).ok())
-                .is_some_and(|(x, y)| {
-                    self.resolved_terrain()
-                        .is_some_and(|terrain| terrain.cell(x, y).is_some())
-                });
-            if !on_map || on_bridge {
-                return Ok(stay);
+            let Some(step) = MoveStep::from_bytes(&decided.area) else {
+                return Ok(None);
+            };
+            if step.flags & MoveStep::STOP != 0 {
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
-            let entry = self.mover_can_enter(
-                id,
-                to_cell,
-                InfantryEntryArgs::REPAIR,
-                EntryQueryMode::CheckLocomotor,
-                rules,
-            );
-            if entry != Ok(0) {
-                return Ok(stay);
+            if step.flags & MoveStep::FACING != 0
+                && let Ok(facing) = u8::try_from(step.facing)
+            {
+                module_turn(
+                    &mut self.substrate.entities,
+                    self.session.binary_frame(),
+                    id,
+                    facing,
+                );
             }
-        }
-        if marked {
-            self.foot_mark_remove(id, rules, registry, effects);
-        }
-        crate::sim::movement::ground_pose::foot_set_location(
-            &mut self.substrate.entities,
-            id,
-            to,
-            rules,
+            if step.flags & MoveStep::MOVE == 0 {
+                return Ok(None);
+            }
+            step.displacement
+        };
+        let stepped = module_ground_step(
+            self.playfield_bounds(),
+            &mut self.substrate,
             &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.team_script_vm,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.power_states,
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            delta,
+            rules,
+            registry,
         );
-        Self::set_object_height_unmarked(&mut self.substrate, &self.resolved_terrain, id, height);
-        if marked {
-            self.foot_mark_put(id, rules, registry, effects);
-        }
         let mut frame = ModuleFrame::default();
-        if crossing {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.navigation.path_replay_mut().exhaust();
-            }
+        if stepped.crossed {
             frame.bridge_state_changed = self.per_cell_process(
                 id,
                 crate::sim::movement::PerCellReason::Arrival,
@@ -398,64 +402,232 @@ impl Simulation {
             )?;
             frame.per_cell_ran = true;
         }
-        Ok(Stepped { moved: true, frame })
-    }
-
-    /// `Push` on object `id` toward `cell` (module docs).
-    pub(crate) fn start_module_push(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        force: i64,
-        frames: i64,
-    ) -> Status {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Status::Gone;
-        };
-        if !module_mover(entity) || entity.active_chrono_warp().is_some() {
-            return Status::Refused;
-        }
-        if force == 0 {
+        // A step that stayed put (and so crossed nothing) ends the push.
+        if pushing && !stepped.moved {
             self.ext_modules.motions.end_push(id);
-            return Status::Ok;
         }
-        let Ok(from) = self.foot_current_coordinate(id) else {
-            return Status::Refused;
-        };
-        let dx = i64::from(cell.0) * 256 + 128 - i64::from(from.x);
-        let dy = i64::from(cell.1) * 256 + 128 - i64::from(from.y);
-        let length = isqrt((dx * dx + dy * dy) as u64) as i64;
-        if length == 0 {
-            return Status::Refused;
-        }
-        let distance = force.unsigned_abs().min(MAX_PUSH as u64) as i64 * force.signum();
-        let frames = match frames {
-            frames if frames > 0 => frames.min(MAX_PUSH_FRAMES),
-            _ => distance.unsigned_abs().div_ceil(PUSH_LEPTONS_PER_FRAME) as i64,
-        }
-        .clamp(1, MAX_PUSH_FRAMES);
-        let push = Push {
-            total: [dx, dy].map(|d| (d * distance / length) as i32),
-            frames: frames as u16,
-            done: 0,
-        };
-        self.ext_modules.motions.pushes.insert(id, push);
-        // A sleeping infantryman (`world::idle_sleep`) takes its turns again.
-        self.substrate.entities.wake(id);
-        Status::Ok
+        Ok(Some(frame))
     }
+}
 
-    /// `SetFacing` on object `id` (module docs).
-    pub(crate) fn module_set_facing(&mut self, id: u64, facing: u8) -> Status {
-        let live = match self.substrate.entities.get(id) {
-            None => return Status::Gone,
-            Some(entity) => entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo(),
+/// The locomotor's Do_Turn toward body facing `facing` (0..255);
+/// false without a locomotor.
+fn module_turn(entities: &mut EntityStore, binary_frame: u32, id: u64, facing: u8) -> bool {
+    let frame = binary_frame;
+    entities.get_mut(id).is_some_and(|entity| {
+        crate::sim::movement::locomotor_do_turn(entity, u16::from(facing) << 8, frame)
+    })
+}
+
+/// One module step of mover `id` by `delta` (module docs), up to the
+/// path queue's end; a step into another cell answers `crossed`, and the
+/// caller runs its `Per_Cell_Process(2)`.
+#[must_use = "run Per_Cell_Process(2) when crossed (per_cell_process)"]
+fn module_ground_step(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    power_states: &mut PowerStates,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    delta: [i32; 2],
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Stepped {
+    let stay = Stepped {
+        moved: false,
+        crossed: false,
+    };
+    let [dx, dy] = delta.map(|d| d.clamp(-MAX_STEP, MAX_STEP));
+    let Ok(from) = foot_current_coordinate(&substrate.entities, id) else {
+        return stay;
+    };
+    let Some(entity) = substrate.entities.get(id) else {
+        return stay;
+    };
+    if dx == 0 && dy == 0 {
+        return Stepped {
+            moved: true,
+            crossed: false,
         };
-        if live && self.module_turn(id, facing) {
-            Status::Ok
-        } else {
-            Status::Refused
+    }
+    let height = crate::sim::movement::air_movement::current_fly_height(
+        entity,
+        map.resolved_terrain.as_ref(),
+    );
+    let (on_bridge, marked) = (entity.on_bridge(), entity.lifecycle.cell_marked());
+    let to = DriveCoord {
+        x: from.x.saturating_add(dx),
+        y: from.y.saturating_add(dy),
+        z: from.z,
+    };
+    let to_cell = crate::sim::movement::coord_cell(to);
+    let crossing = crate::sim::movement::coord_cell(from) != to_cell;
+    if crossing {
+        let on_map = u16::try_from(to_cell.0)
+            .ok()
+            .zip(u16::try_from(to_cell.1).ok())
+            .is_some_and(|(x, y)| {
+                map.resolved_terrain
+                    .as_ref()
+                    .is_some_and(|terrain| terrain.cell(x, y).is_some())
+            });
+        if !on_map || on_bridge {
+            return stay;
         }
+        let entry = mover_can_enter(
+            playfield_bounds,
+            object_placement_scope.depth(),
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            id,
+            to_cell,
+            InfantryEntryArgs::REPAIR,
+            EntryQueryMode::CheckLocomotor,
+            rules,
+        );
+        if entry != Ok(0) {
+            return stay;
+        }
+    }
+    if marked {
+        foot_mark_remove(
+            playfield_bounds,
+            substrate,
+            interner,
+            lifecycle_test_events,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
+    }
+    crate::sim::movement::ground_pose::foot_set_location(
+        &mut substrate.entities,
+        id,
+        to,
+        rules,
+        interner,
+    );
+    Simulation::set_object_height_unmarked(substrate, &map.resolved_terrain, id, height);
+    if marked {
+        foot_mark_put(
+            playfield_bounds,
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            power_states,
+            triggers,
+            id,
+            rules,
+            registry,
+        );
+    }
+    if crossing && let Some(entity) = substrate.entities.get_mut(id) {
+        entity.navigation.path_replay_mut().exhaust();
+    }
+    Stepped {
+        moved: true,
+        crossed: crossing,
+    }
+}
+
+/// `Push` on object `id` toward `cell` (module docs).
+pub(crate) fn start_module_push(
+    entities: &mut EntityStore,
+    ext_modules: &mut ExtModules,
+    id: u64,
+    cell: (i16, i16),
+    force: i64,
+    frames: i64,
+) -> Status {
+    let Some(entity) = entities.get(id) else {
+        return Status::Gone;
+    };
+    if !module_mover(entity) || entity.active_chrono_warp().is_some() {
+        return Status::Refused;
+    }
+    if force == 0 {
+        ext_modules.motions.end_push(id);
+        return Status::Ok;
+    }
+    let Ok(from) = foot_current_coordinate(&*entities, id) else {
+        return Status::Refused;
+    };
+    let dx = i64::from(cell.0) * 256 + 128 - i64::from(from.x);
+    let dy = i64::from(cell.1) * 256 + 128 - i64::from(from.y);
+    let length = isqrt((dx * dx + dy * dy) as u64) as i64;
+    if length == 0 {
+        return Status::Refused;
+    }
+    let distance = force.unsigned_abs().min(MAX_PUSH as u64) as i64 * force.signum();
+    let frames = match frames {
+        frames if frames > 0 => frames.min(MAX_PUSH_FRAMES),
+        _ => distance.unsigned_abs().div_ceil(PUSH_LEPTONS_PER_FRAME) as i64,
+    }
+    .clamp(1, MAX_PUSH_FRAMES);
+    let push = Push {
+        total: [dx, dy].map(|d| (d * distance / length) as i32),
+        frames: frames as u16,
+        done: 0,
+    };
+    ext_modules.motions.pushes.insert(id, push);
+    // A sleeping infantryman (`world::idle_sleep`) takes its turns again.
+    entities.wake(id);
+    Status::Ok
+}
+
+/// `SetFacing` on object `id` (module docs).
+pub(crate) fn module_set_facing(
+    entities: &mut EntityStore,
+    binary_frame: u32,
+    id: u64,
+    facing: u8,
+) -> Status {
+    let live = match entities.get(id) {
+        None => return Status::Gone,
+        Some(entity) => entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo(),
+    };
+    if live && module_turn(entities, binary_frame, id, facing) {
+        Status::Ok
+    } else {
+        Status::Refused
     }
 }
 
@@ -475,7 +647,7 @@ fn isqrt(n: u64) -> u64 {
 }
 
 /// Push arithmetic the movement tests (`ext_modules_movement_tests`) check.
-#[cfg(test)]
+#[cfg(all(test, tests_sim_c_g))]
 pub(crate) mod tests_support {
     use super::*;
 

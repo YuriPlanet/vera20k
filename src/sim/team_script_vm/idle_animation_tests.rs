@@ -1,8 +1,11 @@
 //! Script13 -> Infantry521C60 -> shared Do_Action and Doing/Stage completion.
 
 use super::*;
+use crate::sim::movement::infantry_action::foot_play_idle_animation;
+use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_action::{DO_GUARD, DO_IDLE1, DO_IDLE2, DO_READY};
 use crate::sim::team_script_vm::packed_cell_tests::{frame, reload, scene};
+use crate::sim::world::rng_state;
 
 fn doing(sim: &Simulation, member: u64) -> i32 {
     sim.entities()
@@ -15,6 +18,7 @@ fn doing(sim: &Simulation, member: u64) -> i32 {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
     let Some((mut scene, team, member)) = scene("0=5,20\n1=13,1\n2=5,20", "E2", false, |_| {})
     else {
@@ -35,11 +39,11 @@ fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
     assert!(state.advance_pending());
     assert_eq!(doing(sim, member), DO_IDLE2);
     let actor = sim.entities().get(member).unwrap();
-    let stage = *actor.native_stage();
+    let stage = sim.entities().stage(member).unwrap();
     let idle_timer = actor.infantry.as_ref().unwrap().idle_action_timer();
     reload(&mut scene);
     let actor = scene.sim().entities().get(member).unwrap();
-    assert_eq!(*actor.native_stage(), stage);
+    assert_eq!(scene.sim().entities().stage(member).unwrap(), stage);
     assert_eq!(
         actor.infantry.as_ref().unwrap().idle_action_timer(),
         idle_timer
@@ -68,6 +72,7 @@ fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receivers() {
     use crate::sim::movement::infantry_action::DO_DOWN;
 
@@ -88,12 +93,43 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
             .interruptible
     );
     assert!(
-        sim.infantry_do_action(member, DO_DOWN, true, rules, &mut FrameEffects::default())
-            .unwrap()
+        infantry_do_action(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            member,
+            DO_DOWN,
+            true,
+            rules
+        )
+        .unwrap()
     );
     let actor = sim.entities().get(member).unwrap();
-    let prior = (actor.mission_leaf, *actor.native_stage(), actor.infantry);
-    let rng = sim.rng_state();
+    let prior = (
+        actor.mission_leaf,
+        sim.entities().stage(member).unwrap(),
+        actor.infantry,
+    );
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.team_run_action(
         team,
         TeamScriptAction {
@@ -107,21 +143,57 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
     );
     let actor = sim.entities().get(member).unwrap();
     assert_eq!(
-        (actor.mission_leaf, *actor.native_stage(), actor.infantry),
+        (
+            actor.mission_leaf,
+            sim.entities().stage(member).unwrap(),
+            actor.infantry
+        ),
         prior
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     assert!(sim.team_script_vm.team(team).unwrap().advance_pending());
     let owner = sim.interner.resolve(actor.owner()).to_owned();
     for (kind, x) in [("HTNK", 40), ("ORCA", 45)] {
         let id = sim.spawn_object(kind, &owner, x, 85, 0, rules).unwrap();
         let actor = sim.entities().get(id).unwrap();
-        let prior = (actor.mission_leaf, *actor.native_stage());
-        let rng = sim.rng_state();
-        sim.foot_play_idle_animation(id, 1, rules, &mut FrameEffects::default());
+        let prior = (actor.mission_leaf, sim.entities().stage(id).unwrap());
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+        foot_play_idle_animation(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.map,
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            id,
+            1,
+            rules,
+        );
+        sim.apply_call_follow_ups_for_test(rules);
         let actor = sim.entities().get(id).unwrap();
-        assert_eq!((actor.mission_leaf, *actor.native_stage()), prior);
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            (actor.mission_leaf, sim.entities().stage(id).unwrap()),
+            prior
+        );
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
     }
 }
 

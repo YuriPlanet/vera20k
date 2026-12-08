@@ -13,7 +13,7 @@ use crate::util::native_x87::NativeF64Bits;
 /// +1F9 Cloakable.Deployed, +1FC/+200 nullable Cloakable.Stages and +204
 /// SensorArray.Warn.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CloakPowerTypeRules {
+pub struct CloakPowerTypeRules {
     radar_jam_radius: i32,
     /// Ordered BuildingType IDs; duplicates survive the native vector read.
     powered_by: Vec<String>,
@@ -41,7 +41,7 @@ impl Default for CloakPowerTypeRules {
 impl CloakPowerTypeRules {
     /// The registry supplies the Find-only BuildingType vector read10010850
     /// of `PoweredBy`: a reached list replaces, a failed read retains.
-    pub(crate) fn read_pass(&mut self, section: &IniSection, powered_by: Option<Vec<String>>) {
+    pub fn read_pass(&mut self, section: &IniSection, powered_by: Option<Vec<String>>) {
         let _ares = crate::rules::ares_switch::ares_reads();
         // Valueable<int>1000A570.
         self.radar_jam_radius = section.read_ares_int("RadarJamRadius", self.radar_jam_radius);
@@ -56,31 +56,31 @@ impl CloakPowerTypeRules {
     }
 
     /// RadarJamRadius in cells; nonzero types run a JammerClass.
-    pub(crate) fn radar_jam_radius(&self) -> i32 {
+    pub fn radar_jam_radius(&self) -> i32 {
         self.radar_jam_radius
     }
 
     /// PoweredBy BuildingType IDs; nonempty types run a PoweredUnitClass.
-    pub(crate) fn powered_by(&self) -> &[String] {
+    pub fn powered_by(&self) -> &[String] {
         &self.powered_by
     }
 
     /// A Building cloaks itself only while online (CloakDisallowed10043A40).
-    pub(crate) fn cloak_powered(&self) -> bool {
+    pub fn cloak_powered(&self) -> bool {
         self.cloak_powered
     }
 
     /// Infantry cloaks itself only while deployed (CloakDisallowed10043A40).
-    pub(crate) fn cloak_deployed(&self) -> bool {
+    pub fn cloak_deployed(&self) -> bool {
         self.cloak_deployed
     }
 
     /// Cloakable.Stages, else `[General]CloakingStages`.
-    pub(crate) fn cloaking_stages(&self, general: i32) -> i32 {
+    pub fn cloaking_stages(&self, general: i32) -> i32 {
         self.cloak_stages.unwrap_or(general)
     }
 
-    pub(crate) fn sensor_array_warn(&self) -> bool {
+    pub fn sensor_array_warn(&self) -> bool {
         self.sensor_array_warn
     }
 }
@@ -120,7 +120,7 @@ impl Default for CloakPowerGlobalRules {
 
 impl CloakPowerGlobalRules {
     /// LoadBeforeTypeData1002AB60: Valueable<double>1000EB00 in AudioVisual.
-    pub(crate) fn read_before_type_data(&mut self, pass: &IniFile) {
+    pub fn read_before_type_data(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         let Some(section) = pass.section("AudioVisual") else {
             return;
@@ -154,7 +154,7 @@ impl CloakPowerGlobalRules {
     }
 
     /// CloakHeight, else `[General]HoverHeight` (CloakDisallowed10043A40).
-    pub(crate) fn cloak_height(&self, hover_height: i32) -> i32 {
+    pub fn cloak_height(&self, hover_height: i32) -> i32 {
         self.cloak_height.unwrap_or(hover_height)
     }
 

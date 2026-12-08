@@ -75,16 +75,16 @@ mod tests;
 pub(crate) use allocated_order::{AllocatedCellOrder, ROW_NEIGHBORS};
 pub(crate) use bridge_flags::RealCellBridgeFlags0x1180;
 pub use build::OverlayLoadSource;
-pub(crate) use build::cliff_back_normal_reclass_applies;
 pub use build::map_tiles_exist;
 pub use build::{AuthoredTerrainFill, RadarColorMetadata, current_tile_permissions};
 use build::{presentation_tile_parts, wheel_speed_at_or_below_one_percent};
 pub(crate) use cell_recalc::{
     AutomaticTubeAllocation, AutomaticTubeRequest, LoadCellRecalcEffects, LoadCellRecalcError,
-    LoadCellRecalcOutcome, LoadCellRecalcState, is_behind_cliff,
+    LoadCellRecalcOutcome, LoadCellRecalcState, is_behind_cliff, recalc_land_decision,
 };
 use cliffs::DestroyableCliffCatalog;
 pub(crate) use ice::IceTiles;
+pub(crate) use native_cell::DetachedRun;
 pub(crate) use native_cell::SavedSharedCellDummy;
 pub(crate) use native_cell::{
     CellClassProjectionView, NativeAllocatedCellCursor, NativeLocalCellCursor,
@@ -99,6 +99,7 @@ pub use tests::{
     install_bridge_query_test_catalog, install_clear_test_catalog,
     install_no_registered_tiles_test_catalog, install_ordinary_repair_test_catalog,
     install_tunnel_repair_test_catalog, install_water_repair_test_catalog,
+    install_water_repair_test_catalog_with_rules,
 };
 pub(crate) use tubes::NativeTubeRegistryBindError;
 
@@ -792,6 +793,98 @@ impl LevelSpan {
     }
 }
 
+/// Global input-version stamp for [`TrackRecalcClean`]. Per-cell overlay and
+/// structure/path/zone freshness are validated directly per cell so mining ore
+/// or building a structure on one cell never invalidates the rest of the map.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TrackRecalcStamp {
+    pub(crate) playfield_bounds: Option<PlayfieldBounds>,
+    pub(crate) terrain_writes: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TrackRecalcCleanEntry {
+    epoch: u32,
+    overlay_identity: i16,
+    overlay_state: u8,
+}
+
+/// Transient per-cell memo of cells already reconciled as fixed points by
+/// `recalculate_track_cell` under `stamp` and the cell's finalized overlay.
+/// Never serialized or hashed; cleared on clone or when `stamp` changes.
+#[derive(Debug, Default)]
+struct TrackRecalcClean {
+    stamp: Option<TrackRecalcStamp>,
+    epoch: u32,
+    entries: Vec<TrackRecalcCleanEntry>,
+}
+
+impl Clone for TrackRecalcClean {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl TrackRecalcClean {
+    #[inline]
+    fn clear(&mut self) {
+        self.stamp = None;
+    }
+
+    #[inline]
+    fn is_clean(
+        &self,
+        stamp: TrackRecalcStamp,
+        index: usize,
+        overlay: FinalizedOverlayCell,
+    ) -> bool {
+        if self.stamp != Some(stamp) || self.epoch == 0 {
+            return false;
+        }
+        let Ok(identity) = i16::try_from(overlay.identity()) else {
+            return false;
+        };
+        self.entries.get(index).is_some_and(|entry| {
+            entry.epoch == self.epoch
+                && entry.overlay_identity == identity
+                && entry.overlay_state == overlay.state()
+        })
+    }
+
+    fn mark_clean(
+        &mut self,
+        stamp: TrackRecalcStamp,
+        index: usize,
+        total_cells: usize,
+        overlay: FinalizedOverlayCell,
+    ) {
+        let Ok(identity) = i16::try_from(overlay.identity()) else {
+            return;
+        };
+        if self.stamp != Some(stamp) {
+            if self.entries.len() < total_cells {
+                self.entries
+                    .resize(total_cells, TrackRecalcCleanEntry::default());
+            }
+            if self.epoch == u32::MAX {
+                self.entries.fill(TrackRecalcCleanEntry::default());
+                self.epoch = 1;
+            } else {
+                self.epoch += 1;
+            }
+            self.stamp = Some(stamp);
+        } else if index >= self.entries.len() {
+            self.entries
+                .resize(index + 1, TrackRecalcCleanEntry::default());
+        }
+        self.entries[index] = TrackRecalcCleanEntry {
+            epoch: self.epoch,
+            overlay_identity: identity,
+            overlay_state: overlay.state(),
+        };
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedTerrainGrid {
     width: u16,
@@ -834,6 +927,15 @@ pub struct ResolvedTerrainGrid {
     /// input) goes through `cell_mut`. A bump without a change only costs a
     /// rebuild.
     mutation_epoch: u64,
+    /// Transient memo of cells whose `recalculate_track_cell` is already clean
+    /// for the current map/overlay/structure/navigation stamp.
+    track_recalc_clean: TrackRecalcClean,
+    /// `true` after [`Self::restore_user_loaded_land`] cleared every cell's
+    /// `zone_type` (`Cell+0x4C`) to `zone_class::GROUND` to mirror native
+    /// `CellClass::Load` (`0x00483A12`). Later full zone rebuilds must consume
+    /// `ZoneGrid`'s retained `Map+0x68` movement classes rather than
+    /// re-scanning cleared `Cell+0x4C` bytes.
+    zone_types_cleared_by_user_load: bool,
     /// Production-only membership for native Size-diamond CellClass slots.
     /// `None` keeps synthetic/from_cells grids rectangular for focused tests.
     native_allocated: Option<crate::util::synced::Synced<Vec<bool>>>,
@@ -1177,7 +1279,7 @@ impl ResolvedTerrainGrid {
     }
 
     /// Bring `mirror`, the presentation copy of the live grid, up to this
-    /// one (docs/sim-thread.md): the cell chunks and per-cell tables written
+    /// one (docs/en/sim-thread.md): the cell chunks and per-cell tables written
     /// since the last sync, and the rest whole. The copy keeps a Dummy of
     /// its own, a copy of this grid's, which the simulation stamps.
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
@@ -1257,6 +1359,8 @@ impl ResolvedTerrainGrid {
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy: SharedCellDummy::fresh(),
             mutation_epoch: 0,
+            track_recalc_clean: TrackRecalcClean::default(),
+            zone_types_cleared_by_user_load: false,
             native_allocated: None,
             radar_color_valid: radar_color_valid.into(),
             damaged_radar_metadata: damaged_radar_metadata.into(),
@@ -1615,6 +1719,42 @@ impl ResolvedTerrainGrid {
     /// Epoch of mutable cell access; see the field note.
     pub fn mutation_epoch(&self) -> u64 {
         self.mutation_epoch
+    }
+
+    /// Monotonic counter bumped whenever any terrain cell chunk is written.
+    pub(crate) fn cells_writes(&self) -> u64 {
+        self.cells.writes()
+    }
+
+    /// Whether this terrain grid has a resident bridge recalc catalog loaded.
+    #[inline]
+    pub(crate) fn has_bridge_recalc_catalog(&self) -> bool {
+        self.bridge_recalc_catalog.is_some()
+    }
+
+    /// Whether `recalculate_track_cell` has already reconciled `index` as a
+    /// fixed point for `stamp` and `overlay`.
+    #[inline]
+    pub(crate) fn is_track_recalc_clean(
+        &self,
+        stamp: TrackRecalcStamp,
+        index: usize,
+        overlay: FinalizedOverlayCell,
+    ) -> bool {
+        self.track_recalc_clean.is_clean(stamp, index, overlay)
+    }
+
+    /// Record `index` as clean for `stamp` and `overlay` after a fixed-point
+    /// `recalculate_track_cell`.
+    pub(crate) fn mark_track_recalc_clean(
+        &mut self,
+        stamp: TrackRecalcStamp,
+        index: usize,
+        overlay: FinalizedOverlayCell,
+    ) {
+        let len = self.cells.len();
+        self.track_recalc_clean
+            .mark_clean(stamp, index, len, overlay);
     }
 
     pub(crate) fn apply_dynamic_cell_state(

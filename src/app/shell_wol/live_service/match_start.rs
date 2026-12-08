@@ -9,23 +9,27 @@ use super::{
 };
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupEvent;
 use crate::app::shell_network_setup::campaign_room;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::app::{AppState, PlatformState};
 use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
 use crate::net::udp::{LanUdpTransport, UdpBindConfig};
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 use anyhow::{Result, anyhow, ensure};
 use serde_json::json;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use winit::window::Window;
 
 /// The agreed timing is known and the current grant is fresh: leave the online
 /// barriers for the loading that follows `Negotiated`.
@@ -43,7 +47,7 @@ pub(super) fn enter_timed_start(
         service.relay_renewal_due = Some(now_ms);
     }
     // A new match: no earlier one's result may stand for it.
-    crate::app::App::clear_match_result(&mut state.frontend);
+    state.external_launch.clear_result();
     crate::app::lan_service::apply_online_timing(&mut state.match_state, pings)?;
     let count = state
         .match_state
@@ -87,9 +91,15 @@ pub(super) fn begin_start(
                 .is_some_and(|request| request.submitted_request.is_some()),
         "host start was not submitted for this preparation"
     );
+    ensure!(
+        start.official_ruleset.is_some()
+            && start.official_ruleset.as_ref() == state.match_state.session.official_ruleset()
+            && state.match_state.session.verified_room_inis().is_some(),
+        StartDataMismatch("official online rules differ")
+    );
     let agreement = local_agreement(
         &state.frontend,
-        state.platform.game_config.as_ref(),
+        state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
         service.revision,
@@ -189,15 +199,21 @@ pub(super) fn begin_start(
     )
 }
 
-/// The lobby's `watch_started` (docs/lobby-protocol.md "Watching"): this
+/// The lobby's `watch_started` (docs/en/lobby-protocol.md "Watching"): this
 /// game sets up the start every player's game set up, standing in the seat
 /// [`followed_user`] picks. The match's map then arrives as a guest's would,
 /// and [`poll_watch`] asks the relay to let this game in.
 pub(super) fn prepare_watch(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     started: wire::WatchStarted,
 ) -> Result<WatchStart> {
@@ -227,6 +243,7 @@ pub(super) fn prepare_watch(
     let speed = options.launch.options.game_speed;
     crate::app::shell_network_setup::install_watch_setup(
         frontend,
+        shell_layout,
         match_state,
         options,
         crate::app::match_runtime::session::NetworkRoom {
@@ -234,12 +251,27 @@ pub(super) fn prepare_watch(
             clan: false,
         },
     )?;
+    match_state
+        .session
+        .select_official_ruleset(started.official_ruleset)?;
     match_state.session.canonicalize_online_roster(&names)?;
     if let Some(room) = room {
         match_state
             .session
             .accept_campaign_room(Some(room), speed)?;
-        campaign_room::report_local_files(renderer, frontend, match_state, process_assets, true)?;
+        campaign_room::report_local_files(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            true,
+        )?;
     }
     Ok(WatchStart {
         version: started.version,
@@ -311,7 +343,7 @@ pub(super) fn poll_watch(state: &mut AppState, service: &mut LiveService) -> Res
     let start = watching.start.take().expect("checked start");
     let match_id = watching.match_id.clone();
     let agreement = crate::app::shell_network_setup::agreement::local(
-        state.platform.game_config.as_ref(),
+        state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
     )?;
@@ -341,27 +373,48 @@ pub(super) fn poll_watch(state: &mut AppState, service: &mut LiveService) -> Res
 /// A watch that could not begin: the lobby frees its place, the setup and
 /// any relay route close, and the lobby says why.
 pub(super) fn fail_watch(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
-    window: &Window,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     service: &mut LiveService,
     key: &str,
 ) {
-    cancel_watch_start(frontend, window, match_state, service);
-    super::lobby::watch_failed(frontend, process_assets, key);
+    cancel_watch_start(
+        shell_art,
+        frontend,
+        shell_layout,
+        maps,
+        window,
+        match_state,
+        service,
+    );
+    super::lobby::watch_failed(frontend, dialogs, strings, key);
 }
 
 pub(super) fn cancel_watch_start(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
-    window: &Window,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     service: &mut LiveService,
 ) {
     service.stop_watching();
     end_room(frontend, window, match_state, service);
     if match_state.session.network_setup().is_some() || frontend.network_setup_protocol.is_some() {
-        crate::app::shell_network_setup::abandon_for_wol_runner(frontend, match_state);
+        crate::app::shell_network_setup::abandon_for_wol_runner(
+            shell_art,
+            frontend,
+            shell_layout,
+            maps,
+            match_state,
+        );
     }
 }
 
@@ -472,15 +525,45 @@ pub(super) fn bind_relay_roster(
     session.set_network_start_seed(seed)
 }
 
-/// Enter the match an external launcher formed (docs/spawn.md): the online
+/// Enter the match an external launcher formed (docs/en/spawn.md): the online
 /// visit and setup the lobby path holds right after `game_started`, with the
 /// launcher's session, grant and seed. Everything after it is the lobby's.
+/// A room's launch (`[Relay] Room`) plays its official rules first, and
+/// `expected` holds its `ExpectedRulesDigest` to them.
 pub(crate) fn begin_spawned_match(
     state: &mut AppState,
     launch: crate::skirmish_launch::SkirmishLaunchSession,
     relay: crate::app::frontend::cncnet_spawn::RelaySpawn,
     seed: u32,
+    expected: &crate::app::frontend::cncnet_spawn::SpawnExpectations,
 ) -> Result<()> {
+    let users: Vec<_> = launch
+        .humans
+        .iter()
+        .enumerate()
+        .map(|(source, human)| (human.name.clone(), u32::from(source == 0)))
+        .collect();
+    let host_name = users[0].0.clone();
+    crate::app::shell_network_setup::install_external_setup(
+        state.config.game_config(),
+        &mut state.frontend,
+        &state.shell_layout,
+        &mut state.match_state,
+        &state.process_assets,
+        launch,
+        crate::app::match_runtime::session::NetworkReturnContext::Wol,
+        relay.room.as_ref().and_then(|room| room.map_name()),
+    )?;
+    // Refused before the lobby hears from this game, as a launch file is.
+    if let Some(room) = &relay.room {
+        play_room_rules(
+            state.config.game_config(),
+            &mut state.match_state.session,
+            &mut state.process_assets,
+            room,
+            expected,
+        )?;
+    }
     let mut service = LiveService::open(Some(&relay.service_url))?;
     service.spawned = true;
     service.relay_timeout = relay.admission_timeout;
@@ -489,12 +572,12 @@ pub(crate) fn begin_spawned_match(
         (Some(resume.pings), Some(resume.cursor))
     });
     if relay.watch {
-        // docs/spawn.md "Watching": the match is under way, so the relay's
+        // docs/en/spawn.md "Watching": the match is under way, so the relay's
         // admission is the start, as a lobby watcher's (`poll_watch`). The
         // timing vector only sets retry timing, which a watcher's sends
         // never use; no ping is measured or reported.
         service.spawned_watch = Some(relay.match_id.clone());
-        resume_pings = Some(vec![0; launch.humans.len()]);
+        resume_pings = Some(vec![0; users.len()]);
         // The lobby grants a watch once the match plays, which can be
         // before its players loaded and the relay journals it: until then
         // the relay leaves a watcher's CONFIRM unanswered and the handshake
@@ -506,25 +589,11 @@ pub(crate) fn begin_spawned_match(
         .requests
         .send(http::Request::AdoptSession {
             token: relay.token,
+            cursor: relay.cursor,
             resume: resume_cursor.map(|cursor| (relay.match_id.clone(), cursor)),
             watch: relay.watch,
         })
         .map_err(|_| anyhow!("the match service worker stopped"))?;
-    let users: Vec<_> = launch
-        .humans
-        .iter()
-        .enumerate()
-        .map(|(source, human)| (human.name.clone(), u32::from(source == 0)))
-        .collect();
-    let host_name = users[0].0.clone();
-    crate::app::shell_network_setup::install_external_setup(
-        state.platform.game_config.as_ref(),
-        &mut state.frontend,
-        &mut state.match_state,
-        &state.process_assets,
-        launch,
-        crate::app::match_runtime::session::NetworkReturnContext::Wol,
-    )?;
     let mut visit = super::WolVisit::open(false);
     visit.provider = WolProvider::Online;
     visit.page = super::WolPage::Backdrop { wait: None };
@@ -548,6 +617,39 @@ pub(crate) fn begin_spawned_match(
     // take its place while the process exits.
     put_service(&mut state.frontend, service);
     admitted
+}
+
+/// docs/en/spawn.md "Online rooms": the official rules the room pinned, from
+/// this installation or the files the launcher's probe fetched, then this
+/// game's agreement under them, which the room's other players report too.
+fn play_room_rules(
+    config: Option<&crate::util::config::GameConfig>,
+    session: &mut crate::app::match_runtime::session::MatchSession,
+    process_assets: &mut crate::app::process_assets::ProcessAssets,
+    room: &crate::app::spawn_room::SpawnRoom,
+    expected: &crate::app::frontend::cncnet_spawn::SpawnExpectations,
+) -> Result<()> {
+    let cache = crate::app::spawn_room::official_rules_cache(config);
+    let pin = &room.official_ruleset;
+    ensure!(
+        crate::app::spawn_room::take_official_rules(
+            session,
+            process_assets,
+            cache.as_deref(),
+            pin.clone(),
+        )?,
+        "this computer lacks the room's official rules {}: the probe fetches them (--room with --service-url)",
+        pin.version
+    );
+    let agreement =
+        crate::app::shell_network_setup::agreement::local(config, session, process_assets)?;
+    log::info!(
+        "Room rules: official {} {}, rules digest {}",
+        pin.version,
+        pin.source_sha256,
+        agreement.rules_digest
+    );
+    expected.rules_mismatch(|| Ok(agreement.rules_digest))
 }
 
 /// Browser engine exit: retire the external launch's online visit through
@@ -590,14 +692,19 @@ pub(super) fn poll_spawned_exit(
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
+    external_launch: &crate::app::external_launch::ExternalLaunch,
     service: &mut LiveService,
 ) {
-    let result = crate::app::App::match_result(frontend)
-        .unwrap_or(crate::app::cncnet::ExternalMatchResult::Quit);
-    let opponents_left = frontend.external_progress.opponents_left;
+    let result = external_launch
+        .result()
+        .unwrap_or(crate::app::external_launch::ExternalMatchResult::Quit);
+    let opponents_left = external_launch.progress().opponents_left;
     let Some(spawned) = spawned_visit_mut(frontend.wol.as_mut()) else {
         return;
     };
@@ -608,7 +715,7 @@ pub(super) fn poll_spawned_exit(
     if !std::mem::replace(&mut spawned.cleanup_begun, true) {
         if service.spawned_watch.is_some() {
             // A watch is no match of this player's: it finishes and leaves
-            // nothing (docs/spawn.md "Watching").
+            // nothing (docs/en/spawn.md "Watching").
         } else if service.match_id.is_some() {
             service.finish_result = Some(result.as_str());
             service.finish_opponents_left = opponents_left;
@@ -625,9 +732,12 @@ pub(super) fn poll_spawned_exit(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
         );
     }
 }
@@ -647,15 +757,23 @@ fn enter_restored_start(
     }
     match start {
         Ok(()) => {
-            super::lobby::watch_admitted(&mut state.frontend, &mut state.match_state.session);
+            super::lobby::watch_admitted(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &mut state.match_state.session,
+            );
         }
         Err(error) => {
             log::warn!("Could not start the watched match: {error:#}");
             fail_watch(
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 service,
                 "VERA:WatchCouldNotStart",
             );

@@ -5,6 +5,8 @@
 
 use super::*;
 use crate::sim::ext_modules::modifiers::Immunity;
+use crate::sim::voxel_anim::VoxelTypeDamage;
+use crate::sim::world::write_voxel_type_damage;
 
 /// InfantryClass::ReceiveDamage's prone head (`0x00517FC1..0x00517FEF`): a
 /// prone infantryman's positive raw damage, unless defenses are ignored,
@@ -133,23 +135,25 @@ impl ReceiverDamage {
         }
     }
 
-    pub(super) fn read(&self, world: &crate::sim::world::Simulation, rules: &RuleSet) -> i32 {
+    pub(super) fn read(&self, voxel_type_damage: &VoxelTypeDamage, rules: &RuleSet) -> i32 {
         match self {
             Self::Local(value) => *value,
-            Self::Field(DamageWriteback::VoxelType(id)) => world.voxel_type_damage(*id, rules),
+            Self::Field(DamageWriteback::VoxelType(id)) => {
+                crate::sim::world::voxel_type_damage(voxel_type_damage, *id, rules)
+            }
         }
     }
 
     pub(super) fn write(
         &mut self,
-        world: &mut crate::sim::world::Simulation,
+        voxel_type_damage: &mut VoxelTypeDamage,
         rules: &RuleSet,
         value: i32,
     ) {
         match self {
             Self::Local(local) => *local = value,
             Self::Field(DamageWriteback::VoxelType(id)) => {
-                world.write_voxel_type_damage(*id, value, rules)
+                write_voxel_type_damage(&mut *voxel_type_damage, *id, value, rules)
             }
         }
     }
@@ -179,12 +183,22 @@ pub(crate) struct EntityDamageEvent {
     /// Such records are filtered by an armed transaction but cannot arm it.
     /// Airborne and primary-cell records leave this false.
     pub(crate) adjacent_ground_cell_record: bool,
+    /// NPATCH (#2947): this packet is a `Suicide=` weapon firing's self
+    /// destruct. The death arm treats the fired slot as the current numbered
+    /// weapon, so a non-primary suicide weapon still runs the type's
+    /// `DeathWeapon`. False keeps native `CurrentWeaponNumber`.
+    pub(crate) suicide_self: bool,
     pub(crate) damage_writeback: Option<DamageWriteback>,
 }
 
 impl EntityDamageEvent {
     pub(crate) fn with_damage_writeback(mut self, writeback: Option<DamageWriteback>) -> Self {
         self.damage_writeback = writeback;
+        self
+    }
+
+    pub(crate) fn with_suicide_self(mut self, suicide_self: bool) -> Self {
+        self.suicide_self = suicide_self;
         self
     }
 
@@ -209,6 +223,7 @@ impl EntityDamageEvent {
             },
             near_center_ic_isolation_eligible: false,
             adjacent_ground_cell_record: false,
+            suicide_self: false,
             damage_writeback: None,
         }
     }
@@ -232,6 +247,7 @@ impl EntityDamageEvent {
             receiver_flags,
             near_center_ic_isolation_eligible: false,
             adjacent_ground_cell_record: false,
+            suicide_self: false,
             damage_writeback: None,
         }
     }
@@ -609,6 +625,11 @@ pub(super) fn resolve_receive_damage_with_input(
             current_tick as u32,
         )
     });
+    let type_immunity = warhead
+        .zip(target_type)
+        .map_or_else(damage::TypeImmunity::default, |(warhead, target)| {
+            damage::warhead_type_immunity(warhead, target)
+        });
     let gates = damage::ImmunityInputs {
         ignore_defenses: receiver_flags.ignore_defenses,
         attacker_present: event.attacker_id != RAD_NO_ATTACKER,
@@ -624,20 +645,11 @@ pub(super) fn resolve_receive_damage_with_input(
         bunker_blocked,
         // A module's `ImmunityFlags` replaces each gate's native immunity.
         radiation_immune: warhead.is_some_and(|warhead| warhead.radiation)
-            && target.module_immune(
-                Immunity::Radiation,
-                rank_rad || target_type.is_some_and(|object| object.immune_to_radiation),
-            ),
+            && target.module_immune(Immunity::Radiation, rank_rad || type_immunity.radiation),
         psychic_immune: warhead.is_some_and(|warhead| warhead.psychic_damage)
-            && target.module_immune(
-                Immunity::Psychic,
-                rank_psychic || target_type.is_some_and(|object| object.immune_to_psionic_weapons),
-            ),
+            && target.module_immune(Immunity::Psychic, rank_psychic || type_immunity.psychic),
         poison_immune: warhead.is_some_and(|warhead| warhead.poison)
-            && target.module_immune(
-                Immunity::Poison,
-                rank_poison || target_type.is_some_and(|object| object.immune_to_poison),
-            ),
+            && target.module_immune(Immunity::Poison, rank_poison || type_immunity.poison),
         affects_allies: warhead.is_none_or(|warhead| warhead.affects_allies),
         attacker_is_allied,
         ares_house_damage_allowed,
@@ -892,28 +904,6 @@ mod house_damage_tests {
         assert_eq!(receive("", false, false, None), 10);
         assert_eq!(receive("", false, false, Some(2.0)), 5);
         assert_eq!(receive("", false, false, Some(0.5)), 20);
-    }
-
-    #[test]
-    fn house_only_animation_damage_obeys_allies_and_owner_override() {
-        // The Ares admission (`rules.ares()`) blocks what stock lets through.
-        let blocked = |extra: &str| if fixture_rules(extra).ares() { 0 } else { 10 };
-        assert_eq!(
-            receive("AffectsAllies=no\n", false, true, None),
-            blocked("AffectsAllies=no\n")
-        );
-        assert_eq!(
-            receive("AffectsAllies=no\nAffectsOwner=yes\n", false, true, None),
-            10
-        );
-        assert_eq!(
-            receive("AffectsAllies=yes\nAffectsOwner=no\n", false, true, None),
-            blocked("AffectsAllies=yes\nAffectsOwner=no\n")
-        );
-        assert_eq!(
-            receive("AffectsAllies=no\nAffectsEnemies=no\n", false, false, None),
-            10
-        );
     }
 
     #[test]

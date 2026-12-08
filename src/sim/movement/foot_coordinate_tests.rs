@@ -118,7 +118,7 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
             _ => unreachable!(),
         };
         let mut sim = Simulation::new();
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
         let mut e = entity(
             1,
             kind,
@@ -143,7 +143,7 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
                 tube[0].as_i64().unwrap() as u16,
                 tube[1].as_i64().unwrap() as u16,
             );
-            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+            sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
                 1,
                 1,
                 vec![],
@@ -157,7 +157,12 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
         }
         sim.substrate.entities.insert(e);
         assert_eq!(
-            sim.foot_navigation_coordinate(1).unwrap(),
+            foot_navigation_coordinate(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                1
+            )
+            .unwrap(),
             coord(&row["coordinate"]),
             "{input}"
         );
@@ -165,7 +170,7 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
-        if let Some(terrain) = sim.resolved_terrain.as_ref() {
+        if let Some(terrain) = sim.map.resolved_terrain.as_ref() {
             // Tube descriptors belong to the immutable map, rehydrated through
             // the production cache rebuild. Only the Foot transit state is saved.
             restored.rebuild_caches_after_load(
@@ -175,7 +180,12 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
             );
         }
         assert_eq!(
-            restored.foot_navigation_coordinate(1).unwrap(),
+            foot_navigation_coordinate(
+                &restored.substrate.entities,
+                restored.map.resolved_terrain.as_ref(),
+                1
+            )
+            .unwrap(),
             coord(&row["coordinate"]),
             "restored {input}"
         );
@@ -185,7 +195,12 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
             e.lifecycle.set_in_limbo_for_test(true);
             e.locomotor = None;
             assert_eq!(
-                sim.foot_navigation_coordinate(1).unwrap(),
+                foot_navigation_coordinate(
+                    &sim.substrate.entities,
+                    sim.map.resolved_terrain.as_ref(),
+                    1
+                )
+                .unwrap(),
                 coord(&row["coordinate"])
             );
         }
@@ -239,7 +254,7 @@ fn raw_copy_classes_have_foot_coordinates_but_no_at_coord_match() {
 #[test]
 fn production_drive_reaim_reads_retained_target_head() {
     let mut sim = Simulation::new();
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     let mut mover = entity(
         1,
         LocomotorKind::Drive,
@@ -280,8 +295,7 @@ fn production_drive_reaim_reads_retained_target_head() {
         sim.begin_track_end_continuation(
             1,
             crate::sim::movement::track_process::TrackFamily::Drive,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &mut crate::sim::world::FrameEffects::default()
+            crate::rules::ruleset::RuleSet::empty_for_test()
         )
         .unwrap()
     );
@@ -342,8 +356,8 @@ fn flight_queries_follow_live_altitude_producers_and_keep_jumpjet_exact_z() {
         .unwrap()
         .retain_destination(DriveCoord::cell(12, 6, 0), None, || 0);
     sim.substrate.entities.insert(fly);
-    *sim.interner = crate::sim::intern::test_interner();
-    *sim.resolved_terrain = Some(terrain);
+    sim.interner = crate::sim::intern::test_interner();
+    sim.map.resolved_terrain = Some(terrain);
     sim.tick_air_movement_with_cell_lists_one(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -352,10 +366,21 @@ fn flight_queries_follow_live_altitude_producers_and_keep_jumpjet_exact_z() {
     )
     .unwrap();
     let e = sim.substrate.entities.get(1).unwrap();
-    let height =
-        crate::sim::movement::air_movement::current_fly_height(e, sim.resolved_terrain.as_ref());
+    let height = crate::sim::movement::air_movement::current_fly_height(
+        e,
+        sim.map.resolved_terrain.as_ref(),
+    );
     assert!(height > 0);
-    assert_eq!(sim.foot_navigation_coordinate(1).unwrap().z, 104 + height);
+    assert_eq!(
+        foot_navigation_coordinate(
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+            1
+        )
+        .unwrap()
+        .z,
+        104 + height
+    );
     let jumpjet = entity(
         3,
         LocomotorKind::Jumpjet,

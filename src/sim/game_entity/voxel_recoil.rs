@@ -76,8 +76,9 @@ impl Recoil {
     }
 }
 
-/// Allocated only for types enabling TurretRecoil. The two native components
-/// have one entity-owned lifetime; despawning the entity drops them together.
+/// Stored out of line only for types enabling TurretRecoil. The two native
+/// components have one entity-owned lifetime; despawning the entity drops them
+/// together.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct VoxelRecoil {
     parts: [Recoil; 2],

@@ -5,7 +5,9 @@ use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
 use crate::sim::passenger::{BoardingArm, board_passenger};
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
-use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, SoundBoundary};
+use crate::sim::world::house_is_human_player;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::{ClientWorld, FrameEffects, SimSoundEvent, Simulation, SoundBoundary};
 
 #[derive(Default)]
 struct Heard {
@@ -16,7 +18,7 @@ struct Heard {
 }
 
 impl SoundBoundary for Heard {
-    fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+    fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
         for event in &events[self.delivered.get()..] {
             if let SimSoundEvent::UnitRepaired { owner_admitted, .. } = event {
                 assert!(*owner_admitted, "hospital already passed House50B6F0");
@@ -63,6 +65,7 @@ impl SoundBoundary for Heard {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
     // Retail Tech Hospitals only grant passive self-heal. Author the active
     // Hospital arm and InitialAmmo through the actual scenario/type readers.
@@ -76,7 +79,7 @@ fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
     };
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x44b939);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
@@ -121,7 +124,7 @@ fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
     let house = sim.houses.get_mut(&owner).unwrap();
     house.set_is_human_for_test(false);
     house.set_player_control_for_test(true);
-    assert!(sim.house_is_human_player(owner));
+    assert!(house_is_human_player(&sim.session, &sim.houses, owner));
     let building = sim.entities().get(hospital).unwrap();
     assert_eq!(building.ammo().unwrap().current(), 2);
     // The real admission/contact/arrival owners prepare the hospital patient;
@@ -174,7 +177,7 @@ fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
     // First tick repairs one point without completing; the next completes.
     for (health, cues, cargo) in [(strength - 1, 0, 1), (strength, 1, 0)] {
         repair(&mut sim, &mut heard);
-        FrameEffects::for_sound(&mut heard).flush_sound(&sim, &rules);
+        FrameEffects::for_sound(&mut heard).flush_sound(|| sim.client_world(), &rules);
         let building = sim.entities().get(hospital).unwrap();
         assert_eq!(
             sim.entities().get(patient).unwrap().health.current(),
@@ -197,20 +200,42 @@ fn ra2_ammo_zero_hospital_accepts_wounded_infantry() {
     ))
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 60);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    let hospital = sim.spawn_object("HOSP", "Americans", 20, 10, 0, &rules).unwrap();
-    let gi = sim.spawn_object("E1", "Americans", 12, 10, 0, &rules).unwrap();
+    let hospital = sim
+        .spawn_object("HOSP", "Americans", 20, 10, 0, &rules)
+        .unwrap();
+    let gi = sim
+        .spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
 
     rules.set_ra2_for_test(true);
     assert_eq!(
-        radio::receive::can_load_query(&sim, hospital, gi, &rules),
+        radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            hospital,
+            gi,
+            &rules
+        ),
         RadioResponse::Roger,
         "RA2 Ammo=0 hospital accepts the infantry"
     );
     rules.set_ra2_for_test(false);
     assert_ne!(
-        radio::receive::can_load_query(&sim, hospital, gi, &rules),
+        radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            hospital,
+            gi,
+            &rules
+        ),
         RadioResponse::Roger,
         "YR Ammo=0 hospital refuses"
     );

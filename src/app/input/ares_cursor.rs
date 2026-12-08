@@ -570,7 +570,7 @@ fn attack_cursor(
     out_of_range: bool,
 ) -> i32 {
     use crate::sim::combat::combat_weapon::{
-        attacker_facts, get_weapon, select_weapon_against_in_query,
+        attacker_facts, get_weapon_against, select_weapon_against_in_query,
     };
     let sim = query.sim;
     let weapon = sim.entities().get(actor_id).and_then(|actor| {
@@ -581,12 +581,23 @@ fn attack_cursor(
             object,
             &attacker_facts(actor, object),
             Some(&target),
-            sim,
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
             sim.interner(),
             None,
             Some(sim.house_alliances()),
         )?;
-        get_weapon(actor, object, weapon, sim.entities(), rules, sim.interner())
+        get_weapon_against(
+            actor,
+            object,
+            weapon,
+            sim.entities(),
+            rules,
+            sim.interner(),
+            Some(target),
+        )
     });
     match (weapon, out_of_range) {
         (Some(weapon), false) => weapon.ares_cursors.attack,

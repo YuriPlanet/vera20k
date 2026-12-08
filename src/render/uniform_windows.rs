@@ -6,9 +6,7 @@
 //! after the previous frame's submits. The first window of every buffer is
 //! never written and stays zero ([`UniformWindows::zeros`]).
 
-use std::cell::RefCell;
-
-pub(crate) struct UniformWindows {
+pub struct UniformWindows {
     device: wgpu::Device,
     queue: wgpu::Queue,
     layout: wgpu::BindGroupLayout,
@@ -17,9 +15,8 @@ pub(crate) struct UniformWindows {
     /// Bytes one pass binds.
     window: u64,
     alignment: u64,
-    /// A `RefCell`: the combat-light pass writes its windows through the
-    /// `&CombatLightRenderer` the merged object passes share.
-    slots: RefCell<Slots>,
+    /// This frame's buffer and how much of it its passes have bound.
+    slots: Slots,
 }
 
 struct Slots {
@@ -31,7 +28,7 @@ struct Slots {
 impl UniformWindows {
     /// Windows of `window` bytes at `binding` of a layout of their own, with
     /// room for `windows` passes before the buffer first grows.
-    pub(crate) fn new(
+    pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         label: &'static str,
@@ -64,48 +61,47 @@ impl UniformWindows {
             binding,
             window,
             alignment,
-            slots: RefCell::new(slots),
+            slots,
         }
     }
 
-    pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
+    pub fn layout(&self) -> &wgpu::BindGroupLayout {
         &self.layout
     }
 
     /// Start a frame: its passes reuse the buffer after the zero window.
-    pub(crate) fn begin_frame(&mut self) {
-        self.slots.get_mut().used = self.window.next_multiple_of(self.alignment);
+    pub fn begin_frame(&mut self) {
+        self.slots.used = self.window.next_multiple_of(self.alignment);
     }
 
     /// A window of zeros, for a pass whose records would all be zero.
-    pub(crate) fn zeros(&self) -> (wgpu::BindGroup, u32) {
-        (self.slots.borrow().bind_group.clone(), 0)
+    pub fn zeros(&self) -> (wgpu::BindGroup, u32) {
+        (self.slots.bind_group.clone(), 0)
     }
 
     /// Write one pass's records to a fresh window of this frame: the binding
     /// and its dynamic offset. Grows the buffer when it is full; earlier
     /// passes keep the buffer they bound.
-    pub(crate) fn write(&self, records: &[u8]) -> (wgpu::BindGroup, u32) {
+    pub fn write(&mut self, records: &[u8]) -> (wgpu::BindGroup, u32) {
         assert!(
             records.len() as u64 <= self.window,
             "records fit one window"
         );
-        let mut slots = self.slots.borrow_mut();
-        if slots.used + self.window > slots.buffer.size() {
-            *slots = Slots::new(
+        if self.slots.used + self.window > self.slots.buffer.size() {
+            self.slots = Slots::new(
                 &self.device,
                 &self.layout,
                 self.label,
                 self.binding,
                 self.window,
                 self.alignment,
-                slots.buffer.size() * 2,
+                self.slots.buffer.size() * 2,
             );
         }
-        let offset = slots.used;
-        self.queue.write_buffer(&slots.buffer, offset, records);
-        slots.used = (offset + records.len() as u64).next_multiple_of(self.alignment);
-        (slots.bind_group.clone(), offset as u32)
+        let offset = self.slots.used;
+        self.queue.write_buffer(&self.slots.buffer, offset, records);
+        self.slots.used = (offset + records.len() as u64).next_multiple_of(self.alignment);
+        (self.slots.bind_group.clone(), offset as u32)
     }
 }
 

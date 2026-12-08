@@ -4,7 +4,7 @@
 //! (`src/Ext/WarheadType/Body.h:64..79`, `LoadFromINI` order in `Body.cpp:194..232`),
 //! `GetCritChance`/`ApplyCrit` (`Detonate.cpp:525..608`, `735..778`) and the
 //! `[CombatDamage]`/`[General]` defaults (`Ext/Rules/Body.{h,cpp}`). The
-//! runtime owner is [`crate::sim::combat::crit`].
+//! runtime owner is `crate::sim::combat::crit`.
 //!
 //! Read but not consumed by this chain: the `RELOAD`, `EMPTY_RELOAD` and
 //! `RANGE` Phobos rank abilities. `ReadAdditionalAbilities` parses the whole
@@ -47,7 +47,7 @@ impl AffectedTarget {
     /// `read<AffectedTarget>`: one token that matches no entry abandons the
     /// read; `None` keeps the caller's current value.
     #[cfg(feature = "phobos")]
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         let mut parsed = Self::NONE;
         for part in raw.split(',') {
             let token = part.trim_matches(|c| matches!(c, ' ' | '\t' | '\r'));
@@ -94,7 +94,7 @@ impl PhobosAbilityFlags {
     /// `ReadAdditionalAbilities`: a present key resets its tier and sets one
     /// bit per recognised token; an absent key keeps the tier.
     #[cfg(feature = "phobos")]
-    pub(crate) fn read_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
+    pub fn read_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
         Self::read_tier(section, "VeteranAbilities", &mut self.veteran);
         Self::read_tier(section, "EliteAbilities", &mut self.elite);
     }
@@ -133,23 +133,23 @@ impl PhobosAbilityFlags {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CritGlobals {
     /// `[CombatDamage] Crit.ApplyChancePerTarget`, default false.
-    pub(crate) apply_chance_per_target: bool,
+    pub apply_chance_per_target: bool,
     /// `[CombatDamage] Crit.ExtraDamage.ApplyFirepowerMult`, default false.
-    pub(crate) extra_damage_apply_firepower_mult: bool,
+    pub extra_damage_apply_firepower_mult: bool,
     /// `[CombatDamage] Crit.AnimOnAffectedTargets`, default false.
-    pub(crate) anim_on_affected_targets: bool,
+    pub anim_on_affected_targets: bool,
     /// `[CombatDamage] Crit.SuppressWhenIntercepted`, default false.
     pub(crate) suppress_when_intercepted: bool,
     /// `[CombatDamage] ApplyPerTargetEffectsOnDetonate`, default true. When
     /// false, native moves the per-target pass to ReceiveDamage and rolls a
     /// fresh chance for every target.
-    pub(crate) apply_per_target_effects_on_detonate: bool,
+    pub apply_per_target_effects_on_detonate: bool,
     /// `[CombatDamage] ReturnWarhead.ApplyChancePerTarget`, default false.
     /// Only its effect on `Detonate`'s per-detonation buffer draw is ported;
     /// `ReturnWarhead` itself has no VERA owner.
-    pub(crate) return_warhead_apply_chance_per_target: bool,
+    pub return_warhead_apply_chance_per_target: bool,
     /// `[General] VeteranCritChance`, default 1.0.
-    pub(crate) veteran_crit_chance: f64,
+    pub veteran_crit_chance: f64,
 }
 
 impl Default for CritGlobals {
@@ -168,7 +168,7 @@ impl Default for CritGlobals {
 
 impl CritGlobals {
     #[cfg(feature = "phobos")]
-    pub(crate) fn from_ini(ini: &crate::rules::ini_parser::IniFile) -> Self {
+    pub fn from_ini(ini: &crate::rules::ini_parser::IniFile) -> Self {
         let defaults = Self::default();
         let combat = ini.section_or_empty("CombatDamage");
         let general = ini.section_or_empty("General");
@@ -230,32 +230,32 @@ impl CritGlobals {
 /// `WarheadTypeExt`'s `Crit.*` block, `LoadFromINI` order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CritRules {
-    pub(crate) chance: f64,
+    pub chance: f64,
     /// `Crit.ApplyChancePerTarget`; `None` inherits [`CritGlobals`].
-    pub(crate) apply_chance_per_target: Option<bool>,
-    pub(crate) extra_damage: i32,
+    pub apply_chance_per_target: Option<bool>,
+    pub extra_damage: i32,
     /// `Crit.ExtraDamage.ApplyFirepowerMult`; `None` inherits.
-    pub(crate) extra_damage_apply_firepower_mult: Option<bool>,
+    pub extra_damage_apply_firepower_mult: Option<bool>,
     /// `Crit.Warhead` (`Read<true>`): the extra warhead's name.
-    pub(crate) warhead: Option<String>,
-    pub(crate) warhead_full_detonation: bool,
-    pub(crate) affects_target: AffectedTarget,
-    pub(crate) affects_house: crate::rules::phobos_shields::AffectedHouse,
-    pub(crate) anim_list: Vec<String>,
+    pub warhead: Option<String>,
+    pub warhead_full_detonation: bool,
+    pub affects_target: AffectedTarget,
+    pub affects_house: crate::rules::phobos_shields::AffectedHouse,
+    pub anim_list: Vec<String>,
     /// `Crit.AnimList.PickRandom`; `None` falls back to the warhead's
     /// `AnimList.PickRandom`.
-    pub(crate) anim_list_pick_random: Option<bool>,
-    pub(crate) anim_list_create_all: Option<bool>,
-    pub(crate) active_chance_anims: Vec<String>,
+    pub anim_list_pick_random: Option<bool>,
+    pub anim_list_create_all: Option<bool>,
+    pub active_chance_anims: Vec<String>,
     /// `Crit.AnimOnAffectedTargets`; `None` inherits.
-    pub(crate) anim_on_affected_targets: Option<bool>,
-    pub(crate) affects_below_percent: f64,
-    pub(crate) affects_above_percent: f64,
+    pub anim_on_affected_targets: Option<bool>,
+    pub affects_below_percent: f64,
+    pub affects_above_percent: f64,
     /// `Crit.SuppressWhenIntercepted`; `None` inherits.
     pub(crate) suppress_when_intercepted: Option<bool>,
     /// `ReturnWarhead.ApplyChancePerTarget` (`Body.cpp:245`); `None` inherits
     /// [`CritGlobals`]. Read for `Detonate`'s buffer draw only.
-    pub(crate) return_warhead_apply_chance_per_target: Option<bool>,
+    pub return_warhead_apply_chance_per_target: Option<bool>,
 }
 
 impl Default for CritRules {
@@ -434,7 +434,6 @@ impl CritRules {
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
-    use crate::rules::ini_parser::IniFile;
 
     /// Constructor defaults: no chance, no extra warhead, full detonation, all
     /// targets and houses, `(0.0, 1.0]`.
@@ -463,76 +462,5 @@ mod tests {
         assert!(!globals.anim_on_affected_targets());
         assert!(!globals.suppress_when_intercepted());
         assert_eq!(globals.veteran_crit_chance(), 1.0);
-    }
-
-    /// `LoadFromINI` order: the deprecated spellings run before their current
-    /// keys, so the current key wins; nullable switches inherit the globals.
-    #[test]
-    fn crit_keys_read_in_native_order() {
-        let ini = IniFile::from_str(
-            "[WH]\n\
-             Crit.Chance=25%\n\
-             Crit.ApplyChancePerTarget=yes\n\
-             Crit.ExtraDamage=40\n\
-             Crit.ExtraDamage.ApplyFirepowerMult=yes\n\
-             Crit.Warhead=MINI\n\
-             Crit.Warhead.FullDetonation=no\n\
-             Crit.Affects=water\nCrit.AffectsTarget=infantry,units\n\
-             Crit.AffectsHouses=enemies\nCrit.AffectsHouse=owner,allies\n\
-             Crit.AnimList=A,B\nCrit.AnimList.PickRandom=yes\nCrit.AnimList.CreateAll=yes\n\
-             Crit.ActiveChanceAnims=C\n\
-             Crit.AnimOnAffectedTargets=yes\n\
-             Crit.AffectBelowPercent=0.75\nCrit.AffectsAbovePercent=0.25\n\
-             Crit.SuppressWhenIntercepted=yes\n",
-        );
-        let section = ini.section("WH").expect("section");
-        let crit = CritRules::from_section(section);
-        assert_eq!(crit.chance(), 0.25);
-        assert_eq!(crit.apply_chance_per_target(&CritGlobals::default()), true);
-        assert_eq!(crit.extra_damage(), 40);
-        assert!(crit.extra_damage_apply_firepower_mult(&CritGlobals::default()));
-        assert_eq!(crit.warhead(), Some("MINI"));
-        assert!(!crit.warhead_full_detonation());
-        assert_eq!(
-            crit.affects_target(),
-            AffectedTarget::parse("infantry,units").unwrap()
-        );
-        assert_eq!(
-            crit.affects_house(),
-            crate::rules::phobos_shields::AffectedHouse::parse("owner,allies").unwrap()
-        );
-        assert_eq!(crit.anim_list(), ["A", "B"]);
-        assert!(crit.anim_list_pick_random());
-        assert!(crit.anim_list_create_all());
-        assert_eq!(crit.active_chance_anims(), ["C"]);
-        assert!(crit.anim_on_affected_targets(&CritGlobals::default()));
-        assert_eq!(crit.affects_below_percent(), 0.75);
-        assert_eq!(crit.affects_above_percent(), 0.25);
-        assert!(crit.suppress_when_intercepted(&CritGlobals::default()));
-
-        let globals = CritGlobals::from_ini(&IniFile::from_str(
-            "[CombatDamage]\nCrit.ApplyChancePerTarget=yes\n\
-             Crit.ExtraDamage.ApplyFirepowerMult=yes\n\
-             Crit.AnimOnAffectedTargets=yes\nCrit.SuppressWhenIntercepted=yes\n\
-             [General]\nVeteranCritChance=0.5\n",
-        ));
-        assert!(globals.apply_chance_per_target());
-        assert!(globals.extra_damage_apply_firepower_mult());
-        assert!(globals.anim_on_affected_targets());
-        assert!(globals.suppress_when_intercepted());
-        assert_eq!(globals.veteran_crit_chance(), 0.5);
-    }
-
-    /// `read<AffectedTarget>` fails the whole read on one unknown token, so a
-    /// later pass's typo keeps the earlier value instead of clearing it.
-    #[test]
-    fn affected_target_tokens_are_strict_and_case_insensitive() {
-        assert_eq!(
-            AffectedTarget::parse("Land, WATER ,empty"),
-            Some(AffectedTarget::parse("land,water,empty").unwrap())
-        );
-        assert_eq!(AffectedTarget::parse("all"), Some(AffectedTarget::ALL));
-        assert_eq!(AffectedTarget::parse("none"), Some(AffectedTarget::NONE));
-        assert_eq!(AffectedTarget::parse("units,typo"), None);
     }
 }

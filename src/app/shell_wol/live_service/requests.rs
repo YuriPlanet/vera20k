@@ -41,11 +41,30 @@ pub(super) fn request_service(
             ..
         } => {
             service.auth_attempt = service.auth_attempt.wrapping_add(1);
-            let credential = if generated_guest {
+            if !password.is_empty() {
+                state
+                    .frontend
+                    .launcher_sign_in
+                    .forget_name(&service.lobby, &nickname);
+            }
+            // The launcher's name with no password signs in with the
+            // launcher's sign-in (super::launcher_sign_in).
+            let launcher = (!generated_guest && password.is_empty())
+                .then(|| {
+                    state
+                        .frontend
+                        .launcher_sign_in
+                        .credential(&service.lobby, &nickname)
+                })
+                .flatten();
+            service.signing_in_launcher = launcher.is_some();
+            let credential = if let Some(token) = launcher {
+                Some(http::Credential::Remembered(token))
+            } else if generated_guest {
                 Some(http::Credential::GeneratedGuest)
             } else {
                 sign_in_credential(
-                    settings_dir(state.platform.game_config.as_ref()),
+                    settings_dir(state.config.game_config()),
                     service,
                     &nickname,
                     password,
@@ -64,11 +83,12 @@ pub(super) fn request_service(
                 );
                 return;
             };
-            service.signing_in_remembered = matches!(credential, http::Credential::Remembered(_));
+            service.signing_in_remembered = !service.signing_in_launcher
+                && matches!(credential, http::Credential::Remembered(_));
             // What this game changes from the original game, which a room
             // names when its rules differ from the host's.
             use crate::app::shell_network_setup::agreement;
-            let changes = agreement::changes_header(&agreement::original_game_changes(
+            let changes = agreement::changes_header(&agreement::online_original_game_changes(
                 state.frontend.mods.title(),
                 &state.process_assets,
             ));
@@ -80,7 +100,9 @@ pub(super) fn request_service(
                 .send(http::Request::Account { attempt, request });
         }
         WolServiceRequest::ForgetSignIn => {
-            forget_sign_in(settings_dir(state.platform.game_config.as_ref()), service)
+            if !state.frontend.launcher_sign_in.forget_for(&service.lobby) {
+                forget_sign_in(settings_dir(state.config.game_config()), service);
+            }
         }
         WolServiceRequest::ListChannels { kind, .. } => {
             let _ = service.requests.send(http::Request::Channels(kind));
@@ -141,7 +163,7 @@ pub(super) fn request_service(
         }
         WolServiceRequest::MatchReturned => {
             service.back_to_room = state.match_state.session.awaiting_wol_room_return();
-            service.match_returned(match_report(&state.frontend), Instant::now());
+            service.match_returned(match_report(&state.external_launch), Instant::now());
         }
         WolServiceRequest::Logout => {
             end_room(
@@ -152,6 +174,8 @@ pub(super) fn request_service(
             );
             service.auth_attempt = service.auth_attempt.wrapping_add(1);
             service.begin_logout(Instant::now());
+            // The next visit shows the sign-in form, offering the launcher's name.
+            state.frontend.launcher_sign_in.signed_out();
             crate::app::lan_service::close(&state.frontend, &mut state.match_state);
         }
         WolServiceRequest::Chat { line, to } => chat(state, service, line, to, false),
@@ -192,6 +216,7 @@ pub(super) fn request_service(
                 service,
             );
             service.auth_attempt = service.auth_attempt.wrapping_add(1);
+            service.signing_in_launcher = false;
             if let Some(visit) = state.frontend.wol.as_mut() {
                 visit.authenticated = false;
                 visit.connected = false;
@@ -269,7 +294,7 @@ pub(super) fn chat(
 /// `visit` sends to the public lobby this player visits from their room.
 /// A page (API+0xF8, or `/reply` to `[0xB77E30]`) returns its result: the
 /// lobby delivers private chat only within one room and outside a match
-/// (docs/lobby-protocol.md, `chat`), so a page goes, under the name the
+/// (docs/en/lobby-protocol.md, `chat`), so a page goes, under the name the
 /// room lists, to this player's channel or the lobby they visit, and fails
 /// unsent for anyone neither lists.
 /// RESIDUAL: success is answered on sending; a later refusal shows the
@@ -325,7 +350,7 @@ pub(super) fn local_agreement(
     let (map_digest, effective_map_digest, staging_digest) =
         if let Some(room) = session.campaign_room() {
             if campaign_room::local_map_verified(session) == Some(true) {
-                let (map, effective) = campaign_room::online_agreement(room);
+                let (map, effective) = room.online_agreement();
                 (map.to_owned(), Some(effective.to_owned()), String::new())
             } else {
                 (String::new(), None, String::new())
@@ -347,9 +372,12 @@ pub(super) fn local_agreement(
     let effective_map_digest = effective_map_digest.unwrap_or_else(|| "0".repeat(64));
     let agreement =
         crate::app::shell_network_setup::agreement::local(game_config, session, process_assets)?;
-    Ok(
-        json!({"revision":revision,"version":agreement.version,"rules_digest":agreement.rules_digest,"map_digest":map_digest,"effective_map_digest":effective_map_digest,"staging_digest":staging_digest}),
-    )
+    let mut report = json!({"revision":revision,"version":agreement.version,"rules_digest":agreement.rules_digest,"map_digest":map_digest,"effective_map_digest":effective_map_digest,"staging_digest":staging_digest});
+    if let (Some(pin), Some(pack)) = (session.official_ruleset(), session.verified_room_inis()) {
+        report["official_rules_version"] = json!(pin.version);
+        report["official_rules_digest"] = json!(pack.manifest.source_sha256);
+    }
+    Ok(report)
 }
 
 pub(super) fn local_map_status(
@@ -358,7 +386,7 @@ pub(super) fn local_map_status(
     service: &LiveService,
 ) -> u8 {
     if let Some(verified) = campaign_room::local_map_verified(session) {
-        return u8::from(verified);
+        return u8::from(verified && service.maps.current_verified(session, wol));
     }
     if !service.maps.current_verified(session, wol) {
         return 0;
@@ -414,6 +442,7 @@ pub(super) fn options(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    random: &crate::app::process_random::ProcessRandom,
 ) -> Result<wire::Options> {
     let session = &match_state.session;
     let mut launch = session
@@ -469,7 +498,7 @@ pub(super) fn options(
             })
             .flatten(),
         seed: Some(crate::app::shell_network_setup::resident_seed(
-            frontend.startup_rng_seed,
+            random.startup_seed(),
             &match_state.sim_runtime,
         )),
         // Only a host's VERA room has one; a guest publishes no options.
@@ -477,7 +506,12 @@ pub(super) fn options(
             .network_setup_protocol
             .as_ref()
             .and_then(|protocol| {
-                protocol.published_watching(super::lobby_watches(frontend.wol.as_ref()))
+                protocol.published_watching(
+                    frontend
+                        .wol
+                        .as_ref()
+                        .and_then(|visit| visit.lobby_watches()),
+                )
             })
             .map(str::to_owned),
     };
@@ -553,7 +587,7 @@ pub(super) fn accepted_choices_match(accepted: &Value, human: &Value) -> bool {
 }
 
 pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveService) {
-    let Some(accepted) = service.room.accepted_options.clone() else {
+    let Some(accepted) = service.room.accepted_options().cloned() else {
         return;
     };
     let result = decode::<wire::Options>(accepted)
@@ -564,30 +598,42 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
                 .try_for_each(|event| crate::app::shell_network_setup::service_event(state, event))
         });
     if result.is_err() {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         notice(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &tr("VERA:HostSettingsUnavailable"),
         );
     }
 }
 
-/// Optimistic country/color controls cannot accept until the host's complete
-/// server options echo the same local row. Controlled/native providers keep
-/// their existing admission behavior.
-pub(crate) fn local_choices_agreed(wol: Option<&WolVisit>, session: &MatchSession) -> bool {
+/// The live guest can accept once the room inputs are verified and the host's
+/// published options echo its local choices.
+pub(crate) fn local_options_ready(wol: Option<&WolVisit>, session: &MatchSession) -> bool {
     let Some(visit) = wol.filter(|visit| visit.provider == WolProvider::Online) else {
         return true;
     };
     visit.live_service.as_ref().is_some_and(|service| {
-        service.room.pending_choices.is_none()
+        local_map_status(session, wol, service) == 1
+            && service.room.pending_choices.is_none()
             && service
                 .room
-                .accepted_options
-                .as_ref()
+                .accepted_options()
                 .is_some_and(|accepted| local_choices_match(session, accepted))
     })
 }
@@ -596,6 +642,25 @@ pub(super) fn poll_start_preparation(
     state: &mut AppState,
     service: &mut LiveService,
 ) -> Result<()> {
+    let official_options = match super::quick_match::complete_online_pairing(
+        &state.match_state,
+        &mut state.frontend,
+        &mut state.process_assets,
+        &mut state.shell_rules,
+    ) {
+        Ok(options) => options,
+        Err(error) => {
+            super::quick_match::start_aborted(state);
+            return Err(error);
+        }
+    };
+    if let Some(options) = official_options {
+        crate::app::shell_network_setup::service_event(
+            state,
+            crate::app::shell_network_setup::NetworkSetupEvent::HostSetup(options),
+        )?;
+        request_setup(state, service, NetworkSetupRequest::PublishOptions)?;
+    }
     let Some(mut start) = service.start_preparation.take() else {
         return Ok(());
     };
@@ -617,15 +682,16 @@ pub(super) fn poll_start_preparation(
     ensure!(
         canonical_options(&options(
             &state.frontend,
-            state.platform.game_config.as_ref(),
+            state.config.game_config(),
             &state.match_state,
-            &state.process_assets
+            &state.process_assets,
+            &state.random,
         )?)? == start.options,
         "prepared options changed"
     );
     let mut payload = local_agreement(
         &state.frontend,
-        state.platform.game_config.as_ref(),
+        state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
         service.revision,
@@ -652,9 +718,10 @@ pub(super) fn request_setup(
         | NetworkSetupRequest::PublishCooperativeCampaign(_) => {
             service.publish_room_options(options(
                 &state.frontend,
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.match_state,
                 &state.process_assets,
+                &state.random,
             )?);
         }
         NetworkSetupRequest::PlayerChoices {
@@ -692,8 +759,7 @@ pub(super) fn request_setup(
                 && !switch
                 && !service
                     .room
-                    .accepted_options
-                    .as_ref()
+                    .accepted_options()
                     .is_some_and(|accepted| accepted_choices_match(accepted, &expected_human)))
             .then_some(PendingChoices {
                 request_id,
@@ -738,7 +804,7 @@ pub(super) fn request_setup(
             }
             let mut payload = local_agreement(
                 &state.frontend,
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.match_state.session,
                 &mut state.process_assets,
                 service.revision,
@@ -750,7 +816,7 @@ pub(super) fn request_setup(
         NetworkSetupRequest::MapStatus(status) => {
             let mut payload = local_agreement(
                 &state.frontend,
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.match_state.session,
                 &mut state.process_assets,
                 service.revision,
@@ -769,11 +835,12 @@ pub(super) fn request_setup(
                 service.room.published_options = None;
                 let snapshot = canonical_options(&options(
                     &state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.config.game_config(),
                     &state.match_state,
                     &state.process_assets,
+                    &state.random,
                 )?)?;
-                let revision = (service.room.accepted_options.as_ref() == Some(&snapshot))
+                let revision = (service.room.accepted_options() == Some(&snapshot))
                     .then_some(service.revision);
                 let publication_request = if revision.is_none() {
                     Some(service.command_with_id("options", json!({"options":snapshot})))
@@ -795,11 +862,24 @@ pub(super) fn request_setup(
                     protocol
                         .set_start_phase(crate::app::shell_network_setup::StartPhase::Preparing);
                 }
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 notice(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &tr("VERA:ConfirmingFinalSettings"),
                 );
@@ -822,6 +902,7 @@ pub(super) fn request_setup(
         NetworkSetupRequest::Advertise => {
             if let Some(channel) = super::lobby::republish_channel(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state.session,
                 &state.process_assets,
             ) {
@@ -838,14 +919,29 @@ pub(super) fn request_setup(
             json!({"text":String::from_utf16_lossy(&text),"to":[],"action":true}),
         ),
         NetworkSetupRequest::RequestAcceptance | NetworkSetupRequest::ObserverSlot { .. } => {}
-        _ => notice(
-            &mut state.frontend,
-            &state.platform.window,
-            &state.match_state,
-            &state.process_assets,
-            &state.renderer,
-            &tr("VERA:SetupOperationUnavailable"),
-        ),
+        _ => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            notice(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.platform.window,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &tr("VERA:SetupOperationUnavailable"),
+            )
+        }
     }
     Ok(())
 }

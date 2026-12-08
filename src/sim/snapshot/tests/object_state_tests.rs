@@ -3,6 +3,10 @@
 //! each checked against the restored state hash.
 
 use super::*;
+use crate::sim::anim_class::destroy_anim;
+use crate::sim::building_art::set_building_anim_slot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 
 #[test]
 fn signed_actual_and_estimated_health_survive_save_restore_independently() {
@@ -14,12 +18,14 @@ fn signed_actual_and_estimated_health_survive_save_restore_independently() {
         entity.set_type_ref_for_test(sim.intern("SIGNED"));
         entity.set_owner_for_test(sim.intern("Americans"));
         entity.health.set_for_test(actual);
-        entity.estimated_health =
-            crate::sim::estimated_health::EstimatedHealth::from_raw(estimated);
         sim.substrate.entities.insert(entity);
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(1)
+            .unwrap() = crate::sim::estimated_health::EstimatedHealth::from_raw(estimated);
         // Native load resets Scenario RNG to seed zero; isolate the health
         // roundtrip from that intentional load transition.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let before = sim.state_hash();
         let bytes = GameSnapshot::save(&sim, 0, 0, "signed-health", 0);
         let mut restored = GameSnapshot::load(&bytes)
@@ -30,7 +36,15 @@ fn signed_actual_and_estimated_health_survive_save_restore_independently() {
             .expect("restore signed health");
         let entity = restored.substrate.entities.get(1).unwrap();
         assert_eq!(
-            (entity.health.current(), entity.estimated_health.get()),
+            (
+                entity.health.current(),
+                restored
+                    .substrate
+                    .entities
+                    .estimated_health(1)
+                    .unwrap()
+                    .get()
+            ),
             (actual, estimated)
         );
         assert_eq!(restored.state_hash(), before);
@@ -49,12 +63,11 @@ fn signed_actual_and_estimated_health_survive_save_restore_independently() {
             .unwrap()
             .health
             .set_for_test(actual);
-        restored
+        *restored
             .substrate
             .entities
-            .get_mut(1)
-            .unwrap()
-            .estimated_health =
+            .estimated_health_mut_for_test(1)
+            .unwrap() =
             crate::sim::estimated_health::EstimatedHealth::from_raw(estimated.wrapping_add(1));
         assert_ne!(restored.state_hash(), before);
     }
@@ -110,7 +123,7 @@ fn fractional_passenger_sizes_roundtrip_and_recompute_after_remove() {
         sim.substrate.entities.insert(passenger);
     }
 
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let before = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "fractional-cargo", 0);
     let mut restored = GameSnapshot::load(&bytes)
@@ -193,7 +206,7 @@ fn restore_rejects_a_live_infantryman_with_the_dying_mark() {
 #[test]
 fn authored_wall_neighbor_authority_roundtrips_v115() {
     let mut sim = Simulation::new();
-    *sim.overlay_grid = Some(
+    sim.map.overlay_grid = Some(
         crate::sim::overlay_grid::OverlayGrid::from_finalized_map_payload(
             crate::map::authored_overlay::FinalizedOverlayPayload::from_cells_for_test(
                 2,
@@ -210,6 +223,7 @@ fn authored_wall_neighbor_authority_roundtrips_v115() {
         .sim;
     assert_eq!(
         restored
+            .map
             .overlay_grid
             .as_ref()
             .expect("overlay authority")
@@ -226,11 +240,15 @@ fn overlay_rubble_building_type_roundtrips() {
     grid.place_overlay(1, 2, 0xEF, 4);
     grid.cell_mut_for_test(1, 2).rubble_building_type = Some(ruin);
     grid.place_overlay(2, 2, 0xEF, 0);
-    *sim.overlay_grid = Some(grid);
+    sim.map.overlay_grid = Some(grid);
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "rubble", 0);
     let restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
-    let grid = restored.overlay_grid.as_ref().expect("overlay authority");
+    let grid = restored
+        .map
+        .overlay_grid
+        .as_ref()
+        .expect("overlay authority");
     assert_eq!(grid.cell(1, 2).rubble_building_type, Some(ruin));
     assert_eq!(grid.cell(1, 2).overlay_data, 4);
     assert_eq!(grid.cell(2, 2).rubble_building_type, None);
@@ -331,7 +349,7 @@ fn drive_ship_active_and_stashed_slope_phase_roundtrip_without_resample_or_rng()
     let mut live_cell = crate::map::resolved_terrain::test_clear_cell(0, 0);
     live_cell.slope_type = 12;
     let live_terrain = ResolvedTerrainGrid::from_cells(1, 1, vec![live_cell]);
-    *restored.resolved_terrain = Some(live_terrain.clone());
+    restored.map.resolved_terrain = Some(live_terrain.clone());
     assert_eq!(
         restored
             .substrate
@@ -394,7 +412,7 @@ fn building_loss_index_survives_transfer_and_snapshot_with_its_full_hash_value()
     let mut hashes = std::collections::BTreeSet::new();
     for retained in [0, 3, 11, -1] {
         let mut sim = Simulation::new();
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let mut building = GameEntity::test_default_of_category(
             1,
             "GAPOWR",
@@ -456,7 +474,7 @@ fn techno_constructor_word_and_installed_upgrades_roundtrip_without_a_draw_and_h
     sim.set_building_upgrade_art_name(upgrade_type, 0, "ART_UP", &rules);
     // Native load resets Scenario RNG to Seed(0); align the source before
     // comparing persistence/hash state unrelated to that separate rule.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let source_rng = sim.scenario_rng.logical_state();
     let source_hash = sim.state_hash();
 
@@ -505,16 +523,17 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
             value: 25,
         }];
         if slave {
-            entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
             let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
             miner.set_cargo_for_test(cargo);
-            entity.miner = Some(Box::new(miner));
+            entity.install_miner(Box::new(miner));
         }
         sim.substrate.entities.insert(entity);
+        super::super::adopt_manager_caches_for_test(&mut sim);
         // Native loading resets Scenario RNG to Seed(0). Keep that
         // independent rule out of this cargo persistence/hash comparison.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let hash = sim.state_hash();
         let bytes = GameSnapshot::save(&sim, 0, 0, "native cargo identity", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -523,15 +542,17 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         let mut cargo = if slave {
             entity.seldom.slave.cargo().to_vec()
         } else {
-            entity.miner.as_ref().unwrap().cargo().to_vec()
+            entity.miner().unwrap().cargo().to_vec()
         };
         assert_eq!(cargo[0].tiberium_type, TiberiumTypeId(2));
         // Same presentation/value/amount; only the native slot differs.
         cargo[0].tiberium_type = TiberiumTypeId(0);
         if slave {
-            entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
-            entity.miner.as_mut().unwrap().set_cargo_for_test(cargo);
+            restored
+                .substrate
+                .update_miner(1, |record| record.set_cargo_for_test(cargo));
         }
         assert_ne!(restored.state_hash(), hash, "slave={slave}");
     }
@@ -545,7 +566,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
         crate::sim::game_entity::GameEntity::test_default(1, "SMIN", "Americans", 4, 5);
     parent.set_techno_ctor_random_word_for_test(0x1111);
     let slav = sim.intern("SLAV");
-    parent.slave_manager = Some(Box::new(SlaveManager::new(
+    parent.install_slave_manager(Box::new(SlaveManager::new(
         slav,
         [Some(2), Some(3)],
         500,
@@ -566,10 +587,11 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
             })
             .into_iter()
             .collect();
-        slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
+        *slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
         sim.substrate.entities.insert(slave);
     }
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    super::super::adopt_manager_caches_for_test(&mut sim);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let source_rng = sim.scenario_rng.logical_state();
     let source_hash = sim.state_hash();
 
@@ -577,8 +599,8 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     let restored = GameSnapshot::load(&bytes).unwrap().sim;
     assert_eq!(restored.scenario_rng.logical_state(), source_rng);
     assert_eq!(
-        restored.substrate.entities.get(1).unwrap().slave_manager,
-        sim.substrate.entities.get(1).unwrap().slave_manager
+        restored.substrate.entities.get(1).unwrap().slave_manager(),
+        sim.substrate.entities.get(1).unwrap().slave_manager()
     );
     for (stable_id, word) in [(2, 0x2222), (3, 0x3333)] {
         let slave = restored.substrate.entities.get(stable_id).unwrap();
@@ -600,37 +622,25 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     assert_eq!(restored.state_hash(), source_hash);
 
     let mut changed_node = GameSnapshot::load(&bytes).unwrap().sim;
-    let manager = changed_node
-        .substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .slave_manager
-        .as_mut()
-        .unwrap();
-    let mut nodes = manager.nodes().to_vec();
-    nodes[0].set_state_for_test(SlaveState::Scanning);
-    let timer = manager.ai_timer();
-    manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    changed_node.substrate.update_slave_manager(1, |manager| {
+        let mut nodes = manager.nodes().to_vec();
+        nodes[0].set_state_for_test(SlaveState::Scanning);
+        let timer = manager.ai_timer();
+        manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    });
     assert_ne!(changed_node.state_hash(), source_hash);
 
     let mut changed_order = GameSnapshot::load(&bytes).unwrap().sim;
-    let manager = changed_order
-        .substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .slave_manager
-        .as_mut()
-        .unwrap();
-    let mut nodes: Vec<SlaveNode> = manager.nodes().to_vec();
-    nodes.reverse();
-    let timer = manager.ai_timer();
-    manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    changed_order.substrate.update_slave_manager(1, |manager| {
+        let mut nodes: Vec<SlaveNode> = manager.nodes().to_vec();
+        nodes.reverse();
+        let timer = manager.ai_timer();
+        manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    });
     assert_ne!(changed_order.state_hash(), source_hash);
 
     let mut changed_owner = restored;
-    changed_owner
+    *changed_owner
         .substrate
         .entities
         .get_mut(2)
@@ -644,9 +654,38 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
 fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
     for case in 0..8 {
         let (mut sim, rules, owner) = crate::sim::building_art::slot_test_fixture();
-        let anim = sim
-            .set_building_anim_slot(owner, 3, false, false, 0, &rules)
-            .unwrap();
+        let anim = set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            owner,
+            3,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         let expected = match case {
             0 | 1 => {
                 let target = if case == 0 { 999 } else { owner };
@@ -758,11 +797,66 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
 #[test]
 fn building_anim_slot_restore_keeps_expired_slots_clear_during_deferred_destroy() {
     let (mut sim, rules, owner) = crate::sim::building_art::slot_test_fixture();
-    let anim = sim
-        .set_building_anim_slot(owner, 3, false, false, 0, &rules)
-        .unwrap();
+    let anim = set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        owner,
+        3,
+        false,
+        false,
+        0,
+        &rules,
+    )
+    .unwrap();
     assert!(sim.anim(anim).unwrap().owner_entity().is_none());
-    sim.destroy_anim(anim, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        anim,
+        &rules,
+    );
     assert!(sim.substrate.pending_delete.contains_object(&anim));
     // Anim UnInit4255B0 broadcasts before deferred physical deletion;
     // Building451B40 clears slot3 immediately but retains Anim+118.
@@ -775,7 +869,7 @@ fn building_anim_slot_restore_keeps_expired_slots_clear_during_deferred_destroy(
     let bytes = GameSnapshot::save(&sim, 0, 0, "expired-slot.map", 0);
     // Scenario load consumes the saved RNG state and reseeds zero; keep
     // the animation-constructor draw in the saved input, as above.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let hash = sim.state_hash();
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
@@ -789,9 +883,38 @@ fn building_anim_slot_restore_keeps_expired_slots_clear_during_deferred_destroy(
 fn building_anim_slots_roundtrip_with_runtime_and_reverse_index() {
     let (mut sim, rules, id) = crate::sim::building_art::slot_test_fixture();
     let load_rng = crate::sim::rng::SimRng::new(0).logical_state();
-    let anim = sim
-        .set_building_anim_slot(id, 3, true, false, 0, &rules)
-        .unwrap();
+    let anim = set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        3,
+        true,
+        false,
+        0,
+        &rules,
+    )
+    .unwrap();
     sim.substrate
         .anims
         .get_mut(anim)
@@ -829,7 +952,7 @@ fn building_anim_slots_roundtrip_with_runtime_and_reverse_index() {
     // Native Scenario load consumes the saved RNG bytes, then reseeds zero.
     // The RandomRate constructor draw remains observable before saving;
     // compare all saved slot/runtime state against the native load state.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected = sim.state_hash();
     assert_eq!(
         GameSnapshot::read_header(&bytes).unwrap().layout,
@@ -920,21 +1043,19 @@ fn gsi_13_06_body_frame_counter_roundtrips_and_changes_hash() {
             5,
             false,
         ));
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let zero_counter_hash = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(1)
+        .body_frame_counter_mut_for_test(1)
         .expect("Terror Drone")
-        .body_frame_counter
         .set_for_test(u32::MAX);
     let populated_counter_hash = sim.state_hash();
     assert_ne!(populated_counter_hash, zero_counter_hash);
     sim.substrate
         .entities
-        .get_mut(1)
+        .unit_firing_counter_mut_for_test(1)
         .unwrap()
-        .unit_firing_counter
         .set_for_test(7);
     assert_ne!(sim.state_hash(), populated_counter_hash);
 
@@ -992,21 +1113,12 @@ fn gsi_13_06_body_frame_counter_roundtrips_and_changes_hash() {
         restored
             .substrate
             .entities
-            .get(1)
+            .body_frame_counter(1)
             .expect("restored Terror Drone")
-            .body_frame_counter
             .get(),
         u32::MAX
     );
-    assert_eq!(
-        restored
-            .entities()
-            .get(1)
-            .unwrap()
-            .unit_firing_counter
-            .get(),
-        7
-    );
+    assert_eq!(restored.entities().unit_firing_counter(1).unwrap().get(), 7);
     let restored_ship = restored
         .substrate
         .entities
@@ -1071,7 +1183,7 @@ fn gsi_05_10_pending_building_fire_roundtrips_and_changes_hash() {
     }
     // Full snapshot load resets Scenario RNG to Seed0. Compare the
     // authoritative delayed-fire state on that same post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let without_latch = sim.state_hash();
     let shot = PendingBuildingFire::new(17, DelayedFire::Weapon(WeaponSlot::Secondary));
     sim.substrate
@@ -1164,7 +1276,7 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
         .expect("active TubeMovement fixture enters LogicClass order");
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // TubeMovement persistence on that same post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "gsi_04_15_tube", 0);
@@ -1225,7 +1337,7 @@ fn gsi_04_07_wall_sell_pending_command_house_mode_roundtrip_and_hash() {
     ));
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // pending-command/house-mode persistence on that post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
     sim.houses
         .get_mut(&owner)
@@ -1276,7 +1388,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .ai_sell_repair
         .set_was_attacked_by_enemy_for_test(true);
     aircraft.seldom.damage_smoke_system_id.set_for_test(Some(2));
-    aircraft.capture_manager = Some(Box::new(
+    aircraft.install_capture_manager(Box::new(
         crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(3, false, &[3, 4]),
     ));
     aircraft.building.pending_c4_detonation.set_for_test(Some(
@@ -1316,7 +1428,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         system.set_target_coords_for_test(glam::IVec3::ZERO);
         system
     });
-    sim.set_next_stable_object_id_for_test(5);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 5);
     let owner = sim.interner.intern("ComputerIQ");
     let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, false, 0, 51);
     house.set_current_iq_for_test(2);
@@ -1335,7 +1447,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         ));
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // damage-authority persistence on that same post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
 
     {
@@ -1470,8 +1582,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .entities
         .get_mut(entity_id)
         .unwrap()
-        .capture_manager
-        .as_mut()
+        .capture_manager_mut()
         .unwrap()
         .reverse_nodes_for_test();
     assert_ne!(sim.state_hash(), expected_hash, "MCNode order is hashed");
@@ -1479,11 +1590,11 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .entities
         .get_mut(entity_id)
         .unwrap()
-        .capture_manager
-        .as_mut()
+        .capture_manager_mut()
         .unwrap()
         .reverse_nodes_for_test();
 
+    super::super::adopt_manager_caches_for_test(&mut sim);
     let bytes = GameSnapshot::save(&sim, 0, 0, "gsi_04_07_air_spatial", 0);
     assert_eq!(
         GameSnapshot::read_header(&bytes).unwrap().layout,
@@ -1510,8 +1621,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
     );
     assert_eq!(
         entity
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .map(|manager| manager.victims().collect::<Vec<_>>()),
         Some(vec![3, 4])
     );
@@ -1558,7 +1668,7 @@ fn gsi_04_05_hidden_snapshot_and_hash_preserve_counter_and_exit_profile() {
 
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // hidden-occupation persistence on that same post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
     sim.substrate.hidden_occupation.exit_building(
         (10, 10),
@@ -1644,35 +1754,35 @@ fn gsi_04_05_reservation_roundtrip_preserves_real_and_house_state_but_clears_dum
     sim.substrate.entities.insert(building);
     let mut reservation_terrain = flat_terrain(4, 5);
     reservation_terrain.test_set_native_allocated_cells(&[(3, 4)]);
-    *sim.resolved_terrain = Some(reservation_terrain);
+    sim.map.resolved_terrain = Some(reservation_terrain);
     sim.substrate
         .base_reservations
-        .reserve(sim.resolved_terrain.as_ref(), 3, 4, 0);
+        .reserve(sim.map.resolved_terrain.as_ref(), 3, 4, 0);
     sim.substrate
         .base_reservations
-        .reserve(sim.resolved_terrain.as_ref(), 1, 0, 1);
+        .reserve(sim.map.resolved_terrain.as_ref(), 1, 0, 1);
     assert_eq!(
         sim.substrate
             .base_reservations
-            .raw_mask(sim.resolved_terrain.as_ref(), 2, 0),
+            .raw_mask(sim.map.resolved_terrain.as_ref(), 2, 0),
         1 << 1,
         "distinct valid-linear null slots share the dummy before save"
     );
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // base-reservation persistence on that same post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
 
     sim.substrate
         .base_reservations
-        .clear(sim.resolved_terrain.as_ref(), 3, 4, 0);
+        .clear(sim.map.resolved_terrain.as_ref(), 3, 4, 0);
     assert_ne!(sim.state_hash(), expected_hash, "real mask is hashed");
     sim.substrate
         .base_reservations
-        .reserve(sim.resolved_terrain.as_ref(), 3, 4, 0);
+        .reserve(sim.map.resolved_terrain.as_ref(), 3, 4, 0);
     sim.substrate
         .base_reservations
-        .clear(sim.resolved_terrain.as_ref(), 2, 0, 1);
+        .clear(sim.map.resolved_terrain.as_ref(), 2, 0, 1);
     assert_ne!(
         sim.state_hash(),
         expected_hash,
@@ -1680,7 +1790,7 @@ fn gsi_04_05_reservation_roundtrip_preserves_real_and_house_state_but_clears_dum
     );
     sim.substrate
         .base_reservations
-        .reserve(sim.resolved_terrain.as_ref(), 1, 0, 1);
+        .reserve(sim.map.resolved_terrain.as_ref(), 1, 0, 1);
     sim.substrate
         .entities
         .get_mut(entity_id)
@@ -1709,7 +1819,7 @@ fn gsi_04_05_reservation_roundtrip_preserves_real_and_house_state_but_clears_dum
     );
     sim.substrate
         .base_reservations
-        .clear(sim.resolved_terrain.as_ref(), 2, 0, 1);
+        .clear(sim.map.resolved_terrain.as_ref(), 2, 0, 1);
     let expected_loaded_hash = sim.state_hash();
 
     let mut restored = GameSnapshot::load(&bytes)
@@ -1768,12 +1878,10 @@ fn gsi_04_05_v40_roundtrip_restores_drive_runtime_and_cleared_foot_occupation() 
         .install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
     sim.substrate
         .entities
-        .get_mut(entity_id)
-        .unwrap()
-        .set_foot_occupation_enabled(false);
+        .set_foot_occupation_enabled_for_test(entity_id, false);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // Drive and Foot enable persistence on that same post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "gsi_04_05", 0);
@@ -1811,9 +1919,7 @@ fn gsi_04_05_v40_roundtrip_restores_drive_runtime_and_cleared_foot_occupation() 
             !restored
                 .substrate
                 .entities
-                .get(entity_id)
-                .unwrap()
-                .foot_occupation_enabled()
+                .foot_occupation_enabled(entity_id)
         );
         assert_eq!(restored.state_hash(), expected_hash);
     }
@@ -1825,17 +1931,17 @@ fn gsi_04_07_v40_roundtrip_restores_wall_owner() {
     let owner = sim.interner.intern("AMERICANS");
     let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
     overlays.place_owned_wall(3, 4, 2, 0x1A, owner);
-    *sim.overlay_grid = Some(overlays);
+    sim.map.overlay_grid = Some(overlays);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // wall-owner persistence on that same post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
     let mut unowned = Simulation::new();
-    *unowned.scenario_rng = crate::sim::rng::SimRng::new(0);
+    unowned.scenario_rng = crate::sim::rng::SimRng::new(0);
     let _ = unowned.interner.intern("AMERICANS");
     let mut unowned_overlays = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
     unowned_overlays.place_overlay(3, 4, 2, 0x1A);
-    *unowned.overlay_grid = Some(unowned_overlays);
+    unowned.map.overlay_grid = Some(unowned_overlays);
     assert_ne!(
         unowned.state_hash(),
         expected_hash,
@@ -1851,6 +1957,7 @@ fn gsi_04_07_v40_roundtrip_restores_wall_owner() {
     );
     let restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
     let cell = restored
+        .map
         .overlay_grid
         .as_ref()
         .expect("overlay grid")
@@ -1969,7 +2076,7 @@ fn constructor_owner_survives_transfers_and_snapshot_restore() {
     sim.substrate.entities.change_owner(1, current);
     // Match the scenario RNG's post-load seed reset for this state-only
     // snapshot test. Physical resumed capture is tested separately.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "captured-owner", 0);
     let mut loaded = GameSnapshot::load(&bytes).expect("load constructor owner");

@@ -100,7 +100,7 @@ fn sextet(ch: char) -> Option<u8> {
 /// characters at a time to the decoder (0x42FE50), including a final short
 /// group. An INI character represents one widened game byte. Within each
 /// group '=' ends input and the lookup table skips non-alphabet characters.
-pub(crate) fn packed_section_bytes(input: &str) -> impl Iterator<Item = u8> + '_ {
+pub fn packed_section_bytes(input: &str) -> impl Iterator<Item = u8> + '_ {
     let mut chars = input.chars();
     std::iter::from_fn(move || {
         let group = [

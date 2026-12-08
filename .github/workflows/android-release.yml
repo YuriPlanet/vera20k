@@ -17,6 +17,9 @@ on:
       - '.github/release/android/**'
       - '.github/release/about.toml'
       - 'android/app/build.gradle.kts'
+      - 'android/vera-activity/build.gradle.kts'
+      - 'android/lib_main/Cargo.toml'
+      - 'android/lib_mappic/Cargo.toml'
       - 'android/settings.gradle.kts'
 
 permissions:
@@ -62,7 +65,7 @@ jobs:
           tool: cargo-about@0.9.2
       - name: License notices for the Android crate and its dependencies
         run: |
-          cargo about generate --locked --fail --manifest-path android/Cargo.toml \
+          cargo about generate --locked --fail --manifest-path android/lib_main/Cargo.toml \
             -c .github/release/about.toml -o THIRD_PARTY_LICENSES.html .github/release/about.hbs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

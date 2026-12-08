@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Make a VERA20K dev build or release with the Release workflow, including the signed Android APK, four desktop installers, a short changes list and install instructions."
+description: "Make a VERA20K dev build or release with the Release workflow, including the signed Android APK, five desktop installers, a short changes list and install instructions."
 ---
 
 # Release
@@ -10,9 +10,10 @@ builds and releases. This skill is the maintainer's order of steps and the page 
 
 ## Page style
 
-- Publish five installers from v0.4.3 onward. They are the Windows setup, the two macOS
-  disk images (`macos-arm64` for Apple Silicon and `macos-x64` for Intel), the Linux
-  AppImage and the signed Android ARM64 APK. GitHub supplies the source archives.
+- Publish six installers from v0.4.8 onward. They are the Windows setup, the two macOS
+  disk images (`macos-arm64` for Apple Silicon and `macos-x64` for Intel), the two Linux
+  AppImages (`linux-x64` for most PCs and `linux-arm64` for 64-bit ARM) and the signed
+  Android ARM64 APK. GitHub supplies the source archives.
 - Text: a really small list of what changed, then the install lines and the license line
   that `.github/release/notes.sh` writes. No commit dumps, tables, checksums or other legal
   text.
@@ -53,11 +54,13 @@ disabled (`gh workflow list --all` shows its state). By hand:
 
 1. Test the signed Android APK from the candidate dev build on an ARM64 device,
    including an update over an earlier VERA20K-signed APK
-   ([Android release checks](../../../docs/android.md#official-release-apks)).
+   ([Android release checks](../../../docs/en/android.md#official-release-apks)).
    Tag the commit of the tested dev build using the maintainer's login, then promote
    it. The workflow verifies the commit, both Mac signatures, stapled notarization
-   tickets and Gatekeeper acceptance. It promotes the same signed APK and desktop
-   installers under their stable release filenames.
+   tickets and Gatekeeper acceptance. It promotes the same signed APK and five desktop
+   installers under their stable release filenames (an old unnotarized dev build, or
+   one from before the Intel Mac image, ARM64 Linux AppImage or signed Android APK,
+   cannot be promoted):
 
    ```bash
    git fetch origin tag <dev build tag>
@@ -69,7 +72,7 @@ disabled (`gh workflow list --all` shows its state). By hand:
 2. Replace the draft's change list with the plain-words list, keeping the install and license
    lines (`gh release edit vX.Y.Z --notes-file <file>`), read the rendered draft, then publish it:
    `gh release edit vX.Y.Z --draft=false --latest`.
-3. Check that it is Latest, holds all five installers, and that
+3. Check that it is Latest, holds all six installers, and that
    `gh attestation verify <download> --repo YuriPlanet/vera20k` passes for each.
 4. The `downloads.yml` run it started waits for approval in the `downloads` environment.
    Check that it is this release's run (event `release`, the new tag), then approve it on
@@ -88,14 +91,14 @@ disabled (`gh workflow list --all` shows its state). By hand:
    `https://downloads.vera20k.org/releases/vX.Y.Z/`:
 
    ```bash
-   for p in windows macos macos-x64 linux android; do
+   for p in windows macos macos-x64 linux linux-arm64 android; do
      curl -s -o /dev/null -w '%{redirect_url}\n' "https://vera20k.org/download/$p"
    done
    ```
 
-5. In a PR, raise the version in `Cargo.toml`, `src/Cargo.toml`, `android/Cargo.toml` and
-   their three `Cargo.lock` entries above the release and check all six versions agree. This
-   allows the development build workflow to start again.
+5. In a PR, raise the version in `Cargo.toml`, `src/Cargo.toml`, `android/lib_main/Cargo.toml`,
+   `android/lib_mappic/Cargo.toml` and their four `Cargo.lock` entries above the release and
+   check all eight versions agree. This allows the development build workflow to start again.
 
 For example, after publishing `v0.2.0`, main can move to `0.2.1` for future development
 builds while `v0.2.0` remains Latest.

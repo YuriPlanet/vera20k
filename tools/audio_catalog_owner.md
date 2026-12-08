@@ -89,7 +89,7 @@ executed by the selected native witness; do not infer stream equivalence.
 Use [the shared build runner](README.md) with retail flags for Rust tests.
 Relevant owners are `rules::audio_sources::tests`, `app::process_assets::tests`,
 `app::loading::pump::tests`, `assets::asset_manager::tests`,
-`rules::sound_ini::tests`, `rules::process_owner::sinking_sound_tests`,
+`rules::sound_ini::tests`, `rules_in_core::sinking_sound_tests`,
 `audio::sfx::tests` and `app::match_audio::tests`.
 
 For the existing checked native sound witness, extract SOUNDMD.INI, ARTMD.INI,

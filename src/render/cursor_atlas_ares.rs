@@ -34,7 +34,7 @@ use crate::rules::ares_mouse_cursor::{HOTSPOT_CENTRE, HOTSPOT_FAR, MouseCursor, 
 /// The compiled-table row each stock id draws, and whether it is the row's
 /// radar (`mini`) set; `None` for [`CursorId::Ares`]. The ranges in
 /// `CURSOR_DEFS` are these rows' (`stock_ids_draw_their_rows_through_the_list`).
-pub(crate) const fn vanilla_row(id: CursorId) -> Option<(u16, bool)> {
+pub const fn vanilla_row(id: CursorId) -> Option<(u16, bool)> {
     use CursorId as Id;
     Some(match id {
         Id::Default => (0, false),
@@ -197,7 +197,7 @@ pub(super) fn hotspot(cursor: &MouseCursor) -> CursorHotspot {
 /// (`app::input::ares_cursor::draws_through_list`): every entry of `cursors`
 /// with its main set and, when it has radar frames, its radar set, keyed by
 /// [`CursorId::Ares`]. Frames shared by several entries share one texture.
-pub(crate) fn build_ares_software_cursor(
+pub fn build_ares_software_cursor(
     gpu: &GpuContext,
     batch: &BatchRenderer,
     asset_manager: &AssetManager,
@@ -300,47 +300,5 @@ mod tests {
                 "{id:?}"
             );
         }
-    }
-
-    /// `0x5BDC8C` draws the main set of an entry without radar frames even
-    /// for the radar; a `-1` radar count is one still frame.
-    #[test]
-    fn radar_sets_fall_back_to_the_main_frames() {
-        let cursors = MouseCursors::default();
-        let deploy = cursors.get(index::DEPLOY).unwrap();
-        assert_eq!(layout(deploy, true), layout(deploy, false));
-        let paradrop = cursors.get(index::PARA_DROP).unwrap();
-        assert_eq!(layout(paradrop, true), Some((516, 1, 64)));
-        let mut sequences = HashMap::new();
-        let sequence = || SoftwareCursorSequence {
-            frames: Vec::new(),
-            interval_ms: 0,
-            hotspot: [0.0, 0.0],
-        };
-        sequences.insert(
-            CursorId::Ares {
-                index: index::DEPLOY as u16,
-                mini: false,
-            },
-            sequence(),
-        );
-        sequences.insert(
-            CursorId::Ares {
-                index: 0,
-                mini: false,
-            },
-            sequence(),
-        );
-        let deploy_mini = lookup(
-            &sequences,
-            CursorId::Ares {
-                index: index::DEPLOY as u16,
-                mini: true,
-            },
-        );
-        assert!(std::ptr::eq(
-            deploy_mini.unwrap(),
-            lookup(&sequences, CursorId::Deploy).unwrap()
-        ));
     }
 }

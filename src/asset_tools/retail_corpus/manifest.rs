@@ -21,7 +21,7 @@ pub(super) struct Manifest {
 #[cfg(test)]
 pub(super) fn read_manifest() -> Result<Manifest, String> {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/retail_goldens/manifest.json");
+        crate::test_fixture::checkout_root().join("tests/fixtures/retail_goldens/manifest.json");
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let manifest: Manifest =
         serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;

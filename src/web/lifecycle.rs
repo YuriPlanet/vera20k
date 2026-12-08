@@ -18,10 +18,6 @@ pub(crate) struct Lifecycle {
 }
 
 impl Lifecycle {
-    pub(crate) fn started(&self) -> bool {
-        self.started
-    }
-
     /// Launch files and user data may change: nothing runs and nothing panicked.
     pub(crate) fn idle(&self) -> bool {
         !self.fatal && (!self.started || self.terminal)

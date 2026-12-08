@@ -24,7 +24,6 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
-use crate::util::forked::Forked;
 
 /// Functional infantry sub-cell positions. The original engine uses sub-cells
 /// 2 (NE), 3 (SW), 4 (SE) — three corners of the isometric diamond. Sub-cells
@@ -273,7 +272,7 @@ pub(crate) fn place_infantry_in_native_cell(
     input: DriveCoord,
     priority: bool,
     gate: GroundGate<'_>,
-    rng: &mut Forked<SimRng>,
+    rng: &mut SimRng,
 ) -> Option<u8> {
     let preferred = cell_kernel::infantry_preferred_spot(CellQueryPoint {
         x: input.x,
@@ -320,7 +319,7 @@ pub(crate) fn pick_infantry_sublocation(
     entities: &EntityStore,
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<SimRng>,
+    rng: &mut SimRng,
     coords: DriveCoord,
 ) -> Option<(u8, bool)> {
     use crate::sim::occupancy::RawCellKey;
@@ -368,7 +367,7 @@ impl crate::sim::world::Simulation {
     /// (`0x00443182`) and Mission_Selling's crew (`0x0044A6ED`) ask it so.
     pub(crate) fn place_infantry_in_ground_cell(
         interner: &StringInterner,
-        scenario_rng: &mut Forked<SimRng>,
+        scenario_rng: &mut SimRng,
         substrate: &ObjectSubstrate,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
@@ -394,7 +393,7 @@ impl crate::sim::world::Simulation {
     /// `0x0048146E`). `None` is the empty coordinate.
     pub(crate) fn place_infantry_spot_in_cell(
         interner: &StringInterner,
-        scenario_rng: &mut Forked<SimRng>,
+        scenario_rng: &mut SimRng,
         substrate: &ObjectSubstrate,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
@@ -432,7 +431,7 @@ impl crate::sim::world::Simulation {
     /// priority, with the live ground Gate.
     pub(crate) fn place_infantry_in_ground_key(
         world_interner: &StringInterner,
-        scenario_rng: &mut Forked<SimRng>,
+        scenario_rng: &mut SimRng,
         substrate: &ObjectSubstrate,
         rules: &crate::rules::ruleset::RuleSet,
         key: crate::sim::occupancy::RawCellKey,
@@ -511,12 +510,16 @@ pub struct CrushTarget {
 
 impl CrushTarget {
     /// Read the crush inputs off a live entity at a known sim frame.
-    pub fn from_entity(entity: &GameEntity, current_frame: u32) -> Self {
+    pub(crate) fn from_entity(
+        entity: &GameEntity,
+        mover_facts: crate::sim::world::MoverFacts,
+        current_frame: u32,
+    ) -> Self {
         Self {
             category: entity.category(),
             crushable: entity.seldom.crushable_facts.crushable(),
             deploy_crush_immune: deploy_crush_immune(entity),
-            omni_crush_resistant: entity.mover_facts.omni_crush_resistant(),
+            omni_crush_resistant: mover_facts.omni_crush_resistant(),
             iron_curtained: crate::sim::superweapon::invulnerability::is_invulnerable(
                 entity.invulnerability.as_ref(),
                 current_frame,
@@ -675,15 +678,17 @@ pub fn crushes(
         return false;
     };
     let crusher_owner = crusher.owner();
-    entities.get(victim_id).is_some_and(|victim| {
-        // The victim's GetCoords XY (vt+0x48, `0x007417FB`) that
-        // `TechnoClass::DistanceSquaredTo` (`0x005F6560`) measures in
-        // `UnitClass::Crush_Or_Prescatter_Cell` (`0x007416A0`).
-        let [x, y] = super::ground_pose::position_world_xy(&victim.position);
-        within_crush_distance_sq(crusher_coord, (x, y))
+    entities
+        .get_in_hot_slot(victim_id)
+        .is_some_and(|(slot, victim)| {
+            // The victim's GetCoords XY (vt+0x48, `0x007417FB`) that
+            // `TechnoClass::DistanceSquaredTo` (`0x005F6560`) measures in
+            // `UnitClass::Crush_Or_Prescatter_Cell` (`0x007416A0`).
+            let [x, y] = super::ground_pose::position_world_xy(&victim.position);
+            within_crush_distance_sq(crusher_coord, (x, y))
             && can_crush(
                 capability,
-                CrushTarget::from_entity(victim, current_frame),
+                CrushTarget::from_entity(victim, entities.mover_facts_at(slot), current_frame),
                 |owner| {
                     crate::sim::combat::combat_weapon::is_ally_by_object(
                         Some(alliances),
@@ -696,7 +701,7 @@ pub fn crushes(
             // UnitCrush741811..741819 skips Object+8D only here;
             // the falling occupant remains crushable for cell entry.
             && !victim.is_falling_down()
-    })
+        })
 }
 
 // ---------------------------------------------------------------------------

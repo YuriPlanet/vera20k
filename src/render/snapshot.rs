@@ -1,5 +1,5 @@
 //! What render-layer drawers read of an object in the presentation frame
-//! (docs/sim-thread.md). The app owns the frame (`app::presentation::frame`)
+//! (docs/en/sim-thread.md). The app owns the frame (`app::presentation::frame`)
 //! and implements these views on it, so the render layer reads a snapshot
 //! without depending upward on the app.
 
@@ -7,7 +7,7 @@ use crate::map::entities::EntityCategory;
 use crate::sim::intern::InternedId;
 
 /// One object of the presentation frame, as the render drawers read it.
-pub(crate) trait SnapshotObject {
+pub trait SnapshotObject: Sync {
     fn stable_id(&self) -> u64;
     fn category(&self) -> EntityCategory;
     fn owner(&self) -> InternedId;
@@ -39,8 +39,8 @@ pub(crate) trait SnapshotObject {
 }
 
 /// The presentation frame's objects, by stable id.
-pub(crate) trait SnapshotObjects {
-    type Object: SnapshotObject;
+pub trait SnapshotObjects: Sync {
+    type Object: SnapshotObject + Sync;
     fn object(&self, id: u64) -> Option<&Self::Object>;
     fn objects(&self) -> impl Iterator<Item = &Self::Object>;
 }

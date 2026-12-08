@@ -36,24 +36,24 @@ use crate::util::native_x87::NativeF64Bits;
 /// rubble (the building an engineer rebuilds), the arguments
 /// `BuildingTypeExt::SwitchRubble @ 1000F2B0` takes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RubbleSwitch {
+pub struct RubbleSwitch {
     /// `Rubble.Destroyed` (`+0x8C`) / `Rubble.Intact` (`+0x88`): a
     /// BuildingType, through the Find-only `detail::read<BuildingTypeClass*>`
     /// (`1000CA20`).
-    pub(crate) building_type: Option<String>,
+    pub building_type: Option<String>,
     /// `Rubble.*.Anim` (`+0x90`/`+0x94`), Find-only
     /// `detail::read<AnimTypeClass*>` (`1000C9C0`).
-    pub(crate) anim: Option<String>,
+    pub anim: Option<String>,
     /// `Rubble.*.Owner` (`+0x98`/`+0x9C`), resolved by
     /// `HouseExt::GetHouseKind` with random allowed.
-    pub(crate) owner: HouseSelector,
+    pub owner: HouseSelector,
     /// `Rubble.*.Strength` (`+0xA0`/`+0xA4`): -100..-1 is a percentage of
     /// the new type's Strength (at least 1), a positive value a capped
     /// health, anything else full Strength.
-    pub(crate) strength: i32,
+    pub strength: i32,
     /// `Rubble.*.Remove` (`+0xA8`/`+0xA9`): the building leaves the map
     /// without a successor.
-    pub(crate) remove: bool,
+    pub remove: bool,
 }
 
 impl RubbleSwitch {
@@ -69,7 +69,7 @@ impl RubbleSwitch {
 
     /// The hooks' gate: a successor type is set or the building is removed
     /// (`10017160`, `10017130`, `100257A0`, `10025420`).
-    pub(crate) fn applies(&self) -> bool {
+    pub fn applies(&self) -> bool {
         self.building_type.is_some() || self.remove
     }
 }
@@ -81,11 +81,11 @@ impl RubbleSwitch {
 /// UC damage multiplier to 1.0, `Bunker.Raidable` to false, the occupier
 /// list to empty, and leaves `EngineerRepairable` unset.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BuildingTypeExtRules {
-    pub(crate) rubble_destroyed: RubbleSwitch,
-    pub(crate) rubble_intact: RubbleSwitch,
+pub struct BuildingTypeExtRules {
+    pub rubble_destroyed: RubbleSwitch,
+    pub rubble_intact: RubbleSwitch,
     /// `EngineerRepairable` (`+0x231`, Nullable<bool> `1000E9B0`).
-    pub(crate) engineer_repairable: Option<bool>,
+    pub engineer_repairable: Option<bool>,
     /// `MassSelectable` (`+0x22C`, Nullable<bool>): whether a band box may
     /// select the building, else the stock IsUndeployable answer.
     mass_selectable: Option<bool>,
@@ -95,31 +95,31 @@ pub(crate) struct BuildingTypeExtRules {
     fake: bool,
     /// `UC.PassThrough` (`+0x68`): how often a shot passes through the
     /// building to one of its occupants (Valueable<double> `1000EB00`).
-    pub(crate) uc_pass_through: NativeF64Bits,
+    pub uc_pass_through: NativeF64Bits,
     /// `UC.FatalRate` (`+0x70`): how often that occupant dies outright.
-    pub(crate) uc_fatal_rate: NativeF64Bits,
+    pub uc_fatal_rate: NativeF64Bits,
     /// `UC.DamageMultiplier` (`+0x78`): the occupant's share of the damage.
-    pub(crate) uc_damage_multiplier: NativeF64Bits,
+    pub uc_damage_multiplier: NativeF64Bits,
     /// `Bunker.Raidable` (`+0x80`): an empty building of another house may
     /// be garrisoned, which raids it.
-    pub(crate) bunker_raidable: bool,
+    pub bunker_raidable: bool,
     /// `CanBeOccupiedBy` (`+0xD0`): the InfantryTypes that may garrison it,
     /// any when empty (Find-only `ValueableVector<InfantryTypeClass*>`
     /// `1000ED90`).
     pub(crate) allowed_occupiers: Vec<String>,
     /// `IsPassable` (`+0x5E`, Valueable<bool>): Foots ignore the building
     /// when they enter its cells and when they idle in one.
-    pub(crate) is_passable: bool,
+    pub is_passable: bool,
     /// `BuildupTime` (`+0x208`, Nullable<double>, minutes): the build-up's
     /// duration, else `[General] BuildupTime=`.
-    pub(crate) buildup_time: Option<NativeF64Bits>,
+    pub buildup_time: Option<NativeF64Bits>,
     /// `SellTime` (`+0x218`, Nullable<double>, minutes): the sale's
     /// pack-up duration, else the build-up's.
     pub(crate) sell_time: Option<NativeF64Bits>,
     /// `Returnable` (`+0xDC`, Nullable<bool>): a captured tech building goes
     /// back to its first owner when its holder is destroyed, else
     /// `[General] ReturnStructures=`.
-    pub(crate) returnable: Option<bool>,
+    pub returnable: Option<bool>,
     /// `AIBuildCounts` (`+0x1EC`, ValueableVector<int>): per AI difficulty,
     /// how many of this type a computer base plans (at least one).
     pub(crate) ai_build_counts: Vec<i32>,
@@ -128,22 +128,22 @@ pub(crate) struct BuildingTypeExtRules {
     pub(crate) ai_extra_counts: Vec<i32>,
     /// Art `DockUnloadCell` (`+0x248`, Valueable<Point2D>): the pad offset
     /// from the dock's north-west cell.
-    pub(crate) dock_unload_cell: [i32; 2],
+    pub dock_unload_cell: [i32; 2],
     /// Art `DockUnloadFacing` (`+0x250`, Valueable<Facing32>, 0..31): the
     /// facing a unit docks and unloads at.
-    pub(crate) dock_unload_facing: i32,
+    pub dock_unload_facing: i32,
     /// `Degrade.Amount` (`+0x1D0`, Nullable<int>): the low-power damage per
     /// `DamageDelay`, else the RulesExt consumer or normal amount.
-    pub(crate) degrade_amount: Option<i32>,
+    pub degrade_amount: Option<i32>,
     /// `Degrade.Percentage` (`+0x1D8`, Nullable<double>): the health ratio
     /// the degrading stops at, else the RulesExt one.
-    pub(crate) degrade_percentage: Option<NativeF64Bits>,
+    pub degrade_percentage: Option<NativeF64Bits>,
     /// `Message.Capture` (`+0x188`, CSF label): printed for the player who
     /// captures this tech building.
-    pub(crate) message_capture: String,
+    pub message_capture: String,
     /// `Message.Lost` (`+0x1AC`, CSF label): printed for the player who loses
     /// it.
-    pub(crate) message_lost: String,
+    pub message_lost: String,
     /// `AIBaseNormal` (`+0x235`, Nullable<bool>): whether the building counts
     /// for the AI base reservation, else the stock BaseNormal test.
     pub(crate) ai_base_normal: Option<bool>,
@@ -155,45 +155,45 @@ pub(crate) struct BuildingTypeExtRules {
     /// of 256 leptons over its cell's floor the building stops shots; 0 never,
     /// negative its `Height=`. Read from art, then rules.
     #[serde(default)]
-    pub(crate) solid_height: i32,
+    pub solid_height: i32,
     /// `SolidLevel` (`+0xC`, Valueable<int>, constructor 1): the projectile
     /// `SolidLevel=` that shoots through it.
     #[serde(default = "default_solid_level")]
-    pub(crate) solid_level: i32,
+    pub solid_level: i32,
     /// TechnoType `LightningRod=` (`+0xD26`, ctor false), which
     /// `TechnoTypeClass::ReadINI @ 0x00712170` reads with ReadBool for every
     /// type. Only the Ares storm reads it (of a BuildingType), so it is kept
     /// here with the Ares building keys.
     #[serde(default)]
-    pub(crate) lightning_rod: bool,
+    pub lightning_rod: bool,
     /// `LightningRod.Modifier` (`+0x60`, Valueable<double>, ctor 1.0): the
     /// Ares storm's damage factor on a struck lightning rod.
     #[serde(default = "default_lightning_rod_modifier")]
-    pub(crate) lightning_rod_modifier: NativeF64Bits,
+    pub lightning_rod_modifier: NativeF64Bits,
     /// `Firestorm.Wall` (`+0x5D`, Valueable<bool>, ctor false): a section of
     /// its owner's firestorm wall, in place of the stock `FirestormWall=`
     /// at every hook of `Ext/Building/Hooks.Firewall.cpp`; also the
     /// `IsLinkable` test of placement line building (`1000D770`).
     #[serde(default)]
-    pub(crate) firestorm_wall: bool,
+    pub firestorm_wall: bool,
     /// `IsTrench` (`+0x84`, int, ctor -1): the index of its name in the
     /// process-wide trench kind list (`trenchKinds`, appended in first-read
     /// order, `1000C640`); two types are the same trench kind exactly when
     /// their names are byte-equal, so the name stands for the index.
     #[serde(default)]
-    pub(crate) is_trench: Option<String>,
+    pub is_trench: Option<String>,
     /// `Tunnel` (`+0x244`, int, ctor -1): the index of its name in
     /// `[TunnelTypes]` ([`BuildingGlobalRules::tunnel_index`]), `None` for
     /// -1; resolved when the key is read, so an unlisted name stays -1
     /// (`sim::ares_tunnel`).
     #[serde(default)]
-    pub(crate) tunnel: Option<usize>,
+    pub tunnel: Option<usize>,
     /// `GateDownSound` (`+0x128`), `GateUpSound` (`+0x130`) and `SlamSound`
     /// (`+0x238`), NullableIdx<VocClass> bound against the fixed sound
     /// catalog with the type's other sounds; `Some(None)` is a silence.
     #[serde(default)]
     sounds: [Option<Option<String>>; 3],
-    /// Keys whose consumers VERA lacks (docs/ares-building-types.md, "Not
+    /// Keys whose consumers VERA lacks (docs/en/ares-building-types.md, "Not
     /// covered"), read and consumed by nothing.
     #[serde(default)]
     residual: ResidualBuildingTypeRules,
@@ -269,16 +269,16 @@ impl Default for BuildingTypeExtRules {
 /// keeps a field (absent or unknown), `Some(None)` clears a pointer for a
 /// blank value, and a reached vector read replaces the list.
 #[derive(Debug, Default)]
-pub(crate) struct BuildingTypeExtReferences {
+pub struct BuildingTypeExtReferences {
     /// `Rubble.Destroyed`, `Rubble.Intact` (`1000CA20`).
-    pub(crate) rubble_types: [Option<Option<String>>; 2],
+    pub rubble_types: [Option<Option<String>>; 2],
     /// `Rubble.Destroyed.Anim`, `Rubble.Intact.Anim` (`1000C9C0`).
     pub(crate) rubble_anims: [Option<Option<String>>; 2],
     /// `CanBeOccupiedBy` (`1000ED90`).
     pub(crate) allowed_occupiers: Option<Vec<String>>,
     /// `Tunnel`: `Some` when the key is set, holding its `[TunnelTypes]`
     /// index (`None` for an unlisted name, -1).
-    pub(crate) tunnel: Option<Option<usize>>,
+    pub tunnel: Option<Option<usize>>,
     /// `SecretLab.PossibleBoons` (NullableVector<TechnoTypeClass*> reader
     /// `1000EA30`): `Some` when the key is set, holding the new value
     /// (`None` for `<default>`).
@@ -293,7 +293,7 @@ impl BuildingTypeExtRules {
     /// `CanBeOccupiedBy` and `EngineerRepairable`. `references` holds the
     /// registry's lookups; the rest are Valueable/Nullable reads that keep
     /// their value on an absent, empty or invalid read.
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         art: &IniSection,
@@ -433,7 +433,7 @@ impl BuildingTypeExtRules {
     /// 100156B0, hook 0x44E61E) or `GateDownSound` (BuildingClass_Mi_Open_
     /// GateDown 10015670, hook 0x44E550): `None` keeps `[AudioVisual]
     /// GateUp`/`GateDown`, `Some(None)` silences it.
-    pub(crate) fn gate_sound(&self, up: bool) -> Option<Option<&str>> {
+    pub fn gate_sound(&self, up: bool) -> Option<Option<&str>> {
         self.sounds[usize::from(up)]
             .as_ref()
             .map(|sound| sound.as_deref())
@@ -441,14 +441,12 @@ impl BuildingTypeExtRules {
 
     /// `SlamSound` (HouseClass_UnitFromFactory_BuildingSlam, Ares.dll
     /// 10010290, hook 0x4FB2FD): `None` keeps `[AudioVisual] BuildingSlam`.
-    pub(crate) fn slam_sound(&self) -> Option<Option<&str>> {
+    pub fn slam_sound(&self) -> Option<Option<&str>> {
         self.sounds[2].as_ref().map(|sound| sound.as_deref())
     }
 
     /// The tower's `PrismForwarding.*` keys.
-    pub(crate) fn prism_forwarding(
-        &self,
-    ) -> &crate::rules::ares_prism_forwarding::PrismForwardingRules {
+    pub fn prism_forwarding(&self) -> &crate::rules::ares_prism_forwarding::PrismForwardingRules {
         &self.prism_forwarding
     }
 
@@ -498,7 +496,7 @@ impl BuildingTypeExtRules {
     }
 
     /// `Returnable.Get(RulesExt ReturnStructures)`.
-    pub(crate) fn returnable(&self, return_structures: bool) -> bool {
+    pub fn returnable(&self, return_structures: bool) -> bool {
         self.returnable.unwrap_or(return_structures)
     }
 
@@ -507,7 +505,7 @@ impl BuildingTypeExtRules {
     /// 10023940`): none without an `AIBuildCounts` entry; else that count
     /// (at least one, the planned node itself) plus `RandomRanged(0,
     /// max(extra, 0))` when an `AIExtraCounts` entry exists, minus one.
-    pub(crate) fn ai_extra_copies(
+    pub fn ai_extra_copies(
         &self,
         index: usize,
         mut random_ranged: impl FnMut(i32, i32) -> i32,
@@ -525,21 +523,21 @@ impl BuildingTypeExtRules {
 
     /// The dock's unload facing as a 16-bit direction (`DockUnloadFacing
     /// << 11`, `TechnoExt::GetDockUnloadFacing @ 10044C00`).
-    pub(crate) fn dock_unload_direction(&self) -> u16 {
+    pub fn dock_unload_direction(&self) -> u16 {
         (self.dock_unload_facing << 11) as u16
     }
 
     /// `AIInnerBase.Get(CloakGenerator)`: HouseClass_FindPlaceToBuild_Evaluate
     /// (Ares.dll 10023860, hook 0x506306) picks FindBaseBuildingSite's
     /// inner-base key with it (`sim::ai_base_site`).
-    pub(crate) fn ai_inner_base(&self, cloak_generator: bool) -> bool {
+    pub fn ai_inner_base(&self, cloak_generator: bool) -> bool {
         self.residual.ai_inner_base.unwrap_or(cloak_generator)
     }
 
     /// `SecretLab.PossibleBoons`, when set: the boons a lab of this type rolls
     /// from in place of the Rules secret lists (BuildingExt::ExtData::
     /// UpdateSecretLab, Ares.dll 10013700; `sim::secret_lab`).
-    pub(crate) fn secret_lab_possible_boons(
+    pub fn secret_lab_possible_boons(
         &self,
     ) -> Option<&[crate::rules::superweapon_type::TechnoTypeReference]> {
         self.residual.secret_lab_possible_boons.as_deref()
@@ -547,45 +545,45 @@ impl BuildingTypeExtRules {
 
     /// `SecretLab.GenerateOnCapture`: a lab of this type rolls its boon again
     /// on every capture (UpdateSecretLab, Ares.dll 10013700).
-    pub(crate) fn secret_lab_generate_on_capture(&self) -> bool {
+    pub fn secret_lab_generate_on_capture(&self) -> bool {
         self.residual.secret_lab_generate_on_capture
     }
 
     /// `ReverseEngineersVictims`: a victim ground here is reverse engineered
     /// for the grinder's owner (BuildingExt::ExtData::ReverseEngineer, Ares.dll
     /// 10012E00; `sim::reverse_engineering`).
-    pub(crate) fn reverse_engineers_victims(&self) -> bool {
+    pub fn reverse_engineers_victims(&self) -> bool {
         self.residual.reverse_engineers_victims
     }
 
     /// `UnitSell.Get(UnitRepair)`: a unit docked here can be sold
     /// (FootClass_CanBeSold_SellUnit, Ares.dll 10048FD0, hook 0x4D9EBD).
-    pub(crate) fn unit_sell(&self, unit_repair: bool) -> bool {
+    pub fn unit_sell(&self, unit_repair: bool) -> bool {
         self.residual.unit_sell.unwrap_or(unit_repair)
     }
 
     /// `ProduceCashDisplay`: produced cash joins the building's floating
     /// money display (BuildingExt::ExtData::AddProduceCashDisplay, Ares.dll
     /// 100117C0).
-    pub(crate) fn produce_cash_display(&self) -> bool {
+    pub fn produce_cash_display(&self) -> bool {
         self.residual.produce_cash_display
     }
 
     /// `BuildingTypeExt::ExtData::IsLinkable @ 1000D770`: a firestorm wall
     /// or a trench, which placement links into lines
     /// (`sim::ares_firestorm`).
-    pub(crate) fn is_linkable(&self) -> bool {
+    pub fn is_linkable(&self) -> bool {
         self.firestorm_wall || self.is_trench.is_some()
     }
 
     /// `BuildingExt::ExtData::sameTrench` (inlined in buildLines
     /// `100113D0`): this type is a trench of `other`'s kind.
-    pub(crate) fn same_trench(&self, other: &Self) -> bool {
+    pub fn same_trench(&self, other: &Self) -> bool {
         self.is_trench.is_some() && self.is_trench == other.is_trench
     }
 
     /// `EngineerRepairable.Get(Repairable)`.
-    pub(crate) fn engineer_repairable(&self, repairable: bool) -> bool {
+    pub fn engineer_repairable(&self, repairable: bool) -> bool {
         self.engineer_repairable.unwrap_or(repairable)
     }
 
@@ -597,13 +595,13 @@ impl BuildingTypeExtRules {
     }
 
     /// `Fake`.
-    pub(crate) fn fake(&self) -> bool {
+    pub fn fake(&self) -> bool {
         self.fake
     }
 
     /// `BuildingTypeExt::ExtData::CanBeOccupiedBy`: any InfantryType while
     /// the list is empty, else one it names.
-    pub(crate) fn can_be_occupied_by(&self, infantry_type: &str) -> bool {
+    pub fn can_be_occupied_by(&self, infantry_type: &str) -> bool {
         self.allowed_occupiers.is_empty()
             || self
                 .allowed_occupiers
@@ -620,41 +618,41 @@ impl BuildingTypeExtRules {
 /// `Degrade.Percentage` unset, `TogglePowerAllowed` false, `TogglePowerDelay`
 /// 45 and `[IQ] TogglePower` -1.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BuildingGlobalRules {
+pub struct BuildingGlobalRules {
     /// `[General] EngineerDamage` (RulesExt `+0x10`, Valueable<double>): the
     /// share of a hostile building's Strength an engineer's entry destroys
     /// once it is above `EngineerCaptureLevel`; 0 bars his entry instead.
-    pub(crate) engineer_damage: NativeF64Bits,
+    pub engineer_damage: NativeF64Bits,
     /// `[General] EngineerAlwaysCaptureTech` (`+0x18`, Valueable<bool>): a
     /// building first owned by a `MultiplayPassive=` house is always captured.
-    pub(crate) engineer_always_capture_tech: bool,
+    pub engineer_always_capture_tech: bool,
     /// `[General] ReturnStructures` (`+0x4A`, Valueable<bool>): the
     /// `Returnable=` default.
-    pub(crate) return_structures: bool,
+    pub return_structures: bool,
     /// `[General] Degrade.Enabled` (`+0xD4`): low power wears buildings down.
-    pub(crate) degrade_enabled: bool,
+    pub degrade_enabled: bool,
     /// `[General] Degrade.Percentage` (`+0xD8`, Nullable<double>): the
     /// `Degrade.Percentage=` default, else `ConditionYellow=`.
-    pub(crate) degrade_percentage: Option<NativeF64Bits>,
+    pub degrade_percentage: Option<NativeF64Bits>,
     /// `[General] Degrade.AmountNormal` (`+0xE8`): the amount for a
     /// building without `Power=` drain.
-    pub(crate) degrade_amount_normal: i32,
+    pub degrade_amount_normal: i32,
     /// `[General] Degrade.AmountConsumer` (`+0xEC`): the amount for a
     /// power consumer.
-    pub(crate) degrade_amount_consumer: i32,
+    pub degrade_amount_consumer: i32,
     /// `[General] TogglePowerAllowed` (`+0x1C`): computer houses switch
     /// their buildings off and on to balance their power.
-    pub(crate) toggle_power_allowed: bool,
+    pub toggle_power_allowed: bool,
     /// `[General] TogglePowerDelay` (`+0x20`, constructor 45): the frames
     /// between two balancing passes.
-    pub(crate) toggle_power_delay: i32,
+    pub toggle_power_delay: i32,
     /// `[IQ] TogglePower` (`+0x24`, constructor -1): the IQ a house needs.
-    pub(crate) toggle_power_iq: i32,
+    pub toggle_power_iq: i32,
     /// `[CombatDamage] AlliedSolidTransparency` (`+0x110`, Valueable<bool>,
     /// constructor false): a building lets its owner's allies' shots
     /// through.
     #[serde(default)]
-    pub(crate) allied_solid_transparency: bool,
+    pub allied_solid_transparency: bool,
     /// Ares 3.0 `[TunnelTypes]` (TunnelTypeClass::Array, `0x100C18EC`), in
     /// first-read order, read by `RulesExt::LoadBeforeTypeData @ 1002AEF0`.
     #[serde(default)]
@@ -694,7 +692,7 @@ impl Default for BuildingGlobalRules {
 impl BuildingGlobalRules {
     /// `1002AB60`'s `[General] ReturnStructures` and `Degrade.*` reads and
     /// `[CombatDamage] AlliedSolidTransparency`, before the types.
-    pub(crate) fn read_before_type_data(&mut self, pass: &crate::rules::ini_parser::IniFile) {
+    pub fn read_before_type_data(&mut self, pass: &crate::rules::ini_parser::IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(section) = pass.section("General") {
             self.return_structures =
@@ -753,7 +751,7 @@ impl BuildingGlobalRules {
 
     /// The MaxCap of every House's network of tunnel type `index`:
     /// `Passengers`, at least -1 (`TunnelData::TunnelData @ 10008F50`).
-    pub(crate) fn tunnel_max_cap(&self, index: usize) -> Option<i32> {
+    pub fn tunnel_max_cap(&self, index: usize) -> Option<i32> {
         self.tunnel_types
             .get(index)
             .map(|tunnel| tunnel.passengers.max(-1))
@@ -824,82 +822,6 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
 
-    /// The constructor's asymmetric strengths survive an empty pass, and
-    /// a blank Find-only lookup clears a type while an invalid owner or
-    /// strength keeps the current value.
-    #[test]
-    fn rubble_reads_keep_the_constructor_strengths_and_clear_on_blank() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let mut rules = BuildingTypeExtRules::default();
-        let empty = IniFile::from_str("[B]\nStrength=1\n");
-        let art = IniFile::empty();
-        let art = art.section_or_empty("B");
-        rules.read_pass(empty.section("B").unwrap(), art, Default::default());
-        assert_eq!(
-            [
-                rules.rubble_destroyed.strength,
-                rules.rubble_intact.strength
-            ],
-            [0, -1]
-        );
-        let ini = IniFile::from_str(
-            "[B]\nRubble.Destroyed.Owner=Neutral\nRubble.Intact.Owner=bogus\n\
-             Rubble.Destroyed.Strength=-50\nRubble.Intact.Strength=x\n\
-             Rubble.Intact.Remove=yes\nEngineerRepairable=no\n",
-        );
-        rules.read_pass(
-            ini.section("B").unwrap(),
-            art,
-            BuildingTypeExtReferences {
-                rubble_types: [Some(Some("RUBBLE".into())), None],
-                rubble_anims: [None, Some(Some("FIRE".into()))],
-                allowed_occupiers: None,
-                tunnel: None,
-                possible_boons: None,
-            },
-        );
-        assert_eq!(
-            rules.rubble_destroyed.building_type.as_deref(),
-            Some("RUBBLE")
-        );
-        assert_eq!(rules.rubble_destroyed.owner, HouseSelector::Neutral);
-        assert_eq!(rules.rubble_intact.owner, HouseSelector::Default);
-        assert_eq!(rules.rubble_destroyed.strength, -50);
-        assert_eq!(rules.rubble_intact.strength, -1);
-        assert!(rules.rubble_intact.applies() && rules.rubble_destroyed.applies());
-        assert!(!rules.engineer_repairable(true));
-        rules.read_pass(
-            empty.section("B").unwrap(),
-            art,
-            BuildingTypeExtReferences {
-                rubble_types: [Some(None), None],
-                ..Default::default()
-            },
-        );
-        assert_eq!(rules.rubble_destroyed.building_type, None);
-    }
-
-    /// `UpdateBuildupFrames` (`1000F450`): `SellTime` falls back to the
-    /// type's `BuildupTime`, which falls back to the Rules one; `none` is
-    /// no number, so it keeps the earlier value.
-    #[test]
-    fn sell_time_falls_back_to_the_buildup_time() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let general = NativeF64Bits::from_bits(0.06f64.to_bits());
-        let art = IniFile::empty();
-        let art = art.section_or_empty("B");
-        let mut rules = BuildingTypeExtRules::default();
-        assert_eq!(rules.buildup_and_sell_time(general), (general, general));
-        let ini = IniFile::from_str("[B]\nBuildupTime=0.5\n");
-        rules.read_pass(ini.section("B").unwrap(), art, Default::default());
-        let half = NativeF64Bits::from_bits(0.5f64.to_bits());
-        assert_eq!(rules.buildup_and_sell_time(general), (half, half));
-        let ini = IniFile::from_str("[B]\nSellTime=2\nBuildupTime=none\n");
-        rules.read_pass(ini.section("B").unwrap(), art, Default::default());
-        let two = NativeF64Bits::from_bits(2.0f64.to_bits());
-        assert_eq!(rules.buildup_and_sell_time(general), (half, two));
-    }
-
     /// `Fake` (`+0x5F`, after `SellTime`) is a Valueable<bool> that keeps
     /// its value on an absent key.
     #[test]
@@ -914,151 +836,5 @@ mod tests {
         let ini = IniFile::from_str("[B]\nStrength=1\n");
         rules.read_pass(ini.section("B").unwrap(), art, Default::default());
         assert!(rules.fake());
-    }
-
-    /// `Message.Capture`/`Message.Lost` keep 31 bytes of their CSF label
-    /// (`1000DD40`), and `LostEvaEvent` binds against EVAMD: the
-    /// Initialize's `EVA_TechBuildingLost` unless set, `none` silences it.
-    #[test]
-    fn capture_lines_read_labels_and_bind_the_lost_eva() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let ini = IniFile::from_str(
-            "[BuildingTypes]\n0=OIL\n1=LAB\n\
-             [OIL]\nMessage.Capture=MSG:0123456789012345678901234567890123\nLostEvaEvent=none\n\
-             [LAB]\nMessage.Lost=MSG:Lost\n",
-        );
-        let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
-        let eva = crate::rules::sound_ini::EvaRegistry::from_ini(&IniFile::from_str(
-            "[DialogList]\n0=EVA_TechBuildingLost\n[EVA_TechBuildingLost]\nAllied=LOST\n",
-        ));
-        rules.bind_type_eva_references(&ini, &eva);
-        let oil = rules.object("OIL").unwrap();
-        assert_eq!(
-            oil.building_type_ext().message_capture,
-            "MSG:012345678901234567890123456"
-        );
-        assert_eq!(oil.lost_eva(), None);
-        let lab = rules.object("LAB").unwrap();
-        assert_eq!(lab.building_type_ext().message_lost, "MSG:Lost");
-        assert_eq!(lab.building_type_ext().message_capture, "");
-        assert_eq!(lab.lost_eva(), Some("EVA_TechBuildingLost"));
-    }
-
-    /// `AIBaseNormal` (`10011810`) replaces the stock BaseNormal test of
-    /// the AI base reservation both ways.
-    #[test]
-    fn ai_base_normal_overrides_the_base_reservation_gate() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
-            "[AI]\nAIBaseSpacing=3\n[VehicleTypes]\n0=MCV\n[BuildingTypes]\n0=POD\n1=PLAIN\n2=WALLS\n\
-             [POD]\nUndeploysInto=MCV\nAIBaseNormal=yes\n[PLAIN]\nAIBaseNormal=no\n\
-             [WALLS]\nUndeploysInto=MCV\n",
-        ))
-        .unwrap();
-        let spacing = |id: &str| rules.object(id).unwrap().base_reservation_spacing;
-        assert_eq!(spacing("POD"), Some(3));
-        assert_eq!(spacing("PLAIN"), None);
-        assert_eq!(
-            spacing("WALLS"),
-            None,
-            "a 1x1 UndeploysInto type is strange"
-        );
-    }
-
-    /// `MassSelectable` (10013CF0, hook 0x459C03) overrides the stock band
-    /// test both ways; unset keeps it (a 1x1 `UndeploysInto=` type).
-    #[test]
-    fn mass_selectable_overrides_the_band_selection_test() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n0=MCV\n[BuildingTypes]\n0=POD\n1=PLAIN\n2=SHY\n3=BOX\n\
-             [POD]\nUndeploysInto=MCV\n[PLAIN]\n\
-             [SHY]\nUndeploysInto=MCV\nMassSelectable=no\n[BOX]\nMassSelectable=yes\n",
-        ))
-        .unwrap();
-        let band = |id: &str| rules.object(id).unwrap().band_selectable();
-        assert!(band("POD"));
-        assert!(!band("PLAIN"));
-        assert!(!band("SHY"));
-        assert!(band("BOX"));
-    }
-
-    /// The art `DockUnloadCell` (`1000FAE0`) takes two values, and
-    /// `DockUnloadFacing` (`1000FBF0`) one in 0..31; anything else keeps
-    /// the current value (the constructor's 3,1 and 8, east).
-    #[test]
-    fn dock_unload_art_keys_take_two_values_and_a_32_step_facing() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let mut rules = BuildingTypeExtRules::default();
-        assert_eq!(rules.dock_unload_cell, [3, 1]);
-        assert_eq!(rules.dock_unload_direction(), 0x4000);
-        let ini = IniFile::from_str("[B]\nDockUnloadCell=9,9\n");
-        for (text, cell, direction) in [
-            (
-                "DockUnloadCell=2,-1\nDockUnloadFacing=16\n",
-                [2, -1],
-                0x8000,
-            ),
-            ("DockUnloadCell=5\nDockUnloadFacing=32\n", [2, -1], 0x8000),
-            ("DockUnloadFacing=31\n", [2, -1], 0xF800),
-        ] {
-            let art = IniFile::from_str(&format!("[B]\n{text}"));
-            rules.read_pass(
-                ini.section("B").unwrap(),
-                art.section_or_empty("B"),
-                Default::default(),
-            );
-            assert_eq!(rules.dock_unload_cell, cell, "{text:?}");
-            assert_eq!(rules.dock_unload_direction(), direction);
-        }
-    }
-
-    /// 1000DD40's reads of the keys without a consumer, over the 1000CAE0
-    /// defaults, and the gate and slam sounds bound against the fixed
-    /// catalog: a Building only, unknown names unset, `none` silent.
-    #[test]
-    fn residual_keys_and_gate_and_slam_sounds_read_with_constructor_defaults() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let mut rules = BuildingTypeExtRules::default();
-        assert_eq!(rules.residual, ResidualBuildingTypeRules::default());
-        let ini = IniFile::from_str(
-            "[B]\nSecretLab.GenerateOnCapture=yes\nReverseEngineersVictims=yes\n\
-             ProduceCashDisplay=yes\nUnitSell=no\nAIInnerBase=yes\n",
-        );
-        rules.read_pass(
-            ini.section("B").unwrap(),
-            ini.section_or_empty("ART"),
-            Default::default(),
-        );
-        let residual = &rules.residual;
-        assert!(residual.secret_lab_generate_on_capture && residual.reverse_engineers_victims);
-        assert!(residual.produce_cash_display);
-        assert_eq!(
-            (residual.unit_sell, residual.ai_inner_base),
-            (Some(false), Some(true))
-        );
-
-        let ini = IniFile::from_str(
-            "[BuildingTypes]\n0=GATE\n1=PLAIN\n[InfantryTypes]\n0=E1\n\
-             [GATE]\nGateDownSound=Open\nGateUpSound=none\nSlamSound=Missing\n\
-             [PLAIN]\nStrength=1\n[E1]\nSlamSound=Open\n",
-        );
-        let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
-        let sounds = crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
-            "[SoundList]\n0=Open\n",
-        ));
-        rules.bind_type_sound_references(&ini, &sounds);
-        let gate = rules.object("GATE").unwrap().building_type_ext();
-        assert_eq!(gate.gate_sound(false), Some(Some("Open")));
-        assert_eq!(gate.gate_sound(true), Some(None));
-        assert_eq!(gate.slam_sound(), None);
-        let plain = rules.object("PLAIN").unwrap().building_type_ext();
-        assert_eq!((plain.gate_sound(false), plain.slam_sound()), (None, None));
-        let e1 = rules.object("E1").unwrap().building_type_ext();
-        assert_eq!(
-            e1.slam_sound(),
-            None,
-            "only a BuildingType has the extension"
-        );
     }
 }

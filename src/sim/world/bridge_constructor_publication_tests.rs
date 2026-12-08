@@ -2,6 +2,11 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::object_entry::foot_can_enter;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 fn fixture() -> (
@@ -35,17 +40,27 @@ fn fixture_with_rules(
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
     let terrain = crate::map::resolved_terrain::bridge_constructor_terrain();
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.install_resolved_terrain_for_new_map(terrain);
-    *sim.overlay_grid = Some(OverlayGrid::new(33, 33));
-    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        terrain,
+    );
+    sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
     (sim, rules, registry)
 }
 
 fn cells(sim: &Simulation) -> Value {
-    let grid = sim.resolved_terrain.as_ref().unwrap();
-    let overlays = sim.overlay_grid.as_ref().unwrap();
+    let grid = sim.map.resolved_terrain.as_ref().unwrap();
+    let overlays = sim.map.overlay_grid.as_ref().unwrap();
     Value::Array((12..=20).flat_map(|y| (12..=20).filter_map(move |x| {
         let cell = grid.cell(x, y).unwrap();
         let flags = cell.bridge_facts.raw_flags;
@@ -59,7 +74,7 @@ fn cells(sim: &Simulation) -> Value {
 }
 
 fn dummy(sim: &Simulation) -> Value {
-    let grid = sim.resolved_terrain.as_ref().unwrap();
+    let grid = sim.map.resolved_terrain.as_ref().unwrap();
     let fallback = grid.shared_cell_dummy();
     let (overlay, state) = fallback.overlay_identity_state();
     json!({"coord":grid.native_cell_coord(Cell::Dummy), "flags":fallback.raw_flags(),
@@ -67,6 +82,7 @@ fn dummy(sim: &Simulation) -> Value {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn live_bridge_constructor_matches_original_and_drains_at_admitted_tick() {
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/bridge_constructor.json",
@@ -83,7 +99,8 @@ fn live_bridge_constructor_matches_original_and_drains_at_admitted_tick() {
                     .insert((16, 16), 919);
             }
             "slope" => {
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_mut()
                     .unwrap()
                     .cell_mut_for_test(16, 16)
@@ -91,7 +108,8 @@ fn live_bridge_constructor_matches_original_and_drains_at_admitted_tick() {
                     .slope_type = 5;
             }
             "overrides" => {
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_mut()
                     .unwrap()
                     .place_overlay(16, 16, 7, 0);
@@ -170,7 +188,7 @@ fn live_bridge_constructor_matches_original_and_drains_at_admitted_tick() {
 fn live_bridge_constructor_restores_raised_deck_on_steep_slope() {
     let (mut sim, rules, _) = fixture();
     let coord = (16, 16);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     let anchor = terrain.native_cell_identity((16, 16));
     // A collapsed segment retains the authored deck but has no live structure.
     terrain.set_authored_high_bridge_deck(anchor, 14);
@@ -189,8 +207,16 @@ fn live_bridge_constructor_restores_raised_deck_on_steep_slope() {
     .construct_bridge_overlay((16, 16), 24, -1)
     .unwrap();
 
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
-    assert_eq!(sim.cell_overlay(anchor).overlay_id, Some(24));
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    assert_eq!(
+        cell_overlay(
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            anchor
+        )
+        .overlay_id,
+        Some(24)
+    );
     assert_eq!(terrain.corrected_high_bridge_deck_level(coord), Some(14));
 }
 
@@ -221,8 +247,8 @@ fn live_bridge_constructor_side_cells_restore_deck_without_overlay_sprites() {
         .unwrap();
         assert_eq!(cells(&sim), original["cells"]);
         let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain_with_bridges(
-            sim.resolved_terrain.as_ref().unwrap(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
+            sim.map.overlay_grid.as_ref(),
         );
         let mut id = 100;
         for row in original["cells"].as_array().unwrap() {
@@ -231,8 +257,14 @@ fn live_bridge_constructor_side_cells_restore_deck_without_overlay_sprites() {
             }
             let x = row["coord"][0].as_u64().unwrap() as u16;
             let y = row["coord"][1].as_u64().unwrap() as u16;
-            let terrain = sim.resolved_terrain.as_ref().unwrap().cell(x, y).unwrap();
-            let live = sim.overlay_grid.as_ref().unwrap().cell(x, y);
+            let terrain = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .cell(x, y)
+                .unwrap();
+            let live = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
             assert!(terrain.bridge_facts.has_structural_bridge());
             assert_eq!(live.overlay_id, None);
             assert!(
@@ -321,10 +353,10 @@ fn constructor_side_admission_matches_original_foot_receiver() {
         }
         .construct_bridge_overlay((16, 16), 25, -1)
         .unwrap();
-        *sim.playfield_bounds = Some(
+        sim.playfield_bounds = Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(16, 0, 0, 16, 16),
         );
-        *sim.playfield_size_height = Some(16);
+        sim.playfield_size_height = Some(16);
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
         // These native controls retain constructor25 topology, then supply
@@ -333,10 +365,11 @@ fn constructor_side_admission_matches_original_foot_receiver() {
         for native in input["cells"].as_array().unwrap() {
             let x = native["coord"][0].as_u64().unwrap() as u16;
             let y = native["coord"][1].as_u64().unwrap() as u16;
-            let live = sim.overlay_grid.as_ref().unwrap().cell(x, y);
+            let live = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
             assert_eq!(live.overlay_id.map_or(-1, i32::from), native["overlay"]);
             assert_eq!(live.overlay_data, native["state"].as_u64().unwrap() as u8);
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -401,6 +434,7 @@ fn constructor_side_admission_matches_original_foot_receiver() {
         assert_eq!(query["previous_null"], true);
         assert_eq!(query["flag"], 1);
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -408,18 +442,33 @@ fn constructor_side_admission_matches_original_foot_receiver() {
                 query["candidate"][0].as_i64().unwrap() as i16,
                 query["candidate"][1].as_i64().unwrap() as i16,
             ));
-        let result = sim
-            .foot_can_enter(
-                id,
-                cell,
-                InfantryEntryArgs {
-                    direction: query["direction"].as_i64().unwrap() as i32,
-                    height: query["height"].as_i64().unwrap() as i32,
-                    previous_cell: None,
-                },
-                &rules,
-            )
-            .unwrap();
+        let result = foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            id,
+            cell,
+            InfantryEntryArgs {
+                direction: query["direction"].as_i64().unwrap() as i32,
+                height: query["height"].as_i64().unwrap() as i32,
+                previous_cell: None,
+            },
+            &rules,
+        )
+        .unwrap();
         assert_eq!(
             u64::from(result),
             row["can_enter_class"].as_u64().unwrap(),
@@ -462,14 +511,14 @@ fn live_bridge_constructor_queue_respects_terminal_admission_and_other_objects()
     }
     let retained_cells = cells(&sim);
     let retained_dummy = dummy(&sim);
-    *sim.quit_requested = true;
+    sim.quit_requested = true;
     sim.advance_tick(&[], None, None, None, 67);
     assert_eq!(sim.substrate.pending_delete.overlay_count(), 2);
     assert_eq!(sim.load_objects.registry_counts(), [2; 5]);
     assert!(sim.substrate.entities.get(100).is_some());
     assert!(sim.substrate.pending_delete.contains_object(&100));
     assert!(sim.substrate.pending_delete.contains_object(&101));
-    *sim.quit_requested = false;
+    sim.quit_requested = false;
     sim.advance_tick(&[], None, None, None, 67);
     assert_eq!(sim.substrate.pending_delete.overlay_count(), 0);
     assert_eq!(sim.load_objects.registry_counts(), [0; 5]);
@@ -485,7 +534,7 @@ fn live_bridge_constructor_queue_respects_terminal_admission_and_other_objects()
 fn sparse_native_sight_indexes_real_cells_and_keeps_diagnostics_read_only() {
     let (mut sim, _, _) = fixture();
     sim.session.set_binary_frame_for_test(1);
-    *sim.fog = crate::sim::vision::FogState::new(33, 33);
+    sim.fog = crate::sim::vision::FogState::new(33, 33);
     let owner = sim.interner.intern("Americans");
     // A human player's house: its client map is the plane under test.
     sim.houses
@@ -505,7 +554,7 @@ fn sparse_native_sight_indexes_real_cells_and_keeps_diagnostics_read_only() {
     let admission = &sim.fog.sight_admissions_for_test()[&(101, owner)];
     assert!(admission.latched && !admission.cells.is_empty());
     let cached_geometry = (admission.origin, admission.radius);
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert!(
         admission
             .cells
@@ -532,8 +581,9 @@ fn live_bridge_constructor_restamp_updates_the_state_byte_axis() {
     let (mut sim, rules, _registry) = fixture();
     let render = |sim: &Simulation| {
         crate::sim::bridge_state::cell_render_state(
-            sim.overlay_grid.as_ref().unwrap().cell(16, 16),
-            sim.resolved_terrain
+            sim.map.overlay_grid.as_ref().unwrap().cell(16, 16),
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(16, 16)
@@ -563,7 +613,12 @@ fn live_bridge_constructor_restamp_updates_the_state_byte_axis() {
     assert_eq!(host.state(selected), 0);
     assert_eq!(render(&sim).map(|(_, axis)| axis), Some(Axis::NS));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(16, 16).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(16, 16)
+            .overlay_id,
         Some(24)
     );
 }

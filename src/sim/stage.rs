@@ -24,6 +24,12 @@ pub struct StageClass {
     increment: i32,
 }
 
+impl Default for StageClass {
+    fn default() -> Self {
+        Self::constructed(0)
+    }
+}
+
 impl StageClass {
     /// The same semantic initial value/rate/increment as Sidebar record
     /// constructor6AC7C0; presentation retains its own instance.

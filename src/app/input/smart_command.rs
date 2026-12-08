@@ -18,10 +18,10 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{preferred_local_owner_name, schedule_command};
 use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -503,7 +503,7 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                 }
                 // Match the native `IvanBomb` cursor: a target already carrying
                 // a bomb, or one that is not `Bombable=`, is refused outright.
-                if entity.bomb.is_some() {
+                if sim.has_bomb(id) {
                     continue;
                 }
                 let Some(object) = object_of(sim, entity, rules) else {
@@ -561,14 +561,13 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                     else {
                         return false;
                     };
-                    crate::sim::passenger::can_dock_occupier_garrison(
+                    sim.can_dock_occupier_garrison(
                         p,
                         b,
                         po,
                         bo,
                         b.passenger_role().occupants(),
                         rules,
-                        sim,
                     )
                 })
                 .map(|(actor, target)| Command::CaptureBuilding {
@@ -588,7 +587,12 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
             spread(actors, &targets, 1)
                 .into_iter()
                 .filter(|&(actor, _target)| {
-                    crate::sim::docking::bunker_link::can_auto_deploy_here(sim, actor, rules)
+                    crate::sim::docking::bunker_link::can_auto_deploy_here(
+                        sim.entities(),
+                        sim.interner(),
+                        actor,
+                        rules,
+                    )
                 })
                 .map(|(actor, target)| Command::MegaMission {
                     entity_id: actor,
@@ -625,9 +629,11 @@ pub(crate) fn hotkey_pressed(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     if !match_state.session_mode().is_single_player() {
         return;
@@ -664,9 +670,11 @@ pub(crate) fn hotkey_pressed(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &owner,
             order,
         );
@@ -677,9 +685,11 @@ pub(crate) fn hotkey_pressed(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         count,
     );
     log::info!("Smart command: issued {count} orders");

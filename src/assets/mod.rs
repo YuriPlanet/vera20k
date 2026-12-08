@@ -13,6 +13,7 @@
 //! - `.csf` — String tables (localized text for UI/EVA)
 //! - `.aud` — Audio files (IMA ADPCM compressed)
 //! - `.bik` — Bink 1 video (BIKi / BIKk revisions) from RA2/YR MOVIES mixes
+//! - `.webm` — AV1 + Opus movie replacements for `.bik` (VERA extension)
 //!
 //! ## Dependency rules
 //! - assets/ has NO dependencies on other game modules.
@@ -22,14 +23,16 @@
 pub mod asset_manager;
 pub mod aud_file;
 pub mod audio_bag;
+pub mod av1_decode;
 pub mod bink_audio;
 pub mod bink_audio_data;
 pub mod bink_bits;
 pub mod bink_data;
 pub mod bink_decode;
 pub mod bink_file;
-pub(crate) mod blowfish;
+pub mod blowfish;
 pub mod client_install;
+pub mod mod_definition;
 pub mod csf_file;
 pub mod error;
 pub mod fnt_file;
@@ -40,12 +43,15 @@ pub mod ice_pack;
 pub mod mix_archive;
 pub mod mix_crypto;
 pub mod mix_hash;
+mod mod_filenames;
 mod numbered_mod_resources;
 pub mod model_file;
+pub mod movie_media;
 pub mod opus_file;
 pub mod pal_file;
 pub mod pcx_file;
 pub mod picture_file;
+mod resource_filename_patch;
 pub mod shp_decode;
 pub mod shp_file;
 pub mod tmp_decode;
@@ -54,4 +60,5 @@ pub mod vpl_file;
 pub mod vxl_decode;
 pub mod vxl_file;
 pub mod wav_file;
+pub mod webm_file;
 pub mod xcc_database;

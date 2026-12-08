@@ -16,16 +16,16 @@ use crate::ui::shell::layout_data;
 use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 use crate::ui::shell::page;
 
-pub(crate) const DIALOG: DialogResourceId = DialogResourceId(0x0117);
-pub(crate) const CANCEL: u16 = 0x05C0;
-pub(crate) const TRANSCRIPT: u16 = 0x053F;
+pub const DIALOG: DialogResourceId = DialogResourceId(0x0117);
+pub const CANCEL: u16 = 0x05C0;
+pub const TRANSCRIPT: u16 = 0x053F;
 /// The "Match Status" caption (template static `0xFFFF`).
-pub(crate) const CAPTION: u16 = 0xFF00;
+pub const CAPTION: u16 = 0xFF00;
 
 /// RT_DIALOG `0x117`: no stacked buttons, Cancel on the bottom row. Help
 /// keys from the executed `0x006040B0`; Cancel's `WOL:WDTMatchBack`
 /// variant (`0x0060583B`) is for mode 3, which no welcome writes.
-pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
+pub const PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DIALOG,
     title_key: "GUI:Matching",
     stacked: &[],
@@ -33,14 +33,14 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
 };
 
 /// The caption over the transcript (a left static, `0x50020000`).
-pub(crate) const MATCH_STATUS_KEY: &str = "GUI:MatchStatus";
+pub const MATCH_STATUS_KEY: &str = "GUI:MatchStatus";
 
 /// `0x005E2AC0`'s limit: a last row shorter than this takes the next dot.
-pub(crate) const DOT_ROW_LIMIT: usize = 0x24;
+pub const DOT_ROW_LIMIT: usize = 0x24;
 
 /// Status help of `0x117`'s children (executed `0x006040B0`).
 #[cfg(all(test, tests_ui))]
-pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
+pub fn tooltip_key(control: u16) -> Option<&'static str> {
     match control {
         CANCEL => Some(PAGE.back.tooltip_key),
         TRANSCRIPT => Some(TRANSCRIPT_HELP),
@@ -53,7 +53,7 @@ const TRANSCRIPT_HELP: &str = "STT:WOLMatchOutput";
 /// `0x117`'s widgets: Cancel, the caption and the transcript (`LBS_NOSEL`:
 /// a row press selects nothing it shows, and plays nothing), its rows the
 /// page's, inset two pixels each side.
-pub(crate) fn spec() -> NodeSpec {
+pub fn spec() -> NodeSpec {
     NodeSpec::new(NodeKind::Dialog)
         .children(page::menu_buttons(&PAGE))
         .child(
@@ -74,8 +74,8 @@ pub(crate) fn spec() -> NodeSpec {
 /// Dialog `0x117` while it exists: the transcript's rows (its scroll is the
 /// list widget's).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolQuickMatchPage {
-    pub(crate) lines: Vec<LanChatLine>,
+pub struct WolQuickMatchPage {
+    pub lines: Vec<LanChatLine>,
 }
 
 impl WolQuickMatchPage {
@@ -83,7 +83,7 @@ impl WolQuickMatchPage {
     /// shorter than [`DOT_ROW_LIMIT`] is deleted and added again with a
     /// `"."` appended; otherwise a new `"."` row is added. Both go through
     /// the list adder with colour -1, as `add` does here.
-    pub(crate) fn dot(&mut self, add: impl FnOnce(&mut Self, Vec<u16>)) {
+    pub fn dot(&mut self, add: impl FnOnce(&mut Self, Vec<u16>)) {
         let text = match self.lines.last() {
             Some(last) if last.text.len() < DOT_ROW_LIMIT => {
                 let mut text = self.lines.pop().expect("checked").text;
@@ -99,19 +99,28 @@ impl WolQuickMatchPage {
 /// `0x117` at the current screen: the family right panel and status line,
 /// and the left children at their template places.
 #[derive(Debug, Clone)]
-pub(crate) struct WolQuickMatchLayout {
-    pub(crate) page: MenuPageLayout,
-    pub(crate) rects: RectTable,
+pub struct WolQuickMatchLayout {
+    pub page: MenuPageLayout,
+    pub rects: RectTable,
 }
 
 impl WolQuickMatchLayout {
-    pub(crate) fn new(width: i32, height: i32, scale: ShellScale) -> Self {
+    pub fn new(width: i32, height: i32, scale: ShellScale) -> Self {
         let (page, rects) = layout_data::menu_page(&PAGE, "0x117", scale, width, height);
         Self { page, rects }
     }
 
+    /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
+    /// as a wide one, its controls in the middle of the space left of the
+    /// panel.
+    pub fn widened(self) -> Self {
+        let page = self.page.widened();
+        let rects = self.rects.placed(|rect| page.wide_shifted(rect));
+        Self { page, rects }
+    }
+
     /// Where control `id` sits.
-    pub(crate) fn rect_of(&self, id: u16) -> Option<RectPx> {
+    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         self.rects.get(id).or_else(|| self.page.button_rect(id))
     }
 }
@@ -197,5 +206,37 @@ mod tests {
         page.dot(add);
         assert_eq!(page.lines.len(), 2);
         assert_eq!(page.lines[1].text, [u16::from(b'.')]);
+    }
+
+    /// VERA: the wide page docks the panel and keeps its controls in the
+    /// middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_transcript_beside_the_docked_panel() {
+        use crate::ui::shell::menu_page;
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let docked = menu_page::wide_scale(w, h).unwrap();
+            let fitted = docked.centred();
+            let wide = WolQuickMatchLayout::new(w, h, docked).widened();
+            let page = WolQuickMatchLayout::new(w, h, fitted);
+            let panel_x = wide.page.right_panel.top.x;
+            let step = docked.factor().ceil() as i32 + 1;
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.x, 0, "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.w, panel_x, "{w}x{h}");
+            let status_x = page.page.status_help.x - fitted.dialog_rect().x;
+            assert!((wide.page.status_help.x - status_x).abs() <= 1, "{w}x{h}");
+            for (id, centred) in page.rects.iter() {
+                let placed = wide.rects.get(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{id:#x} at {w}x{h}");
+            }
+        }
+        assert!(menu_page::wide_scale(1024, 768).is_none());
+        assert!(menu_page::wide_scale(800, 600).is_none());
     }
 }

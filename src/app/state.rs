@@ -1,21 +1,30 @@
-//! Application orchestration through eight explicit state owners.
+//! Application orchestration through explicit state owners.
 //!
-//! Platform, renderer, diagnostics, frontend, match, process assets, audio and
-//! persistence each own their state and lifecycle. AppState coordinates these
-//! owners; match-scoped input and presentation live inside MatchState.
-//! The architecture guards keep unrelated flat fields from returning.
+//! Platform, config, renderer, diagnostics, frontend, match, process assets,
+//! strings, shell rules, audio, persistence, the process's random sources,
+//! startup, exit and device loss each own their state and lifecycle. AppState
+//! coordinates these owners; match-scoped input and presentation live inside
+//! MatchState. The architecture guards keep unrelated flat fields from
+//! returning.
 
-use super::OverlayTypeRegistry;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::shell_route::ShellRoute;
 
 mod platform;
+mod platform_window;
 
 pub(crate) use platform::{CapturePresentation, PlatformState};
+pub(crate) use platform_window::PlatformWindow;
 
 /// All initialized state. Created in `resumed()` when the window is available.
 /// pub(crate) so the app presentation/render paths can access fields.
 pub(crate) struct AppState {
     pub(crate) platform: PlatformState,
+    /// VERA's `config.toml` as this launch read it: the game and settings
+    /// folders, the INI roots and the graphics, gameplay and profile
+    /// options. Read-only after start-up.
+    pub(crate) config: crate::app::config::Config,
     /// Process-wide renderer owner (F12): GPU context, batch renderer,
     /// pools, passes, fonts, and rendering caches.
     pub(crate) renderer: crate::app::renderer_state::RendererState,
@@ -29,10 +38,70 @@ pub(crate) struct AppState {
     /// Process-wide asset ownership (F11): the one retail MIX manager for
     /// the process, leased to the loading pipeline and always returned.
     pub(crate) process_assets: crate::app::process_assets::ProcessAssets,
+    /// The game's string table in the language in use, and the language
+    /// files' watch.
+    pub(crate) strings: crate::app::strings::Strings,
+    /// The shell's own rules and the overlay types the last world loaded:
+    /// they answer on the network pages and while no world does
+    /// (`shell_rules::active_rules`).
+    pub(crate) shell_rules: crate::app::shell_rules::ShellRules,
     /// Process-wide audio owner (F12): players and registries.
     pub(crate) audio: crate::app::audio_runtime::AppAudioRuntime,
     /// Save repository, cached listing, and last save/load metadata.
     pub(crate) persistence: crate::app::persistence::PersistenceState,
+    /// The player's saved options (`VERA.INI`'s Options/Video/Audio
+    /// profile). UI, window, render and audio state are projections of this
+    /// one retained value; it changes only through its own operations.
+    pub(crate) settings: crate::app::persistence::options_profile::RetailOptionsProfile,
+    /// Single Player's Load Saved Game page and the saved-game loading box.
+    pub(crate) saved_games: crate::app::saved_games_page::SavedGamesPage,
+    /// The external launch (docs/en/spawn.md) and the local result of its or
+    /// an online lobby match's match.
+    pub(crate) external_launch: crate::app::external_launch::ExternalLaunch,
+    /// The loading screen: the loading attempt between the loader's steps.
+    pub(crate) loading: crate::app::loading::pump::LoadingScreen,
+    /// The process's random sources outside the simulation.
+    pub(crate) random: crate::app::process_random::ProcessRandom,
+    /// The start-up splash and intro, and the status card.
+    pub(crate) startup: crate::app::startup::Startup,
+    /// The process's exit while it waits on the network.
+    pub(crate) exit: crate::app::process_exit::ProcessExit,
+    /// What the process does about a lost graphics device.
+    pub(crate) device_loss: crate::app::device_loss::DeviceLoss,
+    /// The maps the menus offer: the scenario catalog, the game types, the
+    /// online map library and the map pictures.
+    pub(crate) maps: crate::app::maps::Maps,
+    /// The full-screen movie that plays, and its caller's return.
+    pub(crate) movie_player: crate::app::frontend::fullscreen_movie::MoviePlayer<
+        crate::app::shell_movies_credits::MovieReturn,
+    >,
+    /// Movies & Credits' movie list and its retained row, and the credits
+    /// roll.
+    pub(crate) movies: crate::app::frontend::movies_page::MoviesPage,
+    /// Shared descriptor-driven input authority for the front-end shell
+    /// dialogs (0xE2 main menu, 0x100 single player): the dialog stack and
+    /// the widget tree the pages edit their own widgets in. Owns hit-test +
+    /// press-must-match; its press/hover state is mirrored back into the
+    /// per-shell structs of `FrontendState` for the render path (substrate
+    /// Slice 2).
+    pub(crate) dialogs: crate::ui::shell::controller::DialogController,
+    /// The shell's layout switches: the wide menus, latched once per frame,
+    /// and a native capture's retail controls.
+    pub(crate) shell_layout: crate::app::frontend::shell_layout::ShellLayout,
+    /// The shell's GPU art: the chrome atlases, the pictures behind a
+    /// match's menus and the selected map's preview.
+    pub(crate) shell_art: crate::app::frontend::shell_art::ShellArt,
+}
+
+/// VERA improvement (`[General] ResetScenarioScreenShake=`, default true) and
+/// NPatch (NPExt bug-fix changelog item 79, issue #2931): whether a scenario
+/// transition clears the residual screen shake offset. Defaults to `true` when
+/// no rules are loaded yet; setting `ResetScenarioScreenShake=no` runs gamemd's
+/// path unchanged (unless `NPatch=yes`).
+pub(crate) fn should_reset_scenario_screen_shake(
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> bool {
+    rules.is_none_or(|rules| rules.npatch_fixes() || rules.general.reset_scenario_screen_shake)
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.
@@ -46,6 +115,7 @@ pub(crate) fn reset_scenario_exit_runtime(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    reset_screen_shake: bool,
 ) {
     match_state.scenario_outcome = None;
     match_state.scenario_exit = None;
@@ -58,21 +128,17 @@ pub(crate) fn reset_scenario_exit_runtime(
     crate::app::ui_modules::drop_modules(match_state);
     crate::app::lan_service::return_transport(frontend, match_state);
     audio.restore_sound_master();
-}
-
-/// The correction matrix for `[VERA] ColorVisionMode=`, or `None` for `Off`.
-/// Startup needs it before an `AppState` exists, so the mapping lives here
-/// rather than on the state: `render/` only ever sees a plain matrix.
-pub(crate) fn color_vision_matrix_for(
-    mode: crate::ui::main_menu_dialogs::options::ColorVisionMode,
-) -> Option<crate::render::color_vision::Mat3> {
-    use crate::render::color_vision as cv;
-    use crate::ui::main_menu_dialogs::options::ColorVisionMode as Mode;
-    match mode {
-        Mode::Off => None,
-        Mode::Generic | Mode::Deuteranopia => Some(cv::CORRECT_DEUTERANOPIA),
-        Mode::Protanopia => Some(cv::CORRECT_PROTANOPIA),
-        Mode::Tritanopia => Some(cv::CORRECT_TRITANOPIA),
+    // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
+    // and NPatch (NPExt bug-fix changelog item 79, issue #2931): a mid-shake
+    // exit carries the offset into the next scenario, as native's Map
+    // `+4`/`+8` only decays while battle input runs (`0x004F4BB0`). Clear it
+    // at every transition. The caller reads the active rules before its
+    // mutable borrows.
+    if reset_screen_shake {
+        match_state
+            .match_presentation
+            .screen_shake
+            .reset_for_scenario();
     }
 }
 
@@ -95,8 +161,8 @@ pub(crate) fn focus_freeze_active(
     match_state: &crate::app::match_runtime::state::MatchState,
 ) -> bool {
     focus_freeze_from_flags(
-        platform.pause_on_focus_loss,
-        platform.window_active,
+        platform.focus.pauses_on_focus_loss(),
+        platform.focus.window_active(),
         Some(match_state.session_mode()),
     )
 }
@@ -132,18 +198,36 @@ pub(crate) fn sync_cursor_space(
 /// The main menu at rest, where a box may ask or tell the player
 /// something: its page takes input (not sliding, no movie, page or error
 /// over it), past the splash, with no dialog.
-pub(crate) fn main_menu_at_rest(
+pub(crate) fn main_menu_at_rest<R>(
     platform: &PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &crate::app::saved_games_page::SavedGamesPage,
+    startup: &crate::app::startup::Startup,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> bool {
     use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-    input_layer(platform, renderer, frontend, match_state, persistence)
-        == InputLayer::Screen(ScreenPage::MainMenu)
+    input_layer(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        rules,
+        settings,
+        saved_games,
+        exit,
+    ) == InputLayer::Screen(ScreenPage::MainMenu)
         && frontend.shell_route == ShellRoute::MainMenu
-        && frontend.startup_splash.is_none()
+        && !startup.shows_splash()
         && !frontend.main_menu_dialog_open()
 }
 
@@ -171,22 +255,32 @@ pub(crate) fn main_menu_not_shown(frontend: &crate::app::frontend::state::Fronte
 pub(crate) fn use_software_cursor(
     platform: &PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> bool {
+    let in_game_shell = || {
+        crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
+            platform,
+            renderer,
+            shell_art,
+            frontend,
+            match_state,
+            rules,
+            settings,
+        )
+    };
     platform.owns_pointer()
         && !(frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
             && frontend.main_menu_shell_error.is_some())
-        && match_state.match_presentation.software_cursor.is_some()
+        && (match_state.match_presentation.software_cursor.is_some()
+            || (match_state.match_presentation.ra2_shell_cursor.is_some()
+                && (frontend.screen != crate::ui::game_screen::GameScreen::InGame
+                    || in_game_shell())))
         && (!match_state.paused()
-            || crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                persistence,
-            )
+            || in_game_shell()
             || match_state
                 .match_presentation
                 .in_game_menu
@@ -196,12 +290,11 @@ pub(crate) fn use_software_cursor(
 /// The game folder map lookups start from: the configured one, else the
 /// asset manager's.
 pub(crate) fn ra2_dir<'a>(
-    platform: &'a PlatformState,
+    config: &'a crate::app::config::Config,
     process_assets: &'a crate::app::process_assets::ProcessAssets,
 ) -> Option<&'a std::path::Path> {
-    platform
-        .game_config
-        .as_ref()
+    config
+        .game_config()
         .map(|config| config.paths.ra2_dir.as_path())
         .or_else(|| process_assets.manager().map(|assets| assets.ra2_dir()))
 }
@@ -211,7 +304,7 @@ pub(crate) fn ra2_dir<'a>(
 /// layout (`MatchPresentationState::sidebar_layout_spec`).
 pub(crate) fn sidebar_frame(
     platform: &PlatformState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
@@ -219,15 +312,30 @@ pub(crate) fn sidebar_frame(
     let zoom = renderer
         .match_zoom_pass(screen)
         .map_or(100, |pass| pass.geometry().percent);
-    let capture = platform.capture_choices();
+    let capture = platform.capture.choices();
     let (width, height) = renderer.render_size(screen);
-    let frame = sidebar_frame_for(platform, persistence, spec, width, height).in_window(
+    // Touch HUD computes `sidebar_percent` continuously from screen geometry
+    // (often 150% or another non-100-multiple). Drawing at a whole scale
+    // prevents 1 px minimap borders from rasterizing at alternating 1/2 px
+    // thicknesses (2 px vs 4 px after 2x copy) and keeps minimap cells crisp.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let touch_hud = crate::app::mobile_hud::active();
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let touch_hud = false;
+    let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
         zoom,
-        persistence.hd_radar(capture) || persistence.smooth_sidebar(capture),
+        touch_hud || settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
     );
     // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
     // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
-    if hd_art_on(persistence).0 {
+    // Touch HUD also keeps a whole draw scale on unzoomed non-integer screens.
+    if touch_hud || hd_art_on(settings).0 {
         frame.with_whole_draw_scale()
     } else {
         frame
@@ -239,82 +347,43 @@ pub(crate) fn sidebar_frame(
 /// list and the HD art key (Page Up) set. Either way only with an HD art pack
 /// (`render::hd_art::pack_available`): without one the setting is kept but
 /// draws nothing.
-pub(crate) fn hd_art_on(persistence: &crate::app::persistence::PersistenceState) -> (bool, bool) {
+pub(crate) fn hd_art_on(
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> (bool, bool) {
     if !crate::render::hd_art::pack_available() {
         return (false, false);
     }
-    crate::render::hd_switch::env_override()
-        .unwrap_or((persistence.options_profile.hd_art_on, false))
+    crate::render::hd_switch::env_override().unwrap_or((settings.hd_art_on(), false))
 }
 
 /// [`sidebar_frame`] for a frame of `width` x `height`. Captures take their
 /// own size (`CapturePresentation`), Normal unless the profile says.
 pub(crate) fn sidebar_frame_for(
     platform: &PlatformState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
     width: u32,
     height: u32,
 ) -> crate::ui::sidebar::SidebarFrame {
-    let size = persistence.sidebar_size(platform.capture_choices());
+    // The browser touch HUD sizes its radar to the page's overlay.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if let Some(percent) = crate::app::mobile_hud::sidebar_percent(platform, width) {
+        return crate::ui::sidebar::SidebarFrame::for_layout(width, height, percent, spec);
+    }
+    let size = settings.sidebar_size(platform.capture.choices());
     // The side's layout decides how wide the column is and where it and
     // the bar sit.
     crate::ui::sidebar::SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
-}
-
-/// The overlay registry: runtime-bound during a match, shell-retained
-/// (last loaded) otherwise — exactly the old field's lifecycle.
-pub(crate) fn active_overlay_registry<'a>(
-    frontend: &'a crate::app::frontend::state::FrontendState,
-    match_state: &'a crate::app::match_runtime::state::MatchState,
-) -> Option<&'a OverlayTypeRegistry> {
-    match_state
-        .sim_runtime
-        .runtime()
-        .map(|rt| rt.resources.rules.overlay_registry())
-        .or(frontend.shell_preview_overlay_registry.as_deref())
-}
-
-/// The active rules: runtime-bound during a match, startup-shell rules
-/// otherwise.
-pub(crate) fn active_rules<'a>(
-    frontend: &'a crate::app::frontend::state::FrontendState,
-    match_state: &'a crate::app::match_runtime::state::MatchState,
-) -> Option<&'a crate::rules::ruleset::RuleSet> {
-    let route = frontend.shell_route;
-    if frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-        && (matches!(route, ShellRoute::Wol | ShellRoute::WolLobby)
-            || route == ShellRoute::LanLobby
-            || route == ShellRoute::NetworkSetup)
-    {
-        // Network choices must agree before loading. Keep the old world's
-        // Rules with its objects, but don't offer its map's colors or Types
-        // in the next room. PrepareSession refreshed startup's Countries.
-        return frontend.frontend_rules.as_ref();
-    }
-    match_state
-        .sim_runtime
-        .runtime()
-        .map(|rt| &rt.resources.rules)
-        .or(frontend.frontend_rules.as_ref())
-}
-
-/// The colours a lobby lists under the loaded rules; YR's eight before
-/// any rules load.
-pub(crate) fn lobby_colors(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> crate::rules::skirmish_colors::SkirmishColorMode {
-    active_rules(frontend, match_state)
-        .map(crate::rules::ruleset::RuleSet::skirmish_colors)
-        .unwrap_or_default()
 }
 
 /// The app's Main886B88 draws: voices, the theme and the other interface
 /// draws. The app keeps its own process cell; a fresh install moves the
 /// bootstrap cursor into it and the scenario's simulation continues from
 /// there in a cell of its own (`Simulation::install_fresh_process_main`), so
-/// the two threads share no RNG (docs/sim-thread.md).
+/// the two threads share no RNG (docs/en/sim-thread.md).
 pub(crate) fn process_main_draws(
     frontend: &crate::sim::rng::MainRng,
 ) -> crate::sim::rng::MainRngDraws {
@@ -359,5 +428,26 @@ mod main_draw_tests {
         assert_eq!(retained.next_u32(), reference.next_u32());
         assert_eq!(installed.rng_state().main, world.logical_state());
         assert_eq!(installed.rng_state().scenario, scenario);
+    }
+
+    #[test]
+    fn reset_scenario_screen_shake_switch_honors_default_no_and_npatch() {
+        use super::should_reset_scenario_screen_shake;
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+
+        assert!(
+            should_reset_scenario_screen_shake(None),
+            "no active rules defaults to clearing residual screen shake"
+        );
+        let default_rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+        assert!(should_reset_scenario_screen_shake(Some(&default_rules)));
+
+        let mut stock_rules =
+            RuleSet::from_ini(&IniFile::from_str("[General]\nResetScenarioScreenShake=no\n"))
+                .unwrap();
+        assert!(!should_reset_scenario_screen_shake(Some(&stock_rules)));
+
+        stock_rules.set_npatch_fixes_for_test(true);
+        assert!(should_reset_scenario_screen_shake(Some(&stock_rules)));
     }
 }

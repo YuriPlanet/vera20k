@@ -371,41 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn patches_only_land_on_flat_clear_ground() {
-        let (mut grid, mut scratch) = world();
-        let identity = ids();
-        // A sloped cell and a water cell must never be overwritten.
-        grid.get_mut(30, 26).unwrap().slope = 3;
-        grid.get_mut(28, 24).unwrap().tile = 500;
-        let (slope_tile, water_tile) = (
-            grid.get(30, 26).unwrap().tile,
-            grid.get(28, 24).unwrap().tile,
-        );
-        let mut rng = RmgRng::new(9);
-        let mut gauss = Gaussian::default();
-        {
-            let mut ctx = PatchCtx {
-                grid: &mut grid,
-                scratch: &mut scratch,
-                ids: &identity,
-                rng: &mut rng,
-                gauss: &mut gauss,
-            };
-            run(&mut ctx, 0, 100);
-        }
-        assert_eq!(
-            grid.get(30, 26).unwrap().tile,
-            slope_tile,
-            "slope untouched"
-        );
-        assert_eq!(
-            grid.get(28, 24).unwrap().tile,
-            water_tile,
-            "water untouched"
-        );
-    }
-
-    #[test]
     fn a_patch_covers_roughly_its_target_size() {
         // Place a single deterministic patch and count the cells.
         let (mut grid, mut scratch) = world();

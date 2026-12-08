@@ -6,6 +6,7 @@
 use super::super::*;
 use super::*;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::batch_target_scans;
 
 /// An arena with `teams` teams of one `kind` infantryman each, formed on
 /// `script` and about to start its first line. A `SOLDIER`'s only weapon
@@ -81,7 +82,7 @@ fn a_guard_lasts_as_long_with_own_turns() {
         let ends = [false, true].map(|turns| {
             let (mut sim, rules, teams) = scene("SOLDIER", 1, &[(5, 1), (2, 0)]);
             if turns {
-                sim.batch_target_scans();
+                batch_target_scans(&mut sim.scan_batch);
             }
             first_frame(&mut sim, &rules, start..start + 40, |sim| {
                 sim.team_script_vm.teams[&teams[0]].cursor == 1
@@ -100,7 +101,7 @@ fn a_suspension_ends_on_the_same_frame_with_own_turns() {
         let ends = [false, true].map(|turns| {
             let (mut sim, rules, teams) = scene("SOLDIER", 1, &[(2, 0)]);
             if turns {
-                sim.batch_target_scans();
+                batch_target_scans(&mut sim.scan_batch);
             }
             // The first update starts the line.
             first_frame(&mut sim, &rules, 90..91, |_| true);
@@ -125,7 +126,7 @@ fn a_reinforced_team_recruits_on_the_same_frame_with_own_turns() {
         let joins = [false, true].map(|turns| {
             let (mut sim, rules, _) = scene("SOLDIER", 0, &[(2, 0)]);
             if turns {
-                sim.batch_target_scans();
+                batch_target_scans(&mut sim.scan_batch);
             }
             let members: Vec<u64> = (0..3)
                 .map(|index| {
@@ -201,7 +202,7 @@ fn a_team_takes_up_its_mission_target_on_the_next_frame_with_own_turns() {
         let ends = [false, true].map(|turns| {
             let (mut sim, rules, teams) = scene("GI", 1, &[(1, 11)]);
             if turns {
-                sim.batch_target_scans();
+                batch_target_scans(&mut sim.scan_batch);
             }
             let team = teams[0];
             first_frame(&mut sim, &rules, 90..91, |_| true);
@@ -234,7 +235,7 @@ fn the_attack_check_runs_once_every_eight_frames_with_own_turns() {
     let checks = [false, true].map(|turns| {
         let (mut sim, rules, teams) = scene("SOLDIER", 4, &[(1, 11)]);
         if turns {
-            sim.batch_target_scans();
+            batch_target_scans(&mut sim.scan_batch);
         }
         let mut checks = vec![Vec::new(); teams.len()];
         for frame in 100..132 {
@@ -259,4 +260,64 @@ fn the_attack_check_runs_once_every_eight_frames_with_own_turns() {
         );
     }
     assert_ne!(checks[1], checks[0], "the teams' turns spread the checks");
+}
+
+/// game.exe's Coordinate_Attack (`0x006B9BB0`) has no leader check: a
+/// leader that cannot fire at the cell never restarts the action.
+#[test]
+fn ra2_the_attack_check_never_runs() {
+    let (mut sim, mut rules, teams) = scene("SOLDIER", 1, &[(1, 11)]);
+    rules.set_ra2_for_test(true);
+    let restarted = first_frame(&mut sim, &rules, 100..132, |sim| {
+        sim.team_script_vm.teams[&teams[0]].retarget
+    });
+    assert_eq!(restarted, None);
+}
+
+/// A `Droppod=` team's member in limbo keeps gamemd's action at it
+/// (`0x006EB830..0x006EB847`); game.exe (`0x006B9BB0`) skips the member, and
+/// the action finishes.
+#[test]
+fn a_droppod_member_in_limbo_keeps_the_attack_busy_outside_ra2() {
+    let finished = [false, true].map(|ra2| {
+        let (mut sim, mut rules, teams) = scene("GI", 1, &[(1, 11), (5, 100)]);
+        rules.set_ra2_for_test(ra2);
+        let team_type = sim.interner.intern("DROPPOD TEAMTYPE");
+        let task_force = sim.interner.intern("DROPPOD TASKFORCE");
+        let vm = &mut sim.team_script_vm;
+        let script_id = vm.teams[&teams[0]].script_id;
+        vm.register_task_force(TeamTaskForceDefinition {
+            id: task_force,
+            source: TeamAiDefinitionSource::FixedAimd,
+            group: -1,
+            entries: Vec::new(),
+        });
+        vm.register_team_type(TeamTypeDefinition {
+            id: team_type,
+            script_id,
+            task_force_id: task_force,
+            priority: 0,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: false,
+            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
+        vm.team_type_ini.get_mut(&team_type).unwrap().droppod = true;
+        let team = vm.teams.get_mut(&teams[0]).unwrap();
+        team.team_type_id = Some(team_type);
+        let member = team.members[0].id;
+        sim.substrate
+            .entities
+            .get_mut(member)
+            .unwrap()
+            .lifecycle
+            .set_in_limbo_for_test(true);
+        first_frame(&mut sim, &rules, 100..116, |sim| {
+            sim.team_script_vm.teams[&teams[0]].cursor() > 0
+        })
+        .is_some()
+    });
+    assert_eq!(finished, [false, true]);
 }

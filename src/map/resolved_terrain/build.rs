@@ -50,11 +50,6 @@ impl AuthoredTerrainFill {
     pub fn dimensions(&self) -> (u16, u16) {
         (self.0.width(), self.0.height())
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn pending_grid(&self) -> &ResolvedTerrainGrid {
-        &self.0
-    }
 }
 
 impl ResolvedTerrainGrid {
@@ -260,6 +255,8 @@ impl ResolvedTerrainGrid {
                 native_tmp_draw_heights: Default::default(),
                 shared_cell_dummy,
                 mutation_epoch: 0,
+                track_recalc_clean: super::TrackRecalcClean::default(),
+                zone_types_cleared_by_user_load: false,
                 native_allocated: materialized_size_diamond.then(|| Vec::new().into()),
                 radar_color_valid: Default::default(),
                 damaged_radar_metadata: Default::default(),
@@ -987,6 +984,8 @@ impl ResolvedTerrainGrid {
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy,
             mutation_epoch: 0,
+            track_recalc_clean: super::TrackRecalcClean::default(),
+            zone_types_cleared_by_user_load: false,
             native_allocated: native_allocated.map(Into::into),
             radar_color_valid: radar_color_valid.into(),
             damaged_radar_metadata: damaged_radar_metadata.into(),

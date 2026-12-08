@@ -76,15 +76,9 @@ pub(super) use observation::MapObservation;
 use observation::sound_state_sample_count;
 use observation::{MapClock, MapLoadSegment, capture_tooltip, pcm_report, sound_state};
 pub(crate) use profile::MapCaptureProfile;
-#[cfg(test)]
-use profile::MapCoordinateRequestScope;
-#[cfg(test)]
-use profile::MapPresentationProfile;
 use profile::{MapAudioProfile, MapGesture, MapKeyEdge};
 use profile::{MapScheduledGesture, MapSidebarTarget, literal_key};
 use profile::{literal_modifier_edges, literal_modifiers, sidebar_tab_name};
-#[cfg(test)]
-use record::unit_atlas_statistics;
 use world::terrain_render_observation;
 use world::{MapCrateSlotObservation, MapEffectObservation, MapElectricBoltDrawObservation};
 use world::{MapElectricBoltObservation, MapFrameObservation, MapLaserObservation};

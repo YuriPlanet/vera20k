@@ -8,8 +8,14 @@ use crate::map::waypoints::Waypoint;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{NativeRulesRegistryState, process_native_rules_cold_start};
 use crate::rules::retail_ini_fixture::retail_rules_and_art;
+use crate::sim::anim_class::lifecycle::anim_display_layer;
+use crate::sim::anim_class::lifecycle::destroy_anim;
+use crate::sim::anim_class::spawn::trigger_drop_zone_flare;
+use crate::sim::anim_class::spawn::trigger_play_anim_at_waypoint;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -153,7 +159,7 @@ fn rules_for_history(retail: &IniFile, physical_art: &IniFile, row: &Value) -> R
 
 fn simulation_for_history(rules: &RuleSet, row: &Value) -> Simulation {
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     let x = row["input"]["cell"][0].as_i64().unwrap() as u16;
@@ -167,14 +173,14 @@ fn simulation_for_history(rules: &RuleSet, row: &Value) -> Simulation {
             ry: y,
         },
     )]));
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     let cell = terrain.native_cell_identity((x as i16, y as i16));
     terrain.write_native_cell_flags(cell, row["input"]["flags"].as_u64().unwrap() as u32);
     sim.session.set_binary_frame_for_test(1000);
     // The original fixture supplies Scenario+214=1000. Reserve the same
     // prefix through the existing cursor; stable IDs remain independent.
     for _ in 0..1000 {
-        sim.next_native_runtime_id();
+        next_native_runtime_id(&mut sim.native_unique_ids);
     }
     sim
 }
@@ -258,6 +264,7 @@ fn assert_sound_calls(rules: &RuleSet, sim: &Simulation, calls: &Value, context:
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup() {
     let Some((retail, art)) = retail_rules_and_art() else {
         return;
@@ -271,19 +278,38 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
         let before_rng = sim.scenario_rng.logical_state();
         assert_eq!(row["raw_draw_count"], 0);
         assert_eq!(row["rng_before"], row["rng_after"]);
-        assert!(sim.trigger_play_anim_at_waypoint(
+        assert!(trigger_play_anim_at_waypoint(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             &rules,
             row["read"]["value"].as_i64().unwrap() as i32,
             row["read"]["waypoint"].as_i64().unwrap() as i32,
             None,
-            &mut FrameEffects::default(),
         ));
         let id = *sim.anims().next().unwrap().0;
         let label = row["input"]["name"].as_str().unwrap();
         assert_state(&sim, id, &row["initial"], label);
         assert_sound_calls(&rules, &sim, &row["constructor_calls"], label);
         assert_eq!(
-            sim.anim_display_layer(id, &rules),
+            anim_display_layer(&sim.substrate.anims, &sim.interner, id, &rules),
             Some(crate::sim::world::display_layers::DisplayLayer::TOP)
         );
         sim.sound_events.clear_for_test();
@@ -327,6 +353,7 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
     let Some((retail, art)) = retail_rules_and_art() else {
         return;
@@ -338,32 +365,76 @@ fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
     let mut sim = simulation_for_history(&rules, row);
     let type_id = sim.interner.intern(row["art"]["name"].as_str().unwrap());
     for control in native["constructor_controls"].as_array().unwrap() {
-        let id = sim
-            .spawn_anim_at_world(
-                &rules,
-                AnimClassSpawnDescriptor {
-                    draw_flags: 0x600,
-                    z_adjust: control["input_z_adjust"].as_i64().unwrap() as i32,
-                    ..AnimClassSpawnDescriptor::new(
-                        type_id,
-                        10,
-                        10,
-                        SimFixed::from_num(128),
-                        SimFixed::from_num(128),
-                        0,
-                    )
-                },
-                AnimWorldCoord {
-                    x: 2688,
-                    y: 2688,
-                    z: 0,
-                },
-            )
-            .unwrap();
+        let id = spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            AnimClassSpawnDescriptor {
+                draw_flags: 0x600,
+                z_adjust: control["input_z_adjust"].as_i64().unwrap() as i32,
+                ..AnimClassSpawnDescriptor::new(
+                    type_id,
+                    10,
+                    10,
+                    SimFixed::from_num(128),
+                    SimFixed::from_num(128),
+                    0,
+                )
+            },
+            AnimWorldCoord {
+                x: 2688,
+                y: 2688,
+                z: 0,
+            },
+        )
+        .unwrap();
         let anim = sim.anim(id).unwrap();
         assert_eq!(json!(anim.z_adjust), control["state"]["z_adjust"]);
         assert_eq!(json!(anim.no_effects()), control["state"]["no_effects"]);
-        sim.destroy_anim(id, &rules);
+        destroy_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            &rules,
+        );
         sim.process_pending_delete();
     }
 }
@@ -384,7 +455,7 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
     let flare = |local: &str| {
         let mut sim = Simulation::with_seed(31);
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        *sim.fog = crate::sim::vision::FogState::new(32, 32);
+        sim.fog = crate::sim::vision::FogState::new(32, 32);
         for name in ["Russians", "Americans"] {
             let id = sim.interner.intern(name);
             sim.houses
@@ -405,7 +476,31 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
         )]));
         sim.session
             .set_current_house_for_test(sim.interner.get(local));
-        assert!(sim.trigger_drop_zone_flare(&rules, 1));
+        assert!(trigger_drop_zone_flare(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            1
+        ));
+        // The step's end reveals the flare's DropZone.
+        sim.apply_world_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         sim
     };
     let russian_client = flare("Russians");

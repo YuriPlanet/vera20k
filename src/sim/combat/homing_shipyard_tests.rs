@@ -5,6 +5,7 @@
 use super::{CombatEmit, TargetKind, build_attacker_snapshot, combat_weapon, world_fire};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 
 struct Scene {
@@ -18,18 +19,18 @@ impl Scene {
     fn new(kind: &str) -> Option<Self> {
         let rules = crate::rules::retail_ini_fixture::retail_battle_rules()?.rules;
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let source = world
             .spawn_object("FV", "Americans", 9, 16, 64, &rules)
             .unwrap();
         // This fixture starts after naval placement, on the same production
         // geometry used by the real FireAt and Bullet AI owners below.
-        let terrain = world.resolved_terrain.take();
+        let terrain = world.map.resolved_terrain.take();
         let target = world
             .spawn_object(kind, "Russians", 16, 16, 0, &rules)
             .unwrap();
-        *world.resolved_terrain = terrain;
+        world.map.resolved_terrain = terrain;
         world
             .assign_target_represented(
                 source,
@@ -49,7 +50,7 @@ impl Scene {
     fn centre(&self) -> ProjectileCoord {
         let point = crate::sim::movement::ground_pose::object_get_coords(
             self.world.substrate.entities.get(self.target).unwrap(),
-            self.world.resolved_terrain.as_ref(),
+            self.world.map.resolved_terrain.as_ref(),
         );
         ProjectileCoord::new(point.x, point.y, point.z)
     }
@@ -97,7 +98,7 @@ impl Scene {
     }
 
     fn visit(&mut self, id: u64) {
-        let session = &mut *self.world.session;
+        let session = &mut self.world.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
         self.world
             .visit_combat_tail(id, &self.rules, None, &mut FrameEffects::default());

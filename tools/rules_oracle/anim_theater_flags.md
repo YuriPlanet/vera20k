@@ -32,7 +32,7 @@ counts. Paired controls keep ART identical while making the literal SHP present
 or absent. These establish the fresh-reader boundary rather than inferring it
 from file availability.
 
-`src/rules/art_data_tests.rs::animation_theater_flags_match_original_fresh_read_and_postpass`
+`src/rules_in_core/art_data_tests.rs::animation_theater_flags_match_original_fresh_read_and_postpass`
 compares the production fresh-reader flags and the supported binding projection.
 The separate retail Engineer test composes image binding with ordinary combat,
 Building slot replacement and repair; those gameplay steps are not executed by

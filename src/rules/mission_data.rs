@@ -359,7 +359,7 @@ impl MissionControl {
     /// Distinctive controls directly write native double fields; their saved
     /// conversion receipts bypass INI scanning. Retail uses the reader below.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_native_rate_frames_for_test(&mut self, mission: MissionType, frames: i32) {
+    pub fn set_native_rate_frames_for_test(&mut self, mission: MissionType, frames: i32) {
         self.entries.get_mut(&mission).unwrap().rate_frames = frames;
     }
 
@@ -657,39 +657,6 @@ mod mission_control_tests {
         assert!(stop.recruitable); // documented defaults, not Guard's values
         assert!(stop.retaliate);
         assert!(stop.scatter);
-    }
-
-    #[test]
-    fn constructed_rate_is_fourteen_frames_not_zero() {
-        // The constructor stores 0.016 minutes into Rate and AARate alike, and
-        // neither the absent-section path nor the absent-key path overwrites
-        // it. Both must therefore land on ftol(0.016 * 900) = 14.
-        assert_eq!(rate_to_frames(CONSTRUCTED_RATE_MINUTES), 14);
-
-        // Absent section (rows 26-31 in stock: the paradrop/spyplane legs,
-        // Wait and Attack Move declare no `[<MissionName>]` section at all).
-        let absent_section = MissionControl::from_ini(&ini("[Guard]\nRate=.030\nAARate=.016\n"));
-        for mission in [
-            MissionType::ParadropApproach,
-            MissionType::ParadropOverfly,
-            MissionType::Deliberate,
-            MissionType::AttackMove,
-            MissionType::SpyplaneApproach,
-            MissionType::SpyplaneOverfly,
-        ] {
-            let entry = absent_section.entry(mission).unwrap();
-            assert_eq!(entry.rate_frames, 14, "{mission:?} Rate");
-            assert_eq!(entry.aa_rate_frames, 14, "{mission:?} AARate");
-        }
-
-        // Present-but-Rate-less section (rows 12/13/14/18/19 in stock:
-        // Return, Stop, Ambush, Construction, Selling).
-        let rate_less = MissionControl::from_ini(&ini("[Selling]\nNoThreat=yes\nRetaliate=no\n"));
-        let selling = rate_less.entry(MissionType::Selling).unwrap();
-        assert_eq!(selling.rate_frames, 14);
-        assert_eq!(selling.aa_rate_frames, 14);
-        assert!(selling.no_threat);
-        assert!(!selling.retaliate);
     }
 
     #[test]

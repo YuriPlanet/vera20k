@@ -63,12 +63,12 @@ pub struct TileAtlas {
 }
 
 impl TileAtlas {
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): whether the tile
-    /// draws read the atlas's HD twin this frame (`on`: the camera zooms in
-    /// with HD art on, `render::hd_art::bind_hd_twins`), which
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether the tile
+    /// draws read the atlas's HD twin this frame (`on`: the camera is at 100%
+    /// or zoomed in with HD art on, `render::hd_art::bind_hd_twins`), which
     /// `zdepth_bind_group` then binds; the twin is made the first time and
     /// takes a few more pack pictures each frame.
-    pub(crate) fn bind_hd_twin(
+    pub fn bind_hd_twin(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -82,6 +82,14 @@ impl TileAtlas {
         twin.bind(device, queue, &mut self.zdepth_bind_group, on, |hd| {
             batch.create_zdepth_hd_bind_group(device, hd, depth)
         });
+    }
+
+    /// VERA-only, experimental: a number that changes whenever the HD
+    /// twin's art changes under `zdepth_bind_group` (`RgbaTwin::generation`).
+    pub fn hd_generation(&self) -> u64 {
+        self.hd
+            .as_ref()
+            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
     }
 
     /// Look up UV and rendering data for a tile. Returns None if not in the atlas.
@@ -248,6 +256,7 @@ fn create_r8_texture(
     let texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Tile Depth Atlas R8"),
             size: wgpu::Extent3d {
                 width,

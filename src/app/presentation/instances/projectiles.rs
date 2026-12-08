@@ -4,7 +4,7 @@
 
 use super::helpers::{TacticalAdmission, projection_admitted};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
@@ -72,11 +72,12 @@ fn geometry(
 /// the buffers the render before it left.
 pub(crate) fn projectile_visitor<'a>(
     platform: &'a PlatformState,
+    config: &'a crate::app::config::Config,
     renderer: &'a RendererState,
     screen: &'a GameScreen,
     match_state: &'a MatchState,
     process_assets: &'a ProcessAssets,
-    persistence: &'a PersistenceState,
+    settings: &'a RetailOptionsProfile,
     order: &'a NativeDisplayOrder,
 ) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
     let rt = match_state.sim_runtime.presentation()?;
@@ -87,8 +88,7 @@ pub(crate) fn projectile_visitor<'a>(
     let terrain = sim.resolved_terrain()?;
     let rules = &rt.resources.rules;
     let ares = rules.ares_form();
-    let admission =
-        TacticalAdmission::of_state(platform, renderer, screen, match_state, persistence);
+    let admission = TacticalAdmission::of_state(platform, renderer, screen, match_state, settings);
     let axis = super::helpers::depth_axis(&match_state.match_presentation);
     // Bullet468090's FirersPalette arm (`0x004683A1..0x004683D1`): the
     // retained +114 House's scheme, else the local player's.
@@ -139,7 +139,7 @@ pub(crate) fn projectile_visitor<'a>(
         // VERA's translucent fog: enemy bullets and their trails would outline
         // an unseen firing position. Superweapon impact visuals are separate
         // effect owners and stay visible.
-        if platform.translucent_fog_enabled()
+        if config.translucent_fog_enabled()
             && !match_state.sandbox_full_visibility
             && super::helpers::translucent_fog_conceals_bullet(
                 sim,
@@ -153,7 +153,7 @@ pub(crate) fn projectile_visitor<'a>(
         {
             return;
         }
-        // VERA-only, experimental (docs/picture-model-art.md): a type whose
+        // VERA-only, experimental (docs/en/picture-model-art.md): a type whose
         // `Image=` art declares `Model=` draws the model and never opens its
         // VXL; a refused model draws nothing.
         let model = kind
@@ -178,7 +178,7 @@ pub(crate) fn projectile_visitor<'a>(
             |image, matrix| {
                 if let Some(model) = model {
                     return super::model_art::projectile_model_entry(
-                        &renderer.model_frame,
+                        renderer.unit_frame.models(),
                         rules,
                         model?,
                         matrix,
@@ -186,7 +186,7 @@ pub(crate) fn projectile_visitor<'a>(
                     );
                 }
                 let mut images = match_state.match_presentation.voxel_images.borrow_mut();
-                let mut cache = renderer.vxl_pose_frame_cache.borrow_mut();
+                let mut cache = renderer.unit_frame.poses().borrow_mut();
                 let mut render = |depth_tested, depth| {
                     cache.render_matrix(
                         assets?,
@@ -267,7 +267,7 @@ fn projectile_in_view(projectile: &Projectile, admission: TacticalAdmission) -> 
 /// `ares`: the Rules were read the Ares way (`RuleSet::ares_form`), which
 /// picks Ares' SHP frame getter. `render_voxel` places a voxel body on a
 /// texture of its choosing: the pose page for a VXL, the model page for a
-/// declared model (`docs/picture-model-art.md`).
+/// declared model (`docs/en/picture-model-art.md`).
 pub(crate) fn projectile_draw_instance_for_frame(
     projectile: &Projectile,
     logic_frame: u32,

@@ -4,6 +4,8 @@
 use super::*;
 use crate::sim::mission::MissionType;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::shroud_refresh::refresh_object_sight;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, ObjectAiCtx};
 
 /// Put `id` on `mission`.
@@ -33,7 +35,29 @@ fn hunting_tank_scene(rules: &RuleSet) -> (Simulation, u64) {
         &crate::sim::mission::authority::LiveReadyInputProvider { rules },
     )
     .unwrap();
-    sim.refresh_object_sight(hunter, rules, 0, &mut FrameEffects::default());
+    refresh_object_sight(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        hunter,
+        rules,
+        0,
+        &mut FrameEffects::default(),
+    );
     (sim, hunter)
 }
 
@@ -68,12 +92,11 @@ fn a_tank_whose_scan_cannot_be_due_is_looked_up_once() {
     sim.session.set_binary_frame_for_test(100);
     sim.substrate
         .entities
-        .get_mut(tank)
+        .passive_scan_mut_for_test(tank)
         .unwrap()
-        .passive_scan
         .timer_mut_for_test()
         .arm(100, 30);
-    sim.batch_target_scans();
+    batch_target_scans(&mut sim.scan_batch);
     let before = sim.substrate.entities.lookups().0;
     sim.answer_batched_work(rules, None);
     assert_eq!(sim.substrate.entities.lookups().0 - before, 1);
@@ -92,7 +115,7 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
     let rules = &fixture.rules;
     let (mut serial, hunter) = hunting_tank_scene(rules);
     let (mut batched, _) = hunting_tank_scene(rules);
-    batched.batch_target_scans();
+    batch_target_scans(&mut batched.scan_batch);
     batched.answer_batched_work(rules, None);
     // The hostile sleeps, so only the hunter's scan targets it.
     let admit = |sim: &mut Simulation| {
@@ -109,9 +132,13 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
         Some(TargetKind::Entity(hostile))
     );
     assert_eq!(run_mission(&mut batched, rules, hunter), None);
-    assert_eq!(batched.batched_scans_used(), 1, "the answer is taken");
+    assert_eq!(
+        batched_scans_used(batched.scan_batch.as_ref()),
+        1,
+        "the answer is taken"
+    );
 
-    batched.finish_batched_scans();
+    finish_batched_scans(&mut batched.scan_batch);
     let now = batched.session.binary_frame();
     let next_run = now
         + batched
@@ -123,8 +150,7 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
             .dispatch_timer()
             .remaining_if_pending(now)
             .expect("Hunt runs again later") as u32;
-    let grid = batched
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&batched.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     // Whole frames through the handler's next run; a frame commits its
@@ -138,7 +164,11 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
         actor.attack_target.target(),
         Some(TargetKind::Entity(hostile))
     );
-    assert_eq!(batched.batched_scans_used(), 2, "the next run's answer");
+    assert_eq!(
+        batched_scans_used(batched.scan_batch.as_ref()),
+        2,
+        "the next run's answer"
+    );
 }
 
 /// A hit during the pass can move the hunter's house's enemy (ReceiveDamage
@@ -179,7 +209,7 @@ fn a_hunter_whose_house_changes_enemy_during_the_pass_scans_live() {
     let (mut serial, hunter, west, east) = scene();
     let (mut batched, ..) = scene();
     set_enemy(&mut batched, "Russians");
-    batched.batch_target_scans();
+    batch_target_scans(&mut batched.scan_batch);
     batched.answer_batched_work(rules, None);
     let batch = batched.scan_batch.as_ref().unwrap();
     let answered = batch.answers.iter().find(|(id, _)| *id == hunter);
@@ -199,7 +229,11 @@ fn a_hunter_whose_house_changes_enemy_during_the_pass_scans_live() {
         run_mission(&mut batched, rules, hunter),
         Some(TargetKind::Entity(east))
     );
-    assert_eq!(batched.batched_scans_used(), 0, "the answer is not taken");
+    assert_eq!(
+        batched_scans_used(batched.scan_batch.as_ref()),
+        0,
+        "the answer is not taken"
+    );
 }
 
 /// A deployed GI (`DeployFire=yes`) on Guard whose handler and targeting
@@ -224,9 +258,36 @@ fn a_deployed_gi_rescans_live_beside_its_slots_answer() {
     sim.session.set_binary_frame_for_test(100);
     let actor = sim.substrate.entities.get_mut(gi).unwrap();
     actor.mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 28);
-    actor.passive_scan.timer_mut_for_test().arm(100, 0);
-    sim.refresh_object_sight(gi, rules, 0, &mut FrameEffects::default());
-    sim.batch_target_scans();
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(gi)
+        .unwrap()
+        .timer_mut_for_test()
+        .arm(100, 0);
+    refresh_object_sight(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        gi,
+        rules,
+        0,
+        &mut FrameEffects::default(),
+    );
+    batch_target_scans(&mut sim.scan_batch);
     sim.answer_batched_work(rules, None);
     let slot_answer = |sim: &Simulation| {
         let batch = sim.scan_batch.as_ref().unwrap();
@@ -265,7 +326,7 @@ fn a_save_keeps_the_setting_and_drops_the_answers() {
     };
     let rules = &fixture.rules;
     let (mut sim, _) = hunting_tank_scene(rules);
-    sim.batch_target_scans();
+    batch_target_scans(&mut sim.scan_batch);
     sim.answer_batched_work(rules, None);
     assert!(!sim.scan_batch.as_ref().unwrap().answers.is_empty());
     assert_eq!(
@@ -308,12 +369,11 @@ fn batched_frames(
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 626, size);
         sim.session.set_game_mode(ScenarioGameMode::Skirmish);
         sim.session.game_options_mut_for_test().short_game = false;
-        let grid = sim
-            .path_grid_snapshot()
+        let grid = path_grid_snapshot(&sim.map.path_grid)
             .map(|grid| (*grid).clone())
             .unwrap();
         setup(&mut sim);
-        sim.batch_target_scans();
+        batch_target_scans(&mut sim.scan_batch);
         let hashes = (0..frames)
             .map(|_| {
                 let outcome = sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
@@ -324,7 +384,7 @@ fn batched_frames(
                 sim.state_hash()
             })
             .collect();
-        (hashes, sim.batched_scans_used())
+        (hashes, batched_scans_used(sim.scan_batch.as_ref()))
     })
 }
 

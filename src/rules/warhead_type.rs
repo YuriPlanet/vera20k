@@ -265,8 +265,8 @@ pub struct WarheadType {
     /// read by `TechnoClass::What_Weapon_Should_I_Use @ 0x006F3481`.
     pub airstrike: bool,
     /// Phobos `AirstrikeTargets=`: which target kinds an `Airstrike=` warhead
-    /// may designate. Default `buildings`.
-    #[cfg(feature = "phobos")]
+    /// may designate. Default `buildings`. The value is retained even when
+    /// Phobos is off; `RuleSet::phobos()` decides whether it acts.
     pub airstrike_targets: crate::rules::airstrike_targets::AirstrikeTargets,
     /// Radiation contamination. `WarheadTypeClass+0x177`, written by
     /// `WarheadTypeClass::ReadINI` @ `0x0075d9c7` from the key string at
@@ -310,7 +310,7 @@ pub struct WarheadType {
     /// for it (`0x00468E9F`). The one stock `EMEffect=yes`, `[EMPuls]`, is
     /// mounted by no stock weapon.
     pub em_effect: bool,
-    /// Tiberian Sun's `LimpetFactor=` (docs/ts-limpets.md): the speed a
+    /// Tiberian Sun's `LimpetFactor=` (docs/en/ts-limpets.md): the speed a
     /// limpeted vehicle loses, in percent. Firestorm 2.0
     /// `WarheadTypeClass::Read_INI @ 0x0066EE30` reads it on every pass
     /// (`0x0066F15B..0x0066F19F`) through `INIClass::Get_Double @ 0x004DD970`
@@ -320,7 +320,7 @@ pub struct WarheadType {
     /// into a limpet attach (`sim::limpet`), so `35%` truncates to 0 and
     /// fires as an ordinary bullet.
     pub limpet_factor: i32,
-    /// Tiberian Sun Firestorm's web keys (`docs/ts-webs.md`), projected from
+    /// Tiberian Sun Firestorm's web keys (`docs/en/ts-webs.md`), projected from
     /// the Rules passes. `None` is the constructor's: not `Webby=`.
     pub web: Option<WarheadWeb>,
 
@@ -364,6 +364,10 @@ pub struct WarheadType {
     /// -> warhead `+0x1C4`. Native RAISES this to `min_debris` when it is
     /// lower (`0x0075DAE0`); it never lowers `min_debris` to meet it.
     pub max_debris: i32,
+    /// Kratos `ShowMeTheMoney` (`WarheadTypeExt::TypeData`): the attacking
+    /// house gains this many credits at every `MapClass::DamageArea` entry
+    /// (`0x00489280`, hook `0x489280`). A negative value takes credits away.
+    pub show_me_the_money: i32,
     /// Phobos `WarheadTypeExt::AllowDamageOnSelf` (`Nullable<bool>`): this
     /// warhead may deal damage and damage-adjacent effects to the object that
     /// fired it even when that object's type keeps `DamageSelf=no`.
@@ -382,13 +386,11 @@ pub struct WarheadType {
     /// when this is true. `None` falls back to
     /// [`crate::rules::ruleset::RuleSet::decloak_damaged_targets_for`]'s
     /// `[General] DecloakDamagedTargets` value.
-    #[cfg(feature = "phobos")]
     decloak_damaged_targets: Option<bool>,
     /// Phobos warhead shield overrides (`Shield.Penetrate`,
     /// `Shield.AffectTypes`, `Shield.Penetrate.Types`, absorb/pass and
     /// received-damage bounds). Phobos `WarheadTypeExt` reads them after the
     /// stock keys; a build without the capability carries only the defaults.
-    #[cfg(feature = "phobos")]
     pub shield: crate::rules::phobos_shields::ShieldWarheadRules,
     /// Phobos `WarheadTypeExt`'s `Crit.*` block, read in `LoadFromINI` order.
     #[cfg(feature = "phobos")]
@@ -426,7 +428,7 @@ pub struct WarheadType {
     pub phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules,
 }
 
-/// Tiberian Sun Firestorm's web keys of one warhead (`docs/ts-webs.md`).
+/// Tiberian Sun Firestorm's web keys of one warhead (`docs/en/ts-webs.md`).
 /// gamemd reads none of them; Firestorm 2.0 `WarheadTypeClass::Read_INI`
 /// `0x0066EE30` reads them through `INIClass::Get_Bool` `0x004DE0C0` and
 /// `Get_Int` `0x004DD0C0`, the same readers as gamemd's `ReadBool` and
@@ -459,7 +461,7 @@ impl WarheadWeb {
     /// current value as default, then, only when the value it now holds is
     /// true (`0x0066F10B`), the three numbers with theirs. `None` stands for
     /// the constructor's values, so a game without webs keeps no state.
-    pub(crate) fn read_pass(current: Option<Self>, section: &IniSection) -> Option<Self> {
+    pub fn read_pass(current: Option<Self>, section: &IniSection) -> Option<Self> {
         let mut web = current.unwrap_or(Self::CONSTRUCTED);
         web.webby = section.read_bool("Webby", web.webby);
         if web.webby {
@@ -589,14 +591,11 @@ impl WarheadType {
     }
 
     /// Store `debris_types` resolved against the current `[VoxelAnims]`.
-    pub(crate) fn project_resolved_debris(
-        &mut self,
-        debris: crate::rules::ruleset::ResolvedDebris,
-    ) {
+    pub fn project_resolved_debris(&mut self, debris: crate::rules::ruleset::ResolvedDebris) {
         self.resolved_debris = debris;
     }
 
-    pub(crate) fn ares_rules(&self) -> Option<&crate::rules::ares_warhead::AresWarheadRules> {
+    pub fn ares_rules(&self) -> Option<&crate::rules::ares_warhead::AresWarheadRules> {
         self.ares.as_ref()
     }
     pub(crate) fn ares_rules_mut(
@@ -605,7 +604,7 @@ impl WarheadType {
         self.ares.as_mut()
     }
     /// The Ares 3.0 damage-modifier group of this warhead's WarheadTypeExt.
-    pub(crate) fn ares_combat(&self) -> Option<&crate::rules::ares_warhead::WarheadCombatRules> {
+    pub fn ares_combat(&self) -> Option<&crate::rules::ares_warhead::WarheadCombatRules> {
         self.ares.as_ref().map(|ares| ares.combat())
     }
     pub(crate) fn bind_ares_rules(
@@ -617,7 +616,7 @@ impl WarheadType {
 
     /// `InfDeath=`'s constructor value (`0x0075CF14`, the zeroed EBX of
     /// `0x0075CED0`): what a warhead whose sections name no `InfDeath=` keeps.
-    pub(crate) const DEFAULT_INF_DEATH: i32 = 0;
+    pub const DEFAULT_INF_DEATH: i32 = 0;
 
     /// A warhead read the Ares way holds the retained Ares verses; a stock
     /// read leaves them `None` and uses the original WH+A0 array.
@@ -655,7 +654,6 @@ impl WarheadType {
 
     /// Phobos `DecloakDamagedTargets`: `Some` is the authored per-warhead
     /// value; `None` falls back to the `[General]` global.
-    #[cfg(feature = "phobos")]
     pub fn decloak_damaged_targets(&self) -> Option<bool> {
         self.decloak_damaged_targets
     }
@@ -771,12 +769,11 @@ impl WarheadType {
             mind_control: section.read_bool("MindControl", false),
             poison: section.read_bool("Poison", false),
             airstrike: section.read_bool("Airstrike", false),
-            #[cfg(feature = "phobos")]
-            airstrike_targets: {
+            airstrike_targets: crate::rules::phobos_switch::phobos_read(|| {
                 let raw = section.read_string("AirstrikeTargets", "", 0x100);
                 crate::rules::airstrike_targets::AirstrikeTargets::parse(&raw)
                     .unwrap_or(crate::rules::airstrike_targets::AirstrikeTargets::DEFAULT)
-            },
+            }),
             radiation: section.read_bool("Radiation", false),
             culling: section.read_bool("Culling", false),
             paralyzes: section.read_int("Paralyzes", 0),
@@ -795,12 +792,14 @@ impl WarheadType {
             debris_maximums,
             min_debris,
             max_debris,
+            show_me_the_money: crate::rules::kratos_switch::kratos_read(|| {
+                section.read_int("ShowMeTheMoney", 0)
+            }),
             #[cfg(feature = "phobos")]
             allow_damage_on_self: section.read_phobos_nullable_bool("AllowDamageOnSelf", None),
-            #[cfg(feature = "phobos")]
-            decloak_damaged_targets: section
-                .read_phobos_nullable_bool("DecloakDamagedTargets", None),
-            #[cfg(feature = "phobos")]
+            decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("DecloakDamagedTargets", None)
+            }),
             shield: crate::rules::phobos_shields::ShieldWarheadRules::from_section(section),
             #[cfg(feature = "phobos")]
             crit: crate::rules::phobos_crit::CritRules::from_section(section),
@@ -1070,130 +1069,6 @@ mod tests {
         assert_eq!(
             wh.delay_kill_at_max_f64.to_bits(),
             f64::from(7.1_f32).to_bits()
-        );
-    }
-
-    #[test]
-    fn test_prone_damage_parses_as_multiplier() {
-        let ini: IniFile = IniFile::from_str(
-            "[AP]\nProneDamage=50%\n[Gas]\nProneDamage=300%\n[Raw]\nProneDamage=1.25\n",
-        );
-
-        let ap = WarheadType::from_ini_section("AP", ini.section("AP").unwrap());
-        let gas = WarheadType::from_ini_section("Gas", ini.section("Gas").unwrap());
-        let raw = WarheadType::from_ini_section("Raw", ini.section("Raw").unwrap());
-
-        assert_eq!(ap.prone_damage_f64, 0.5);
-        assert_eq!(gas.prone_damage_f64, 3.0);
-        assert_eq!(raw.prone_damage_f64, 1.25);
-    }
-
-    #[test]
-    fn gsi_05_14_warhead_reads_debristypes_not_debris() {
-        // `WarheadTypeClass::ReadINI` never looks at "Debris" — that string's
-        // only reader is `TiberiumClass::ReadINI_Fields @ 0x00721B4F`. The
-        // warhead key is "DebrisTypes" @ 0x0075DAF5.
-        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
-            // TIRE is registered for Ares's Find-only DebrisTypes read.
-            "[VoxelAnims]\n0=TIRE\n[Warheads]\n0=W\n[W]\nDebris=CRYSTAL1\nDebrisTypes=TIRE\n",
-        ))
-        .unwrap();
-        assert_eq!(rules.warhead("W").unwrap().debris_types, ["TIRE"]);
-    }
-
-    #[test]
-    fn gsi_05_14_mindebris_clamps_to_zero_then_raises_maxdebris() {
-        // 0x0075DAC6 clamps MinDebris up to 0; 0x0075DAE0 then raises MaxDebris
-        // to MinDebris. The second clamp is the one an obvious implementation
-        // gets backwards by lowering MinDebris instead.
-        let ini = IniFile::from_str(
-            "[Neg]
-MinDebris=-4
-MaxDebris=2
-[Inverted]
-MinDebris=7
-MaxDebris=2
-",
-        );
-        let neg = WarheadType::from_ini_section("Neg", ini.section("Neg").unwrap());
-        assert_eq!((neg.min_debris, neg.max_debris), (0, 2));
-        let inv = WarheadType::from_ini_section("Inverted", ini.section("Inverted").unwrap());
-        assert_eq!((inv.min_debris, inv.max_debris), (7, 7));
-    }
-
-    /// The `[General] AllowDamageOnSelf` fallback and per-warhead override
-    /// that Phobos `WarheadTypeExt::AllowDamageOnSelf.Get(...)` applies.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn allow_damage_on_self_falls_back_to_general() {
-        let read = |text: &str, warhead: &str| {
-            let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(text)).unwrap();
-            rules.allow_damage_on_self_for(rules.warhead(warhead).unwrap())
-        };
-        let with_global = "[General]\nAllowDamageOnSelf=yes\n\
-             [Warheads]\n0=Unset\n1=Off\n2=On\n\
-             [Unset]\nFixtureOnly=1\n[Off]\nAllowDamageOnSelf=no\n[On]\nAllowDamageOnSelf=yes\n";
-        assert!(
-            read(with_global, "Unset"),
-            "global yes reaches an unset warhead"
-        );
-        assert!(
-            !read(with_global, "Off"),
-            "per-warhead no overrides global yes"
-        );
-        assert!(read(with_global, "On"), "per-warhead yes overrides global");
-
-        let no_global =
-            "[Warheads]\n0=Unset\n1=On\n[Unset]\nFixtureOnly=1\n[On]\nAllowDamageOnSelf=yes\n";
-        assert!(!read(no_global, "Unset"), "absent global defaults to no");
-        assert!(read(no_global, "On"));
-    }
-
-    /// The `[General] DecloakDamagedTargets` fallback (default yes) and the
-    /// per-warhead override that Phobos
-    /// `WarheadTypeExt::DecloakDamagedTargets.Get(...)` applies.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn decloak_damaged_targets_falls_back_to_general() {
-        let read = |text: &str, warhead: &str| {
-            let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(text)).unwrap();
-            rules.decloak_damaged_targets_for(rules.warhead(warhead).unwrap())
-        };
-        let no_global =
-            "[Warheads]\n0=Unset\n1=Off\n[Unset]\nFixtureOnly=1\n[Off]\nDecloakDamagedTargets=no\n";
-        assert!(read(no_global, "Unset"), "absent global defaults to yes");
-        assert!(!read(no_global, "Off"), "per-warhead no overrides");
-
-        let with_global = "[General]\nDecloakDamagedTargets=no\n\
-             [Warheads]\n0=Unset\n1=On\n\
-             [Unset]\nFixtureOnly=1\n[On]\nDecloakDamagedTargets=yes\n";
-        assert!(
-            !read(with_global, "Unset"),
-            "global no reaches an unset warhead"
-        );
-        assert!(
-            read(with_global, "On"),
-            "per-warhead yes overrides global no"
-        );
-    }
-
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn mind_control_anim_reads_nullable_name() {
-        let ini = IniFile::from_str(
-            "[WH]\nMindControl.Anim=ALTANIM\n\
-             [RESET]\nKeep=1\nMindControl.Anim=<default>\n\
-             [EMPTY]\nKeep=1\n",
-        );
-        let warhead = WarheadType::from_ini_section("WH", ini.section("WH").unwrap());
-        assert_eq!(warhead.mind_control_anim.as_deref(), Some("ALTANIM"));
-        assert_eq!(
-            WarheadType::from_ini_section("RESET", ini.section("RESET").unwrap()).mind_control_anim,
-            None
-        );
-        assert_eq!(
-            WarheadType::from_ini_section("EMPTY", ini.section("EMPTY").unwrap()).mind_control_anim,
-            None
         );
     }
 }

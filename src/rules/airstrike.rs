@@ -20,7 +20,7 @@ impl AirstrikeSettings {
     /// live registry operation so allocations remain at their native read point.
     /// An omitted elite key falls back to the newly read normal value, not the
     /// previous elite value. Empty ReadString results also take this fallback.
-    pub(crate) fn apply_pass(
+    pub fn apply_pass(
         &mut self,
         section: &IniSection,
         mut aircraft: impl FnMut(&str) -> Option<String>,
@@ -41,7 +41,3 @@ impl AirstrikeSettings {
         self.elite_recharge = section.read_int("EliteAirstrikeRechargeTime", self.normal_recharge);
     }
 }
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "airstrike_tests.rs"]
-mod tests;

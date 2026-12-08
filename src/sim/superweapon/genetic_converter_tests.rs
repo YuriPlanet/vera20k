@@ -6,7 +6,8 @@
 use super::{OBSERVED, Observed, launch};
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
-use crate::sim::anim_class::{AnimRemap, AnimWorldCoord};
+use crate::sim::anim_class::AnimRemap;
+use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::components::DriveCoord;
 use crate::sim::house_state::HouseState;
@@ -14,8 +15,9 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::superweapon::chronosphere_tests::click;
 use crate::sim::superweapon::chronosphere_tests::{
-    charge_super, click, place, retail_rules_binding, step, world_with,
+    charge_super, place, retail_rules_binding, step, world_with,
 };
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::Value;
@@ -165,7 +167,7 @@ fn the_launch_matches_native() {
         let (rules, mut sim, owner) = world_with(rules, 64, &levels);
         for bridge in rows(row, "bridges") {
             let (x, y) = at(bridge);
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(x as u16, y as u16).unwrap();
             terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
         }
@@ -405,7 +407,7 @@ fn the_mutation_arm_matches_native() {
         let (rules, mut sim, americans) = world_with(rules(""), 64, &[(cell, level)]);
         let russians = sim.interner.intern("Russians");
         {
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(cell.0, cell.1).unwrap();
             let foot = row["foot_cost"].as_f64().unwrap();
             terrain.cells_mut_for_test()[index].speed_costs.foot = Some(
@@ -631,7 +633,7 @@ fn the_make_infantry_end_matches_native() {
             })
             .collect();
         if row["bridge"] == true {
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(cell.0, cell.1).unwrap();
             terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
         }
@@ -642,8 +644,31 @@ fn the_make_infantry_end_matches_native() {
                 crate::sim::cell_kernel::INFANTRY_OCCUPATION_VEHICLE_BIT,
             );
         }
-        let anim = super::super::spawn_super_anim(&mut sim, &rules, "GENDEATH", [x, y, z])
-            .expect("the MakeInfantry anim");
+        let anim = super::super::spawn_super_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            "GENDEATH",
+            [x, y, z],
+        )
+        .expect("the MakeInfantry anim");
         if let Some(owner) = row["owner"].as_u64() {
             sim.substrate
                 .set_anim_owner_house(anim, houses[owner as usize]);
@@ -655,6 +680,7 @@ fn the_make_infantry_end_matches_native() {
             .runtime_mut_for_test()
             .current_frame = int(&row["stage"]);
         let before: BTreeSet<u64> = sim.substrate.entities.keys_sorted().into_iter().collect();
+        let first_id = sim.next_stable_object_id();
 
         let ends = sim.anim_make_infantry(
             anim,
@@ -680,7 +706,19 @@ fn the_make_infantry_end_matches_native() {
             .filter(|id| !before.contains(id))
             .collect();
         let native_create: Vec<&Value> = events(row, "create").collect();
-        assert_eq!(created.len(), native_create.len(), "{row}");
+        // Every native creation spends its stable ID, the refused one too.
+        assert_eq!(
+            sim.next_stable_object_id() - first_id,
+            native_create.len() as u64,
+            "{row}"
+        );
+        if !ends {
+            // Natively the refused object stays in limbo for good; VERA frees
+            // it (NPatch #2934), so nothing is left.
+            assert!(created.is_empty(), "{row}");
+        } else {
+            assert_eq!(created.len(), native_create.len(), "{row}");
+        }
         if let (Some(&id), Some(create)) = (created.first(), native_create.first()) {
             let infantry = sim.substrate.entities.get(id).unwrap();
             assert_eq!(
@@ -689,20 +727,15 @@ fn the_make_infantry_end_matches_native() {
                 "{row}"
             );
             assert_eq!(infantry.owner(), houses[int(&create[2]) as usize], "{row}");
-            if ends {
-                assert!(!infantry.lifecycle.in_limbo(), "{row}");
-                let lifted = events(row, "mark").count() == 2;
-                assert_eq!(infantry.on_bridge(), lifted, "{row}");
-                let hunt = events(row, "queue").next().is_some();
-                assert_eq!(
-                    infantry.mission.queued() == MissionId::from_known(MissionType::Hunt),
-                    hunt,
-                    "{row}"
-                );
-            } else {
-                // The refused object stays in limbo, as natively.
-                assert!(infantry.lifecycle.in_limbo(), "{row}");
-            }
+            assert!(!infantry.lifecycle.in_limbo(), "{row}");
+            let lifted = events(row, "mark").count() == 2;
+            assert_eq!(infantry.on_bridge(), lifted, "{row}");
+            let hunt = events(row, "queue").next().is_some();
+            assert_eq!(
+                infantry.mission.queued() == MissionId::from_known(MissionType::Hunt),
+                hunt,
+                "{row}"
+            );
         }
         let owner = row["anim_owner"].as_u64().map(|n| houses[n as usize]);
         assert_eq!(
@@ -713,6 +746,174 @@ fn the_make_infantry_end_matches_native() {
         compared += 1;
     }
     assert_eq!(compared, 19);
+}
+
+/// A MakeInfantry end whose Unlimbo the occupied cell refuses frees the
+/// failed creation instead of leaving it in limbo, in every game, as NPatch
+/// (NPExt bug-fix changelog item 4, issue #2934) does. Natively every completed frame of the mutator's
+/// GENDEATH anim over a blocked cell allocates a fresh brute and never
+/// destroys the refused one, so memory shrinks until the game stalls. The
+/// anim still steps its stage back and retries on the next completed frame,
+/// as natively (`0x00424B23`); the fixture's location and stage come from
+/// the refused `make_infantry` capture row.
+#[test]
+fn a_refused_make_infantry_creation_is_freed() {
+    let rules = rules("");
+    assert!(!rules.npatch_fixes() && !rules.ares_form());
+    let (rules, mut sim, americans) = world_with(rules, 64, &[((40, 41), 2)]);
+    // The vehicle bit blocks the cell's infantry admission, as the capture's
+    // refused row does.
+    sim.substrate.raw_cell_occupation.mark_ground(
+        40,
+        41,
+        crate::sim::cell_kernel::INFANTRY_OCCUPATION_VEHICLE_BIT,
+    );
+    let anim = super::super::spawn_super_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        "GENDEATH",
+        [10340, 10556, 208],
+    )
+    .expect("the MakeInfantry anim");
+    sim.substrate.set_anim_owner_house(anim, americans);
+    sim.substrate
+        .anims
+        .get_mut(anim)
+        .unwrap()
+        .runtime_mut_for_test()
+        .current_frame = 11;
+
+    let first_id = sim.next_stable_object_id();
+    let ends = sim.anim_make_infantry(
+        anim,
+        0,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    assert!(!ends, "the refused Unlimbo keeps the anim for its retry");
+    assert_eq!(
+        sim.next_stable_object_id(),
+        first_id + 1,
+        "the failed creation's stable ID stays spent"
+    );
+    let brute = sim.interner.get("BRUTE").unwrap();
+    let tracking = sim.houses[&americans].tracking();
+    assert_eq!(
+        (
+            tracking.infantry(),
+            tracking.owned_count(crate::map::entities::EntityCategory::Infantry, brute)
+        ),
+        (0, 0),
+        "its house no longer tracks it"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().runtime().current_frame,
+        10,
+        "the stage steps back one for the next completed frame"
+    );
+    assert!(
+        !sim.substrate
+            .entities
+            .values()
+            .any(|entity| entity.lifecycle.in_limbo()),
+        "the failed creation is freed, not left in limbo"
+    );
+}
+
+/// A Genetic Mutator's GENDEATH over a cell a building holds ("stuck at the
+/// wall"), run frame by frame: natively every completed frame allocates a
+/// fresh Brute and leaves the refused one in limbo, so the object count
+/// grows by one per completed frame. Here the count stays flat and nothing
+/// waits in limbo, while the anim keeps retrying and each retry still spends
+/// its stable ID as natively.
+#[test]
+fn a_blocked_mutation_leaks_nothing_frame_by_frame() {
+    let rules = rules("");
+    let (rules, mut sim, americans) = world_with(rules, 64, &[]);
+    sim.spawn_object_at_height("GAPILL", "Russians", 40, 41, 0, 0, &rules)
+        .expect("the pillbox holds the cell");
+    let anim = super::super::spawn_super_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        "GENDEATH",
+        [40 * 256 + 128, 41 * 256 + 128, 0],
+    )
+    .expect("the MakeInfantry anim");
+    sim.substrate.set_anim_owner_house(anim, americans);
+    let objects = sim.substrate.entities.values().count();
+    let brute = sim.interner.get("BRUTE").unwrap();
+    let first_id = sim.next_stable_object_id();
+    let mut retries = Vec::new();
+    for frame in 0..120 {
+        step(&mut sim, &rules);
+        assert!(
+            sim.anim(anim).is_some(),
+            "frame {frame}: the anim keeps retrying"
+        );
+        assert_eq!(
+            sim.substrate.entities.values().count(),
+            objects,
+            "frame {frame}: no object is left behind"
+        );
+        assert!(
+            !sim.substrate
+                .entities
+                .values()
+                .any(|entity| entity.lifecycle.in_limbo()),
+            "frame {frame}: nothing waits in limbo"
+        );
+        let tracking = sim.houses[&americans].tracking();
+        assert_eq!(
+            tracking.owned_count(crate::map::entities::EntityCategory::Infantry, brute),
+            0,
+            "frame {frame}"
+        );
+        retries.push(sim.next_stable_object_id() - first_id);
+    }
+    // One fresh Brute per completed frame of the stepped-back anim.
+    assert!(
+        retries.last().copied().unwrap_or(0) >= 20,
+        "the anim retried: {retries:?}"
+    );
+    assert!(brutes(&sim).is_empty());
 }
 
 /// `InfantryClass::ReceiveDamage`'s NotHuman rung (`0x005184F7`): a dog
@@ -973,8 +1174,8 @@ fn a_fourth_infantryman_at_a_full_cells_centre_mutates() {
         ground_pose::position_world_xy(&sim.substrate.entities.get(fourth).unwrap().position);
     assert!(Simulation::object_raw_receiver_at(
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         fourth,
         DriveCoord { x, y, z: 0 },
         false,
@@ -1016,8 +1217,8 @@ fn a_fourth_infantryman_at_a_full_cells_centre_mutates() {
     }
     assert!(Simulation::object_raw_receiver_at(
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         fourth,
         centre,
         true,

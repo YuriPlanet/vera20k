@@ -10,7 +10,7 @@ use std::hash::Hash;
 /// Native constructor/phase2 reads: rules_oracle/ares_factory_owners.json
 /// global_controls; Process caller/order rests on installed instructions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresGlobalControls {
+pub struct AresGlobalControls {
     pub(super) phase: i32,
     /// RulesExt+70: constructor empty; LoadAfterTypeData reads HSBuilding.
     #[serde(default)]
@@ -65,9 +65,9 @@ pub(crate) struct AresGlobalControls {
 /// RulesExt keys of LoadBeforeTypeData (1002AB60) and LoadAfterTypeData
 /// (1002A800) whose consumers read them here; defaults are the constructor
 /// 1002A360's. The ones marked residual have no consumer in VERA
-/// (docs/ares-techno-hooks.md).
+/// (docs/en/ares-techno-hooks.md).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresGeneralRules {
+pub struct AresGeneralRules {
     /// +0x8 `[AudioVisual] InfantryElectrocuted` (Valueable<AnimTypeClass*>,
     /// Find only, null), read first by LoadAfterTypeData.
     pub(super) infantry_electrocuted: Option<String>,
@@ -119,7 +119,7 @@ impl Default for AresGeneralRules {
 
 impl AresGeneralRules {
     /// 1002AB60's reads of these keys, in its order.
-    pub(super) fn read_before_type_data(&mut self, pass: &IniFile) {
+    pub fn read_before_type_data(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(general) = pass.section("General") {
             self.can_make_stuff_up =
@@ -189,13 +189,13 @@ impl AresGeneralRules {
     /// `CanMakeStuffUp`: the scenario-start Rules draws (Ares.dll 100677B0,
     /// hook 0x687C16) and the 90-frame infantry pass (100680F0, hook
     /// 0x55AFB3), `sim::ares_make_stuff_up`.
-    pub(crate) fn can_make_stuff_up(&self) -> bool {
+    pub fn can_make_stuff_up(&self) -> bool {
         self.can_make_stuff_up
     }
 
     /// `TeamRetaliate`: a formed team takes its attacker as its focus
     /// (TeamClass_AttackedBy_Retaliate, Ares.dll 1003A180, hook 0x6EB432).
-    pub(crate) fn team_retaliate(&self) -> bool {
+    pub fn team_retaliate(&self) -> bool {
         self.team_retaliate
     }
 
@@ -209,21 +209,21 @@ impl AresGeneralRules {
     /// `EnemyInsignia`: a player not allied with an object's owner sees its
     /// rank insignia unless the type's `Insignia.ShowEnemy` says otherwise
     /// (TechnoClass_DrawVeterancy, Ares.dll 1004E0C0, hook 0x70A990).
-    pub(crate) fn enemy_insignia(&self) -> bool {
+    pub fn enemy_insignia(&self) -> bool {
         self.enemy_insignia
     }
 
     /// `DiskLaserAnimEnabled`: a disk laser's hit plays the warhead's damage
     /// animation (DiskLaserClass_Update_Anim, Ares.dll 1004CFF0, hook
     /// 0x4A76ED).
-    pub(crate) fn disk_laser_anim_enabled(&self) -> bool {
+    pub fn disk_laser_anim_enabled(&self) -> bool {
         self.disk_laser_anim_enabled
     }
 
     /// `UnitsUnsellable`: TechnoType `Unsellable`'s default when a unit on a
     /// depot asks whether it can be sold (FootClass_CanBeSold_SellUnit,
     /// Ares.dll 10048FD0, hook 0x4D9EBD).
-    pub(crate) fn units_unsellable(&self) -> bool {
+    pub fn units_unsellable(&self) -> bool {
         self.units_unsellable
     }
 
@@ -236,14 +236,14 @@ impl AresGeneralRules {
     /// `StartInMultiplayerUnitCost`: the price of one starting unit
     /// (MPGameModeClass_CreateStartingUnits_UnitCost, Ares.dll 1001EE10,
     /// hook 0x5D6D9A).
-    pub(crate) fn start_in_multiplayer_unit_cost(&self) -> Option<i32> {
+    pub fn start_in_multiplayer_unit_cost(&self) -> Option<i32> {
         self.start_in_multiplayer_unit_cost
     }
 
     /// `AIFriendlyDistance`, else `AISafeDistance`: the cells a team regroups
     /// from its base (TeamClass_GatherAtFriendlyBase_Distance, Ares.dll
     /// 1003A2A0, hook 0x6EFB69).
-    pub(crate) fn ai_friendly_distance(&self, ai_safe_distance: i32) -> i32 {
+    pub fn ai_friendly_distance(&self, ai_safe_distance: i32) -> i32 {
         self.ai_friendly_distance.unwrap_or(ai_safe_distance)
     }
 }
@@ -275,35 +275,35 @@ impl Default for AresGlobalControls {
 }
 
 impl AresGlobalControls {
-    pub(crate) fn warhead(&self) -> &crate::rules::ares_warhead::WarheadGlobalRules {
+    pub fn warhead(&self) -> &crate::rules::ares_warhead::WarheadGlobalRules {
         &self.warhead
     }
 
-    pub(crate) fn building(&self) -> &crate::rules::ares_building_type::BuildingGlobalRules {
+    pub fn building(&self) -> &crate::rules::ares_building_type::BuildingGlobalRules {
         &self.building
     }
 
-    pub(crate) fn tiberium(&self) -> &crate::rules::ares_tiberium::TiberiumGlobalRules {
+    pub fn tiberium(&self) -> &crate::rules::ares_tiberium::TiberiumGlobalRules {
         &self.tiberium
     }
 
-    pub(crate) fn firestorm(&self) -> &crate::rules::ares_firestorm::FirestormGlobalRules {
+    pub fn firestorm(&self) -> &crate::rules::ares_firestorm::FirestormGlobalRules {
         &self.firestorm
     }
 
-    pub(crate) fn general(&self) -> &AresGeneralRules {
+    pub fn general(&self) -> &AresGeneralRules {
         &self.general
     }
 
     /// The stock `TreeFire=` and `TreeFlammability=` reads, for the Ares
     /// terrain fire (`sim::terrain_fire`).
-    pub(crate) fn forest_fire(&self) -> &crate::rules::terrain_object_type::ForestFireRules {
+    pub fn forest_fire(&self) -> &crate::rules::terrain_object_type::ForestFireRules {
         &self.forest_fire
     }
 
     /// Read by SW_DropPod::Activate (10070E40) and the DropPod locomotor
     /// (`sim::superweapon::drop_pod`).
-    pub(crate) fn drop_pod(&self) -> &crate::rules::superweapon_type::AresDropPodGlobalRules {
+    pub fn drop_pod(&self) -> &crate::rules::superweapon_type::AresDropPodGlobalRules {
         &self.drop_pod
     }
 
@@ -339,23 +339,23 @@ impl AresGlobalControls {
         self.repair_stop_on_insufficient_funds
     }
 
-    pub(crate) fn bounty(&self) -> &crate::rules::ares_bounty::BountyGlobalRules {
+    pub fn bounty(&self) -> &crate::rules::ares_bounty::BountyGlobalRules {
         &self.bounty
     }
 
-    pub(crate) fn hunter_seeker_buildings(&self) -> &[String] {
+    pub fn hunter_seeker_buildings(&self) -> &[String] {
         &self.hunter_seeker_buildings
     }
 
-    pub(crate) fn cloak_power(&self) -> &crate::rules::ares_cloak_power::CloakPowerGlobalRules {
+    pub fn cloak_power(&self) -> &crate::rules::ares_cloak_power::CloakPowerGlobalRules {
         &self.cloak_power
     }
 
-    pub(crate) fn veterancy(&self) -> &crate::rules::ares_veterancy::VeterancyGlobalRules {
+    pub fn veterancy(&self) -> &crate::rules::ares_veterancy::VeterancyGlobalRules {
         &self.veterancy
     }
 
-    pub(crate) fn techno_combat(&self) -> &crate::rules::ares_techno_type::TechnoCombatGlobalRules {
+    pub fn techno_combat(&self) -> &crate::rules::ares_techno_type::TechnoCombatGlobalRules {
         &self.techno_combat
     }
 
@@ -366,14 +366,14 @@ impl AresGlobalControls {
             .unwrap_or(false)
     }
 
-    pub(crate) fn emp_ai_recover_mission(&self) -> Option<crate::rules::mission_data::MissionType> {
+    pub fn emp_ai_recover_mission(&self) -> Option<crate::rules::mission_data::MissionType> {
         self.emp_ai_recover_mission
     }
 
     /// Installed679A15 ->1002C9C0/1002B356 ->1002AB60/1002AECF.
     /// Unlike the Process-entry controls above, this unconditional reader
     /// runs immediately before Type data. The native named lookup is5B3910.
-    pub(super) fn read_before_type_data(&mut self, pass: &IniFile) {
+    pub fn read_before_type_data(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         // Installed Ares1002AC23..1002AC35: General, retained bool reader.
         if let Some(section) = pass.section("General") {

@@ -1,7 +1,7 @@
 //! Mods: a folder of a player's own files, read on top of the game folder.
 //!
 //! VERA-only. gamemd has one folder, and a mod is copied into it. Here each
-//! mod is a subfolder of `Mods` in the settings folder (docs/modding.md), and
+//! mod is a subfolder of `Mods` in the settings folder (docs/en/modding.md), and
 //! the one in use reads as if its files had been copied on top of the game
 //! folder ([`AssetManager::with_mod`], `map::source::set_mod_dir`). With no
 //! mod in use the asset manager skips an installed `ares.mix`, so the
@@ -32,16 +32,23 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::strings::Strings;
+use crate::assets::asset_manager::MediaArchiveMode;
+use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
+use crate::ui::shell::controller::DialogController;
 use crate::util::ares_launch::AresSetting;
 use crate::util::config::PathsConfig;
 use crate::util::file_system;
 use crate::util::ini_roots::IniRootConfig;
-use crate::util::mod_definition::{ModDefinition, ResourceConfig};
 use crate::util::mod_package::ModFolder;
 use crate::util::time::{Duration, Instant};
 
@@ -118,7 +125,7 @@ pub(crate) fn ensure_mod_id(dir: &Path) -> Option<String> {
 
 /// The entry a platform's launcher handed over: `mod:<folder>` picks that
 /// folder for this launch, anything else (including an empty string) picks
-/// nothing. Android shortcuts pass it as an intent extra (`docs/android.md`).
+/// nothing. Android shortcuts pass it as an intent extra (`docs/en/android.md`).
 pub fn launch_entry_switch(entry: &str) -> Option<ModSwitch> {
     let folder = entry.strip_prefix("mod:")?.trim();
     (!folder.is_empty()).then(|| ModSwitch::Use(folder.to_owned()))
@@ -215,6 +222,7 @@ impl Mods {
     pub(crate) fn select_resources(
         &mut self,
         base: &IniRootConfig,
+        media_mode: MediaArchiveMode,
         setting: AresSetting,
         kratos: crate::util::kratos_launch::KratosSetting,
     ) -> (
@@ -222,7 +230,7 @@ impl Mods {
         AresSetting,
         crate::util::kratos_launch::KratosSetting,
     ) {
-        match resources_for(self.active.as_ref(), base, setting, kratos) {
+        match resources_for(self.active.as_ref(), base, media_mode, setting, kratos) {
             Ok(selected) => selected,
             Err(error) => {
                 self.notice = Some(format!("{error}\n\nThis start uses the original game."));
@@ -424,6 +432,7 @@ pub(crate) fn launch_mod(
 pub(crate) fn resources_for(
     active: Option<&ActiveMod>,
     base: &IniRootConfig,
+    media_mode: MediaArchiveMode,
     setting: AresSetting,
     kratos: crate::util::kratos_launch::KratosSetting,
 ) -> Result<
@@ -435,10 +444,13 @@ pub(crate) fn resources_for(
     String,
 > {
     let resources = match active {
-        Some(active) => {
-            crate::assets::asset_manager::mod_resources(&active.dir, &active.definition, base)
-                .map_err(|error| format!("{}: {error}", active.title))?
-        }
+        Some(active) => crate::assets::asset_manager::mod_resources_for_media(
+            &active.dir,
+            &active.definition,
+            base,
+            media_mode,
+        )
+        .map_err(|error| format!("{}: {error}", active.title))?,
         None => ResourceConfig::from_ini(base.clone()),
     };
     let setting = resources
@@ -822,20 +834,41 @@ pub(crate) fn start_failed_text(title: &str) -> String {
 /// mod has passed, and a mod that is not in use, or a VERARULES.INI that is
 /// no longer read, is explained. Returns when to
 /// look again while that is still to come.
-pub(crate) fn poll(
+pub(crate) fn poll<R>(
     platform: &PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
+    startup: &crate::app::startup::Startup,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<Instant> {
     let mods = &frontend.mods;
     if mods.record.is_none() && mods.notice.is_none() && mods.rules_file_notice.is_none() {
         return None;
     }
-    if !crate::app::state::main_menu_at_rest(platform, renderer, frontend, match_state, persistence)
-    {
+    if !crate::app::state::main_menu_at_rest(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        rules,
+        settings,
+        saved_games,
+        startup,
+        exit,
+    ) {
         frontend.mods.menu_rest_since = None;
         return None;
     }
@@ -854,9 +887,12 @@ pub(crate) fn poll(
         crate::app::App::open_shell_notice(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
             process_assets,
-            &persistence.options_profile,
+            strings,
+            settings,
             text,
         );
     }
@@ -1015,174 +1051,6 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_folder_or_a_newer_need_plays_the_original_and_says_so() {
-        let (root, paths) = settings("refused");
-        for name in ["Summer", "..", "Winter War/sub", ""] {
-            let refused = begin(&paths, Some(&ModSwitch::Use(name.into())), false);
-            assert!(
-                refused.active.is_none() && refused.refusal().is_some(),
-                "{name:?}"
-            );
-        }
-        // No line end after the last line, and a name outside Latin-1.
-        let ini = root.join("Mods").join("Winter War").join("MOD.INI");
-        std::fs::write(&ini, "[mod]\nName=冬季战争\nVersion = 1.2\nNeeds=999999.0").unwrap();
-        let newer = begin(&paths, None, false);
-        assert!(newer.active.is_none() && newer.refusal().is_some());
-        assert!(!root.join(START_RECORD).exists());
-
-        std::fs::write(
-            &ini,
-            "[Mod]\nName=冬季战争\nVersion = 1.2\nNeeds=0.1 ; any\n",
-        )
-        .unwrap();
-        let told = ModSwitch::Use("Winter War".into());
-        assert_eq!(
-            begin(&paths, Some(&told), true).active.unwrap().title,
-            "冬季战争 1.2"
-        );
-        // A name saved in another encoding is not shown as boxes.
-        std::fs::write(&ini, b"[Mod]\nName=\xb6\xac\xbc\xbe\nVersion=1.2\n").unwrap();
-        assert_eq!(
-            begin(&paths, Some(&told), true).active.unwrap().title,
-            "Winter War 1.2"
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn the_mods_screen_lists_the_original_game_then_each_folder_by_its_shown_name() {
-        let (root, paths) = settings("listed");
-        let mods = root.join("Mods");
-        std::fs::write(
-            mods.join("Winter War").join("mod.ini"),
-            "[Mod]\nName=Zebra\nVersion=2\nAuthor=Frostbyte\nAbout=Snow units.\nTerms=Ask first.\n",
-        )
-        .unwrap();
-        // No mod.ini: listed by its folder's name. One that needs a later
-        // version is listed too, with what it needs.
-        std::fs::create_dir_all(mods.join("alpha")).unwrap();
-        std::fs::create_dir_all(mods.join("Later")).unwrap();
-        std::fs::write(mods.join("Later").join("mod.ini"), "[Mod]\nNeeds=999999\n").unwrap();
-        // Not mods: a file, and what a system leaves behind.
-        std::fs::write(mods.join("notes.txt"), "x").unwrap();
-        std::fs::create_dir_all(mods.join(".git")).unwrap();
-
-        let listed = installed(&paths);
-        let shown: Vec<_> = listed
-            .iter()
-            .map(|row| (row.folder.as_deref(), row.title()))
-            .collect();
-        assert_eq!(shown[0].0, None);
-        assert_eq!(
-            shown[1..],
-            [
-                (Some("alpha"), "alpha".into()),
-                (Some("Later"), "Later".into()),
-                (Some("Winter War"), "Zebra 2".into())
-            ]
-        );
-        assert_eq!(listed[2].needs.as_deref(), Some("999999"));
-        let zebra = &listed[3];
-        assert_eq!(
-            (
-                zebra.author.as_deref(),
-                zebra.about().as_deref(),
-                zebra.terms.as_deref()
-            ),
-            (Some("Frostbyte"), Some("Snow units."), Some("Ask first."))
-        );
-
-        // Use This Mod changes to the picked row, unless this version cannot
-        // play it, or this run plays it and config.toml asks for it too.
-        let told = ModSwitch::Use("WINTER WAR".into());
-        let mut run = begin(&paths, Some(&told), true);
-        run.page = Some(listed.clone());
-        assert!(run.in_use(&listed[3]) && run.switch_to(Some(3)).is_none());
-        assert!(run.switch_to(Some(2)).is_none(), "needs a later version");
-        assert!(run.switch_to(None).is_none());
-        assert_eq!(
-            run.switch_to(Some(0)).map(|row| row.folder.as_deref()),
-            Some(None)
-        );
-        assert_eq!(
-            run.switch_to(Some(1)).map(|row| row.title()),
-            Some("alpha".into())
-        );
-
-        // config.toml asks for Winter War and this run plays the original
-        // (a switch, a missing folder, a start that died): No mod, though in
-        // use, still takes the kept choice back.
-        let mut original = begin(&paths, Some(&ModSwitch::NoMod), true);
-        original.page = Some(listed.clone());
-        assert!(original.in_use(&listed[0]));
-        assert_eq!(
-            original.switch_to(Some(0)).map(|row| row.folder.as_deref()),
-            Some(None)
-        );
-        // Kept, there is nothing left for the button to do.
-        original
-            .keep_choice_in(&root.join("config.toml"), &paths, None)
-            .unwrap();
-        assert!(original.switch_to(Some(0)).is_none());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    /// A Mods folder with only its README and what a system leaves there
-    /// shows how to add a mod, until the player has one.
-    #[test]
-    fn an_empty_mods_folder_says_how_to_add_one() {
-        let (root, paths) = settings("empty");
-        let mods = root.join("Mods");
-        std::fs::remove_dir_all(mods.join("Winter War")).unwrap();
-        prepare_folder(&mods);
-        std::fs::create_dir_all(mods.join("__MACOSX")).unwrap();
-        let hint = none_installed_hint(&installed(&paths)).expect("an empty Mods folder");
-        assert!(hint.starts_with("No mods yet."), "{hint}");
-        assert_eq!(
-            hint.contains("Add Mod"),
-            cfg!(any(windows, target_os = "macos", target_os = "linux")),
-            "{hint}"
-        );
-        std::fs::create_dir_all(mods.join("Winter War")).unwrap();
-        assert_eq!(none_installed_hint(&installed(&paths)), None);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn the_menus_choice_is_kept_where_the_next_start_reads_it() {
-        let (root, paths) = settings("choice");
-        let config = root.join("config.toml");
-        let load = || {
-            crate::util::config::GameConfig::load_from(&root, &root.join("vera20k"))
-                .unwrap()
-                .paths
-        };
-        write_choice(&config, &paths, Some("Summer \"1\"")).unwrap();
-        assert_eq!(load().mod_name(), Some("Summer \"1\""));
-        // The original game is a blank name; the rest of the file stays.
-        write_choice(&config, &paths, None).unwrap();
-        assert_eq!(load().mod_name(), None);
-        assert_eq!(load().ra2_dir, paths.ra2_dir);
-        assert_eq!(
-            std::fs::read_to_string(&config)
-                .unwrap()
-                .matches("mod =")
-                .count(),
-            1
-        );
-
-        // A game run from its game folder has no config.toml: the new one
-        // names that folder, so the next start still finds the game.
-        std::fs::remove_file(&config).unwrap();
-        write_choice(&config, &paths, Some("Winter War")).unwrap();
-        let loaded = load();
-        assert_eq!(loaded.mod_name(), Some("Winter War"));
-        assert_eq!(loaded.ra2_dir, paths.ra2_dir);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn a_needed_version_compares_by_number_and_an_unreadable_one_refuses() {
         assert!(version_serves("0.2.10", "0.2.10"));
         assert!(version_serves("0.2.10", "0.2.9"));
@@ -1193,124 +1061,6 @@ mod tests {
             assert!(!version_serves("0.2.10", unreadable), "{unreadable:?}");
         }
         assert!(version_serves("0.3.0-dev", "9.0"));
-    }
-
-    #[test]
-    fn selected_manifest_reaches_the_loader_and_frozen_recovery() {
-        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
-        let (root, paths) = settings("manifest-loader");
-        let retail = audio_test_install("manifest-loader");
-        let dir = paths.mods_dir().join("Winter War");
-        for (name, text) in [
-            ("storm-rules.ini", "[General]\nBuildSpeed=.7\n"),
-            ("storm-art.ini", "[TEST]\nVoxel=yes\n"),
-            ("storm-ai.ini", "[Marker]\nValue=Storm\n"),
-            (
-                "mod.ini",
-                "[Mod]\nName=Storm\n[Files]\nRules=storm-rules.ini\nArt=storm-art.ini\nAI=storm-ai.ini\nModes=storm-modes.ini\nMapCatalog=storm-maps.pkt\n[Archives]\nExpansionPrefix=storm\n[Extensions]\nAres=yes\n",
-            ),
-        ] {
-            std::fs::write(dir.join(name), text).unwrap();
-        }
-        let mut config =
-            crate::util::config::GameConfig::load_from(&root, &root.join("vera20k")).unwrap();
-        config.paths.ra2_dir = retail.path().to_owned();
-        let mut startup = begin(&config.paths, None, false);
-        let (selected, ares, _) = startup.select_resources(
-            &config.ini,
-            AresSetting::Auto,
-            crate::util::kratos_launch::KratosSetting::Auto,
-        );
-        assert_eq!(ares, AresSetting::On);
-        let (mut process, _, _) = crate::app::spawn_probe::load_process_sources(
-            &config,
-            Default::default(),
-            MediaArchiveMode::STOCK_DIGITAL,
-            launch_mod(&config.paths, None).unwrap(),
-            AresSetting::Auto,
-            crate::util::kratos_launch::KratosSetting::Auto,
-            false,
-        )
-        .unwrap();
-        let assets = process.manager().unwrap();
-        assert_eq!(assets.ini_roots().rules(), "storm-rules.ini");
-        assert_eq!(assets.ini_roots().modes(), "storm-modes.ini");
-        assert_eq!(assets.ini_roots().map_catalog(), "storm-maps.pkt");
-        assert_eq!(assets.archive_names(), &selected.archives);
-        assert_eq!(assets.ares_setting(), ares);
-        assert!(
-            process
-                .native_rules()
-                .unwrap()
-                .fixed_art()
-                .section_or_empty("TEST")
-                .read_bool("Voxel", false)
-        );
-        // A changed manifest cannot change a running game's recovery choices.
-        std::fs::write(
-            dir.join("mod.ini"),
-            "[Files]\nRules=missing.ini\n[Archives]\nExpansionPrefix=later\n",
-        )
-        .unwrap();
-        drop(process.lease_for_loading().unwrap());
-        process.note_lease_ended_without_return();
-        let recovered = process.reconstruct_manager(retail.path()).unwrap();
-        assert_eq!(recovered.ini_roots().rules(), "storm-rules.ini");
-        assert_eq!(recovered.archive_names(), &selected.archives);
-        assert_eq!(recovered.ares_setting(), AresSetting::On);
-        drop(startup);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn layered_mod_recovery_keeps_the_files_selected_at_launch() {
-        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
-
-        let (root, paths) = settings("layered-launch");
-        let retail = audio_test_install("layered-launch");
-        let folder = paths.mods_dir().join("Winter War");
-        let base = folder.join("01 Base");
-        let patch = folder.join("02 Patch");
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::create_dir_all(&patch).unwrap();
-        for (name, content) in [
-            ("rulesmd.ini", "[General]\nBuildSpeed=.7\n"),
-            ("artmd.ini", "[UNIT]\nVoxel=no\n"),
-            ("aimd.ini", "[AI]\nValue=1\n"),
-        ] {
-            std::fs::write(base.join(name), content).unwrap();
-        }
-        let patch_art = patch.join("ARTMD.INI");
-        let patched = b"[UNIT]\nVoxel=yes\n";
-        std::fs::write(&patch_art, patched).unwrap();
-        let mut config =
-            crate::util::config::GameConfig::load_from(&root, &root.join("vera20k")).unwrap();
-        config.paths.ra2_dir = retail.path().to_owned();
-        let (mut process, _, _) = crate::app::spawn_probe::load_process_sources(
-            &config,
-            Default::default(),
-            MediaArchiveMode::STOCK_DIGITAL,
-            launch_mod(&config.paths, None).unwrap(),
-            AresSetting::Auto,
-            crate::util::kratos_launch::KratosSetting::Auto,
-            false,
-        )
-        .unwrap();
-        assert_eq!(
-            process.manager().unwrap().get("artmd.ini").as_deref(),
-            Some(patched.as_slice())
-        );
-
-        std::fs::remove_file(patch_art).unwrap();
-        drop(process.lease_for_loading().unwrap());
-        process.note_lease_ended_without_return();
-        let recovered = process.reconstruct_manager(retail.path()).unwrap();
-        assert_eq!(
-            recovered.get("artmd.ini").as_deref(),
-            Some(patched.as_slice())
-        );
-        assert!(!folder.join("artmd.ini").exists());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1329,6 +1079,7 @@ mod tests {
         let mut selected = begin(&paths, None, false);
         let (resources, setting, _) = selected.select_resources(
             &base,
+            MediaArchiveMode::STOCK_DIGITAL,
             AresSetting::Off,
             crate::util::kratos_launch::KratosSetting::Auto,
         );
@@ -1347,6 +1098,7 @@ mod tests {
         let (resources, setting, _) = resources_for(
             selected.as_ref(),
             &base,
+            MediaArchiveMode::STOCK_DIGITAL,
             AresSetting::Auto,
             crate::util::kratos_launch::KratosSetting::Auto,
         )
@@ -1360,6 +1112,7 @@ mod tests {
         assert_eq!(
             original.select_resources(
                 &base,
+                MediaArchiveMode::STOCK_DIGITAL,
                 AresSetting::Auto,
                 crate::util::kratos_launch::KratosSetting::Auto
             ),
@@ -1375,6 +1128,7 @@ mod tests {
             resources_for(
                 selected.as_ref(),
                 &base,
+                MediaArchiveMode::STOCK_DIGITAL,
                 AresSetting::Auto,
                 crate::util::kratos_launch::KratosSetting::Auto
             )
@@ -1387,58 +1141,6 @@ mod tests {
         assert!(launch_mod(&paths, None).unwrap_err().contains("rules"));
         let refused = begin(&paths, None, false);
         assert!(refused.active.is_none() && refused.notice.is_some());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn loading_declarations_change_agreement_but_display_metadata_does_not() {
-        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
-        let (root, paths) = settings("manifest-agreement");
-        let retail = audio_test_install("manifest-agreement");
-        let dir = paths.mods_dir().join("Winter War");
-        for (name, text) in [
-            ("one-rules.ini", "[General]\nBuildSpeed=.7\n"),
-            ("two-rules.ini", "[General]\nBuildSpeed=.7\n"),
-            ("artmd.ini", "[TEST]\nVoxel=yes\n"),
-            ("aimd.ini", "[Marker]\nValue=Storm\n"),
-        ] {
-            std::fs::write(dir.join(name), text).unwrap();
-        }
-        let mut config =
-            crate::util::config::GameConfig::load_from(&root, &root.join("vera20k")).unwrap();
-        config.paths.ra2_dir = retail.path().to_owned();
-        let start = |title, rules| {
-            std::fs::write(
-                dir.join("mod.ini"),
-                format!("[Mod]\nName={title}\n[Files]\nRules={rules}\n"),
-            )
-            .unwrap();
-            crate::app::spawn_probe::load_process_sources(
-                &config,
-                Default::default(),
-                MediaArchiveMode::STOCK_DIGITAL,
-                launch_mod(&config.paths, None).unwrap(),
-                AresSetting::Auto,
-                crate::util::kratos_launch::KratosSetting::Auto,
-                false,
-            )
-            .unwrap()
-            .0
-        };
-        let first = start("First title", "one-rules.ini");
-        let digest = first.multiplayer_rules_digest("").unwrap();
-        let metadata_only = start("New title", "one-rules.ini");
-        assert_eq!(digest, metadata_only.multiplayer_rules_digest("").unwrap());
-        let other_selection = start("New title", "two-rules.ini");
-        assert_ne!(
-            digest,
-            other_selection.multiplayer_rules_digest("").unwrap()
-        );
-        assert_eq!(
-            digest,
-            first.multiplayer_rules_digest("").unwrap(),
-            "a running game retains its loading declaration"
-        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

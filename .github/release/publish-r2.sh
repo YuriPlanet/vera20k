@@ -22,7 +22,7 @@ bucket=vera20k-downloads
 [[ -n ${AWS_ACCESS_KEY_ID:-} && -n ${AWS_SECRET_ACCESS_KEY:-} ]] \
   || die 'S3 access credentials are required'
 [[ -n ${UPDATE_SIGNING_KEY:-} ]] || die 'UPDATE_SIGNING_KEY is required'
-# The release's multiplayer build (docs/Networking.md, "Build check"), which
+# The release's multiplayer build (docs/en/Networking.md, "Build check"), which
 # downloads.yml reads from the release's own Linux program; none for a release
 # whose program does not log it.
 build=${RELEASE_BUILD:-}
@@ -128,7 +128,14 @@ if jq -e --arg name "$intel" 'any(.assets[]; .name == $name)' "$work/release.jso
   platforms+=(macos-x64)
   types+=(application/x-apple-diskimage)
 fi
-# The signed Android APK starts with v0.4.3. An older release keeps the
+# The ARM64 Linux AppImage, likewise from the first release built with one.
+arm="vera20k-$version-linux-arm64.AppImage"
+if jq -e --arg name "$arm" 'any(.assets[]; .name == $name)' "$work/release.json" >/dev/null; then
+  names+=("$arm")
+  platforms+=(linux-arm64)
+  types+=(application/octet-stream)
+fi
+# The signed Android APK starts with v0.4.8. An older release keeps the
 # original installer set and signed manifest when it is mirrored again.
 apk="vera20k-$version-android-arm64.apk"
 if jq -e --arg name "$apk" 'any(.assets[]; .name == $name)' "$work/release.json" >/dev/null; then
@@ -274,7 +281,7 @@ if fetch_optional latest.json "$work/prior-latest.json"; then
     type == "object" and (.tag | type == "string") and (.version | type == "string")
     and (.version | test("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"))
     and .tag == ("v" + .version) and (.commit | test("^[0-9a-f]{40}$"))
-    and (.files | type == "object") and (.files | keys - ["macos-x64","android"] == ["linux","macos","windows"])
+    and (.files | type == "object") and (.files | keys - ["macos-x64","linux-arm64","android"] == ["linux","macos","windows"])
   ' "$work/prior-latest.json" >/dev/null || die 'existing latest manifest is malformed'
   if jq -e --arg version "$version" \
       '(.version | split(".") | map(tonumber)) > ($version | split(".") | map(tonumber))' \

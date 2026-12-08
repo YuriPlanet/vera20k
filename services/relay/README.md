@@ -56,7 +56,7 @@ old/new routes during renewal; Leave acknowledgements, which need no admission,
 share that budget. Leave for a room the relay no longer holds also has a
 relay-wide 512/second. Only permitted handshakes count toward the relay's
 8,192/second: 1,024 players at their own rate, more than the lobby's sessions and
-an hour's new guests together (`../../docs/lobby-protocol.md`). A Pull that
+an hour's new guests together (`../../docs/en/lobby-protocol.md`). A Pull that
 reads the journal spends its sender's own 256/second before it reads.
 Relay-wide input of 16,384 datagrams/second, and ordering output of as many
 packets, count only datagrams that authenticate and pass their sender's own
@@ -134,7 +134,7 @@ Use them to distinguish rate limits, expired grants and authentication failures
 from packet loss and client timeouts.
 
 Modern ordering uses authenticated control kind 4 and a lobby-signed `VO1C` or
-`VO2C` certificate (see `../../docs/lobby-protocol.md`). The relay orders a match of
+`VO2C` certificate (see `../../docs/en/lobby-protocol.md`). The relay orders a match of
 two or more sources, or of one whose `VO2C` flags bit 1 the lobby set: one person
 who watches AI play, ordered so that others can watch it
 (`OrderingCertificate::relay_orders`). It refuses the Ready of any other one-source
@@ -150,8 +150,8 @@ the first frame of the next turn. A turn's frames reach the players together
 when its last frame is due, so clients play them a turn's span behind receipt,
 evenly, and count a backlog only beyond a whole turn.
 
-Clients send everything but Ready (request 0), Pull (2), Leave (3) and Pause
-(5) in one control request, UPLINK (8), scheduled by the client session
+Clients send everything but Ready (request 0), Pull (2), Leave (3), Pause (5)
+and Speed (9) in one control request, UPLINK (8), scheduled by the client session
 (`adaptive-transport/spec.md` holds the fields and scheduling rules,
 `bandwidth-compaction/spec.md` §7 this encoding):
 
@@ -164,9 +164,10 @@ Clients send everything but Ready (request 0), Pull (2), Leave (3) and Pause
 A varint is unsigned LEB128 in its shortest form, at most 10 bytes, within the
 field's former width (frames u32, milliseconds u16); anything else is
 malformed. Pull is `[2][next varint]`, Pause `[5][request id varint][expected
-epoch varint][paused]`, Error `[6][code][expected varint]` and PauseStatus
-`[8][supported u32][active u32][request id varint][epoch varint][paused][frame
-u32]`.
+epoch varint][paused]`, Speed `[9][request id varint][rate u16]`, Error
+`[6][code][expected varint]`, PauseStatus `[8][supported u32][active u32][request
+id varint][epoch varint][paused][frame u32]` and SpeedStatus `[16][supported
+u32][active u32][request id varint][refused]`.
 
 Flags: bit0 PUSH subscribes or renews push, bit1 PACE, bit2 PROBE asks for a
 Status, bit3 RESTORING keeps the subscription without new records; `link` is
@@ -215,8 +216,8 @@ then per entry a tag byte (kind in bits 0..3; bits 4..5 the frame: same as the
 previous, the next, or a varint delta of at least 2 after the tag; bit 6 a
 BATCH's ID one more than the pack's previous BATCH of its source) and the
 entry's fields: BATCH `[source][batch id varint unless bit 6][len varint][batch]`,
-DEPARTURE `[source][lost 0 or 1]`, PAUSE `[epoch varint][paused][source]`, RATE
-and DESYNC their canonical bytes after the frame. The relay writes the one
+DEPARTURE `[source][lost 0 or 1]`, PAUSE `[epoch varint][paused][source]`, RATE,
+DESYNC and SPEED their canonical bytes after the frame. The relay writes the one
 shortest encoding and the client refuses any other. Each pack decodes alone:
 the client rebuilds each canonical entry, byte for byte, with sequence base plus
 its index and reads it as if it had come alone. Status, Ack, Error and the other
@@ -250,10 +251,41 @@ That frame remains the barrier until an explicit resume appends its marker and
 displaces the paused wall time; buffered input retains its assigned frames.
 Pause and resume share the existing journal/cache writer, with both marker
 reservations made before accepting pause. Retries and stale epochs never toggle
-state. After a resume nobody can pause for 30 seconds; a refused pause returns
+state. The relay keeps each source's last request for the whole match, also for a
+process that replaces a departed one: a lower ID, or the same request again, gets
+the status, and the same ID with other content a ModifiedRetry error. A
+replacement numbers its requests past the ID its first PauseStatus names. After
+a resume nobody can pause for 30 seconds; a refused pause returns
 the unchanged status. Lost markers replay through Pull. Ticket loss does not
 resume a game;
 the last explicit Leave appends a resume marker so the departure tail can finish.
+
+Speed (VERA): any player still in a match sets its game speed for everyone, as
+gamemd's GAMESPEED event does (`EventClass::Execute` type 13, `0x004C794B`).
+Ordering request 9 with request ID 0 and rate 0 advertises support and asks for
+status; a positive ID carries the rate wanted. Every request is answered with
+SpeedStatus, whose request ID is the last the relay holds for the asker: a
+rejoined game numbers its own past it. Each source advertises once its match
+has started. A request takes effect only once every active source has, in a
+started match short of its final frame, for a Game Speed rate (90, 60, 45, 30,
+20, 15, 12 or 10) no faster than the certificate's, while the match is not
+paused and at least 10 seconds after the asker's last change. Otherwise the
+status's refused byte says why, which every retry of that request repeats: 1
+the asker's cooldown, 2 a pause, 3 a match that takes no change (not started,
+not every source advertised, its final frame, a rate it does not take, or a
+journal too full to store it). The speed already set changes nothing and
+refuses nothing (0). As for pause, the relay counts the asker before it
+answers, so a status whose supported mask leaves it out means the room never
+changes speed (a federated room), and the game stops asking. An accepted
+request appends `[13][seq][frame][rate LE u16][source]` after the current
+head's frame end. Every game opens the next frame with that source's GAMESPEED
+event, which stores the matching Game Speed in its world. Later frames are due
+at that rate from then, and pacing (below) waits a step before it changes the
+rate again; it slows the clock under the speed set as before, and raises it
+back to that speed, never faster. The journal line counts the changes as
+`speed_changes`. A relay without request 9 counts it as malformed and answers
+nothing, and a game that never asks never advertises, so neither side meets a
+speed marker it cannot read.
 
 Pace: clients report about once a second in the next UPLINK's pace segment,
 once, with no reply: pace 0 keeping up, 1 behind, 2 catching up, the frames run
@@ -263,7 +295,8 @@ reporter holds the fastest rate its tick cost fits into four fifths of a second
 (legacy reports: nine tenths of what it ran). A fresh behind report (at most 3
 seconds old) from a player who cannot hold the current rate slows the clock to
 the fastest Game Speed rate that player holds, at least one row slower and at
-most two rows below the certificate's rate. When fresh behind reports span two
+most two rows below the game speed players set (Speed, above; the certificate's
+rate until one does). When fresh behind reports span two
 seconds of running fewer frames than the clock, the relay also limits the rate
 to nine tenths of the measured frames per second. This measured capacity can
 hold back a raise for five minutes, unless the player's ticks become at least
@@ -278,8 +311,8 @@ report, and while every tick-cost reporter holds the next faster rate, the clock
 tries one row faster; a slowdown within 30 seconds of a raise doubles that wait,
 up to 5 minutes. Pauses displace these times like the start. Status keeps the
 certificate's rate. A `VO2C` with flags bit 2 (continuous pacing) instead lets
-the clock seal at any whole rate from the certificate's down to 10, a step at
-most every 5 seconds. A reporter's estimate is what its tick cost holds and,
+the clock seal at any whole rate from the game speed players set down to 10, a
+step at most every 5 seconds. A reporter's estimate is what its tick cost holds and,
 while frames wait on it, 90% of what it ran; the relay holds the estimate's low
 point and, once the reporter has kept up for a raise wait (30 seconds, doubled
 by each raise it could not hold up to 2 minutes, reset by a raise that held a
@@ -291,7 +324,7 @@ checksum's frame, less the least such gap while the reporter kept up. A step
 comes only when the aim is 5% or more away: down at most 50%, up all the way,
 at most 25%.
 Its rate markers carry any rate from 10 to 90; each game checks the rate
-against its certificate. In a federated room the coordinator decides from every
+against its certificate and the speed set. In a federated room the coordinator decides from every
 relay's reports (see below). The relay's
 per-minute journal line counts the slowdowns as `slowdowns`, the raises as
 `raises`, and the reports of a player catching up or behind, about a second of
@@ -316,7 +349,7 @@ error, naming the outlier's House (or the other side's, if it is the outlier),
 as it reaches the frame after that record.
 
 A federated match spreads its sources over up to six relays, each serving the
-players nearest it. The lobby-signed `VO1F` roster (see `../../docs/lobby-protocol.md`)
+players nearest it. The lobby-signed `VO1F` roster (see `../../docs/en/lobby-protocol.md`)
 rides in every CONFIRM after the cookie; a relay admits only the sources its
 own roster entry homes and recovers the match link key with its ticket key. It
 refuses Ready as an agreement mismatch unless the roster homes exactly the
@@ -349,7 +382,8 @@ coordinator as they arrive, as link kind 3, `[count]` then per report
 them, and its desync travels as a contribution of source 255 (batch ID
 `u64::MAX - 1`, the record's 14 bytes after its frame) for the frame after its
 seal, which every relay emits after that frame's end. Every relay also tells
-every other when it last heard its players (link kind 4, Silence below). Link packets go to the roster
+every other when it last heard its players (link kind 4, Silence below), and
+which of them it names as behind (link kind 5, Behind below). Link packets go to the roster
 address on the relay's existing UDP port and are authenticated by their MAC,
 whatever address they arrive from. Deploy and roll back every relay at once,
 so all run one version: relays of different versions can end the same startup
@@ -362,7 +396,7 @@ build has used (`VF3L` and `VF4L` next), so no two versions share a digit. A
 relay refuses a packet it cannot read: one refused FRAME stalls the
 merged stream, and refused reports leave desyncs and slow players unnoticed.
 Only a new kind whose loss changes no result needs none, as kind 4 did: an
-older relay only leaves that silence untold. The 32-byte link header and the
+older relay only leaves that silence untold, and so did kind 5. The 32-byte link header and the
 MAC domain stay the same in every version, so a relay that authenticates a link
 packet of another version cancels that startup at once. A relay too old to
 know this drops the packet and cancels at its 3-minute loading limit. Relays of
@@ -429,7 +463,7 @@ watchers receive `Inactive` with expected cursor 1. Released games show a game
 server failure; updated games say the match ended without a winner. A normal
 game signs its own ordinary close only after the ordered terminal frame.
 The lobby settles a marked game from the signed results, as described in the
-[federation outcome protocol](../../docs/lobby-protocol.md). Unmarked grants
+[federation outcome protocol](../../docs/en/lobby-protocol.md). Unmarked grants
 and two-relay matches continue to use VF1L. Enable the lobby's gate after all
 selected relays support the marked grants; disable it and drain marked matches
 before rolling relays back.
@@ -532,6 +566,30 @@ another relay's players only once that relay has sent such a report. An older
 relay rejects the kind as malformed, which touches nothing else, and never sends
 it, so its players are never named. Once a relay stops reporting, its link
 down, its players count as silent from the time of its last report.
+
+## Behind
+
+Pacing slows a match only so far (Pace, above), so the relay also tells every
+player who cannot keep up, and the game names them. A pace report carries on a
+run of lagging reports (catching up or behind, with a tick cost), or of
+keeping-up reports, when the one before it is at most 3 seconds old. A Behind
+report in a lagging run at least 10 seconds old (`BEHIND_NOTICE_MS`) names its
+player, across any gap in its reports, until a keeping-up run is 5 seconds old
+(`BEHIND_CLEAR_MS`): a game reports keeping up for up to 2 seconds after a stall
+before its new backlog counts (`PACE_BACKLOG_MS`). A player only catching up, as
+after a hitch, is never named. A game that does not measure its pace (minimized
+or covered, rejoining or leaving) reports keeping up, which ends its name too. While any active player is named
+and not silent, a player's Status ends, after the hop feedback, in `[silent
+sources u32][sources behind u32]`, the first 0 while nobody is silent; while
+nobody is named, it ends as Silence says. The names include the player reading
+them. Released games ignore the extra field, as any appended field.
+
+A relay names its own players by their reports. In a federated match, each time a
+relay tells the others when it last heard its players (Silence), it also sends
+link kind 5, `[LE sources u32]`: those of its active players it names. A relay
+names another relay's players as that relay last told it, and never while they
+are silent. An older relay rejects the kind as malformed, which touches nothing
+else, and never sends it, so its players are never named.
 
 ## Watchers
 

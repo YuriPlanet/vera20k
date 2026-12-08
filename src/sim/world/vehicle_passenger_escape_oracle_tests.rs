@@ -29,6 +29,11 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
 use crate::sim::rng::SimRng;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 use crate::sim::world::{FrameEffects, Simulation};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -88,20 +93,30 @@ fn world(rules: &RuleSet) -> Simulation {
         Some(bounds),
     );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    *sim.playfield_bounds = Some(bounds);
-    *sim.playfield_size_height = Some(16);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+    sim.playfield_bounds = Some(bounds);
+    sim.playfield_size_height = Some(16);
     sim.session.set_map_width_for_test(32);
     sim.session.set_map_height_for_test(32);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     sim.session.publish_started();
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
-    *sim.bridge_state = Some(bridges);
-    *sim.zone_grid = Some(zones.into());
-    *sim.path_grid = Some(Arc::new(path));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.bridge_state = Some(bridges);
+    sim.map.zone_grid = Some(zones.into());
+    sim.map.path_grid = Some(Arc::new(path));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        terrain,
+    );
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(owner), true, 0, 10);
     house.set_player_control_for_test(true);
@@ -173,18 +188,25 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
         let mut sim = world(&rules);
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-        let transport = sim
-            .construct_object_limbo_at_height(
-                "APC",
-                "Americans",
-                x,
-                y,
-                0,
-                128,
-                &rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
+        let transport = construct_object_limbo_at_height(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.houses,
+            &mut sim.planning,
+            "APC",
+            "Americans",
+            x,
+            y,
+            0,
+            128,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
         sim.substrate
             .entities
             .get_mut(transport)
@@ -197,18 +219,25 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 spec["mega_mission"], -1,
                 "{name}: constructor saved-mission input"
             );
-            let id = sim
-                .construct_object_limbo_at_height(
-                    "MTNK",
-                    "Americans",
-                    x,
-                    y,
-                    0,
-                    0,
-                    &rules,
-                    &mut FrameEffects::default(),
-                )
-                .unwrap();
+            let id = construct_object_limbo_at_height(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.houses,
+                &mut sim.planning,
+                "MTNK",
+                "Americans",
+                x,
+                y,
+                0,
+                0,
+                &rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             assert_eq!(
                 entity.seldom.mega_mission,
@@ -260,7 +289,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 "{name}: passenger {index} input state"
             );
         }
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         let rng_before = sim.scenario_rng.state();
         sim.release_dying_unit_passengers(
             &rules,
@@ -290,7 +319,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
             "{name}: Scenario RNG"
         );
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{name}: the completed Rust caller balances its placement scope"
         );
         assert_eq!(

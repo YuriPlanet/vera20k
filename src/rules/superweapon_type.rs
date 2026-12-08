@@ -18,7 +18,7 @@
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_value::truncate_native_bytes;
+use crate::rules::ini_value::{NPATCH_ACTION_NAMES, truncate_native_bytes};
 
 /// `SuperWeaponTypeClass` constructor recharge, `0x1194` frames (5 minutes)
 /// at `0x006CE5E9`.
@@ -81,7 +81,7 @@ pub enum SuperWeaponKind {
     /// `DropPod.Types` units around the cell in drop pods
     /// (`sim::superweapon::drop_pod`).
     DropPod,
-    /// Tiberian Sun `Type=IonCannon` (docs/ts-ion-cannon.md), a VERA feature:
+    /// Tiberian Sun `Type=IonCannon` (docs/en/ts-ion-cannon.md), a VERA feature:
     /// Firestorm 2.0's name list (0x70FED4, index 3) holds it and gamemd's
     /// does not. Retail RULESMD.INI keeps Tiberian Sun's `[IonCannonSpecial]`
     /// with this Type but lists it in no `[SuperWeaponTypes]`, so only a mod
@@ -98,25 +98,25 @@ pub enum SuperWeaponKind {
 /// (vtable +0x34) answers: the common Launch steps it skips and the click
 /// tags `LoadFromINIFile` forces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AresSuperWeaponFlags(u16);
+pub struct AresSuperWeaponFlags(u16);
 
 impl AresSuperWeaponFlags {
-    pub(crate) const NONE: Self = Self(0);
-    pub(crate) const NO_ANIM: Self = Self(0x1);
-    pub(crate) const NO_SOUND: Self = Self(0x2);
-    pub(crate) const NO_EVENT: Self = Self(0x4);
-    pub(crate) const NO_EVA: Self = Self(0x8);
-    pub(crate) const NO_MONEY: Self = Self(0x10);
-    pub(crate) const NO_CLEANUP: Self = Self(0x20);
-    pub(crate) const NO_MESSAGE: Self = Self(0x40);
+    pub const NONE: Self = Self(0);
+    pub const NO_ANIM: Self = Self(0x1);
+    pub const NO_SOUND: Self = Self(0x2);
+    pub const NO_EVENT: Self = Self(0x4);
+    pub const NO_EVA: Self = Self(0x8);
+    pub const NO_MONEY: Self = Self(0x10);
+    pub const NO_CLEANUP: Self = Self(0x20);
+    pub const NO_MESSAGE: Self = Self(0x40);
     pub(crate) const PRE_CLICK: Self = Self(0x80);
-    pub(crate) const POST_CLICK: Self = Self(0x100);
+    pub const POST_CLICK: Self = Self(0x100);
 
     const fn with(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
-    pub(crate) const fn has(self, flag: Self) -> bool {
+    pub const fn has(self, flag: Self) -> bool {
         self.0 & flag.0 != 0
     }
 }
@@ -134,7 +134,7 @@ impl SuperWeaponKind {
     /// The implemented NewSWType Activate owners, which only a game read the
     /// Ares way uses: the new types and the stock Types whose redirect is
     /// ported.
-    pub(crate) const fn has_ares_handler(self) -> bool {
+    pub const fn has_ares_handler(self) -> bool {
         self.is_extension() || self.is_ares_redirect()
     }
 
@@ -148,7 +148,7 @@ impl SuperWeaponKind {
     /// Initialize, LoadFromINI,
     /// Activate and Flags replace the stock reads and Launch case; the other
     /// stock Types keep their stock owners in this port.
-    pub(crate) const fn is_ares_redirect(self) -> bool {
+    pub const fn is_ares_redirect(self) -> bool {
         matches!(
             self,
             Self::IronCurtain
@@ -169,7 +169,7 @@ impl SuperWeaponKind {
     /// 10070040 (0x105), SW_NuclearMissile and SW_PsychicDominator the shared
     /// 4 (100708C0), SW_LightningStorm 10072B70 (0x44); the new
     /// types answer the shared zero (10003650).
-    pub(crate) const fn ares_flags(self) -> AresSuperWeaponFlags {
+    pub const fn ares_flags(self) -> AresSuperWeaponFlags {
         use AresSuperWeaponFlags as F;
         match self {
             Self::ChronoSphere => F::NO_ANIM
@@ -284,27 +284,27 @@ pub struct GenericWarheadSettings {
 /// Common Ares launch presentation, retained by the ordered SWType reader.
 /// Nullable references distinguish an omitted default from an explicit none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresSuperWeaponPresentation {
-    pub(crate) animation: Option<Option<String>>,
-    pub(crate) height: i32,
-    pub(crate) visibility: crate::rules::superweapon_targeting::HouseMask,
-    pub(crate) sound: Option<Option<String>>,
+pub struct AresSuperWeaponPresentation {
+    pub animation: Option<Option<String>>,
+    pub height: i32,
+    pub visibility: crate::rules::superweapon_targeting::HouseMask,
+    pub sound: Option<Option<String>>,
     /// `SW.ActivationSound` (NullableIdx<VocClass> +0x1CC), bound like
     /// `SW.Sound`: the handler's own launch cue (the Nuke's falls back to
     /// `DigSound=`).
     #[serde(default)]
-    pub(crate) activation_sound: Option<Option<String>>,
+    pub activation_sound: Option<Option<String>>,
     #[serde(default)]
-    pub(crate) messages: AresSuperWeaponMessages,
+    pub messages: AresSuperWeaponMessages,
     #[serde(default)]
-    pub(crate) eva: AresSuperWeaponEva,
+    pub eva: AresSuperWeaponEva,
     #[serde(default)]
-    pub(crate) texts: AresSuperWeaponTexts,
+    pub texts: AresSuperWeaponTexts,
     /// `SW.TimerVisibility` (Valueable<SuperWeaponAffectedHouse> +0x1E9, 7 from
     /// the SWTypeExt constructor 10031460): for whom TacticalClass::Draw writes
     /// the Super's timer line (IsTimerVisible 10032E80, hook `0x6D49D1`).
     #[serde(default = "all_houses")]
-    pub(crate) timer_visibility: crate::rules::superweapon_targeting::HouseMask,
+    pub timer_visibility: crate::rules::superweapon_targeting::HouseMask,
 }
 
 fn all_houses() -> crate::rules::superweapon_targeting::HouseMask {
@@ -418,11 +418,7 @@ impl AresSuperWeaponEva {
         self.detected = find(names[2]);
     }
 
-    pub(crate) fn read_pass(
-        &mut self,
-        section: &IniSection,
-        eva: &crate::rules::sound_ini::EvaRegistry,
-    ) {
+    pub fn read_pass(&mut self, section: &IniSection, eva: &crate::rules::sound_ini::EvaRegistry) {
         let _ares = crate::rules::ares_switch::ares_reads();
         // SWTypeExt::LoadFromINI10033370 reads these first, in this order,
         // via1000EC10: a fixed-catalog lookup, then none, otherwise retention.
@@ -653,7 +649,7 @@ impl AresSuperWeaponPresentation {
     /// SWTypeExt::LoadFromINI10033370, reads1003354E/64/7A: Find-only Anim pointer,
     /// signed retained height and native AffectedHouse mask. SOUNDMD binding
     /// resolves the ordered Sound reads later, through the fixed catalog.
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         animation: Option<Option<String>>,
@@ -689,7 +685,7 @@ impl AresSuperWeaponPresentation {
 /// tracked per-house in `sim/superweapon/`.
 #[derive(Debug, Clone)]
 pub struct SuperWeaponType {
-    pub(crate) presentation: AresSuperWeaponPresentation,
+    pub presentation: AresSuperWeaponPresentation,
     /// Section name in rules.ini (e.g., "LightningStormSpecial").
     pub id: String,
     /// CSF label for the localized display name (`UIName=Name:LStorm`). This
@@ -790,7 +786,7 @@ pub struct SuperWeaponType {
     /// `SW.ShowCameo=`. Phobos's `SWTypeExt` gates its superweapon sidebar's
     /// `AddButton` with it; Ares keeps an `SW.AutoFire=yes` type's cameo off
     /// the ordinary right-sidebar strip
-    /// ([`crate::sim::superweapon::SuperWeaponView::ares_show_cameo`]).
+    /// (`crate::sim::superweapon::SuperWeaponView::ares_show_cameo`).
     pub sw_show_cameo: bool,
     /// Phobos `SuperWeaponSidebar.Allow=`. Unset falls back to
     /// `[AudioVisual] SuperWeaponSidebar.AllowByDefault`.
@@ -946,9 +942,15 @@ impl SuperWeaponType {
                 // the IonCannon action (its table 0x6CCC70, index 37), which
                 // gamemd's lacks; this type reads it beside gamemd's names.
                 SuperWeaponKind::IonCannon => section
-                    .read_action_name_with("Action", Some("IonCannon"))
+                    .read_action_name_with("Action", &["IonCannon"])
                     .map(str::to_string),
-                _ if !ares_way => section.read_action_name("Action").map(str::to_string),
+                // NPatch Extended patches ReadAction474EE0's name table, and
+                // the `Action=` it accepts are its `[MouseCursors]` keys (NPSE
+                // Ext #173); its source is not public, the names are read from
+                // the patched gamemd.exe. Retail rules have none of them.
+                _ if !ares_way => section
+                    .read_action_name_with("Action", &NPATCH_ACTION_NAMES)
+                    .map(str::to_string),
                 SuperWeaponKind::GenericWarhead => Some("Attack".to_string()),
                 // SW_HunterSeeker::Initialize clears Action (10072A16) after
                 // the first pass's stock read; a later Action= is not modeled.
@@ -1169,7 +1171,7 @@ pub struct SuperWeaponBuildingRequirements {
 /// remain with their existing retained owner below. Native executed controls:
 /// tools/rules_oracle/ares_super_anims.json, fourth availability history.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresSuperWeaponAvailability {
+pub struct AresSuperWeaponAvailability {
     allow_player: bool,
     allow_ai: bool,
     required_houses: u32,
@@ -1184,7 +1186,7 @@ pub(crate) struct AresSuperWeaponAvailability {
 /// Types whose effect dispatch is not implemented. ProcessedRules owns reads;
 /// RuleSet projects this one catalog independently of effect-body admission.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct AresSuperWeaponMetadata {
+pub struct AresSuperWeaponMetadata {
     availability: AresSuperWeaponAvailability,
     native_auxiliary: Option<String>,
     buildings: Option<SuperWeaponBuildingRequirements>,
@@ -1202,9 +1204,9 @@ pub(crate) struct AresSuperWeaponMetadata {
 /// (Valueable<int> +0x1A4/+0x1A8, ctor 0) and `SW.Unstoppable`
 /// (Valueable<bool> +0x1E6, ctor false); no handler Initialize writes them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresSuperWeaponCharge {
-    pub(crate) initial_ready: bool,
-    pub(crate) virtual_charge: bool,
+pub struct AresSuperWeaponCharge {
+    pub initial_ready: bool,
+    pub virtual_charge: bool,
     #[serde(default)]
     charge_to_drain_ratio: Option<crate::util::native_x87::NativeF64Bits>,
     #[serde(default)]
@@ -1233,7 +1235,7 @@ impl AresSuperWeaponCharge {
 
     /// GetChargeToDrainRatio10032690: the type's ratio, else
     /// `[General] ChargeToDrainRatio=` (Rules+0xEC0).
-    pub(crate) fn charge_to_drain_ratio(
+    pub fn charge_to_drain_ratio(
         &self,
         rules_ratio: crate::util::native_x87::NativeF64Bits,
     ) -> crate::util::native_x87::NativeF64Bits {
@@ -1241,11 +1243,11 @@ impl AresSuperWeaponCharge {
     }
 
     /// `Money.DrainAmount` and `Money.DrainDelay`.
-    pub(crate) fn money_drain(&self) -> (i32, i32) {
+    pub fn money_drain(&self) -> (i32, i32) {
         (self.money_drain_amount, self.money_drain_delay)
     }
 
-    pub(crate) fn unstoppable(&self) -> bool {
+    pub fn unstoppable(&self) -> bool {
         self.unstoppable
     }
 }
@@ -1256,7 +1258,7 @@ impl AresSuperWeaponCharge {
 /// ctor (-1.0, -1)) and `SW.Group` (+0x27C, ctor 0), then the type's own
 /// LoadFromINI.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresSuperWeaponLaunch {
+pub struct AresSuperWeaponLaunch {
     radar_event: bool,
     group: i32,
     /// SWRange: binary32 WidthOrRange and the signed Height.
@@ -1330,11 +1332,11 @@ pub(crate) struct AresSuperWeaponLaunch {
 /// and `.Types` (ValueableVector<TechnoTypeClass*> +0x178, Find; empty
 /// takes `[General] DropPodTypes=`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresDropPodRules {
-    pub(crate) minimum: Option<i32>,
-    pub(crate) maximum: Option<i32>,
-    pub(crate) veterancy: crate::util::native_x87::NativeF64Bits,
-    pub(crate) types: Vec<TechnoTypeReference>,
+pub struct AresDropPodRules {
+    pub minimum: Option<i32>,
+    pub maximum: Option<i32>,
+    pub veterancy: crate::util::native_x87::NativeF64Bits,
+    pub types: Vec<TechnoTypeReference>,
 }
 
 /// One plane of SW_ParaDrop (`ParadropPlane`, 0x1C bytes, kept by value):
@@ -1343,16 +1345,16 @@ pub(crate) struct AresDropPodRules {
 /// UnitTypes only) and `.Num` (ValueableVector<int> +0x10), paired with the
 /// types by index.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresParaDropPlane {
-    pub(crate) aircraft: Option<String>,
-    pub(crate) types: Vec<TechnoTypeReference>,
-    pub(crate) counts: Vec<i32>,
+pub struct AresParaDropPlane {
+    pub aircraft: Option<String>,
+    pub types: Vec<TechnoTypeReference>,
+    pub counts: Vec<i32>,
 }
 
 /// A key of SWTypeExt `ParaDrop` (AresMap<AbstractTypeClass*,
 /// vector<ParadropPlane>> +0xB0): null, a SideClass or a HouseTypeClass.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) enum AresParaDropOwner {
+pub enum AresParaDropOwner {
     /// `ParaDrop.*`, the type's default planes.
     Default,
     /// `ParaDrop.<Side>.*`, by the Side's array index.
@@ -1365,7 +1367,7 @@ pub(crate) enum AresParaDropOwner {
 /// (10073DC0) gives AmerParaDrop a default plane; LoadFromINI (10073F70)
 /// then parses the default, every Side and every Country in place.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresParaDropRules {
+pub struct AresParaDropRules {
     lists: Vec<(AresParaDropOwner, Vec<AresParaDropPlane>)>,
 }
 
@@ -1428,7 +1430,7 @@ const PARADROP_PLANE_LIMIT: i32 = 1024;
 
 impl AresParaDropRules {
     /// The planes kept for `owner`, if LoadFromINI inserted its list.
-    pub(crate) fn planes(&self, owner: &AresParaDropOwner) -> Option<&[AresParaDropPlane]> {
+    pub fn planes(&self, owner: &AresParaDropOwner) -> Option<&[AresParaDropPlane]> {
         self.lists
             .iter()
             .find(|(key, _)| match (key, owner) {
@@ -1481,7 +1483,7 @@ impl AresParaDropRules {
     /// plane is parsed in place ([`AresParaDropPlane::read`]); VERA clamps the
     /// count at [`PARADROP_PLANE_LIMIT`]. Keys are
     /// composed in 0x40-byte buffers, which 25-byte type IDs cannot fill.
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         sides: &[String],
@@ -1535,14 +1537,14 @@ impl AresParaDropRules {
 /// (ValueableVector<TechnoTypeClass*> +0x98, Find) and `DropPodMinimum=`/
 /// `DropPodMaximum=` (Valueable<int> +0x90/+0x94, ctor 0).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresDropPodGlobalRules {
-    pub(crate) trailer: Option<Option<String>>,
-    pub(crate) types: Vec<TechnoTypeReference>,
-    pub(crate) minimum: i32,
-    pub(crate) maximum: i32,
+pub struct AresDropPodGlobalRules {
+    pub trailer: Option<Option<String>>,
+    pub types: Vec<TechnoTypeReference>,
+    pub minimum: i32,
+    pub maximum: i32,
     /// The stock RulesClass keys of the DropPod locomotor.
     #[serde(default)]
-    pub(crate) locomotor: DropPodLocomotorRules,
+    pub locomotor: DropPodLocomotorRules,
 }
 
 /// The stock RulesClass keys the DropPod locomotor reads, kept only for
@@ -1557,14 +1559,14 @@ pub(crate) struct AresDropPodGlobalRules {
 /// key is absent; the pointers are the processor's FindOrAllocate (None:
 /// null, also after a `none` value).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DropPodLocomotorRules {
-    pub(crate) anims: Vec<String>,
-    pub(crate) weapon: Option<String>,
-    pub(crate) height: i32,
-    pub(crate) speed: i32,
-    pub(crate) angle: crate::util::native_x87::NativeF64Bits,
-    pub(crate) puff: Option<String>,
-    pub(crate) atmosphere_entry: Option<String>,
+pub struct DropPodLocomotorRules {
+    pub anims: Vec<String>,
+    pub weapon: Option<String>,
+    pub height: i32,
+    pub speed: i32,
+    pub angle: crate::util::native_x87::NativeF64Bits,
+    pub puff: Option<String>,
+    pub atmosphere_entry: Option<String>,
 }
 
 impl Default for DropPodLocomotorRules {
@@ -1633,7 +1635,7 @@ impl DropPodLocomotorRules {
 impl AresDropPodGlobalRules {
     /// One pass's `[General]` reads in 1002A800's order; `trailer` and
     /// `types` are the processor's Find lookups (None: absent or unknown).
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         general: Option<&IniSection>,
         trailer: Option<Option<String>>,
@@ -1671,13 +1673,13 @@ impl Default for AresDropPodRules {
 /// +0xCC), with the common `SW.MaxCount` (Valueable<int> +0x238, ctor -1,
 /// read at 10033682) that only this handler and HunterSeeker's consume.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresEMPulseRules {
-    pub(crate) linked: bool,
-    pub(crate) target_self: bool,
-    pub(crate) pulse_delay: i32,
-    pub(crate) pulse_ball: Option<Option<String>>,
-    pub(crate) cannons: Vec<String>,
-    pub(crate) max_count: i32,
+pub struct AresEMPulseRules {
+    pub linked: bool,
+    pub target_self: bool,
+    pub pulse_delay: i32,
+    pub pulse_ball: Option<Option<String>>,
+    pub cannons: Vec<String>,
+    pub max_count: i32,
 }
 
 impl Default for AresEMPulseRules {
@@ -1723,42 +1725,42 @@ impl AresEMPulseRules {
 /// `.RadarOutageAffects` none. The four lists are NullableVectors: `None`
 /// falls back to the `[General]` list, `Some` replaces it (even empty).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresLightningRules {
+pub struct AresLightningRules {
     /// `Lightning.Duration` (+0x14), else `LightningStormDuration=`.
-    pub(crate) duration: Option<i32>,
+    pub duration: Option<i32>,
     /// `Lightning.HitDelay` (+0x1C), else `LightningHitDelay=`.
-    pub(crate) hit_delay: Option<i32>,
+    pub hit_delay: Option<i32>,
     /// `Lightning.ScatterDelay` (+0x24), else `LightningScatterDelay=`.
-    pub(crate) scatter_delay: Option<i32>,
+    pub scatter_delay: Option<i32>,
     /// `Lightning.ScatterCount` (+0x2C): the scattered cloud's tries.
-    pub(crate) scatter_count: i32,
+    pub scatter_count: i32,
     /// `Lightning.Separation` (+0x30), else `LightningSeparation=`.
-    pub(crate) separation: Option<i32>,
+    pub separation: Option<i32>,
     /// `Lightning.CloudHeight` (+0x38): a negative value takes the first
     /// bolt's half image height as leptons.
-    pub(crate) cloud_height: i32,
+    pub cloud_height: i32,
     /// `Lightning.RadarOutage` (+0x3C), else `LightningStormDuration=`.
-    pub(crate) radar_outage: Option<i32>,
+    pub radar_outage: Option<i32>,
     /// `Lightning.DebrisMin`/`.DebrisMax` (+0x44/+0x48).
-    pub(crate) debris_min: i32,
-    pub(crate) debris_max: i32,
+    pub debris_min: i32,
+    pub debris_max: i32,
     /// `Lightning.PrintText` (+0x4C), else `LightningPrintText=`.
-    pub(crate) print_text: Option<bool>,
+    pub print_text: Option<bool>,
     /// `Lightning.IgnoreLightningRod` (+0x4E).
-    pub(crate) ignore_lightning_rod: bool,
+    pub ignore_lightning_rod: bool,
     /// `Lightning.BoltExplosion` (Nullable<AnimTypeClass*> +0x50), else
     /// `WeatherConBoltExplosion=`; `Some(None)` is an explicit none.
-    pub(crate) bolt_explosion: Option<Option<String>>,
+    pub bolt_explosion: Option<Option<String>>,
     /// `Lightning.Clouds`, `.Bolts`, `.Debris` (+0x58, +0x68, +0x78), else
     /// `WeatherConClouds=`, `WeatherConBolts=`, `MetallicDebris=`.
-    pub(crate) clouds: Option<Vec<String>>,
-    pub(crate) bolts: Option<Vec<String>>,
-    pub(crate) debris: Option<Vec<String>>,
+    pub clouds: Option<Vec<String>>,
+    pub bolts: Option<Vec<String>>,
+    pub debris: Option<Vec<String>>,
     /// `Lightning.Sounds` (NullableIdxVector<VocClass> +0x88), else
     /// `LightningSounds=`.
-    pub(crate) sounds: Option<Vec<String>>,
+    pub sounds: Option<Vec<String>>,
     /// `Lightning.RadarOutageAffects` (+0x98): the Houses the blackout hits.
-    pub(crate) radar_outage_affects: crate::rules::superweapon_targeting::HouseMask,
+    pub radar_outage_affects: crate::rules::superweapon_targeting::HouseMask,
 }
 
 /// VERA's bound on `Lightning.ScatterCount=`: the tries a scattered cloud
@@ -1858,9 +1860,9 @@ impl AresLightningRules {
 /// AnimTypeClass::Find, `.Sounds` through VocClass::FindIndex; unknown
 /// names are skipped, `<default>` unsets a list).
 #[derive(Debug, Default)]
-pub(crate) struct AresLightningReads {
-    pub(crate) bolt_explosion: Option<Option<String>>,
-    pub(crate) lists: Option<[Option<Vec<String>>; 4]>,
+pub struct AresLightningReads {
+    pub bolt_explosion: Option<Option<String>>,
+    pub lists: Option<[Option<Vec<String>>; 4]>,
 }
 
 /// SW_SpyPlane's SWTypeExt fields: `SpyPlane.Type`
@@ -1869,10 +1871,10 @@ pub(crate) struct AresLightningReads {
 /// SpyplaneApproach). `plane` is the type's ID; `None` is index -1 (the
 /// constructor's index 0 never survives Initialize).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresSpyPlaneRules {
-    pub(crate) plane: Option<String>,
-    pub(crate) count: i32,
-    pub(crate) mission: crate::rules::mission_data::MissionType,
+pub struct AresSpyPlaneRules {
+    pub plane: Option<String>,
+    pub count: i32,
+    pub mission: crate::rules::mission_data::MissionType,
 }
 
 impl Default for AresSpyPlaneRules {
@@ -1892,19 +1894,19 @@ impl Default for AresSpyPlaneRules {
 /// `.CapturePermaMindControlled`, `.CaptureImmuneToPsionics` and
 /// `.PermanentCapture`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresDominatorRules {
-    pub(crate) capture: bool,
-    pub(crate) fire_at_percentage: Option<i32>,
-    pub(crate) first_anim_height: i32,
-    pub(crate) second_anim_height: i32,
-    pub(crate) first_anim: Option<Option<String>>,
-    pub(crate) second_anim: Option<Option<String>>,
-    pub(crate) control_anim: Option<Option<String>>,
-    pub(crate) ripple: bool,
-    pub(crate) capture_mind_controlled: bool,
-    pub(crate) capture_perma_mind_controlled: bool,
-    pub(crate) capture_immune_to_psionics: bool,
-    pub(crate) permanent_capture: bool,
+pub struct AresDominatorRules {
+    pub capture: bool,
+    pub fire_at_percentage: Option<i32>,
+    pub first_anim_height: i32,
+    pub second_anim_height: i32,
+    pub first_anim: Option<Option<String>>,
+    pub second_anim: Option<Option<String>>,
+    pub control_anim: Option<Option<String>>,
+    pub ripple: bool,
+    pub capture_mind_controlled: bool,
+    pub capture_perma_mind_controlled: bool,
+    pub capture_immune_to_psionics: bool,
+    pub permanent_capture: bool,
 }
 
 impl AresDominatorRules {
@@ -1967,11 +1969,11 @@ impl AresDominatorRules {
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
-pub(crate) struct AresMutateRules {
-    pub(crate) explosion: Option<bool>,
-    pub(crate) ignore_cyborg: bool,
-    pub(crate) ignore_not_human: bool,
-    pub(crate) kill_natural: bool,
+pub struct AresMutateRules {
+    pub explosion: Option<bool>,
+    pub ignore_cyborg: bool,
+    pub ignore_not_human: bool,
+    pub kill_natural: bool,
 }
 
 /// SWTypeExt `Light.Enabled` (Valueable<bool> +0x286, ctor true) and
@@ -1980,7 +1982,7 @@ pub(crate) struct AresMutateRules {
 /// (SWTypeExt) applies them to the scenario light a running nuke flash,
 /// Lightning Storm or Psychic Dominator selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresSuperWeaponLighting {
+pub struct AresSuperWeaponLighting {
     enabled: bool,
     ambient: Option<i32>,
     red: Option<i32>,
@@ -2011,13 +2013,13 @@ impl AresSuperWeaponLighting {
     }
 
     /// `Light.Enabled`.
-    pub(crate) fn enabled(self) -> bool {
+    pub fn enabled(self) -> bool {
         self.enabled
     }
 
     /// The overrides UpdateLightingColor writes: (ambient, red, green, blue),
     /// each only when set and nonnegative.
-    pub(crate) fn overrides(self) -> [Option<i32>; 4] {
+    pub fn overrides(self) -> [Option<i32>; 4] {
         [self.ambient, self.red, self.green, self.blue]
             .map(|value| value.filter(|&value| value >= 0))
     }
@@ -2028,11 +2030,11 @@ impl AresSuperWeaponLighting {
 /// (Nullable<Anim> +0xA4) and `Nuke.SiloLaunch` (+0xAC), all clear in the
 /// constructor.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresNukeRules {
-    pub(crate) payload: Option<String>,
-    pub(crate) psi_warning: Option<String>,
-    pub(crate) take_off: Option<Option<String>>,
-    pub(crate) silo_launch: bool,
+pub struct AresNukeRules {
+    pub payload: Option<String>,
+    pub psi_warning: Option<String>,
+    pub take_off: Option<Option<String>>,
+    pub silo_launch: bool,
 }
 
 /// SW_ChronoSphere's SWTypeExt bytes +0x104..+0x10C (the constructor clears
@@ -2040,19 +2042,19 @@ pub(crate) struct AresNukeRules {
 /// `Chronosphere.AffectsBuildings` (+0x108) is the targeting owner's, as
 /// LoadFromINI derives it from `SW.AffectsTarget`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresChronosphereRules {
-    pub(crate) kill_organic: bool,
-    pub(crate) kill_teleporters: bool,
-    pub(crate) kill_cargo: bool,
-    pub(crate) affect_undeployable: bool,
-    pub(crate) affect_unwarpable: bool,
-    pub(crate) affect_iron_curtain: bool,
-    pub(crate) blow_unplaceable: bool,
-    pub(crate) reconsider_buildings: bool,
+pub struct AresChronosphereRules {
+    pub kill_organic: bool,
+    pub kill_teleporters: bool,
+    pub kill_cargo: bool,
+    pub affect_undeployable: bool,
+    pub affect_unwarpable: bool,
+    pub affect_iron_curtain: bool,
+    pub blow_unplaceable: bool,
+    pub reconsider_buildings: bool,
     /// `Chronosphere.BlastSrc`/`.BlastDest`: unset falls back to `[General]
     /// ChronoBlast=`/`ChronoBlastDest=`; `Some(None)` is an explicit none.
-    pub(crate) blast_src: Option<Option<String>>,
-    pub(crate) blast_dest: Option<Option<String>>,
+    pub blast_src: Option<Option<String>>,
+    pub blast_dest: Option<Option<String>>,
 }
 
 impl AresChronosphereRules {
@@ -2110,28 +2112,28 @@ impl AresChronosphereRules {
 /// The type references a handler's LoadFromINI resolves, which the ordered
 /// Rules processor looks up for the pass (None: key absent or unknown).
 #[derive(Debug, Default)]
-pub(crate) struct AresHandlerReads {
+pub struct AresHandlerReads {
     /// Battery's Find-only BuildingType vectors KeepOnline and Overpower.
-    pub(crate) battery_keep_online: Option<Vec<String>>,
-    pub(crate) battery_overpower: Option<Vec<String>>,
+    pub battery_keep_online: Option<Vec<String>>,
+    pub battery_overpower: Option<Vec<String>>,
     /// `Chronosphere.BlastSrc`/`.BlastDest`.
     pub(crate) chrono_blasts: [Option<Option<String>>; 2],
     /// `Dominator.FirstAnim`, `.SecondAnim`, `.ControlAnim` (Find reads).
     pub(crate) dominator_anims: [Option<Option<String>>; 3],
     /// `SW.Warhead`, resolved through the Warhead factory.
-    pub(crate) warhead: Option<Option<String>>,
+    pub warhead: Option<Option<String>>,
     /// SW_NuclearMissile::Initialize's `FindOrAllocate("NukePayload")` and
     /// `Find("PSIWARN")`, present when this pass ran it.
     pub(crate) nuke_defaults: Option<(Option<String>, Option<String>)>,
     /// `Nuke.Payload`, `Nuke.TakeOff`, `Nuke.PsiWarning` (Find reads).
-    pub(crate) nuke: [Option<Option<String>>; 3],
+    pub nuke: [Option<Option<String>>; 3],
     /// SW_SpyPlane::Initialize's `AircraftTypeClass::FindIndex("SPYP")`,
     /// present when this pass ran it.
     pub(crate) spy_plane_default: Option<Option<String>>,
     /// `SpyPlane.Type` (FindIndex; `none` is index -1).
     pub(crate) spy_plane_type: Option<Option<String>>,
     /// SW_LightningStorm's references.
-    pub(crate) lightning: AresLightningReads,
+    pub lightning: AresLightningReads,
     /// `EMPulse.PulseBall` (Find) and `EMPulse.Cannons` (Find, unknown
     /// names skipped).
     pub(crate) emp_pulse_ball: Option<Option<String>>,
@@ -2141,7 +2143,7 @@ pub(crate) struct AresHandlerReads {
     /// SW_ParaDrop's planes after this pass's Initialize and LoadFromINI
     /// ([`AresParaDropRules::read_pass`]), which need the Side and Country
     /// arrays.
-    pub(crate) paradrop: Option<AresParaDropRules>,
+    pub paradrop: Option<AresParaDropRules>,
 }
 
 impl Default for AresSuperWeaponLaunch {
@@ -2179,7 +2181,7 @@ impl AresSuperWeaponLaunch {
     /// One pass of this type's section; `initialized` when this pass ran the
     /// handler's Initialize. `reads` holds the caller's resolution of the
     /// handler's type references.
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         kind: Option<&str>,
@@ -2361,89 +2363,89 @@ impl AresSuperWeaponLaunch {
     }
 
     /// `SW.PostDependent`, empty when unset.
-    pub(crate) fn post_dependent(&self) -> &str {
+    pub fn post_dependent(&self) -> &str {
         &self.post_dependent
     }
 
     /// SW_ChronoSphere's fields.
-    pub(crate) fn chronosphere(&self) -> &AresChronosphereRules {
+    pub fn chronosphere(&self) -> &AresChronosphereRules {
         &self.chronosphere
     }
 
     /// `SW.Warhead`: unset, an explicit null, or a warhead.
-    pub(crate) fn warhead(&self) -> Option<Option<&str>> {
+    pub fn warhead(&self) -> Option<Option<&str>> {
         self.warhead.as_ref().map(Option::as_deref)
     }
 
     /// `SW.Damage`.
-    pub(crate) fn damage(&self) -> Option<i32> {
+    pub fn damage(&self) -> Option<i32> {
         self.damage
     }
 
     /// SW_NuclearMissile's fields.
-    pub(crate) fn nuke(&self) -> &AresNukeRules {
+    pub fn nuke(&self) -> &AresNukeRules {
         &self.nuke
     }
 
     /// `Light.*`.
-    pub(crate) fn lighting(&self) -> AresSuperWeaponLighting {
+    pub fn lighting(&self) -> AresSuperWeaponLighting {
         self.lighting
     }
 
     /// SW_GeneticMutator's fields.
-    pub(crate) fn mutate(&self) -> AresMutateRules {
+    pub fn mutate(&self) -> AresMutateRules {
         self.mutate
     }
 
     /// `SW.Deferment`.
-    pub(crate) fn deferment(&self) -> Option<i32> {
+    pub fn deferment(&self) -> Option<i32> {
         self.deferment
     }
 
     /// SW_PsychicDominator's fields.
-    pub(crate) fn spy_plane(&self) -> &AresSpyPlaneRules {
+    pub fn spy_plane(&self) -> &AresSpyPlaneRules {
         &self.spy_plane
     }
 
-    pub(crate) fn dominator(&self) -> &AresDominatorRules {
+    pub fn dominator(&self) -> &AresDominatorRules {
         &self.dominator
     }
 
     /// SW_LightningStorm's fields.
-    pub(crate) fn lightning(&self) -> &AresLightningRules {
+    pub fn lightning(&self) -> &AresLightningRules {
         &self.lightning
     }
 
     /// SW_EMPulse's fields.
-    pub(crate) fn emp_pulse(&self) -> &AresEMPulseRules {
+    pub fn emp_pulse(&self) -> &AresEMPulseRules {
         &self.emp_pulse
     }
 
     /// SW_DropPod's fields, read by its Activate (10070E40,
     /// `sim::superweapon::drop_pod`).
-    pub(crate) fn drop_pod(&self) -> &AresDropPodRules {
+    pub fn drop_pod(&self) -> &AresDropPodRules {
         &self.drop_pod
     }
 
     /// SW_ParaDrop's planes, read by its SendParadrop (10074350,
     /// `sim::superweapon::paradrop`).
-    pub(crate) fn paradrop(&self) -> &AresParaDropRules {
+    pub fn paradrop(&self) -> &AresParaDropRules {
         &self.paradrop
     }
 
     /// SW.CreateRadarEvent.
-    pub(crate) fn radar_event(&self) -> bool {
+    pub fn radar_event(&self) -> bool {
         self.radar_event
     }
 
     /// SW.Group, the script argument Ares's action 55 matches (10039EF0).
-    pub(crate) fn group(&self) -> i32 {
+    pub fn group(&self) -> i32 {
         self.group
     }
 
     /// SW.Range as SWRange: (WidthOrRange, Height); empty while both are
     /// negative.
-    pub(crate) fn range(&self) -> (f32, i32) {
+    pub fn range(&self) -> (f32, i32) {
         (f32::from_bits(self.range.0), self.range.1)
     }
 
@@ -2451,35 +2453,35 @@ impl AresSuperWeaponLaunch {
     /// GetRange (10075250) substitutes min(PsychicRevealRadius, 10);
     /// SonarPulse (10075680) substitutes 10. A lone authored -1 has Height
     /// zero, so it requests the whole map.
-    pub(crate) fn range_or_radius(&self, default_radius: i32) -> (f32, i32) {
+    pub fn range_or_radius(&self, default_radius: i32) -> (f32, i32) {
         sw_range_or_radius(self.range(), default_radius)
     }
 
-    pub(crate) fn protect_duration(&self) -> Option<i32> {
+    pub fn protect_duration(&self) -> Option<i32> {
         self.protect_duration
     }
 
-    pub(crate) fn protect_power_outage(&self) -> Option<i32> {
+    pub fn protect_power_outage(&self) -> Option<i32> {
         self.protect_power_outage
     }
 
-    pub(crate) fn protect_fade_sound_time(&self) -> Option<i32> {
+    pub fn protect_fade_sound_time(&self) -> Option<i32> {
         self.protect_fade_sound_time
     }
 
-    pub(crate) fn sonar_delay(&self) -> i32 {
+    pub fn sonar_delay(&self) -> i32 {
         self.sonar_delay
     }
 
-    pub(crate) fn battery_power(&self) -> i32 {
+    pub fn battery_power(&self) -> i32 {
         self.battery_power
     }
 
-    pub(crate) fn battery_keep_online(&self) -> &[String] {
+    pub fn battery_keep_online(&self) -> &[String] {
         &self.battery_keep_online
     }
 
-    pub(crate) fn battery_overpower(&self) -> &[String] {
+    pub fn battery_overpower(&self) -> &[String] {
         &self.battery_overpower
     }
 }
@@ -2506,32 +2508,30 @@ impl AresSuperWeaponMetadata {
     }
 
     /// The SWTypeExt launch fields and handler payloads.
-    pub(crate) fn launch(&self) -> &AresSuperWeaponLaunch {
+    pub fn launch(&self) -> &AresSuperWeaponLaunch {
         &self.launch
     }
 
-    pub(crate) fn availability(&self) -> &AresSuperWeaponAvailability {
+    pub fn availability(&self) -> &AresSuperWeaponAvailability {
         &self.availability
     }
-    pub(crate) fn native_auxiliary(&self) -> Option<&str> {
+    pub fn native_auxiliary(&self) -> Option<&str> {
         self.native_auxiliary.as_deref()
     }
-    pub(crate) fn building_requirements(&self) -> Option<&SuperWeaponBuildingRequirements> {
+    pub fn building_requirements(&self) -> Option<&SuperWeaponBuildingRequirements> {
         self.buildings.as_ref()
     }
 
-    pub(crate) fn charge(&self) -> &AresSuperWeaponCharge {
+    pub fn charge(&self) -> &AresSuperWeaponCharge {
         &self.charge
     }
 
-    pub(crate) fn influence(&self) -> &crate::rules::superweapon_influence::SuperWeaponInfluence {
+    pub fn influence(&self) -> &crate::rules::superweapon_influence::SuperWeaponInfluence {
         &self.influence
     }
 
     /// The ordered SWTypeExt targeting fields.
-    pub(crate) fn targeting(
-        &self,
-    ) -> crate::rules::superweapon_targeting::AresSuperWeaponTargetingState {
+    pub fn targeting(&self) -> crate::rules::superweapon_targeting::AresSuperWeaponTargetingState {
         self.targeting
     }
 }
@@ -2559,7 +2559,7 @@ impl AresSuperWeaponAvailability {
 
     /// GetSuperWeaponStatuses10038F10: an available always-granted type is
     /// Available, PowerSourced and Charging without a provider building.
-    pub(crate) fn always_granted(&self) -> bool {
+    pub fn always_granted(&self) -> bool {
         self.always_granted
     }
 
@@ -2573,11 +2573,11 @@ impl AresSuperWeaponAvailability {
         self.shots = section.read_ares_int("SW.Shots", self.shots);
     }
 
-    pub(crate) fn allows_shots(&self, count: i32) -> bool {
+    pub fn allows_shots(&self, count: i32) -> bool {
         self.shots < 0 || count < self.shots
     }
 
-    pub(crate) fn allows_controller(&self, player: bool) -> bool {
+    pub fn allows_controller(&self, player: bool) -> bool {
         if player {
             self.allow_player
         } else {
@@ -2585,7 +2585,7 @@ impl AresSuperWeaponAvailability {
         }
     }
 
-    pub(crate) fn allows_country(&self, index: i32) -> bool {
+    pub fn allows_country(&self, index: i32) -> bool {
         let bit = 1u32.wrapping_shl(index as u32);
         self.required_houses & bit != 0 && self.forbidden_houses & bit == 0
     }
@@ -2613,32 +2613,32 @@ pub(crate) struct PhobosSuperWeaponAvailability {
 
 #[cfg(feature = "phobos")]
 impl PhobosSuperWeaponAvailability {
-    pub(crate) fn tech_level(&self) -> i32 {
+    pub fn tech_level(&self) -> i32 {
         self.tech_level
     }
 
-    pub(crate) fn set_tech_level(&mut self, level: i32) {
+    pub fn set_tech_level(&mut self, level: i32) {
         self.tech_level = level;
     }
 
-    pub(crate) fn set_aux_technos(&mut self, technos: Vec<String>) {
+    pub fn set_aux_technos(&mut self, technos: Vec<String>) {
         self.aux_technos = technos;
     }
 
-    pub(crate) fn set_neg_technos(&mut self, technos: Vec<String>) {
+    pub fn set_neg_technos(&mut self, technos: Vec<String>) {
         self.neg_technos = technos;
     }
 
     /// `pHouse->TechLevel < SW_TechLevel` refuses the weapon; the level is a
     /// plain minimum and `-1` is not special.
-    pub(crate) fn allows_tech_level(&self, level: i32) -> bool {
+    pub fn allows_tech_level(&self, level: i32) -> bool {
         level >= self.tech_level
     }
 
     /// `SW.AuxTechnos` needs at least one listed techno owned, `SW.NegTechnos`
     /// refuses on any. Both look at owned technos that are present on the map
     /// or in limbo (`HouseExt::CountOwnedPresentAndLimboed`).
-    pub(crate) fn allows_technos(&self, mut present: impl FnMut(&str) -> bool) -> bool {
+    pub fn allows_technos(&self, mut present: impl FnMut(&str) -> bool) -> bool {
         (self.aux_technos.is_empty() || self.aux_technos.iter().any(|id| present(id)))
             && !self.neg_technos.iter().any(|id| present(id))
     }
@@ -2647,33 +2647,6 @@ impl PhobosSuperWeaponAvailability {
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
-
-    /// `ParaDrop.Count=` and its Side and Country variants clamp at VERA's
-    /// plane bound instead of sizing the list by the raw value.
-    #[test]
-    fn paradrop_counts_clamp_at_the_plane_limit() {
-        use crate::rules::ini_parser::IniFile;
-        let ini = IniFile::from_str(
-            "[Drop]\nParaDrop.Count=1000000\nParaDrop.Soviet.Count=-5\n\
-             ParaDrop.Russians.Count=1000000\n",
-        );
-        let mut paradrop = AresParaDropRules::default();
-        paradrop.read_pass(
-            ini.section_or_empty("Drop"),
-            &["Soviet".to_owned()],
-            &[("Russians".to_owned(), 0)],
-            |_| None,
-            |_| None,
-        );
-        let count = |owner| paradrop.planes(&owner).map(<[_]>::len);
-        let limit = Some(PARADROP_PLANE_LIMIT as usize);
-        assert_eq!(count(AresParaDropOwner::Default), limit);
-        assert_eq!(count(AresParaDropOwner::Side(0)), Some(0));
-        assert_eq!(
-            count(AresParaDropOwner::Country("Russians".to_owned())),
-            limit
-        );
-    }
 
     #[test]
     fn huge_lightning_counts_clamp_at_their_limits() {
@@ -2705,206 +2678,42 @@ mod tests {
         assert_eq!(launch.spy_plane().count, PARADROP_PLANE_LIMIT);
     }
 
-    #[test]
-    fn ares_superweapon_eva_uses_fixed_catalog_defaults_and_ordered_retention() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
-        use crate::rules::sound_ini::{EvaRegistry, SoundRegistry};
-        use std::sync::Arc;
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let eva = Arc::new(EvaRegistry::from_ini(&IniFile::from_str(
-            "[DialogList]\n0=EVA_HunterSeekerReady\n1=EVA_HunterSeekerLaunched\n\
-             2=EVA_HunterSeekerDetected\n3=Custom\n4=none\n",
-        )));
-        let root = IniFile::from_str(
-            "[SuperWeaponTypes]\n0=Seek\n1=Plain\n2=Strike\n3=Delivery\n4=Late\n\
-             [Seek]\nType=HunterSeeker\nEVA.Ready=Custom\nEVA.Activated=none\n\
-             [Plain]\nType=HunterSeeker\n[Strike]\nType=GenericWarhead\n\
-             [Delivery]\nType=UnitDelivery\n",
-        );
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            root,
-            None,
-            IniFile::empty(),
-            Arc::new(SoundRegistry::from_ini(&IniFile::empty())),
-            eva,
-        )
-        .unwrap();
-        // `Late` has no section in the first pass, which ends its first call
-        // (10033284 -> 10033347): Initialize never runs for it.
-        let map = IniFile::from_str(
-            "[Seek]\nEVA.Ready=UNKNOWN\nEVA.Activated=?invalid\nEVA.Detected=<none>\n\
-             [Late]\nType=HunterSeeker\n",
-        );
-        let (rules, ..) = owner
-            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &map)
-            .unwrap()
-            .into_parts();
-        let seek = rules.super_weapon("Seek").unwrap().ares_eva().unwrap();
-        assert_eq!(
-            (seek.ready(), seek.activated(), seek.detected()),
-            (Some("Custom"), Some("none"), None)
-        );
-        let plain = rules.super_weapon("Plain").unwrap().ares_eva().unwrap();
-        assert_eq!(
-            (plain.ready(), plain.activated(), plain.detected()),
-            (
-                Some("EVA_HunterSeekerReady"),
-                Some("EVA_HunterSeekerLaunched"),
-                Some("EVA_HunterSeekerDetected")
-            )
-        );
-        use crate::rules::superweapon_targeting::{AiTargetingMode, HouseMask};
-        let policy = |name| rules.super_weapon_target_policy(name).unwrap();
-        assert_eq!(
-            (policy("Plain").mode(), policy("Plain").affects_house()),
-            (AiTargetingMode::HunterSeeker, HouseMask::ENEMIES)
-        );
-        assert_eq!(
-            (policy("Late").mode(), policy("Late").affects_house()),
-            (AiTargetingMode::None, HouseMask::ALL)
-        );
-        for name in ["Strike", "Delivery", "Late"] {
-            let eva = rules.super_weapon(name).unwrap().ares_eva().unwrap();
-            assert_eq!(
-                (eva.ready(), eva.activated(), eva.detected()),
-                (None, None, None)
-            );
-        }
-        let saved =
-            crate::util::save_codec::serialize(owner.saved_scenario_rules().unwrap()).unwrap();
-        let restored = crate::util::save_codec::deserialize(&saved).unwrap();
-        let restored = owner.project_saved_scenario_rules(&restored).unwrap();
-        assert_eq!(
-            rules.super_weapon("Seek").unwrap().ares_eva(),
-            restored.super_weapon("Seek").unwrap().ares_eva()
-        );
-    }
-
-    #[test]
-    fn ares_refusal_messages_retain_layers_and_resolve_registered_none_before_sentinel() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        let base = IniFile::from_str(
-            "[Colors]\nnone=0,255,255\nGold=85,255,255\n\
-             [SuperWeaponTypes]\n0=Strike\n1=Clear\n\
-             [Strike]\nType=GenericWarhead\nMessage.Color=none\nMessage.FirerColor=yes\n\
-             Message.CannotFire=123456789012345678901234567890 TARGET\n\
-             Message.InsufficientFunds=MSG:Funds\n\
-             [Clear]\nType=GenericWarhead\nMessage.Color=Gold\n",
-        );
-        let mut layers = RulesLayerStack::new(base);
-        layers.push(RulesLayerKind::Scenario, IniFile::from_str(
-            "[Strike]\nMessage.Color=Unknown\nMessage.FirerColor=?invalid\nMessage.CannotFire=\n\
-             [Clear]\nMessage.Color=<none>\n",
-        ));
-        let processed = layers.process_with_fixed_art(&IniFile::empty()).unwrap();
-        let rules = crate::rules::ruleset::RuleSet::from_processed_rules(&processed).unwrap();
-        assert_eq!(
-            rules.super_weapon_target_policy("Strike").unwrap().mode(),
-            crate::rules::superweapon_targeting::AiTargetingMode::Offensive,
-            "handler initialization supplies the default mode in the metadata owner",
-        );
-        let strike = rules.super_weapon("Strike").unwrap().ares_messages();
-        assert_eq!(
-            strike.color_scheme(),
-            0,
-            "the registered none is a real colour; Find(name, 1) gives 2i"
-        );
-        assert!(strike.firer_color());
-        assert_eq!(strike.cannot_fire(), "123456789012345678901234567890 ");
-        assert_eq!(strike.insufficient_funds(), "MSG:Funds");
-        let clear = rules.super_weapon("Clear").unwrap().ares_messages();
-        assert_eq!(clear.color_scheme(), -1, "unregistered <none> clears");
-        assert!(!clear.firer_color());
-        assert!(clear.cannot_fire().is_empty() && clear.insufficient_funds().is_empty());
-    }
-
     use crate::rules::ini_parser::IniFile;
 
+    /// NPatch Extended's `Action=` names pass the stock read verbatim, so the
+    /// armed type's action and the release lookup name the same type.
     #[test]
-    fn ares_common_labels_charge_and_launch_fields_retain_ordered_layers() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let base = IniFile::from_str(
-            "[BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=10\n\
-             [SuperWeaponTypes]\n0=Seek\n1=Cell\n2=Shield\n\
-             [Seek]\nType=HunterSeeker\nSW.CreateRadarEvent=yes\nText.Hold=TXT_WAIT\n\
-             EVA.Impatient=Hurry\n\
-             [Cell]\nType=Battery\nBattery.Power=40\nBattery.KeepOnline=PLANT,LATER\n\
-             SW.Group=3\nMessage.Launch=MSG:Launch\nSW.ChargeToDrainRatio=2\nSW.Range=4.5\n\
-             Money.DrainAmount=-7\nSW.Unstoppable=yes\nSW.AlwaysGranted=yes\n\
-             [Shield]\nType=Protect\nProtect.Duration=300\nSW.AnimationHeight=-2\n",
+    fn npatch_action_names_read_verbatim() {
+        // Section shapes from 无敌之师 3.0 `ExpandMD04.mix` rulesmd.ini; the
+        // `;` cuts the value before the stock name, so only the patch's name
+        // is read. No gamemd address: these names come from the patch.
+        let ini = IniFile::from_str(
+            "[IronCurtainSpecial]\nType=IronCurtain\n\
+             Action=NewIronCurtain;IronCurtain  ; animated cursor\n\
+             [ChronoSphereSpecial]\nType=ChronoSphere\n\
+             Action=NewChronoSphere;ChronoSphere\n\
+             [ChronoWarpSpecial]\nType=ChronoWarp\n\
+             Action=NewChronoWarp;ChronoWarp\n\
+             [Stock]\nType=IronCurtain\nAction=IronCurtain\n\
+             [Unknown]\nType=IronCurtain\nAction=NotAnAction\n",
         );
-        let mut layers = RulesLayerStack::new(base);
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str(
-                "[Cell]\nSW.ChargeToDrainRatio=bad\nSW.Group=x\nBattery.KeepOnline=\n\
-                 Text.Preparing=TXT_PREP\nEVA.SelectTarget=none\n\
-                 [Shield]\nProtect.Duration=?\n",
-            ),
-        );
-        let processed = layers.process_with_fixed_art(&IniFile::empty()).unwrap();
-        let mut rules = crate::rules::ruleset::RuleSet::from_processed_rules(&processed).unwrap();
-        let eva = crate::rules::sound_ini::EvaRegistry::from_ini(&IniFile::from_str(
-            "[DialogList]\n0=EVA_SelectTarget\n1=Hurry\n",
-        ));
-        rules.bind_type_eva_references(processed.ini(), &eva);
-        let metadata = |name| rules.super_weapon_metadata(name).unwrap();
-        let seek = rules.super_weapon("Seek").unwrap();
-        assert_eq!(
-            (seek.ares_texts().ready(), seek.ares_texts().hold()),
-            ("TXT_RELEASE", "TXT_WAIT"),
-            "Initialize10072990 replaces Ready before the read"
-        );
+        let sw = |id: &str| SuperWeaponType::from_ini_section(id, ini.section(id).unwrap());
+        for (id, action) in [
+            ("IronCurtainSpecial", "NewIronCurtain"),
+            ("ChronoSphereSpecial", "NewChronoSphere"),
+            ("ChronoWarpSpecial", "NewChronoWarp"),
+        ] {
+            let special = sw(id);
+            assert_eq!(special.action.as_deref(), Some(action));
+            assert!(special.has_action(action));
+        }
         assert!(
-            !metadata("Seek").launch().radar_event(),
-            "10072A30 hard-codes it after the common read"
+            !sw("IronCurtainSpecial").has_action("IronCurtain"),
+            "kept verbatim, not an alias of the stock action"
         );
-        assert_eq!(
-            (
-                seek.impatient_eva.as_deref(),
-                seek.select_target_eva.as_deref()
-            ),
-            (Some("Hurry"), Some("EVA_SelectTarget"))
-        );
-        let cell = rules.super_weapon("Cell").unwrap();
-        let launch = metadata("Cell").launch();
-        assert_eq!(
-            (launch.group(), launch.battery_power(), launch.range()),
-            (3, 40, (4.5, 0))
-        );
-        assert_eq!(launch.battery_keep_online(), ["PLANT".to_owned()]);
-        assert!(launch.radar_event());
-        let charge = metadata("Cell").charge();
-        assert_eq!(
-            charge
-                .charge_to_drain_ratio(crate::util::native_x87::NativeF64Bits::ONE)
-                .bits(),
-            2.0_f64.to_bits()
-        );
-        assert_eq!(charge.money_drain(), (-7, 0));
-        assert!(charge.unstoppable() && metadata("Cell").availability().always_granted());
-        assert_eq!(
-            cell.ares_messages().label(AresSuperWeaponMessage::Launch),
-            "MSG:Launch"
-        );
-        assert_eq!(cell.ares_texts().preparing(), "TXT_PREP");
-        assert_eq!(cell.ares_texts().active(), "TXT_FIRESTORM_ON");
-        assert_eq!(cell.select_target_eva, None, "an explicit none clears");
-        let shield = rules.super_weapon("Shield").unwrap();
-        assert_eq!(metadata("Shield").launch().protect_duration(), Some(300));
-        assert_eq!(
-            shield.presentation.height, -2,
-            "the read follows Initialize's 5"
-        );
-        assert_eq!(
-            shield.ares_eva().unwrap().ready(),
-            None,
-            "the stock lines are absent from this catalog"
-        );
+        // Stock and unknown text read exactly as gamemd does.
+        assert_eq!(sw("Stock").action.as_deref(), Some("IronCurtain"));
+        assert_eq!(sw("Unknown").action.as_deref(), Some("None"));
     }
 
     #[test]
@@ -2935,52 +2744,6 @@ DisableableFromShell=yes
         // and not the section id. Retail value, not a plausible-looking one.
         assert_eq!(sw.ui_name.as_deref(), Some("Name:Storm"));
         assert_eq!(sw.sidebar_image.as_deref(), Some("BOLTICON"));
-    }
-
-    #[test]
-    fn retail_battle_superweapon_fields_follow_production_rules_reader() {
-        let Some(retail) =
-            crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-        else {
-            return;
-        };
-        let nuke = retail.rules.super_weapon("NukeSpecial").unwrap();
-        assert_eq!(nuke.range, 7.0);
-        assert_eq!(nuke.line_multiplier, 2);
-        for id in [
-            "ForceShieldSpecial",
-            "SpyPlaneSpecial",
-            "PsychicRevealSpecial",
-        ] {
-            assert_eq!(
-                retail
-                    .rules
-                    .super_weapon(id)
-                    .expect("retail SuperWeaponType")
-                    .flash_sidebar_tab_frames,
-                120,
-                "the selected retail map pass omits this RULESMD value"
-            );
-        }
-        assert_eq!(
-            nuke.flash_sidebar_tab_frames, -1,
-            "a type without the key keeps the constructor default"
-        );
-
-        let patch = IniFile::from_str("[ForceShieldSpecial]\nFlashSidebarTabFrames=0\n");
-        let Some(overridden) =
-            crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
-        else {
-            return;
-        };
-        assert_eq!(
-            overridden
-                .rules
-                .super_weapon("ForceShieldSpecial")
-                .unwrap()
-                .flash_sidebar_tab_frames,
-            0
-        );
     }
 
     #[test]
@@ -3015,28 +2778,6 @@ Type=BogusType
         let default_sw =
             SuperWeaponType::from_ini_section("Default", defaults.section("Default").unwrap());
         assert_eq!(default_sw.generic_warhead.as_ref().unwrap().damage, 0);
-    }
-
-    /// The Ares PsychicReveal handler (LoadFromINI `0x10075360`) writes the
-    /// custom action whatever `Action=` says, so a reveal with
-    /// `Action=Custom` and `SW.Range=12` asks for a target; a negative
-    /// `SW.Range` is a whole-map reveal with none.
-    #[test]
-    fn ares_psychic_reveal_targets_unless_its_range_is_the_whole_map() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let ini = IniFile::from_str(
-            "[CombatDamage]\nPsychicRevealRadius=2\n[SuperWeaponTypes]\n0=ScanSpecial\n1=Plain\n2=Whole\n3=DefaultRange\n\
-             [ScanSpecial]\nType=PsychicReveal\nAction=Custom\nSW.Range=12\n\
-             [Plain]\nType=PsychicReveal\nAction=None\n\
-             [Whole]\nType=PsychicReveal\nAction=PsychicReveal\nSW.Range=-1\n\
-             [DefaultRange]\nType=PsychicReveal\nSW.Range=-1,-1\n",
-        );
-        let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
-        let action = |id| rules.super_weapon(id).unwrap().action.as_deref();
-        assert_eq!(action("ScanSpecial"), Some("PsychicReveal"));
-        assert_eq!(action("Plain"), Some("PsychicReveal"));
-        assert_eq!(action("Whole"), None);
-        assert_eq!(action("DefaultRange"), Some("PsychicReveal"));
     }
 
     #[test]

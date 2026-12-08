@@ -12,11 +12,24 @@
 //! class: no class test precedes them (`0x004D92C2..0x004D93FA`).
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::mission::authority::leave_destination_represented;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -49,8 +62,27 @@ pub(crate) fn mission_enter(
             // 4D9425..9466: pending entry may queue Move. Otherwise an
             // object destination to a Unit/Aircraft suppresses idle. Every
             // path commences before sampling the CURRENT mission's Rate.
-            let parked =
-                crate::sim::docking::building_dock::park_pending_entry(sim, rules, id, effects);
+            let parked = crate::sim::docking::building_dock::park_pending_entry(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                rules,
+                id,
+            );
+            sim.apply_call_follow_ups(rules, effects);
             let nav = sim
                 .substrate
                 .entities
@@ -91,8 +123,40 @@ pub(crate) fn mission_enter(
                 // 0x004D92CE..0x004D92E8.
                 radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
                 crate::sim::world::enter_idle_mode(sim, id, rules, registry, effects);
-            } else if !pop_nav_queue(sim, rules, id, effects) {
-                teleporter_reassign(sim, rules, id, effects);
+            } else {
+                let popped = pop_nav_queue(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    rules,
+                    id,
+                );
+                sim.apply_call_follow_ups(rules, effects);
+                if !popped {
+                    teleporter_reassign(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
+                        rules,
+                        id,
+                    );
+                    sim.apply_call_follow_ups(rules, effects);
+                }
             }
         }
     }
@@ -110,34 +174,66 @@ pub(crate) fn mission_enter(
 /// `0x004D92ED..0x004D93E3`: with no NavCom and a waypoint queued, a
 /// piggyback that `Is_Ok_To_End` allows ends first (`0x004D9309..0x004D937C`,
 /// no `Is_Piggybacking` test), then the class setter takes `NavQueue[0]` with
-/// the flag 0 (the queue is kept) and the first entry is deleted. Returns
-/// whether this arm ran.
+/// the flag 0 (the queue is kept) and the first entry is deleted, both as
+/// the caller's last acts: left for it
+/// ([`crate::sim::world::CallFollowUp::Destination`], whose preflight
+/// answers here, then [`crate::sim::world::CallFollowUp::NavQueuePop`]),
+/// which makes them when its call returns. Returns whether this arm ran.
 fn pop_nav_queue(
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
     if entity.navigation.nav_com().is_some() || entity.navigation.nav_queue().is_empty() {
         return false;
     }
-    let _ = sim.try_end_piggyback(id, rules);
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let _ = try_end_piggyback(
+        occupancy,
+        &mut *entities,
+        interner,
+        houses,
+        terrain,
+        session.binary_frame(),
+        id,
+        rules,
+    );
+    let Some(entity) = entities.get(id) else {
         return false;
     };
     let first = entity.navigation.nav_queue()[0];
     // 0x004D939A: vt+0x480(NavQueue[0], 0).
-    let _ = sim.assign_destination_keeping_queue(id, Some(first), rules, effects);
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        Some(first),
+        rules,
+        true,
+    );
     // The shift deletes the first entry of the queue the setter left; the
     // UnitRepair arm's modified NULL (`0x007423CA`) may have emptied it.
-    if let Some(entity) = sim.substrate.entities.get_mut(id)
-        && !entity.navigation.nav_queue().is_empty()
-    {
-        entity.navigation.pop_nav_queue_front();
-    }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::NavQueuePop { id });
     true
 }
 
@@ -147,23 +243,46 @@ fn pop_nav_queue(
 /// the Teleporter arm and the Teleport Move_To; after the warp NavCom is NULL
 /// and the setter returns at once (`0x00741A80`).
 fn teleporter_reassign(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return;
     };
-    if !sim
+    if !interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.teleporter)
     {
         return;
     }
     let nav = entity.navigation.nav_com();
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.navigation.stop_moving();
     }
-    let _ = sim.assign_destination_represented(id, nav, rules, effects);
+    let _ = leave_destination_represented(
+        &*entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        nav,
+        rules,
+        false,
+    );
 }

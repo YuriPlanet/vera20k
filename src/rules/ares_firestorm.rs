@@ -1,4 +1,4 @@
-//! Optional Ares firestorm wall configuration (`docs/ares-firestorm.md`):
+//! Optional Ares firestorm wall configuration (`docs/en/ares-firestorm.md`):
 //! RulesExt's firestorm anims, warhead and damage coefficient, which
 //! `RulesExt::LoadAfterTypeData` (installed Ares `1002AAF0`, then
 //! `RulesExt::ExtData::LoadAfterTypeData @ 1002A800`) reads. The
@@ -14,7 +14,7 @@ use crate::util::native_x87::NativeF64Bits;
 /// RulesExt `+0xF0..+0x108`. The constructor (`1002A360`) clears the four
 /// anims and the warhead (unset) and stores a 0.0 coefficient.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FirestormGlobalRules {
+pub struct FirestormGlobalRules {
     /// `[AudioVisual] FirestormActiveAnim` (`+0xF0`): the anim a wall
     /// section shows while its owner's firestorm is up.
     active_anim: Option<String>,
@@ -57,8 +57,8 @@ impl Default for FirestormGlobalRules {
 #[derive(Debug, Default)]
 pub(crate) struct FirestormReferences {
     pub(crate) default_anims: Option<[Option<String>; 4]>,
-    pub(crate) anims: [Option<Option<String>>; 4],
-    pub(crate) warhead: Option<Option<String>>,
+    pub anims: [Option<Option<String>>; 4],
+    pub warhead: Option<Option<String>>,
 }
 
 impl FirestormGlobalRules {
@@ -98,17 +98,17 @@ impl FirestormGlobalRules {
         }
     }
 
-    pub(crate) fn active_anim(&self) -> Option<&str> {
+    pub fn active_anim(&self) -> Option<&str> {
         self.active_anim.as_deref()
     }
 
-    pub(crate) fn idle_anim(&self) -> Option<&str> {
+    pub fn idle_anim(&self) -> Option<&str> {
         self.idle_anim.as_deref()
     }
 
     /// `FirestormGroundAnim` for a victim below 100 leptons
     /// (`ImmolateVictim`, inlined in `10013280`), else `FirestormAirAnim`.
-    pub(crate) fn victim_anim(&self, height: i32) -> Option<&str> {
+    pub fn victim_anim(&self, height: i32) -> Option<&str> {
         if height < 100 {
             self.ground_anim.as_deref()
         } else {
@@ -117,14 +117,14 @@ impl FirestormGlobalRules {
     }
 
     /// `FirestormWarhead.Get(C4Warhead)`: `None` for an explicit `none`.
-    pub(crate) fn warhead<'a>(&'a self, c4_warhead: &'a str) -> Option<&'a str> {
+    pub fn warhead<'a>(&'a self, c4_warhead: &'a str) -> Option<&'a str> {
         match &self.warhead {
             None => Some(c4_warhead),
             Some(warhead) => warhead.as_deref(),
         }
     }
 
-    pub(crate) fn damage_coefficient(&self) -> NativeF64Bits {
+    pub fn damage_coefficient(&self) -> NativeF64Bits {
         self.damage_coefficient
     }
 }

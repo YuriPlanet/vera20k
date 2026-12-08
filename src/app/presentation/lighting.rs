@@ -27,22 +27,59 @@ pub(crate) fn body_palette_light(
     )
 }
 
+/// The cell a body draw reads its light at: the one under `drawn`, a
+/// smoothed body's displayed point, else `own`, the object's own cell. See
+/// [`body_extra_light_at`] for why a smoothed body reads where it is drawn.
+pub(crate) fn body_light_cell(
+    own: (u16, u16),
+    drawn: Option<crate::sim::components::DriveCoord>,
+) -> (u16, u16) {
+    drawn.map_or(own, |at| {
+        (
+            crate::util::lepton::lepton_to_cell_packed(at.x) as u16,
+            crate::util::lepton::lepton_to_cell_packed(at.y) as u16,
+        )
+    })
+}
+
 /// The light a Techno's body draw adds to its cell's intensity:
 /// UnitClass::DrawIt's bridge/side-cell arm and ExtraUnitLight=,
 /// InfantryClass::DrawIt's side/height arm and ExtraInfantryLight=
 /// (`0x00518F90`), [`aircraft_extra_light`]
-/// for an aircraft, and none for a building's voxel turret.
+/// for an aircraft, and none for a building's voxel turret. It reads the
+/// map at the object's own points; [`body_extra_light_at`] reads it where a
+/// smoothed body is drawn.
 ///
 /// The caller supplies its frame's isolated query; drawing never stamps the
 /// simulation's shared fallback Cell. Native controls: tools/unit_light.json.
-/// Captured into each object's presentation record (`presentation::frame`).
+/// Both the object and the map are from the frame being drawn. A distant
+/// object can enter the view on this same frame when the camera jumps.
 pub(crate) fn body_extra_light(
-    entity: &crate::sim::game_entity::GameEntity,
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: &RuleSet,
+    sim: &Simulation,
+    cells: Option<&NativeCellQuery<'_>>,
+) -> i32 {
+    body_extra_light_at(entity, None, rules, sim, cells)
+}
+
+/// [`body_extra_light`] for a body drawn at `drawn`, a smoothed frame's
+/// displayed point (`UnitMotion::world_coord`). gamemd draws a body at its
+/// Location and reads the map there: Unit DrawIt takes that Location's cell
+/// (vt+0x1B8 at `0x0073CF26`), its height above the ground (GetHeight
+/// vt+0x1C8 at `0x0073CF74`) and looks up its world point (`0x0073CFA0`).
+/// Smoothing draws a body between its ticks, so every read here takes the
+/// drawn point instead, its height too ([`body_light_height`]). `None`
+/// reads at the object's own points, as [`body_extra_light`] does.
+pub(crate) fn body_extra_light_at(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    drawn: Option<crate::sim::components::DriveCoord>,
     rules: &RuleSet,
     sim: &Simulation,
     cells: Option<&NativeCellQuery<'_>>,
 ) -> i32 {
     use crate::map::entities::EntityCategory;
+    let height = body_light_height(entity, drawn, cells);
     match entity.category() {
         EntityCategory::Unit => {
             use crate::map::bridge_facts::{
@@ -51,13 +88,29 @@ pub(crate) fn body_extra_light(
             use crate::sim::movement::{air_movement, ground_pose};
 
             let extra = rules.general.extra_unit_light;
+            if rules.phobos() && is_jumpjet_locomotor(entity) {
+                // Hooks.Tint.cpp UnitClass_DrawIt_LevelIntensity 0x73CFA7:
+                // replace the stock bridge/side/height arm with
+                // GetJumpjetIntensity, then resume at 0x73D0C3, where the
+                // native draw still adds ExtraUnitLight.
+                return phobos_jumpjet_level_intensity(
+                    entity,
+                    drawn,
+                    height,
+                    sim,
+                    cells,
+                    rules.general.jumpjet_level_light_multiplier,
+                )
+                .wrapping_add(extra);
+            }
             let Some(cells) = cells else {
                 return extra;
             };
             // Unit73CF1D retains Object41BEA0's packed cell before the
             // GetHeight73CF74 and world-coordinate lookup73CFA0. Keep the
             // two query forms distinct, including their signed narrowing.
-            let [x, y] = ground_pose::position_world_xy(&entity.position);
+            let location = drawn.unwrap_or(entity.hud.location);
+            let (x, y) = (location.x, location.y);
             let packed = (
                 crate::util::lepton::lepton_to_cell_packed(x),
                 crate::util::lepton::lepton_to_cell_packed(y),
@@ -66,11 +119,10 @@ pub(crate) fn body_extra_light(
             let flags = cells.flags(current);
             // Only a structural bridge cell reads the height.
             let above_deck = || {
-                let height = air_movement::queried_flight_height(entity, Some(cells));
                 if entity.on_bridge() {
                     height >= 0
                 } else if let Some(deck) = ground_pose::corrected_deck_z(cells.terrain(), current) {
-                    ground_pose::object_world_z_leptons(entity, Some(cells.terrain())) >= deck
+                    location.z >= deck
                 } else {
                     height >= crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
                 }
@@ -103,7 +155,11 @@ pub(crate) fn body_extra_light(
             //Unit's actual vt54/4DE620 forwards to the common Object owner.
             let draw_cell = cells.lookup(packed);
             if cells.flags(draw_cell) & BRIDGE_FLAG_EXTRA_SIDE != 0
-                && !air_movement::is_high_flying_in_query(entity, cells, None)
+                && !air_movement::object_flight_predicate(
+                    entity.lifecycle.cell_marked(),
+                    || height,
+                    true,
+                )
             {
                 extra.wrapping_sub(500)
             } else {
@@ -112,16 +168,32 @@ pub(crate) fn body_extra_light(
         }
         EntityCategory::Infantry => {
             use crate::map::bridge_facts::BRIDGE_FLAG_EXTRA_SIDE;
-            use crate::sim::movement::{air_movement, ground_pose};
+            use crate::sim::movement::ground_pose;
 
             let extra = rules.general.extra_infantry_light;
+            if rules.phobos() && is_jumpjet_locomotor(entity) {
+                // Hooks.Tint.cpp InfantryClass_DrawIt_LevelIntensity 0x51933B:
+                // the Jumpjet arm skips the side-cell subtraction and replaces
+                // the stock height arm with GetLevelIntensity; 0x51944D still
+                // adds ExtraInfantryLight. The cell term is the palette's own
+                // top scalar at the physical Location cell.
+                return phobos_jumpjet_level_intensity(
+                    entity,
+                    drawn,
+                    height,
+                    sim,
+                    cells,
+                    rules.general.jumpjet_level_light_multiplier,
+                )
+                .wrapping_add(extra);
+            }
             let Some(cells) = cells else {
                 return extra;
             };
             // Infantry DrawIt51933B..5193C5: OnBridge bypasses the side
             // test. Map565730 reads the physical world-coordinate Cell,
             // independently of the navigation Cell's top intensity.
-            let location = ground_pose::object_location(entity, Some(cells.terrain()));
+            let location = drawn.unwrap_or(entity.hud.location);
             let side = !entity.on_bridge()
                 && cells.flags(cells.lookup_world(location.x, location.y)) & BRIDGE_FLAG_EXTRA_SIDE
                     != 0;
@@ -136,7 +208,6 @@ pub(crate) fn body_extra_light(
                 //OnBridge deck. Signed height/208 truncates toward zero;
                 //an ordinary deck height0 adds no Level. The shared weather
                 //owner selects Ion, Dominator, Nuke fade-in, then Normal.
-                let height = air_movement::queried_flight_height(entity, Some(cells));
                 let level = sim
                     .session()
                     .lighting()
@@ -152,14 +223,131 @@ pub(crate) fn body_extra_light(
                 extra
             }
         }
+        EntityCategory::Aircraft if rules.phobos() => {
+            // Hooks.Tint.cpp AircraftClass_DrawIt_LevelIntensity 0x4148F4:
+            // GetLevelIntensity replaces the stock height/(2 * LevelHeight)
+            // term with level * height/LevelHeight * AircraftMultiplier,
+            // without a bridge bonus. The draw that resumes at 0x414925
+            // still adds ExtraAircraftLight.
+            let level = phobos_aircraft_level(sim);
+            let level_intensity = phobos_level_intensity(
+                level,
+                height,
+                0,
+                rules.general.aircraft_level_light_multiplier,
+            );
+            rules
+                .general
+                .extra_aircraft_light
+                .wrapping_add(level_intensity)
+        }
         EntityCategory::Aircraft => aircraft_extra_light(
             rules.general.extra_aircraft_light,
-            crate::sim::movement::air_movement::queried_flight_height(entity, cells),
-            crate::sim::superweapon::lightning_storm::raging(sim),
+            height,
+            crate::sim::superweapon::lightning_storm::raging(sim.lightning_storm()),
             &sim.session().lighting(),
         ),
         _ => 0,
     }
+}
+
+/// The height above the ground a body's light reads: GetHeight
+/// (`0x005F5F40`, the Location less the ground and an OnBridge deck) at
+/// `drawn`, else the object's own. A body its tick has on the ground stays
+/// there: its drawn point runs straight between two ticks' points, which
+/// across a ramp's edge can sit a few leptons off the ground (the SHP draw's
+/// `ShpPlacement` keeps a ground foot on the floor for the same reason).
+fn body_light_height(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    drawn: Option<crate::sim::components::DriveCoord>,
+    cells: Option<&NativeCellQuery<'_>>,
+) -> i32 {
+    match (drawn, cells) {
+        (Some(point), Some(_)) if entity.place.flight_height != 0 => {
+            crate::sim::movement::air_movement::object_height_in_query(
+                point,
+                entity.on_bridge(),
+                cells,
+            )
+        }
+        _ => entity.place.flight_height,
+    }
+}
+
+/// Whether this Techno's current Locomotor is the Jumpjet class, the test
+/// Phobos' ordinary and deploying-anim hooks use (`locomotion_cast<
+/// JumpjetLocomotionClass*>`). The active kind is the locomotor object's
+/// identity, not a movement-mode flag.
+fn is_jumpjet_locomotor(entity: &crate::app::presentation::frame::ObjectRecord) -> bool {
+    entity.locomotor.as_ref().is_some_and(|loco| {
+        loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+    })
+}
+
+/// Whether the ordinary draw takes Phobos' Jumpjet level-light hook. Used by
+/// the SHP draw to choose the physical Location cell for an Infantry Jumpjet,
+/// whose `GetLevelIntensity` reads `GetMapCoords`, not the navigation Cell.
+pub(crate) fn phobos_jumpjet_level_light(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: &RuleSet,
+) -> bool {
+    rules.phobos() && is_jumpjet_locomotor(entity)
+}
+
+/// `GetLevelIntensity` (`Hooks.Tint.cpp` 20-27): the level term truncates
+/// `level * currentLevel * multiplier` toward zero. The caller supplies the
+/// bridge height in levels and adds the separate cell term.
+fn phobos_level_intensity(level: i32, height: i32, bridge_height: i32, multiplier: f64) -> i32 {
+    let current_level = f64::from(height)
+        / f64::from(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+        - f64::from(bridge_height);
+    (f64::from(level) * current_level * multiplier) as i32
+}
+
+/// `GetJumpjetIntensity` (`Hooks.Tint.cpp` 29-45): the scenario's active
+/// profile level, the bridge test's four-level bonus, and the truncated
+/// term of `height`, the height above the ground. The cell term is supplied
+/// by the caller's palette top scalar.
+fn phobos_jumpjet_level_intensity(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    drawn: Option<crate::sim::components::DriveCoord>,
+    height: i32,
+    sim: &Simulation,
+    cells: Option<&NativeCellQuery<'_>>,
+    multiplier: f64,
+) -> i32 {
+    let level = i32::from(
+        sim.session()
+            .lighting()
+            .profile(sim.lighting_cell_profile())
+            .level_units,
+    );
+    let bridge_height = if cells.is_some_and(|cells| phobos_is_on_bridge(unit, drawn, cells)) {
+        crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS
+    } else {
+        0
+    };
+    let level_intensity = phobos_level_intensity(level, height, bridge_height, multiplier);
+    level_intensity.wrapping_add(bridge_height.wrapping_mul(level))
+}
+
+/// `AircraftClass_DrawIt_LevelIntensity` (`Hooks.Tint.cpp` 330-350) selects
+/// the level after the native Ion/Normal choice: an active Dominator replaces
+/// it, otherwise a fading-in Nuke does. This is not the cell profile order.
+fn phobos_aircraft_level(sim: &Simulation) -> i32 {
+    use crate::sim::scenario_session::ScenarioLightingProfile;
+    let level = |profile| i32::from(sim.session().lighting().profile(profile).level_units);
+    let mut selected = if crate::sim::superweapon::lightning_storm::raging(sim.lightning_storm()) {
+        level(ScenarioLightingProfile::Ion)
+    } else {
+        level(ScenarioLightingProfile::Normal)
+    };
+    if sim.psychic_dominator_active() {
+        selected = level(ScenarioLightingProfile::Dominator);
+    } else if sim.session().lighting().nuke_flash_fading_in() {
+        selected = level(ScenarioLightingProfile::Nuke);
+    }
+    selected
 }
 
 /// What AircraftClass::Draw_It (`0x004148D1..0x0041493C`) adds to the
@@ -461,7 +649,10 @@ pub(crate) fn custom_tint(
 fn with_module_tint((word, intensity): (u16, i32), module: Option<([u8; 3], f64)>) -> (u16, i32) {
     match module {
         None => (word, intensity),
-        Some((color, extra)) => (word | rgb565_word(color), intensity + (extra * 1000.0) as i32),
+        Some((color, extra)) => (
+            word | rgb565_word(color),
+            intensity + (extra * 1000.0) as i32,
+        ),
     }
 }
 
@@ -517,6 +708,174 @@ pub(crate) fn techno_effect_light(
         curtain_extra,
         draw,
     )
+}
+
+/// `TechnoClass_DrawShapeTemp::DisableTint` (`0x7060D6`, `0x70632E`,
+/// `0x706389`): a disguise's SHP body skips the curtain, airstrike and custom
+/// intensity stages; the caller also clears its class and custom word. The
+/// native flash stage still runs, so it remains here. Only SHP Units and
+/// Aircraft enter this context; voxel and Infantry draws keep their own hooks.
+pub(crate) fn techno_effect_light_without_tint(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    tint: [f32; 3],
+    light: crate::render::palette_light::PaletteLight,
+    sim: &Simulation,
+) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
+    effect_light(
+        tint,
+        light,
+        TintLightState {
+            building: false,
+            custom_before_effects: false,
+            flashed: entity.flashing.flashed(),
+            curtain: None,
+            curtain_extra: 0,
+            airstrike: &entity.airstrike_tint,
+            airstrike_active: false,
+            frame: sim.session().binary_frame(),
+            custom_intensity: 0,
+        },
+    )
+}
+
+/// The Unit whose `DeployAnim` is `anim`, when Phobos' `AnimClass_Draw_TintColor`
+/// (`0x423420`) would take its Unit branch. `pUnit->DeployAnim == pThis` is
+/// the identity check; a Unit's ordinary owned anim is not enough.
+pub(crate) fn phobos_deploying_anim_unit<'a>(
+    anim: &crate::sim::anim_class::AnimObject,
+    frame: &'a crate::app::presentation::frame::PresentationFrame,
+    sim: &Simulation,
+    rules: &RuleSet,
+) -> Option<&'a crate::app::presentation::frame::ObjectRecord> {
+    if !rules.phobos() {
+        return None;
+    }
+    let owner = anim.owner_entity()?;
+    let unit = sim.entities().get(owner)?;
+    if unit.category() != crate::map::entities::EntityCategory::Unit
+        || unit.deploy_anim() != Some(anim.stable_id())
+    {
+        return None;
+    }
+    frame.object(owner)
+}
+
+/// `GetDeployingAnimIntensity` (`Hooks.Tint.cpp`): a deployment animation
+/// whose type leaves `UseNormalLight` off takes the deploying Unit's cell
+/// light, or a Jumpjet's level-plus-cell light, flash, curtain, airstrike and
+/// custom intensity instead of the native Anim light. The caller keeps the
+/// current light for `UseNormalLight=yes`, where the hook discards custom
+/// intensity.
+pub(crate) fn unit_deploy_anim_effect_light(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    tint: [f32; 3],
+    light: crate::render::palette_light::PaletteLight,
+    sim: &Simulation,
+    lighting: &CellLightGrid,
+    cells: Option<&NativeCellQuery<'_>>,
+    rules: &RuleSet,
+) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
+    if !rules.phobos() {
+        return (tint, light);
+    }
+    let custom = custom_tint(unit, sim, rules).1;
+    let intensity = deploying_anim_intensity(unit, sim, lighting, cells, rules);
+    effect_light(
+        tint,
+        light.with_brightness(intensity),
+        TintLightState {
+            building: false,
+            custom_before_effects: false,
+            flashed: unit.flashing.flashed(),
+            curtain: unit.invulnerability.as_ref(),
+            curtain_extra: curtain_extra_tint(
+                Some(rules),
+                unit.invulnerability.as_ref().map(|state| state.kind()),
+            ),
+            airstrike: &unit.airstrike_tint,
+            // Unlike an ordinary non-building draw, the deployment hook calls
+            // GetAirstrikeTintIntensity for a marked Unit.
+            airstrike_active: unit.place.airstrike_tint_active,
+            frame: sim.session().binary_frame(),
+            custom_intensity: custom,
+        },
+    )
+}
+
+/// Phobos `GetDeployingAnimIntensity` (`Hooks.Tint.cpp` 47-65): the Unit
+/// branch first chooses a Jumpjet's `GetJumpjetIntensity`, otherwise its
+/// cell's `Intensity_Normal`. A Jumpjet's level term uses the scenario's
+/// active lighting profile; its bridge test is the hook's cell-flag test,
+/// not the object's own `OnBridge` flag.
+fn deploying_anim_intensity(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+    lighting: &CellLightGrid,
+    cells: Option<&NativeCellQuery<'_>>,
+    rules: &RuleSet,
+) -> i32 {
+    if is_jumpjet_locomotor(unit) {
+        phobos_jumpjet_level_intensity(
+            unit,
+            None,
+            unit.place.flight_height,
+            sim,
+            cells,
+            rules.general.jumpjet_level_light_multiplier,
+        )
+        .saturating_add(unit_cell_intensity(unit, lighting, None))
+    } else {
+        // `GetDeployingAnimIntensity`'s non-Jumpjet arm reads
+        // `pThis->GetCell()->Intensity_Normal`, the Foot's navigation cell
+        // (vt+0x1C4), not `GetCoords`'s physical cell. Jumpjets take
+        // `GetMapCoords` inside `GetJumpjetIntensity`, so only this arm passes
+        // the navigation cell.
+        let navigation_cell = unit
+            .scene
+            .radar
+            .navigation_cell_words
+            .map(|(x, y)| (x as u16, y as u16));
+        unit_cell_intensity(unit, lighting, navigation_cell)
+    }
+}
+
+/// The top scalar of the deployment light's cell: `GetCell()` (navigation)
+/// for a non-Jumpjet Unit, or `GetMapCoords()` (physical) for a Jumpjet. A
+/// missing navigation capture falls back to the physical `GetCoords` cell; a
+/// draw outside the loaded grid keeps the existing compatibility default.
+fn unit_cell_intensity(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    lighting: &CellLightGrid,
+    navigation_cell: Option<(u16, u16)>,
+) -> i32 {
+    let location = unit.hud.get_coords;
+    let physical_cell = (
+        crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
+        crate::util::lepton::lepton_to_cell_packed(location.y) as u16,
+    );
+    lighting
+        .cell_light_at(navigation_cell.unwrap_or(physical_cell))
+        .map_or(1000, |light| light.top_scalar)
+}
+
+/// `Hooks.Tint.cpp` 9-18: `ContainsBridge` is `CellFlags::BridgeHead`
+/// (`0x100`), `BridgeDir` is `0x800`; the north neighbour is direction 0 and
+/// the west neighbour direction 6.
+fn phobos_is_on_bridge(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    drawn: Option<crate::sim::components::DriveCoord>,
+    cells: &NativeCellQuery<'_>,
+) -> bool {
+    use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
+    let location = drawn.unwrap_or(unit.hud.get_coords);
+    let own = cells.lookup_world(location.x, location.y);
+    let own_flags = cells.flags(own);
+    let contains_bridge = own_flags & BRIDGE_FLAG_STRUCTURAL != 0;
+    let contains_bridge_dir = own_flags & BRIDGE_FLAG_DIRECTION_ZERO != 0;
+    let north = cells.flags(cells.neighbor(own, 0));
+    let west = cells.flags(cells.neighbor(own, 6));
+    (contains_bridge || contains_bridge_dir || north & BRIDGE_FLAG_STRUCTURAL != 0)
+        && (!contains_bridge || west & BRIDGE_FLAG_STRUCTURAL != 0)
 }
 
 /// The light BuildingClass::UpdateAnimation gives a building's slot anims
@@ -596,7 +955,10 @@ fn techno_effect_light_at(
             curtain: entity.invulnerability.as_ref(),
             curtain_extra,
             airstrike: &entity.airstrike_tint,
-            airstrike_active,
+            // Native `UpdateAirstrikeTint` advances only a Structure; a marked
+            // non-building target keeps its colour word but no tint stage.
+            airstrike_active: airstrike_active
+                && entity.category() == crate::map::entities::EntityCategory::Structure,
             frame,
             custom_intensity,
         },
@@ -670,7 +1032,7 @@ fn effect_light(
     };
     let curtained =
         crate::sim::superweapon::invulnerability::is_invulnerable(state.curtain, state.frame);
-    let tinted = if curtained || (state.building && state.airstrike_active) {
+    let tinted = if curtained || state.airstrike_active {
         let iron = state.curtain.map_or(flashed, |curtain| {
             curtain
                 .effect_tint_intensity(flashed, state.frame as i32)
@@ -700,8 +1062,12 @@ fn effect_light(
 /// deactivated DeactivateDimOperator without its operator, otherwise
 /// DeactivateDimPowered; the CRT ftol100772B0 truncates the product.
 ///
-/// The voxel builder also draws Aircraft through Techno::Draw70678D, which
-/// has no Unit colour arms. The Unit gate preserves that class boundary.
+/// Phobos replaces the Unit colour arm through UnitClass_DrawAsVoxel_Tint
+/// (73BF95 -> 73C141) with `GetTintColor(pThis, true, true, true)`. The voxel
+/// builder also draws Aircraft through Techno::Draw70678D; Phobos
+/// TechnoClass_DrawVoxel_TintColor (706786 -> 7067E4) gives that arm the
+/// curtain and airstrike words without berserk, while Units return to the
+/// earlier hook. Stock retains the Unit-only class arms.
 /// Original controls: superweapon_oracle.json::curtain_draw_arm and
 /// berserk_color.json::mtnk (physical stock Image-resolved GTNK/DarkRed).
 /// No simulation state, timer, RNG or detach is written here.
@@ -719,29 +1085,42 @@ pub(crate) fn unit_voxel_effect_light(
         || category == crate::map::entities::EntityCategory::Aircraft
     {
         // Unit73BF95 and Aircraft706786 OR the custom shield tint into the
-        // class word after their curtain/berserk arms.
+        // class word after their curtain/berserk arms. Phobos turns those arms
+        // into `GetTintColor`: Unit admits berserk, Aircraft does not; the
+        // stock Unit arm keeps the native IronCurtainColor word.
         let word = rules.map_or(0, |rules| {
-            let class = if category == crate::map::entities::EntityCategory::Unit {
-                let curtain = if crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability.as_ref(),
+            let custom = custom_tint(entity, sim, rules).0;
+            if rules.phobos() {
+                phobos_techno_colour_word(
+                    entity,
+                    rules,
+                    category == crate::map::entities::EntityCategory::Unit,
+                    false,
                     frame,
-                ) {
-                    rules
-                        .color_add
-                        .rgb565_word(rules.general.iron_curtain_color)
-                } else {
-                    0
-                };
-                let berserk = if entity.berserk.is_active() {
-                    rules.color_add.rgb565_word(rules.general.berserk_color)
-                } else {
-                    0
-                };
-                curtain | berserk
+                ) | custom
             } else {
-                0
-            };
-            class | custom_tint(entity, sim, rules).0
+                let class = if category == crate::map::entities::EntityCategory::Unit {
+                    let curtain = if crate::sim::superweapon::invulnerability::is_invulnerable(
+                        entity.invulnerability.as_ref(),
+                        frame,
+                    ) {
+                        rules
+                            .color_add
+                            .rgb565_word(rules.general.iron_curtain_color)
+                    } else {
+                        0
+                    };
+                    let berserk = if entity.berserk.is_active() {
+                        rules.color_add.rgb565_word(rules.general.berserk_color)
+                    } else {
+                        0
+                    };
+                    curtain | berserk
+                } else {
+                    0
+                };
+                class | custom | airstrike_colour_word(entity, rules)
+            }
         });
         light = light.with_colour_word(light.colour_word() | word);
     }
@@ -798,86 +1177,207 @@ fn with_intensity(
     )
 }
 
+/// The curtain state a draw reads at `frame`.
+fn active_curtain_at<'a>(
+    entity: &'a crate::app::presentation::frame::ObjectRecord,
+    frame: u32,
+) -> Option<&'a crate::sim::superweapon::invulnerability::InvulnerabilityState> {
+    entity.invulnerability.as_ref().filter(|curtain| {
+        crate::sim::superweapon::invulnerability::is_invulnerable(Some(curtain), frame)
+    })
+}
+
+/// The curtain state a draw reads at `sim`'s committed frame.
+fn active_curtain<'a>(
+    entity: &'a crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+) -> Option<&'a crate::sim::superweapon::invulnerability::InvulnerabilityState> {
+    active_curtain_at(entity, sim.session().binary_frame())
+}
+
+/// Phobos `TechnoExt::GetTintColor` for a non-building Techno: the active
+/// Force Shield or Iron Curtain word selected by `ForceShielded`, then the
+/// strike owner's `TintColorAirstrike`, then the berserk word when the caller
+/// admits it. Infantry (`0x518FC8`) and SHP Unit draws (`0x706389`) admit
+/// berserk; SHP Aircraft (`0x706389`) does not. The voxel Unit hook
+/// (`0x73BF95`) admits it; the voxel Aircraft hook (`0x706786`) does not.
+fn phobos_techno_colour_word(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: &RuleSet,
+    allow_berserk: bool,
+    shrouded: bool,
+    frame: u32,
+) -> u16 {
+    if shrouded {
+        return 0;
+    }
+    let use_8bit_rgb = rules.general.color_add_use_8bit_rgb;
+    let curtain_word = active_curtain_at(entity, frame).map_or(0, |curtain| {
+        use crate::sim::superweapon::invulnerability::InvulnKind;
+        let index = match curtain.kind() {
+            InvulnKind::ForceShield => rules.general.force_shield_color,
+            InvulnKind::IronCurtain => rules.general.iron_curtain_color,
+        };
+        rules.color_add.phobos_word(index, use_8bit_rgb)
+    });
+    let berserk_word = if allow_berserk && entity.berserk.is_active() {
+        rules
+            .color_add
+            .phobos_word(rules.general.berserk_color, use_8bit_rgb)
+    } else {
+        0
+    };
+    curtain_word | airstrike_colour_word(entity, rules) | berserk_word
+}
+
 /// The caller colour word for SHP bodies and a building's attached draws.
-/// InfantryClass::DrawIt (`0x00518FBC..0x005190DE`) selects BerserkColor while
-/// Techno+298 is active, packs the retained ColorAdd entry through
+/// Stock InfantryClass::DrawIt (`0x00518FBC..0x005190DE`) selects BerserkColor
+/// while Techno+298 is active, packs the retained ColorAdd entry through
 /// `0x00519008..0x0051907E`, and clears it when Cell487950 is shrouded.
 /// Original raw/RLE GI controls: procedural_drawing_oracle/infantry_berserk_body.json.
-/// SHP vehicles pass no word (`0x0073CE3E`, `0x0073CE7D`).
+/// Stock SHP vehicles pass no word (`0x0073CE3E`, `0x0073CE7D`).
+/// With Phobos on, `InfantryClass_Draw_TintColor` (`0x518FC8`) and
+/// `TechnoClass_DrawObject_TintColor` (`0x706389`) instead take
+/// [`phobos_techno_colour_word`]; Infantry and SHP Units admit berserk, SHP
+/// Aircraft do not.
 ///
 /// A building's draws hand their blits the word that
 /// BuildingClass_DrawBody (`0x0043D386..0x0043D544`), BuildingClass::Draw
 /// (`0x0043DC1C..0x0043DDF1`) and AnimClass::DrawIt for the building at a
-/// slot anim's cell (`0x004233EE..0x00423630`) compute it: the
-/// `ForceShieldColor=` `[ColorAdd]` word while time is left on a Force
-/// Shield (`IsIronCurtained`, and IronCurtain's byte `+0x1C4` at 1); an Iron
-/// Curtain contributes no colour word. Neither effect colours a shrouded cell the
-/// draw tests (`0x00487950`; `shrouded`, asked only of a shielded building).
-/// Which blits OR it into their pixels is the blitter's
+/// slot anim's cell (`0x004233EE..0x00423630`) compute it. Without Phobos the
+/// native word is the `ForceShieldColor=` `[ColorAdd]` entry while time is
+/// left on a Force Shield (`IsIronCurtained`, and IronCurtain's byte `+0x1C4`
+/// at 1); an Iron Curtain contributes no colour word. The Phobos hooks
+/// (`BuildingClass_Draw_TintColor`, `0x0043D386`;
+/// `BuildingClass_Draw2_TintColor`, `0x0043DC1C`; `AnimClass_Draw_TintColor`,
+/// `0x00423420`) instead call `TechnoExt::GetTintColor` on the building with
+/// `true, true, false`, ORing the Force Shield or Iron Curtain word selected
+/// by `ForceShielded`, then the strike owner's `TintColorAirstrike`, then
+/// `GetCustomTintColor`. Neither effect colours a
+/// shrouded cell the draw tests (`0x00487950`; `shrouded`, asked only of a
+/// shielded building). Which blits OR it into their pixels is the blitter's
 /// ([`crate::render::tactical_draw_plan::BlitPolicy::ors_colour_word`]).
 ///
-/// Any nonnull Airstrike pointer (`+0x294`) ORs LaserTargetColor too,
-/// independently of its manager target and of the Force Shield colour.
+/// Any nonnull Structure Airstrike pointer (`+0x294`) ORs LaserTargetColor too,
+/// independently of its manager target and of the Force Shield colour. Phobos
+/// extends that word to every marked Techno through `GetTintColor`; a
+/// non-building target has no `+0x294` link, so the frame reads its serialized
+/// `AirstrikeTargetingMe` owner directly.
 pub(crate) fn shp_colour_word(
     entity: &crate::app::presentation::frame::ObjectRecord,
     sim: &Simulation,
     rules: &RuleSet,
     shrouded: impl FnOnce() -> bool,
 ) -> u16 {
-    // Shield and AttachEffect tint are the custom tint those hooks OR in after
-    // their class word, including for a shrouded draw (the hooks replace the
-    // native shroud clear).
+    // The Phobos hooks return to the native draw before its shroud clear:
+    // Building 0x43D539->0x43D542, Infantry 0x5190D1->0x5190DA and SHP
+    // Techno 0x7063D7->0x7063E0 each zero the whole colour word afterwards.
+    // A shrouded draw therefore keeps neither the class word nor any shield,
+    // AttachEffect or module tint the hooks ORed in.
+    let shrouded = shrouded();
+    if shrouded {
+        return 0;
+    }
     let custom_word = custom_tint(entity, sim, rules).0;
+    let airstrike_word = airstrike_colour_word(entity, rules);
     match entity.category() {
         crate::map::entities::EntityCategory::Infantry => {
-            let berserk = if entity.berserk.is_active() && !shrouded() {
-                rules.color_add.rgb565_word(rules.general.berserk_color)
+            let class_word = if rules.phobos() {
+                phobos_techno_colour_word(
+                    entity,
+                    rules,
+                    true,
+                    shrouded,
+                    sim.session().binary_frame(),
+                )
             } else {
-                0
+                let berserk = if entity.berserk.is_active() {
+                    rules.color_add.rgb565_word(rules.general.berserk_color)
+                } else {
+                    0
+                };
+                berserk | airstrike_word
             };
-            return berserk | custom_word;
+            return class_word | custom_word;
         }
         crate::map::entities::EntityCategory::Structure => {}
-        _ => return custom_word,
+        _ => {
+            let class_word = if rules.phobos() {
+                phobos_techno_colour_word(
+                    entity,
+                    rules,
+                    entity.category() == crate::map::entities::EntityCategory::Unit,
+                    shrouded,
+                    sim.session().binary_frame(),
+                )
+            } else {
+                airstrike_word
+            };
+            return class_word | custom_word;
+        }
     }
-    let shielded = entity.invulnerability.as_ref().is_some_and(|curtain| {
+    let curtain = active_curtain(entity, sim);
+    let force_shielded = curtain.is_some_and(|curtain| {
         curtain.kind() == crate::sim::superweapon::invulnerability::InvulnKind::ForceShield
-            && crate::sim::superweapon::invulnerability::is_invulnerable(
-                Some(curtain),
-                sim.session().binary_frame(),
-            )
     });
-    let marked = entity.has_airstrike_marker();
-    if !(shielded || marked) || shrouded() {
+    let marked = entity.place.airstrike_tint_active;
+    // Native reads only ForceShieldColor into this word; Phobos's hook also
+    // reads IronCurtainColor for an Iron Curtain that is still active.
+    let iron_curtained = rules.phobos()
+        && curtain.is_some_and(|curtain| {
+            curtain.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
+        });
+    if !(force_shielded || iron_curtained || marked) {
         return custom_word;
     }
-    let shield = if shielded {
+    let curtain_word = if rules.phobos() {
+        curtain.map_or(0, |curtain| {
+            use crate::sim::superweapon::invulnerability::InvulnKind;
+            let index = match curtain.kind() {
+                InvulnKind::ForceShield => rules.general.force_shield_color,
+                InvulnKind::IronCurtain => rules.general.iron_curtain_color,
+            };
+            rules
+                .color_add
+                .phobos_word(index, rules.general.color_add_use_8bit_rgb)
+        })
+    } else {
+        if force_shielded {
+            rules
+                .color_add
+                .rgb565_word(rules.general.force_shield_color)
+        } else {
+            0
+        }
+    };
+    curtain_word | airstrike_word | custom_word
+}
+
+/// Phobos `TechnoExt::GetTintColor`'s airstrike colour word for a marked
+/// Techno. A Structure reads the native `+0x294` marker; a non-building target
+/// takes its single stored `AirstrikeTargetingMe` owner from
+/// [`ObjectRecord::place`].
+fn airstrike_colour_word(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: &RuleSet,
+) -> u16 {
+    if !entity.place.airstrike_tint_active {
+        return 0;
+    }
+    if rules.phobos() {
+        rules.color_add.phobos_word(
+            entity.place.airstrike_laser_target_color,
+            rules.general.color_add_use_8bit_rgb,
+        )
+    } else {
         rules
             .color_add
-            .rgb565_word(rules.general.force_shield_color)
-    } else {
-        0
-    };
-    let laser = if marked {
-        // Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`) ORs the strike
-        // owner type's `TintColorAirstrike`, Phobos's own conversion of its
-        // resolved `LaserTargetColor`.
-        #[cfg(feature = "phobos")]
-        let word = rules
-            .color_add
-            .phobos_word(entity.place.airstrike_laser_target_color);
-        #[cfg(not(feature = "phobos"))]
-        let word = rules
-            .color_add
-            .rgb565_word(rules.general.laser_target_color);
-        word
-    } else {
-        0
-    };
-    shield | laser | custom_word
+            .rgb565_word(rules.general.laser_target_color)
+    }
 }
 
 use crate::sim::light_sources::{LightingEvent, PaletteUpdate};
+use crate::sim::radiation::RadSiteId;
 use crate::sim::scenario_session::ScenarioLightingState;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -891,8 +1391,9 @@ pub(crate) struct MatchLighting {
     /// [`Self::install`] and [`Self::refresh`] re-derive it from the simulation
     /// and relight only what differs.
     buildings: BTreeMap<u64, PointLight>,
-    /// Replica of the simulation's radiation light sites, kept like `buildings`.
-    radiation: BTreeMap<(u16, u16), PointLight>,
+    /// Replica of the simulation's radiation light sites, kept like `buildings`
+    /// but keyed by site identity: Phobos can hold several sites on one center.
+    radiation: BTreeMap<RadSiteId, PointLight>,
     profile: CellRelightProfile,
     /// The scenario lighting state (`ScenarioSession::lighting`) as the last
     /// global relight or [`Self::refresh`] applied it. Writes that refresh no
@@ -1034,7 +1535,7 @@ impl MatchLighting {
     /// survives even if the source registry returns to identical final values.
     pub(crate) fn apply_events(&mut self, terrain: &ResolvedTerrainGrid, events: &[LightingEvent]) {
         let mut dirty = BTreeSet::new();
-        let mut rad_centers: Vec<(u16, u16)> = Vec::new();
+        let mut rad_sites: Vec<(RadSiteId, (u16, u16))> = Vec::new();
         for event in events {
             match event {
                 LightingEvent::RetainAnimIntensity { anim, cell } => {
@@ -1055,14 +1556,14 @@ impl MatchLighting {
                     self.queue_area(old.as_ref(), self.detail_level, &mut dirty);
                     self.queue_area(source.as_ref(), self.detail_level, &mut dirty);
                 }
-                LightingEvent::Radiation { center, source } => {
+                LightingEvent::Radiation { site, center, source } => {
                     let old = match source {
-                        Some(source) => self.radiation.insert(*center, source.clone()),
-                        None => self.radiation.remove(center),
+                        Some(source) => self.radiation.insert(*site, source.clone()),
+                        None => self.radiation.remove(site),
                     };
                     self.queue_area(old.as_ref(), 2, &mut dirty);
                     self.queue_area(source.as_ref(), 2, &mut dirty);
-                    rad_centers.push(*center);
+                    rad_sites.push((*site, *center));
                 }
                 LightingEvent::CellLevels { cells } => {
                     self.commit_source_cells(terrain, &mut dirty);
@@ -1112,10 +1613,11 @@ impl MatchLighting {
         // A radiation site's light is the only app input a mod's type can
         // recolor, so report what the grid actually holds once the frame's
         // area is committed.
-        for center in rad_centers {
-            let source = self.radiation.get(&center);
+        for (site, center) in rad_sites {
+            let source = self.radiation.get(&site);
             log::debug!(
-                "lighting radiation {:?}: source={:?} cell={:?}",
+                "lighting radiation {:?} at {:?}: source={:?} cell={:?}",
+                site,
                 center,
                 source.map(|source| (source.tint, source.intensity)),
                 self.grid.tint_at(center),
@@ -1196,17 +1698,23 @@ impl MatchLighting {
                 });
             }
         }
-        for center in self
+        for site in self
             .radiation
             .keys()
             .chain(radiation.keys())
             .copied()
             .collect::<BTreeSet<_>>()
         {
-            if self.radiation.get(&center) != radiation.get(&center) {
+            if self.radiation.get(&site) != radiation.get(&site) {
+                let center = sim
+                    .radiation()
+                    .sites()
+                    .find(|site_record| site_record.id() == site)
+                    .map_or((0, 0), |site_record| site_record.center());
                 events.push(LightingEvent::Radiation {
+                    site,
                     center,
-                    source: radiation.get(&center).cloned(),
+                    source: radiation.get(&site).cloned(),
                 });
             }
         }
@@ -1333,12 +1841,12 @@ pub(crate) fn validate_saved_lighting(
     Ok(())
 }
 
-fn source_maps(sim: &Simulation) -> (BTreeMap<u64, PointLight>, BTreeMap<(u16, u16), PointLight>) {
+fn source_maps(sim: &Simulation) -> (BTreeMap<u64, PointLight>, BTreeMap<RadSiteId, PointLight>) {
     (
         sim.lighting_sources().buildings().clone(),
         sim.radiation()
             .sites()
-            .filter_map(|site| site.light_source().map(|source| (site.center(), source)))
+            .filter_map(|site| site.light_source().map(|source| (site.id(), source)))
             .collect(),
     )
 }

@@ -12,6 +12,7 @@
 //! - `cell_bodies` — the one native sweep order for every overlay body
 //! - `voxel_anims` — VoxelAnimClass debris (tumbling VXL pieces)
 //! - `model_art` — declared `Model=` building guns, projectiles and debris
+//! - `hd_units` — HD art's pictures in place of voxel units
 //! - `tether_redraw` — an unloading building's redraw of its tethered contacts
 //!
 //! ## Dependency rules
@@ -33,6 +34,9 @@ mod model_units;
 pub(crate) use model_units::begin_model_frame;
 
 mod model_art;
+
+mod hd_units;
+pub(crate) use hd_units::load_hd_voxels;
 
 mod shp;
 pub(crate) use shp::*;

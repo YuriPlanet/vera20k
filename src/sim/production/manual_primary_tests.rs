@@ -6,13 +6,18 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::append_house_base_building_for_test;
+use crate::sim::world::decode_native_command_record;
+use crate::sim::world::encode_planning_order_record;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::save_codec;
 
 fn retail_factories() -> Option<(RuleSet, Simulation, u64, u64)> {
     let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")?;
     let rules = retail.rules;
     let mut sim = Simulation::with_seed(0x0044_8160);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -82,7 +87,7 @@ fn stale_primary_events_preserve_then_toggle_each_limbo_peer_flag() {
     assert!(sim.production.is_primary_factory(first));
     assert!(sim.production.is_primary_factory(second));
     // Full snapshot load reseeds the unsaved Scenario stream to zero.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     // Compare this owner across full graph registration. Derived navigation
     // and the process RNG streams have their own native load policies.
     let primary_hash = |sim: &Simulation| {
@@ -123,7 +128,7 @@ fn raw_factory_values_form_their_own_primary_groups() {
     ))
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x0044_8070);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let ids = [(4, "WEAP"), (10, "UNITFAC"), (16, "UNITFAC")].map(|(x, kind)| {
         sim.spawn_object(kind, "Americans", x, 4, 0, &rules)
@@ -131,7 +136,13 @@ fn raw_factory_values_form_their_own_primary_groups() {
     });
     let primary = |sim: &Simulation| ids.map(|id| sim.production.is_primary_factory(id));
     assert_eq!(primary(&sim), [true, true, false], "Unlimbo's 448070");
-    assert!(can_select_factory_primary(&sim, &rules, ids[2]));
+    assert!(can_select_factory_primary(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &rules,
+        ids[2]
+    ));
     assert!(sim.apply_command(
         "Americans",
         &Command::TogglePrimaryFactory { entity_id: ids[2] },
@@ -336,7 +347,15 @@ fn assert_primary_native_state(
         "{context}: every retained +3D3 byte"
     );
     let found = super::can_build::find_factory(
-        sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         rules,
         owners[0],
         rules.object("MTNK").unwrap(),
@@ -377,7 +396,7 @@ fn assert_primary_native_state(
             ],
             "{context}: actor{id} mission clock (unused padding excluded)"
         );
-        let stage = entity.native_stage();
+        let stage = sim.entities().stage(id).unwrap();
         assert_eq!(
             [
                 stage.timer().start_frame(),
@@ -423,6 +442,7 @@ fn assert_primary_native_state(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams() {
     use crate::sim::rng::{SimRng, trace_draws};
     use crate::sim::world::SimSoundEvent;
@@ -437,7 +457,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
         let name = case["input"]["name"].as_str().unwrap();
         let (rules, types) = manual_primary_case_rules(&retail, case);
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -487,7 +507,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.lifecycle.set_cell_marked_for_test(true);
             entity.seldom.selection.set_selected_for_test(false);
-            sim.append_house_base_building_for_test(id);
+            append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
             if actor["primary"].as_u64() == Some(1) {
                 sim.production.set_primary_factory(id);
             }
@@ -495,9 +515,9 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
         }
         sim.sound_events.clear_for_test();
         let seed = corpus["seed"].as_u64().unwrap();
-        *sim.main_rng = SimRng::new(seed);
-        *sim.scenario_rng = SimRng::new(seed);
-        *sim.mapgen_rng = SimRng::new(seed);
+        sim.main_rng = SimRng::new(seed);
+        sim.scenario_rng = SimRng::new(seed);
+        sim.mapgen_rng = SimRng::new(seed);
         let assert_rng = |sim: &Simulation, expected: &serde_json::Value| {
             assert_eq!(
                 sim.main_rng.native_state_hex(),
@@ -531,7 +551,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
                 }
                 let clocks: Vec<_> = ids
                     .iter()
-                    .map(|&id| *sim.substrate.entities.get(id).unwrap().native_stage())
+                    .map(|&id| sim.substrate.entities.stage(id).unwrap())
                     .collect();
                 let mut houses_before = sim.houses.clone();
                 let edges_before: Vec<_> = owners
@@ -541,7 +561,15 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
                 sim.sound_events.clear_for_test();
                 let mut event = None;
                 match input["op"].as_str().unwrap() {
-                    "automatic" => initialize_factory_primary(&mut sim, &rules, id),
+                    "automatic" => initialize_factory_primary(
+                        sim.playfield_bounds(),
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &mut sim.production,
+                        &mut sim.houses,
+                        &rules,
+                        id,
+                    ),
                     "click" => {
                         for &selected in &ids {
                             sim.substrate
@@ -552,7 +580,13 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
                                 .selection
                                 .set_selected_for_test(selected == id);
                         }
-                        let admitted = can_select_factory_primary(&sim, &rules, id);
+                        let admitted = can_select_factory_primary(
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            &sim.production,
+                            &rules,
+                            id,
+                        );
                         assert_eq!(
                             u8::from(admitted) * 4,
                             phase["action"],
@@ -605,7 +639,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
                 );
                 for (&id, clock) in ids.iter().zip(clocks) {
                     assert_eq!(
-                        *sim.substrate.entities.get(id).unwrap().native_stage(),
+                        sim.substrate.entities.stage(id).unwrap(),
                         clock,
                         "{context}: no Stage writes"
                     );
@@ -717,18 +751,27 @@ fn primary_event_failed_building_resolution_preserves_a_live_units_plan() {
     let unit = sim
         .spawn_object("MTNK", "Americans", 6, 20, 0, &rules)
         .unwrap();
-    let record = sim
-        .encode_planning_order_record(
-            owner,
-            &Command::Move {
-                entity_id: unit,
-                target_rx: 12,
-                target_ry: 20,
-            },
-            None,
-        )
-        .unwrap();
-    let planned = sim.decode_native_command_record(&record, 0).unwrap();
+    let record = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Move {
+            entity_id: unit,
+            target_rx: 12,
+            target_ry: 20,
+        },
+        None,
+    )
+    .unwrap();
+    let planned = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        0,
+    )
+    .unwrap();
     assert!(sim.apply_command("Americans", &planned.payload, Some(&rules)));
     let paths = sim.planning_paths(owner);
     assert_eq!(paths.len(), 1);

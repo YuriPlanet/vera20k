@@ -53,7 +53,7 @@ pub fn fit_window<L: ScaledRects>(
 /// The room chat edit's rect beside VERA's send key, sized as the online
 /// room's: the log's width less the send tile and its gap (`26 + 6` authored
 /// px). Callers that do not show the key keep the chat edit's own rect.
-pub(crate) fn room_chat_text_rect(chat: RectPx, log: RectPx, scale: ShellScale) -> RectPx {
+pub fn room_chat_text_rect(chat: RectPx, log: RectPx, scale: ShellScale) -> RectPx {
     let tile = (26.0 * scale.factor()).round() as i32;
     let gap = (6.0 * scale.factor()).round() as i32;
     RectPx::new(chat.x, chat.y, (log.w - tile - gap).max(1), chat.h)
@@ -62,7 +62,7 @@ pub(crate) fn room_chat_text_rect(chat: RectPx, log: RectPx, scale: ShellScale) 
 /// The room's send tile, at the online room's emote slot: just right of the
 /// box, one pixel above it and `26 x 23` authored px. A platform without an
 /// Enter key shows it; a press sends the line.
-pub(crate) fn room_chat_send_rect(chat: RectPx, log: RectPx, scale: ShellScale) -> RectPx {
+pub fn room_chat_send_rect(chat: RectPx, log: RectPx, scale: ShellScale) -> RectPx {
     let text = room_chat_text_rect(chat, log, scale);
     let tile_w = (26.0 * scale.factor()).round() as i32;
     let tile_h = (23.0 * scale.factor()).round() as i32;
@@ -98,7 +98,7 @@ pub const RIGHT_PANEL_FACE_W: u32 = 110;
 /// The family heading and full-width right-panel buttons share the SDTP
 /// window's 116 native pixels less one pixel on either side. Other shell
 /// controls keep their fit.
-pub(crate) const FAMILY_CAPTION_W: i32 = 116 - 2;
+pub const FAMILY_CAPTION_W: i32 = 116 - 2;
 
 /// The shell's text alignment flags: what a GUI text node carries in
 /// `Prop::Align` and `render::shell_text::draw_in_rect_scaled` draws by.
@@ -122,7 +122,9 @@ impl ShellAlign {
     pub const PANEL_TITLE: ShellAlign = ShellAlign(0x01 | 0x08);
     /// Centred text whose rect already bounds the painted art.
     pub const ART_CAPTION: ShellAlign = ShellAlign(0x01 | 0x10);
-    pub(crate) const SINGLE_LINE: ShellAlign = ShellAlign(0x10);
+    pub const SINGLE_LINE: ShellAlign = ShellAlign(0x10);
+    /// Wrap a long description at the font's usual glyph width.
+    pub const NATURAL_WRAP: ShellAlign = ShellAlign(0x20);
 
     pub fn contains(self, flag: ShellAlign) -> bool {
         (self.0 & flag.0) != 0
@@ -154,7 +156,7 @@ impl RightPanelRects {
     /// Text viewport in the family's SDTP heading window. At 800×600 the
     /// black inset is [658, 774); leave one pixel of margin on either side.
     /// Keep the heading static's native y and height (0x0060BD17).
-    pub(crate) fn family_title_caption(self, title: RectPx) -> RectPx {
+    pub fn family_title_caption(self, title: RectPx) -> RectPx {
         let art = self.scale.scale_rect(RectPx::new(
             self.authored_tile.x + (RIGHT_PANEL_WIDTH - FAMILY_CAPTION_W) / 2,
             0,
@@ -219,11 +221,12 @@ impl RightPanelRects {
     /// How far these rects sit from the 168x199 SDTP canvas the panel art is
     /// authored against: `(1.0, 1.0)` on the retail layout at every screen size,
     /// the shell's scale factor once the 800x600 dialog is scaled into the
-    /// window. Both axes clamp at one, so an unscaled panel never shrinks its art.
+    /// window, below one too in a window smaller than 800x600 (960x480 is
+    /// 0.8x), where the art shrinks with the rest of the page.
     pub fn stretch(&self) -> (f32, f32) {
         (
-            (self.tile.w as f32 / RIGHT_PANEL_WIDTH as f32).max(1.0),
-            (self.top.h as f32 / RIGHT_PANEL_TOP_H as f32).max(1.0),
+            self.tile.w as f32 / RIGHT_PANEL_WIDTH as f32,
+            self.top.h as f32 / RIGHT_PANEL_TOP_H as f32,
         )
     }
 }

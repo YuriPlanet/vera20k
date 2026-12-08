@@ -35,14 +35,14 @@ use std::hash::Hasher;
 
 /// The type arrays the Ares `[Urban]` lists name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UrbanTypeKind {
+pub enum UrbanTypeKind {
     Building,
     Infantry,
     Vehicle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(super) enum RulesTypeFamily {
+pub enum RulesTypeFamily {
     Country,
     Side,
     Overlay,
@@ -183,7 +183,7 @@ pub(super) struct WarheadAnimReadState {
 /// Bounded qualification execution and reader limits:
 /// tools/rules_oracle/ares_factory_owners.md (reader expectations are instructions).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresFactoryOwners {
+pub struct AresFactoryOwners {
     pub(super) phase: i32,
     /// TechnoTypeExt+2D8, constructor1003CAC2..1003CACE: stable Building ordinal.
     pub(super) built_at: Vec<i32>,
@@ -194,23 +194,23 @@ pub(crate) struct AresFactoryOwners {
 }
 
 impl AresFactoryOwners {
-    pub(crate) fn built_at(&self) -> &[i32] {
+    pub fn built_at(&self) -> &[i32] {
         &self.built_at
     }
 
-    pub(crate) fn allowed(&self) -> &[crate::rules::ruleset::CountryIdx] {
+    pub fn allowed(&self) -> &[crate::rules::ruleset::CountryIdx] {
         &self.allowed
     }
 
-    pub(crate) fn forbidden(&self) -> &[crate::rules::ruleset::CountryIdx] {
+    pub fn forbidden(&self) -> &[crate::rules::ruleset::CountryIdx] {
         &self.forbidden
     }
 
-    pub(crate) fn permanent(&self) -> bool {
+    pub fn permanent(&self) -> bool {
         self.permanent
     }
 
-    pub(crate) fn has_all_plans(&self) -> bool {
+    pub fn has_all_plans(&self) -> bool {
         self.has_all_plans
     }
 
@@ -256,7 +256,7 @@ impl AresFactoryOwners {
 /// BuildingExt+126, ctor1000CC98=false; separate dispatcher1000DCF0 and
 /// common reader1000DD40. Its first-phase100105A0 leaves this field alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresExplicitFactory {
+pub struct AresExplicitFactory {
     pub(super) phase: i32,
     pub(super) explicit_only: bool,
 }
@@ -284,7 +284,7 @@ impl AresExplicitFactory {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(super) struct ProcessedType {
+pub struct ProcessedType {
     /// TechnoType ctor710B6A..710BA0 starts all five at zero. Preserve the
     /// admitted-read history on save; a missing section must not apply defaults.
     pub(super) threat_coefficients: super::threat_coefficients::ThreatCoefficients,
@@ -292,7 +292,7 @@ pub(super) struct ProcessedType {
     pub(super) body: IniSection,
     // Mandatory on load: a missing Arctic latch cannot be reconstructed from
     // a flattened Image key or inferred from whether its name ends in A.
-    pub(super) object_image: ObjectImageState,
+    pub object_image: ObjectImageState,
     /// ObjectTypeCtor5F713A starts +1F0 at -1. Each successful inherited
     /// ObjectTypeRead5F938B..5F93D5 retains a fixed Voc binding on bad input.
     pub(super) object_crush_sound: Option<String>,
@@ -317,7 +317,7 @@ pub(super) struct ProcessedType {
     pub(super) tech_level: i32,
     /// HouseType ctor51141C starts Color+C0 at0; each reached ReadINI
     /// passes the current index to the shared ReadColor474A90.
-    pub(super) country_color_scheme: i32,
+    pub country_color_scheme: i32,
     /// TiberiumCtor72171F/721731: Color0 and an empty Debris vector;
     /// ReadINI721B20..721C1E retains these on the same live Tiberium object.
     pub(super) tiberium_color_scheme: i32,
@@ -358,7 +358,7 @@ pub(super) struct ProcessedType {
         Option<crate::rules::terrain_object_type::TerrainTypeReadState>,
     /// BuildingType45DF13 initializes +EF0 to zero; ReadINI461225..46125D
     /// updates it from fixed ART after ObjectType5F933B reads effective Image.
-    pub(super) building_foundation: crate::rules::foundation::Foundation,
+    pub building_foundation: crate::rules::foundation::Foundation,
     /// Constructor45DEBC..45DEC8 clears BuildingType+EBC/EC0/EC4.
     pub(super) building_target_coord_offset: [i32; 3],
     /// BuildingTypeClass ctor45DD90 clears both triples; reached
@@ -421,8 +421,14 @@ pub(super) struct ProcessedType {
     pub(super) prerequisite: Vec<Prerequisite>,
     pub(super) prerequisite_override: Vec<Prerequisite>,
     pub(super) weapon_slots: WeaponSlots,
+    /// Original RA2's BuildingType AntiAir, AntiArmor and AntiInfantry
+    /// (`+0x11D8/+0x11DC/+0x11E0`): the constructor's 0
+    /// (`0x00457C84..0x00457C92`), then what `0x0045EAA0` writes after each
+    /// Rules pass in RA2 Mode (`RulesPassProcessor::derive_ra2_base_defense_values`).
+    #[serde(default)]
+    pub(super) ra2_base_defense: [i32; 3],
     pub(super) techno_references: TechnoTypeReferences,
-    pub(super) weapon: WeaponReadState,
+    pub weapon: WeaponReadState,
     pub(super) warhead_anim: WarheadAnimReadState,
     /// WarheadTypeClass+0x140 `Particle=`. Constructor75CF4D starts null;
     /// ReadINI75D4BE uses ReadString's empty default and then
@@ -595,7 +601,7 @@ pub(super) struct ProcessedType {
 /// list with the non-null answers for its `strtok` tokens. The constructors
 /// leave every pointer null and every list empty.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TechnoTypeReferences {
+pub struct TechnoTypeReferences {
     /// Last nonempty fixed ART Palette request bound by717820. Constructor
     /// store711680 clears DF0;71582B reads DD0 with empty default/capacity32.
     ///717820..71783E keeps DF0 on an empty read, and otherwise replaces it
@@ -708,7 +714,7 @@ impl TechnoTypeReferences {
 
     /// Publish every retained reference onto the type's `ObjectType`, as
     /// stored IDs.
-    pub(crate) fn apply_to(&self, object: &mut crate::rules::object_type::ObjectType) {
+    pub fn apply_to(&self, object: &mut crate::rules::object_type::ObjectType) {
         object.project_custom_palette(self.palette_binding.as_deref());
         object.death_weapon.clone_from(&self.death_weapon);
         object.debris_types.clone_from(&self.debris_types);
@@ -763,7 +769,7 @@ impl TechnoTypeReferences {
 /// and stores ParticleType FindOrCreate's answer (`0x00645430`), which is
 /// null only for `<none>`. The constructor leaves each one null.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AnimTypeReferences {
+pub struct AnimTypeReferences {
     pub(super) next: Option<String>,
     pub(super) spawns: Option<String>,
     pub(super) tiberium_spawn_type: Option<String>,
@@ -777,7 +783,7 @@ pub(crate) struct AnimTypeReferences {
     /// `none` clears it; an unknown name keeps it. Only a read the Ares way
     /// sets it.
     #[serde(default)]
-    pub(super) weapon: Option<String>,
+    pub weapon: Option<String>,
     /// The one sound slot (+2F8, constructor -1) `AnimTypeClass::Start @
     /// 0x00424CE0` plays: `StartSound=` resolved through VocClass::FindIndex
     /// (`0x007514D0`), else `Report=` (`0x00428344..0x004283BC`).
@@ -790,7 +796,7 @@ pub(crate) struct AnimTypeReferences {
     /// longer reads: Firestorm 2.0's AnimTypeClass::Read_INI reads them after
     /// `StartSound=` the way StopSound= is read here (`0x00419181..
     /// 0x00419216`, AnimType +180/+184, constructor -1). See
-    /// docs/ts-anim-sounds.md.
+    /// docs/en/ts-anim-sounds.md.
     #[serde(default)]
     pub(super) bounce_sound: Option<String>,
     #[serde(default)]
@@ -824,7 +830,7 @@ impl Hash for AnimTypeReferences {
 impl AnimTypeReferences {
     /// Publish onto the ART registry's runtime record, whose lookups key
     /// every name in upper case.
-    pub(crate) fn apply_to(&self, config: &mut crate::rules::art_data::AnimTypeRuntimeConfig) {
+    pub fn apply_to(&self, config: &mut crate::rules::art_data::AnimTypeRuntimeConfig) {
         let upper = |name: &Option<String>| name.as_deref().map(str::to_ascii_uppercase);
         config.next = upper(&self.next);
         config.spawns = upper(&self.spawns);
@@ -853,7 +859,7 @@ impl AnimTypeReferences {
 /// through ParticleSystemType's (`0x00644890`). Each factory answers null for
 /// `none` and `<none>`; the constructor leaves each pointer null.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct VoxelAnimTypeReferences {
+pub struct VoxelAnimTypeReferences {
     pub(super) spawns: Option<String>,
     pub(super) bounce_anim: Option<String>,
     pub(super) expire_anim: Option<String>,
@@ -863,7 +869,7 @@ pub(crate) struct VoxelAnimTypeReferences {
 }
 
 impl VoxelAnimTypeReferences {
-    pub(crate) fn apply_to(&self, voxel_anim: &mut crate::rules::voxel_anim_type::VoxelAnimType) {
+    pub fn apply_to(&self, voxel_anim: &mut crate::rules::voxel_anim_type::VoxelAnimType) {
         voxel_anim.spawns.clone_from(&self.spawns);
         voxel_anim.bounce_anim.clone_from(&self.bounce_anim);
         voxel_anim.expire_anim.clone_from(&self.expire_anim);
@@ -898,7 +904,7 @@ impl VoxelAnimTypeReferences {
 /// (`0x007116E6..0x0071173A`); see `ObjectType::weapon_count` for
 /// WeaponCount's.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct WeaponSlots {
+pub struct WeaponSlots {
     pub(super) turret_count: i32,
     pub(super) weapon_count: i32,
     pub(super) clear_all_weapons: bool,
@@ -917,19 +923,19 @@ pub(crate) struct WeaponSlots {
 }
 
 impl WeaponSlots {
-    pub(crate) fn offsets(&self) -> &crate::rules::weapon_offsets::WeaponOffsets {
+    pub fn offsets(&self) -> &crate::rules::weapon_offsets::WeaponOffsets {
         &self.offsets
     }
 
-    pub(crate) fn turret_count(&self) -> i32 {
+    pub fn turret_count(&self) -> i32 {
         self.turret_count
     }
 
-    pub(crate) fn weapon_count(&self) -> i32 {
+    pub fn weapon_count(&self) -> i32 {
         self.weapon_count
     }
 
-    pub(crate) fn base(&self) -> Vec<Option<String>> {
+    pub fn base(&self) -> Vec<Option<String>> {
         self.base.iter().chain(&self.extra_base).cloned().collect()
     }
 
@@ -938,7 +944,7 @@ impl WeaponSlots {
         !self.extra_base.is_empty() || !self.extra_elite.is_empty()
     }
 
-    pub(crate) fn elite(&self) -> Vec<Option<String>> {
+    pub fn elite(&self) -> Vec<Option<String>> {
         self.elite
             .iter()
             .chain(&self.extra_elite)
@@ -977,30 +983,30 @@ impl WeaponSlots {
 
 /// One WeaponType's retained reads ([`WeaponReadState`]) with its references
 /// as stored IDs, for `RuleSet`.
-pub(crate) struct WeaponState<'a> {
-    pub(crate) id: &'a str,
-    pub(crate) damage: i32,
-    pub(crate) speed: i32,
-    pub(crate) range_leptons: i32,
-    pub(crate) projectile: Option<&'a str>,
-    pub(crate) warhead: Option<&'a str>,
-    pub(crate) anim: &'a [String],
-    pub(crate) assault_anim: Option<&'a str>,
-    pub(crate) occupant_anim: Option<&'a str>,
-    pub(crate) open_topped_anim: Option<&'a str>,
-    pub(crate) attached_particle_system: Option<&'a str>,
+pub struct WeaponState<'a> {
+    pub id: &'a str,
+    pub damage: i32,
+    pub speed: i32,
+    pub range_leptons: i32,
+    pub projectile: Option<&'a str>,
+    pub warhead: Option<&'a str>,
+    pub anim: &'a [String],
+    pub assault_anim: Option<&'a str>,
+    pub occupant_anim: Option<&'a str>,
+    pub open_topped_anim: Option<&'a str>,
+    pub attached_particle_system: Option<&'a str>,
     pub(crate) ares_bolt_particle_system: &'a Option<Option<String>>,
     pub(crate) ares_ivan_bomb_warhead: &'a Option<Option<String>>,
     pub(crate) ares_abductor_anim: Option<&'a str>,
-    pub(crate) ares_cursors: crate::rules::ares_mouse_cursor::WeaponCursors,
+    pub ares_cursors: crate::rules::ares_mouse_cursor::WeaponCursors,
 }
 
 /// Fields needed by Weapon7729F0, retained on the same live Weapon object.
 /// The projectile handle is an allocation index, not a relookup of a truncated
 /// name: repeated names longer than 24 bytes can allocate distinct native types.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(super) struct WeaponReadState {
-    pub(super) speed: i32,
+pub struct WeaponReadState {
+    pub speed: i32,
     /// +B4, ReadRange (`0x00474620`) at `0x00772331` with the retained value
     /// as its default, over the constructor's zero (`0x00771CB6`): leptons,
     /// `-1` keeps the field.
@@ -1128,6 +1134,7 @@ impl ProcessedType {
             prerequisite: Vec::new(),
             prerequisite_override: Vec::new(),
             weapon_slots: WeaponSlots::default(),
+            ra2_base_defense: [0; 3],
             weapon: WeaponReadState::default(),
             warhead_anim: WarheadAnimReadState::default(),
             warhead_particle: None,
@@ -1239,6 +1246,11 @@ pub(super) fn find_or_construct_type(
     let native_stored_id = abstract_type_stored_id(incoming);
     let index = members.len();
     members.push(ProcessedType::new(native_stored_id.clone()));
+    if family == RulesTypeFamily::Animation && crate::util::ra2_launch::enabled() {
+        members[index]
+            .object_image
+            .load_ra2_anim_constructor(&native_stored_id);
+    }
     if family == RulesTypeFamily::Infantry {
         members[index].infantry_sequence_bank = Some(Default::default());
     }

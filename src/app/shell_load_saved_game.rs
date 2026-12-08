@@ -6,84 +6,129 @@
 
 use std::path::{Path, PathBuf};
 
-use winit::keyboard::KeyCode;
-
-use super::{App, AppState};
+use super::App;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_layout::load_saved_game_layout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::SaveRepository;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
-use crate::ui::shell::saved_file_input;
+use crate::app::strings::Strings;
+use crate::render::gpu::GpuContext;
+use crate::ui::game_screen::GameScreen;
+use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::saved_file_input::BrowserInputResult;
 use crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE;
 use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
 
 impl App {
     /// State 9: `0x00558F2E` creates `0xB7` with the rows `0x005596A0`
     /// scanned, and `0x00558FC8..0x00558FE5` enables Load from the row count.
-    pub(super) fn open_load_saved_game_page(state: &mut AppState) {
-        Self::destroy_current_shell_dialog(&mut state.frontend);
+    /// Returns what the first pointer message asks of the saved-game loop,
+    /// for the caller to apply.
+    #[must_use]
+    pub(super) fn open_load_saved_game_page(
+        renderer: &RendererState,
+        shell_art: &mut ShellArt,
+        frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        match_state: &MatchState,
+        process_assets: &ProcessAssets,
+        strings: &Strings,
+        settings: &RetailOptionsProfile,
+        repository: &SaveRepository,
+        saved_games: &mut SavedGamesPage,
+    ) -> Vec<BrowserInputResult<PathBuf>> {
+        Self::destroy_current_shell_dialog(frontend, dialogs);
         // The error message box paints from the skirmish chrome atlas.
-        let _ = Self::ensure_skirmish_shell_chrome(
-            &state.renderer,
-            &mut state.frontend,
-            &state.process_assets,
-            &state.persistence.options_profile,
-        );
+        let _ = Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         let rows = super::shell_saved_seeds::saved_browser_rows(
-            &load_saved_game_layout(&state.renderer.gpu, &state.frontend).browser,
+            &load_saved_game_layout(&renderer.gpu, saved_games, shell_layout).browser,
         );
         let browser = Self::open_saved_game_rows(
-            &state.match_state,
-            &state.process_assets,
-            &state.persistence.repository,
+            match_state,
+            strings,
+            repository,
             SavedSeedMode::Load,
             rows,
             None,
         );
-        state.frontend.load_saved_game = Some(browser);
+        saved_games.show_rows(browser);
         // The status help is the cursor's from the first frame.
-        Self::load_saved_game_pointer(state, None);
+        let results = Self::load_saved_game_pointer(
+            &renderer.gpu,
+            shell_layout,
+            &match_state.input,
+            saved_games,
+            None,
+        );
         let dialog = LOAD_SAVED_GAME_PAGE.dialog;
-        Self::show_shell_page(&mut state.frontend, ShellRoute::LoadSavedGame, dialog);
+        Self::show_shell_page(frontend, dialogs, ShellRoute::LoadSavedGame, dialog);
+        results
     }
 
     /// Back's teardown has run: state 9 returns false and state 1 recreates
     /// Single Player (`0x0052E0F9`).
     pub(super) fn commit_load_saved_game_back(
+        saved_games: &mut SavedGamesPage,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         repository: &SaveRepository,
     ) {
-        frontend.load_saved_game = None;
-        Self::open_single_player_shell(frontend, repository);
+        saved_games.close();
+        Self::open_single_player_shell(frontend, dialogs, repository);
     }
 
-    /// One pointer message on the page (`down`: `None` moves).
-    fn load_saved_game_pointer(state: &mut AppState, down: Option<bool>) {
-        let layout = load_saved_game_layout(&state.renderer.gpu, &state.frontend);
-        let extent = (
-            state.renderer.gpu.config.width,
-            state.renderer.gpu.config.height,
-        );
-        let pointer = state.match_state.input.cursor_px();
-        if let Some(browser) = state.frontend.load_saved_game.as_mut() {
-            let results =
-                saved_file_input::pointer(browser, &layout.browser, extent, pointer, down);
-            Self::apply_saved_game_input(state, results);
-        }
+    /// One pointer message on the page (`down`: `None` moves), and what it
+    /// asks of the saved-game loop.
+    fn load_saved_game_pointer(
+        gpu: &GpuContext,
+        shell_layout: &ShellLayout,
+        input: &MatchInputState,
+        saved_games: &mut SavedGamesPage,
+        down: Option<bool>,
+    ) -> Vec<BrowserInputResult<PathBuf>> {
+        let layout = load_saved_game_layout(gpu, saved_games, shell_layout);
+        let extent = (gpu.config().width, gpu.config().height);
+        let pointer = input.cursor_px();
+        saved_games.pointer(&layout.browser, extent, pointer, down)
     }
 
-    pub(super) fn handle_load_saved_game_mouse(state: &mut AppState, pressed: bool) {
-        Self::load_saved_game_pointer(state, Some(pressed));
+    /// A press or release on the page, and what it asks of the saved-game
+    /// loop, for the caller to apply.
+    #[must_use]
+    pub(super) fn handle_load_saved_game_mouse(
+        gpu: &GpuContext,
+        shell_layout: &ShellLayout,
+        input: &MatchInputState,
+        saved_games: &mut SavedGamesPage,
+        pressed: bool,
+    ) -> Vec<BrowserInputResult<PathBuf>> {
+        Self::load_saved_game_pointer(gpu, shell_layout, input, saved_games, Some(pressed))
     }
 
-    pub(super) fn handle_load_saved_game_mouse_move(state: &mut AppState) {
-        Self::load_saved_game_pointer(state, None);
+    /// A pointer move on the page, and what it asks of the saved-game loop,
+    /// for the caller to apply.
+    #[must_use]
+    pub(super) fn handle_load_saved_game_mouse_move(
+        gpu: &GpuContext,
+        frontend: &mut FrontendState,
+        shell_layout: &ShellLayout,
+        input: &MatchInputState,
+        saved_games: &mut SavedGamesPage,
+    ) -> Vec<BrowserInputResult<PathBuf>> {
+        let results = Self::load_saved_game_pointer(gpu, shell_layout, input, saved_games, None);
         // Every hover message repaints the status line (0x00615EF7).
-        state.frontend.shell_status_line.repaint();
+        frontend.shell_status_line.repaint();
+        results
     }
 
     /// The name edit and its error box get Escape before the shell menu.
@@ -94,46 +139,40 @@ impl App {
             .is_some_and(|browser| browser.prompt.is_none() && !browser.is_naming_conversion())
     }
 
-    pub(super) fn handle_load_saved_game_key(
-        state: &mut AppState,
-        code: Option<KeyCode>,
-        text: Option<&str>,
-    ) {
-        if let Some(browser) = state.frontend.load_saved_game.as_mut() {
-            let results = saved_file_input::key(browser, code, text);
-            Self::apply_saved_game_input(state, results);
-        }
-    }
-
     /// Scrollbar arrow repeat (`0x0061C690`), each frame the page shows.
     pub(super) fn update_load_saved_game_scroll(
         renderer: &RendererState,
-        frontend: &mut FrontendState,
+        saved_games: &mut SavedGamesPage,
+        shell_layout: &ShellLayout,
     ) {
-        let layout = load_saved_game_layout(&renderer.gpu, frontend);
-        let extent = (renderer.gpu.config.width, renderer.gpu.config.height);
+        let layout = load_saved_game_layout(&renderer.gpu, saved_games, shell_layout);
+        let extent = (renderer.gpu.config().width, renderer.gpu.config().height);
         let font = &renderer.bit_font;
-        if let Some(browser) = frontend.load_saved_game.as_mut() {
-            saved_file_input::update(browser, &layout.browser, extent, |text| {
-                font.text_width(text)
-            });
-        }
+        saved_games.scroll(&layout.browser, extent, |text| font.text_width(text));
     }
 
     /// 559D60 shares Load67E440 with the in-game browser. Failure keeps the
     /// current browser rows and selection.
     pub(crate) fn finish_load_saved_game_from_menu(
-        frontend: &mut FrontendState,
+        screen: &GameScreen,
+        saved_games: &mut SavedGamesPage,
         presentation: &mut MatchPresentationState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         path: &Path,
         result: Result<(), crate::app::persistence::PreparedLoadError>,
     ) {
         let Err(error) = result else {
-            frontend.load_saved_game = None;
+            saved_games.close();
             return;
         };
-        Self::report_saved_game_load_error(frontend, presentation, process_assets, path, &error);
+        Self::report_saved_game_load_error(
+            screen,
+            saved_games,
+            presentation,
+            strings,
+            path,
+            &error,
+        );
     }
 
     /// Status help of the control under the cursor (`0x006040B0`): the list,
@@ -146,14 +185,11 @@ impl App {
 
     /// The description a new save of the running match gets by default.
     /// Pause Save4F1416 selects retained Scenario+13DA in GameMode0.
-    pub(super) fn current_save_description(
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-    ) -> String {
+    pub(super) fn current_save_description(match_state: &MatchState, strings: &Strings) -> String {
         if match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Campaign {
             match_state.campaign_names.save_title()
         } else {
-            process_assets.csf_label("GUI:SkirmishGame", "Skirmish Game")
+            strings.label("GUI:SkirmishGame", "Skirmish Game")
         }
     }
 
@@ -161,7 +197,7 @@ impl App {
     /// description, newest first (`0x005596A0`).
     pub(super) fn open_saved_game_rows(
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         repository: &SaveRepository,
         mode: SavedSeedMode,
         visible_rows: usize,
@@ -171,7 +207,7 @@ impl App {
         let mut description = if conversion_source.is_some() {
             String::new()
         } else {
-            Self::current_save_description(match_state, process_assets)
+            Self::current_save_description(match_state, strings)
         };
         let entries = repository
             .browser_entries()
@@ -187,7 +223,7 @@ impl App {
             })
             .collect();
         // Existing rows still keep their own saved descriptions.
-        let empty = process_assets.csf_label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
+        let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
         let mut browser = SavedSeedBrowserState::open_rows(
             mode,
             entries,

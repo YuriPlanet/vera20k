@@ -132,6 +132,7 @@ fn plant_death(key: Option<i32>) -> Option<(usize, Vec<u8>)> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_death_plan_decides_the_survivors() {
     let Some((native, _)) = plant_death(None) else {
         return;

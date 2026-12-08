@@ -18,6 +18,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::rng_state;
 use std::collections::BTreeSet;
 
 fn tiberium_fixture() -> (RuleSet, OverlayTypeRegistry, u8) {
@@ -67,13 +69,13 @@ fn base_sim_sized(ore_id: u8, size: u16, cells: &[(u16, u16)]) -> Simulation {
     sim.session.set_binary_frame_for_test(91);
     sim.session.set_map_width_for_test(size);
     sim.session.set_map_height_for_test(size);
-    *sim.ore_growth_config = OreGrowthConfig::for_test(true, true, false);
-    *sim.ore_growth_state = OreGrowthState::new(size, size);
+    sim.ore_growth_config = OreGrowthConfig::for_test(true, true, false);
+    sim.ore_growth_state = OreGrowthState::new(size, size);
     let mut overlays = OverlayGrid::new(size, size);
     for &(rx, ry) in cells {
         overlays.place_overlay(rx, ry, ore_id, 5);
     }
-    *sim.overlay_grid = Some(overlays);
+    sim.map.overlay_grid = Some(overlays);
     sim.install_resolved_terrain_for_new_map(flat_terrain(size, size));
     sim
 }
@@ -144,8 +146,8 @@ fn seed_serialized_queue_state(
 ) {
     sim.ore_growth_state
         .reset_native_tiberium_classes(rules.tiberium_types.len(), 7);
-    let overlay = sim.overlay_grid.as_ref().expect("fixture overlay grid");
-    let resolved = sim.resolved_terrain.as_ref();
+    let overlay = sim.map.overlay_grid.as_ref().expect("fixture overlay grid");
+    let resolved = sim.map.resolved_terrain.as_ref();
     let mut throwaway_rng = SimRng::new(13);
     assert!(
         sim.ore_growth_state
@@ -198,7 +200,9 @@ fn seed_serialized_queue_state(
 }
 
 fn restore_before_map_authority(sim: &Simulation) -> Simulation {
-    let resolved = (*sim.resolved_terrain)
+    let resolved = sim
+        .map
+        .resolved_terrain
         .clone()
         .expect("fixture resolved terrain cache");
     let bytes = GameSnapshot::save(sim, 0, 0, "gsi_17_04", 0);
@@ -245,12 +249,20 @@ fn gsi_17_04_postload_rebuild_discards_saved_queues_and_uses_ground_object_list(
         1
     );
 
-    let rng_before = restored.rng_state();
+    let rng_before = rng_state(
+        &restored.scenario_rng,
+        &restored.main_rng,
+        &restored.mapgen_rng,
+    );
     let restore_output = restored
         .restore_map_authority_after_snapshot_load(&rules, &registry, None)
         .expect("all map-authority rebuild dependencies");
     assert_eq!(
-        restored.rng_state(),
+        rng_state(
+            &restored.scenario_rng,
+            &restored.main_rng,
+            &restored.mapgen_rng
+        ),
         rng_before,
         "load rebuild draws no RNG"
     );
@@ -314,14 +326,14 @@ fn gsi_17_04_postload_rebuild_walks_the_serialized_native_rect() {
     let mut sim = base_sim_sized(ore_id, 12, &[(5, 5), (7, 7)]);
     sim.install_playfield_from_map_header(&map_header(8, 8));
     {
-        let overlay = sim.overlay_grid.as_ref().expect("fixture overlay grid");
+        let overlay = sim.map.overlay_grid.as_ref().expect("fixture overlay grid");
         let fresh = sim
             .ore_growth_state
             .rebuild_native_tiberium_queues_from_overlays(
                 overlay,
                 &registry,
                 &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &BTreeSet::new(),
                 true,
                 true,
@@ -364,12 +376,21 @@ fn postload_overlay_sweep_reads_no_cell_through_the_dummy() {
     let (rules, registry, ore_id) = tiberium_fixture_with_general("CliffBackImpassability=2\n");
     let sim = base_sim_sized(ore_id, 12, &[(0, 5)]);
     let mut restored = restore_before_map_authority(&sim);
-    restored.effective_shared_cell_dummy().stamp_coord(7, 9);
+    effective_shared_cell_dummy(
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
+    )
+    .stamp_coord(7, 9);
     restored
         .restore_map_authority_after_snapshot_load(&rules, &registry, None)
         .expect("all map-authority rebuild dependencies");
     assert_eq!(
-        restored.effective_shared_cell_dummy().snapshot().coord,
+        effective_shared_cell_dummy(
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy
+        )
+        .snapshot()
+        .coord,
         (7, 9)
     );
 }
@@ -413,7 +434,13 @@ fn oq_38_fresh_load_queue_init_counts_plain_terrain_objects_as_first_object() {
     sim.session.set_tiberium_grows_flag_for_test(true);
     sim.session.set_tiberium_spreads_flag_for_test(true);
     let stats = crate::sim::runtime::initialize_native_tiberium_queues(
-        &mut sim,
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        &mut sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &BasicSection::default(),
         &rules,
         &registry,
@@ -472,15 +499,15 @@ fn gsi_17_04_missing_dependency_rejects_postload_queue_admission() {
     sim.ore_growth_state
         .reset_native_tiberium_classes(rules.tiberium_types.len(), 7);
 
-    let overlays = sim.overlay_grid.take();
+    let overlays = sim.map.overlay_grid.take();
     assert!(matches!(
         sim.restore_map_authority_after_snapshot_load(&rules, &registry, None),
         Err(SnapshotRestoreError::MissingMapAuthorityComponent {
             component: "OverlayGrid",
         })
     ));
-    *sim.overlay_grid = overlays;
-    *sim.resolved_terrain = None;
+    sim.map.overlay_grid = overlays;
+    sim.map.resolved_terrain = None;
     assert!(matches!(
         sim.restore_map_authority_after_snapshot_load(&rules, &registry, None),
         Err(SnapshotRestoreError::MissingMapAuthorityComponent {

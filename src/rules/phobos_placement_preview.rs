@@ -86,7 +86,7 @@ impl PlacementPreviewGlobals {
         }
     }
 
-    pub(crate) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let section = ini.section_or_empty("AudioVisual");
         Self {
             enabled: section.read_bool("PlacementPreview", false),
@@ -115,64 +115,5 @@ mod tests {
         assert_eq!(Translucency::from_int(75), Translucency::T75);
         assert_eq!(Translucency::from_int(30), Translucency::OPAQUE);
         assert_eq!(Translucency::from_int(-1), Translucency::OPAQUE);
-    }
-
-    #[test]
-    fn building_type_keys_use_the_source_defaults_and_overrides() {
-        use crate::rules::ruleset::RuleSet;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[BuildingTypes]\n0=DEFAULT\n1=CUSTOM\n\
-             [DEFAULT]\nStrength=100\n\
-             [CUSTOM]\nStrength=100\nPlacementPreview=no\n\
-             PlacementPreview.Shape=~~~/PREV.SHP\nPlacementPreview.ShapeFrame=3\n\
-             PlacementPreview.Offset=1,-2,3\nPlacementPreview.Remap=no\n\
-             PlacementPreview.Palette=custom.pal\nPlacementPreview.Translucency=50\n",
-        ))
-        .unwrap();
-        let default = rules.object("DEFAULT").unwrap();
-        assert!(default.placement_preview());
-        assert_eq!(default.placement_preview_shape(), None);
-        assert_eq!(default.placement_preview_shape_frame(), None);
-        assert_eq!(default.placement_preview_offset(), [0, -15, 1]);
-        assert!(default.placement_preview_remap());
-        assert_eq!(default.placement_preview_palette(), None);
-        assert_eq!(default.placement_preview_translucency(), None);
-
-        let custom = rules.object("CUSTOM").unwrap();
-        assert!(!custom.placement_preview());
-        assert_eq!(custom.placement_preview_shape(), Some("~~~/PREV.SHP"));
-        assert_eq!(custom.placement_preview_shape_frame(), Some(3));
-        assert_eq!(custom.placement_preview_offset(), [1, -2, 3]);
-        assert!(!custom.placement_preview_remap());
-        assert_eq!(custom.placement_preview_palette(), Some("custom.pal"));
-        assert_eq!(
-            custom.placement_preview_translucency(),
-            Some(Translucency::T50)
-        );
-    }
-
-    #[test]
-    fn grid_override_needs_both_switches_and_falls_back_to_the_base() {
-        let ini = IniFile::from_str(
-            "[AudioVisual]\nPlacementPreview=yes\nPlacementGrid.Translucency=25\n\
-             PlacementGrid.TranslucencyWithPreview=75\n\
-             PlacementPreview.Translucency=50\n",
-        );
-        let globals = PlacementPreviewGlobals::from_ini(&ini);
-        assert_eq!(globals.translucency, Translucency::T50);
-        assert_eq!(globals.effective_grid_translucency(true), Translucency::T75);
-        assert_eq!(
-            globals.effective_grid_translucency(false),
-            Translucency::T25
-        );
-
-        let inherited = PlacementPreviewGlobals::from_ini(&IniFile::from_str(
-            "[AudioVisual]\nPlacementPreview=yes\nPlacementGrid.Translucency=25\n",
-        ));
-        assert_eq!(
-            inherited.effective_grid_translucency(true),
-            Translucency::T25
-        );
     }
 }

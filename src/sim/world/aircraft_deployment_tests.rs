@@ -2,6 +2,7 @@
 use super::{PlacementEvidence, Simulation};
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 
 fn rules(selectable: bool, landable: bool, weapon: &str, elite: &str) -> RuleSet {
     let yes = |value| if value { "yes" } else { "no" };
@@ -98,10 +99,18 @@ fn mission_only_survives_snapshot_limbo_and_ordinary_type_reveal() {
         .unwrap();
     assert!(sim.substrate.entities.get(id).unwrap().is_mission_only());
     sim.conceal(id);
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let saved = GameSnapshot::save(&sim, 0, 0, "deployment", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     for world in [&mut sim, &mut restored] {
         assert!(world.substrate.entities.get(id).unwrap().is_mission_only());
         assert!(
@@ -207,13 +216,14 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
             .expect("a cell on each side of the playfield");
         let mut sim = Simulation::new();
         super::lifecycle_tests::install_common_raw_terrain(&mut sim, 32, 32, level, None);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(cell.0, cell.1)
             .unwrap()
             .slope_type = slope;
-        *sim.playfield_bounds = Some(bounds);
+        sim.playfield_bounds = Some(bounds);
         sim.session.set_binary_frame_for_test(1000);
         let id = sim
             .construct_object_limbo_at_height(
@@ -238,7 +248,15 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
                 y: i32::from(cell.1) * 256 + 128,
                 z: input["input"][2].as_i64().unwrap() as i32,
             });
-        let before = (*entity.native_stage(), entity.foot_speed.applied_fraction());
+        let before = (
+            sim.substrate.entities.stage(id).unwrap(),
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .foot_speed
+                .applied_fraction(),
+        );
         let placement = if flag("success") {
             PlacementEvidence::MarkSucceeded
         } else {
@@ -256,9 +274,10 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
         );
         assert_eq!(revealed.is_some(), flag("success"), "{row}");
         let entity = sim.substrate.entities.get(id).unwrap();
+        let entity_stage = sim.substrate.entities.stage(id).unwrap();
         if !flag("success") {
             assert_eq!(
-                (*entity.native_stage(), entity.foot_speed.applied_fraction()),
+                (entity_stage, entity.foot_speed.applied_fraction()),
                 before,
                 "{row}"
             );
@@ -269,7 +288,7 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
             crate::sim::movement::ground_pose::ground_surface_z_at(
                 xy,
                 false,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 None
             ),
             Some(int("ground")),
@@ -282,10 +301,10 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
         );
         let stage = &row["stage"];
         let stage_int = |key: &str| stage[key].as_i64().unwrap() as i32;
-        assert_eq!(entity.native_stage().value(), stage_int("value"), "{row}");
-        assert_eq!(entity.native_stage().rate(), stage_int("rate"), "{row}");
+        assert_eq!(entity_stage.value(), stage_int("value"), "{row}");
+        assert_eq!(entity_stage.rate(), stage_int("rate"), "{row}");
         assert_eq!(
-            entity.native_stage().timer(),
+            entity_stage.timer(),
             crate::sim::timer::CdTimer::started(stage_int("start"), stage_int("left")),
             "{row}"
         );
@@ -295,7 +314,7 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             z - int("ground"),
             "{row}"

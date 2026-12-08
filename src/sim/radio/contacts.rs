@@ -24,6 +24,13 @@ impl Default for Contacts {
     }
 }
 
+impl crate::util::sparse::SparseDefault for Contacts {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<Contacts> = std::sync::LazyLock::new(Contacts::default);
+        &DEFAULT
+    }
+}
+
 impl Contacts {
     /// Construct with `n.max(1)` empty slots.
     pub fn with_capacity(n: usize) -> Self {
@@ -152,6 +159,27 @@ impl Contacts {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_contacts_avoid_default_allocation_and_roundtrip() {
+        let mut contacts = crate::util::sparse::Sparse::<Contacts>::default();
+        assert!(!contacts.is_stored());
+        assert_eq!(contacts.capacity(), 1);
+
+        let bytes = crate::util::save_codec::serialize(&contacts).unwrap();
+        let loaded: crate::util::sparse::Sparse<Contacts> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(!loaded.is_stored());
+        assert_eq!(*loaded, *contacts);
+
+        contacts.insert(7);
+        assert!(contacts.is_stored());
+        let bytes = crate::util::save_codec::serialize(&contacts).unwrap();
+        let loaded: crate::util::sparse::Sparse<Contacts> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(loaded.is_stored());
+        assert_eq!(loaded.slot(0), Some(7));
+    }
 
     #[test]
     fn first_null_insert_returns_slot_and_is_idempotent() {

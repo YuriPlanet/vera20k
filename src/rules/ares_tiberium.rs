@@ -1,4 +1,4 @@
-//! Ares tiberium, ore and harvester keys (`docs/ares-tiberium.md`).
+//! Ares tiberium, ore and harvester keys (`docs/en/ares-tiberium.md`).
 //!
 //! - TiberiumExt, one per `[Tiberiums]` type: allocator `ExtMap.FindOrAllocate
 //!   @ 10050700`, reader `ExtMap.LoadFromINI @ 100508D0`, reached from the
@@ -19,7 +19,7 @@ use crate::util::native_x87::NativeF64Bits;
 /// `TiberiumExt::ExtData`, 0x80 bytes (allocator `10050700`). Saved in the
 /// `TiberiumClass_Save_Suffix @ 10050BB0` order, which is the field order.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TiberiumExtRules {
+pub struct TiberiumExtRules {
     /// `Damage` (+0x8, Nullable<int>).
     damage: Option<i32>,
     /// `Warhead` (+0x10, Nullable<WarheadTypeClass*>).
@@ -55,7 +55,7 @@ impl Default for TiberiumExtRules {
 
 /// The class a heal step is chosen by (`WhatAmI` of the TechnoType).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HealStepKind {
+pub enum HealStepKind {
     Infantry,
     Unit,
     Other,
@@ -64,7 +64,7 @@ pub(crate) enum HealStepKind {
 impl TiberiumExtRules {
     /// One reached `LoadFromINI` (`100508D0`): the nine reads in order.
     /// `resolve` is the Find-only WarheadType read of a key.
-    pub(crate) fn read_pass(&mut self, section: &IniSection, resolve: impl Fn(&str) -> Resolved) {
+    pub fn read_pass(&mut self, section: &IniSection, resolve: impl Fn(&str) -> Resolved) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.damage = section.read_ares_nullable_int("Damage", self.damage);
         if let Some(warhead) = resolve("Warhead") {
@@ -83,12 +83,12 @@ impl TiberiumExtRules {
     }
 
     /// `GetDamage @ 100507A0`: `Damage`, else `Power / 10` raised to 1.
-    pub(crate) fn damage(&self, power: i32) -> i32 {
+    pub fn damage(&self, power: i32) -> i32 {
         self.damage.unwrap_or((power / 10).max(1))
     }
 
     /// `GetWarhead @ 100508B0`: `Warhead`, else `[CombatDamage] C4Warhead`.
-    pub(crate) fn warhead<'a>(&'a self, c4: Option<&'a str>) -> Option<&'a str> {
+    pub fn warhead<'a>(&'a self, c4: Option<&'a str>) -> Option<&'a str> {
         match &self.warhead {
             Some(warhead) => warhead.as_deref(),
             None => c4,
@@ -98,7 +98,7 @@ impl TiberiumExtRules {
     /// `GetHealStep @ 10050840`: the type's `GetRepairStep` (vt+0xB4), or
     /// `Heal.IStep` for an InfantryType, `Heal.UStep` for a UnitType and
     /// `Heal.Step` for any other type when set.
-    pub(crate) fn heal_step(&self, kind: HealStepKind, repair_step: i32) -> i32 {
+    pub fn heal_step(&self, kind: HealStepKind, repair_step: i32) -> i32 {
         match kind {
             HealStepKind::Infantry => self.heal_istep,
             HealStepKind::Unit => self.heal_ustep,
@@ -109,13 +109,13 @@ impl TiberiumExtRules {
 
     /// `GetHealDelay @ 10050820`: `Heal.Delay`, else `[General]
     /// TiberiumHeal`, in minutes.
-    pub(crate) fn heal_delay(&self, rules_minutes: f64) -> f64 {
+    pub fn heal_delay(&self, rules_minutes: f64) -> f64 {
         self.heal_delay
             .map_or(rules_minutes, |bits| f64::from_bits(bits.bits()))
     }
 
     /// `GetExplosionWarhead @ 10050800`: `ExplosionWarhead`, else C4Warhead.
-    pub(crate) fn explosion_warhead<'a>(&'a self, c4: Option<&'a str>) -> Option<&'a str> {
+    pub fn explosion_warhead<'a>(&'a self, c4: Option<&'a str>) -> Option<&'a str> {
         match &self.explosion_warhead {
             Some(warhead) => warhead.as_deref(),
             None => c4,
@@ -124,12 +124,12 @@ impl TiberiumExtRules {
 
     /// `GetExplosionDamage @ 100507E0`: `ExplosionDamage`, else
     /// `[CombatDamage] TiberiumExplosionDamage`.
-    pub(crate) fn explosion_damage(&self, rules_damage: i32) -> i32 {
+    pub fn explosion_damage(&self, rules_damage: i32) -> i32 {
         self.explosion_damage.unwrap_or(rules_damage)
     }
 
     /// `GetDebrisChance @ 100507D0`.
-    pub(crate) fn debris_chance(&self) -> i32 {
+    pub fn debris_chance(&self) -> i32 {
         self.debris_chance
     }
 }
@@ -137,7 +137,7 @@ impl TiberiumExtRules {
 /// The RulesExt tiberium globals (constructor `1002A360`), read by
 /// `LoadBeforeTypeData @ 1002AB60` in this order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TiberiumGlobalRules {
+pub struct TiberiumGlobalRules {
     /// `[General] TiberiumDamageEnabled` (+0x29) and `TiberiumHealEnabled`
     /// (+0x2A), both false.
     damage_enabled: bool,
@@ -153,7 +153,7 @@ pub(crate) struct TiberiumGlobalRules {
 impl TiberiumGlobalRules {
     /// The keys' slots in `1002AB60`; `resolve(section, key, warhead)` is
     /// the Find-only WarheadType (`true`) or AnimType read.
-    pub(crate) fn read_before_type_data(
+    pub fn read_before_type_data(
         &mut self,
         pass: &IniFile,
         resolve: impl Fn(&IniSection, &str, bool) -> Resolved,
@@ -182,25 +182,25 @@ impl TiberiumGlobalRules {
         }
     }
 
-    pub(crate) fn damage_enabled(&self) -> bool {
+    pub fn damage_enabled(&self) -> bool {
         self.damage_enabled
     }
 
-    pub(crate) fn heal_enabled(&self) -> bool {
+    pub fn heal_enabled(&self) -> bool {
         self.heal_enabled
     }
 
-    pub(crate) fn explosive_warhead(&self) -> Option<&str> {
+    pub fn explosive_warhead(&self) -> Option<&str> {
         self.explosive_warhead.as_deref()
     }
 
-    pub(crate) fn explosive_anim(&self) -> Option<&str> {
+    pub fn explosive_anim(&self) -> Option<&str> {
         self.explosive_anim.as_deref()
     }
 
     /// `DamageArea_ExplodesThreshold @ 1002C8E0` (hook `0x48A2D9`): an
     /// `Explodes=` overlay blows up only from `damage >= threshold`.
-    pub(crate) fn overlay_explodes(&self, damage: i32) -> bool {
+    pub fn overlay_explodes(&self, damage: i32) -> bool {
         damage >= self.overlay_explode_threshold
     }
 }
@@ -208,7 +208,7 @@ impl TiberiumGlobalRules {
 /// TechnoTypeExt+0x380..+0x390 and +0x61C..+0x63C: the tiberium and
 /// harvester keys (constructor `1003C710`, reader `1003DFB0`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TiberiumTechnoRules {
+pub struct TiberiumTechnoRules {
     /// `TiberiumProof` (+0x380) and `TiberiumRemains` (+0x382), Nullable.
     tiberium_proof: Option<bool>,
     tiberium_remains: Option<bool>,
@@ -234,7 +234,7 @@ impl TiberiumTechnoRules {
     /// the harvester block after `Convert.Script`. None of them is a
     /// pointer, so the relative order with the rest of the pass cannot
     /// change a result.
-    pub(crate) fn read_pass(&mut self, section: &IniSection) {
+    pub fn read_pass(&mut self, section: &IniSection) {
         let _ares = crate::rules::ares_switch::ares_reads();
         // Retail infantry already set the TS key.
         self.tiberium_proof = crate::rules::ares_switch::not_ares_read(|| {
@@ -260,54 +260,54 @@ impl TiberiumTechnoRules {
     }
 
     /// `TiberiumProof`, else `default` (infantry can be hurt, others not).
-    pub(crate) fn tiberium_proof(&self, default: bool) -> bool {
+    pub fn tiberium_proof(&self, default: bool) -> bool {
         self.tiberium_proof.unwrap_or(default)
     }
 
     /// `TiberiumRemains`, else `default`.
-    pub(crate) fn tiberium_remains(&self, default: bool) -> bool {
+    pub fn tiberium_remains(&self, default: bool) -> bool {
         self.tiberium_remains.unwrap_or(default)
     }
 
-    pub(crate) fn tiberium_spill(&self) -> bool {
+    pub fn tiberium_spill(&self) -> bool {
         self.tiberium_spill
     }
 
     /// `TiberiumTransmogrify`, else `[General] TiberiumTransmogrify`: the
     /// visceroid chance of a tiberium death (`10049280`, `sim::ares_tiberium`).
-    pub(crate) fn tiberium_transmogrify(&self, rules_chance: i32) -> i32 {
+    pub fn tiberium_transmogrify(&self, rules_chance: i32) -> i32 {
         self.tiberium_transmogrify.unwrap_or(rules_chance)
     }
 
     /// `Refinery.UseStorage`: the refinery's raw deposits go to its House's
     /// silos (`TechnoExt::DepositTiberium @ 10044230`,
     /// `sim::ares_tiberium_storage`).
-    pub(crate) fn refinery_use_storage(&self) -> bool {
+    pub fn refinery_use_storage(&self) -> bool {
         self.refinery_use_storage
     }
 
     /// `Harvester.LongScan`, else the Rules scan the hook replaced.
-    pub(crate) fn harvester_long_scan(&self, rules_leptons: i32) -> i32 {
+    pub fn harvester_long_scan(&self, rules_leptons: i32) -> i32 {
         self.harvester_long_scan.unwrap_or(rules_leptons)
     }
 
     /// `Harvester.ShortScan`, else the Rules scan the hook replaced.
-    pub(crate) fn harvester_short_scan(&self, rules_leptons: i32) -> i32 {
+    pub fn harvester_short_scan(&self, rules_leptons: i32) -> i32 {
         self.harvester_short_scan.unwrap_or(rules_leptons)
     }
 
     /// `Harvester.ScanCorrection`, else `[General] SlaveMinerScanCorrection`.
-    pub(crate) fn harvester_scan_correction(&self, rules_leptons: i32) -> i32 {
+    pub fn harvester_scan_correction(&self, rules_leptons: i32) -> i32 {
         self.harvester_scan_correction.unwrap_or(rules_leptons)
     }
 
     /// `Harvester.TooFarDistance`, else the Rules distance (cells).
-    pub(crate) fn harvester_too_far_distance(&self, rules_cells: i32) -> i32 {
+    pub fn harvester_too_far_distance(&self, rules_cells: i32) -> i32 {
         self.harvester_too_far_distance.unwrap_or(rules_cells)
     }
 
     /// `Harvester.KickDelay`, else `[General] SlaveMinerKickFrameDelay`.
-    pub(crate) fn harvester_kick_delay(&self, rules_frames: i32) -> i32 {
+    pub fn harvester_kick_delay(&self, rules_frames: i32) -> i32 {
         self.harvester_kick_delay.unwrap_or(rules_frames)
     }
 }

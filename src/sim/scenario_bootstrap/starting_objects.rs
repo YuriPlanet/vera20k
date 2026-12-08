@@ -7,7 +7,16 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::world::ObjectPlacementScope;
+use crate::sim::world::WorldMap;
+use crate::sim::world::building_enter_idle_mode;
 use crate::sim::world::{PlacementEvidence, Simulation};
 use crate::skirmish_launch::LaunchCountry;
 use crate::util::direction::DIRECTION_DELTAS;
@@ -263,6 +272,7 @@ pub(super) fn ares_place_starting_construction_yard(
             overlay_registry,
             &mut crate::sim::world::FrameEffects::default(),
         );
+        sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
     let (rx, ry) = sim.houses[&owner_id].base_origin();
     Some(
@@ -296,40 +306,64 @@ pub(super) fn ares_place_starting_construction_yard(
 /// the first Update's Mission_Construction restarts the build-up. An emptied
 /// BaseSpawnCell takes back its prior cell.
 pub(super) fn ares_settle_starting_construction_yards(
-    sim: &mut Simulation,
+    buildup_bypass: bool,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    object_placement_scope: &mut ObjectPlacementScope,
+    houses: &mut Houses,
+    map: &WorldMap,
+    binary_frame: u32,
     owner: &str,
     saved_spawn_cell: Option<(u16, u16)>,
     rules: &RuleSet,
 ) {
     use crate::sim::mission::{MissionId, MissionType};
-    let Some(owner_id) = sim.interner.get(owner) else {
+    let Some(owner_id) = interner.get(owner) else {
         return;
     };
-    let Some(house) = sim.houses.get(&owner_id) else {
+    let Some(house) = houses.get(&owner_id) else {
         return;
     };
     let yards = house.build_const_order().to_vec();
     for id in yards {
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            occupancy,
+            &mut *entities,
+            interner,
+            &*houses,
+            map.resolved_terrain.as_ref(),
+            binary_frame,
             id,
             MissionId::from_known(MissionType::Construction),
             1,
-            sim.session.binary_frame(),
+            binary_frame,
             &crate::sim::mission::authority::LiveReadyInputProvider { rules },
         );
-        sim.with_object_placement_scope(|sim| sim.building_enter_idle_mode(id, false, rules));
+        let bracket = object_placement_scope.open();
+        building_enter_idle_mode(
+            occupancy,
+            &mut *entities,
+            interner,
+            object_placement_scope.depth(),
+            buildup_bypass,
+            &*houses,
+            map.resolved_terrain.as_ref(),
+            binary_frame,
+            id,
+            false,
+            rules,
+        );
+        object_placement_scope.close(bracket);
         // The WithConst yard is unlimboed through the starting-object route
         // (`unlimbo_starting_object_near_base`), which — unlike the MCV
         // deploy's `unlimbo_constructed_parent` — leaves the body in
         // Construction. BuildingClass::Begin_Mode (`0x00447780`) applies a new
         // mode at once inside this scope (`0x004477A2..0x004477B0`), so the
         // Idle body is current here, not only queued.
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
-            entity.initialize_building_idle_body(sim.session.binary_frame() as i32);
-        }
+        entities.initialize_building_idle_body(id, binary_frame as i32);
     }
-    let house = sim
-        .houses
+    let house = houses
         .get_mut(&owner_id)
         .expect("launch house remains registered");
     if house.base_center().is_none_or(|cell| cell == (0, 0))
@@ -502,7 +536,15 @@ fn unlimbo_starting_object_at(
     resolved_terrain: &ResolvedTerrainGrid,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
-    if !starting_object_cell_placeable(sim, resolved_terrain, rx, ry, category) {
+    if !starting_object_cell_placeable(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        resolved_terrain,
+        rx,
+        ry,
+        category,
+    ) {
         return false;
     }
     let z = resolved_terrain.cell(rx, ry).map_or(0, |cell| cell.level);
@@ -974,7 +1016,9 @@ fn starting_unit_infantry_allowed(
 }
 
 fn starting_object_cell_placeable(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy_grid: &OccupancyGrid,
+    entities: &EntityStore,
     resolved_terrain: &ResolvedTerrainGrid,
     rx: u16,
     ry: u16,
@@ -988,20 +1032,18 @@ fn starting_object_cell_placeable(
     // acceptance test.
     if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
         (i32::from(rx), i32::from(ry)),
-        sim.playfield_bounds(),
+        playfield_bounds,
         Some(resolved_terrain),
     ) {
         return false;
     }
-    if let Some(occupancy) = sim.occupancy().get(rx, ry) {
+    if let Some(occupancy) = occupancy_grid.get(rx, ry) {
         let compatible_infantry = category == crate::rules::object_type::ObjectCategory::Infantry
             && occupancy
-                .occupants
                 .first()
-                .and_then(|occupant| sim.entities().get(occupant.entity_id))
+                .and_then(|occupant| entities.get(occupant.entity_id))
                 .is_some_and(|entity| entity.category() == EntityCategory::Infantry)
             && occupancy
-                .occupants
                 .iter()
                 .filter(|occupant| occupant.sub_cell.is_some())
                 .count()

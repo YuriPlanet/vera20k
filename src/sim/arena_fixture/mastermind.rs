@@ -5,6 +5,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::util::fixed_math::SimFixed;
 use std::collections::BTreeSet;
@@ -51,7 +52,7 @@ impl MindScene {
         // A loaded match always has an overlay grid, and a Spark particle's
         // collision query reads it: without one the overload's sparks are
         // refused and retired before they can be counted.
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+        sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
         // The arena's open LocalSize retains native Size width20 independently
         // of its rectangular terrain. Supply Size height64 for this larger
         // scene: Bullet In_Bounds568300 must admit the cardinal encounter and
@@ -69,8 +70,8 @@ impl MindScene {
         // Production scenario construction allocates the whole map's fog
         // domain before Reveal/ChangeOwner. The arena supplies terrain only;
         // per-owner mark helpers must not grow mismatched partial domains.
-        *sim.fog = crate::sim::vision::FogState::new(64, 64);
-        sim.intern_rule_type_ids(&rules);
+        sim.fog = crate::sim::vision::FogState::new(64, 64);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.resolve_rule_animation_lists(&rules);
         let mind = sim
@@ -150,8 +151,7 @@ impl MindScene {
                 actor.health.current(),
                 self.words(),
                 actor
-                    .capture_manager
-                    .as_ref()
+                    .capture_manager()
                     .map(|manager| manager.victims().count()),
             )
         });
@@ -212,8 +212,7 @@ impl MindScene {
             .entities()
             .get(self.mind)
             .unwrap()
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .unwrap()
             .victims()
             .collect()
@@ -359,12 +358,12 @@ impl MindScene {
         let mut loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
             .unwrap()
             .sim;
-        *loaded.main_rng = (*self.sim.main_rng).clone();
-        *loaded.scenario_rng = (*self.sim.scenario_rng).clone();
-        *loaded.mapgen_rng = (*self.sim.mapgen_rng).clone();
+        loaded.main_rng = self.sim.main_rng.clone();
+        loaded.scenario_rng = self.sim.scenario_rng.clone();
+        loaded.mapgen_rng = self.sim.mapgen_rng.clone();
         loaded.restore_after_snapshot_load().unwrap();
         loaded.rebuild_caches_after_load(
-            (*self.sim.resolved_terrain).clone().unwrap(),
+            self.sim.map.resolved_terrain.clone().unwrap(),
             *self.sim.terrain_speed_config(),
             &self.rules,
         );

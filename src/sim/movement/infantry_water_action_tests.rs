@@ -18,6 +18,10 @@ use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::rng_state;
+use crate::sim::world::rng_views;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 
 fn oracle() -> &'static [Value] {
     let rows = crate::test_fixture::json("tools/spatial_oracle/infantry_water_action.json")["rows"]
@@ -193,7 +197,7 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("water action constructor");
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(actor.mission_leaf.as_infantry().unwrap().water_state(), 2);
     // Synthetic rows supply +74=false; physical rows retain the constructor
     // in limbo. Neither premise claims wet/deck Unlimbo or occupation.
@@ -222,27 +226,20 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
     let infantry = actor.infantry.as_mut().unwrap();
     infantry.set_fear_level_for_test(input["fear"].as_u64().unwrap_or(0) as u16);
     infantry.set_is_prone_for_test(false);
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
-        7,
-        0,
-        CdTimer::from_raw(17, 91),
-        92,
-        1,
-    ));
+    *stage = StageClass::from_native_fixture(7, 0, CdTimer::from_raw(17, 91), 92, 1);
     sim.sound_events.clear_for_test();
     if row["rng_before"].is_object() {
-        *sim.main_rng =
-            serde_json::from_value::<SimRng>(row["rng_before"]["main"].clone()).unwrap();
-        *sim.scenario_rng =
+        sim.main_rng = serde_json::from_value::<SimRng>(row["rng_before"]["main"].clone()).unwrap();
+        sim.scenario_rng =
             serde_json::from_value::<SimRng>(row["rng_before"]["scenario"].clone()).unwrap();
-        *sim.mapgen_rng =
+        sim.mapgen_rng =
             serde_json::from_value::<SimRng>(row["rng_before"]["mapgen"].clone()).unwrap();
     }
     (sim, id)
 }
 
 fn full_rng(sim: &Simulation) -> Value {
-    let views = sim.rng_views();
+    let views = rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let stream = |rng: crate::sim::rng::SimRngLogicalView<'_>| {
         json!({"disabled": rng.disabled, "index_a": rng.index_a,
             "index_b": rng.index_b, "state": rng.words})
@@ -259,7 +256,7 @@ fn full_rng(sim: &Simulation) -> Value {
 
 fn compare(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
     let (mut sim, id) = fixture(row, rules, type_name);
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let input = &row["input"];
     let accepted = sim
         .infantry_do_action(
@@ -267,7 +264,6 @@ fn compare(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
             signed(&input["request"]),
             input["force"].as_bool().unwrap_or(false),
             rules,
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     assert_eq!(accepted, row["accepted"] == 1, "{type_name}: {input}");
@@ -291,7 +287,7 @@ fn compare(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
             "{input}: remapped action retains the actual prone byte"
         );
     }
-    let stage = actor.native_stage();
+    let stage = sim.substrate.entities.stage(id).unwrap();
     assert_eq!(
         stage.value(),
         signed(&out["frame"]),
@@ -354,7 +350,7 @@ fn compare(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
         );
     }
     assert_eq!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng_before,
         "{input}: all three RNG objects"
     );
@@ -425,6 +421,7 @@ fn native_constructor_and_physical_readers_supply_water_state_and_raw_records() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_supplied_water_actions_retain_pre_admission_writes_and_clock() {
     for row in oracle().iter().take(295) {
         let rules = supplied_rules(&row["input"]);
@@ -474,11 +471,7 @@ fn native_physical_ghost_tanya_wet_death_uses_raw_doing_and_stage() {
         // The native520AE0 switch's WetDie20/21 arm owns eventual UnInit.
         // Supply its completed signed Stage through the clock owner; this
         // does not claim a full original wet AI/occupancy/audio replay.
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .set_native_stage_value(frames);
+        sim.substrate.entities.set_native_stage_value(id, frames);
         assert!(sim.infantry_sequencer(
             id,
             &rules,
@@ -515,15 +508,15 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
             sim.reveal_entity_with_rules(id, &rules),
             crate::sim::world::RevealOutcome::Revealed { .. }
         ));
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .cached_spatial_threat()
-                .is_some()
+        assert!(sim.substrate.entities.cached_spatial_threat(id).is_some());
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            vec![id],
         );
-        sim.set_logic_order_for_test(vec![id]);
         sim.begin_infantry_death_sequence(
             id,
             if row["input"]["request"] == 11 {
@@ -532,7 +525,6 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 crate::sim::world::InfantryDeathSequence::Die2
             },
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
         );
         let doing = signed(&row["after"]["doing"]);
         let frames = rules
@@ -561,7 +553,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 actor.animation.is_none(),
                 "{name}: the sole Stage drives Infantry"
             );
-            progressed |= actor.native_stage().value() > 0;
+            progressed |= sim.substrate.entities.stage(id).unwrap().value() > 0;
         }
         assert!(
             progressed,

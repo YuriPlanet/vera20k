@@ -17,7 +17,7 @@
 //! admits nearly every stock voxel model.
 //!
 //! Run (release, so timings resemble the shipped game):
-//! RA2_DIR=<retail root> cargo test -p vera20k --lib --release \
+//! RA2_DIR=<retail root> cargo test -p vera20k-render --lib --release \
 //!     retail_atlas_refresh_costs -- --ignored --nocapture
 
 use std::collections::{HashMap, HashSet};
@@ -40,7 +40,7 @@ fn retail_root() -> PathBuf {
         .filter(|path| !path.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            crate::util::config::GameConfig::load()
+            crate::test_fixture::game_config()
                 .expect("set RA2_DIR or provide config.toml for this ignored test")
                 .paths
                 .ra2_dir
@@ -70,7 +70,7 @@ fn headless_device() -> (wgpu::Device, wgpu::Queue) {
 
 /// Block until every queued upload has executed, so a timing includes it.
 fn settle(device: &wgpu::Device, queue: &wgpu::Queue) {
-    queue.submit(std::iter::empty());
+    let _ = queue.submit(std::iter::empty());
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("device poll");

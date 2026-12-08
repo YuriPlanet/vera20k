@@ -6,7 +6,7 @@
 use crate::rules::{ini_parser::IniSection, superweapon_type::TechnoTypeReference};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) enum OperatorRequirement {
+pub enum OperatorRequirement {
     #[default]
     None,
     Any,
@@ -14,7 +14,7 @@ pub(crate) enum OperatorRequirement {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DriverTypeRules {
+pub struct DriverTypeRules {
     operator: OperatorRequirement,
     can_drive: bool,
     can_be_driven: bool,
@@ -48,11 +48,7 @@ impl DriverTypeRules {
     /// Operator1003E39B reads 2048 bytes, compares the whole value to
     /// `_ANY_` without case, then resolves comma tokens through the existing
     /// TechnoType array (1002A1F0 ->10007EA0), never allocating types.
-    pub(crate) fn read_pass(
-        &mut self,
-        section: &IniSection,
-        operator: Option<OperatorRequirement>,
-    ) {
+    pub fn read_pass(&mut self, section: &IniSection, operator: Option<OperatorRequirement>) {
         let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(operator) = operator {
             self.operator = operator;
@@ -72,38 +68,37 @@ impl DriverTypeRules {
             .read_ares_nullable_double_bits("ProtectedDriver.MinHealth", self.protected_min_health);
     }
 
-    pub(crate) fn operator(&self) -> &OperatorRequirement {
+    pub fn operator(&self) -> &OperatorRequirement {
         &self.operator
     }
-    pub(crate) fn can_drive(&self) -> bool {
+    pub fn can_drive(&self) -> bool {
         self.can_drive
     }
-    pub(crate) fn can_be_driven(&self) -> bool {
+    pub fn can_be_driven(&self) -> bool {
         self.can_be_driven
     }
-    pub(crate) fn kill_pilots(&self) -> i32 {
+    pub fn kill_pilots(&self) -> i32 {
         self.kill_pilots
     }
-    pub(crate) fn break_mind_control(&self) -> bool {
+    pub fn break_mind_control(&self) -> bool {
         self.break_mind_control
     }
-    pub(crate) fn theft_allowed(&self) -> bool {
+    pub fn theft_allowed(&self) -> bool {
         self.theft_allowed
     }
-    pub(crate) fn one_time(&self) -> bool {
+    pub fn one_time(&self) -> bool {
         self.one_time
     }
-    pub(crate) fn protected(&self) -> bool {
+    pub fn protected(&self) -> bool {
         self.protected
     }
-    pub(crate) fn protected_min_health(&self) -> Option<crate::util::native_x87::NativeF64Bits> {
+    pub fn protected_min_health(&self) -> Option<crate::util::native_x87::NativeF64Bits> {
         self.protected_min_health
     }
 }
 
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {
-    use super::*;
     use crate::rules::{
         ini_parser::IniFile,
         native_processing::{RulesLayerKind, RulesLayerStack},
@@ -181,98 +176,6 @@ mod tests {
         assert_ne!(
             rules.simulation_config_hash(),
             changed.simulation_config_hash()
-        );
-    }
-
-    #[test]
-    fn ares_vehicle_driver_rules_keep_native_defaults_and_reached_layers() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[Sides]\nGDI=Neutral\nNod=Child\n[GDI]\nCrew=OP\nTechnician=none\n\
-             [Countries]\n0=Neutral\n1=Child\n\
-             [Neutral]\nMultiplayPassive=yes\nCanBeDriven=no\n\
-             [Child]\nParentCountry=Neutral\nMultiplayPassive=yes\n\
-             [InfantryTypes]\n0=DRIVER\n1=OP\n[VehicleTypes]\n0=HOST\n\
-             [DRIVER]\nCanDrive=yes\nVehicleThief.BreakMindControl=no\n\
-             VehicleThief.OneTime=yes\nOperator=_aNy_\n\
-             Survivor.Pilots=2\nSurvivor.PilotChance=30\nSurvivor.VeteranPilotChance=75\n\
-             Survivor.ElitePassengerChance=90\nSurvivor.Side1=OP\nCrew.TechnicianChance=0\n\
-             [HOST]\nCanBeDriven=no\nVehicleThief.Allowed=no\nCrashable=no\n[OP]\nStrength=50\n",
-        ));
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str(
-                "[DRIVER]\nCanDrive=invalid\nVehicleThief.BreakMindControl=invalid\n\
-             VehicleThief.OneTime=invalid\nOperator=\n\
-             Survivor.PilotChance=invalid\nSurvivor.RookiePilotChance=0\n\
-             Survivor.VeteranPilotChance=invalid\nSurvivor.Side1=MISSING_PILOT\n\
-             Crew.TechnicianChance=invalid\n[GDI]\nCrew=MISSING_PILOT\n\
-             [HOST]\nCanBeDriven=invalid\nVehicleThief.Allowed=invalid\nCrashable=invalid\n\
-             [Neutral]\nCanBeDriven=invalid\n",
-            ),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).unwrap();
-        let driver = rules.object("DRIVER").unwrap().driver_rules();
-        assert!(driver.can_drive() && driver.one_time());
-        assert!(!driver.break_mind_control());
-        assert_eq!(driver.operator(), &OperatorRequirement::Any);
-        let crew = rules.object("DRIVER").unwrap().crew_rules();
-        assert_eq!(crew.pilot_count(1), 2);
-        assert_eq!(crew.pilot_chances(), [0, 75, 30]);
-        assert_eq!(crew.passenger_chances(), [-1, -1, 90]);
-        assert_eq!(crew.pilot_for_side(1), Some("OP"));
-        assert_eq!(crew.technician_chance(), Some(0));
-        assert_eq!(rules.side_crew(0), Some(Some("OP")));
-        assert_eq!(rules.side_technician(0), Some(None));
-        assert!(rules.object("MISSING_PILOT").is_none());
-        assert_eq!(
-            rules.object("HOST").unwrap().aircraft_crashable_override(),
-            Some(false)
-        );
-        assert_eq!(
-            rules.object("OP").unwrap().aircraft_crashable_override(),
-            None
-        );
-        let host = rules.object("HOST").unwrap().driver_rules();
-        assert!(!host.can_be_driven() && !host.theft_allowed());
-        assert!(!rules.country_can_be_driven("Neutral"));
-        assert!(
-            rules.country_can_be_driven("Child"),
-            "Country Parent copy excludes CanBeDriven"
-        );
-        assert_eq!(
-            rules.object("OP").unwrap().driver_rules(),
-            &DriverTypeRules::default()
-        );
-        let saved: DriverTypeRules =
-            serde_json::from_slice(&serde_json::to_vec(driver).unwrap()).unwrap();
-        assert_eq!(&saved, driver);
-
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[DRIVER]\nOperator=OP,NOT_ALLOCATED\n"),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).unwrap();
-        assert_eq!(
-            rules.object("DRIVER").unwrap().driver_rules().operator(),
-            &OperatorRequirement::Types(vec![TechnoTypeReference {
-                category: crate::rules::object_type::ObjectCategory::Infantry,
-                id: "OP".into(),
-            }])
-        );
-        assert!(rules.object("NOT_ALLOCATED").is_none());
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[DRIVER]\nOperator=none\n"),
-        );
-        assert_eq!(
-            RuleSet::from_rules_layers(&layers)
-                .unwrap()
-                .object("DRIVER")
-                .unwrap()
-                .driver_rules()
-                .operator(),
-            &OperatorRequirement::None
         );
     }
 }

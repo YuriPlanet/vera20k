@@ -7,8 +7,12 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::house_state::HouseState;
+use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::team_add_member;
+use crate::sim::world::rng_state;
 use crate::util::native_x87::NativeF64Bits;
 
 fn request_move(
@@ -34,7 +38,7 @@ fn request_move(
         sim.playfield_bounds(),
     )
     .unwrap();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let result = sim
         .foot_find_path(
             &request,
@@ -44,7 +48,7 @@ fn request_move(
         )
         .unwrap();
     assert_eq!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng,
         "ordinary search and finishing draw no RNG"
     );
@@ -93,14 +97,19 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
         .spawn_object("MTNK", "Russians", 16, 19, 0, &rules)
         .unwrap();
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(enemy)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(enemy),
         Some(100)
     );
-    assert!(sim.house_threat_at_cell(american, (16, 15)).unwrap() > 0);
+    assert!(
+        house_threat_at_cell(
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            american,
+            (16, 15)
+        )
+        .unwrap()
+            > 0
+    );
     assert_eq!(
         sim.substrate
             .entities
@@ -121,15 +130,46 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
     let (vm, diagnostics) =
         TeamScriptVm::from_ini_registry(&team_registry, &mut sim.interner, &rules);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    *sim.team_script_vm = vm;
+    sim.team_script_vm = vm;
     let team_type = sim.interner.get("AVOID").unwrap();
-    let team = sim.create_team(team_type, Some(american), &rules).unwrap();
-    assert!(sim.team_add_member(
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        Some(american),
+        &rules,
+    )
+    .unwrap();
+    assert!(team_add_member(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.object_placement_scope,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_firestorm,
+        &mut sim.trigger_runtime,
         team,
         mover,
         false,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
+        &rules
     ));
     assert!(sim.team_script_vm.member_avoids_threats(mover));
     assert_eq!(
@@ -141,7 +181,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
             .path_threat_coefficient_for_team(sim.team_script_vm.member_avoids_threats(mover)),
         NativeF64Bits::ONE
     );
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let grids = sim
         .houses
         .iter()
@@ -174,13 +214,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
         positive,
         "restored retained map/cache/team membership produces the same finished path"
     );
-    sim.team_remove_member(
-        team,
-        mover,
-        true,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.team_remove_member_for_test(team, mover, true, &rules);
     assert!(!sim.team_script_vm.member_avoids_threats(mover));
     assert_eq!(
         sim.substrate

@@ -73,8 +73,8 @@ impl PaletteSet {
         houses: &[HouseColorIndex],
     ) -> Self {
         Self::new_on_device(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             palette,
             global_palette,
             ramps,
@@ -82,7 +82,7 @@ impl PaletteSet {
         )
     }
 
-    pub(crate) fn new_on_device(
+    pub fn new_on_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         palette: &Palette,
@@ -93,6 +93,7 @@ impl PaletteSet {
         let mut palette_bytes = palette.to_rgba_bytes();
         palette_bytes.extend(global_palette.to_rgba_bytes());
         let palette_tex: wgpu::Texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("voxel_palette_tex"),
             size: wgpu::Extent3d {
                 width: PALETTE_ENTRIES,
@@ -129,6 +130,7 @@ impl PaletteSet {
 
         let house_ramp_bytes: Vec<u8> = build_house_ramp_bytes(palette, ramps, houses);
         let house_ramp_tex: wgpu::Texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("voxel_house_ramp_tex"),
             size: wgpu::Extent3d {
                 width: RAMP_SIZE,

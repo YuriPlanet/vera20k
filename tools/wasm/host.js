@@ -1,4 +1,4 @@
-import init, { fonts_ready, import_file, prepare_audio, restore_user_file, set_persistence_callbacks, set_replay_callback, start_game } from './pkg/vera20k.js';
+import init, { fonts_ready, mount_retail, prepare_audio, restore_user_file, set_lock_cursor_override, set_persistence_callbacks, set_replay_callback, start_game } from './pkg/vera20k.js';
 // Only a --threads package exports initThreadPool.
 import * as engine from './pkg/vera20k.js';
 
@@ -44,15 +44,16 @@ const TEXT = {
         noFiles: 'No game files found in that folder. Pick the Yuri’s Revenge install folder.',
         notYr: 'ra2md.mix was not found; this may not be a Yuri’s Revenge folder.',
         startReady: 'Ready. Click Start game.',
-        importing: (n, total, name) => `Importing ${n}/${total}: ${name}`,
+        importing: (n, total, name) => `Copying to browser storage ${n}/${total}: ${name}`,
+        inUse: 'The game files are open in another tab of this site. Close it, then reload this page.',
         audioUnavailable: error => `Audio unavailable: ${error}`,
         startFailed: error => `Could not start: ${error}. Reload the page to try again.`,
         helpTitle: 'Help', helpHeading: 'Where is my game folder?', close: 'Close',
         help1: 'Pick the Yuri’s Revenge install folder: the one that contains <code>ra2md.mix</code> and <code>ra2.mix</code>.',
         help2: 'Steam / EA app installs usually live under <code>Command and Conquer Red Alert II</code> in the library folder.',
         help3: 'Choosing a parent folder is fine — the game folder inside it is found automatically.',
-        help4: 'Nothing is uploaded. Game files are read into memory each time; Chrome and Edge remember the folder for next time.',
-        help5: 'Needs WebGPU: a recent Chrome or Edge works best. Large installs need plenty of memory.',
+        help4: 'Nothing is uploaded. At each start the game files are copied into this site’s browser storage and read from there as the game needs them; Chrome and Edge remember the folder for next time.',
+        help5: 'Needs WebGPU: a recent Chrome or Edge works best. Large installs need as much free disk space.',
         storage: 'Settings and saves are stored in this browser for this site.',
         replayHistory: 'Local diagnostic replays',
         downloadReplay: 'Download latest replay',
@@ -88,15 +89,16 @@ const TEXT = {
         noFiles: '该文件夹中没有游戏文件，请选择《尤里的复仇》安装目录。',
         notYr: '未找到 ra2md.mix，这可能不是《尤里的复仇》目录。',
         startReady: '准备就绪，点击“开始游戏”',
-        importing: (n, total, name) => `正在导入 ${n}/${total}：${name}`,
+        importing: (n, total, name) => `正在复制到浏览器存储 ${n}/${total}：${name}`,
+        inUse: '游戏文件正在本站的另一个标签页中使用。请关闭它，然后刷新本页。',
         audioUnavailable: error => `音频不可用：${error}`,
         startFailed: error => `无法启动：${error}。请刷新页面重试。`,
         helpTitle: '帮助', helpHeading: '游戏文件夹在哪里？', close: '关闭',
         help1: '选择《尤里的复仇》安装目录，即包含 <code>ra2md.mix</code> 和 <code>ra2.mix</code> 的文件夹。',
         help2: 'Steam / EA app 版本通常位于游戏库中的 <code>Command and Conquer Red Alert II</code> 目录。',
         help3: '选择上一级文件夹也可以，会自动找到其中的游戏目录。',
-        help4: '不会上传任何文件。游戏文件每次只读入内存；Chrome 和 Edge 会记住该文件夹，下次可直接使用。',
-        help5: '需要 WebGPU，推荐使用新版 Chrome 或 Edge。完整安装需要较多内存。',
+        help4: '不会上传任何文件。每次开始时游戏文件会复制到本站的浏览器存储中，游戏需要时再从中读取；Chrome 和 Edge 会记住该文件夹，下次可直接使用。',
+        help5: '需要 WebGPU，推荐使用新版 Chrome 或 Edge。完整安装需要同样多的可用磁盘空间。',
         storage: '设置和存档保存在此浏览器中（仅限本站）。',
         replayHistory: '本机诊断录像',
         downloadReplay: '下载最新录像',
@@ -156,6 +158,22 @@ fullscreen.closest('label').hidden = !document.fullscreenEnabled;
 try { fullscreen.checked = localStorage.getItem('vera20k-fullscreen') === '1'; } catch {}
 fullscreen.addEventListener('change', () => {
     try { localStorage.setItem('vera20k-fullscreen', fullscreen.checked ? '1' : '0'); } catch {}
+});
+
+// `?lock-cursor=on|off` (a launcher's choice): the Lock Cursor option is set so and saved, over
+// what the player chose before. Without it the saved choice stands.
+const lockCursor = (value => /^(on|1|yes|true)$/i.test(value) ? true : /^(off|0|no|false)$/i.test(value) ? false : undefined)(
+    new URLSearchParams(location.search).get('lock-cursor') ?? '');
+
+// In full screen the game keeps the keys the browser would otherwise take (Keyboard Lock API,
+// Chrome and Edge). Escape among them: a short press reaches the game's pause menu instead of
+// leaving full screen and letting go of a locked pointer (the Lock Cursor option); holding Escape
+// for two seconds still leaves, as the API requires, and F11 stays the browser's. The lock applies only in full screen the page
+// asked for (the start box or the Options page), whichever started it; other browsers ignore it.
+const GAME_KEYS = ['Escape', 'Tab', 'AltLeft', 'AltRight', ...Array.from({ length: 10 }, (_, i) => `F${i + 1}`), 'F12'];
+document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement) navigator.keyboard?.lock?.(GAME_KEYS).catch(() => {});
+    else navigator.keyboard?.unlock?.();
 });
 
 let workers = 0;
@@ -505,6 +523,30 @@ async function dropped(items) {
     return out;
 }
 
+// The engine reads the game files on demand from the origin private file system, so they are
+// never held whole in memory (docs/en/wasm.md "Game files"). A picked folder is not there: copy the
+// chosen files in, fresh at each start so two installs never mix, then mount the copies.
+const STORAGE_FOLDER = 'vera20k-game-files';
+async function copyToStorage(onFile) {
+    const root = await navigator.storage.getDirectory();
+    try { await root.removeEntry(STORAGE_FOLDER, { recursive: true }); }
+    catch (error) { if (error.name !== 'NotFoundError') throw error; }
+    const folder = await root.getDirectoryHandle(STORAGE_FOLDER, { create: true });
+    const files = [];
+    for (const [index, [path, file]] of selection.entries()) {
+        onFile(index, path, file);
+        const parts = path.split('/');
+        let directory = folder;
+        for (const part of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part, { create: true });
+        const handle = await directory.getFileHandle(parts.at(-1), { create: true });
+        // pipeTo closes the writable, which publishes the file.
+        await file.stream().pipeTo(await handle.createWritable());
+        files.push([path, handle]);
+    }
+    return files;
+}
+const inUse = error => error?.name === 'NoModificationAllowedError' || String(error?.message).startsWith('in_use:');
+
 async function launch() {
     // Requested inside the click, before any await. Full screen puts the page edge at the screen
     // edge, so edge scrolling works; the engine keeps drawing its own cursor.
@@ -521,14 +563,16 @@ async function launch() {
         const bar = progress.firstElementChild;
         const total = selection.reduce((sum, [, file]) => sum + file.size, 0) || 1;
         let done = 0;
-        for (const [index, [path, file]] of selection.entries()) {
+        const files = await copyToStorage((index, path, file) => {
             setStatus('busy', 'importing', index + 1, selection.length, path);
-            import_file(path, new Uint8Array(await file.arrayBuffer()));
-            done += file.size;
             bar.style.width = `${(100 * done / total).toFixed(1)}%`;
-        }
+            done += file.size;
+        });
+        bar.style.width = '100%';
+        await mount_retail(files);
         // The engine began fetching its first fonts when it loaded.
         await fonts_ready();
+        set_lock_cursor_override(lockCursor);
         start_game(canvas, show);
         started = true;
         launcher.classList.add('leaving');
@@ -536,7 +580,8 @@ async function launch() {
         canvas.focus();
     } catch (error) {
         setStep(steps.start, 'error');
-        setStatus('err', 'startFailed', String(error));
+        if (inUse(error)) setStatus('err', 'inUse');
+        else setStatus('err', 'startFailed', String(error));
     }
 }
 

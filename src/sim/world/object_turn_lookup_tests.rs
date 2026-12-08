@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// A tank and a power plant of one house on the flat arena.
 fn scene() -> (Simulation, RuleSet, u64, u64) {
@@ -18,7 +19,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     let plant = sim
         .spawn_object("GAPOWR", "Americans", 16, 16, 0, &rules)
         .expect("power plant");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     (sim, rules, tank, plant)
 }
 
@@ -39,10 +40,53 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
         sim.advance_live_object_turn(tank, &rules, &mut techno_ai::ObjectAiCtx::default())
             .unwrap();
     });
+    // An idle tank's turn took 126 lookups when this ceiling was set: the
+    // ground-unit tail asks its category once and skips the aircraft-only
+    // helpers, each of which looked the object up to learn it was no
+    // aircraft. Phobos's shield, passenger and death steps likewise share one
+    // read that says the tank has none of them. A turn may take fewer.
+    assert!(
+        lookups <= 126,
+        "an idle tank's turn took {lookups} lookups, more than its ceiling of 126"
+    );
     assert!(
         hashed <= 8,
         "the id index answered {hashed} of the turn's {lookups} lookups"
     );
+}
+
+/// Walk and Mech have no Drive/Ship slope state, so their Process must not
+/// take the sampler's second entity lookup.
+#[test]
+fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, test_grid};
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::movement::locomotor::LocomotorState;
+
+    for kind in [LocomotorKind::Walk, LocomotorKind::Mech] {
+        let mut sim = Simulation::new();
+        let mut entity = GameEntity::test_default(1, "WALK", "Americans", 0, 0);
+        entity.locomotor = Some(LocomotorState::for_test_kind(kind));
+        sim.substrate.entities.insert(entity);
+        sim.map.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
+            ResolvedTerrainCell::clear_for_test(rx, ry)
+        }));
+        sim.substrate.entities.focus(1);
+
+        let before = sim.substrate.entities.lookups();
+        sample_ground_locomotor_slope(
+            &mut sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+        );
+        assert_eq!(
+            sim.substrate.entities.lookups().0 - before.0,
+            1,
+            "{kind:?} took the Drive/Ship slope sampler"
+        );
+    }
 }
 
 /// A tank's turn writes none of the state only a Building holds, so its
@@ -86,6 +130,10 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 /// (`FootSpeedState::limpeted`) says when to. Tiberian Sun's web timer sits
 /// there too, and a byte in `InfantryRuntime`'s padding says when to read it.
 /// The Wasm module modifier cache is another 8 in the seldom part.
+/// Phobos's object state joined every build with #5835: its shield is one
+/// such pointer, another 8, and its AutoDeath and PassengerDeletion clocks,
+/// pending death, exit-revert latch and placement history are 24 more.
+/// Moving those behind one pointer would change the save layout.
 #[cfg(all(
     target_pointer_width = "64",
     not(any(feature = "phobos", feature = "debug-tools"))
@@ -93,13 +141,15 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 #[test]
 fn the_object_record_stays_under_its_ceiling() {
     use crate::sim::game_entity::{GameEntity, Seldom};
-    let (main, seldom) = (
+    use crate::sim::movement::locomotor::LocomotorState;
+    let (main, seldom, loco) = (
         std::mem::size_of::<GameEntity>(),
         std::mem::size_of::<Seldom>(),
+        std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 1208 && seldom <= 840,
-        "GameEntity is {main} bytes and Seldom {seldom}"
+        main <= 744 && seldom <= 712 && loco <= 96,
+        "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }
 
@@ -114,7 +164,7 @@ struct Heard {
 impl crate::sim::world::SoundBoundary for Heard {
     fn consume(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         _: &RuleSet,
         events: &[crate::sim::world::SimSoundEvent],
     ) {
@@ -127,7 +177,7 @@ impl crate::sim::world::SoundBoundary for Heard {
 
     fn update_looping_sound(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         owner: u64,
         _: crate::sim::anim_class::AnimWorldCoord,
     ) {
@@ -147,11 +197,11 @@ fn a_buildings_turn_keeps_its_deliveries_and_takes_no_foot_tail() {
         let (mut sim, rules, _, plant) = scene();
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(3, 4, Default::default());
-        *sim.smudge_grid = Some(smudges);
+        sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         (sim, rules, plant)
     };
-    let pending = |sim: &mut Simulation| sim.smudge_grid.as_mut().unwrap().drain_dirty();
+    let pending = |sim: &mut Simulation| sim.map.smudge_grid.as_mut().unwrap().drain_dirty();
 
     let (mut ai_only, rules, plant) = prepared();
     let mut heard = Heard::default();
@@ -205,7 +255,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     let man = sim
         .spawn_object("E1", "Americans", 14, 14, 0, &rules)
         .expect("infantryman");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.substrate
         .entities
         .get_mut(man)
@@ -218,7 +268,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     ] {
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(cell.0, cell.1, Default::default());
-        *sim.smudge_grid = Some(smudges);
+        sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         let receipt = sim.commit_fire_visit(
             visit,
@@ -227,7 +277,14 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(!receipt.bridge_state_changed && !receipt.structure_destroyed);
-        assert!(sim.smudge_grid.as_mut().unwrap().drain_dirty().is_empty());
+        assert!(
+            sim.map
+                .smudge_grid
+                .as_mut()
+                .unwrap()
+                .drain_dirty()
+                .is_empty()
+        );
         assert!(sim.dirty_cells.tactical_for_test().contains(&cell));
     }
     let man = sim.substrate.entities.get(man).unwrap();

@@ -276,7 +276,7 @@ fn a_slave_shows_the_load_it_carries() {
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     let slave = sim.spawn_object("SLAV", OWNER, 16, 16, 64, rules).unwrap();
-    assert!(sim.entities().get(slave).unwrap().miner.is_none());
+    assert!(sim.entities().get(slave).unwrap().miner().is_none());
     assert!(sim.apply_command(
         OWNER,
         &Command::Select {
@@ -303,7 +303,7 @@ fn a_slave_shows_the_load_it_carries() {
         let cargo = std::iter::repeat_n(bale(ResourceType::Ore), ore)
             .chain(std::iter::repeat_n(bale(ResourceType::Gem), gems))
             .collect();
-        sim.entity_mut_for_test(slave).unwrap().seldom.slave =
+        *sim.entity_mut_for_test(slave).unwrap().seldom.slave =
             crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         assert_eq!(
             frames(&sim, rules, slave, None),

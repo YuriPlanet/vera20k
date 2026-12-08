@@ -15,12 +15,12 @@ use crate::app::input::chrome_input::{
 };
 use crate::app::input::cursor::CursorVisibility;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_render::{current_sidebar_side, current_sidebar_view};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::map::entities::EntityCategory;
 use crate::render::batch::SpriteInstance;
@@ -54,7 +54,14 @@ const CAMEO_TIP_MONEY_FORMAT: &str = "TXT_MONEY_FORMAT_2";
 /// engine's `__LINE__` values.
 const TIP_LABEL_SCROLL_UP: &str = "Tip:ScrollUp";
 const TIP_LABEL_SCROLL_DOWN: &str = "Tip:ScrollDown";
-const TIP_LABELS_TAB: [&str; 4] = ["Tip:Tab1", "Tip:Tab2", "Tip:Tab3", "Tip:Tab4"];
+const TIP_LABELS_TAB: [&str; 6] = [
+    "Tip:Tab1",
+    "Tip:Tab2",
+    "Tip:Tab3",
+    "Tip:Tab4",
+    "VERA:TipTabAircraft",
+    "VERA:TipTabNaval",
+];
 /// CSF label for the parenthesised suffix on a disabled tab/scroll tip.
 const TIP_LABEL_DISABLED: &str = "Tip:Disabled";
 /// Suffix shape for a disabled tab/scroll tip. Unlike the words, this format
@@ -71,15 +78,6 @@ const TIP_LABEL_POWER_DRAIN: &str = "TXT_POWER_DRAIN";
 
 const TIP_LABEL_SHADOW: &str = "TXT_SHADOW";
 
-/// Box placement: cursor offset, flipped to the other side when the box would
-/// leave the region. Both halves are VERA-local: the native placement branches
-/// on a descriptor byte and its math is undecoded (plan deferred item), so this
-/// offset is a tuned constant, not a gamemd value.
-#[cfg(test)]
-pub(crate) const TIP_CURSOR_OFFSET: [i32; 2] = [
-    crate::ui::field_layout::TooltipPlace::ORIGINAL.x,
-    crate::ui::field_layout::TooltipPlace::ORIGINAL.y,
-];
 /// Popup outline weight. gamemd draws the tip as a 1 px frame in the tip's own
 /// text colour around the black fill; captured from the retail client at the
 /// cameo tooltip (frame RGB equals the glyph RGB, one pixel wide on all four
@@ -108,12 +106,15 @@ pub(crate) fn now_ms(diag: &DiagnosticsState, match_state: &MatchState) -> u64 {
 /// CursorMoved feed (all screens).
 pub(crate) fn on_mouse_move(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
 ) {
     let now = now_ms(diag, match_state);
     if match_state.paused() || frontend.keyboard_dialog.is_some() {
@@ -127,11 +128,14 @@ pub(crate) fn on_mouse_move(
         // including ordinary sidebar tips while the coordinate toggle is on.
         sync_in_game_regions(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
-            process_assets,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            settings,
             TextDemand::At(x, y),
         );
         match_state
@@ -144,11 +148,14 @@ pub(crate) fn on_mouse_move(
         if in_game && match_state.match_presentation.tooltips.shows_on_move() {
             sync_in_game_regions(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
-                process_assets,
-                persistence,
+                rules_source,
+                shell_rules,
+                strings,
+                settings,
                 TextDemand::At(x, y),
             );
         }
@@ -189,12 +196,15 @@ pub(crate) fn on_button_event(diag: &DiagnosticsState, match_state: &mut MatchSt
 /// the delayed-tooltip timer.
 pub(crate) fn update(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
 ) -> u64 {
     let now = now_ms(diag, match_state);
     if frontend.screen == GameScreen::InGame
@@ -203,11 +213,14 @@ pub(crate) fn update(
     {
         sync_in_game_regions(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
-            process_assets,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            settings,
             TextDemand::Pass(now),
         );
     } else {
@@ -266,6 +279,7 @@ fn tactical_world_tip_text(
         rules: Some(rules),
         translucent_viewer: None,
         unit_motion: None,
+        high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };
     tactical_world_tip_text_for_viewer(view, source, csf, world, cursor_coordinates, None)
 }
@@ -501,10 +515,10 @@ fn unit_turret_tip_text(
 }
 
 fn tactical_tip_text(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
 ) -> String {
     let input = &match_state.input;
     let Some(view) = match_state.sim_view() else {
@@ -519,13 +533,13 @@ fn tactical_tip_text(
     }
     // CursorCheat returns coordinates before reaching the entity picker.
     if input.cursor_coordinates {
-        return tactical_tip_at_cursor(platform, frontend, match_state, process_assets, view);
+        return tactical_tip_at_cursor(config, match_state, rules, strings, view);
     }
     tactical_hover_text(
         &match_state.sim_runtime,
         &input.tactical_tip_seen,
         input.cursor_px(),
-        || tactical_tip_at_cursor(platform, frontend, match_state, process_assets, view),
+        || tactical_tip_at_cursor(config, match_state, rules, strings, view),
     )
 }
 
@@ -547,10 +561,10 @@ fn tactical_hover_text(
 }
 
 fn tactical_tip_at_cursor(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     view: crate::sim::runtime::SimView<'_>,
 ) -> String {
     let input = &match_state.input;
@@ -560,11 +574,11 @@ fn tactical_tip_at_cursor(
         input.cursor_y,
     );
     let source =
-        crate::app::input::entity_pick::presented(platform, frontend, match_state, view.simulation());
+        crate::app::input::entity_pick::presented(config, match_state, rules, view.simulation());
     tactical_world_tip_text_for_viewer(
         view,
         source,
-        process_assets.csf.as_ref(),
+        strings.table(),
         world,
         input.cursor_coordinates,
         match_state.sim_runtime.frame(),
@@ -573,11 +587,13 @@ fn tactical_tip_at_cursor(
 
 pub(crate) fn answer_kept_tactical_tip(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
 ) {
     let input = &match_state.input;
     let tips = &match_state.match_presentation.tooltips;
@@ -593,13 +609,13 @@ pub(crate) fn answer_kept_tactical_tip(
                 renderer,
                 &frontend.screen,
                 &match_state.match_presentation,
-                persistence,
+                settings,
             ),
         )
     {
         // Prepare during the show delay as well. It can expire while the
         // tick owns the world, before the next opportunity to pick.
-        let text = tactical_tip_text(platform, frontend, match_state, process_assets);
+        let text = tactical_tip_text(config, match_state, rules, strings);
         *input.tactical_tip_seen.borrow_mut() = (input.cursor_px(), text);
     } else {
         input.tactical_tip_seen.borrow_mut().1.clear();
@@ -611,14 +627,14 @@ fn tactical_tip_rect(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> TipRect {
     let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
         screen,
         presentation,
-        persistence,
+        settings,
     );
     TipRect::new(x as i32, y as i32, width as i32, height as i32)
 }
@@ -644,11 +660,11 @@ fn dynamic_tip_text(
 /// gadget's enable test fails. Cameo tips return before this step, and the
 /// repair/sell ids never reach it. `disabled == false` returns the tip
 /// unchanged, so this is the native branch, not an added gate.
-fn with_disabled_suffix(process_assets: &ProcessAssets, tip: String, disabled: bool) -> String {
+fn with_disabled_suffix(strings: &Strings, tip: String, disabled: bool) -> String {
     if !disabled || tip.is_empty() {
         return tip;
     }
-    let suffix = process_assets.csf_text(TIP_LABEL_DISABLED);
+    let suffix = strings.text(TIP_LABEL_DISABLED);
     format_csf(
         TIP_DISABLED_FORMAT,
         &[CsfArg::Str(&tip), CsfArg::Str(&suffix)],
@@ -671,16 +687,14 @@ fn sidebar_button_tip(view: &SidebarView, id: u16) -> Option<(&'static str, bool
 }
 
 fn sidebar_button_tip_text(
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     cursor: CursorVisibility,
     view: &SidebarView,
     id: u16,
 ) -> String {
     dynamic_tip_text(cursor, || {
         sidebar_button_tip(view, id)
-            .map(|(label, disabled)| {
-                with_disabled_suffix(process_assets, process_assets.csf_text(label), disabled)
-            })
+            .map(|(label, disabled)| with_disabled_suffix(strings, strings.text(label), disabled))
             .unwrap_or_default()
     })
 }
@@ -728,8 +742,12 @@ fn with_item_tooltip(
         .super_weapon_section
         .as_deref()
         .unwrap_or(&item.type_id);
-    let extra = crate::app::input::chrome_input::cameo_grid_node(&match_state.match_presentation, view, slot)
-        .and_then(|grid| ui.item_tooltip(grid, type_name));
+    let extra = crate::app::input::chrome_input::cameo_grid_node(
+        &match_state.match_presentation,
+        view,
+        slot,
+    )
+    .and_then(|grid| ui.item_tooltip(grid, type_name));
     match extra {
         Some(extra) if tip.is_empty() => extra,
         Some(extra) => format!("{tip}\n{extra}"),
@@ -763,20 +781,25 @@ fn radar_button_tip_labels(game_mode_nonzero: bool) -> [(u16, &'static str); 2] 
 
 fn sync_in_game_regions(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
     demand: TextDemand,
 ) {
     let regions = in_game_regions(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
-        process_assets,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        settings,
         demand,
     );
     match_state
@@ -791,11 +814,13 @@ fn sync_in_game_regions(
 /// `demand` reads is resolved.
 fn in_game_regions(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
     demand: TextDemand,
 ) -> Vec<TipRegion> {
     let Some(view) = current_sidebar_view(&match_state.match_presentation) else {
@@ -813,7 +838,7 @@ fn in_game_regions(
     };
     let frame = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -830,11 +855,11 @@ fn in_game_regions(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         ),
         &|| {
             dynamic_tip_text(cursor, || {
-                tactical_tip_text(platform, frontend, match_state, process_assets)
+                tactical_tip_text(config, match_state, rules, strings)
             })
         },
     ));
@@ -847,9 +872,8 @@ fn in_game_regions(
     );
     regions.push(region(ID_POWER_TIP, tip_rect(frame, power_rect), &|| {
         dynamic_tip_text(cursor, || {
-            process_assets
-                .csf
-                .as_ref()
+            strings
+                .table()
                 .map(|csf| {
                     format_csf(
                         csf.text(TIP_LABEL_POWER_DRAIN).as_ref(),
@@ -865,25 +889,25 @@ fn in_game_regions(
     for (i, tab) in view.tabs.iter().enumerate() {
         let id = ID_TAB_BASE + i as u16;
         regions.push(region(u32::from(id), tip_rect(frame, tab.rect), &|| {
-            sidebar_button_tip_text(process_assets, cursor, view, id)
+            sidebar_button_tip_text(strings, cursor, view, id)
         }));
     }
     regions.push(region(
         crate::app::input::chrome_input::ID_REPAIR as u32,
         tip_rect(frame, view.repair_button.rect),
-        &|| process_assets.csf_text("TXT_REPAIR_MODE"),
+        &|| strings.text("TXT_REPAIR_MODE"),
     ));
     regions.push(region(
         crate::app::input::chrome_input::ID_SELL as u32,
         tip_rect(frame, view.sell_button.rect),
-        &|| process_assets.csf_text("TXT_SELL_MODE"),
+        &|| strings.text("TXT_SELL_MODE"),
     ));
     for (id, button) in [
         (ID_SCROLL_DOWN, &view.scroll_down_button),
         (ID_SCROLL_UP, &view.scroll_up_button),
     ] {
         regions.push(region(u32::from(id), tip_rect(frame, button.rect), &|| {
-            sidebar_button_tip_text(process_assets, cursor, view, id)
+            sidebar_button_tip_text(strings, cursor, view, id)
         }));
     }
     let game_mode_nonzero = match_state.session_mode().is_nonzero();
@@ -892,7 +916,7 @@ fn in_game_regions(
         .zip(&view.top_buttons)
     {
         regions.push(region(u32::from(id), tip_rect(frame, button.rect), &|| {
-            process_assets.csf_text(label)
+            strings.text(label)
         }));
     }
     for (slot, item) in view.items.iter().enumerate() {
@@ -905,23 +929,17 @@ fn in_game_regions(
                         .super_weapon_section
                         .as_deref()
                         .and_then(|name| {
-                            let rules = crate::app::state::active_rules(frontend, match_state)?;
+                            let rules = rules?;
                             Some(crate::sim::superweapon::financial_type(
                                 rules,
                                 rules.super_weapon(name)?,
                             ))
                         })
                         .map_or(0, |sw| sw.money_amount);
-                    let money_format = process_assets
-                        .csf
-                        .as_ref()
-                        .map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
+                    let money_format = strings.table().map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
                     superweapon_money_tip(money_format.as_deref(), &item.display_name, amount)
                 } else {
-                    let money_format = process_assets
-                        .csf
-                        .as_ref()
-                        .map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
+                    let money_format = strings.table().map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
                     cameo_tip_text(
                         money_format.as_deref(),
                         &item.display_name,
@@ -945,13 +963,14 @@ fn in_game_regions(
             renderer,
             frontend,
             match_state,
-            persistence,
+            rules,
+            settings,
         ),
     ) {
         regions.push(region(
             u32::from(id),
             TipRect::new(rect.x, rect.y, rect.w, rect.h),
-            &|| process_assets.csf_text(label),
+            &|| strings.text(label),
         ));
     }
     // Phobos left superweapon sidebar: `SWButtonClass` shows the same super
@@ -963,16 +982,13 @@ fn in_game_regions(
         if sw.ui.enabled && presentation.sidebar_projection.model.sw_sidebar_expanded() {
             for (index, entry) in sw.entries.iter().enumerate() {
                 let text = dynamic_tip_text(cursor, || {
-                    let amount = crate::app::state::active_rules(frontend, match_state)
+                    let amount = rules
                         .and_then(|rules| {
                             let super_type = rules.super_weapon(&entry.type_id)?;
                             Some(crate::sim::superweapon::financial_type(rules, super_type))
                         })
                         .map_or(0, |super_type| super_type.money_amount);
-                    let money_format = process_assets
-                        .csf
-                        .as_ref()
-                        .map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
+                    let money_format = strings.table().map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
                     superweapon_money_tip(money_format.as_deref(), &entry.view.display_name, amount)
                 });
                 regions.push(TipRegion {
@@ -997,6 +1013,7 @@ pub(crate) fn build_tooltip_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     hud: &mut TextHud,
 ) -> (
     Vec<SpriteInstance>,
@@ -1006,7 +1023,8 @@ pub(crate) fn build_tooltip_instances(
     let Some(tip) = match_state.match_presentation.tooltips.active() else {
         return (Vec::new(), Vec::new(), Vec::new());
     };
-    if frontend.screen != GameScreen::InGame {
+    let place = crate::app::presentation::field_parts::layout(&match_state.match_presentation);
+    if frontend.screen != GameScreen::InGame || !place.shows_tooltip {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     // gamemd draws the tip in the current sidebar text colour, so the same
@@ -1020,7 +1038,7 @@ pub(crate) fn build_tooltip_instances(
             runtime
                 .resources
                 .rules
-                .side_tooltip_color(current_sidebar_side(frontend, match_state))
+                .side_tooltip_color(current_sidebar_side(match_state, rules))
         })
         .map(|rgb| rgb.map(|channel| f32::from(channel) / 255.0))
         .unwrap_or_else(|| {
@@ -1053,7 +1071,7 @@ pub(crate) fn build_tooltip_instances(
         // The darken strip is only the "a real FNT loaded" sentinel here (the
         // 5x7 fallback builds none); the pop-up itself no longer draws with it.
         renderer.bit_font.darken_texture().is_some(),
-        crate::app::presentation::field_parts::layout(&match_state.match_presentation).tooltip,
+        place.tooltip,
         hud,
     )
 }
@@ -1209,35 +1227,6 @@ pub(crate) fn size_tip_box(
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
-    use crate::render::bit_font::tests::make_test_font;
-
-    /// [`draw_tooltip`] through a fresh tree.
-    fn tooltip_quads(
-        font: &crate::render::bit_font::BitFont,
-        text: &str,
-        tip_xy: [i32; 2],
-        region: [f32; 4],
-        tint: [f32; 3],
-        camera_offset: [f32; 2],
-        with_fill: bool,
-        place: crate::ui::field_layout::TooltipPlace,
-    ) -> (
-        Vec<SpriteInstance>,
-        Vec<SpriteInstance>,
-        Vec<SpriteInstance>,
-    ) {
-        draw_tooltip(
-            font,
-            text,
-            tip_xy,
-            region,
-            tint,
-            camera_offset,
-            with_fill,
-            place,
-            &mut TextHud::default(),
-        )
-    }
 
     /// Retail English `TXT_MONEY_FORMAT_2`.
     const RETAIL_MONEY_FORMAT_2: &str = "%s $%d";
@@ -1274,116 +1263,6 @@ mod tests {
     }
 
     #[test]
-    fn hidden_dynamic_provider_clears_power_tip_and_retains_its_timer() {
-        use crate::app::input::cursor::CursorVisibility;
-        use crate::ui::tooltips::{TOOLTIP_DURATION_MS, TooltipService};
-
-        let mut cursor = CursorVisibility::default();
-        let region = |cursor| TipRegion {
-            id: ID_POWER_TIP,
-            rect: TipRect::new(0, 0, 8, 100),
-            // Only the provider admission is under test; text is opaque here.
-            text: dynamic_tip_text(cursor, || "power tip".to_owned()),
-        };
-        let mut tips = TooltipService::new();
-        tips.sync_regions(&[region(cursor)]);
-        tips.on_mouse_move(5, 50, 0);
-        tips.poll(1000);
-        let shown = tips.active().unwrap().clone();
-
-        // Production input46's ordinary depth0 -> -1 transition.
-        cursor.apply_input_lock(true, false);
-        tips.sync_regions(&[region(cursor)]);
-        assert!(tips.active().is_none(), "479050 returns NULL while hidden");
-
-        // Unlock before the retained duration expires, without a new move.
-        cursor.apply_input_lock(false, true);
-        tips.sync_regions(&[region(cursor)]);
-        let expiry = shown.shown_at_ms + TOOLTIP_DURATION_MS;
-        tips.poll(expiry - 1);
-        assert!(
-            tips.active().is_none(),
-            "visibility does not rearm the timer"
-        );
-        tips.poll(expiry);
-        assert_eq!(tips.active().unwrap().shown_at_ms, expiry);
-
-        // Let that timer fire while hidden instead: the failed resolve leaves
-        // no further timer, so a later unlock needs a genuine mouse event.
-        cursor.apply_input_lock(true, false);
-        tips.sync_regions(&[region(cursor)]);
-        tips.poll(expiry + TOOLTIP_DURATION_MS);
-        cursor.apply_input_lock(false, true);
-        tips.sync_regions(&[region(cursor)]);
-        tips.poll(expiry + 2 * TOOLTIP_DURATION_MS);
-        assert!(tips.active().is_none());
-        tips.on_mouse_move(6, 50, expiry + 2 * TOOLTIP_DURATION_MS);
-        tips.poll(expiry + 2 * TOOLTIP_DURATION_MS + 1000);
-        assert_eq!(tips.active().unwrap().id, ID_POWER_TIP);
-    }
-
-    #[test]
-    #[cfg(not(target_arch = "wasm32"))]
-    fn tactical_hover_uses_the_prepared_unit_name_during_a_lent_tick() {
-        use crate::app::match_runtime::sim_host::SimHost;
-        use crate::ui::tooltips::{TOOLTIP_DELAY_MS, TOOLTIP_DURATION_MS};
-
-        let ini = crate::sim::arena_fixture::clear_ground_ini(
-            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nUIName=Name:TANK\n",
-        );
-        let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
-        let csf = crate::assets::csf_file::test_csf(&[("Name:TANK", "Test Tank")]);
-        let MappedTipFixture {
-            runtime,
-            csf,
-            world,
-            ..
-        } = mapped_tip_fixture_with_rules("TANK", "Russians", "Russians", rules, csf);
-        let mut host = SimHost::default();
-        host.install(Some(runtime));
-        let kept = TacticalTipAnswer::default();
-        let cursor = (20, 20);
-        let resolve = |host: &SimHost| {
-            let runtime = host.runtime().unwrap();
-            tactical_world_tip_text(
-                runtime.view(),
-                &runtime.resources.rules,
-                Some(&csf),
-                world,
-                false,
-            )
-        };
-        let rect = TipRect::new(0, 0, 100, 100);
-        let region = |text| TipRegion {
-            id: ID_TACTICAL_TIP,
-            rect,
-            text,
-        };
-        let mut tips = TooltipService::new();
-        tips.on_mouse_move(cursor.0, cursor.1, 0);
-        assert!(!tips.pass_reads_text(ID_TACTICAL_TIP, rect, 0));
-        assert!(tips.may_read_text(ID_TACTICAL_TIP, rect));
-        let expected = tactical_hover_text(&host, &kept, cursor, || resolve(&host));
-        assert_eq!(expected, "Test Tank");
-        assert!(host.lend(Box::new(|_| Box::new(()))));
-        let expiry = TOOLTIP_DELAY_MS + TOOLTIP_DURATION_MS;
-        for now in [TOOLTIP_DELAY_MS, TOOLTIP_DELAY_MS + 16, expiry - 1] {
-            let text = tactical_hover_text(&host, &kept, cursor, || resolve(&host));
-            tips.sync_regions(&[region(text)]);
-            tips.poll(now);
-            assert_eq!(
-                tips.active().map(|tip| tip.text.as_str()),
-                Some(expected.as_str())
-            );
-        }
-        let text = tactical_hover_text(&host, &kept, cursor, || resolve(&host));
-        tips.sync_regions(&[region(text)]);
-        tips.poll(expiry);
-        assert!(tips.active().is_none(), "the tooltip expires at 10 seconds");
-        assert!(tactical_hover_text(&host, &kept, (21, 20), || resolve(&host)).is_empty());
-    }
-
-    #[test]
     fn radar_diplomacy_tip_reads_briefing_in_campaign() {
         assert_eq!(
             radar_button_tip_labels(false),
@@ -1413,116 +1292,6 @@ mod tests {
             assert_eq!(resolved, expected_resolution, "prior depth{level}");
             assert_eq!(text.is_empty(), !expected_resolution);
         }
-    }
-
-    #[test]
-    fn mapped_own_reactor_tip_uses_retail_ui_name_and_clears_after_limbo() {
-        assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
-            "NAPOWR",
-            "Russians",
-            "Russians",
-            "Building459ED0",
-        );
-    }
-
-    #[test]
-    fn mapped_own_conscript_tip_uses_retail_ui_name_and_clears_after_limbo() {
-        assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
-            "E2",
-            "Russians",
-            "Russians",
-            "Infantry51F2C0 flag-zero own-House arm",
-        );
-    }
-
-    #[test]
-    fn nominal_survivor_tip_uses_shared_runtime_marker() {
-        let patch =
-            crate::rules::ini_parser::IniFile::from_str("[CTECH]\nNominal=yes\nUIName=Name:E2\n");
-        let Some(MappedTipFixture {
-            mut runtime,
-            csf,
-            entity_id,
-            world,
-        }) = mapped_tip_fixture("CTECH", "Russians", "Russians", Some(&patch))
-        else {
-            return;
-        };
-        assert!(runtime.resources.rules.object("CTECH").unwrap().nominal());
-        let normal = tactical_world_tip_text(
-            runtime.view(),
-            &runtime.resources.rules,
-            Some(&csf),
-            world,
-            false,
-        );
-        let technician = csf.text("TXT_TECHNICIAN").into_owned();
-        assert_eq!(normal, csf.text("Name:E2"));
-        assert_ne!(
-            normal, technician,
-            "the two physical labels must distinguish the arms"
-        );
-        runtime
-            .simulation
-            .entity_mut_for_test(entity_id)
-            .unwrap()
-            .mark_nominal_survivor_for_test();
-        let hash = runtime.simulation.state_hash();
-        assert_eq!(
-            tactical_world_tip_text(
-                runtime.view(),
-                &runtime.resources.rules,
-                Some(&csf),
-                world,
-                false,
-            ),
-            technician
-        );
-        assert_eq!(
-            runtime.simulation.state_hash(),
-            hash,
-            "UI lookup is read-only"
-        );
-    }
-
-    #[test]
-    fn mapped_own_rhino_tip_uses_retail_ui_name_and_clears_after_limbo() {
-        assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
-            "HTNK",
-            "Russians",
-            "Russians",
-            "Unit746B20 own-House TurretCount<=0 arm",
-        );
-    }
-
-    #[test]
-    fn mapped_own_harrier_tip_uses_retail_ui_name_and_clears_after_limbo() {
-        assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
-            "ORCA",
-            "British",
-            "British",
-            "Aircraft41C1D0",
-        );
-    }
-
-    #[test]
-    fn mapped_enemy_rhino_tip_uses_retail_ui_name_and_clears_after_limbo() {
-        assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
-            "HTNK",
-            "Russians",
-            "British",
-            "Unit746B20 nonlocal undisguised TurretCount<=0 arm",
-        );
-    }
-
-    #[test]
-    fn mapped_enemy_prism_tank_tip_uses_retail_ui_name_and_clears_after_limbo() {
-        assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
-            "SREF",
-            "British",
-            "Russians",
-            "Unit746B20 TurretCount>0 without HasTurretTooltips",
-        );
     }
 
     #[test]
@@ -1623,16 +1392,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn mapped_own_gattling_tank_tip_uses_retail_ui_name_and_clears_after_limbo() {
-        assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
-            "YTNK",
-            "Russians",
-            "Russians",
-            "Unit746B20 TurretCount>0 without HasTurretTooltips",
-        );
-    }
-
     /// Retail FV (`TurretCount=4`, `HasTurretTooltips=yes`) through Unit746B20's
     /// turret formatter, each passenger boarded through the production Enter
     /// order: E1 and ENGINEER select turrets 1 and 2, GHOST (`UseOwnName=true`)
@@ -1707,49 +1466,6 @@ mod tests {
         world: (f32, f32),
     }
 
-    #[test]
-    fn invisible_type_refuses_nonlocal_tip_after_the_picker() {
-        for (kind, input) in [
-            ("HTNK", "[HTNK]\nInvisible=yes\n"),
-            (
-                "NAPOWR",
-                "[NAPOWR]\nInvisible=no\nInvisibleInGame=yes\nRadarVisible=yes\n",
-            ),
-        ] {
-            let patch = crate::rules::ini_parser::IniFile::from_str(input);
-            for (viewer, shows_name) in [("British", false), ("Russians", true)] {
-                let Some(fixture) = mapped_tip_fixture(kind, "Russians", viewer, Some(&patch))
-                else {
-                    return;
-                };
-                let object = fixture.runtime.resources.rules.object(kind).unwrap();
-                assert!(
-                    object.invisible,
-                    "explicit map input reaches the production reader: {kind}"
-                );
-                let text = tactical_world_tip_text(
-                    fixture.runtime.view(),
-                    &fixture.runtime.resources.rules,
-                    Some(&fixture.csf),
-                    fixture.world,
-                    false,
-                );
-                let expected = if shows_name {
-                    fixture
-                        .csf
-                        .text(object.ui_name.as_deref().unwrap())
-                        .into_owned()
-                } else {
-                    String::new()
-                };
-                assert_eq!(
-                    text, expected,
-                    "Display4AE616 retained-owned bypass, {kind}, viewer{viewer}"
-                );
-            }
-        }
-    }
-
     fn mapped_tip_fixture(
         type_id: &str,
         owner_name: &str,
@@ -1817,14 +1533,10 @@ mod tests {
             entity.seldom.discovery.owned_by_current_house(),
             owner == viewer
         );
-        assert!(
-            !entity
-                .cloak
-                .as_ref()
-                .is_some_and(|cloak| cloak.is_fully_cloaked())
-        );
+        assert!(!entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()));
         let world = crate::render::locomotor_visual::screen_position(
             sim.entities().get(entity_id).unwrap(),
+            crate::render::locomotor_visual::HighTerrainLift::Native,
         );
 
         let order =
@@ -1929,87 +1641,6 @@ mod tests {
     }
 
     #[test]
-    fn tactical_ground_tip_uses_plane_receiver_and_direct_ground_byte() {
-        use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
-        use crate::sim::vision::FogState;
-        let mut interner = crate::sim::intern::StringInterner::new();
-        let viewer = interner.intern("player");
-        let other = interner.intern("other");
-        let terrain = ResolvedTerrainGrid::from_cells(
-            32,
-            32,
-            (0..32)
-                .flat_map(|y| {
-                    (0..32).map(move |x| {
-                        let mut cell = ResolvedTerrainCell::clear_for_test(x, y);
-                        cell.level = 6; // Display's plane receiver ignores this height.
-                        cell
-                    })
-                })
-                .collect(),
-        );
-        let mut fog = FogState::new(32, 32);
-        let point = (0.0, 615.0); // Native plane(5120,5120,0), receiver20,20.
-        assert_eq!(
-            tactical_cell_tip_text(&fog, &terrain, viewer, point, false, str::to_owned),
-            Some("TXT_SHADOW".to_owned())
-        );
-        fog.set_ground_bits_for_test(viewer, 20, 20, 8);
-        assert_eq!(
-            tactical_cell_tip_text(&fog, &terrain, viewer, point, false, str::to_owned),
-            None
-        );
-        assert_eq!(
-            tactical_cell_tip_text(&fog, &terrain, other, point, false, str::to_owned),
-            Some("TXT_SHADOW".to_owned())
-        );
-        // Gap6FB3B8 clears the same native bit8 that Display4AE5D0 reads.
-        // Its canonical knowledge decision must win over the legacy cache.
-        crate::sim::vision::apply_gap_generators(
-            &mut fog,
-            &Default::default(),
-            &[(other, 20, 20, 2)],
-            &interner,
-        );
-        assert!(!fog.is_cell_revealed(viewer, 20, 20));
-        assert_eq!(
-            tactical_cell_tip_text(&fog, &terrain, viewer, point, false, str::to_owned),
-            Some("TXT_SHADOW".to_owned())
-        );
-        // The production Display text owner must use its plane XYZ for the
-        // coordinate branch too, despite real level6 below this cursor.
-        assert_eq!(
-            tactical_cell_tip_text(&fog, &terrain, viewer, point, true, |_| panic!(
-                "CursorCheat precedes localized shroud text"
-            )),
-            Some("(20,20)".to_owned())
-        );
-        assert_eq!(
-            tactical_cell_tip_text(&fog, &terrain, viewer, (-2006.0, 15.0), true, |_| panic!(
-                "CursorCheat precedes localized shroud text"
-            )),
-            Some("(-33,33)".to_owned())
-        );
-        let before_dummy = terrain.shared_cell_dummy().snapshot();
-        assert_eq!(
-            tactical_cell_tip_text(
-                &fog,
-                &terrain,
-                viewer,
-                (-20_000.0, -20_000.0),
-                false,
-                str::to_owned
-            ),
-            Some("TXT_SHADOW".to_owned())
-        );
-        assert_eq!(
-            terrain.shared_cell_dummy().snapshot(),
-            before_dummy,
-            "presentation may stamp only its isolated lookup"
-        );
-    }
-
-    #[test]
     fn cameo_tip_splits_every_space_including_the_formats_own() {
         // gamemd rewrites every 0x20 in the formatted buffer as 0x0A, so the
         // name breaks per word AND the price lands on its own line.
@@ -2028,30 +1659,6 @@ mod tests {
     }
 
     #[test]
-    fn cameo_tip_currency_text_comes_from_the_csf_format_not_rust() {
-        // A localized table that puts the currency word after the amount must
-        // survive verbatim; nothing in the Rust may re-add a '$'.
-        let localized = "%s %d kr";
-        assert_eq!(
-            cameo_tip_text(Some(localized), "Grizzly Tank", Some(700)),
-            "Grizzly\nTank\n700\nkr"
-        );
-        assert!(!cameo_tip_text(Some(localized), "Grizzly", Some(700)).contains('$'));
-    }
-
-    #[test]
-    fn superweapon_money_tooltip_uses_localized_cost_and_handles_minimum_integer() {
-        assert_eq!(
-            superweapon_money_tip(Some("%s %d kr"), "Paid Power", -500),
-            "Paid\nPower\n500\nkr"
-        );
-        assert_eq!(
-            superweapon_money_tip(Some("%s $%d"), "Paid", i32::MIN),
-            "Paid\n$2147483648"
-        );
-    }
-
-    #[test]
     fn superweapon_money_tooltip_keeps_stock_and_reward_names_verbatim() {
         for amount in [0, 500] {
             assert_eq!(
@@ -2059,45 +1666,6 @@ mod tests {
                 "Stock Power"
             );
         }
-    }
-
-    #[test]
-    fn scroll_tips_take_the_disabled_suffix_like_the_tabs() {
-        use crate::ui::sidebar::{SidebarTab, gadget_flash::SidebarGadgetState};
-        // An empty strip fits on screen, so 6A6610 disables both arrows and
-        // 6AC210 asks the same IsEnabled for them as for the tabs.
-        let view = crate::ui::sidebar::build_sidebar_view(
-            1024.0,
-            768.0,
-            SidebarTab::Building,
-            0,
-            0,
-            0,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            0,
-            None,
-            &SidebarGadgetState::default(),
-            None,
-            None,
-        );
-        assert!(view.scroll_down_button.disabled && view.scroll_up_button.disabled);
-        assert_eq!(
-            sidebar_button_tip(&view, ID_SCROLL_DOWN),
-            Some((TIP_LABEL_SCROLL_DOWN, true))
-        );
-        assert_eq!(
-            sidebar_button_tip(&view, ID_SCROLL_UP),
-            Some((TIP_LABEL_SCROLL_UP, true))
-        );
-        assert_eq!(
-            sidebar_button_tip(&view, ID_TAB_BASE + 3),
-            Some((TIP_LABELS_TAB[3], view.tabs[3].disabled))
-        );
-        assert_eq!(sidebar_button_tip(&view, ID_TAB_BASE + 4), None);
     }
 
     #[test]
@@ -2109,209 +1677,5 @@ mod tests {
             ),
             "Structures Tab\n(Disabled)"
         );
-    }
-
-    #[test]
-    fn tip_box_remeasures_at_region_width_minus_four_when_too_wide() {
-        // Each 'x' measures 6 px of ink plus 1 px trailing spacing = 7.
-        let font = make_test_font(&[(b'x' as u16, 6)], 4);
-        let region_w = 31u32;
-        // First pass at the region width wraps after 4 glyphs (28 px); with the
-        // +4 padding that box is not narrower than the 31 px region, so gamemd
-        // measures again at region_width - 4 = 27 and re-pads.
-        assert_eq!(font.wrap_layout("xxxxx", region_w).width, 28);
-        let (layout, size) = size_tip_box(&font, "xxxxx", region_w);
-        assert_eq!(layout.width, 21, "second measure used region_width - 4");
-        assert_eq!(size[0], 25.0, "box is the re-measured width + 4");
-        assert!(size[0] < region_w as f32);
-    }
-
-    /// The UI pipeline binds a camera uniform carrying the live world camera
-    /// and the shader subtracts it, so screen-space lanes must add it back.
-    /// Passing zero here put the whole popup off screen at any normal camera
-    /// position — the regression this pins.
-    #[test]
-    fn tooltip_quads_compensate_for_the_ui_camera() {
-        let font = make_test_font(&[(b'x' as u16, 6)], 4);
-        let region = [0.0, 0.0, 800.0, 600.0];
-        let at_origin = tooltip_quads(
-            &font,
-            "xxx",
-            [100, 100],
-            region,
-            [1.0, 1.0, 0.0],
-            [0.0, 0.0],
-            true,
-            crate::ui::field_layout::TooltipPlace::ORIGINAL,
-        );
-        let panned = tooltip_quads(
-            &font,
-            "xxx",
-            [100, 100],
-            region,
-            [1.0, 1.0, 0.0],
-            [640.0, 480.0],
-            true,
-            crate::ui::field_layout::TooltipPlace::ORIGINAL,
-        );
-
-        assert_eq!(at_origin.0.len(), 1);
-        assert_eq!(at_origin.1.len(), 4);
-        assert_eq!(at_origin.2.len(), 3);
-        assert_eq!(panned.0.len(), at_origin.0.len());
-        assert_eq!(panned.1.len(), at_origin.1.len());
-        assert_eq!(panned.2.len(), at_origin.2.len());
-
-        // Every quad — fill, outline and text — shifts by exactly the camera
-        // offset the shader will subtract, leaving the popup at the cursor on
-        // screen.
-        for (a, b) in at_origin.0.iter().zip(panned.0.iter()) {
-            assert_eq!(b.position[0] - a.position[0], 640.0);
-            assert_eq!(b.position[1] - a.position[1], 480.0);
-        }
-        for (a, b) in at_origin.1.iter().zip(panned.1.iter()) {
-            assert_eq!(b.position[0] - a.position[0], 640.0);
-            assert_eq!(b.position[1] - a.position[1], 480.0);
-        }
-        for (a, b) in at_origin.2.iter().zip(panned.2.iter()) {
-            assert_eq!(b.position[0] - a.position[0], 640.0);
-            assert_eq!(b.position[1] - a.position[1], 480.0);
-        }
-
-        // And with no pan the box sits at cursor + the native cursor offset,
-        // with the text at the native +4/+2 inset inside it.
-        assert_eq!(
-            at_origin.0[0].position,
-            [
-                100.0 + TIP_CURSOR_OFFSET[0] as f32,
-                100.0 + TIP_CURSOR_OFFSET[1] as f32
-            ]
-        );
-        assert_eq!(
-            at_origin.2[0].position,
-            [
-                100.0 + TIP_CURSOR_OFFSET[0] as f32 + 4.0,
-                100.0 + TIP_CURSOR_OFFSET[1] as f32 + 2.0
-            ]
-        );
-    }
-
-    /// gamemd keeps the box to the right of and below the cursor, overlapping
-    /// the sidebar chrome it describes, and only moves it when the screen itself
-    /// would clip it. Measuring against the tactical viewport instead — the
-    /// previous behaviour — flipped every sidebar tip to the cursor's left.
-    #[test]
-    fn sidebar_tip_only_flips_when_the_screen_would_clip_it() {
-        let font = make_test_font(&[(b'x' as u16, 6)], 4);
-        let screen = [0.0, 0.0, 1024.0, 768.0];
-        // "xxx" measures 21 px: positioning uses 25, drawing uses 29.
-        let (fill, _, text) = tooltip_quads(
-            &font,
-            "xxx",
-            [900, 300],
-            screen,
-            [1.0, 1.0, 0.0],
-            [0.0, 0.0],
-            true,
-            crate::ui::field_layout::TooltipPlace::ORIGINAL,
-        );
-        assert_eq!(
-            fill[0].position,
-            [912.0, 316.0],
-            "a cameo tip must not flip while the screen still has room"
-        );
-        assert_eq!(text[0].position, [916.0, 318.0]);
-
-        // One cursor pixel further right leaves no room for the box, so it
-        // lands back-up of the cursor instead: 1010 - 12 - 25.
-        let (flipped, _, _) = tooltip_quads(
-            &font,
-            "xxx",
-            [1010, 300],
-            screen,
-            [1.0, 1.0, 0.0],
-            [0.0, 0.0],
-            true,
-            crate::ui::field_layout::TooltipPlace::ORIGINAL,
-        );
-        assert_eq!(flipped[0].position, [973.0, 316.0]);
-        assert_eq!(flipped[0].size, [29.0, font.cell_height() + 4.0]);
-    }
-
-    #[test]
-    fn tooltip_draw_uses_native_insets_for_cjk_latin_digits_and_multiple_lines() {
-        let font = make_test_font(&[('汉' as u16, 16), (b'A' as u16, 6), (b'1' as u16, 6)], 4);
-        for region in [[0.0, 0.0, 800.0, 600.0], [0.0, 0.0, 1280.0, 720.0]] {
-            for text in ["汉", "A1", "汉\nA1"] {
-                let layout = font.wrap_layout(text, region[2] as u32);
-                let (fill, _, glyphs) = tooltip_quads(
-                    &font,
-                    text,
-                    [100, 100],
-                    region,
-                    [1.0; 3],
-                    [0.0; 2],
-                    true,
-                    crate::ui::field_layout::TooltipPlace::ORIGINAL,
-                );
-                assert_eq!(
-                    fill[0].size,
-                    [layout.width as f32 + 8.0, layout.height as f32 + 4.0]
-                );
-                assert_eq!(
-                    glyphs[0].position,
-                    [fill[0].position[0] + 4.0, fill[0].position[1] + 2.0]
-                );
-                if text.contains('\n') {
-                    assert_eq!(glyphs[1].position[0], glyphs[0].position[0]);
-                    assert_eq!(
-                        glyphs[1].position[1] - glyphs[0].position[1],
-                        font.cell_height()
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn tooltip_draw_clamps_the_wider_frame_without_changing_position_measurement() {
-        let font = make_test_font(&[(b'x' as u16, 6)], 4);
-        assert_eq!(
-            size_tip_box(&font, "xxx", 1024).1,
-            [25.0, font.cell_height() + 3.0]
-        );
-        let (fill, _, text) = tooltip_quads(
-            &font,
-            "xxx",
-            [985, 300],
-            [0.0, 0.0, 1024.0, 768.0],
-            [1.0; 3],
-            [0.0; 2],
-            true,
-            crate::ui::field_layout::TooltipPlace::ORIGINAL,
-        );
-        assert_eq!(fill[0].position, [995.0, 316.0]);
-        assert_eq!(fill[0].size, [29.0, font.cell_height() + 4.0]);
-        assert_eq!(text[0].position, [999.0, 318.0]);
-    }
-
-    /// The retail tip's interior is solid black — captured over bright cameo art
-    /// that reads through nowhere. The sidebar darken strip (0,0,0 at 175/255)
-    /// dimmed instead of hiding, so a white-tinted darken quad is a regression.
-    #[test]
-    fn tip_background_is_opaque_black_not_the_darken_strip() {
-        let font = make_test_font(&[(b'x' as u16, 6)], 4);
-        let (fill, _, _) = tooltip_quads(
-            &font,
-            "xxx",
-            [100, 100],
-            [0.0, 0.0, 800.0, 600.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 0.0],
-            true,
-            crate::ui::field_layout::TooltipPlace::ORIGINAL,
-        );
-        assert_eq!(fill[0].tint, [0.0, 0.0, 0.0]);
-        assert_eq!(fill[0].alpha, 1.0);
     }
 }

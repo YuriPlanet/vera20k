@@ -45,7 +45,7 @@ impl BuildingLightRules {
     }
 
     /// Call only for a reached, exact-case BuildingType Rules section.
-    pub(crate) fn read_pass(&mut self, section: &IniSection) {
+    pub fn read_pass(&mut self, section: &IniSection) {
         self.visibility_leptons = section.read_int("LightVisibility", self.visibility_leptons);
         self.intensity_units = read_units(section, "LightIntensity", self.intensity_units);
         for (field, key) in
@@ -172,6 +172,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_sound_only_map_pass_clears_only_the_overridden_lamps() {
         let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
             return;

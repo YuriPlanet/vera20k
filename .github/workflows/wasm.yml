@@ -3,7 +3,7 @@ name: WebAssembly
 # An independent fourth build option, run by hand like the desktop workflows:
 # no pull request starts it. Before a change to a file holding a browser switch
 # (`feature = "wasm"` or `target_arch = "wasm32"`), run the wasm check in
-# docs/wasm.md#checks locally.
+# docs/en/wasm.md#checks locally.
 on:
   workflow_dispatch:
 

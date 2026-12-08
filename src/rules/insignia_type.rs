@@ -67,7 +67,7 @@ impl InsigniaTypeCatalog {
     /// Read one reached Rules pass: the pass's `[InsigniaTypes]` list appends
     /// entries, then every retained entry re-reads its own section.
     #[cfg(feature = "phobos")]
-    pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
+    pub fn apply_pass(&mut self, pass: &IniFile) {
         if let Some(list) = pass.section("InsigniaTypes") {
             // Phobos Enumerable::LoadFromINIList reads each physical key
             // through ReadString with Phobos::readBuffer[2048] before lookup.
@@ -263,7 +263,7 @@ impl PhobosInsignia {
     /// are the type's `WeaponCount=` and `Gunner=` after the native reads on
     /// this pass.
     #[cfg(feature = "phobos")]
-    pub(crate) fn apply_pass(
+    pub fn apply_pass(
         &mut self,
         raw: &IniSection,
         catalog: Option<&InsigniaTypeCatalog>,
@@ -482,7 +482,7 @@ impl Default for AresInsignia {
 }
 
 impl AresInsignia {
-    pub(crate) fn apply_pass(&mut self, raw: &IniSection) {
+    pub fn apply_pass(&mut self, raw: &IniSection) {
         read_insignia_images(raw, &mut self.images, "Insignia", ares_insignia_image);
         self.frames = read_insignia_frames(raw, self.frames, "InsigniaFrame");
         self.show_enemy = raw.read_ares_nullable_bool("Insignia.ShowEnemy", self.show_enemy);

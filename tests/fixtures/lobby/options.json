@@ -1,5 +1,5 @@
 {
-  "about": "The options a host's game sends (`options`, docs/lobby-protocol.md) for rooms at the limits the game reaches, keyed by room. The game's test in src/app/shell_wol/live_service/wire.rs writes this file; a lobby accepts each room.",
+  "about": "The options a host's game sends (`options`, docs/en/lobby-protocol.md) for rooms at the limits the game reaches, keyed by room. The game's test in src/app/shell_wol/live_service/wire.rs writes this file; a lobby accepts each room.",
   "rooms": {
     "cooperative": {
       "cooperative_campaign": "C0,0,0,0,0,0,0,0,0,0,0,0,1,2,-1,Player0,Player1",
@@ -772,6 +772,7 @@
           },
           "mcv_redeploy": true,
           "multi_engineer": false,
+          "no_harvester_auto_attack": true,
           "queue": [
             "Player28",
             "Player29"

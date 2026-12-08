@@ -210,7 +210,10 @@ mod tests {
                 .spawn_object("NAPOWR", "Russians", 16, 12, 0, rules)
                 .unwrap();
             let facing = fire_coord::building_direction_to(
-                &sim,
+                sim.entities(),
+                sim.interner(),
+                sim.terrain_objects(),
+                sim.resolved_terrain(),
                 rules,
                 sim.entities().get(gun).unwrap(),
                 TargetKind::Entity(target),

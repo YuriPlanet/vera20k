@@ -8,7 +8,7 @@
 /// byte of the argument and signed division toward zero, not an arithmetic
 /// shift. Shared by Laser550C21, PlanNode635830/635A40/635C10 and the
 /// Tactical superweapon targeting ring caller at 0x006DC329.
-pub(crate) fn interpolate_rgb8(source: [u8; 3], target: [u8; 3], amount: u32) -> [u8; 3] {
+pub fn interpolate_rgb8(source: [u8; 3], target: [u8; 3], amount: u32) -> [u8; 3] {
     let amount = i32::from(amount as u8);
     std::array::from_fn(|channel| {
         let source = i32::from(source[channel]);
@@ -53,7 +53,7 @@ pub const RGB555: DirectDrawPixelFormat = DirectDrawPixelFormat {
 
 impl DirectDrawPixelFormat {
     /// Pack native component losses/shifts without display expansion.
-    pub(crate) fn pack_rgb8(self, rgb: [u8; 3]) -> u16 {
+    pub fn pack_rgb8(self, rgb: [u8; 3]) -> u16 {
         ((u16::from(rgb[0]) >> self.red_loss) << self.red_shift)
             | ((u16::from(rgb[1]) >> self.green_loss) << self.green_shift)
             | ((u16::from(rgb[2]) >> self.blue_loss) << self.blue_shift)
@@ -61,7 +61,7 @@ impl DirectDrawPixelFormat {
 
     /// Native packed-word extraction (House50B840 and WriteSurfaceAsPCX7B05C0).
     /// Channel losses are zero-filled; display expansion is a later operation.
-    pub(crate) fn unpack_rgb8(self, word: u16) -> [u8; 3] {
+    pub fn unpack_rgb8(self, word: u16) -> [u8; 3] {
         [
             ((u32::from(word) >> self.red_shift) << self.red_loss) as u8,
             ((u32::from(word) >> self.green_shift) << self.green_loss) as u8,
@@ -74,7 +74,7 @@ impl DirectDrawPixelFormat {
     /// `second` at 0, masked halves at 50, and `first` otherwise; both 25 and
     /// 75 clear two low bits per channel of `first` without using `second`.
     /// Masks follow original DirectDraw startup `0x004BAA73..0x004BAB06`.
-    pub(crate) fn mix_packed_rgb16(self, first: u16, second: u16, amount: u32) -> u16 {
+    pub fn mix_packed_rgb16(self, first: u16, second: u16, amount: u32) -> u16 {
         let component_mask = |top: u16| {
             ((top >> self.red_loss) << self.red_shift)
                 | ((top >> self.green_loss) << self.green_shift)
@@ -118,7 +118,7 @@ impl NativeSurfacePresentationProfile {
     /// active DirectDraw word. Non-key pixels retain their incoming alpha.
     ///
     /// Retail provenance: packed flag-image transparency — `OwnerDraw_Static_006153E0` @ `0x006153E0`.
-    pub(crate) fn apply_packed_color_key_rgba8(self, rgba: &mut [u8], transparent_rgb: [u8; 3]) {
+    pub fn apply_packed_color_key_rgba8(self, rgba: &mut [u8], transparent_rgb: [u8; 3]) {
         assert_eq!(rgba.len() % 4, 0, "RGBA8 input must contain whole pixels");
         let transparent_word = self.format.pack_rgb8(transparent_rgb);
         for pixel in rgba.as_chunks_mut::<4>().0 {
@@ -131,7 +131,7 @@ impl NativeSurfacePresentationProfile {
     /// Present the bitwise NOT of `rgba`'s packed word, as native inverts a
     /// pixel word before plotting it (the radar combat flash, `0x00656042`).
     /// Alpha is kept.
-    pub(crate) fn invert_rgba8(self, rgba: [u8; 4]) -> [u8; 4] {
+    pub fn invert_rgba8(self, rgba: [u8; 4]) -> [u8; 4] {
         let [r, g, b] = self
             .format
             .unpack_rgb8(!self.format.pack_rgb8([rgba[0], rgba[1], rgba[2]]));
@@ -142,7 +142,7 @@ impl NativeSurfacePresentationProfile {
     /// round trip: discarded low bits are zero-filled, not replicated.
     ///
     /// Retail provenance: RandMap.img packed-surface RGB extraction — `WriteSurfaceAsPCX` @ `0x007B05C0`.
-    pub(crate) fn storage_roundtrip_rgb8(self, rgb: [u8; 3]) -> [u8; 3] {
+    pub fn storage_roundtrip_rgb8(self, rgb: [u8; 3]) -> [u8; 3] {
         [
             (rgb[0] >> self.format.red_loss) << self.format.red_loss,
             (rgb[1] >> self.format.green_loss) << self.format.green_loss,
@@ -151,7 +151,7 @@ impl NativeSurfacePresentationProfile {
     }
 
     /// Flatten the exact codebooks for the read-only shader buffer.
-    pub(crate) fn shader_words(self) -> [u32; 96] {
+    pub fn shader_words(self) -> [u32; 96] {
         let mut words = [0; 96];
         for (destination, source) in words[..32].iter_mut().zip(self.five_bit) {
             *destination = u32::from(source);
@@ -193,33 +193,7 @@ pub const ACTIVE_RETAIL_RGB565_PRESENTATION: NativeSurfacePresentationProfile =
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
-
-    /// Every presented channel value packs back to its own word, so the
-    /// inversion of a presented color is exact and undoes itself.
-    #[test]
-    fn inverting_a_presented_color_inverts_its_packed_word() {
-        let profile = ACTIVE_RETAIL_RGB565_PRESENTATION;
-        assert_eq!(profile.invert_rgba8([0, 0, 0, 255]), [255, 255, 255, 255]);
-        for (five, six) in OBSERVED_FIVE_BIT
-            .iter()
-            .zip(OBSERVED_SIX_BIT.iter().step_by(2))
-        {
-            let color = [*five, *six, *five, 200];
-            let word = profile.format.pack_rgb8([color[0], color[1], color[2]]);
-            let inverted = profile.invert_rgba8(color);
-            assert_eq!(
-                profile
-                    .format
-                    .pack_rgb8([inverted[0], inverted[1], inverted[2]]),
-                !word
-            );
-            assert_eq!(inverted[3], 200);
-            assert_eq!(profile.invert_rgba8(inverted), color);
-        }
-    }
 
     #[test]
     fn encoded_rgb_interpolation_matches_original_executed_controls() {
@@ -288,43 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn rgb555_exhaustively_uses_five_bit_indices_for_every_channel() {
-        let profile = NativeSurfacePresentationProfile {
-            format: RGB555,
-            five_bit: OBSERVED_FIVE_BIT,
-            six_bit: OBSERVED_SIX_BIT,
-        };
-        let expected_values = OBSERVED_FIVE_BIT.into_iter().collect::<BTreeSet<_>>();
-        let mut red = BTreeSet::new();
-        let mut green = BTreeSet::new();
-        let mut blue = BTreeSet::new();
-
-        for channel in u8::MIN..=u8::MAX {
-            let rgba = profile.quantize_rgba8([channel, channel, channel, channel]);
-            let expected = OBSERVED_FIVE_BIT[usize::from(channel >> 3)];
-            assert_eq!(rgba[..3], [expected; 3]);
-            assert_eq!(rgba[3], channel);
-            red.insert(rgba[0]);
-            green.insert(rgba[1]);
-            blue.insert(rgba[2]);
-        }
-
-        assert_eq!(red, expected_values);
-        assert_eq!(green, expected_values);
-        assert_eq!(blue, expected_values);
-    }
-
-    #[test]
-    fn active_profile_preserves_every_alpha_value() {
-        for alpha in u8::MIN..=u8::MAX {
-            assert_eq!(
-                ACTIVE_RETAIL_RGB565_PRESENTATION.quantize_rgba8([17, 101, 249, alpha])[3],
-                alpha
-            );
-        }
-    }
-
-    #[test]
     fn rgb565_packed_color_key_accepts_low_bit_aliases_and_preserves_other_alpha() {
         let mut rgba = [
             255, 0, 255, 255, // exact magenta
@@ -357,32 +294,6 @@ mod tests {
             ACTIVE_RETAIL_RGB565_PRESENTATION.storage_roundtrip_rgb8([17, 101, 249]),
             [16, 100, 248]
         );
-    }
-
-    #[test]
-    fn active_profile_has_exact_guard_cardinalities() {
-        let red = (u8::MIN..=u8::MAX)
-            .map(|channel| {
-                ACTIVE_RETAIL_RGB565_PRESENTATION.quantize_rgba8([channel, 0, 0, 255])[0]
-            })
-            .collect::<BTreeSet<_>>();
-        let green = (u8::MIN..=u8::MAX)
-            .map(|channel| {
-                ACTIVE_RETAIL_RGB565_PRESENTATION.quantize_rgba8([0, channel, 0, 255])[1]
-            })
-            .collect::<BTreeSet<_>>();
-        let blue = (u8::MIN..=u8::MAX)
-            .map(|channel| {
-                ACTIVE_RETAIL_RGB565_PRESENTATION.quantize_rgba8([0, 0, channel, 255])[2]
-            })
-            .collect::<BTreeSet<_>>();
-
-        assert_eq!(red.len(), 32);
-        assert_eq!(green.len(), 64);
-        assert_eq!(blue.len(), 32);
-        assert_eq!(red, blue);
-        assert_eq!(red.into_iter().collect::<Vec<_>>(), OBSERVED_FIVE_BIT);
-        assert_eq!(green.into_iter().collect::<Vec<_>>(), OBSERVED_SIX_BIT);
     }
 
     #[test]

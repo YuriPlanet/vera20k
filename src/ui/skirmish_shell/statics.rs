@@ -20,14 +20,14 @@ use crate::ui::shell::static_reveal::{
 };
 
 /// Game type `0x6EC` and map name `0x5A8` (the executed getters).
-pub(crate) const MAP_STATIC_KIND1: Kind1Params = Kind1Params {
+pub const MAP_STATIC_KIND1: Kind1Params = Kind1Params {
     interval: Duration::from_millis(30),
     step: 1,
     range: 8,
 };
 
 #[derive(Debug, Clone)]
-pub(crate) struct SkirmishStatics {
+pub struct SkirmishStatics {
     /// Heading and status line; the status line holds the last hover help.
     dialog: DialogStatics,
     game_type: PresentedKind1Static,
@@ -36,7 +36,7 @@ pub(crate) struct SkirmishStatics {
 
 /// Every static in one recomposition; `None` where nothing paints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SkirmishStaticsPaint<'a> {
+pub struct SkirmishStaticsPaint<'a> {
     pub heading: Option<StaticPaint<'a>>,
     pub game_type: Option<StaticPaint<'a>>,
     pub map_label: Option<StaticPaint<'a>>,
@@ -56,13 +56,13 @@ impl Default for SkirmishStatics {
 impl SkirmishStatics {
     /// A new `0x102` instance: hidden, no text (the status line's template
     /// text is `GUI:Blank`).
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         *self = Self::default();
     }
 
     /// The SHOW completion with the texts the dialog holds (`0x4B2`, then
     /// `0x4EE` to each static).
-    pub(crate) fn show(&mut self, heading: &str, game_type: &str, map_label: &str, now: Instant) {
+    pub fn show(&mut self, heading: &str, game_type: &str, map_label: &str, now: Instant) {
         self.game_type.set_text(game_type, now);
         self.map_label.set_text(map_label, now);
         self.dialog.show(heading, now);
@@ -71,20 +71,20 @@ impl SkirmishStatics {
     }
 
     /// Shared setup pages replace map/mode strings without replaying SHOW.
-    pub(crate) fn set_map_labels(&mut self, game_type: &str, map_label: &str, now: Instant) {
+    pub fn set_map_labels(&mut self, game_type: &str, map_label: &str, now: Instant) {
         self.game_type.set_text(game_type, now);
         self.map_label.set_text(map_label, now);
     }
 
     /// A hover message to the status line ([`DialogStatics::hover`]).
-    pub(crate) fn hover(&mut self, help: &str, now: Instant) -> bool {
+    pub fn hover(&mut self, help: &str, now: Instant) -> bool {
         self.dialog.hover(help, now)
     }
 
     /// Every static for this recomposition; the frame loop commits them
     /// after present. While a slide runs it blits over the right panel's
     /// three, and the status line gets no timer ([`DialogStatics::paint`]).
-    pub(crate) fn paint(&mut self, now: Instant, sliding: bool) -> SkirmishStaticsPaint<'_> {
+    pub fn paint(&mut self, now: Instant, sliding: bool) -> SkirmishStaticsPaint<'_> {
         let DialogStaticsPaint {
             heading,
             status_line,
@@ -106,7 +106,7 @@ impl SkirmishStatics {
     }
 
     /// Returns whether the presented frame showed a new status-line step.
-    pub(crate) fn commit_presented(&mut self) -> bool {
+    pub fn commit_presented(&mut self) -> bool {
         let status_step = self.dialog.commit_presented();
         self.game_type.commit_presented();
         self.map_label.commit_presented();
@@ -114,7 +114,7 @@ impl SkirmishStatics {
     }
 
     /// Every reveal ran to completion and its last paint is on screen.
-    pub(crate) fn is_terminal(&self) -> bool {
+    pub fn is_terminal(&self) -> bool {
         self.dialog.is_terminal() && self.game_type.is_terminal() && self.map_label.is_terminal()
     }
 }

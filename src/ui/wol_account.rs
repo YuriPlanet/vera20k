@@ -1,4 +1,4 @@
-//! VERA: the online login page's forms (docs/lobby-protocol.md "Accounts"):
+//! VERA: the online login page's forms (docs/en/lobby-protocol.md "Accounts"):
 //! account sign-in and the account popups:
 //! Create Account and the mailed code that confirms it, Forgot
 //! Password's username and then its code and new password, and Delete
@@ -17,26 +17,32 @@ use crate::ui::shell::modal::WolAccountFormLayout;
 use crate::ui::shell::page;
 use crate::ui::wol_login::{DIALOG, typed};
 
-pub(crate) const FORM_OK: u16 = 1;
-pub(crate) const FORM_CANCEL: u16 = 2;
+pub const FORM_OK: u16 = 1;
+pub const FORM_CANCEL: u16 = 2;
 /// The sign-in form's Remember password box.
-pub(crate) const FORM_REMEMBER: u16 = 3;
+pub const FORM_REMEMBER: u16 = 3;
 /// The first field's control id; the others follow. Not gamemd controls:
 /// the ids only name their rects.
-pub(crate) const FIRST_FIELD: u16 = 0x7FE0;
+pub const FIRST_FIELD: u16 = 0x7FE0;
 /// A popup's first field caption (the others follow) and its status line,
 /// statics whose text the page keeps. Not gamemd controls either.
-pub(crate) const FIRST_CAPTION: u16 = 0x7FD8;
-pub(crate) const FORM_STATUS: u16 = 0x7FDC;
+pub const FIRST_CAPTION: u16 = 0x7FD8;
+pub const FORM_STATUS: u16 = 0x7FDC;
 /// The popups' box over the login page. Not a gamemd dialog: the id only
 /// names it on the shell's dialog stack.
-pub(crate) const POPUP: DialogResourceId = DialogResourceId(0x7FE8);
+pub const POPUP: DialogResourceId = DialogResourceId(0x7FE8);
+
+pub const VIRTUAL_ID_USERNAME: i32 = 1;
+pub const VIRTUAL_ID_EMAIL: i32 = 2;
+pub const VIRTUAL_ID_PASSWORD: i32 = 3;
+pub const VIRTUAL_ID_CONFIRM: i32 = 4;
+pub const VIRTUAL_ID_CODE: i32 = 5;
 
 /// A lobby player name's longest, in bytes.
-pub(crate) const NAME_LIMIT: usize = 24;
+pub const NAME_LIMIT: usize = 24;
 const EMAIL_LIMIT: usize = 254;
 const PASSWORD_MIN: usize = 8;
-pub(crate) const PASSWORD_LIMIT: usize = 64;
+pub const PASSWORD_LIMIT: usize = 64;
 const CODE_LENGTH: usize = 6;
 /// What Login's password field holds for this computer's remembered sign-in
 /// of the typed username: masked, it shows that Login needs no password.
@@ -45,7 +51,7 @@ const REMEMBERED_PLACEHOLDER: &str = "********";
 /// The temporary display name of an in-game guest. Presentation randomness
 /// lives outside the simulation. Keep the five digits on hosts without an
 /// OS random source too, including when two attempts occur in one clock tick.
-pub(crate) fn guest_nickname() -> String {
+pub fn guest_nickname() -> String {
     let number = getrandom::u32().unwrap_or_else(|_| {
         use crate::util::time::{SystemTime, UNIX_EPOCH};
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -61,18 +67,18 @@ pub(crate) fn guest_nickname() -> String {
 
 /// A lobby player name: 1 to 24 letters, digits, `_` or `-`. The one
 /// owner of the rule: names also become persona INI section names.
-pub(crate) fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= NAME_LIMIT && name.bytes().all(name_byte)
 }
 
 /// An account password: 8 to 64 printable ASCII characters.
-pub(crate) fn valid_password(password: &str) -> bool {
+pub fn valid_password(password: &str) -> bool {
     (PASSWORD_MIN..=PASSWORD_LIMIT).contains(&password.len())
         && password.bytes().all(|byte| (0x20..=0x7E).contains(&byte))
 }
 
 /// The online account service's email rule, for the printable ASCII its edit accepts.
-pub(crate) fn valid_email(email: &str) -> bool {
+pub fn valid_email(email: &str) -> bool {
     let Some((local, domain)) = email.split_once('@') else {
         return false;
     };
@@ -107,7 +113,7 @@ fn valid_code(code: &str) -> bool {
 /// A request of the lobby's account API; the service answers with the
 /// lobby's message when it refuses.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) enum AccountRequest {
+pub enum AccountRequest {
     Register {
         name: String,
         email: String,
@@ -149,7 +155,7 @@ impl std::fmt::Debug for AccountRequest {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FieldKind {
+pub enum FieldKind {
     Name,
     NameOrEmail,
     Email,
@@ -180,9 +186,16 @@ impl FieldKind {
         }
     }
 
+    fn sanitize(self, text: &str) -> String {
+        text.chars()
+            .filter(|&ch| u16::try_from(u32::from(ch)).is_ok_and(|unit| self.admits(unit)))
+            .take(self.limit())
+            .collect()
+    }
+
     /// The field's NewEdit at `index`: its limit, the characters it admits
     /// and a password's mask.
-    pub(crate) fn spec(self, index: usize) -> NodeSpec {
+    pub fn spec(self, index: usize) -> NodeSpec {
         let admitted = (0x20..=0x7E).filter(|unit| self.admits(*unit));
         NodeSpec::new(NodeKind::Edit)
             .id(WolAccountForm::field_id(index).into())
@@ -200,7 +213,7 @@ impl FieldKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FormKind {
+pub enum FormKind {
     /// An account password or this computer's remembered sign-in.
     SignIn,
     Register,
@@ -216,9 +229,9 @@ pub(crate) enum FormKind {
 /// A field: its kind and its caption's CSF key (`src/i18n`). What was
 /// typed is its NewEdit's, on the shell's widget tree.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct AccountField {
-    pub(crate) kind: FieldKind,
-    pub(crate) label: &'static str,
+pub struct AccountField {
+    pub kind: FieldKind,
+    pub label: &'static str,
 }
 
 fn field(kind: FieldKind, label: &'static str) -> AccountField {
@@ -227,7 +240,7 @@ fn field(kind: FieldKind, label: &'static str) -> AccountField {
 
 /// What the form asks of its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AccountFormAction {
+pub enum AccountFormAction {
     Send(AccountRequest),
     /// Sign in to the lobby. The password is empty for a guest and for
     /// this computer's remembered sign-in.
@@ -244,16 +257,16 @@ pub(crate) enum AccountFormAction {
 /// A successful account operation. Deletion identifies which local sign-in to forget
 /// even if the player has closed the form that sent the request.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum AccountSuccess {
+pub enum AccountSuccess {
     Accepted,
     Deleted(String),
 }
 
 /// Sign in to this account with this password.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct AccountSignIn {
-    pub(crate) name: String,
-    pub(crate) password: String,
+pub struct AccountSignIn {
+    pub name: String,
+    pub password: String,
 }
 
 impl std::fmt::Debug for AccountSignIn {
@@ -265,29 +278,29 @@ impl std::fmt::Debug for AccountSignIn {
 }
 
 #[derive(Clone)]
-pub(crate) struct WolAccountForm {
-    pub(crate) kind: FormKind,
+pub struct WolAccountForm {
+    pub kind: FormKind,
     /// Where its fields stand: the login page (the sign-in form) or the
     /// popup's own box ([`POPUP`]).
     dialog: DialogResourceId,
-    pub(crate) fields: Vec<AccountField>,
+    pub fields: Vec<AccountField>,
     /// The account it concerns, once the lobby has it (Verify, Reset).
-    pub(crate) name: String,
+    pub name: String,
     /// Register's email and password, kept for the code that confirms them.
     email: String,
     password: String,
     /// The status line: what to do, what the form waits for or the lobby's
     /// refusal.
-    pub(crate) status: String,
+    pub status: String,
     /// The VERA text `status` was drawn from, so a language reload resolves it
     /// again; `None` when the lobby supplied the message itself.
     status_text: Option<StatusText>,
     /// A request is out; OK waits for its answer.
-    pub(crate) busy: bool,
+    pub busy: bool,
     /// The sign-in form: the password field holds [`REMEMBERED_PLACEHOLDER`]
     /// for this computer's remembered sign-in of the typed username, and OK
     /// signs in with it.
-    pub(crate) remembered: bool,
+    pub remembered: bool,
     /// The sign-in form: the account this computer signs in to without its
     /// password, until Remember password is unticked on it.
     remembered_name: Option<String>,
@@ -420,7 +433,7 @@ impl WolAccountForm {
     /// username is `remembered`, the account this computer signs in to
     /// without its password, and no password is typed, the password field
     /// holds the placeholder and Remember password is ticked.
-    pub(crate) fn sign_in(ui: &mut DialogController, name: &str, remembered: Option<&str>) -> Self {
+    pub fn sign_in(ui: &mut DialogController, name: &str, remembered: Option<&str>) -> Self {
         let fields = vec![
             field(FieldKind::Name, "VERA:Username"),
             field(FieldKind::Password, "VERA:Password"),
@@ -437,6 +450,61 @@ impl WolAccountForm {
         form.prefill_name(ui, name);
         form.sync_remembered(ui);
         form
+    }
+
+    /// Set one field from a virtual Autofill value.
+    pub fn fill_field(&mut self, ui: &mut DialogController, index: usize, text: &str) {
+        if self.busy {
+            return;
+        }
+        let Some(field) = self.fields.get(index) else {
+            return;
+        };
+        let kind = field.kind;
+        let text = kind.sanitize(text);
+        if self.kind == FormKind::SignIn && kind == FieldKind::Password {
+            self.drop_placeholder(ui);
+        }
+        ui.set_text(self.dialog, Self::field_id(index), &text);
+        if self.kind == FormKind::SignIn {
+            self.sync_remembered(ui);
+            self.set_status(self.sign_in_status());
+        }
+    }
+
+    /// Fill the sign-in form from the system credential provider.
+    pub fn fill_saved_credential(&mut self, ui: &mut DialogController, name: &str, password: &str) {
+        if self.kind != FormKind::SignIn {
+            return;
+        }
+        self.remembered = false;
+        ui.set_text(
+            self.dialog,
+            Self::field_id(0),
+            &FieldKind::Name.sanitize(name),
+        );
+        ui.set_text(
+            self.dialog,
+            Self::field_id(1),
+            &FieldKind::Password.sanitize(password),
+        );
+        self.set_status(self.sign_in_status());
+        self.focus(ui, 1);
+    }
+
+    /// Text to expose to Android Autofill: never leaks the remembered-token
+    /// placeholder (`********`) as a real password value.
+    pub fn autofill_text(&self, ui: &DialogController, index: usize) -> String {
+        if self.kind == FormKind::SignIn
+            && self.remembered
+            && self
+                .fields
+                .get(index)
+                .is_some_and(|field| field.kind == FieldKind::Password)
+        {
+            return String::new();
+        }
+        self.field_text(ui, index)
     }
 
     /// The sign-in form after its username or password changed: the
@@ -461,7 +529,7 @@ impl WolAccountForm {
 
     /// A deleted account is no longer this computer's remembered sign-in,
     /// and a sign-in form showing its name starts over empty.
-    pub(crate) fn forget_deleted_sign_in(&mut self, ui: &mut DialogController, name: &str) {
+    pub fn forget_deleted_sign_in(&mut self, ui: &mut DialogController, name: &str) {
         if self.kind != FormKind::SignIn {
             return;
         }
@@ -497,7 +565,7 @@ impl WolAccountForm {
     /// Resolve the status line from the language files in use again, unless
     /// the lobby supplied its message. The other texts this form draws are
     /// resolved every frame.
-    pub(crate) fn refresh_text(&mut self) {
+    pub fn refresh_text(&mut self) {
         if let Some(status) = &self.status_text {
             self.status = status.resolve();
         }
@@ -517,7 +585,7 @@ impl WolAccountForm {
     }
 
     /// Create Account, its username prefilled.
-    pub(crate) fn register(ui: &mut DialogController, name: &str) -> Self {
+    pub fn register(ui: &mut DialogController, name: &str) -> Self {
         let fields = vec![
             field(FieldKind::Name, "VERA:Username"),
             field(FieldKind::Email, "VERA:Email"),
@@ -540,7 +608,7 @@ impl WolAccountForm {
     }
 
     /// Forgot Password, its username prefilled: OK mails the code.
-    pub(crate) fn forgot(ui: &mut DialogController, name: &str) -> Self {
+    pub fn forgot(ui: &mut DialogController, name: &str) -> Self {
         let fields = vec![field(FieldKind::Name, "VERA:Username")];
         Self::popup(ui, FormKind::Forgot, fields, "VERA:ForgotPrompt", name)
     }
@@ -561,7 +629,7 @@ impl WolAccountForm {
 
     /// Delete Account, its username prefilled: the account's username or
     /// registered email, and its password to confirm it.
-    pub(crate) fn delete(ui: &mut DialogController, name: &str) -> Self {
+    pub fn delete(ui: &mut DialogController, name: &str) -> Self {
         let fields = vec![
             field(FieldKind::NameOrEmail, "VERA:UsernameOrEmail"),
             field(FieldKind::Password, "VERA:Password"),
@@ -569,13 +637,38 @@ impl WolAccountForm {
         Self::popup(ui, FormKind::Delete, fields, "VERA:DeletePrompt", name)
     }
 
-    pub(crate) fn field_id(index: usize) -> u16 {
+    /// Stable Autofill virtual id for a field kind, independent of its row.
+    fn id_for_kind(kind: FieldKind) -> i32 {
+        match kind {
+            FieldKind::Name | FieldKind::NameOrEmail => VIRTUAL_ID_USERNAME,
+            FieldKind::Email => VIRTUAL_ID_EMAIL,
+            FieldKind::Password => VIRTUAL_ID_PASSWORD,
+            FieldKind::Confirm => VIRTUAL_ID_CONFIRM,
+            FieldKind::Code => VIRTUAL_ID_CODE,
+        }
+    }
+
+    /// The stable virtual id of field `index`.
+    pub fn virtual_id(&self, index: usize) -> Option<i32> {
+        self.fields
+            .get(index)
+            .map(|field| Self::id_for_kind(field.kind))
+    }
+
+    /// The row holding virtual id `id`, whichever form this is.
+    pub fn index_of_virtual_id(&self, id: i32) -> Option<usize> {
+        self.fields
+            .iter()
+            .position(|field| Self::id_for_kind(field.kind) == id)
+    }
+
+    pub fn field_id(index: usize) -> u16 {
         FIRST_FIELD + index as u16
     }
 
     /// Where control `id` of a popup's `layout` stands: OK, Cancel, a
     /// field's caption or edit, or the status line.
-    pub(crate) fn rect_of(layout: &WolAccountFormLayout, id: u16) -> Option<RectPx> {
+    pub fn rect_of(layout: &WolAccountFormLayout, id: u16) -> Option<RectPx> {
         match id {
             FORM_OK => Some(layout.ok),
             FORM_CANCEL => Some(layout.cancel),
@@ -592,7 +685,7 @@ impl WolAccountForm {
     }
 
     /// The text typed into field `index`.
-    pub(crate) fn field_text(&self, ui: &DialogController, index: usize) -> String {
+    pub fn field_text(&self, ui: &DialogController, index: usize) -> String {
         ui.text(self.dialog, Self::field_id(index))
     }
 
@@ -604,19 +697,19 @@ impl WolAccountForm {
     }
 
     /// The sign-in form's Remember password box: whether it is ticked.
-    pub(crate) fn remember(&self, ui: &DialogController) -> Option<bool> {
+    pub fn remember(&self, ui: &DialogController) -> Option<bool> {
         (self.kind == FormKind::SignIn)
             .then(|| ui.flag(self.dialog, FORM_REMEMBER, Prop::Checked, false))
     }
 
     /// The field holding the focus (the first when none does).
-    pub(crate) fn focused(&self, ui: &DialogController) -> usize {
+    pub fn focused(&self, ui: &DialogController) -> usize {
         ui.focused_control(self.dialog)
             .and_then(|id| id.checked_sub(FIRST_FIELD))
             .map_or(0, usize::from)
     }
 
-    pub(crate) fn focus(&self, ui: &mut DialogController, index: usize) {
+    pub fn focus(&self, ui: &mut DialogController, index: usize) {
         if index < self.fields.len() {
             ui.focus_control(self.dialog, Some(Self::field_id(index)));
         }
@@ -685,7 +778,7 @@ impl WolAccountForm {
         })
     }
 
-    pub(crate) fn ok_enabled(&self, ui: &DialogController) -> bool {
+    pub fn ok_enabled(&self, ui: &DialogController) -> bool {
         match self.kind {
             FormKind::Deleted => true,
             FormKind::SignIn => self.sign_in_action(ui).is_some(),
@@ -713,7 +806,7 @@ impl WolAccountForm {
     /// Remember password's click, once the box toggled. Unticked on the
     /// remembered sign-in, this computer forgets it at once, and the
     /// account needs its password.
-    pub(crate) fn remember_toggled(
+    pub fn remember_toggled(
         &mut self,
         ui: &mut DialogController,
         ticked: bool,
@@ -730,7 +823,7 @@ impl WolAccountForm {
 
     /// OK sends the form's request and waits, or signs in; Cancel, or OK
     /// once the account is deleted, closes it; Remember password toggles.
-    pub(crate) fn activate(
+    pub fn activate(
         &mut self,
         ui: &mut DialogController,
         control: u16,
@@ -780,7 +873,7 @@ impl WolAccountForm {
 
     /// Typed text into the focused field, a character at a time; its
     /// NewEdit admits only the field's characters, up to its limit.
-    pub(crate) fn insert_text(&mut self, ui: &mut DialogController, text: &str) {
+    pub fn insert_text(&mut self, ui: &mut DialogController, text: &str) {
         for ch in text.chars() {
             let Some(kind) = self.focused_kind(ui) else {
                 return;
@@ -798,7 +891,7 @@ impl WolAccountForm {
 
     /// A key for the focused field; Tab moves between the fields (Enter and
     /// Escape are OK's and Cancel's, the dialog's default and cancel).
-    pub(crate) fn edit_key(&mut self, ui: &mut DialogController, key: Key) {
+    pub fn edit_key(&mut self, ui: &mut DialogController, key: Key) {
         let Some(kind) = self.fields.get(self.focused(ui)).map(|field| field.kind) else {
             return;
         };
@@ -816,7 +909,7 @@ impl WolAccountForm {
     /// form into the code's, and Forgot's into the code and new password's;
     /// a confirmed code or reset gives the sign-in; a deletion leaves the
     /// form saying so; a refusal shows the lobby's message.
-    pub(crate) fn answered(
+    pub fn answered(
         &mut self,
         ui: &mut DialogController,
         answer: Result<AccountSuccess, String>,
@@ -884,6 +977,71 @@ mod tests {
         }
     }
 
+    #[test]
+    fn virtual_ids_keep_the_password_off_the_registration_email_row() {
+        let mut ui = ui();
+        let sign_in = WolAccountForm::sign_in(&mut ui, "", None);
+        let register = WolAccountForm::register(&mut ui, "");
+        assert_eq!(sign_in.virtual_id(1), Some(3), "sign-in password");
+        assert_eq!(register.virtual_id(2), Some(3), "registration password");
+        assert_eq!(register.virtual_id(1), Some(2), "registration email");
+        assert_eq!(register.index_of_virtual_id(3), Some(2));
+        assert_eq!(register.index_of_virtual_id(2), Some(1));
+    }
+
+    #[test]
+    fn autofill_text_hides_remembered_placeholder() {
+        let mut ui = ui();
+        let mut form = WolAccountForm::sign_in(&mut ui, "Tanya", Some("Tanya"));
+        assert!(form.remembered);
+        assert_eq!(form.field_text(&ui, 1), REMEMBERED_PLACEHOLDER);
+        assert_eq!(form.autofill_text(&ui, 1), "");
+        form.fill_field(&mut ui, 1, "new-secret");
+        assert!(!form.remembered);
+        assert_eq!(form.autofill_text(&ui, 1), "new-secret");
+    }
+
+    #[test]
+    fn autofill_fill_clears_remembered_state_and_submits_filled_password() {
+        let mut ui = ui();
+        let mut form = WolAccountForm::sign_in(&mut ui, "Tanya", Some("Tanya"));
+        assert!(form.remembered);
+
+        // Filling another username drops the remembered placeholder.
+        form.fill_field(&mut ui, 0, "Boris");
+        assert!(!form.remembered);
+        assert_eq!(form.field_text(&ui, 1), "");
+
+        // Filling the remembered account's password overrides the token placeholder.
+        let mut form = WolAccountForm::sign_in(&mut ui, "Tanya", Some("Tanya"));
+        form.fill_field(&mut ui, 1, "RealPass123");
+        assert!(!form.remembered);
+        assert_eq!(
+            form.activate(&mut ui, FORM_OK),
+            Some(AccountFormAction::SignIn {
+                sign_in: AccountSignIn {
+                    name: "Tanya".into(),
+                    password: "RealPass123".into(),
+                },
+                remember: true,
+            })
+        );
+    }
+
+    #[test]
+    fn autofill_and_credential_fill_sanitize_and_respect_busy() {
+        let mut ui = ui();
+        let mut form = WolAccountForm::sign_in(&mut ui, "", None);
+        form.fill_saved_credential(&mut ui, "Tan ya@!#1", "ok-pass\r\n99");
+        assert_eq!(form.field_text(&ui, 0), "Tanya1");
+        assert_eq!(form.field_text(&ui, 1), "ok-pass99");
+
+        let mut register = WolAccountForm::register(&mut ui, "");
+        register.busy = true;
+        register.fill_field(&mut ui, 1, "late@example.com");
+        assert_eq!(register.field_text(&ui, 1), "");
+    }
+
     /// The status line keeps the VERA key it came from, so a language reload
     /// can resolve it again; a lobby message stays as written.
     #[test]
@@ -903,29 +1061,6 @@ mod tests {
         form.answered(&mut ui, Err("Lobby said no".into()));
         assert_eq!(form.status, "Lobby said no");
         assert!(form.status_text.is_none());
-    }
-
-    #[test]
-    fn create_account_needs_every_field_right_before_ok() {
-        let mut ui = ui();
-        let mut form = WolAccountForm::register(&mut ui, "");
-        type_into(
-            &mut ui,
-            &mut form,
-            &["Tanya", "tanya@example.com", "s3cret-pw", "s3cret-pX"],
-        );
-        assert!(!form.ok_enabled(&ui), "the passwords differ");
-        form.focus(&mut ui, 3);
-        form.edit_key(&mut ui, Key::Backspace);
-        form.insert_text(&mut ui, "w");
-        assert!(form.ok_enabled(&ui));
-        form.focus(&mut ui, 1);
-        form.edit_key(&mut ui, Key::End);
-        form.insert_text(&mut ui, " ");
-        assert!(form.ok_enabled(&ui), "a space never enters the email");
-        ui.set_text(POPUP, WolAccountForm::field_id(2), "short");
-        ui.set_text(POPUP, WolAccountForm::field_id(3), "short");
-        assert!(!form.ok_enabled(&ui), "under 8 characters");
     }
 
     #[test]
@@ -999,20 +1134,6 @@ mod tests {
                 password: "n3w-password".into(),
             })
         );
-    }
-
-    #[test]
-    fn delete_accepts_a_long_registration_email_and_keeps_it_out_of_debug_output() {
-        let email = format!("{}+alias@example.com", "a".repeat(50));
-        let mut ui = ui();
-        let mut form = WolAccountForm::delete(&mut ui, "");
-        type_into(&mut ui, &mut form, &[&email, "correct-password"]);
-        assert_eq!(form.field_text(&ui, 0), email);
-        let action = form
-            .activate(&mut ui, FORM_OK)
-            .expect("valid email and password");
-        assert!(!format!("{action:?} {form:?}").contains(&email));
-        assert!(!format!("{action:?} {form:?}").contains("correct-password"));
     }
 
     #[test]

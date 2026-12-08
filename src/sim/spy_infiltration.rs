@@ -37,16 +37,34 @@
 //! function (hook `0x004571E0`): a building of a house the spy's house is
 //! allied to (`IsAlliedWith`, the spy's own included) is left alone, and a
 //! `SpyEffect.Custom=` type runs every Ares arm that applies instead of the
-//! one native arm ([`Simulation::ares_infiltrated_by`]).
+//! one native arm ([`ares_infiltrated_by`]).
 //!
 //! [`HouseState::steal_tech`]: crate::sim::house_state::HouseState::steal_tech
 
+use crate::map::resolved_terrain::NativeAllocatedCellCursor;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::FactoryType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::credit_income;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::owner_is_human;
+use crate::sim::world::reset_shroud_for_owner;
 use crate::util::native_x87::NativeF32Bits;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -111,7 +129,7 @@ pub struct AresInfiltrationArms {
 /// A building's DisplayProductionTo (`BuildingClass+0x210`, Ares
 /// `IndexBitfield<HouseClass*>`): the houses whose spies entered it with
 /// `SpyEffect.RevealProduction` or `SpyEffect.RevealRadar`. Ares'
-/// infiltration adds them ([`Simulation::ares_infiltrated_by`]), the
+/// infiltration adds them ([`ares_infiltrated_by`]), the
 /// building's destruction clears them (`BuildingClass_Destroy_OldSpy1`, hook
 /// `0x0044161C`) and a change of owner drops the new owner
 /// (`BuildingClass_ChangeOwnership_OldSpy1`/`2`, hooks `0x00448312` and
@@ -172,319 +190,454 @@ pub(crate) fn stolen_money(available: i32, percent: NativeF32Bits) -> i32 {
     X87::ftol_i32_low_masked(X87::mul(X87::load_i32(available), X87::load_f32(percent)))
 }
 
-impl Simulation {
-    /// `BuildingClass::Infiltrate @ 0x004571E0` of `building_id` by a spy of
-    /// `infiltrator`'s house (the module doc lists the arms).
-    pub(crate) fn infiltrate_building(
-        &mut self,
-        building_id: u64,
-        infiltrator: InternedId,
-        rules: &RuleSet,
-    ) {
-        let Some(building) = self.substrate.entities.get(building_id) else {
-            return;
-        };
-        let owner = building.owner();
-        let ares = rules.ares_form();
-        // Ares 3.0 10012000 (hook 0x004571E0): the spy's house answers
-        // IsAlliedWith for the owner first, its own house included.
-        if ares
-            && self
-                .house_alliances
-                .is_allied(&self.interner, infiltrator, owner)
-        {
-            return;
-        }
-        if owner == infiltrator {
-            return;
-        }
-        // vt+0x1B8 (`0x00457221`), the cell `ChangeOwner`'s capture event
-        // uses too.
-        let radar = RadarEventRequest::new(
-            RadarEventType::SpyInfiltration,
-            building.position.rx(),
-            building.position.ry(),
+/// `BuildingClass::Infiltrate @ 0x004571E0` of `building_id` by a spy of
+/// `infiltrator`'s house (the module doc lists the arms).
+pub(crate) fn infiltrate_building(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<NativeAllocatedCellCursor>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    super_weapons: &mut SuperWeapons,
+    triggers: &TriggerRuntime,
+    building_id: u64,
+    infiltrator: InternedId,
+    rules: &RuleSet,
+) {
+    let Some(building) = substrate.entities.get(building_id) else {
+        return;
+    };
+    let owner = building.owner();
+    let ares = rules.ares_form();
+    // Ares 3.0 10012000 (hook 0x004571E0): the spy's house answers
+    // IsAlliedWith for the owner first, its own house included.
+    if ares && alliances.is_allied(interner, infiltrator, owner) {
+        return;
+    }
+    if owner == infiltrator {
+        return;
+    }
+    // vt+0x1B8 (`0x00457221`), the cell `ChangeOwner`'s capture event
+    // uses too.
+    let radar = RadarEventRequest::new(
+        RadarEventType::SpyInfiltration,
+        building.position.rx(),
+        building.position.ry(),
+    );
+    let Some(object) = interner.object_type(building.type_ref(), rules) else {
+        return;
+    };
+    if ares && object.infiltration_rules().custom {
+        let arms = ares_infiltrated_by(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            native_allocated_cell_cursor_slot,
+            dirty_cells,
+            power_states,
+            super_weapons,
+            triggers,
+            building_id,
+            owner,
+            infiltrator,
+            object,
+            rules,
         );
-        let Some(object) = self.object_type(building.type_ref(), rules) else {
-            return;
-        };
-        if ares && object.infiltration_rules().custom {
-            let arms = self.ares_infiltrated_by(building_id, owner, infiltrator, object, rules);
-            self.announce_infiltration(owner, infiltrator, InfiltrationEffect::Ares(arms), radar);
-            return;
-        }
-        let effect = if object.radar {
-            let owner_spy_sat = self
-                .houses
-                .get(&owner)
-                .is_some_and(|house| house.spy_sat_active());
-            if !owner_spy_sat {
-                self.reset_shroud_for_owner(owner, rules);
-            }
-            InfiltrationEffect::Radar { owner_spy_sat }
-        } else if object.power > 0 {
-            let frame = self.session.binary_frame();
-            self.power_states
-                .house_mut(owner)
-                .start_blackout(frame, rules.general.spy_power_blackout);
-            InfiltrationEffect::Power
-        } else if rules.is_build_tech(&object.id) {
-            if let Some(house) = self.houses.get_mut(&infiltrator) {
-                house.steal_tech(object.ai_base_planning_side);
-            }
-            InfiltrationEffect::Tech
-        } else if let Some(super_weapon) = object
-            .super_weapon
-            .as_deref()
-            .filter(|name| rules.super_weapon(name).is_some())
-        {
-            crate::sim::superweapon::reset_super(
-                &self.interner,
-                &self.session,
-                &mut self.substrate,
-                &mut self.sound_events,
-                &mut self.super_weapons,
-                rules,
-                owner,
-                super_weapon,
-            );
-            InfiltrationEffect::SuperWeapon
-        } else if object.storage > 0 {
-            let amount = stolen_money(
-                credit_income::available_money(&self.houses, owner),
-                rules.general.spy_money_steal_percent,
-            );
-            credit_income::spend_money(&mut self.houses, owner, amount);
-            credit_income::add_credits(&mut self.houses, infiltrator, amount);
-            InfiltrationEffect::Cash
-        } else if let Some(factory @ (FactoryType::UnitType | FactoryType::InfantryType)) =
-            object.factory_type()
-        {
-            if let Some(house) = self.houses.get_mut(&infiltrator) {
-                if factory == FactoryType::UnitType {
-                    house.grant_veteran_units();
-                } else {
-                    house.grant_veteran_infantry();
-                }
-            }
-            InfiltrationEffect::Factory
-        } else {
-            InfiltrationEffect::None
-        };
-        self.announce_infiltration(owner, infiltrator, effect, radar);
+        announce_infiltration(
+            session,
+            &mut *sounds,
+            &*houses,
+            owner,
+            infiltrator,
+            InfiltrationEffect::Ares(arms),
+            radar,
+        );
+        return;
     }
-
-    /// The radar event and EVA lines, asked for only when the owner or the
-    /// spy's house is a player's (`0x004571FE`, `0x0045720E`; Ares
-    /// `ControlledByPlayer` at `10012000`).
-    fn announce_infiltration(
-        &mut self,
-        owner: InternedId,
-        infiltrator: InternedId,
-        effect: InfiltrationEffect,
-        radar: RadarEventRequest,
-    ) {
-        if self.owner_is_human(owner) || self.owner_is_human(infiltrator) {
-            self.sound_events.emit(SimSoundEvent::BuildingInfiltrated {
+    let effect = if object.radar {
+        let owner_spy_sat = houses
+            .get(&owner)
+            .is_some_and(|house| house.spy_sat_active());
+        if !owner_spy_sat {
+            reset_shroud_for_owner(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                &mut *substrate,
+                interner,
+                session,
+                &mut *fog,
+                alliances,
+                &mut *houses,
+                reveal_viewers,
+                path_grid_slot,
+                resolved_terrain,
+                &mut *native_allocated_cell_cursor_slot,
+                &mut *dirty_cells,
+                &mut *power_states,
+                triggers,
                 owner,
-                infiltrator,
-                effect,
-                radar,
-            });
-        }
-    }
-
-    /// The Ares arms of `BuildingExt::ExtData::InfiltratedBy @ 10012000`
-    /// (hook `0x004571E0`) for a `SpyEffect.Custom=` building of `owner`
-    /// entered by a spy of `infiltrator`, in its order. Each applies on its
-    /// own key:
-    /// - `ResetRadar`: `HouseClass::ReshroudMap @ 0x0050BD10`, which leaves
-    ///   a house with an active Spy Satellite alone.
-    /// - `PowerOutageDuration` above zero: `CreatePowerOutage @ 0x0050BC90`
-    ///   for that many frames.
-    /// - `StolenTechIndex` nonempty: its bits join the spy's house's
-    ///   StolenTech, then that house's House+1FC
-    ///   ([`crate::sim::house_state::HouseState::steal_ares_tech`]).
-    /// - `UndoReverseEngineer`: the owner's HouseExt `ReverseEngineered`
-    ///   list (`+0x34`, `sim::reverse_engineering`) is emptied and House+1FC
-    ///   set.
-    /// - `ResetSuperweapons`: `SuperClass::Reset @ 0x006CE0B0` of each
-    ///   Super of the type and of its three upgrade slots
-    ///   (`GetSuperWeapons @ 1000D700`) the owner has available
-    ///   (`SWTypeExt::GetSuperWeapon @ 100329E0`).
-    /// - `SuperWeapon`: the spy's house gets it
-    ///   ([`crate::sim::superweapon::spy_grant_super`]).
-    /// - `SabotageDelay` nonzero: the building's C4 latch and fuse, for
-    ///   `[General] C4Delay=` when negative; C4AppliedBy is not written.
-    /// - The money: `StolenMoneyPercentage` above zero takes that share of
-    ///   the owner's available money ([`stolen_money`]), capped by a positive
-    ///   `StolenMoneyAmount`; otherwise a positive amount alone. The take is
-    ///   at most the available money, `TakeMoney @ 0x004F9790` from the
-    ///   owner and `GiveMoney @ 0x004F9950` to the spy's house.
-    /// - The veterancy: `UnitVeterancy` by the type's `Factory=` (UnitType
-    ///   the vehicles, InfantryType the infantry) and each of the five
-    ///   `*Veterancy` keys, then House+1FC
-    ///   ([`crate::sim::house_state::HouseState::grant_ares_spy_veterancy`]).
-    /// - `RevealProduction` and `RevealRadar`: the spy's house joins the
-    ///   building's [`DisplayProductionTo`].
-    ///
-    /// No arm draws random numbers or detaches anything; the power outage,
-    /// the Super's timers and the C4 fuse are its timer writes.
-    pub(crate) fn ares_infiltrated_by(
-        &mut self,
-        building_id: u64,
-        owner: InternedId,
-        infiltrator: InternedId,
-        object: &crate::rules::object_type::ObjectType,
-        rules: &RuleSet,
-    ) -> AresInfiltrationArms {
-        let spy = object.infiltration_rules();
-        let mut arms = AresInfiltrationArms::default();
-        let frame = self.session.binary_frame();
-        let spy_sat = |sim: &Self| {
-            sim.houses
-                .get(&owner)
-                .is_some_and(|house| house.spy_sat_active())
-        };
-        if spy.reset_radar {
-            if !spy_sat(self) {
-                self.reset_shroud_for_owner(owner, rules);
-            }
-            arms.radar_reset = Some(spy_sat(self));
-        }
-        if spy.power_outage_duration > 0 {
-            self.power_states
-                .house_mut(owner)
-                .start_blackout(frame, spy.power_outage_duration);
-            arms.power_outage = true;
-        }
-        if spy.stolen_tech != 0 {
-            if let Some(house) = self.houses.get_mut(&infiltrator) {
-                house.steal_ares_tech(spy.stolen_tech);
-            }
-            arms.tech_stolen = true;
-        }
-        if spy.undo_reverse_engineer {
-            if let Some(house) = self.houses.get_mut(&owner) {
-                house.undo_ares_reverse_engineering();
-            }
-            arms.undo_reverse_engineer = true;
-        }
-        if spy.reset_super_weapons {
-            arms.supers_reset = self.reset_infiltrated_supers(building_id, owner, object, rules);
-        }
-        if let Some(type_id) = spy
-            .super_weapon
-            .as_deref()
-            .and_then(|name| self.interner.get(name))
-        {
-            arms.super_granted = crate::sim::superweapon::spy_grant_super(
-                self,
                 rules,
-                infiltrator,
-                type_id,
-                spy.super_weapon_permanent,
             );
         }
-        if spy.sabotage_delay != 0 {
-            let delay = if spy.sabotage_delay < 0 {
-                rules.c4_delay_frames()
+        InfiltrationEffect::Radar { owner_spy_sat }
+    } else if object.power > 0 {
+        let frame = session.binary_frame();
+        power_states
+            .house_mut(owner)
+            .start_blackout(frame, rules.general.spy_power_blackout);
+        InfiltrationEffect::Power
+    } else if rules.is_build_tech(&object.id) {
+        if let Some(house) = houses.get_mut(&infiltrator) {
+            house.steal_tech(object.ai_base_planning_side);
+        }
+        InfiltrationEffect::Tech
+    } else if let Some(super_weapon) = object
+        .super_weapon
+        .as_deref()
+        .filter(|name| rules.super_weapon(name).is_some())
+    {
+        crate::sim::superweapon::reset_super(
+            interner,
+            session,
+            &mut *substrate,
+            &mut *sounds,
+            &mut *super_weapons,
+            rules,
+            owner,
+            super_weapon,
+        );
+        InfiltrationEffect::SuperWeapon
+    } else if object.storage > 0 {
+        let amount = stolen_money(
+            credit_income::available_money(&*houses, owner),
+            rules.general.spy_money_steal_percent,
+        );
+        credit_income::spend_money(&mut *houses, owner, amount);
+        credit_income::add_credits(&mut *houses, infiltrator, amount);
+        InfiltrationEffect::Cash
+    } else if let Some(factory @ (FactoryType::UnitType | FactoryType::InfantryType)) =
+        object.factory_type()
+    {
+        if let Some(house) = houses.get_mut(&infiltrator) {
+            if factory == FactoryType::UnitType {
+                house.grant_veteran_units();
             } else {
-                spy.sabotage_delay
-            };
-            if delay >= 0
-                && let Some(building) = self.substrate.entities.get_mut(building_id)
-            {
-                building
-                    .building
-                    .pending_c4_detonation
-                    .arm_sabotage(frame as i32, delay);
+                house.grant_veteran_infantry();
             }
         }
-        let available = credit_income::available_money(&self.houses, owner);
-        let amount = spy.stolen_money_amount;
-        let take = if f32::from_bits(spy.stolen_money_percentage.bits()) > 0.0 {
-            let share = stolen_money(available, spy.stolen_money_percentage);
-            if amount > 0 { share.min(amount) } else { share }
-        } else if amount > 0 {
-            amount
-        } else {
-            0
-        };
-        if take > 0 {
-            let take = take.min(available);
-            credit_income::spend_money(&mut self.houses, owner, take);
-            credit_income::add_credits(&mut self.houses, infiltrator, take);
-            arms.cash_stolen = true;
-        }
-        let factory = object.factory_type();
-        let veterancy = crate::sim::house_state::AresSpyVeterancy {
-            infantry: spy.infantry_veterancy
-                || spy.unit_veterancy && factory == Some(FactoryType::InfantryType),
-            units: spy.vehicle_veterancy
-                || spy.unit_veterancy && factory == Some(FactoryType::UnitType),
-            naval: spy.naval_veterancy,
-            aircraft: spy.aircraft_veterancy,
-            buildings: spy.building_veterancy,
-        };
-        arms.veterancy_stolen = self
-            .houses
-            .get_mut(&infiltrator)
-            .is_some_and(|house| house.grant_ares_spy_veterancy(veterancy));
-        // RevealProduction, then RevealRadar: both add the spy's house to
-        // DisplayProductionTo ([`DisplayProductionTo`] has the radar
-        // residual).
-        arms.production_revealed = spy.reveal_production;
-        arms.radar_revealed = spy.reveal_radar;
-        if (spy.reveal_production || spy.reveal_radar)
-            && let Some(building) = self.substrate.entities.get_mut(building_id)
-        {
-            building.seldom.ares.display_production_to.add(infiltrator);
-        }
-        arms
-    }
+        InfiltrationEffect::Factory
+    } else {
+        InfiltrationEffect::None
+    };
+    announce_infiltration(
+        session,
+        &mut *sounds,
+        &*houses,
+        owner,
+        infiltrator,
+        effect,
+        radar,
+    );
+}
 
-    /// `SpyEffect.ResetSuperweapons`: [`crate::sim::superweapon::reset_super`]
-    /// of each Super of the building's type and its upgrade slots (`+0x5EC`)
-    /// that `owner` has available. Answers whether one was reset.
-    fn reset_infiltrated_supers(
-        &mut self,
-        building_id: u64,
-        owner: InternedId,
-        object: &crate::rules::object_type::ObjectType,
-        rules: &RuleSet,
-    ) -> bool {
-        let upgrades = self
-            .substrate
-            .entities
-            .get(building_id)
-            .map(|building| *building.building_upgrades().types())
-            .unwrap_or_default();
-        let supers: Vec<String> = std::iter::once(Some(object))
-            .chain(
-                upgrades
-                    .into_iter()
-                    .map(|upgrade| upgrade.and_then(|id| self.object_type(id, rules))),
-            )
-            .flatten()
-            .flat_map(crate::sim::superweapon::type_super_weapons)
-            .filter(|name| {
-                crate::sim::superweapon::super_weapon_available(self, rules, owner, name)
-            })
-            .map(str::to_owned)
-            .collect();
-        for name in &supers {
-            crate::sim::superweapon::reset_super(
-                &self.interner,
-                &self.session,
-                &mut self.substrate,
-                &mut self.sound_events,
-                &mut self.super_weapons,
+/// The radar event and EVA lines, asked for only when the owner or the
+/// spy's house is a player's (`0x004571FE`, `0x0045720E`; Ares
+/// `ControlledByPlayer` at `10012000`).
+fn announce_infiltration(
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    owner: InternedId,
+    infiltrator: InternedId,
+    effect: InfiltrationEffect,
+    radar: RadarEventRequest,
+) {
+    if owner_is_human(session, houses, owner) || owner_is_human(session, houses, infiltrator) {
+        sounds.emit(SimSoundEvent::BuildingInfiltrated {
+            owner,
+            infiltrator,
+            effect,
+            radar,
+        });
+    }
+}
+
+/// The Ares arms of `BuildingExt::ExtData::InfiltratedBy @ 10012000`
+/// (hook `0x004571E0`) for a `SpyEffect.Custom=` building of `owner`
+/// entered by a spy of `infiltrator`, in its order. Each applies on its
+/// own key:
+/// - `ResetRadar`: `HouseClass::ReshroudMap @ 0x0050BD10`, which leaves
+///   a house with an active Spy Satellite alone.
+/// - `PowerOutageDuration` above zero: `CreatePowerOutage @ 0x0050BC90`
+///   for that many frames.
+/// - `StolenTechIndex` nonempty: its bits join the spy's house's
+///   StolenTech, then that house's House+1FC
+///   ([`crate::sim::house_state::HouseState::steal_ares_tech`]).
+/// - `UndoReverseEngineer`: the owner's HouseExt `ReverseEngineered`
+///   list (`+0x34`, `sim::reverse_engineering`) is emptied and House+1FC
+///   set.
+/// - `ResetSuperweapons`: `SuperClass::Reset @ 0x006CE0B0` of each
+///   Super of the type and of its three upgrade slots
+///   (`GetSuperWeapons @ 1000D700`) the owner has available
+///   (`SWTypeExt::GetSuperWeapon @ 100329E0`).
+/// - `SuperWeapon`: the spy's house gets it
+///   ([`crate::sim::superweapon::spy_grant_super`]).
+/// - `SabotageDelay` nonzero: the building's C4 latch and fuse, for
+///   `[General] C4Delay=` when negative; C4AppliedBy is not written.
+/// - The money: `StolenMoneyPercentage` above zero takes that share of
+///   the owner's available money ([`stolen_money`]), capped by a positive
+///   `StolenMoneyAmount`; otherwise a positive amount alone. The take is
+///   at most the available money, `TakeMoney @ 0x004F9790` from the
+///   owner and `GiveMoney @ 0x004F9950` to the spy's house.
+/// - The veterancy: `UnitVeterancy` by the type's `Factory=` (UnitType
+///   the vehicles, InfantryType the infantry) and each of the five
+///   `*Veterancy` keys, then House+1FC
+///   ([`crate::sim::house_state::HouseState::grant_ares_spy_veterancy`]).
+/// - `RevealProduction` and `RevealRadar`: the spy's house joins the
+///   building's [`DisplayProductionTo`].
+///
+/// No arm draws random numbers or detaches anything; the power outage,
+/// the Super's timers and the C4 fuse are its timer writes.
+pub(crate) fn ares_infiltrated_by(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses_owner: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<NativeAllocatedCellCursor>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    super_weapons: &mut SuperWeapons,
+    triggers: &TriggerRuntime,
+    building_id: u64,
+    owner: InternedId,
+    infiltrator: InternedId,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) -> AresInfiltrationArms {
+    let spy = object.infiltration_rules();
+    let mut arms = AresInfiltrationArms::default();
+    let frame = session.binary_frame();
+    let spy_sat = |houses: &Houses| {
+        houses
+            .get(&owner)
+            .is_some_and(|house| house.spy_sat_active())
+    };
+    if spy.reset_radar {
+        if !spy_sat(&*houses_owner) {
+            reset_shroud_for_owner(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                &mut *substrate,
+                interner,
+                session,
+                &mut *fog,
+                alliances,
+                &mut *houses_owner,
+                reveal_viewers,
+                path_grid_slot,
+                resolved_terrain,
+                &mut *native_allocated_cell_cursor_slot,
+                &mut *dirty_cells,
+                &mut *power_states,
+                triggers,
+                owner,
+                rules,
+            );
+        }
+        arms.radar_reset = Some(spy_sat(&*houses_owner));
+    }
+    if spy.power_outage_duration > 0 {
+        power_states
+            .house_mut(owner)
+            .start_blackout(frame, spy.power_outage_duration);
+        arms.power_outage = true;
+    }
+    if spy.stolen_tech != 0 {
+        if let Some(house) = houses_owner.get_mut(&infiltrator) {
+            house.steal_ares_tech(spy.stolen_tech);
+        }
+        arms.tech_stolen = true;
+    }
+    if spy.undo_reverse_engineer {
+        if let Some(house) = houses_owner.get_mut(&owner) {
+            house.undo_ares_reverse_engineering();
+        }
+        arms.undo_reverse_engineer = true;
+    }
+    if spy.reset_super_weapons {
+        arms.supers_reset = reset_infiltrated_supers(
+            &mut *substrate,
+            interner,
+            session,
+            &mut *sounds,
+            &*houses_owner,
+            &mut *super_weapons,
+            building_id,
+            owner,
+            object,
+            rules,
+        );
+    }
+    if let Some(type_id) = spy
+        .super_weapon
+        .as_deref()
+        .and_then(|name| interner.get(name))
+    {
+        arms.super_granted = crate::sim::superweapon::spy_grant_super(
+            &mut *substrate,
+            interner,
+            session,
+            &*houses_owner,
+            &*power_states,
+            &mut *super_weapons,
+            rules,
+            infiltrator,
+            type_id,
+            spy.super_weapon_permanent,
+        );
+    }
+    if spy.sabotage_delay != 0 {
+        let delay = if spy.sabotage_delay < 0 {
+            rules.c4_delay_frames()
+        } else {
+            spy.sabotage_delay
+        };
+        if delay >= 0
+            && let Some(building) = substrate.entities.get_mut(building_id)
+        {
+            building
+                .building
+                .pending_c4_detonation
+                .arm_sabotage(frame as i32, delay);
+        }
+    }
+    let available = credit_income::available_money(&*houses_owner, owner);
+    let amount = spy.stolen_money_amount;
+    let take = if f32::from_bits(spy.stolen_money_percentage.bits()) > 0.0 {
+        let share = stolen_money(available, spy.stolen_money_percentage);
+        if amount > 0 { share.min(amount) } else { share }
+    } else if amount > 0 {
+        amount
+    } else {
+        0
+    };
+    if take > 0 {
+        let take = take.min(available);
+        credit_income::spend_money(&mut *houses_owner, owner, take);
+        credit_income::add_credits(&mut *houses_owner, infiltrator, take);
+        arms.cash_stolen = true;
+    }
+    let factory = object.factory_type();
+    let veterancy = crate::sim::house_state::AresSpyVeterancy {
+        infantry: spy.infantry_veterancy
+            || spy.unit_veterancy && factory == Some(FactoryType::InfantryType),
+        units: spy.vehicle_veterancy
+            || spy.unit_veterancy && factory == Some(FactoryType::UnitType),
+        naval: spy.naval_veterancy,
+        aircraft: spy.aircraft_veterancy,
+        buildings: spy.building_veterancy,
+    };
+    arms.veterancy_stolen = houses_owner
+        .get_mut(&infiltrator)
+        .is_some_and(|house| house.grant_ares_spy_veterancy(veterancy));
+    // RevealProduction, then RevealRadar: both add the spy's house to
+    // DisplayProductionTo ([`DisplayProductionTo`] has the radar
+    // residual).
+    arms.production_revealed = spy.reveal_production;
+    arms.radar_revealed = spy.reveal_radar;
+    if (spy.reveal_production || spy.reveal_radar)
+        && let Some(building) = substrate.entities.get_mut(building_id)
+    {
+        building.seldom.ares.display_production_to.add(infiltrator);
+    }
+    arms
+}
+
+/// `SpyEffect.ResetSuperweapons`: [`crate::sim::superweapon::reset_super`]
+/// of each Super of the building's type and its upgrade slots (`+0x5EC`)
+/// that `owner` has available. Answers whether one was reset.
+fn reset_infiltrated_supers(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    super_weapons: &mut SuperWeapons,
+    building_id: u64,
+    owner: InternedId,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    let upgrades = substrate
+        .entities
+        .get(building_id)
+        .map(|building| *building.building_upgrades().types())
+        .unwrap_or_default();
+    let supers: Vec<String> = std::iter::once(Some(object))
+        .chain(
+            upgrades
+                .into_iter()
+                .map(|upgrade| upgrade.and_then(|id| interner.object_type(id, rules))),
+        )
+        .flatten()
+        .flat_map(crate::sim::superweapon::type_super_weapons)
+        .filter(|name| {
+            crate::sim::superweapon::super_weapon_available(
+                &substrate.entities,
+                interner,
+                session,
+                houses,
+                &*super_weapons,
                 rules,
                 owner,
                 name,
-            );
-        }
-        !supers.is_empty()
+            )
+        })
+        .map(str::to_owned)
+        .collect();
+    for name in &supers {
+        crate::sim::superweapon::reset_super(
+            interner,
+            session,
+            &mut *substrate,
+            &mut *sounds,
+            &mut *super_weapons,
+            rules,
+            owner,
+            name,
+        );
     }
+    !supers.is_empty()
 }

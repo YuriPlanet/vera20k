@@ -201,7 +201,7 @@ impl IniSection {
     }
 
     /// [`Self::set`] each of a later layer's entries in its source order.
-    pub(crate) fn overlay(&mut self, patch: &IniSection) {
+    pub fn overlay(&mut self, patch: &IniSection) {
         for key in patch.keys() {
             if let Some(value) = patch.entries.get(key) {
                 self.set(key, value);
@@ -334,8 +334,15 @@ impl IniSection {
     /// Raw text for a reader whose native default depends on a later asset
     /// binding step. The caller must pass the returned value through the
     /// matching `ini_value` reader rather than interpreting it directly.
-    pub(crate) fn raw_value(&self, key: &str) -> Option<&str> {
+    pub fn raw_value(&self, key: &str) -> Option<&str> {
         self.value(key)
+    }
+
+    /// The stored text of `key` without noting the read, for a scanner that
+    /// chooses which reader owns the key before that reader runs. The caller
+    /// must not use this in place of a reader's own [`Self::value`] lookup.
+    pub(crate) fn peek_value(&self, key: &str) -> Option<&str> {
+        self.get(key)
     }
 
     /// Test builds only: the raw stored text, for tests that inspect storage.
@@ -457,7 +464,7 @@ impl IniFile {
 
     /// Recorded cache controls may include empty entries the text reader drops.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_sections_for_test(sections: impl IntoIterator<Item = IniSection>) -> Self {
+    pub fn from_sections_for_test(sections: impl IntoIterator<Item = IniSection>) -> Self {
         Self::from_sections(sections)
     }
 
@@ -591,7 +598,8 @@ impl IniFile {
     }
 
     /// Remove a reserved configuration section before composing gameplay data.
-    pub(crate) fn remove_section(&mut self, name: &str) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn remove_section(&mut self, name: &str) {
         while let Some(position) = self
             .sections
             .iter()
@@ -606,7 +614,7 @@ impl IniFile {
     /// Base64Pipe42DDB0/42DF40 emits at least one byte for every nonempty raw
     /// group (Decode42FE50,42FF14); only that predicate is needed here. Short
     /// or invalid text must not be rejected through the strict map decoder.
-    pub(crate) fn remove_digest_for_checked_load(&mut self) {
+    pub fn remove_digest_for_checked_load(&mut self) {
         let Some(position) = self.section_position("Digest") else {
             return;
         };
@@ -678,7 +686,7 @@ impl IniFile {
     /// Clone a fixture with an exact key omitted from every matching section
     /// occurrence, including its retained typed-reader history.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn without_entry_for_test(&self, section: &str, key: &str) -> Self {
+    pub fn without_entry_for_test(&self, section: &str, key: &str) -> Self {
         let mut ini = self.clone();
         for body in &mut ini.sections {
             if body.name == section {
@@ -712,7 +720,7 @@ impl IniFile {
 
     /// VERA source edits preserve native lookup winners. Later passes set
     /// `add_sections` false so an absent section still skips its native reader.
-    pub(crate) fn merge_source_sections(&mut self, patch: &IniFile, add_sections: bool) {
+    pub fn merge_source_sections(&mut self, patch: &IniFile, add_sections: bool) {
         for (patch_index, section) in patch.sections.iter().enumerate() {
             if patch.first_section.get(&section.name) != Some(&patch_index) {
                 continue;
@@ -775,7 +783,7 @@ impl IniFile {
     /// Obtain the first compatibility section, creating it at the current tail.
     /// Native processing owns which values enter it; INI owns storage/order.
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn projection_section_mut(&mut self, name: &str) -> &mut IniSection {
+    pub fn projection_section_mut(&mut self, name: &str) -> &mut IniSection {
         self.fresh_section_index = None;
         let index = if let Some(&index) = self.first_section.get(name) {
             index
@@ -788,7 +796,7 @@ impl IniFile {
         &mut self.sections[index]
     }
 
-    pub(super) fn replace_first_section(&mut self, section: IniSection) {
+    pub fn replace_first_section(&mut self, section: IniSection) {
         self.fresh_section_index = None;
         if let Some(index) = self.first_section.get(&section.name).copied() {
             self.sections[index] = section;
@@ -934,12 +942,18 @@ impl IniFile {
 
 /// CRCEngine4A1DE0 over the native name bytes, without case folding.
 fn ini_name_crc(name: &str) -> i32 {
-    let bytes = crate::util::native_string::narrow_widened(name);
-    let end = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    crate::assets::mix_hash::crc_engine(&bytes[..end]) as i32
+    // An ASCII name, as every retail key is, narrows to its own bytes.
+    // Readers hash a key per lookup, so only other names build the copy.
+    let narrowed;
+    let bytes = if name.is_ascii() {
+        name.as_bytes()
+    } else {
+        narrowed = crate::util::native_string::narrow_widened(name);
+        narrowed.as_slice()
+    };
+    // The native name ends at its first NUL.
+    let name = std::ffi::CStr::from_bytes_until_nul(bytes).map_or(bytes, std::ffi::CStr::to_bytes);
+    crate::assets::mix_hash::crc_engine(name) as i32
 }
 
 /// One visible line as `LoadFromStraw` (`0x00525A60`) reads it.
@@ -1076,7 +1090,7 @@ fn crc_of_pipe(bytes: &[u8]) -> u32 {
 /// against `<none>` (`0x00817474`) and `none` (`0x00817694`) before lookup
 /// or allocation. The name is compared as given: a list token keeps its
 /// spaces, so ` none` is an ordinary type name.
-pub(crate) fn is_native_none_type_name(value: &str) -> bool {
+pub fn is_native_none_type_name(value: &str) -> bool {
     value.eq_ignore_ascii_case("none") || value.eq_ignore_ascii_case("<none>")
 }
 

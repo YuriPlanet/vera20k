@@ -23,6 +23,8 @@ pub enum FrameReadbackError {
     RowSizeOverflow(u32),
     #[error("frame readback buffer-size arithmetic overflowed for {width}x{height}")]
     BufferSizeOverflow { width: u32, height: u32 },
+    #[error("frame readback submission did not reach the GPU")]
+    SubmissionFailed,
     #[error("frame readback map callback was dropped: {0}")]
     MapCallbackDropped(#[from] std::sync::mpsc::RecvError),
     #[error("frame readback mapped range failed: {0}")]
@@ -42,6 +44,9 @@ pub struct PendingTextureReadback {
     height: u32,
     tight_bytes_per_row: u32,
     padded_bytes_per_row: u32,
+    /// The texture was RGBA, whose bytes are swapped to the BGRA the callers
+    /// read (Android's surface is RGBA, the desktop's BGRA).
+    swizzle_rgba: bool,
 }
 
 impl PendingTextureReadback {
@@ -57,12 +62,13 @@ impl PendingTextureReadback {
         width: u32,
         height: u32,
     ) -> Result<Self, FrameReadbackError> {
-        if !matches!(
-            format,
-            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-        ) {
-            return Err(FrameReadbackError::UnsupportedFormat(format));
-        }
+        let swizzle_rgba = match format {
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => false,
+            // Android configures the surface as RGBA; its red and blue bytes
+            // are swapped below so every caller keeps reading BGRA.
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => true,
+            other => return Err(FrameReadbackError::UnsupportedFormat(other)),
+        };
         Self::encode_rect(
             device,
             encoder,
@@ -70,6 +76,7 @@ impl PendingTextureReadback {
             [0, 0],
             [width, height],
             BGRA8_BYTES_PER_PIXEL,
+            swizzle_rgba,
         )
     }
 
@@ -85,7 +92,7 @@ impl PendingTextureReadback {
         if texture.format().block_copy_size(None) != Some(1) {
             return Err(FrameReadbackError::UnsupportedFormat(texture.format()));
         }
-        Self::encode_rect(device, encoder, texture, origin, size, 1)
+        Self::encode_rect(device, encoder, texture, origin, size, 1, false)
     }
 
     fn encode_rect(
@@ -95,6 +102,7 @@ impl PendingTextureReadback {
         origin: [u32; 2],
         [width, height]: [u32; 2],
         bytes_per_texel: u32,
+        swizzle_rgba: bool,
     ) -> Result<Self, FrameReadbackError> {
         if width == 0 || height == 0 {
             return Err(FrameReadbackError::EmptyExtent { width, height });
@@ -148,6 +156,7 @@ impl PendingTextureReadback {
             height,
             tight_bytes_per_row,
             padded_bytes_per_row,
+            swizzle_rgba,
         })
     }
 
@@ -156,7 +165,7 @@ impl PendingTextureReadback {
     pub fn finish(
         self,
         device: &wgpu::Device,
-        submission_index: wgpu::SubmissionIndex,
+        submission_index: Option<wgpu::SubmissionIndex>,
         timeout: std::time::Duration,
     ) -> Result<Vec<u8>, FrameReadbackError> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -166,6 +175,7 @@ impl PendingTextureReadback {
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
+            let submission_index = submission_index.ok_or(FrameReadbackError::SubmissionFailed)?;
             let slice = self.buffer.slice(..);
             let (tx, rx) = std::sync::mpsc::channel();
             slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -178,7 +188,7 @@ impl PendingTextureReadback {
             rx.recv()??;
 
             let mapped = slice.get_mapped_range()?;
-            let tight = strip_row_padding(
+            let mut tight = strip_row_padding(
                 &mapped,
                 self.width,
                 self.height,
@@ -187,6 +197,11 @@ impl PendingTextureReadback {
             )?;
             drop(mapped);
             self.buffer.unmap();
+            if self.swizzle_rgba {
+                for texel in tight.chunks_exact_mut(4) {
+                    texel.swap(0, 2);
+                }
+            }
             Ok(tight)
         }
     }
@@ -238,6 +253,38 @@ fn strip_row_padding(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn rejected_submission_fails_without_mapping_the_buffer() {
+        use crate::render::gpu::block_on;
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = block_on(instance.request_adapter(&Default::default()))
+            .expect("the regression requires a GPU adapter");
+        let (device, _) = block_on(adapter.request_device(&Default::default()))
+            .expect("request the regression device");
+        let readback = PendingTextureReadback {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rejected submission readback"),
+                size: 256,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            width: 1,
+            height: 1,
+            tight_bytes_per_row: 4,
+            padded_bytes_per_row: 256,
+            swizzle_rgba: false,
+        };
+        assert!(matches!(
+            readback.finish(&device, None, std::time::Duration::ZERO),
+            Err(FrameReadbackError::SubmissionFailed)
+        ));
+    }
 
     #[test]
     fn padding_between_rows_is_discarded() {

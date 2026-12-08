@@ -16,6 +16,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use serde_json::Value;
 
 fn rules() -> RuleSet {
@@ -55,8 +57,8 @@ fn scene(rules: &RuleSet) -> (Simulation, [u64; 2], u64, u64) {
     let mut sim = Simulation::with_seed(1);
     sim.session.set_map_width_for_test(64);
     sim.session.set_map_height_for_test(64);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     for (index, name) in ["Local", "Enemy"].into_iter().enumerate() {
         let owner = sim.interner.intern(name);
         sim.houses
@@ -76,8 +78,12 @@ fn scene(rules: &RuleSet) -> (Simulation, [u64; 2], u64, u64) {
             0,
         ));
         // Supplied Process result, as in the native no-movement tail controls.
-        actor.body_frame_counter.set_for_test(1);
         sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .body_frame_counter_mut_for_test(id)
+            .unwrap()
+            .set_for_test(1);
         id
     });
     let gun = sim

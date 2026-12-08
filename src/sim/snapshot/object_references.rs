@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::SnapshotRestoreError;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::world::Simulation;
 
 #[derive(Debug, Clone, Copy)]
@@ -93,7 +94,7 @@ impl RestoredObjectIndex {
                     }
                 }
                 ObjectKind::Smudge => {
-                    for (id, object) in sim.smudge_grid.iter().flat_map(|grid| grid.objects()) {
+                    for (id, object) in sim.map.smudge_grid.iter().flat_map(|grid| grid.objects()) {
                         Self::register(registry, "SmudgeGrid", id, object.stable_id())?;
                     }
                 }
@@ -181,8 +182,10 @@ fn require_object_reference(
     )
 }
 
-pub(super) fn validate_passenger_size_tables(sim: &Simulation) -> Result<(), SnapshotRestoreError> {
-    for (carrier_id, entity) in sim.substrate.entities.iter_sorted() {
+pub(super) fn validate_passenger_size_tables(
+    entities: &EntityStore,
+) -> Result<(), SnapshotRestoreError> {
+    for (carrier_id, entity) in entities.iter_sorted() {
         let Some(cargo) = entity.passenger_role().cargo() else {
             continue;
         };
@@ -432,7 +435,7 @@ pub(super) fn restore_object_references(
                 referenced_id,
             )?;
         }
-        if let Some(manager) = entity.spawn_manager.as_ref() {
+        if let Some(manager) = entity.spawn_manager() {
             for slot in manager.slots() {
                 if let Some(spawn_id) = slot.spawn() {
                     require_resolved_reference(
@@ -483,7 +486,11 @@ pub(super) fn restore_object_references(
 
         // A bomb's planter (`BombClass+0x24`) is a pointer its expiry nulls
         // (`BombListClass::PointerGotInvalid @ 0x00439150`).
-        if let Some(planter) = entity.bomb.as_ref().and_then(|bomb| bomb.planter()) {
+        if let Some(planter) = sim
+            .bombs
+            .record(entity_id)
+            .and_then(|bomb| bomb.planter())
+        {
             require_resolved_reference(
                 entity_ids.contains(&planter),
                 "EntityStore",
@@ -550,7 +557,7 @@ pub(super) fn restore_object_references(
             )?;
         }
 
-        if let Some(manager) = entity.capture_manager.as_ref() {
+        if let Some(manager) = entity.capture_manager() {
             for target_id in manager.victims() {
                 require_resolved_reference(
                     entity_ids.contains(&target_id),
@@ -614,7 +621,7 @@ pub(super) fn restore_object_references(
                 master_id,
             )?;
         }
-        if let Some(manager) = entity.slave_manager.as_ref() {
+        if let Some(manager) = entity.slave_manager() {
             for slave_id in manager.slaves() {
                 require_resolved_reference(
                     entity_ids.contains(&slave_id),
@@ -810,7 +817,7 @@ pub(super) fn restore_object_references(
             )?;
         }
     }
-    for (owner_id, wave_id) in sim.active_wave_links() {
+    for (owner_id, wave_id) in sim.active_wave_links.iter() {
         require_resolved_reference(
             entity_ids.contains(&owner_id),
             "ActiveWaveLinks",

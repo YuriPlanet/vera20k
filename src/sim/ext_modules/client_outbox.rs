@@ -36,6 +36,8 @@ use vera20k_wasm_ext::triggers::{
 
 use super::{ModuleEvent, ModuleSource, house_ref};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ext_modules::ExtModules;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::Simulation;
 
 /// The event kinds `SimEvent` forwards (RFC 0001 section 10).
@@ -119,17 +121,35 @@ impl Simulation {
     /// Takes what the frames since the last call left for client modules
     /// (see the module documentation).
     pub fn take_client_outbox(&mut self) -> super::ClientOutbox {
-        std::mem::take(&mut self.ext_modules.client_outbox)
+        take_client_outbox(&mut self.ext_modules)
     }
+}
 
+/// Takes what the frames since the last call left for client modules
+/// (see the module documentation).
+pub fn take_client_outbox(ext_modules: &mut ExtModules) -> super::ClientOutbox {
+    std::mem::take(&mut ext_modules.client_outbox)
+}
+
+impl Simulation {
     /// Whether event sites build `SimEvent` payloads for client modules.
     /// On once a simulation module is installed or restored; the client
     /// turns it on for a match with only client modules. Never changes
     /// what the simulation computes.
     pub fn set_client_event_forwarding(&mut self, on: bool) {
-        self.trigger_runtime.set_client_forwarding(on);
+        set_client_event_forwarding(&mut self.trigger_runtime, on)
     }
+}
 
+/// Whether event sites build `SimEvent` payloads for client modules.
+/// On once a simulation module is installed or restored; the client
+/// turns it on for a match with only client modules. Never changes
+/// what the simulation computes.
+pub fn set_client_event_forwarding(triggers: &mut TriggerRuntime, on: bool) {
+    triggers.set_client_forwarding(on);
+}
+
+impl Simulation {
     /// Puts `event` in the outbox when forwarding is on and its kind is
     /// forwarded: for the house of its subject, or for its own house when
     /// it has no subject. Event sites call it through

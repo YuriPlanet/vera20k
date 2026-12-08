@@ -6,6 +6,10 @@ use super::Simulation;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::map::waypoints::Waypoint;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::trigger_camera::trigger_waypoint_coord;
+use crate::sim::world::trigger_camera::trigger_waypoint_location;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -56,7 +60,17 @@ fn waypoint_ground_bridge_and_dummy_coordinates_match_original_actions48_and112(
         terrain.write_native_cell_level(identity, level as u8);
         terrain.write_native_cell_flags(identity, flags);
         let mut sim = Simulation::with_seed(0);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            terrain,
+        );
         let index = row["read"]["waypoint"].as_u64().unwrap() as u32;
         sim.session.install_waypoints(&HashMap::from([(
             index,
@@ -72,7 +86,12 @@ fn waypoint_ground_bridge_and_dummy_coordinates_match_original_actions48_and112(
         let sink = calls.last().unwrap();
         let kind = row["read"]["kind"].as_i64().unwrap();
         assert_eq!(sink["call"], if kind == 48 { "focus" } else { "set_view" });
-        let actual = sim.trigger_waypoint_coord(index as i32).unwrap();
+        let actual = trigger_waypoint_coord(
+            &sim.session,
+            sim.map.resolved_terrain.as_ref(),
+            index as i32,
+        )
+        .unwrap();
         assert_eq!(json!(actual), sink["coord"], "{input} action{kind}");
         assert_eq!(sim.scenario_rng.logical_state(), before_rng);
         assert_eq!(sim.session.binary_frame(), before_frame);
@@ -85,14 +104,25 @@ fn waypoint_ground_bridge_and_dummy_coordinates_match_original_actions48_and112(
                 .rev()
                 .find(|call| call["call"] == "packed_lookup")
                 .unwrap();
-            let dummy = sim.effective_shared_cell_dummy().snapshot();
+            let dummy = effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+            )
+            .snapshot();
             assert_eq!(
                 json!([dummy.coord.0, dummy.coord.1]),
                 last_lookup["returned_cell"]
             );
             assert_eq!(dummy.level, level);
             assert_eq!(dummy.slope_type, slope);
-            assert_eq!(sim.effective_shared_cell_dummy().raw_flags(), flags);
+            assert_eq!(
+                effective_shared_cell_dummy(
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy
+                )
+                .raw_flags(),
+                flags
+            );
         }
     }
 }
@@ -141,7 +171,17 @@ fn eleven_original_waypoint_location_controls_keep_receiver_identity_and_signed_
         terrain.write_native_cell_level(identity, level as u8);
         terrain.write_native_cell_flags(identity, flags);
         let mut sim = Simulation::with_seed(7);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            terrain,
+        );
         sim.session.install_waypoints(&HashMap::from([(
             7,
             Waypoint {
@@ -152,13 +192,21 @@ fn eleven_original_waypoint_location_controls_keep_receiver_identity_and_signed_
         )]));
         let rng = sim.scenario_rng.native_state_hex();
         assert_eq!(
-            sim.trigger_waypoint_location(7),
+            trigger_waypoint_location(&sim.session, sim.map.resolved_terrain.as_ref(), 7),
             Some(point),
             "{request:?} {real:?}"
         );
         assert_eq!(sim.scenario_rng.native_state_hex(), rng);
         if real.is_none() {
-            assert_eq!(sim.effective_shared_cell_dummy().snapshot().coord, request);
+            assert_eq!(
+                effective_shared_cell_dummy(
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy
+                )
+                .snapshot()
+                .coord,
+                request
+            );
         }
     }
 }

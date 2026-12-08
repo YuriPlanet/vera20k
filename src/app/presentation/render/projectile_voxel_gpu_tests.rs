@@ -444,6 +444,7 @@ fn kirov_voxel_pose_upload_and_retained_replay_survive_a_changed_second_frame() 
                     Some(&vpl),
                     false,
                     None,
+                    false,
                 )
                 .unwrap();
             if let Some(previous) = previous_pixels.replace(expected.palette_indices.clone()) {

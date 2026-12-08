@@ -6,6 +6,9 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::sim_state_access::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 
 fn output_arrival_fixture() -> (Simulation, RuleSet) {
     use crate::map::entities::EntityCategory;
@@ -20,7 +23,7 @@ fn output_arrival_fixture() -> (Simulation, RuleSet) {
     let mut sim = Simulation::with_seed(31);
     sim.fog.set_width_for_test(32);
     sim.fog.set_height_for_test(32);
-    *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
+    sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 0,
         off_fc: -100,
         off_100: -100,
@@ -75,7 +78,7 @@ fn infantry_arrival_runs_reciprocal_clearance_then_the_existing_foot_tail() {
     use crate::sim::radio;
 
     let (mut sim, rules) = output_arrival_fixture();
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.per_cell_process(
         1,
         PerCellReason::TurnComplete,
@@ -131,7 +134,10 @@ fn infantry_arrival_runs_reciprocal_clearance_then_the_existing_foot_tail() {
         Some(NavTargetRef::cell(15, 16))
     );
     assert!(infantry.in_playfield(), "the existing Foot tail still runs");
-    assert_eq!(sim.rng_state(), rng_before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng_before
+    );
 
     sim.per_cell_process(
         1,
@@ -197,7 +203,7 @@ fn a_parachute_landing_in_its_own_cell_runs_the_foot_body() {
     let mut sim = Simulation::with_seed(0);
     sim.fog.set_width_for_test(32);
     sim.fog.set_height_for_test(32);
-    *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
+    sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 0,
         off_fc: -100,
         off_100: -100,
@@ -212,7 +218,7 @@ fn a_parachute_landing_in_its_own_cell_runs_the_foot_body() {
     entity.set_falling_down_for_test(true);
     entity.set_fall_rate_for_test(-3);
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(2);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
         super::super::RevealOutcome::Revealed { .. }

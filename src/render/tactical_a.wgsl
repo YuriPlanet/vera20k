@@ -1,10 +1,14 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The authoritative A plane every world blitter, surface line and A-gated
 // store reads. World origin belongs to ShroudBuffer; camera rounding belongs
 // to BatchRenderer. Sampling texel centers through floor preserves native
 // pixels at fractional zoom/scroll.
 @group(0) @binding(1) var tactical_a: texture_2d<f32>;
 
-// VERA-only, experimental (docs/zoom-one-pass.md): at zoom != 1 a world
+// VERA-only, experimental (docs/en/zoom-one-pass.md): at zoom != 1 a world
 // pixel is the block from `n * zoom` plus this shift, so no block edge falls
 // on a target pixel's centre (1.25 puts every fifth one there) and each
 // target pixel samples one world pixel's texel, Z row and A, without a

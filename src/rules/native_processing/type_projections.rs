@@ -40,7 +40,7 @@ impl ProcessedRulesLayers {
     /// Allocated AnimTypes and whether their fixed-ART body has actually been
     /// read, in native registry order. A present ART section alone is not
     /// evidence of a read: later Type readers can allocate after the Anim sweep.
-    pub(crate) fn anim_type_art_read_states(&self) -> impl Iterator<Item = (&str, bool)> {
+    pub fn anim_type_art_read_states(&self) -> impl Iterator<Item = (&str, bool)> {
         self.native_type_construction_trace
             .registry_state()
             .anim_type_art_read_states()
@@ -53,7 +53,7 @@ impl ProcessedRulesLayers {
     }
 
     /// Retained Bullet/ObjectType Image and ART fields after each native pass.
-    pub(crate) fn projectile_art_states(
+    pub fn projectile_art_states(
         &self,
     ) -> impl Iterator<Item = (&str, &ProjectileArtState, &ObjectImageState)> {
         self.native_type_construction_trace
@@ -84,14 +84,14 @@ impl ProcessedRulesLayers {
             .map(|member| (member.native_stored_id.as_str(), &member.secret_lab))
     }
 
-    pub(crate) fn secret_lab_choices(&self) -> &[Vec<String>; 3] {
+    pub fn secret_lab_choices(&self) -> &[Vec<String>; 3] {
         &self.general_type_lists().secret_lab_choices
     }
 
     /// BuildingType +EF0 after each reached ReadINI body, retained with its
     /// native process registry rather than reconstructed from merged Rules keys.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn building_foundation_states(&self) -> impl Iterator<Item = (&str, u8)> {
+    pub fn building_foundation_states(&self) -> impl Iterator<Item = (&str, u8)> {
         self.building_foundation_geometries()
             .map(|(name, foundation)| (name, foundation.selector()))
     }
@@ -212,7 +212,7 @@ impl ProcessedRulesLayers {
 
     /// Unit747620's retained frame fields after the last reached Rules body.
     /// Missing Rules sections skip ART; the fixed ART itself is never layered.
-    pub(crate) fn unit_shp_read_states(
+    pub fn unit_shp_read_states(
         &self,
     ) -> impl Iterator<Item = (&str, &crate::rules::shp_vehicle_sequence::UnitShpReadState)> {
         self.native_type_construction_trace
@@ -396,7 +396,7 @@ impl ProcessedRulesLayers {
     }
 
     /// Native715320 recopies the turret controls on every reached rules pass.
-    pub(crate) fn recoil_states(
+    pub fn recoil_states(
         &self,
     ) -> impl Iterator<Item = (ObjectCategory, &str, crate::rules::recoil::RecoilConfig)> {
         self.native_type_construction_trace
@@ -506,6 +506,19 @@ impl ProcessedRulesLayers {
                     )
                 })
             })
+    }
+
+    /// Original RA2's base defense values (`[AntiAir, AntiArmor,
+    /// AntiInfantry]`) of every BuildingType after the last Rules pass; all 0
+    /// outside RA2 Mode (`RulesPassProcessor::derive_ra2_base_defense_values`).
+    pub(crate) fn ra2_base_defense_states(&self) -> impl Iterator<Item = (&str, [i32; 3])> {
+        self.native_type_construction_trace
+            .registry_state()
+            .families
+            .get(&RulesTypeFamily::Building)
+            .into_iter()
+            .flatten()
+            .map(|member| (member.native_stored_id.as_str(), member.ra2_base_defense))
     }
 
     /// Ares insignia state after every reached TechnoType ReadINI pass.
@@ -959,7 +972,7 @@ impl ProcessedRulesLayers {
 
     /// `[CombatDamage] AmmoCrateDamage=` (ReadCombatDamage 66BBDE) after the
     /// last pass.
-    pub(crate) fn ammo_crate_damage(&self) -> i32 {
+    pub fn ammo_crate_damage(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()
             .rules_ammo_crate_damage
@@ -967,7 +980,7 @@ impl ProcessedRulesLayers {
 
     /// `[CombatDamage] TiberiumExplosionDamage=` (Rules+568, ReadCombatDamage
     /// 66BC37) after the last pass.
-    pub(crate) fn tiberium_explosion_damage(&self) -> i32 {
+    pub fn tiberium_explosion_damage(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()
             .rules_tiberium_explosion_damage
@@ -1023,7 +1036,7 @@ impl ProcessedRulesLayers {
 
     /// The RulesClass Type pointers and lists of [`RulesTypeReferences`]
     /// after the last pass.
-    pub(crate) fn rules_type_references(&self) -> &RulesTypeReferences {
+    pub fn rules_type_references(&self) -> &RulesTypeReferences {
         &self
             .native_type_construction_trace
             .registry_state()
@@ -1041,7 +1054,7 @@ impl ProcessedRulesLayers {
     /// `BuildingTypeClass::FindIndex @ 0x0045E7B0`, `InfantryTypeClass::Find`
     /// and `UnitTypeClass::Find`, as Ares' `[Urban]` lists use them
     /// (Ares.dll 1006AAD0, hook 0x5A66B0).
-    pub(crate) fn registers_urban_type(&self, kind: UrbanTypeKind, name: &str) -> bool {
+    pub fn registers_urban_type(&self, kind: UrbanTypeKind, name: &str) -> bool {
         let family = match kind {
             UrbanTypeKind::Building => RulesTypeFamily::Building,
             UrbanTypeKind::Infantry => RulesTypeFamily::Infantry,

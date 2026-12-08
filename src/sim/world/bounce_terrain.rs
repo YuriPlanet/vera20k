@@ -1,14 +1,24 @@
 //! Live Cell selection for Bounce439B00/439A10 and VoxelAnim749F30.
 //! Evidence: docs/research/PHASE3_BOUNCE_GROUND_QUERY_DELIVERY_NATIVE_REPORT.md.
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bounce::BounceTerrain;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback_leptons};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+#[cfg(all(test, tests_sim_world_a_b))]
 use crate::sim::world::Simulation;
 use glam::IVec3;
 
 pub(super) struct ResolvedBounceTerrain<'a> {
-    pub sim: &'a Simulation,
+    pub occupancy: &'a OccupancyGrid,
+    pub entities: &'a EntityStore,
+    pub interner: &'a StringInterner,
+    pub terrain: Option<&'a ResolvedTerrainGrid>,
+    pub overlays: Option<&'a OverlayGrid>,
     pub rules: &'a RuleSet,
 }
 
@@ -16,7 +26,7 @@ impl<'a> BounceTerrain for ResolvedBounceTerrain<'a> {
     type Cell = CellRef<'a>;
 
     fn select_cell(&self, coord: IVec3) -> Self::Cell {
-        get_cellclass_fallback_leptons(self.sim.resolved_terrain.as_ref(), coord.x, coord.y)
+        get_cellclass_fallback_leptons(self.terrain, coord.x, coord.y)
     }
 
     fn ground_height_leptons(&self, coord: IVec3) -> i32 {
@@ -45,7 +55,7 @@ impl<'a> BounceTerrain for ResolvedBounceTerrain<'a> {
         let CellRef::Real(cell) = selected else {
             return None;
         };
-        let terrain = self.sim.resolved_terrain.as_ref()?;
+        let terrain = self.terrain?;
         let idx = terrain.native_fixed_cell_index(cell.rx as i16, cell.ry as i16)?;
         let identity = crate::map::cell_index::NativeCellIdentity::Real(idx);
         crate::sim::movement::ground_pose::corrected_deck_z(terrain, identity)
@@ -67,7 +77,7 @@ impl<'a> BounceTerrain for ResolvedBounceTerrain<'a> {
     }
 
     fn cliff_face_direction(&self, coord: IVec3, previous: IVec3) -> Option<u8> {
-        let terrain = self.sim.resolved_terrain.as_ref()?;
+        let terrain = self.terrain?;
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         // Bounce439FF1 selects the post-snap receiver independently, then
         // Cell4848B0 reselects the previous world coordinate internally.
@@ -86,6 +96,9 @@ impl<'a> BounceTerrain for ResolvedBounceTerrain<'a> {
                         -1,
                         Some(self.rules.overlay_registry()),
                         self.rules.ares_form(),
+                        self.rules
+                            .npatch()
+                            .then_some(&self.rules.general.building_types),
                     ),
                     crate::sim::cell_kernel::WallConnectionStep::Return(true)
                 );
@@ -93,24 +106,20 @@ impl<'a> BounceTerrain for ResolvedBounceTerrain<'a> {
             CellRef::Real(cell) => cell,
         };
         if let Some(sid) =
-            self.sim
-                .occupancy()
+            self.occupancy
                 .first_building_on_layer(cell.rx, cell.ry, MovementLayer::Ground)
         {
             // 439CAD selects a Building before its virtual80 exclusion. A
             // nonnull excluded Building suppresses the wall query as well.
             return self
-                .sim
-                .entities()
+                .entities
                 .get(sid)
-                .and_then(|entity| self.sim.object_type(entity.type_ref(), self.rules))
+                .and_then(|entity| self.interner.object_type(entity.type_ref(), self.rules))
                 .is_some_and(|kind| !kind.is_1x1_with_undeploy());
         }
         // 480510(-1,-1) accepts these three raw overlay IDs only (any
         // `Wall=yes` overlay under Ares, hook 0x480534).
-        self.sim
-            .overlay_grid
-            .as_ref()
+        self.overlays
             .filter(|grid| cell.rx < grid.width() && cell.ry < grid.height())
             .is_some_and(|grid| {
                 matches!(
@@ -119,6 +128,9 @@ impl<'a> BounceTerrain for ResolvedBounceTerrain<'a> {
                         -1,
                         Some(self.rules.overlay_registry()),
                         self.rules.ares_form(),
+                        self.rules
+                            .npatch()
+                            .then_some(&self.rules.general.building_types),
                     ),
                     crate::sim::cell_kernel::WallConnectionStep::Return(true)
                 )

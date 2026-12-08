@@ -77,7 +77,7 @@ fn arena() -> (Simulation, RuleSet, Grid) {
     let americans = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(americans));
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    *sim.fog = crate::sim::vision::FogState::new(32, 32);
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
     (sim, rules, grid)
 }
 
@@ -266,8 +266,7 @@ fn a_limpet_drone_loops_its_stage_through_ten_frames() {
     let stages: Vec<i32> = (0..25)
         .map(|_| {
             tick(&mut sim, &rules, &grid);
-            let entity = sim.substrate.entities.get(drone).unwrap();
-            entity.native_stage().value()
+            sim.substrate.entities.stage(drone).unwrap().value()
         })
         .collect();
     assert!(

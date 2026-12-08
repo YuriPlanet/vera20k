@@ -166,7 +166,7 @@ fn fixture(case: &Value) -> Simulation {
         .lifecycle
         .set_in_limbo_for_test(integer(&before["owner_limbo"]) != 0);
     entity.lifecycle.set_cell_marked_for_test(false);
-    entity.set_foot_occupation_enabled(input["occupation_enabled"].as_bool().unwrap_or(false));
+    let occupation_enabled = input["occupation_enabled"].as_bool().unwrap_or(false);
     entity
         .foot_speed
         .set_speed_fraction(fraction(&before["applied_fraction_bits"]));
@@ -202,7 +202,11 @@ fn fixture(case: &Value) -> Simulation {
         ))
     });
     assert_eq!(mirrored_state(&entity), *before, "fixture: {input}");
+    let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .set_foot_occupation_enabled_for_test(id, occupation_enabled);
     let bridge = input["bridge"].as_bool().unwrap_or(false);
     let cells = (0..32)
         .flat_map(|y| {
@@ -214,7 +218,7 @@ fn fixture(case: &Value) -> Simulation {
             })
         })
         .collect();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
     sim
 }
 
@@ -259,13 +263,19 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
         // First compare the production generic call against the captured
         // return boundary. No test-side setter stands in for the caller.
         let mut direct = fixture(case);
-        assert!(direct.force_track(
+        assert!(force_track(
+            direct.playfield_bounds(),
+            direct.playfield_size_height(),
+            &mut direct.substrate,
+            &direct.map.path_grid,
+            &direct.map.resolved_terrain,
+            &direct.map.shared_cell_dummy,
+            direct.map.overlay_grid.as_ref(),
             UNIT,
             selector,
             supplied(case),
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
+            None
         ));
         assert_eq!(
             mirrored_state(direct.substrate.entities.get(UNIT).unwrap()),

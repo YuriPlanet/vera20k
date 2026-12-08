@@ -9,13 +9,17 @@
 //! reads in that section, or when the selected mod mounts its own or the
 //! installation's `ares.mix` (Ares mounts it from `Load_Bootstrap_AresMIX`, hook
 //! `0x0053029E`). Retail data holds neither, so a retail game plays as
-//! gamemd. The player's Ares setting (`util::ares_launch::AresSetting`) can
-//! replace that answer for a whole launch: On makes every game an Ares game,
-//! as a mounted `ares.mix` does, and Off keeps every key from turning Ares on.
-//! The game's asset manager holds both answers (`AssetManager::ships_ares`,
-//! `AssetManager::ares_setting`), and its Rules owner takes them from it
-//! (`RetailRulesSources::select`). Every build lets the switch turn on, the
-//! release build too.
+//! gamemd. The game's own `[General] Ares=` is the data master switch: `yes`
+//! plays Ares with its default values whatever the keys say, `no` keeps them
+//! off, and an absent key leaves the answer to them. The player's Ares setting
+//! (`util::ares_launch::AresSetting`) can replace that answer for a whole
+//! launch, as the NPatch setting does: On makes every game an Ares game, as a
+//! mounted `ares.mix` does, and Off keeps every key from turning Ares on. A
+//! mounted `ares.mix` still plays Ares under `Ares=no`: its INIs are already
+//! read the Ares way. The game's asset manager holds the launch answers
+//! (`AssetManager::ships_ares`, `AssetManager::ares_setting`), and its Rules
+//! owner takes them from it (`RetailRulesSources::select`). Every build lets
+//! the switch turn on, the release build too.
 //!
 //! Which keys count comes from the readers, not from a list. Every reader
 //! lookup of a present key (`IniSection`'s reader path in `ini_parser.rs`)
@@ -108,7 +112,7 @@ fn launch_ships_ares() -> bool {
 /// cold-started owner) stands for a game that ships `ares.mix` exactly when
 /// its thread reads the Ares way, so an Ares test opens [`read_ares_way`]
 /// first.
-pub(crate) fn ares_way() -> bool {
+pub fn ares_way() -> bool {
     RECORDER
         .with_borrow(|recorder| recorder.ares_way)
         .unwrap_or_else(launch_ships_ares)
@@ -141,10 +145,10 @@ impl Drop for AresWay {
 /// body that reads through the stock readers opens one; the `read_ares_*`
 /// parsers open their own.
 #[must_use = "the scope ends when the guard drops"]
-pub(crate) struct AresReads(OnThisThread);
+pub struct AresReads(OnThisThread);
 
 /// Open an Ares reader scope (see [`AresReads`]).
-pub(crate) fn ares_reads() -> AresReads {
+pub fn ares_reads() -> AresReads {
     RECORDER.with_borrow_mut(|recorder| recorder.ares_depth += 1);
     AresReads(PhantomData)
 }
@@ -299,7 +303,7 @@ enum Reader {
 
 /// The present keys one recorded run's readers found, split by who asked.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct KeyReads {
+pub struct KeyReads {
     ares: SectionKeys,
     phobos: SectionKeys,
     kratos: SectionKeys,
@@ -329,7 +333,7 @@ impl KeyReads {
     }
 
     /// Fold a later run (the next Rules pass) into these reads.
-    pub(crate) fn absorb(&mut self, later: KeyReads) {
+    pub fn absorb(&mut self, later: KeyReads) {
         for (map, later) in [
             (&mut self.ares, later.ares),
             (&mut self.phobos, later.phobos),
@@ -404,7 +408,7 @@ impl KeyReads {
 
 /// Run `run` with its reader lookups recorded on this thread. A run inside
 /// another keeps its reads to itself.
-pub(crate) fn record<T>(run: impl FnOnce() -> T) -> (T, KeyReads) {
+pub fn record<T>(run: impl FnOnce() -> T) -> (T, KeyReads) {
     let outer = RECORDER.with_borrow_mut(|recorder| recorder.active.replace(KeyReads::default()));
     let result = run();
     let reads = RECORDER.with_borrow_mut(|recorder| {
@@ -427,7 +431,7 @@ pub(crate) struct AresInputs {
 }
 
 impl AresInputs {
-    pub(crate) fn from_passes(reads: &KeyReads, ships_ares: bool, keys_off: bool) -> Self {
+    pub fn from_passes(reads: &KeyReads, ships_ares: bool, keys_off: bool) -> Self {
         Self {
             // Kept under the setting Off too, which only stops them from
             // turning Ares on ([`Self::kept_off`]).
@@ -453,35 +457,67 @@ impl AresInputs {
     }
 
     /// Whether Ares plays once the projection's own reads are in: `ares.mix`
-    /// ships, or a key only Ares readers found remains
-    /// ([`Self::deciding_key`]) and the player's Ares setting is not Off. The
-    /// deciding input goes to the log, so a modder can see why.
-    pub(crate) fn decide(&self, projection: &KeyReads) -> bool {
+    /// ships, or the player's setting says, or `[General] Ares=` says, or a key
+    /// only Ares readers found remains ([`Self::deciding_key`]).
+    ///
+    /// The layers answer in NPatch's order (`npatch_switch`): the launch
+    /// setting first, then a mounted `ares.mix`, then the data master switch,
+    /// then the keys. `Ares=no` keeps the keys' answer off but cannot unmount
+    /// a mix, whose INIs are already read the Ares way. The deciding input goes
+    /// to the log, so a modder can see why.
+    pub fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
         if self.ships_ares {
             log::info!("Ares plays in this game: ares.mix is installed or the Ares setting is On");
             return true;
         }
-        match self.deciding_key(projection) {
-            Some((section, key)) if self.keys_off => {
+        if self.keys_off {
+            if let Some((section, key)) = self.deciding_key(projection) {
                 log::info!(
                     "Ares stays off in this game, as the Ares setting Off says: [{section}] {key} \
                      is an Ares key"
                 );
-                false
             }
-            Some((section, key)) => {
-                log::info!("Ares plays in this game: [{section}] {key} is an Ares key");
+            return false;
+        }
+        match global {
+            Some(true) => {
+                log::info!("Ares plays in this game: [General] Ares=yes");
                 true
             }
-            None => false,
+            Some(false) => {
+                if let Some((section, key)) = self.deciding_key(projection) {
+                    log::info!(
+                        "Ares stays off in this game, as [General] Ares=no says: [{section}] {key} \
+                         is an Ares key"
+                    );
+                }
+                false
+            }
+            None => match self.deciding_key(projection) {
+                Some((section, key)) => {
+                    log::info!("Ares plays in this game: [{section}] {key} is an Ares key");
+                    true
+                }
+                None => false,
+            },
         }
     }
 
     /// VERA: whether the player's Ares setting Off is what keeps Ares from
-    /// playing: the game holds a key that turns Ares on under Auto. Such a
-    /// game is another than the one a player set to Auto plays from the same
-    /// files; with no such key the two are the same game.
-    pub(crate) fn kept_off(&self, projection: &KeyReads) -> bool {
-        self.keys_off && self.deciding_key(projection).is_some()
+    /// playing: no mounted mix plays it anyway, and either the data master
+    /// switch says yes (Auto would play Ares) or no master switch decides and
+    /// the game holds a key that turns Ares on under Auto. Such a game is
+    /// another than the one a player set to Auto plays from the same files;
+    /// with the master switch saying no, or with no key and no master yes,
+    /// the two answers agree.
+    pub(crate) fn kept_off(&self, global: Option<bool>, projection: &KeyReads) -> bool {
+        if !self.keys_off || self.ships_ares {
+            return false;
+        }
+        match global {
+            Some(true) => true,
+            Some(false) => false,
+            None => self.deciding_key(projection).is_some(),
+        }
     }
 }

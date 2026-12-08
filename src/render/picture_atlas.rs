@@ -1,5 +1,5 @@
 //! VERA-only, experimental picture art (`Picture=`,
-//! `docs/picture-model-art.md`): a declared picture's frames as the SHP
+//! `docs/en/picture-model-art.md`): a declared picture's frames as the SHP
 //! blitters' RGBA source pages.
 //!
 //! Each frame is shrunk to game pixels (`PictureSize=`) on the CPU, for what
@@ -31,47 +31,53 @@ use crate::assets::mix_archive::SharedBytes;
 use crate::assets::pal_file::Color;
 use crate::assets::picture_file::{FrameStream, PictureError, check_picture_storage};
 
+#[path = "picture_batches.rs"]
+mod batches;
+#[cfg(picture_budget)]
+pub use batches::BROWSER_PAGE_SIDE;
+pub use batches::{BufferedPictureFrames, PictureBatch};
+
 /// A house colour ramp's entries, palette indices 16–31
 /// (`HouseColorRamps::ramp`).
-pub(crate) const RAMP_SIZE: usize = 16;
+pub const RAMP_SIZE: usize = 16;
 
 /// The index-plane value of an ordinary drawn pixel: any index 1..=239 is lit
 /// the same way (`native_palette_word`).
-pub(crate) const LIT_INDEX: u8 = 1;
+pub const LIT_INDEX: u8 = 1;
 /// The index-plane value of a pixel light leaves as it is (indices 240–254,
 /// `palette_light.wgsl`).
-pub(crate) const UNLIT_INDEX: u8 = 240;
+pub const UNLIT_INDEX: u8 = 240;
 /// The largest whole multiple a picture may have of its `PictureSize=`.
-pub(crate) const PICTURE_SCALE_MAX: u32 = 8;
+pub const PICTURE_SCALE_MAX: u32 = 8;
 /// The index-plane value of a house-colour pixel at ramp step 0; step `n` is
 /// `HOUSE_INDEX + n`, palette indices 16–31 as an SHP's house colour. Lit as
 /// any index 1..=239.
-pub(crate) const HOUSE_INDEX: u8 = 16;
+pub const HOUSE_INDEX: u8 = 16;
 /// The `ShpSpriteEntry::source_palette` bit of an RGBA picture entry whose
 /// house-colour pixels take the ramp of the house colour in its low byte.
-pub(crate) const PICTURE_HOUSE: u32 = 1 << 31;
+pub const PICTURE_HOUSE: u32 = 1 << 31;
 /// The house ramps texture every picture page reads its owners' colours
 /// from (`BatchRenderer::write_picture_ramps`): house colour `h`'s step `n` at
 /// `((h % 16) * 16 + n, h / 16)`, for every house colour index.
-pub(crate) const RAMP_STRIP: [u32; 2] = [256, 16];
+pub const RAMP_STRIP: [u32; 2] = [256, 16];
 /// The mip levels a picture page has below one texel per game pixel, for a
 /// camera zoomed out (`camera::MIN_ZOOM` 0.5 is one level).
-pub(crate) const ZOOM_OUT_LEVELS: u32 = 1;
+pub const ZOOM_OUT_LEVELS: u32 = 1;
 /// Empty game pixels around every frame on a page: enough that no level's
 /// filtering, down to the last zoom-out level, reaches a neighbour.
-pub(crate) const PAGE_GAP: u32 = 1 << ZOOM_OUT_LEVELS;
+pub const PAGE_GAP: u32 = 1 << ZOOM_OUT_LEVELS;
 
 /// The texels per game pixel a page holds art of `scale` picture pixels per
 /// game pixel at: the next power of two, so that halving the page reaches
 /// exactly one texel per game pixel. Art of 3, 5, 6 or 7 is resampled up
 /// once at load (area-weighted, so each game pixel's mean is kept).
-pub(crate) fn page_scale(scale: u32) -> u32 {
+pub fn page_scale(scale: u32) -> u32 {
     scale.next_power_of_two()
 }
 
 /// The mip levels a page of `scale` texels per game pixel has: down to one
 /// texel per game pixel and [`ZOOM_OUT_LEVELS`] past it.
-pub(crate) fn page_levels(scale: u32) -> u32 {
+pub fn page_levels(scale: u32) -> u32 {
     scale.ilog2() + 1 + ZOOM_OUT_LEVELS
 }
 
@@ -80,7 +86,7 @@ pub(crate) fn page_levels(scale: u32) -> u32 {
 /// from again, a frame at a time, whenever they are needed
 /// ([`PictureFrameStream`]), on any thread.
 #[derive(Clone)]
-pub(crate) struct PictureBytes {
+pub struct PictureBytes {
     pub picture: SharedBytes,
     pub mask: Option<SharedBytes>,
 }
@@ -105,13 +111,13 @@ impl Eq for PictureBytes {}
 /// A picture's frames and its mask's, composited one at a time in lockstep
 /// (`FrameStream`): memory stays at a couple of canvases whatever the frame
 /// count, so no picture is too large to read.
-pub(crate) struct PictureFrameStream<'a> {
+pub struct PictureFrameStream<'a> {
     picture: FrameStream<'a>,
     mask: Option<FrameStream<'a>>,
 }
 
 impl<'a> PictureFrameStream<'a> {
-    pub(crate) fn new(bytes: &'a PictureBytes) -> Result<Self, PictureError> {
+    pub fn new(bytes: &'a PictureBytes) -> Result<Self, PictureError> {
         Ok(Self {
             picture: FrameStream::new(&bytes.picture)?,
             mask: bytes.mask.as_deref().map(FrameStream::new).transpose()?,
@@ -119,18 +125,18 @@ impl<'a> PictureFrameStream<'a> {
     }
 
     /// The picture's canvas in its own pixels.
-    pub(crate) fn size(&self) -> [u32; 2] {
+    pub fn size(&self) -> [u32; 2] {
         self.picture.size()
     }
 
-    pub(crate) fn frame_count(&self) -> usize {
+    pub fn frame_count(&self) -> usize {
         self.picture.frame_count()
     }
 
     /// The next frame's RGBA and its mask's; None past the last frame. A
     /// mask that ends first is an error.
     #[allow(clippy::type_complexity)]
-    pub(crate) fn next_frame(&mut self) -> Option<Result<(&[u8], Option<&[u8]>), PictureError>> {
+    pub fn next_frame(&mut self) -> Option<Result<(&[u8], Option<&[u8]>), PictureError>> {
         let picture = match self.picture.next_frame()? {
             Ok(frame) => frame,
             Err(error) => return Some(Err(error)),
@@ -149,7 +155,7 @@ impl<'a> PictureFrameStream<'a> {
 
 /// How a sprite's house-colour pixels are coloured.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum HouseColor<'a> {
+pub enum HouseColor<'a> {
     /// Their own colour.
     Own,
     /// The ramp's colour for their brightness, before upload.
@@ -175,7 +181,7 @@ enum MaskClass {
 /// resolution are streamed from it again when needed
 /// ([`Self::hd_page_sprites`], `render::picture_stream`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GamePictureFrames {
+pub struct GamePictureFrames {
     pub canvas: [u32; 2],
     frames: Vec<GameFrame>,
     /// The picture's pixels per game pixel on each axis.
@@ -186,7 +192,7 @@ pub(crate) struct GamePictureFrames {
 /// What streams a picture's frames at its own resolution
 /// ([`GamePictureFrames::hd_source`]): its file, canvas and scale.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HdSource {
+pub struct HdSource {
     pub bytes: PictureBytes,
     pub canvas: [u32; 2],
     /// The picture's pixels per game pixel, above 1.
@@ -202,7 +208,7 @@ struct GameFrame {
 /// One frame at game pixels, for the CPU: the drawn rectangle of the
 /// canvas, its RGBA and its index plane.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PictureSprite {
+pub struct PictureSprite {
     /// The drawn rectangle's place on the canvas, as a stored SHP frame's.
     pub origin: [u32; 2],
     pub size: [u32; 2],
@@ -217,7 +223,7 @@ pub(crate) struct PictureSprite {
 /// filtering never darkens an edge) and its index plane holds the
 /// index-plane value of each texel.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PageSprite {
+pub struct PageSprite {
     pub origin: [u32; 2],
     pub size: [u32; 2],
     /// Texels per game pixel, [`page_scale`] of the picture's.
@@ -234,10 +240,10 @@ pub(crate) struct PageSprite {
 }
 
 /// A ramp step's value on the house layer: step 15 is 255.
-pub(crate) const HOUSE_LAYER_STEP: u8 = 17;
+pub const HOUSE_LAYER_STEP: u8 = 17;
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum PictureArtError {
+pub enum PictureArtError {
     #[error(transparent)]
     Decode(#[from] PictureError),
     #[error(
@@ -263,10 +269,7 @@ impl GamePictureFrames {
     /// its colour is their coverage-weighted mean, and it takes the class
     /// most of its covered pixels have. Without `canvas` the picture is 1x
     /// art.
-    pub(crate) fn stream(
-        bytes: PictureBytes,
-        canvas: Option<[u32; 2]>,
-    ) -> Result<Self, PictureArtError> {
+    pub fn stream(bytes: PictureBytes, canvas: Option<[u32; 2]>) -> Result<Self, PictureArtError> {
         let mut stream = PictureFrameStream::new(&bytes)?;
         let size = stream.size();
         let canvas = canvas.unwrap_or(size);
@@ -311,7 +314,7 @@ impl GamePictureFrames {
 
     /// [`Self::stream`] of frames already decoded, encoded again: for tests.
     #[cfg(test)]
-    pub(crate) fn shrink(
+    pub fn shrink(
         picture: crate::assets::picture_file::PictureFrames,
         mask: Option<&crate::assets::picture_file::PictureFrames>,
         canvas: Option<[u32; 2]>,
@@ -336,7 +339,7 @@ impl GamePictureFrames {
 
     /// What streams this picture at its own resolution; None for 1x art,
     /// whose game frames are its pixels.
-    pub(crate) fn hd_source(&self) -> Option<HdSource> {
+    pub fn hd_source(&self) -> Option<HdSource> {
         (self.scale > 1).then(|| HdSource {
             bytes: self.bytes.clone(),
             canvas: self.canvas,
@@ -344,14 +347,14 @@ impl GamePictureFrames {
         })
     }
 
-    pub(crate) fn frame_count(&self) -> usize {
+    pub fn frame_count(&self) -> usize {
         self.frames.len()
     }
 
     /// Frame `frame` cropped to its drawn pixels, house-colour pixels as
     /// `house` says. None for a frame past the end or with nothing drawn, as
     /// an SHP's empty frame.
-    pub(crate) fn sprite(&self, frame: usize, house: HouseColor<'_>) -> Option<PictureSprite> {
+    pub fn sprite(&self, frame: usize, house: HouseColor<'_>) -> Option<PictureSprite> {
         let source = self.frames.get(frame)?;
         let width = self.canvas[0];
         let ([left, top], size) = self.drawn_rect(frame)?;
@@ -392,7 +395,7 @@ impl GamePictureFrames {
     /// rectangle (the crop of [`Self::sprite`]) at game pixels, one texel
     /// each, house-colour pixels as `house` says. None when
     /// [`Self::sprite`] is.
-    pub(crate) fn page_sprite(&self, frame: usize, house: HouseColor<'_>) -> Option<PageSprite> {
+    pub fn page_sprite(&self, frame: usize, house: HouseColor<'_>) -> Option<PageSprite> {
         let (origin, size) = self.drawn_rect(frame)?;
         let source = self.frames.get(frame)?;
         Some(crop_page_sprite(
@@ -412,7 +415,7 @@ impl GamePictureFrames {
     /// start (the interface strips, the placement preview). 1x art's are its
     /// page sprites; so are a picture's whose file cannot be read again
     /// (logged).
-    pub(crate) fn hd_page_sprites(&self, house: HouseColor<'_>) -> Vec<Option<PageSprite>> {
+    pub fn hd_page_sprites(&self, house: HouseColor<'_>) -> Vec<Option<PageSprite>> {
         let page_sprites = || -> Vec<Option<PageSprite>> {
             (0..self.frame_count())
                 .map(|frame| self.page_sprite(frame, house))
@@ -444,7 +447,7 @@ impl GamePictureFrames {
     /// Frame `frame`'s drawn rectangle on the canvas, origin and size, as a
     /// stored SHP frame's; None for a frame past the end or with nothing
     /// drawn.
-    fn drawn_rect(&self, frame: usize) -> Option<([u32; 2], [u32; 2])> {
+    pub fn drawn_rect(&self, frame: usize) -> Option<([u32; 2], [u32; 2])> {
         let source = self.frames.get(frame)?;
         let width = self.canvas[0];
         let drawn = |x: u32, y: u32| source.rgba[((y * width + x) * 4 + 3) as usize] != 0;
@@ -475,24 +478,11 @@ impl GamePictureFrames {
         })
     }
 
-    /// Whether any drawn pixel takes the owner's colour, so the frames
-    /// differ by house.
-    #[cfg(test)]
-    pub(crate) fn has_house_color(&self) -> bool {
-        self.frames.iter().any(|frame| {
-            frame
-                .classes
-                .iter()
-                .zip(frame.rgba.chunks_exact(4))
-                .any(|(class, pixel)| *class == MaskClass::House && pixel[3] != 0)
-        })
-    }
-
     /// Frame `frame` without house colour, placed as a stored SHP frame
     /// relative to its draw point (CC_Draw_Shape `0x004AED70`: the canvas
     /// half, truncated, then the frame's origin; `stored_frame_offset`).
     /// None when it draws nothing.
-    pub(crate) fn stored_frame(&self, frame: usize) -> Option<StoredPictureFrame> {
+    pub fn stored_frame(&self, frame: usize) -> Option<StoredPictureFrame> {
         let sprite = self.sprite(frame, HouseColor::Own)?;
         let half = self
             .canvas
@@ -510,7 +500,7 @@ impl GamePictureFrames {
 
 /// A frame placed as a stored SHP frame ([`GamePictureFrames::stored_frame`]).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StoredPictureFrame {
+pub struct StoredPictureFrame {
     pub sprite: PictureSprite,
     /// The sprite's top-left corner from the draw point.
     pub offset: [f32; 2],
@@ -524,7 +514,7 @@ pub(crate) struct StoredPictureFrame {
 /// (`rgba`, and its `mask` when it has one), as an HD page holds it:
 /// resampled to [`page_scale`], house-colour pixels as `house` says
 /// (`render::picture_stream`, [`GamePictureFrames::hd_page_sprites`]).
-pub(crate) fn hd_page_sprite(
+pub fn hd_page_sprite(
     rgba: &[u8],
     mask: Option<&[u8]>,
     canvas: [u32; 2],
@@ -539,6 +529,68 @@ pub(crate) fn hd_page_sprite(
         })
     };
     crop_page_sprite(rgba, class, canvas[0] * scale, scale, origin, size, house)
+}
+
+/// The browser build's: the page sprites of frames `wanted` (frame and
+/// whether it is drawn [`HouseColor::Deferred`], in frame order) of the
+/// picture `bytes` holds, shrunk to `canvas` as [`GamePictureFrames::stream`]
+/// shrinks it, as [`GamePictureFrames::page_sprite`] crops them, empty house
+/// layers dropped ([`drop_empty_house_layer`]); None for a frame that draws
+/// nothing or is past the end. The file is read a frame at a time up to the
+/// last frame wanted, and only the wanted frames are shrunk: the picture
+/// budget draws frames again this way once their page was emptied
+/// (`sprite_atlas_budget.rs`).
+#[cfg(picture_budget)]
+pub fn redraw_page_sprites(
+    bytes: &PictureBytes,
+    canvas: Option<[u32; 2]>,
+    wanted: &[(usize, bool)],
+) -> Result<Vec<Option<PageSprite>>, PictureArtError> {
+    let mut stream = PictureFrameStream::new(bytes)?;
+    let size = stream.size();
+    let canvas = canvas.unwrap_or(size);
+    let scale = size[0] / canvas[0].max(1);
+    if scale == 0 || scale > PICTURE_SCALE_MAX || size != [canvas[0] * scale, canvas[1] * scale] {
+        return Err(PictureArtError::Scale {
+            picture: size,
+            canvas,
+        });
+    }
+    let mut sprites: Vec<Option<PageSprite>> = Vec::with_capacity(wanted.len());
+    let mut index = 0;
+    while sprites.len() < wanted.len() {
+        let Some(frame) = stream.next_frame() else {
+            break;
+        };
+        let (rgba, mask) = frame?;
+        let mut shrunk: Option<GamePictureFrames> = None;
+        while let Some(&(want, deferred)) = wanted.get(sprites.len())
+            && want <= index
+        {
+            let frames = shrunk.get_or_insert_with(|| GamePictureFrames {
+                canvas,
+                frames: vec![shrink_frame(rgba, mask, size[0], canvas, scale)],
+                scale,
+                bytes: bytes.clone(),
+            });
+            let house = if deferred {
+                HouseColor::Deferred
+            } else {
+                HouseColor::Own
+            };
+            // A frame asked for out of order draws nothing.
+            let mut sprite = (want == index)
+                .then(|| frames.page_sprite(0, house))
+                .flatten();
+            if let Some(sprite) = &mut sprite {
+                drop_empty_house_layer(sprite);
+            }
+            sprites.push(sprite);
+        }
+        index += 1;
+    }
+    sprites.resize(wanted.len(), None);
+    Ok(sprites)
 }
 
 /// The page sprite of the rectangle `origin`, `size` (game pixels) of a frame
@@ -681,7 +733,7 @@ fn shrink_frame(
 }
 
 /// A mask pixel's class: red at 128 or more marks house colour, else green at
-/// 128 or more marks an unlit pixel (`docs/picture-model-art.md`).
+/// 128 or more marks an unlit pixel (`docs/en/picture-model-art.md`).
 fn mask_class(pixel: &[u8]) -> MaskClass {
     if pixel[0] >= 128 {
         MaskClass::House
@@ -701,7 +753,7 @@ fn ramp_step(pixel: [u8; 4]) -> usize {
 }
 
 /// The [`RAMP_STRIP`] of `ramps`: every house colour index's ramp, RGBA.
-pub(crate) fn ramp_strip(ramps: &crate::rules::house_colors::HouseColorRamps) -> Vec<u8> {
+pub fn ramp_strip(ramps: &crate::rules::house_colors::HouseColorRamps) -> Vec<u8> {
     let [width, height] = RAMP_STRIP;
     let mut strip = vec![0; (width * height * 4) as usize];
     for house in 0..=u8::MAX {
@@ -721,7 +773,7 @@ pub(crate) fn ramp_strip(ramps: &crate::rules::house_colors::HouseColorRamps) ->
 /// [`HouseColor::Deferred`]; keys that keep the picture's own colours share
 /// the one drawn [`HouseColor::Own`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct PictureFrameId {
+pub struct PictureFrameId {
     /// The file found and its `PictureSize=`, as [`PictureSources`] decodes it.
     pub file: String,
     pub size: Option<[i32; 2]>,
@@ -732,7 +784,7 @@ pub(crate) struct PictureFrameId {
 /// A frame drawn for the sprite atlas: its picture's canvas and its page
 /// sprite.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PictureFrame {
+pub struct PictureFrame {
     pub canvas: [u32; 2],
     pub sprite: PageSprite,
 }
@@ -741,7 +793,7 @@ pub(crate) struct PictureFrame {
 /// places an SHP frame (CC_Draw_Shape `0x004AED70` centres the canvas and
 /// adds the frame's origin, and the art's XDrawOffset/YDrawOffset).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PictureKey {
+pub struct PictureKey {
     pub key: crate::render::sprite_atlas::ShpSpriteKey,
     pub frame: PictureFrameId,
     pub draw_offsets: (i32, i32),
@@ -758,7 +810,7 @@ pub(crate) struct PictureKey {
 impl PictureKey {
     /// The key's `ShpSpriteEntry::source_palette`: the RGBA source mode, with
     /// its house colour when it has one.
-    pub(crate) fn source_palette(&self) -> u32 {
+    pub fn source_palette(&self) -> u32 {
         self.house
             .map_or(0, |house| PICTURE_HOUSE | u32::from(house.0))
     }
@@ -766,7 +818,7 @@ impl PictureKey {
     /// The key's offset from its draw point to the sprite's top-left corner,
     /// and its canvas `[x, y, width, height]` from the draw point, for a
     /// frame drawn at `origin` on `canvas`.
-    pub(crate) fn placement(&self, canvas: [u32; 2], origin: [u32; 2]) -> ([f32; 2], [f32; 4]) {
+    pub fn placement(&self, canvas: [u32; 2], origin: [u32; 2]) -> ([f32; 2], [f32; 4]) {
         let [width, height] = canvas;
         // -ShapeWidth/2, truncated, as `render_shp_frame`.
         let left = -((width / 2) as f32) + self.draw_offsets.0 as f32;
@@ -784,7 +836,7 @@ impl PictureKey {
 /// streams the new frames' files at their own resolution while the camera
 /// zooms in (`render::picture_stream`).
 #[derive(Default)]
-pub(crate) struct PreparedPictures {
+pub struct PreparedPictures {
     pub frames: Vec<(PictureFrameId, PictureFrame)>,
     /// New frames that draw nothing.
     pub empty: Vec<PictureFrameId>,
@@ -793,6 +845,12 @@ pub(crate) struct PreparedPictures {
     /// The files of `frames` above 1x art, by [`PictureFrameId`]'s file and
     /// size.
     pub hd_sources: Vec<(PictureFile, HdSource)>,
+    /// The browser build's: every file of `frames`, with the canvas it is
+    /// shrunk to (`PictureSize=`), which [`redraw_page_sprites`] draws
+    /// frames from again once the picture budget emptied their page
+    /// (`sprite_atlas_budget.rs`).
+    #[cfg(picture_budget)]
+    pub redraw: Vec<(PictureFile, PictureBytes, Option<[u32; 2]>)>,
 }
 
 /// Where an atlas key's frames are drawn from: the art section that declares
@@ -800,7 +858,7 @@ pub(crate) struct PreparedPictures {
 /// picture, the section's own `Picture=` or one a building's `Buildup=` or
 /// `BibShape=` names beside it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct PictureSource {
+pub struct PictureSource {
     pub section: String,
     pub decl: crate::rules::art_data::PictureDecl,
 }
@@ -808,8 +866,8 @@ pub(crate) struct PictureSource {
 impl PictureSource {
     /// The picture `name` names beside this section's `Picture=`: `NAME.png`,
     /// on the same `PictureSize=` canvas (a building's `Buildup=` and
-    /// `BibShape=`, `docs/picture-model-art.md`).
-    pub(crate) fn named(&self, name: &str) -> Self {
+    /// `BibShape=`, `docs/en/picture-model-art.md`).
+    pub fn named(&self, name: &str) -> Self {
         Self {
             section: self.section.clone(),
             decl: crate::rules::art_data::PictureDecl {
@@ -826,7 +884,7 @@ impl PictureSource {
 /// that is missing or does not fit its canvas is logged once per section and
 /// draws nothing.
 #[derive(Default)]
-pub(crate) struct PictureSources {
+pub struct PictureSources {
     decoded: std::collections::HashMap<PictureSource, Option<std::sync::Arc<GamePictureFrames>>>,
     /// Each file decoded so far, by the file found and the canvas it was
     /// shrunk to.
@@ -835,12 +893,12 @@ pub(crate) struct PictureSources {
 
 /// A picture file as [`stream_picture`] shrinks it: the file found and the
 /// declared `PictureSize=`.
-pub(crate) type PictureFile = (String, Option<[i32; 2]>);
+pub type PictureFile = (String, Option<[i32; 2]>);
 type DecodedFile = Result<std::sync::Arc<GamePictureFrames>, std::sync::Arc<PictureArtError>>;
 
 impl PictureSources {
     /// `source`'s picture at game pixels, decoding it on first use.
-    pub(crate) fn frames(
+    pub fn frames(
         &mut self,
         source: &PictureSource,
         art: &crate::rules::art_data::ArtRegistry,
@@ -862,13 +920,28 @@ impl PictureSources {
         self.decoded_frames(source)
     }
 
+    /// Forget the decoded pictures of `sources` and of the `files` they
+    /// were decoded from, once their frames are drawn: the atlas build that
+    /// draws a map's pictures a group at a time frees each group's before
+    /// decoding the next. A source another holder still shares stays alive.
+    pub fn release<'s>(
+        &mut self,
+        sources: impl IntoIterator<Item = &'s PictureSource>,
+        files: std::collections::HashSet<&PictureFile>,
+    ) {
+        for source in sources {
+            self.decoded.remove(source);
+        }
+        self.files.retain(|file, _| !files.contains(file));
+    }
+
     /// Decode each of `sources` not decoded yet, every file once, side by
     /// side on the worker pool, so the atlas build that follows finds them
     /// all decoded. A map whose art declares many pictures otherwise decodes
     /// and shrinks them one by one on the loading thread. Logs and art
     /// problems are told in the order of `sources`, as [`Self::frames`]
     /// would tell them.
-    pub(crate) fn prefetch<'s>(
+    pub fn prefetch<'s>(
         &mut self,
         sources: impl IntoIterator<Item = &'s PictureSource>,
         art: &crate::rules::art_data::ArtRegistry,
@@ -900,9 +973,17 @@ impl PictureSources {
                     .then(|| (key, bytes.clone(), &source.decl))
             })
             .collect();
+        let started = crate::util::time::Instant::now();
         let decoded = crate::sim::parallel::map(&files, |((file, _), bytes, decl)| {
             decode_file(file, bytes.clone(), decl, asset_manager)
         });
+        if !files.is_empty() {
+            log::info!(
+                "Picture art: {} files decoded in {} ms",
+                files.len(),
+                started.elapsed().as_millis()
+            );
+        }
         for ((key, _, _), decoded) in files.into_iter().zip(decoded) {
             self.files.insert(key, decoded);
         }
@@ -923,7 +1004,7 @@ impl PictureSources {
     /// says; None when it draws nothing, or when [`Self::frames`] or
     /// [`Self::prefetch`] has not decoded `source`. Reads only, so frames can
     /// be drawn side by side.
-    pub(crate) fn frame(
+    pub fn frame(
         &self,
         source: &PictureSource,
         frame: usize,
@@ -941,7 +1022,7 @@ impl PictureSources {
     /// `buildup` and `bib` pictures. A buildup or bib picture that cannot be
     /// drawn is left out, as an SHP the theater lacks; a body that cannot be
     /// drawn gives the empty rectangle, as a missing body SHP does.
-    pub(crate) fn building_bounds(
+    pub fn building_bounds(
         &mut self,
         art: &crate::rules::art_data::ArtRegistry,
         asset_manager: &crate::assets::asset_manager::AssetManager,
@@ -965,8 +1046,24 @@ impl PictureSources {
 
     /// What streams `source`'s picture at its own resolution
     /// ([`GamePictureFrames::hd_source`]), once decoded.
-    pub(crate) fn hd_source(&self, source: &PictureSource) -> Option<HdSource> {
+    pub fn hd_source(&self, source: &PictureSource) -> Option<HdSource> {
         self.decoded_frames(source)?.hd_source()
+    }
+
+    /// What the picture budget draws `source`'s frames again from once their
+    /// page is emptied (`sprite_atlas_budget.rs`): clones the decoded picture's
+    /// already-mapped bytes and mask without opening or mapping the file again,
+    /// and skips files whose decode failed.
+    #[cfg(picture_budget)]
+    pub fn redraw_source(
+        &self,
+        source: &PictureSource,
+    ) -> Option<(PictureBytes, Option<[u32; 2]>)> {
+        let frames = self.decoded_frames(source)?;
+        Some((
+            frames.bytes.clone(),
+            source.decl.size.map(|s| s.map(i32::unsigned_abs)),
+        ))
     }
 
     /// `source`'s picture if [`Self::frames`] decoded it.
@@ -979,7 +1076,7 @@ impl PictureSources {
 /// `sprite_atlas::building_type_render_bounds` folds an SHP's frame
 /// rectangles: every body frame, every buildup frame, then bib frame 0, in
 /// that order, centred by the body's canvas only.
-pub(crate) fn building_render_bounds(
+pub fn building_render_bounds(
     body: &GamePictureFrames,
     buildup: Option<&GamePictureFrames>,
     bib: Option<&GamePictureFrames>,
@@ -1007,7 +1104,7 @@ pub(crate) fn building_render_bounds(
 
 /// The file `source` loads in `theater_name`; None when no candidate file is
 /// there.
-pub(crate) fn picture_file(
+pub fn picture_file(
     source: &PictureSource,
     art: &crate::rules::art_data::ArtRegistry,
     asset_manager: &crate::assets::asset_manager::AssetManager,
@@ -1049,22 +1146,21 @@ fn stream_picture(
     decl: &crate::rules::art_data::PictureDecl,
     asset_manager: &crate::assets::asset_manager::AssetManager,
 ) -> Result<GamePictureFrames, PictureArtError> {
-    let mask_name = format!(
-        "{}.mask.png",
-        file.rsplit_once('.').map_or(file, |(stem, _)| stem)
-    );
-    let canvas = decl.size.map(|size| size.map(|side| side.unsigned_abs()));
-    let mask = crate::assets::picture_file::find_picture(&mask_name, |name| {
+    let canvas = decl.size.map(|size| size.map(i32::unsigned_abs));
+    GamePictureFrames::stream(picture_bytes(file, bytes, asset_manager), canvas)
+}
+
+fn picture_bytes(
+    file: &str,
+    picture: SharedBytes,
+    asset_manager: &crate::assets::asset_manager::AssetManager,
+) -> PictureBytes {
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let mask = crate::assets::picture_file::find_picture(&format!("{stem}.mask.png"), |name| {
         asset_manager.get_shared(name)
     })
     .map(|(_, mask)| mask);
-    GamePictureFrames::stream(
-        PictureBytes {
-            picture: bytes,
-            mask,
-        },
-        canvas,
-    )
+    PictureBytes { picture, mask }
 }
 
 /// Log `source`'s picture `file` as decoded, or why it cannot be drawn, as
@@ -1105,7 +1201,8 @@ fn report_decoded(
 /// once, side by side on the worker pool (each is a whole building body),
 /// then logged and reported in `arts`' order. All None, and no pool work,
 /// when none declares a picture.
-pub(crate) fn rubble_pictures(
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn rubble_pictures(
     arts: &[crate::rules::building_rubble::RubbleArt],
     asset_manager: &crate::assets::asset_manager::AssetManager,
 ) -> Vec<Option<std::sync::Arc<GamePictureFrames>>> {
@@ -1147,6 +1244,37 @@ pub(crate) fn rubble_pictures(
             report_decoded(&source, &art.shp, decoded)
         })
         .collect()
+}
+
+/// [`rubble_pictures`] in the browser build: the same pictures, each file
+/// decoded only when its art is reached and kept only until an art of
+/// another file is. Decoding a map's every rubble picture up front held a
+/// whole building body's frames for each (hundreds of MiB with an HD art
+/// pack) until the atlas was packed, and wasm memory never shrinks; one
+/// file's frames are held at a time instead, while the caller draws from
+/// them. A file named again by a later art is decoded again.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub fn rubble_pictures<'a>(
+    arts: &'a [crate::rules::building_rubble::RubbleArt],
+    asset_manager: &'a crate::assets::asset_manager::AssetManager,
+) -> impl Iterator<Item = Option<std::sync::Arc<GamePictureFrames>>> + 'a {
+    let mut last: Option<(PictureFile, DecodedFile)> = None;
+    arts.iter().map(move |art| {
+        let decl = art.picture.as_ref()?;
+        let key = (art.shp.clone(), decl.size);
+        if last.as_ref().is_none_or(|(file, _)| *file != key) {
+            // The previous file's frames go before the next file's come.
+            last = None;
+            let bytes = asset_manager.get_shared(&art.shp)?;
+            last = Some((key, decode_file(&art.shp, bytes, decl, asset_manager)));
+        }
+        let (_, decoded) = last.as_ref()?;
+        let source = PictureSource {
+            section: art.shp.clone(),
+            decl: decl.clone(),
+        };
+        report_decoded(&source, &art.shp, decoded)
+    })
 }
 
 /// `plane`, `size` texels of `channels` bytes at `from` texels per game
@@ -1215,7 +1343,7 @@ fn resample_nearest(plane: &[u8], size: [u32; 2], from: u32, to: u32) -> Vec<u8>
 /// pixel, premultiplied RGBA, the index plane at the same texels, and the
 /// house layer ([`PageSprite::house`]) when a frame on it has one. Its sides
 /// are whole multiples of its last mip level's texel.
-pub(crate) struct PicturePage {
+pub struct PicturePage {
     pub scale: u32,
     /// In texels.
     pub size: [u32; 2],
@@ -1229,7 +1357,7 @@ pub(crate) struct PicturePage {
 impl PicturePage {
     /// A page `extent` game pixels large (at most `max_side` texels a side)
     /// with each of `sprites` (all of one `scale`) at its game-pixel corner.
-    pub(crate) fn compose(
+    pub fn compose(
         scale: u32,
         extent: [u32; 2],
         max_side: u32,
@@ -1270,7 +1398,7 @@ impl PicturePage {
 
     /// The page's size in game pixels: a game point `p` on it is at UV
     /// `p / uv_extent`.
-    pub(crate) fn uv_extent(&self) -> [f32; 2] {
+    pub fn uv_extent(&self) -> [f32; 2] {
         self.size.map(|side| side as f32 / self.scale as f32)
     }
 
@@ -1279,13 +1407,13 @@ impl PicturePage {
     /// 2x2 mean of the level above (premultiplied, so holes do not darken
     /// edges). The RGBA levels one after another, level 0 first, then the
     /// count.
-    pub(crate) fn mip_chain(&self) -> (Vec<u8>, u32) {
+    pub fn mip_chain(&self) -> (Vec<u8>, u32) {
         let levels = self.levels();
         (mip_chain(&self.rgba, self.size, 4, levels), levels)
     }
 
     /// [`Self::mip_chain`] of the house layer, when the page has one.
-    pub(crate) fn house_mip_chain(&self) -> Option<Vec<u8>> {
+    pub fn house_mip_chain(&self) -> Option<Vec<u8>> {
         let levels = self.levels();
         Some(mip_chain(self.house.as_ref()?, self.size, 2, levels))
     }
@@ -1295,15 +1423,36 @@ impl PicturePage {
     }
 }
 
+/// Drop `sprite`'s house layer when it holds no house-colour texel. A frame
+/// drawn [`HouseColor::Deferred`] has a layer whatever its mask marks, and a
+/// page with one such frame uploads a layer for all its texels; an empty
+/// layer draws exactly as the zeroed placeholder bound for a page without
+/// one (`BatchRenderer::create_picture_hd_binding`): `sprite_source.wgsl`
+/// adds the owner's colour only where the layer's coverage is above 0, and a
+/// house-colour texel's coverage is 255.
+#[cfg(any(all(test, tests_render_a_r), picture_budget))]
+pub fn drop_empty_house_layer(sprite: &mut PageSprite) {
+    if sprite
+        .house
+        .as_ref()
+        .is_some_and(|layer| layer.iter().all(|&byte| byte == 0))
+    {
+        sprite.house = None;
+    }
+}
+
 /// A packed picture page and the frames on it, each at its game-pixel
-/// corner.
-pub(crate) struct PackedPicturePage {
+/// corner. The browser build packs no pages: its frames go onto the picture
+/// budget's pages one at a time (`sprite_atlas_budget.rs`).
+#[cfg(not(picture_budget))]
+pub struct PackedPicturePage {
     pub page: PicturePage,
     pub frames: Vec<(PagedFrame, [u32; 2])>,
 }
 
 /// A frame on a page: what an atlas entry drawn from it needs.
-pub(crate) struct PagedFrame {
+#[cfg(not(picture_budget))]
+pub struct PagedFrame {
     pub id: PictureFrameId,
     pub canvas: [u32; 2],
     pub origin: [u32; 2],
@@ -1311,29 +1460,33 @@ pub(crate) struct PagedFrame {
 }
 
 /// `levels` mip levels of `level0`, `channels` bytes a texel: each the 2x2
-/// mean of the level above, one after another, level 0 first.
+/// mean of the level above, one after another, level 0 first. Each level is
+/// read from the chain being built, so the only copy of `level0` is the
+/// chain's own.
 fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec<u8> {
-    let mut chain = level0.to_vec();
-    let (mut level, mut size) = (level0.to_vec(), size);
+    let mut chain =
+        Vec::with_capacity(level0.len() + level0.len() / 3 + channels * levels as usize);
+    chain.extend_from_slice(level0);
+    let (mut from, mut size) = (0, size);
     for _ in 1..levels {
         let next = size.map(|side| (side / 2).max(1));
-        let mut out = Vec::with_capacity(next[0] as usize * next[1] as usize * channels);
+        let level_len = size[0] as usize * size[1] as usize * channels;
         for y in 0..next[1] {
             for x in 0..next[0] {
                 let mut sum = [0u32; 4];
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let sx = (x * 2 + dx).min(size[0] - 1);
                     let sy = (y * 2 + dy).min(size[1] - 1);
-                    let at = (sy * size[0] + sx) as usize * channels;
+                    let at = from + (sy * size[0] + sx) as usize * channels;
                     for channel in 0..channels {
-                        sum[channel] += u32::from(level[at + channel]);
+                        sum[channel] += u32::from(chain[at + channel]);
                     }
                 }
-                out.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u8));
+                chain.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u8));
             }
         }
-        chain.extend_from_slice(&out);
-        (level, size) = (out, next);
+        from += level_len;
+        size = next;
     }
     chain
 }
@@ -1344,10 +1497,36 @@ fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec
 ///
 /// Art of each page scale packs onto pages of its own, a page side of at
 /// most `max_side / scale` game pixels.
-pub(crate) fn pack_picture_pages(
+///
+/// The frames are placed at once, but a page is composed only when the
+/// iterator reaches it, and its frames' texels are freed with it: a caller
+/// that uploads each page before asking for the next holds one page's copy
+/// of the texels, not all of them twice.
+#[cfg(not(picture_budget))]
+pub fn pack_picture_pages(
     frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
-) -> Vec<PackedPicturePage> {
+) -> impl Iterator<Item = PackedPicturePage> {
+    // A browser adapter can advertise 16384. A page that size needs over a
+    // GiB of upload buffers. Normally use at most 2048, but preserve a
+    // larger single sprite when the actual adapter supports it.
+    let max_side = if cfg!(all(
+        feature = "wasm",
+        target_arch = "wasm32",
+        target_os = "unknown"
+    )) {
+        let largest = frames
+            .iter()
+            .map(|(_, frame)| {
+                let sprite = &frame.sprite;
+                (sprite.size[0].max(sprite.size[1]) + 2 * PAGE_GAP) * sprite.scale
+            })
+            .max()
+            .unwrap_or(0);
+        max_side.min(batches::BROWSER_PAGE_SIDE.max(largest.next_multiple_of(1 << ZOOM_OUT_LEVELS)))
+    } else {
+        max_side
+    };
     let mut by_scale: std::collections::BTreeMap<u32, Vec<(PictureFrameId, PictureFrame)>> =
         Default::default();
     for frame in frames {
@@ -1358,16 +1537,16 @@ pub(crate) fn pack_picture_pages(
     }
     by_scale
         .into_iter()
-        .flat_map(|(scale, group)| pack_scale(group, max_side, scale))
-        .collect()
+        .flat_map(move |(scale, group)| pack_scale(group, max_side, scale))
 }
 
 /// [`pack_picture_pages`] for frames of one page `scale`.
+#[cfg(not(picture_budget))]
 fn pack_scale(
     mut frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
     scale: u32,
-) -> Vec<PackedPicturePage> {
+) -> impl Iterator<Item = PackedPicturePage> {
     let page_side = max_side / scale;
     frames.sort_by_key(|(_, frame)| std::cmp::Reverse(frame.sprite.size[1]));
     let mut placed: Vec<Vec<((PictureFrameId, PictureFrame), [u32; 2])>> = Vec::new();
@@ -1409,7 +1588,7 @@ fn pack_scale(
     placed
         .into_iter()
         .zip(extents)
-        .map(|(frames, extent)| {
+        .map(move |(frames, extent)| {
             let sprites: Vec<(&PageSprite, [u32; 2])> = frames
                 .iter()
                 .map(|((_, frame), at)| (&frame.sprite, *at))
@@ -1433,7 +1612,6 @@ fn pack_scale(
                     .collect(),
             }
         })
-        .collect()
 }
 
 /// Copy a `size` plane of `channels` bytes a texel to `at` on a page plane
@@ -1464,12 +1642,6 @@ mod tests {
             height,
             frames,
         }
-    }
-
-    /// Frame 0 at the picture's own resolution, as HD pages and the
-    /// interface strips take it.
-    fn hd(frames: &GamePictureFrames, house: HouseColor<'_>) -> Option<PageSprite> {
-        frames.hd_page_sprites(house).into_iter().next().flatten()
     }
 
     fn frame_id(frame: usize) -> PictureFrameId {
@@ -1513,169 +1685,13 @@ mod tests {
             .collect()
     }
 
-    /// A 2x picture shrinks onto its canvas: a game pixel is drawn when half
-    /// its picture pixels are, takes their mean colour and its mask's class,
-    /// and the sprite is cropped to the drawn pixels.
-    #[test]
-    fn a_2x_picture_shrinks_by_coverage_and_crops_like_an_shp_frame() {
-        const RED: [u8; 4] = [200, 0, 0, 255];
-        const BLUE: [u8; 4] = [0, 0, 100, 255];
-        const NONE: [u8; 4] = [0; 4];
-        // 4x2 picture pixels make a 2x1 canvas. Left game pixel: two red
-        // and two blue (drawn, mean colour). Right: one red only (not drawn).
-        let rows = [[RED, BLUE, RED, NONE], [BLUE, RED, NONE, NONE]];
-        let frame: Vec<u8> = rows.concat().concat();
-        let mask_rows = [
-            [[0, 255, 0, 255]; 4],
-            [[0, 255, 0, 255], [0, 0, 0, 255], [0; 4], [0; 4]],
-        ];
-        let mask: Vec<u8> = mask_rows.concat().concat();
-        let shrunk = GamePictureFrames::shrink(
-            picture(4, 2, vec![frame]),
-            Some(&picture(4, 2, vec![mask])),
-            Some([2, 1]),
-        )
-        .unwrap();
-        let sprite = shrunk.sprite(0, HouseColor::Own).unwrap();
-        assert_eq!((sprite.origin, sprite.size), ([0, 0], [1, 1]));
-        assert_eq!(sprite.rgba, [100, 0, 50, 255]);
-        assert_eq!(sprite.indices, [UNLIT_INDEX], "three of four are unlit");
-        assert!(shrunk.sprite(1, HouseColor::Own).is_none());
-    }
-
-    /// A house-colour pixel baked with the owner's ramp takes the ramp step
-    /// its brightness picks, and a picture whose size is not a whole
-    /// multiple of its canvas is refused.
-    #[test]
-    fn house_pixels_take_the_ramp_by_brightness_and_bad_scales_are_refused() {
-        let ramp: [Color; RAMP_SIZE] = std::array::from_fn(|step| Color::rgb(step as u8, 0, 0));
-        let frame = vec![255, 0, 0, 255, 0, 100, 0, 255];
-        let mask = vec![255, 0, 0, 255, 255, 0, 0, 255];
-        let shrunk = GamePictureFrames::shrink(
-            picture(2, 1, vec![frame.clone()]),
-            Some(&picture(2, 1, vec![mask])),
-            None,
-        )
-        .unwrap();
-        assert!(shrunk.has_house_color());
-        let sprite = shrunk.sprite(0, HouseColor::Baked(&ramp)).unwrap();
-        // 255 is step 0; 100 is (255 - 100) / 17 = step 9.
-        assert_eq!(sprite.rgba, [0, 0, 0, 255, 9, 0, 0, 255]);
-        assert_eq!(sprite.indices, [LIT_INDEX, LIT_INDEX]);
-        assert!(GamePictureFrames::shrink(picture(2, 1, vec![frame]), None, Some([3, 1])).is_err());
-    }
-
-    /// A deferred house-colour pixel keeps its own colour at game pixels and
-    /// carries its ramp step in its index, [`HOUSE_INDEX`] plus the step. On
-    /// a page it is black with the same index, and the house layer holds its
-    /// step; other texels, holes included, are 0 on that layer. 1x art's page
-    /// sprite is its game frame. Its own colours draw no house layer.
-    #[test]
-    fn deferred_house_pixels_carry_their_ramp_step_in_the_index_and_house_layer() {
-        const H: [u8; 4] = [100, 0, 0, 255];
-        const P: [u8; 4] = [50, 50, 50, 255];
-        const NONE: [u8; 4] = [0; 4];
-        const RED: [u8; 4] = [255, 0, 0, 255];
-        const BLACK: [u8; 4] = [0, 0, 0, 255];
-        // A 1x picture: a house pixel at step 0, one at step 9, a plain one.
-        let shrunk = GamePictureFrames::shrink(
-            picture(3, 1, vec![[RED, H, P].concat()]),
-            Some(&picture(3, 1, vec![[RED, RED, [0, 0, 0, 255]].concat()])),
-            None,
-        )
-        .unwrap();
-        let sprite = shrunk.sprite(0, HouseColor::Deferred).unwrap();
-        assert_eq!(sprite.rgba, [RED, H, P].concat(), "colours untouched");
-        assert_eq!(sprite.indices, [HOUSE_INDEX, HOUSE_INDEX + 9, LIT_INDEX]);
-        let page = hd(&shrunk, HouseColor::Deferred).unwrap();
-        assert_eq!((page.scale, page.texel_size), (1, [3, 1]));
-        assert_eq!(page.rgba, [BLACK, BLACK, P].concat());
-        assert_eq!(page.indices, sprite.indices);
-        let on = |step: u8| [step * HOUSE_LAYER_STEP, 255];
-        assert_eq!(page.house.unwrap(), [on(0), on(9), [0; 2]].concat());
-
-        // A 2x picture on a 2x1 canvas: the left game pixel is three house
-        // pixels at step 9 and a hole, the right one plain.
-        let rows = [[H, H, P, P], [NONE, H, P, P]];
-        let mask_rows = [[RED, RED, NONE, NONE], [NONE, RED, NONE, NONE]];
-        let shrunk = GamePictureFrames::shrink(
-            picture(4, 2, vec![rows.concat().concat()]),
-            Some(&picture(4, 2, vec![mask_rows.concat().concat()])),
-            Some([2, 1]),
-        )
-        .unwrap();
-        let sprite = shrunk.sprite(0, HouseColor::Deferred).unwrap();
-        assert_eq!(sprite.rgba, [H, P].concat());
-        assert_eq!(sprite.indices, [HOUSE_INDEX + 9, LIT_INDEX]);
-        let page = hd(&shrunk, HouseColor::Deferred).unwrap();
-        assert_eq!((page.origin, page.size), (sprite.origin, sprite.size));
-        assert_eq!((page.scale, page.texel_size), (2, [4, 2]));
-        assert_eq!(
-            page.rgba,
-            [[BLACK, BLACK, P, P], [NONE, BLACK, P, P]]
-                .concat()
-                .concat()
-        );
-        let house = HOUSE_INDEX + 9;
-        assert_eq!(
-            page.indices,
-            [
-                house, house, LIT_INDEX, LIT_INDEX, 0, house, LIT_INDEX, LIT_INDEX
-            ]
-        );
-        assert_eq!(
-            page.house.unwrap(),
-            [
-                [on(9), on(9), [0; 2], [0; 2]],
-                [[0; 2], on(9), [0; 2], [0; 2]]
-            ]
-            .concat()
-            .concat()
-        );
-        let own = hd(&shrunk, HouseColor::Own).unwrap();
-        assert!(own.house.is_none());
-        assert_eq!(own.rgba[..4], H, "its own colour");
-    }
-
-    /// The ramp strip holds house colour `h`'s step `n` at
-    /// `((h % 16) * 16 + n, h / 16)`, opaque, for every index: the
-    /// `[Colors]` entries, the fallback past them and the relation bands.
-    #[test]
-    fn the_ramp_strip_holds_each_house_colours_ramp_in_its_cell() {
-        use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps, RELATION_ENEMY};
-        let scheme = |name: &str, hsv: [u8; 3]| crate::rules::color_scheme::ColorSchemeEntry {
-            name: name.into(),
-            hsv,
-        };
-        let ramps = HouseColorRamps::from_schemes(&[
-            scheme("A", [0, 230, 255]),
-            scheme("B", [153, 214, 212]),
-            scheme("C", [0, 0, 240]),
-        ]);
-        let strip = ramp_strip(&ramps);
-        let [width, height] = RAMP_STRIP;
-        assert_eq!(strip.len(), (width * height * 4) as usize);
-        for house in [1u8, 17, RELATION_ENEMY.0, 255] {
-            let ramp = ramps.ramp(HouseColorIndex(house));
-            for (step, color) in ramp.iter().enumerate() {
-                let x = u32::from(house % 16) * 16 + step as u32;
-                let at = ((u32::from(house / 16) * width + x) * 4) as usize;
-                assert_eq!(
-                    strip[at..at + 4],
-                    [color.r, color.g, color.b, 255],
-                    "house {house} step {step}"
-                );
-            }
-        }
-    }
-
     /// Frames pack in shelves, tallest first, onto as few pages as fit, two
     /// empty game pixels around each; each page holds their texels where
     /// they were placed, its sides a whole number of last-level texels. A
     /// frame no page fits is left out.
     #[test]
     fn pictures_pack_in_shelves_with_a_gap_around_each_and_keep_their_texels() {
-        let pages = pack_picture_pages(
+        let pages: Vec<_> = pack_picture_pages(
             vec![
                 plain_frame(0, [3, 1], 10),
                 plain_frame(1, [2, 2], 20),
@@ -1685,7 +1701,8 @@ mod tests {
                 plain_frame(4, [1, 37], 50),
             ],
             40,
-        );
+        )
+        .collect();
         assert_eq!(
             placements(&pages),
             [vec![(3, [2, 2]), (2, [14, 2]), (1, [36, 2]), (0, [2, 34])]]
@@ -1702,116 +1719,13 @@ mod tests {
         assert!(page.house.is_none());
 
         // Two frames that do not share a 20 page.
-        let pages = pack_picture_pages(
+        let pages: Vec<_> = pack_picture_pages(
             vec![plain_frame(0, [10, 10], 1), plain_frame(1, [10, 10], 2)],
             20,
-        );
+        )
+        .collect();
         assert_eq!(placements(&pages), [vec![(0, [2, 2])], vec![(1, [2, 2])]]);
         assert_eq!(pages[1].page.size, [14, 14]);
-    }
-
-    /// A 2x picture's page sprite keeps its game-pixel crop at the picture's
-    /// resolution (premultiplied holes, unlit indices), and packs onto a page
-    /// of its own whose texels sit at twice the frame's game-pixel corner,
-    /// its UV extent in game pixels.
-    #[test]
-    fn a_2x_frame_packs_apart_at_twice_its_game_corner() {
-        const RED: [u8; 4] = [200, 0, 0, 255];
-        const NONE: [u8; 4] = [0; 4];
-        // Canvas 2x1 of a 4x2 picture: the left game pixel has three of four
-        // pixels drawn (drawn), the right one has one (not drawn).
-        let rows = [[RED, NONE, RED, NONE], [RED, RED, NONE, NONE]];
-        let unlit = [0, 255, 0, 255];
-        let mask_rows = [[[0; 4]; 4], [[0; 4], unlit, [0; 4], [0; 4]]];
-        let shrunk = GamePictureFrames::shrink(
-            picture(4, 2, vec![rows.concat().concat()]),
-            Some(&picture(4, 2, vec![mask_rows.concat().concat()])),
-            Some([2, 1]),
-        )
-        .unwrap();
-        let sprite = hd(&shrunk, HouseColor::Own).unwrap();
-        assert_eq!((sprite.origin, sprite.size), ([0, 0], [1, 1]));
-        assert_eq!((sprite.scale, sprite.texel_size), (2, [2, 2]));
-        assert_eq!(sprite.rgba, [RED, NONE, RED, RED].concat());
-        assert_eq!(sprite.indices, [LIT_INDEX, 0, LIT_INDEX, UNLIT_INDEX]);
-        assert!(sprite.house.is_none());
-
-        let placed = (
-            frame_id(0),
-            PictureFrame {
-                canvas: shrunk.canvas,
-                sprite,
-            },
-        );
-        let pages = pack_picture_pages(vec![placed, plain_frame(9, [1, 1], 7)], 64);
-        assert_eq!(pages.len(), 2, "1x and 2x art pack apart");
-        assert_eq!(pages[0].page.scale, 1);
-        let page = &pages[1].page;
-        assert_eq!(placements(&pages[1..]), [vec![(0, [2, 2])]]);
-        // 5 game pixels, 10 texels, rounded up to the last level's 4.
-        assert_eq!((page.scale, page.size), (2, [12, 12]));
-        assert_eq!(page.uv_extent(), [6.0, 6.0]);
-        let texel = |x: usize, y: usize| &page.rgba[(y * 12 + x) * 4..(y * 12 + x + 1) * 4];
-        assert_eq!(
-            (texel(4, 4), texel(5, 4), texel(5, 5), texel(3, 4)),
-            (&RED[..], &NONE[..], &RED[..], &NONE[..])
-        );
-        assert_eq!(page.indices[5 * 12 + 5], UNLIT_INDEX);
-    }
-
-    /// Art of 3x is resampled to 4x by area, so a game pixel keeps its mean
-    /// colour and coverage; its index plane takes the texel under each new
-    /// texel's centre.
-    #[test]
-    fn a_3x_picture_is_resampled_to_4x_by_area() {
-        const RED: [u8; 4] = [255, 0, 0, 255];
-        const NONE: [u8; 4] = [0; 4];
-        // One game pixel of 3x3, its two left columns drawn.
-        let row = [RED, RED, NONE];
-        let shrunk = GamePictureFrames::shrink(
-            picture(3, 3, vec![[row; 3].concat().concat()]),
-            None,
-            Some([1, 1]),
-        )
-        .unwrap();
-        let sprite = hd(&shrunk, HouseColor::Own).unwrap();
-        assert_eq!((sprite.scale, sprite.texel_size), (4, [4, 4]));
-        let row = [RED, RED, [170, 0, 0, 170], NONE].concat();
-        assert_eq!(
-            sprite.rgba,
-            [row.clone(), row.clone(), row.clone(), row].concat()
-        );
-        let row = [LIT_INDEX, LIT_INDEX, LIT_INDEX, 0];
-        assert_eq!(sprite.indices, [row; 4].concat());
-    }
-
-    /// A page holds the house layer of the deferred frames on it at their
-    /// texels, zero elsewhere.
-    #[test]
-    fn pages_hold_the_house_layer_of_deferred_frames() {
-        const RED: [u8; 4] = [255, 0, 0, 255];
-        let shrunk = GamePictureFrames::shrink(
-            picture(2, 2, vec![[RED; 4].concat()]),
-            Some(&picture(2, 2, vec![[RED; 4].concat()])),
-            Some([1, 1]),
-        )
-        .unwrap();
-        let mut id = frame_id(0);
-        id.deferred = true;
-        let frame = PictureFrame {
-            canvas: shrunk.canvas,
-            sprite: hd(&shrunk, HouseColor::Deferred).unwrap(),
-        };
-        let pages = pack_picture_pages(vec![(id, frame)], 64);
-        assert_eq!(pages[0].frames[0].1, [2, 2]);
-        let page = &pages[0].page;
-        let house = page.house.as_ref().unwrap();
-        let width = page.size[0] as usize;
-        assert_eq!(house.len(), width * page.size[1] as usize * 2);
-        let at = |y: usize, x: usize| &house[(y * width + x) * 2..(y * width + x + 1) * 2];
-        assert_eq!((at(4, 4), at(5, 5)), (&[0, 255][..], &[0, 255][..]));
-        assert_eq!((at(4, 3), at(0, 0)), (&[0, 0][..], &[0, 0][..]));
-        assert_eq!(page.indices[4 * width + 4], HOUSE_INDEX);
     }
 
     /// A page's mips go one level past one texel per game pixel and average
@@ -1925,5 +1839,54 @@ mod tests {
         assert_eq!(first.rgba, RED.repeat(16));
         assert_eq!((second.origin, second.texel_size), ([1, 0], [4, 4]));
         assert_eq!(second.rgba, BLUE.repeat(16));
+    }
+
+    /// A frame drawn [`HouseColor::Deferred`]: [`plain_frame`] with a house
+    /// layer, house-coloured at its first texel when `house_texel`.
+    fn deferred_frame(
+        frame: usize,
+        size: [u32; 2],
+        house_texel: bool,
+    ) -> (PictureFrameId, PictureFrame) {
+        let (mut id, mut frame) = plain_frame(frame, size, 50);
+        id.deferred = true;
+        let mut layer = vec![0; (size[0] * size[1] * 2) as usize];
+        if house_texel {
+            layer[..2].copy_from_slice(&[9 * HOUSE_LAYER_STEP, 255]);
+        }
+        frame.sprite.house = Some(layer);
+        (id, frame)
+    }
+
+    /// A house layer without a house-colour texel is dropped, as it draws as
+    /// no layer; one with a house-colour texel is kept.
+    #[test]
+    fn empty_house_layers_are_dropped() {
+        let mut empty = deferred_frame(0, [4, 4], false).1.sprite;
+        drop_empty_house_layer(&mut empty);
+        assert!(empty.house.is_none());
+        let mut house = deferred_frame(0, [4, 4], true).1.sprite;
+        drop_empty_house_layer(&mut house);
+        assert!(house.house.is_some());
+    }
+
+    /// The browser build's buffer holds no frame back: each batch's frames
+    /// go on the atlas as they are drawn, their empty house layers dropped.
+    #[test]
+    fn the_browser_buffer_hands_out_every_frame_at_once() {
+        let mut buffered = batches::BrowserPictureFrames;
+        let mut drawn = PreparedPictures {
+            frames: vec![
+                plain_frame(0, [8, 8], 50),
+                deferred_frame(1, [8, 8], true),
+                deferred_frame(2, [8, 8], false),
+            ],
+            ..Default::default()
+        };
+        buffered.coalesce(&mut drawn, false);
+        let numbers: Vec<usize> = drawn.frames.iter().map(|(id, _)| id.frame).collect();
+        assert_eq!(numbers, [0, 1, 2]);
+        assert!(drawn.frames[1].1.sprite.house.is_some());
+        assert!(drawn.frames[2].1.sprite.house.is_none());
     }
 }

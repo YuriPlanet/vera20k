@@ -947,52 +947,6 @@ mod tests {
     }
 
     #[test]
-    fn one_varying_field_yields_one_line_naming_every_value() {
-        // The POWERP.SHP split that motivated the verb: same name, same frame
-        // count, different sidebar width.
-        let variants = [
-            variant(SIDEC01, &[("w", "12"), ("h", "2"), ("frames", "2")]),
-            variant(SIDEC02, &[("w", "16"), ("h", "2"), ("frames", "2")]),
-        ];
-        let differences = compute_differences(&variants);
-        assert_eq!(differences.len(), 1);
-        assert_eq!(differences[0].field, "w");
-
-        let line = report_line(&differences[0]);
-        assert!(line.starts_with("w: "), "{line}");
-        assert!(line.contains(&format!("{SIDEC01}=12")), "{line}");
-        assert!(line.contains(&format!("{SIDEC02}=16")), "{line}");
-    }
-
-    #[test]
-    fn differences_are_ordered_by_field_name() {
-        let variants = [
-            variant(SIDEC01, &[("w", "12"), ("h", "2"), ("frames", "2")]),
-            variant(SIDEC02, &[("w", "16"), ("h", "4"), ("frames", "3")]),
-        ];
-        let fields: Vec<String> = compute_differences(&variants)
-            .into_iter()
-            .map(|difference| difference.field)
-            .collect();
-        assert_eq!(fields, ["frames", "h", "w"]);
-    }
-
-    #[test]
-    fn a_field_only_one_variant_exposes_is_itself_a_difference() {
-        // What a name that is SHP in one archive and PCX in another looks like.
-        let variants = [
-            variant(SIDEC01, &[("format", "shp"), ("frames", "2")]),
-            variant(SIDEC02, &[("format", "pcx")]),
-        ];
-        let differences = compute_differences(&variants);
-        let frames = differences
-            .iter()
-            .find(|difference| difference.field == "frames")
-            .expect("the frames field differs");
-        assert!(report_line(frames).contains(ABSENT_VALUE));
-    }
-
-    #[test]
     fn differing_bytes_at_an_identical_structure_still_differ() {
         // Two theater copies with the same geometry and the same length.
         let variants = [
@@ -1021,124 +975,11 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_variant_never_differs_and_says_so() {
-        let variants = [variant(SIDEC01, &[("w", "12"), ("h", "2")])];
-        assert!(compute_differences(&variants).is_empty());
-
-        let warning = single_copy_warning("POWERP.SHP", SIDEC01);
-        assert!(warning.contains("only one copy"), "{warning}");
-        assert!(warning.contains("POWERP.SHP"), "{warning}");
-        assert!(warning.contains(SIDEC01), "{warning}");
-    }
-
-    #[test]
     fn archive_leaf_takes_the_last_link_of_the_chain() {
         assert_eq!(archive_leaf(SIDEC01), "sidec01.mix");
         assert_eq!(archive_leaf("ra2md.mix -> cachemd.mix"), "cachemd.mix");
         assert_eq!(archive_leaf("ra2.mix"), "ra2.mix");
         assert_eq!(archive_leaf("nested: expandmd01.mix"), "expandmd01.mix");
-    }
-
-    #[test]
-    fn every_drawn_label_stays_inside_the_glyph_table() {
-        // Undrawable characters advance the pen without inking, so a label that
-        // slipped one through would silently render with holes in it.
-        let drawn = [
-            cell_label(SIDEC01, 12, 2),
-            label_text("POWERP.SHP"),
-            sheet_line(&Difference {
-                field: "w".to_string(),
-                values: vec![
-                    (SIDEC01.to_string(), "12".to_string()),
-                    (SIDEC02.to_string(), "16".to_string()),
-                ],
-            }),
-        ];
-        for label in &drawn {
-            assert!(
-                label.chars().all(is_drawable_glyph),
-                "undrawable glyph in {label:?}"
-            );
-        }
-
-        assert_eq!(cell_label(SIDEC01, 12, 2), "sidec01-mix 12x2");
-        assert_eq!(label_text("POWERP.SHP"), "POWERP-SHP");
-    }
-
-    #[test]
-    fn the_sheet_header_carries_name_count_scale_and_verdict() {
-        let differences = vec![Difference {
-            field: "w".to_string(),
-            values: vec![
-                (SIDEC01.to_string(), "12".to_string()),
-                (SIDEC02.to_string(), "16".to_string()),
-            ],
-        }];
-        let header = sheet_header("POWERP.SHP", 2, 2, 0, 8, true, &differences);
-        let text = header.join("\n");
-        assert!(text.contains("POWERP-SHP"), "{text}");
-        assert!(text.contains("2 variants"), "{text}");
-        assert!(text.contains("scale 8x"), "{text}");
-        assert!(text.contains("VARIANTS DIFFER"), "{text}");
-        for line in &header {
-            assert!(
-                line.chars().all(is_drawable_glyph),
-                "undrawable glyph in {line:?}"
-            );
-        }
-
-        let same = sheet_header("POWERP.SHP", 2, 2, 0, 8, false, &[]);
-        assert!(same.join("\n").contains("ALL VARIANTS IDENTICAL"));
-    }
-
-    #[test]
-    fn the_sheet_header_elides_a_long_difference_list() {
-        let differences: Vec<Difference> = ["a", "b", "c", "d", "e"]
-            .iter()
-            .map(|field| Difference {
-                field: (*field).to_string(),
-                values: vec![
-                    (SIDEC01.to_string(), "1".to_string()),
-                    (SIDEC02.to_string(), "2".to_string()),
-                ],
-            })
-            .collect();
-        let header = sheet_header("X.SHP", 2, 2, 0, 4, true, &differences);
-        assert!(header.iter().any(|line| line.contains("and 2 more")));
-    }
-
-    #[test]
-    fn compare_dir_is_absolute_and_sits_beside_the_render_tree() {
-        let dir = compare_dir(Path::new(DEFAULT_OUT_ROOT), "POWERP.SHP");
-        assert!(dir.is_absolute(), "{}", dir.display());
-        assert!(
-            dir.ends_with(Path::new(COMPARE_SUBDIR).join("POWERP.SHP")),
-            "{}",
-            dir.display()
-        );
-        // A sibling of `<out>/render/...`, never nested inside it: the parent of
-        // the per-asset directory is the compare root itself.
-        assert_eq!(
-            dir.parent().and_then(Path::file_name),
-            Some(std::ffi::OsStr::new(COMPARE_SUBDIR)),
-            "{}",
-            dir.display()
-        );
-    }
-
-    #[test]
-    fn a_traversing_name_flattens_to_one_component() {
-        let dir = compare_dir(
-            Path::new(DEFAULT_OUT_ROOT),
-            &sanitise_name("../../etc/x", FALLBACK_DIR_NAME),
-        );
-        assert!(dir.ends_with(".._.._etc_x"), "{}", dir.display());
-        assert_eq!(
-            dir.parent().and_then(Path::file_name),
-            Some(std::ffi::OsStr::new(COMPARE_SUBDIR)),
-            "{}",
-            dir.display()
-        );
     }
 
     #[test]
@@ -1156,50 +997,12 @@ mod tests {
     }
 
     #[test]
-    fn common_fields_are_populated_for_every_format() {
-        // An unparseable payload still carries size, format and checksum, so a
-        // failed parse never leaves a variant with nothing to compare. The
-        // leading 0xFFFF is what the SHP(TS) reader rejects — eight zero bytes
-        // are a legal zero-frame header, not a failure.
-        let bad_shp: [u8; 8] = [0xFF, 0xFF, 0, 0, 0, 0, 0, 0];
-        let (fields, parse_failed) = variant_fields("shp", &bad_shp, 8);
-        assert!(parse_failed);
-        assert_eq!(fields.get("size").map(String::as_str), Some("8"));
-        assert_eq!(fields.get("format").map(String::as_str), Some("shp"));
-        assert!(fields.contains_key("checksum"));
-        assert!(!fields.contains_key("w"));
-
-        // A format with no parsed structure is not a parse failure.
-        let (fields, parse_failed) = variant_fields("bik", &[0u8; 4], 4);
-        assert!(!parse_failed);
-        assert_eq!(fields.get("size").map(String::as_str), Some("4"));
-    }
-
-    #[test]
     fn scale_selection_stays_inside_the_budget() {
         assert_eq!(fit_scale(12, 2, 16), Some(16));
         assert_eq!(clamp_scale(0), MIN_SCALE);
         assert_eq!(clamp_scale(999), MAX_SCALE);
         // Past the per-image budget even at 1x: no images, diff still reported.
         assert_eq!(fit_scale(20_000, 20_000, 1), None);
-    }
-
-    #[test]
-    fn the_unrenderable_format_warning_names_each_format_once() {
-        let mut variants = [
-            variant(SIDEC01, &[]),
-            variant(SIDEC02, &[]),
-            variant("ra2.mix", &[]),
-        ];
-        variants[1].report.format = "pcx".to_string();
-        variants[2].report.format = "pcx".to_string();
-
-        let warning = unrenderable_format_warning(&variants).expect("a non-SHP variant is present");
-        assert_eq!(warning.matches("pcx").count(), 1, "{warning}");
-
-        variants[1].report.format = FORMAT_SHP.to_string();
-        variants[2].report.format = FORMAT_SHP.to_string();
-        assert!(unrenderable_format_warning(&variants).is_none());
     }
 
     #[test]

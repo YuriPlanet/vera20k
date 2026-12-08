@@ -3,8 +3,13 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_DESCEND, STATE_GROUND};
 use crate::sim::world::Simulation;
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 const LANDING: (u16, u16) = (20, 18);
 
@@ -57,8 +62,8 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
     sim.session_mut_for_test()
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     // Each House keeps a building, so the skirmish has no winner.
     sim.spawn_object("NAPOWR", "Russians", 3, 3, 0, rules)
         .unwrap();
@@ -67,7 +72,7 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
     let hawk = sim
         .spawn_object("SHAD", "Americans", 10, 18, 0, rules)
         .unwrap();
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
 
     let phase = |sim: &Simulation| {
         sim.entities()
@@ -78,7 +83,7 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
             .phase()
     };
     let frame = |sim: &mut Simulation| {
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         let result = sim.advance_tick(&due, Some(rules), None, None, 67);
         assert!(result.frame_committed, "{result:?}");
     };
@@ -116,18 +121,32 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
                 );
                 coord.x = i32::from(LANDING.0) * 256 + 128;
                 coord.y = i32::from(LANDING.1) * 256 + 128;
-                sim.foot_set_location_marked(
+                foot_set_location_marked(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.houses,
+                    &mut sim.map.zone_grid,
+                    &mut sim.map.path_grid,
+                    &sim.map.structure_navigation_cells,
+                    &mut sim.map.resolved_terrain,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
                     soldier,
                     coord,
                     rules,
                     None,
-                    &mut crate::sim::world::FrameEffects::empty(),
                 );
             } else {
                 sim.spawn_object("MTNK", "Americans", LANDING.0, LANDING.1, 0, rules)
                     .unwrap();
             }
-            sim.resolve_type_handles(rules);
+            resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
             blocked = true;
         }
         left_the_ground |= now != STATE_GROUND;
@@ -143,6 +162,7 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
 /// (`State4_Descend`'s refusal, `0x0054C550`). With `LandNearby=3` the
 /// Nighthawk lands on a clear cell beside it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn land_nearby_lands_beside_a_taken_cell() {
     let (Some(original), Some(nearby)) = (
         after_a_blocked_landing(""),
@@ -183,6 +203,7 @@ fn land_nearby_leaves_the_refused_cell_s_list() {
 /// approach, so the landing takes about as long as an unhindered one rather
 /// than a descent, a refusal and a second flight.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn land_nearby_replans_on_the_approach() {
     let key = "[JumpjetControls]\nLandNearby=3\n";
     let (Some(clear), Some(early)) = (
@@ -220,8 +241,8 @@ fn second_group_cells(patch: &str) -> Option<Vec<(u16, u16)>> {
     sim.session_mut_for_test()
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim.spawn_object("NAPOWR", "Russians", 3, 3, 0, rules)
         .unwrap();
     sim.spawn_object("GAPOWR", "Americans", 16, 26, 0, rules)
@@ -233,24 +254,32 @@ fn second_group_cells(patch: &str) -> Option<Vec<(u16, u16)>> {
                 .unwrap()
         })
         .collect();
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let order = |sim: &mut Simulation, ids: &[u64]| {
         let tick = sim.session().tick();
         for &entity_id in ids {
-            sim.queue_command(CommandEnvelope::new(
-                owner,
-                tick,
-                Command::Move {
-                    entity_id,
-                    target_rx: LANDING.0,
-                    target_ry: LANDING.1,
-                },
-            ));
+            queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                sim.replaying_recorded_commands,
+                CommandEnvelope::new(
+                    owner,
+                    tick,
+                    Command::Move {
+                        entity_id,
+                        target_rx: LANDING.0,
+                        target_ry: LANDING.1,
+                    },
+                ),
+            );
         }
     };
     let frames = |sim: &mut Simulation, count: u32| {
         for _ in 0..count {
-            let due = sim.take_due_commands();
+            let due = take_due_commands(&sim.session, &mut sim.pending_commands);
             let result = sim.advance_tick(&due, Some(rules), None, None, 67);
             assert!(result.frame_committed, "{result:?}");
         }
@@ -276,6 +305,7 @@ fn second_group_cells(patch: &str) -> Option<Vec<(u16, u16)>> {
 /// still flying to (the group spread `0x0064CDA0` only asks who stands
 /// there). With the key on the order itself leaves that cell out.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn land_nearby_keeps_a_second_order_off_a_promised_cell() {
     let (Some(original), Some(nearby)) = (
         second_group_cells(""),

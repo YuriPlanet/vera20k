@@ -9,7 +9,7 @@ use crate::skirmish_launch::{
 use crate::skirmish_modes::{SkirmishGameMode, mode_by_id};
 
 use super::super::SkirmishStatics;
-use super::super::layout::shown_player_rows;
+use super::super::layout::{SKIRMISH_ROW_COUNT, shown_player_rows};
 use super::trackbars::SkirmishTrackbarBounds;
 use super::{
     ChooseMapModalState, RandomMapSetupModalState, SkirmishModeSelection, SkirmishShellOpponent,
@@ -31,7 +31,7 @@ pub fn player_name_from_profile(name: &str) -> String {
 
 /// One visible country row's Ares presentation.
 #[derive(Debug, Clone)]
-pub(crate) struct CountryMenuEntry {
+pub struct CountryMenuEntry {
     country: Option<LaunchCountry>,
     /// `Game_GetFlagSurface @ 0x1001DCE0` answer for this row; `None` keeps the
     /// stock static country table.
@@ -42,7 +42,7 @@ pub(crate) struct CountryMenuEntry {
 /// Derived country-menu projection, refreshed from the canonical Rules
 /// registry at shell entry. It never owns a participant's selected Country.
 #[derive(Debug, Clone)]
-pub(crate) struct CountryMenuCatalog {
+pub struct CountryMenuCatalog {
     items: Vec<super::SkirmishComboItem>,
     entries: Vec<CountryMenuEntry>,
 }
@@ -96,12 +96,12 @@ impl CountryMenuCatalog {
         Self { items, entries }
     }
 
-    pub(crate) fn items(&self) -> &[super::SkirmishComboItem] {
+    pub fn items(&self) -> &[super::SkirmishComboItem] {
         &self.items
     }
 
     /// Flag file this row draws. `None` keeps the stock static fallback.
-    pub(crate) fn flag_for_choice(&self, random: bool, country: LaunchCountry) -> Option<&str> {
+    pub fn flag_for_choice(&self, random: bool, country: LaunchCountry) -> Option<&str> {
         if random {
             return Some("rani.pcx");
         }
@@ -113,10 +113,7 @@ impl CountryMenuCatalog {
     }
 
     /// Status-help CSF key for a row; `None` keeps the stock static fallback.
-    pub(crate) fn status_key_for_choice(
-        &self,
-        choice: super::SkirmishCountryChoice,
-    ) -> Option<&str> {
+    pub fn status_key_for_choice(&self, choice: super::SkirmishCountryChoice) -> Option<&str> {
         match choice {
             super::SkirmishCountryChoice::Random => Some("STT:PlayerSideRandom"),
             super::SkirmishCountryChoice::Country(country) => self
@@ -131,10 +128,10 @@ impl CountryMenuCatalog {
 
 #[derive(Debug)]
 pub struct SkirmishShellState {
-    pub(crate) country_catalog: CountryMenuCatalog,
+    pub country_catalog: CountryMenuCatalog,
     /// The colours the loaded rules list for a lobby: every colour combo,
     /// claim and random draw of the shell reads this copy.
-    pub(crate) lobby_colors: crate::rules::skirmish_colors::SkirmishColorMode,
+    pub lobby_colors: crate::rules::skirmish_colors::SkirmishColorMode,
     pub selected_map_idx: usize,
     pub selected_mode: SkirmishModeSelection,
     /// The name box `0x6A0`'s text; the page's edit types into it.
@@ -172,7 +169,13 @@ pub struct SkirmishShellState {
     /// VERA: the index in [`Self::opponents`] of the first computer row the
     /// page shows. A map with more than eight starts scrolls its computer
     /// rows under the player's own row; 0 on a retail map.
-    pub(crate) first_opponent: usize,
+    pub first_opponent: usize,
+    /// VERA's wide page is in use ([`Self::set_wide`]): it has room for the
+    /// retail eight rows only, so more players scroll.
+    pub wide: bool,
+    /// `[VERA] SkirmishPanelMap=`: the wide page has its map preview in the
+    /// right panel, not large under the player rows.
+    pub panel_map: bool,
     pub selected_mode_allies_allowed: bool,
     pub selected_mode_must_ally: bool,
     pub choose_map_modal: Option<ChooseMapModalState>,
@@ -192,7 +195,7 @@ pub struct SkirmishShellState {
     /// and key until OK, Enter or Esc closes it.
     pub game_options: Option<crate::ui::skirmish_shell::game_options::GameOptionsBox>,
     /// The kind-1 statics; the status line holds the hover help.
-    pub(crate) statics: SkirmishStatics,
+    pub statics: SkirmishStatics,
 }
 
 /// A family dialog of the Skirmish stack. Choose Map `0x6B` hides `0x102`
@@ -217,7 +220,7 @@ impl SkirmishShellState {
 
     /// VERA's shared profile can remember a country from another mod. Keep
     /// each restored row on a choice the current rules actually offer.
-    pub(crate) fn repair_country_selections(&mut self) {
+    pub fn repair_country_selections(&mut self) {
         let available = |country| {
             self.country_catalog
                 .items()
@@ -306,6 +309,8 @@ impl Default for SkirmishShellState {
             session: skirmish_session_options(&options),
             opponents: default_opponents(LaunchCountry::Russia),
             first_opponent: 0,
+            wide: false,
+            panel_map: false,
             selected_mode_allies_allowed: true,
             selected_mode_must_ally: false,
             choose_map_modal: None,
@@ -338,6 +343,34 @@ impl SkirmishShellState {
         self.mcv_redeploy = options.mcv_redeploy;
         self.launch_options_base = SkirmishLaunchOptions::from_game_options(options);
         self.session = skirmish_session_options(&self.launch_options_base);
+    }
+
+    /// Whether the window shows VERA's wide page. The rows on show and the
+    /// first computer row follow it, for the map's `rows` admitted rows.
+    pub fn set_wide(&mut self, wide: bool, rows: usize) {
+        self.wide = wide;
+        self.first_opponent = self.first_opponent.min(self.last_first_opponent(rows));
+    }
+
+    pub fn is_wide(&self) -> bool {
+        self.wide
+    }
+
+    /// The player rows the page shows for a map admitting `rows`: eight over
+    /// the wide page's large map preview, or [`shown_player_rows`]. The layout and the scrolling
+    /// both read it, so they cannot disagree.
+    pub fn shown_rows(&self, rows: usize) -> usize {
+        if self.wide && !self.panel_map {
+            SKIRMISH_ROW_COUNT
+        } else {
+            shown_player_rows(rows)
+        }
+    }
+
+    /// The last [`Self::first_opponent`] for `rows` admitted player rows,
+    /// which shows the map's last computer rows; 0 while every row shows.
+    fn last_first_opponent(&self, rows: usize) -> usize {
+        rows.saturating_sub(self.shown_rows(rows))
     }
 
     /// The row slot (`0..shown`, [`SkirmishShellLayout::shown_rows`])
@@ -376,8 +409,12 @@ impl SkirmishShellState {
     }
 }
 
+/// The Team a computer row takes from the mode: gamemd's mode default
+/// (`0x005D5DD0`: Team D where `AlliesAllowed=`), else none. RA2 Mode's rows
+/// start on none: game.exe's lobby has no Team lists, so its computers turn
+/// on the human together (`house_diplomacy::computer_paranoid`).
 pub(super) fn inactive_ai_team_default(state: &SkirmishShellState) -> i32 {
-    if state.selected_mode_allies_allowed {
+    if state.selected_mode_allies_allowed && !crate::util::ra2_launch::enabled() {
         3
     } else {
         -2
@@ -393,7 +430,7 @@ pub fn player_row_visible(state: &SkirmishShellState, maps: &[MapMenuEntry], row
         return true;
     }
     let rows = selected_player_rows(state, maps);
-    row < rows && state.row_slot(row, shown_player_rows(rows)).is_some()
+    row < rows && state.row_slot(row, state.shown_rows(rows)).is_some()
 }
 
 /// The player rows the selected map admits: the retail eight with no map.
@@ -410,16 +447,11 @@ fn admitted_player_rows(capacity: i32) -> usize {
     capacity.clamp(0, SKIRMISH_MAX_SLOT_COUNT as i32) as usize
 }
 
-/// The last [`SkirmishShellState::first_opponent`] for `rows` admitted player
-/// rows, which shows the map's last computer rows; 0 while every row shows
-/// ([`shown_player_rows`]).
-pub(super) fn last_first_opponent(rows: usize) -> usize {
-    rows.saturating_sub(shown_player_rows(rows))
-}
-
 fn reset_rows_hidden_by_capacity(state: &mut SkirmishShellState, capacity: i32) {
     let capacity = admitted_player_rows(capacity);
-    state.first_opponent = state.first_opponent.min(last_first_opponent(capacity));
+    state.first_opponent = state
+        .first_opponent
+        .min(state.last_first_opponent(capacity));
     let visible_opponents = capacity.saturating_sub(1);
     let team_default = inactive_ai_team_default(state);
     for opponent in state.opponents.iter_mut().skip(visible_opponents) {

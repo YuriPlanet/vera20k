@@ -13,10 +13,10 @@ use crate::app::input::entity_pick::SelectionMutation;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
 
@@ -268,9 +268,11 @@ pub(super) fn handle_control_group_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     group_idx: usize,
     press: GroupPress,
 ) {
@@ -283,7 +285,7 @@ pub(super) fn handle_control_group_command(
         .unwrap_or_default();
     let selected = selected_stable_ids_in_order(
         sim,
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -326,15 +328,31 @@ pub(super) fn handle_control_group_command(
             .match_presentation
             .sidebar_gadget_state
             .disable_selection_modes(match_state.input.armed_building_type().is_some());
+        // NPatch (NPExt item 89, #2940): Recall, Center and AddTeam also
+        // drop the bare Super pointer, so its reference ring does not stay
+        // attached after an ordinary team key.
+        if crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        )
+        .is_some_and(|rules| rules.npatch_fixes())
+            && match_state.input.armed_super_weapon_type().is_some()
+        {
+            match_state.input.targeting_mode = None;
+            match_state.input.building_placement_preview = None;
+        }
         crate::app::input::beacon::set_place_beacon_mode(
             platform,
             renderer,
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             crate::app::input::beacon::BeaconModeRequest::Off,
         );
     }
@@ -354,9 +372,11 @@ pub(super) fn handle_control_group_command(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
-                    persistence,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    sounds,
+                    settings,
                     selection,
                 );
             }
@@ -365,7 +385,9 @@ pub(super) fn handle_control_group_command(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                rules_source,
+                shell_rules,
+                settings,
             );
         }
         GroupPressAction::AddToSelection => {
@@ -376,9 +398,11 @@ pub(super) fn handle_control_group_command(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
-                    persistence,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    sounds,
+                    settings,
                     selection,
                 );
             }
@@ -395,9 +419,11 @@ pub(super) fn handle_control_group_command(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
-                    persistence,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    sounds,
+                    settings,
                     selection,
                 );
             }
@@ -414,9 +440,11 @@ fn queue_team_selection(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     selection: TeamSelection,
 ) {
     apply_selection_mutation(
@@ -425,9 +453,11 @@ fn queue_team_selection(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         SelectionMutation {
             clear: selection.clear,
             select: selection.select,

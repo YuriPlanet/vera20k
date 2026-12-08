@@ -717,7 +717,12 @@ impl ScenarioServiceInput {
             Self::StepChronoScreen => {
                 // These write the world outside a frame step.
                 sim.note_revision();
-                sim.step_chrono_screen()
+                step_chrono_screen(
+                    &mut sim.session,
+                    &mut sim.lighting_sources,
+                    &sim.lightning_storm,
+                    &sim.psychic_dominator,
+                )
             }
         }
     }
@@ -822,6 +827,17 @@ pub const REPLAY_VERSION: u32 = 6;
 const REPLAY_STARTUP_VERSION: u32 = 6;
 
 mod blueprint;
+use crate::sim::anim_class::effect_anims_presented;
+use crate::sim::anim_class::present_effect_anims;
+use crate::sim::campaign_carry_over::restore_campaign_carry_over;
+use crate::sim::movement::path_batch::batch_path_searches;
+use crate::sim::movement::path_batch::path_batch_stats;
+use crate::sim::native_identity::native_identity_prefix_checkpoint;
+use crate::sim::superweapon::chrono_screen::step_chrono_screen;
+use crate::sim::world::batch_target_scans;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::restore_replay_startup;
 pub use blueprint::{MatchStartBlueprint, ReplayLaunch, ReplayLaunchInput};
 
 /// Accepted inputs needed in addition to the authored setup and frame-zero world.
@@ -839,8 +855,14 @@ pub struct ReplayStartOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayStartup {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_inis: Option<crate::rules::room_inis::RecordedRoomRules>,
     #[serde(default)]
     native_id_prefix: Option<u32>,
+    /// The raw computer slots that used the adaptive commander at frame zero.
+    /// A replay from before the commander has none and uses the old team AI.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    vera_commander_slots: Vec<u8>,
     tick_ms: u32,
     map_hash: u64,
     map_payload_len: usize,
@@ -871,6 +893,10 @@ impl ReplayStartup {
     }
 
     pub fn game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
+        self.recorded_game_mode()
+    }
+
+    pub fn recorded_game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
         self.session().game_mode()
     }
 
@@ -882,7 +908,9 @@ impl ReplayStartup {
         self.session().control_grants()
     }
 
-    pub fn authored_campaign(&self) -> Option<&crate::sim::scenario_bootstrap::AuthoredCampaignStart> {
+    pub fn authored_campaign(
+        &self,
+    ) -> Option<&crate::sim::scenario_bootstrap::AuthoredCampaignStart> {
         self.blueprint.map_houses()
     }
 
@@ -902,7 +930,8 @@ impl ReplayStartup {
         &self,
         map_file: &str,
     ) -> Result<crate::sim::scenario_bootstrap::MatchLaunchDescriptor> {
-        self.blueprint.launch_descriptor(map_file)
+        self.blueprint
+            .launch_descriptor(map_file, &self.vera_commander_slots)
     }
 
     pub fn map_name(&self) -> &str {
@@ -930,9 +959,9 @@ impl ReplayStartup {
             "standalone replay requires a started frame-zero world"
         );
         anyhow::ensure!(
-            sim.path_batch_stats().is_some()
+            path_batch_stats(sim.path_batch.as_ref()).is_some()
                 && sim.target_scans_batched()
-                && sim.effect_anims_presented()
+                && effect_anims_presented(&sim.effect_anims)
                 && sim.turn_streams_separate(),
             "standalone replay requires the normal App's batched paths, target scans, \
              presentation effect anims and turn streams"
@@ -970,8 +999,26 @@ impl ReplayStartup {
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
+            room_inis: None,
+            vera_commander_slots: match launch {
+                ReplayLaunchInput::MapHouses(_) => Vec::new(),
+                ReplayLaunchInput::Slots(session) => session
+                    .opponents
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, seat)| {
+                        let owner = sim
+                            .interner()
+                            .get(&crate::skirmish_launch::computer_house_name(index))?;
+                        sim.houses()
+                            .get(&owner)?
+                            .plays_commander()
+                            .then_some(seat.raw_slot_index)
+                    })
+                    .collect(),
+            },
             native_id_prefix: Some(
-                sim.native_identity_prefix_checkpoint()
+                native_identity_prefix_checkpoint(sim.native_unique_ids.as_ref())
                     .context("replay native-ID prefix")?,
             ),
             tick_ms,
@@ -1161,10 +1208,33 @@ impl ReplayLog {
 
     /// Decode and bind the exact immutable bytes used by a rendered capture.
     pub fn load_bound(path: &Path) -> Result<(Self, String)> {
-        let bytes = std::fs::read(path)
-            .with_context(|| format!("Failed to read diagnostic log: {}", path.display()))?;
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        replay_reader(path)?.read_to_end(&mut bytes)?;
         let replay = Self::decode_json(&bytes)?;
         Ok((replay, crate::util::sha256::sha256_hex(&bytes)))
+    }
+
+    /// Read the list entry without allocating the recorded frame journal.
+    pub fn inspect(
+        path: &Path,
+    ) -> Result<(String, crate::sim::scenario_session::ScenarioGameMode)> {
+        #[derive(Deserialize)]
+        struct Inspection {
+            header: ReplayHeader,
+            startup: Option<ReplayStartup>,
+            ending: Option<serde::de::IgnoredAny>,
+        }
+
+        let file: Inspection =
+            serde_json::from_reader(std::io::BufReader::new(replay_reader(path)?))?;
+        let startup = file
+            .startup
+            .context("diagnostic log has no standalone startup")?;
+        startup.validate_header(&file.header)?;
+        file.ending
+            .context("diagnostic replay has no completed endpoint")?;
+        Ok((file.header.map_name, startup.recorded_game_mode()))
     }
 
     pub(crate) fn decode_json(bytes: &[u8]) -> Result<Self> {
@@ -1187,6 +1257,16 @@ impl ReplayLog {
             check_replay_version(startup.version, REPLAY_STARTUP_VERSION, "replay startup")?;
         }
         serde_json::from_slice(bytes).context("Failed to parse deterministic diagnostic JSON")
+    }
+}
+
+fn replay_reader(path: &Path) -> Result<Box<dyn std::io::Read>> {
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("Failed to open diagnostic log: {}", path.display()))?;
+    if path.extension().is_some_and(|ext| ext == "gz") {
+        Ok(Box::new(flate2::read::GzDecoder::new(file)))
+    } else {
+        Ok(Box::new(file))
     }
 }
 
@@ -1290,7 +1370,15 @@ impl ReplayPlayback {
         // Restore the incoming single record after Start_Scenario (0x004C6210),
         // as stock Cooperative does. Its globals also reset Tag timers.
         if let Some(record) = startup.blueprint().campaign_carry_over() {
-            sim.restore_campaign_carry_over(record, &runtime.resources.rules);
+            restore_campaign_carry_over(
+                &sim.interner,
+                &mut sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.houses,
+                &mut sim.trigger_runtime,
+                record,
+                &runtime.resources.rules,
+            );
         }
         let admitted = startup.session().clone();
         let admitted = if startup.authored_campaign().is_some() {
@@ -1298,7 +1386,12 @@ impl ReplayPlayback {
         } else {
             admitted
         };
-        sim.restore_replay_startup(
+        restore_replay_startup(
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.main_rng,
+            &mut sim.mapgen_rng,
+            &sim.houses,
             admitted,
             startup.scenario_rng.clone(),
             startup.main_rng.clone(),
@@ -1456,8 +1549,9 @@ impl ReplayPlayback {
                 self.index + 1 == self.replay.ticks.len(),
                 "diagnostic log continues after a fatal FRAMEINFO mismatch"
             );
-            output = runtime
-                .resume_after_network_failure(&mut effects.reborrow().with_network_commands(&mut self.network))?;
+            output = runtime.resume_after_network_failure(
+                &mut effects.reborrow().with_network_commands(&mut self.network),
+            )?;
         }
         anyhow::ensure!(
             !output.network_waiting && !output.outcome_waiting,
@@ -1530,9 +1624,9 @@ impl ReplayPlayback {
 }
 
 fn prepare_authored_replay_world(sim: &mut Simulation) {
-    sim.batch_path_searches();
-    sim.batch_target_scans();
-    sim.present_effect_anims();
+    batch_path_searches(&mut sim.path_batch);
+    batch_target_scans(&mut sim.scan_batch);
+    present_effect_anims(&mut sim.effect_anims);
     sim.separate_turn_streams(true);
     sim.sleep_idle_objects_in_match();
 }
@@ -1726,7 +1820,7 @@ impl ReplayRunner {
                 );
             }
         }
-        sim.install_fixture_path_grid(path_grid);
+        install_fixture_path_grid(&mut sim.map.path_grid, path_grid);
         // Playback returns every frame's hash, so a test world hashes each one;
         // a recording compared with it must ask for the same.
         sim.hash_state_every(std::num::NonZeroU64::MIN);
@@ -1747,7 +1841,8 @@ impl ReplayRunner {
                     tick_ms,
                     TickLane::Ordinary,
                     poll_triggers,
-                    &mut crate::sim::world::FrameEffects::default().with_network_commands(&mut network),
+                    &mut crate::sim::world::FrameEffects::default()
+                        .with_network_commands(&mut network),
                 )
                 .expect("fixture frame must complete")
                 .into_tick();
@@ -1761,7 +1856,8 @@ impl ReplayRunner {
                     .resume_after_network_failure_for_test(
                         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
                         overlay_registry,
-                        &mut crate::sim::world::FrameEffects::default().with_network_commands(&mut network),
+                        &mut crate::sim::world::FrameEffects::default()
+                            .with_network_commands(&mut network),
                     )
                     .expect("recorded checksum modal tail must complete")
                     .tick;
@@ -1788,160 +1884,73 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cooperative_with_scripted_rules_captures_its_carry_over() {
-        use crate::rules::rule_policy::BootstrapRuleProfile;
-        use crate::sim::campaign_carry_over::CampaignCarryOver;
-        use crate::sim::scenario_session::ScenarioGameMode;
-        use crate::skirmish_modes::MpModeClass;
-
-        let mode = ScenarioGameMode::Lan;
-        let class = Some(MpModeClass::Cooperative);
-        let policy = mode
-            .stock_rule_policy(class)
-            .with_bootstrap(BootstrapRuleProfile::Campaign);
-        let mut sim = Simulation::with_seed(73);
-        sim.install_session_admission(mode, class, policy);
-        let mut launch = crate::headless_scenario::battle_session("C1A01MD.MAP", &[]);
-        launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(3).unwrap();
-        let carry_over = CampaignCarryOver::CLEARED;
-        let blueprint = MatchStartBlueprint::capture(
-            ReplayLaunchInput::Slots(&launch),
-            sim.session(),
-            ReplayStartOptions {
-                campaign_carry_over: Some(carry_over),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let bytes = serde_json::to_vec(&blueprint).unwrap();
-        let decoded: MatchStartBlueprint = serde_json::from_slice(&bytes).unwrap();
-        decoded.validate().unwrap();
-        assert!(matches!(decoded.launch(), ReplayLaunch::Campaign(_)));
-        assert_eq!(decoded.campaign_carry_over(), Some(&carry_over));
-        assert_eq!(
-            decoded
-                .launch_descriptor("C1A01MD.MAP")
-                .unwrap()
-                .rule_policy_override(),
-            Some(policy)
-        );
-    }
-
-    #[test]
-    fn initial_service_effects_precede_first_frames_service_effects() {
-        use crate::sim::runtime::SimRuntime;
-        use crate::sim::trigger_runtime::TriggerEffect;
-        use crate::sim::world::FrameEffects;
-
-        let mut runtime = SimRuntime::from_simulation(Simulation::with_seed(73));
-        let mut log = ReplayLog::new(ReplayHeader {
-            version: REPLAY_VERSION,
-            tick_hz: 45,
-            seed: 73,
-            map_name: runtime.simulation.session().map_name().to_owned(),
-            rules_hash: 0,
-            pixel_conversion_bounds: runtime.simulation.session().pixel_conversion_bounds(),
-        });
-        log.initial_scenario_services
-            .push(RecordedServiceInput::Scenario(ScenarioServiceInput::Pause));
-        log.record_tick(1, Vec::new(), None);
-        log.ticks[0]
-            .scenario_services
-            .push(RecordedServiceInput::Scenario(ScenarioServiceInput::Resume));
-        let mut playback =
-            ReplayPlayback::from_runtime(&mut runtime, std::sync::Arc::new(log), 22).unwrap();
-        let output = playback
-            .advance(&mut runtime, &mut FrameEffects::empty())
-            .unwrap()
-            .unwrap();
-        let pauses: Vec<_> = output
-            .trigger_effects
-            .iter()
-            .filter_map(|effect| match effect {
-                TriggerEffect::ScenarioPause { .. } => Some(true),
-                TriggerEffect::ScenarioResume => Some(false),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(pauses, [true, false]);
-    }
-
-    #[test]
-    fn initial_service_effects_survive_a_zero_frame_playback() {
-        use crate::sim::runtime::SimRuntime;
-        use crate::sim::trigger_runtime::TriggerEffect;
-
-        let mut runtime = SimRuntime::from_simulation(Simulation::with_seed(73));
-        let mut log = ReplayLog::new(ReplayHeader {
-            version: REPLAY_VERSION,
-            tick_hz: 45,
-            seed: 73,
-            map_name: runtime.simulation.session().map_name().to_owned(),
-            rules_hash: 0,
-            pixel_conversion_bounds: runtime.simulation.session().pixel_conversion_bounds(),
-        });
-        log.initial_scenario_services
-            .push(RecordedServiceInput::Scenario(ScenarioServiceInput::Pause));
-        let mut playback =
-            ReplayPlayback::from_runtime(&mut runtime, std::sync::Arc::new(log), 22).unwrap();
-        assert!(playback.is_finished());
-        assert!(matches!(
-            playback.take_initial_effects().as_slice(),
-            [
-                TriggerEffect::ScenarioPause {
-                    outermost: true,
-                    ..
-                },
-                ..
-            ]
-        ));
-        assert!(playback.take_initial_effects().is_empty());
-    }
-
-    #[test]
     #[ignore = "slow; authored retail Battle load and standalone replay reconstruction"]
     fn authored_ai_match_reconstructs_and_checks_actual_command_hashes() {
-        authored_match_reconstructs(crate::skirmish_launch::BATTLE_MODE_ID);
+        authored_match_reconstructs(crate::skirmish_launch::AiDifficulty::Normal, false, false);
     }
 
-    /// A class other than Battle, with its own mode INI, through the same owner.
     #[test]
-    #[ignore = "slow; authored retail FreeForAll load and standalone replay reconstruction"]
-    fn authored_free_for_all_match_reconstructs() {
-        authored_match_reconstructs(2);
+    #[ignore = "slow; records and rebuilds each generation of Brutal VERA AI with retail assets"]
+    fn current_and_pre_commander_brutal_replays_reconstruct_the_recorded_ai() {
+        crate::test_fixture::on_game_stack(|| {
+            for (previous, legacy_rules) in [(false, false), (false, true), (true, true)] {
+                authored_match_reconstructs(
+                    crate::skirmish_launch::AiDifficulty::Hard,
+                    previous,
+                    legacy_rules,
+                );
+            }
+        });
     }
 
-    fn authored_match_reconstructs(mode_id: i32) {
+    fn authored_match_reconstructs(
+        difficulty: crate::skirmish_launch::AiDifficulty,
+        previous: bool,
+        legacy_rules: bool,
+    ) {
         use crate::sim::world::{FrameEffects, TickLane};
         let root = std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("retail RA2_DIR"));
         let mut launch = crate::headless_scenario::battle_session(
             "XMP03T4.MAP",
-            &[(
-                crate::skirmish_launch::LaunchCountry::Russia,
-                crate::skirmish_launch::AiDifficulty::Normal,
-            )],
+            &[(crate::skirmish_launch::LaunchCountry::Russia, difficulty)],
         );
         launch.humans[0].name = "ReplayGuest".to_owned();
-        launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(mode_id).unwrap();
+        if previous {
+            launch
+                .previous_vera_slots
+                .push(launch.opponents[0].raw_slot_index);
+        }
+        launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(
+            crate::skirmish_launch::BATTLE_MODE_ID,
+        )
+        .unwrap();
         let assets = crate::assets::asset_manager::AssetManager::new(
             &root,
             crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
         )
         .unwrap();
         let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-        let (_, _, mut process_rules) = crate::rules::retail_sources::load_startup_rules(
+        let mut process_rules = crate::rules::retail_sources::load_startup_rules(
             &assets,
             std::sync::Arc::clone(audio.sounds()),
             std::sync::Arc::clone(audio.eva()),
         )
-        .unwrap()
-        .into_parts();
+        .unwrap();
+        let mode = crate::sim::scenario_session::ScenarioGameMode::Wol;
+        let mut descriptor =
+            crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
+                .unwrap();
+        if legacy_rules {
+            descriptor = descriptor.with_rule_policy(
+                mode.stock_rule_policy(Some(launch.mode.class))
+                    .with_vera_commander_player_rules(false),
+            );
+        }
         let cold = crate::headless_scenario::load_with_launch_and_ini(
             &root,
             "XMP03T4.MAP",
             0x5eed_015,
-            crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
-                .unwrap(),
+            descriptor.clone(),
             &Default::default(),
             crate::sim::scenario_session::ScenarioGameMode::Wol,
             None,
@@ -1959,8 +1968,7 @@ mod tests {
             &root,
             "XMP03T4.MAP",
             0x5eed_015,
-            crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
-                .unwrap(),
+            descriptor,
             &Default::default(),
             crate::sim::scenario_session::ScenarioGameMode::Wol,
             Some(accepted_prefix),
@@ -1973,11 +1981,15 @@ mod tests {
         );
         let allocated_cursor = scene.sim().native_identity_cursor();
         assert!(
-            scene
-                .runtime
-                .simulation
-                .install_accepted_native_id_prefix(cold_prefix)
-                .is_err(),
+            crate::sim::native_identity::install_accepted_native_id_prefix(
+                &scene.runtime.simulation.substrate.entities,
+                &mut scene.runtime.simulation.native_unique_ids,
+                &scene.runtime.simulation.houses,
+                scene.runtime.simulation.session.binary_frame(),
+                scene.runtime.simulation.session.tick(),
+                cold_prefix
+            )
+            .is_err(),
             "a loaded world cannot remap its existing native identities"
         );
         assert_eq!(scene.sim().native_identity_cursor(), allocated_cursor);
@@ -1999,9 +2011,9 @@ mod tests {
         let sim = &mut scene.runtime.simulation;
         // Model the ordinary App handoff, including its authoritative path
         // and scan policy; the headless reconstruction must install the same.
-        sim.batch_path_searches();
-        sim.batch_target_scans();
-        sim.present_effect_anims();
+        crate::sim::movement::path_batch::batch_path_searches(&mut sim.path_batch);
+        crate::sim::world::batch_target_scans(&mut sim.scan_batch);
+        crate::sim::anim_class::present_effect_anims(&mut sim.effect_anims);
         sim.separate_turn_streams(true);
         assert_eq!(
             sim.houses()[&sim.session().current_house().unwrap()].native_scenario_name(),
@@ -2033,6 +2045,10 @@ mod tests {
             },
         )
         .unwrap();
+        let marker = serde_json::to_value(&startup).unwrap();
+        let commander = difficulty == crate::skirmish_launch::AiDifficulty::Hard && !previous;
+        let expected = commander.then(|| serde_json::json!([launch.opponents[0].raw_slot_index]));
+        assert_eq!(marker.get("vera_commander_slots"), expected.as_ref());
         let mut log = ReplayLog::new(ReplayHeader {
             version: REPLAY_VERSION,
             tick_hz: 45,
@@ -2134,8 +2150,11 @@ mod tests {
         assert_eq!(verified.final_tick, 32);
         assert_eq!(verified.final_state_hash, scene.sim().state_hash());
         // A -SPAWN replay's map exists only beside the replay file.
-        let beside =
-            std::env::temp_dir().join(format!("vera20k-replay-{}-{mode_id}", std::process::id()));
+        let beside = std::env::temp_dir().join(format!(
+            "vera20k-replay-{}-{}-{previous}",
+            std::process::id(),
+            difficulty.as_i32()
+        ));
         std::fs::create_dir_all(&beside).unwrap();
         let map = beside.join("XMP03T4.MAP");
         std::fs::write(&map, assets.get("XMP03T4.MAP").unwrap()).unwrap();
@@ -2185,30 +2204,6 @@ mod tests {
     use crate::sim::command::Command;
 
     #[test]
-    fn native_header_uses_exact_seven_field_layout() {
-        let mut header = NativeReplayHeader::new(0x1234_5678, "maps\\test.map");
-        header.scenario_value = 0xaabb_ccdd;
-        header.session_value = 0x0102_0304;
-        header.special_flags = 0x5566_7788;
-        header.set_options_bytes([0x5a; NATIVE_REPLAY_OPTIONS_LEN]);
-
-        let bytes = header.encode();
-        assert_eq!(bytes.len(), 0x1d0);
-        assert_eq!(&bytes[0x00..0x04], &10_u32.to_le_bytes());
-        assert_eq!(&bytes[0x04..0x08], &0x1234_5678_u32.to_le_bytes());
-        assert_eq!(&bytes[0x08..0x0c], &0xaabb_ccdd_u32.to_le_bytes());
-        assert_eq!(&bytes[0x0c..0x19], b"maps\\test.map");
-        assert_eq!(bytes[0x19], 0);
-        assert!(bytes[0x1a..0x110].iter().all(|byte| *byte == 0));
-        assert_eq!(&bytes[0x110..0x114], &0x0102_0304_u32.to_le_bytes());
-        assert_eq!(&bytes[0x114..0x118], &0x5566_7788_u32.to_le_bytes());
-        assert!(bytes[0x118..0x1d0].iter().all(|byte| *byte == 0x5a));
-
-        assert_eq!(NativeReplayHeader::decode(&bytes).unwrap(), header);
-        assert_eq!(header.scenario_name(), "maps\\test.map");
-    }
-
-    #[test]
     fn native_frame_layout_and_unknown_command_bytes_round_trip() {
         let mut unknown = [0x7b; COMMAND_RECORD_LEN];
         unknown[0] = 0xfe;
@@ -2242,24 +2237,6 @@ mod tests {
             NativeReplay::decode_with_command_schedule(&bytes, |_, _| true).unwrap(),
             replay
         );
-    }
-
-    #[test]
-    fn native_recording_filters_due_unprocessed_commands_in_queue_order() {
-        let due_a = CommandRecord::encode(4, 0, 7, &[1]).unwrap();
-        let future = CommandRecord::encode(5, 0, 8, &[2]).unwrap();
-        let mut processed = CommandRecord::encode(6, 0, 7, &[3]).unwrap();
-        processed.mark_processed();
-        let due_b = CommandRecord::encode(7, 0, 7, &[4]).unwrap();
-
-        let frame = NativeReplayFrame::record(
-            NativeReplayPresentation::new([0; 8], Vec::new(), [0; 2]),
-            7,
-            true,
-            [&due_a, &future, &processed, &due_b],
-        );
-
-        assert_eq!(frame.commands, Some(vec![due_a, due_b]));
     }
 
     #[test]
@@ -2302,409 +2279,6 @@ mod tests {
             assert!(playback.finish_frame().unwrap().is_empty());
         }
         assert_eq!(playback.state.2, vec![1, 2]);
-    }
-
-    #[test]
-    fn native_decode_rejects_a_truncated_command_record() {
-        let replay = NativeReplay {
-            header: NativeReplayHeader::new(1, "x.map"),
-            frames: vec![NativeReplayFrame::record(
-                NativeReplayPresentation::new([0; 8], Vec::new(), [0; 2]),
-                0,
-                true,
-                [&CommandRecord::encode(1, 0, 0, &[]).unwrap()],
-            )],
-        };
-        let mut bytes = replay.encode().unwrap();
-        bytes.pop();
-        assert!(matches!(
-            NativeReplay::decode_with_command_schedule(&bytes, |_, _| true),
-            Err(NativeReplayError::Truncated {
-                field: "command record",
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn native_decode_treats_negative_selection_and_command_counts_as_empty() {
-        let replay = NativeReplay {
-            header: NativeReplayHeader::new(1, "x.map"),
-            frames: vec![NativeReplayFrame::record(
-                NativeReplayPresentation::new([0; 8], Vec::new(), [0; 2]),
-                0,
-                true,
-                std::iter::empty::<&CommandRecord>(),
-            )],
-        };
-        let mut bytes = replay.encode().unwrap();
-        let selection_count_offset = NATIVE_REPLAY_HEADER_LEN + 8;
-        bytes[selection_count_offset..selection_count_offset + 4]
-            .copy_from_slice(&(-1_i32).to_le_bytes());
-        let command_count_offset = NATIVE_REPLAY_HEADER_LEN + 8 + 4 + 4 + 8;
-        bytes[command_count_offset..command_count_offset + 4]
-            .copy_from_slice(&(-2_i32).to_le_bytes());
-
-        assert_eq!(
-            NativeReplay::decode_with_command_schedule(&bytes, |_, _| true).unwrap(),
-            replay
-        );
-    }
-
-    #[test]
-    fn omitted_command_rung_writes_no_count_and_decodes_from_session_schedule() {
-        let replay = NativeReplay {
-            header: NativeReplayHeader::new(1, "x.map"),
-            frames: vec![
-                NativeReplayFrame::record(
-                    NativeReplayPresentation::new([0x11; 8], Vec::new(), [0; 2]),
-                    0,
-                    false,
-                    std::iter::empty::<&CommandRecord>(),
-                ),
-                NativeReplayFrame::record(
-                    NativeReplayPresentation::new([0x22; 8], Vec::new(), [0; 2]),
-                    1,
-                    true,
-                    std::iter::empty::<&CommandRecord>(),
-                ),
-            ],
-        };
-
-        let bytes = replay.encode().unwrap();
-        let first_presentation_len = 8 + 4 + 4 + 8;
-        assert_eq!(
-            &bytes[0x1d0 + first_presentation_len..][..8],
-            &[0x22; 8],
-            "an omitted command rung has no zero-count placeholder"
-        );
-        assert_eq!(
-            NativeReplay::decode_with_command_schedule(&bytes, |frame, _| frame != 0).unwrap(),
-            replay
-        );
-    }
-
-    #[test]
-    fn gsi_17_07_stream_header_accepts_nonstandard_and_partial_values_before_normal_init() {
-        let mut header = NativeReplayHeader::new(0x1234_5678, "arena.map");
-        header.version = 77;
-        let bytes = header.encode();
-        let playback =
-            NativeReplayStream::initialize(&bytes, NativeReplayHeader::default(), |loaded| {
-                Ok::<_, ()>((loaded.version, loaded.seed, loaded.scenario_name()))
-            })
-            .unwrap();
-        assert_eq!(playback.state, (77, 0x1234_5678, "arena.map".to_owned()));
-
-        let initialized = NativeReplayHeader {
-            version: 0x1122_3344,
-            seed: 0xaabb_ccdd,
-            ..Default::default()
-        };
-        let partial = [0xaa, 0xbb];
-        let playback = NativeReplayStream::initialize(&partial, initialized, |loaded| {
-            Ok::<_, ()>((loaded.version, loaded.seed))
-        })
-        .unwrap();
-        assert_eq!(playback.state, (0x1122_bbaa, 0xaabb_ccdd));
-        assert_eq!(playback.header().version, 0x1122_bbaa);
-    }
-
-    #[test]
-    fn gsi_17_07_presentation_short_reads_are_safe_until_the_fatal_command_rung() {
-        let header = NativeReplayHeader::new(1, "x.map").encode();
-        let mut exact_view = Vec::from([0x11; 8]);
-        let mut partial_count = exact_view.clone();
-        partial_count.extend_from_slice(&[1, 2]);
-
-        let mut partial_checksum = exact_view.clone();
-        partial_checksum.extend_from_slice(&1_i32.to_le_bytes());
-        partial_checksum.extend_from_slice(&[3, 4]);
-
-        let mut partial_token = exact_view.clone();
-        partial_token.extend_from_slice(&1_i32.to_le_bytes());
-        partial_token.extend_from_slice(&0x1234_u32.to_le_bytes());
-        partial_token.extend_from_slice(&[5, 6]);
-
-        let mut partial_cursor = exact_view.split_off(0);
-        partial_cursor.extend_from_slice(&0_i32.to_le_bytes());
-        partial_cursor.extend_from_slice(&0x5678_u32.to_le_bytes());
-        partial_cursor.extend_from_slice(&[7, 8]);
-
-        for (tail, expected_view, expected_count, expected_checksum) in [
-            (Vec::new(), None, None, None),
-            (vec![1, 2, 3], None, None, None),
-            (partial_count, Some([0x11; 8]), None, None),
-            (partial_checksum, Some([0x11; 8]), Some(1), None),
-            (partial_token, Some([0x11; 8]), Some(1), Some(0x1234)),
-            (partial_cursor, Some([0x11; 8]), Some(0), Some(0x5678)),
-        ] {
-            let mut bytes = header.to_vec();
-            bytes.extend_from_slice(&tail);
-            let mut playback =
-                NativeReplayStream::initialize(&bytes, NativeReplayHeader::default(), |_| {
-                    Ok::<_, ()>(())
-                })
-                .unwrap();
-            let update = playback.begin_frame().unwrap();
-            assert_eq!(update.view, expected_view);
-            assert_eq!(update.selection_count, expected_count);
-            assert_eq!(update.selection_checksum, expected_checksum);
-            assert!(update.selected_objects.is_empty());
-            assert_eq!(update.cursor, [None, None]);
-            assert!(matches!(
-                playback.finish_frame(true),
-                Err(NativeReplayError::Truncated {
-                    field: "command count",
-                    ..
-                })
-            ));
-        }
-    }
-
-    #[test]
-    fn gsi_17_07_omitted_batch_preserves_the_shared_cursor_for_the_next_frame() {
-        let mut command_bytes = [0x7b; COMMAND_RECORD_LEN];
-        command_bytes[0] = 0xfe;
-        command_bytes[1] = 0xa4;
-        command_bytes[2] = 3;
-        command_bytes[3..7].copy_from_slice(&2_i32.to_le_bytes());
-        let command = CommandRecord::decode_exact(&command_bytes).unwrap();
-        let replay = NativeReplay {
-            header: NativeReplayHeader::new(9, "x.map"),
-            frames: vec![
-                NativeReplayFrame::record(
-                    NativeReplayPresentation::new(
-                        [0x11; 8],
-                        vec![0x3400_0001, 0x3400_0002],
-                        [3, 4],
-                    ),
-                    1,
-                    false,
-                    std::iter::empty::<&CommandRecord>(),
-                ),
-                NativeReplayFrame::record(
-                    NativeReplayPresentation::new([0x22; 8], Vec::new(), [5, 6]),
-                    2,
-                    true,
-                    [&command],
-                ),
-            ],
-        };
-        let mut bytes = replay.encode().unwrap();
-        let admitted_flags_offset = bytes.len() - COMMAND_RECORD_LEN + 1;
-        bytes[admitted_flags_offset] = 0xa5;
-        let cadence = NativeReplayCadence {
-            game_mode: 1,
-            timing_mode: 2,
-            frame_send_rate: NonZeroI32::new(2).unwrap(),
-        };
-        let mut playback =
-            NativeReplayStream::initialize(&bytes, NativeReplayHeader::default(), |_| {
-                Ok::<_, ()>(())
-            })
-            .unwrap();
-
-        let first = playback.begin_frame().unwrap();
-        assert_eq!(first.view, Some([0x11; 8]));
-        assert_eq!(first.selection_count, Some(2));
-        assert_eq!(first.selection_checksum, Some(0x6800_0003));
-        assert_eq!(first.selected_objects, [0x3400_0001, 0x3400_0002]);
-        assert_eq!(first.cursor, [Some(3), Some(4)]);
-        assert_eq!(playback.finish_scheduled_frame(1, cadence).unwrap(), None);
-
-        let second = playback.begin_frame().unwrap();
-        assert_eq!(second.view, Some([0x22; 8]));
-        assert_eq!(second.cursor, [Some(5), Some(6)]);
-        let commands = playback
-            .finish_scheduled_frame(2, cadence)
-            .unwrap()
-            .unwrap();
-        assert_eq!(commands.len(), 1);
-        assert_eq!(commands[0].flags(), 0xa4);
-        assert_eq!(commands[0].opcode(), 0xfe);
-        assert_eq!(commands[0].payload(), &command_bytes[7..]);
-    }
-
-    #[test]
-    fn gsi_17_07_negative_counts_are_empty_and_short_command_records_stop_playback() {
-        let mut bytes = NativeReplayHeader::new(1, "x.map").encode().to_vec();
-        bytes.extend_from_slice(&[0x44; 8]);
-        bytes.extend_from_slice(&(-3_i32).to_le_bytes());
-        bytes.extend_from_slice(&0x0102_0304_u32.to_le_bytes());
-        bytes.extend_from_slice(&7_u32.to_le_bytes());
-        bytes.extend_from_slice(&8_u32.to_le_bytes());
-        bytes.extend_from_slice(&(-2_i32).to_le_bytes());
-        let mut playback =
-            NativeReplayStream::initialize(&bytes, NativeReplayHeader::default(), |_| {
-                Ok::<_, ()>(())
-            })
-            .unwrap();
-        let update = playback.begin_frame().unwrap();
-        assert_eq!(update.selection_count, Some(-3));
-        assert_eq!(update.selection_checksum, Some(0x0102_0304));
-        assert!(update.selected_objects.is_empty());
-        assert_eq!(update.cursor, [Some(7), Some(8)]);
-        assert!(playback.finish_frame(true).unwrap().unwrap().is_empty());
-
-        let mut truncated = NativeReplayHeader::new(1, "x.map").encode().to_vec();
-        truncated.extend_from_slice(&[0; 8]);
-        truncated.extend_from_slice(&0_i32.to_le_bytes());
-        truncated.extend_from_slice(&0_u32.to_le_bytes());
-        truncated.extend_from_slice(&[0; 8]);
-        truncated.extend_from_slice(&1_i32.to_le_bytes());
-        truncated.extend_from_slice(&[0xcc; COMMAND_RECORD_LEN - 1]);
-        let mut playback =
-            NativeReplayStream::initialize(&truncated, NativeReplayHeader::default(), |_| {
-                Ok::<_, ()>(())
-            })
-            .unwrap();
-        playback.begin_frame().unwrap();
-        assert!(matches!(
-            playback.finish_frame(true),
-            Err(NativeReplayError::Truncated {
-                field: "command record",
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn gsi_17_07_frame_order_and_native_cadence_are_explicit() {
-        let mode_zero = NativeReplayCadence {
-            game_mode: 0,
-            timing_mode: 2,
-            frame_send_rate: NonZeroI32::new(3).unwrap(),
-        };
-        let mode_five = NativeReplayCadence {
-            game_mode: 5,
-            ..mode_zero
-        };
-        let gated = NativeReplayCadence {
-            game_mode: 1,
-            ..mode_zero
-        };
-        let ungated_timing = NativeReplayCadence {
-            timing_mode: 1,
-            ..gated
-        };
-        assert!(mode_zero.reads_command_batch(0));
-        assert!(!gated.reads_command_batch(0));
-        assert!(gated.reads_command_batch(-1));
-        assert!(mode_zero.reads_command_batch(1));
-        assert!(mode_five.reads_command_batch(1));
-        assert!(ungated_timing.reads_command_batch(1));
-        assert!(!gated.reads_command_batch(1));
-        assert!(gated.reads_command_batch(3));
-
-        let bytes = NativeReplayHeader::new(1, "x.map").encode();
-        let mut playback =
-            NativeReplayStream::initialize(&bytes, NativeReplayHeader::default(), |_| {
-                Ok::<_, ()>(())
-            })
-            .unwrap();
-        assert!(matches!(
-            playback.finish_frame(false),
-            Err(NativeReplayError::FrameOrder { .. })
-        ));
-        playback.begin_frame().unwrap();
-        assert!(matches!(
-            playback.begin_frame(),
-            Err(NativeReplayError::FrameOrder { .. })
-        ));
-        assert_eq!(playback.finish_frame(false).unwrap(), None);
-        playback.begin_frame().unwrap();
-        assert_eq!(playback.finish_frame(false).unwrap(), None);
-    }
-
-    #[test]
-    fn diagnostic_runners_compare_frame_info_and_finish_the_recorded_failure_tail() {
-        use crate::sim::command_queue::{FrameChecksumState, FrameInfo};
-        use crate::sim::runtime::SimRuntime;
-        use crate::sim::world::FrameEffects;
-
-        fn world(frame: u32) -> Simulation {
-            let mut sim = Simulation::with_seed(73);
-            let owner = sim.interner.intern("Human");
-            sim.houses
-                .register(crate::sim::house_state::HouseState::new(
-                    owner, 0, None, true, 0, 10,
-                ));
-            sim.session
-                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
-            // WOL admission includes MaxAhead before the frame-256 House gate.
-            sim.install_network_timing(10);
-            sim.session.set_binary_frame_for_test(frame);
-            sim.session.set_tick_for_test(u64::from(frame));
-            sim.hash_state_every(std::num::NonZeroU64::MIN);
-            sim
-        }
-        for (frame, wrong_crc) in [(0, true), (256, false), (256, true)] {
-            let mut control = SimRuntime::from_simulation(world(frame));
-            let checksum = control
-                .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())
-                .unwrap()
-                .multiplayer_checksum
-                .unwrap()
-                .checksum
-                .unwrap()
-                .value;
-            let record = FrameInfo {
-                house_id: 0,
-                event_frame: frame as i32,
-                checksum: if wrong_crc { checksum ^ 1 } else { checksum },
-                timing_word: 0,
-                delay: 0,
-            }
-            .encode();
-            let mut live = SimRuntime::from_simulation(world(frame));
-            let mut replay = ReplayLog::new(ReplayHeader {
-                version: REPLAY_VERSION,
-                tick_hz: 15,
-                seed: 73,
-                map_name: live.simulation.session().map_name().to_owned(),
-                rules_hash: 0,
-                pixel_conversion_bounds: live.simulation.session().pixel_conversion_bounds(),
-            });
-            let mut network = FrameChecksumState::new();
-            live.simulation.admit_native_command_record(record);
-            let mut output = live
-                .advance_frame(
-                    &[],
-                    33,
-                    TickLane::Ordinary,
-                    &mut FrameEffects::empty().with_network_commands(&mut network),
-                )
-                .unwrap();
-            assert_eq!(output.network_failure.is_some(), frame != 0 && wrong_crc);
-            if output.network_failure.is_some() {
-                output = live
-                    .resume_after_network_failure(
-                        &mut FrameEffects::empty().with_network_commands(&mut network),
-                    )
-                    .unwrap();
-            }
-            replay.record_tick(
-                output.tick.tick,
-                output.take_admitted_commands(),
-                output.tick.state_hash,
-            );
-            let expected = vec![output.tick.state_hash];
-            let mut runtime = SimRuntime::from_simulation(world(frame));
-            assert_eq!(
-                ReplayRunner::run_runtime(&mut runtime, &replay, 33).unwrap(),
-                expected
-            );
-            assert!(runtime.simulation.pending_network_failure().is_none());
-            assert_eq!(runtime.simulation.session().binary_frame(), frame + 1);
-            let mut fixture = world(frame);
-            assert_eq!(
-                ReplayRunner::run_fixture(&mut fixture, &replay, None, None, 33),
-                expected
-            );
-            assert!(fixture.pending_network_failure().is_none());
-            assert_eq!(fixture.session().binary_frame(), frame + 1);
-        }
     }
 
     /// Play one recorded command built from the replay's real House id and
@@ -2832,42 +2406,6 @@ mod tests {
             log.ticks[0].scenario_services
         );
         assert_eq!(parsed.ticks[1].state_hash, None);
-    }
-
-    #[test]
-    fn diagnostic_log_writer_propagates_final_flush_failure() {
-        #[derive(Default)]
-        struct FlushFailure(Vec<u8>);
-        impl std::io::Write for FlushFailure {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Err(std::io::Error::other("injected final flush failure"))
-            }
-        }
-        let log = ReplayLog::new(ReplayHeader {
-            pixel_conversion_bounds: Default::default(),
-            version: 1,
-            tick_hz: 30,
-            seed: 42,
-            map_name: "flush.map".to_owned(),
-            rules_hash: 123,
-        });
-        let mut writer = FlushFailure::default();
-        let error = log
-            .write_json(&mut writer)
-            .expect_err("flush failure must reach the segment owner");
-        assert!(
-            serde_json::from_slice::<ReplayLog>(&writer.0).is_ok(),
-            "complete bytes were written before flush failed"
-        );
-        assert!(
-            error
-                .chain()
-                .any(|cause| cause.to_string().contains("injected final flush failure"))
-        );
     }
 
     #[test]

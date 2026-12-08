@@ -37,7 +37,7 @@ fn self_deploy_is_blocked(
         && object.deployer
         && object.undeploy_delay > -1
         && entity
-            .infantry_sprite_pose()
+            .infantry_sprite_pose(Default::default())
             .is_some_and(|(doing, _)| (27..=31).contains(&doing)))
         || (entity.category() == EntityCategory::Unit
             && object.passengers > 0
@@ -147,7 +147,7 @@ pub(in crate::app::input) fn ares_emp_deployer_refuses_itself(
         && actor == target
         && sim.entities().get(actor).is_some_and(|entity| {
             entity.category() == EntityCategory::Infantry
-                && entity.is_under_emp()
+                && sim.entities().is_under_emp(actor)
                 && sim
                     .interner()
                     .object_type(entity.type_ref(), rules)
@@ -522,8 +522,13 @@ fn self_action(
         let command = Command::TogglePrimaryFactory {
             entity_id: target.stable_id,
         };
-        return if crate::sim::production::can_select_factory_primary(sim, rules, target.stable_id)
-            && sim.can_issue_local_command(&command, rules)
+        return if crate::sim::production::can_select_factory_primary(
+            sim.entities(),
+            sim.interner(),
+            sim.production(),
+            rules,
+            target.stable_id,
+        ) && sim.can_issue_local_command(&command, rules)
         {
             // Building4472EC preserves Action4 only for a nonprimary
             // factory; Click443450..443494 queues this target's Event17.

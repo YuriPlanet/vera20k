@@ -196,6 +196,10 @@ pub(crate) struct ModuleTriggers {
     /// before the next step.
     #[serde(default)]
     production_refusals: BTreeSet<(u32, u32)>,
+    /// `ProductionAllowed` answers of 2 (allow past the technology, country
+    /// and prerequisite gates), kept like the refusals.
+    #[serde(default)]
+    production_grants: BTreeSet<(u32, u32)>,
 }
 
 impl ModuleTriggers {
@@ -207,6 +211,7 @@ impl ModuleTriggers {
                 .values()
                 .all(|q| q.records.is_empty() && !q.overflowed)
             && self.production_refusals.is_empty()
+            && self.production_grants.is_empty()
     }
 
     /// Whether the latest `ProductionAllowed` step refused anything: the
@@ -229,6 +234,28 @@ impl ModuleTriggers {
     /// Replaces the `ProductionAllowed` refusals with a step's answers.
     pub(crate) fn set_production_refusals(&mut self, refusals: BTreeSet<(u32, u32)>) {
         self.production_refusals = refusals;
+    }
+
+    /// Whether the latest `ProductionAllowed` step granted `type_id` to the
+    /// house at array index `house` past its technology gates.
+    pub(crate) fn grants_production(&self, house: u32, type_id: u32) -> bool {
+        self.production_grants.contains(&(house, type_id))
+    }
+
+    /// Whether the latest `ProductionAllowed` step granted anything: CanBuild
+    /// asks this before looking a pair up.
+    pub(crate) fn grants_any_production(&self) -> bool {
+        !self.production_grants.is_empty()
+    }
+
+    /// Takes the `ProductionAllowed` grants out for the next step.
+    pub(crate) fn take_production_grants(&mut self) -> BTreeSet<(u32, u32)> {
+        std::mem::take(&mut self.production_grants)
+    }
+
+    /// Replaces the `ProductionAllowed` grants with a step's answers.
+    pub(crate) fn set_production_grants(&mut self, grants: BTreeSet<(u32, u32)>) {
+        self.production_grants = grants;
     }
 
     /// The TechnoType IDs bound to a trigger with a decision handler for
@@ -755,6 +782,15 @@ impl ModuleTriggers {
             checksum.fold_value(record.subject as u32);
         }
         for &(house, type_id) in &self.production_refusals {
+            checksum.fold_value(house);
+            checksum.fold_value(type_id);
+        }
+        // The grants (RFC 0001 0.3.0) after a marker, so a grant never
+        // folds as a refusal; none in stock play.
+        if !self.production_grants.is_empty() {
+            checksum.fold_value(u32::MAX - 1);
+        }
+        for &(house, type_id) in &self.production_grants {
             checksum.fold_value(house);
             checksum.fold_value(type_id);
         }

@@ -5,7 +5,10 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::movement::owns_foot_approach;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 fn flat_cell(rx: u16, ry: u16) -> crate::map::resolved_terrain::ResolvedTerrainCell {
     crate::map::resolved_terrain::ResolvedTerrainCell {
@@ -27,7 +30,7 @@ fn walk_attack_scene() -> (Simulation, RuleSet, u64, u64) {
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(0x75bd25);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     for (index, (name, human)) in [("Local", true), ("Enemy", false)].into_iter().enumerate() {
         let owner = sim.interner.intern(name);
@@ -83,19 +86,22 @@ fn walk_attack_scene() -> (Simulation, RuleSet, u64, u64) {
 }
 
 fn walk_frame(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 67);
 }
 
 fn walk_command(sim: &mut Simulation, rules: &RuleSet, command: crate::sim::command::Command) {
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Local",
-        &command,
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Local",
+            &command,
+            rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
 }
 
 fn wait_for_walk_head(
@@ -125,7 +131,7 @@ fn wait_for_walk_head(
 #[test]
 fn walk_destination_search_observes_route_opened_before_process() {
     let (mut sim, rules, actor, _) = walk_attack_scene();
-    let open_grid = sim.path_grid_snapshot().unwrap();
+    let open_grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     // Controlled navigation input: no route crosses this full-height barrier
     // when the order is accepted. The canonical map used by the subsequent
     // object turn is open. This distinguishes deferred search from storing an
@@ -137,20 +143,23 @@ fn walk_destination_search_observes_route_opened_before_process() {
     }
     // The order reads the canonical grid, so publish the closed one for the
     // command and restore the open one for the object turn.
-    *sim.path_grid = Some(std::sync::Arc::new(closed_grid));
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Local",
-        &crate::sim::command::Command::Move {
-            entity_id: actor,
-            target_rx: 14,
-            target_ry: 10,
-        },
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
-    *sim.path_grid = Some(open_grid.clone());
+    sim.map.path_grid = Some(std::sync::Arc::new(closed_grid));
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Local",
+            &crate::sim::command::Command::Move {
+                entity_id: actor,
+                target_rx: 14,
+                target_ry: 10,
+            },
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
+    sim.map.path_grid = Some(open_grid.clone());
     let e = sim.substrate.entities.get(actor).unwrap();
     assert!(e.navigation.path_replay().remaining_directions().is_empty());
     assert_eq!(
@@ -175,7 +184,8 @@ fn walk_destination_search_observes_route_opened_before_process() {
     let destination_coord = crate::sim::movement::target_cell_coord(
         14,
         10,
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
@@ -187,7 +197,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
             crate::sim::components::NavTargetRef::cell(14, 10),
             destination_coord
         ),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         crate::sim::movement::DestinationTiming::new(0, 60),
     ));
     let e = sim.substrate.entities.get(actor).unwrap();
@@ -372,7 +382,15 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
         e.position.set_exact_z_leptons_for_test(Some(0));
     }
     sim.add_entity_occupancy(victim);
-    assert!(sim.owns_foot_approach(actor, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        actor,
+        &rules
+    ));
     walk_frame(&mut sim, &rules);
     let e = sim.substrate.entities.get(actor).unwrap();
     assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
@@ -677,12 +695,7 @@ fn walk_null_setter_matches_original_caller_rows() {
                 loco.set_step_head(None);
             }
         }
-        assert!(sim.set_infantry_null_destination(
-            actor,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(sim.set_infantry_null_destination(actor, &rules));
         let e = sim.substrate.entities.get(actor).unwrap();
         let loco = e.locomotor.as_ref().unwrap();
         assert_eq!(loco.walk_is_moving(), Some(row["moving"] == 1), "{input}");

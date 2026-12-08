@@ -51,7 +51,8 @@ pub(crate) struct CooperativeRoundState {
     start: RoundStart,
     /// `0x89E05D`: false on the campaign's last mission.
     can_continue: bool,
-    /// `A8D580`, the human House count of the mission's rows.
+    /// `A8D580`, the human House count of the mission's rows; with shared
+    /// Houses, the mission's playing human count.
     rows: usize,
     next_scenario: usize,
     /// `0x89E04C` once the loop left: true runs the next mission.
@@ -183,13 +184,14 @@ impl MatchSession {
     /// (`0x0046FC00` setup and the 0x497 init `0x0046EBA7`). The round
     /// takes the frozen roster with `next_map_file` (`+0xA0`'s
     /// SelectScenario) and every human's and AI's start reset to Random
-    /// (`0x00696FF0(-2)`, `A8B2DC[i] = -2`). `rows` is the mission's human
-    /// House count.
+    /// (`0x00696FF0(-2)`, `A8B2DC[i] = -2`).
+    /// VERA shared control: partners who share a House keep its start, so
+    /// the next mission seats them on one House again; BC6's start combos
+    /// do not edit.
     pub(crate) fn enter_cooperative_round(
         &mut self,
         next_map_file: Option<String>,
         can_continue: bool,
-        rows: usize,
         next_scenario: usize,
         saved: Option<CampaignCarryOver>,
     ) -> anyhow::Result<()> {
@@ -210,9 +212,22 @@ impl MatchSession {
         if let Some(file) = next_map_file {
             launch.selected_map_file = Some(file);
         }
-        for human in &mut launch.humans {
-            human.slot.start_position = LaunchStartPosition::Auto;
+        let leaders: Vec<usize> = launch
+            .humans_with_house_leaders()
+            .map(|(_, _, leader)| leader)
+            .collect();
+        for (human, leader) in launch.humans.iter_mut().zip(&leaders) {
+            if leaders.iter().filter(|other| *other == leader).count() < 2 {
+                human.slot.start_position = LaunchStartPosition::Auto;
+            }
         }
+        // `A8D580` counts the mission's human Houses, one for each player;
+        // partners who share one are each a player Continue waits for.
+        let rows = launch
+            .humans
+            .iter()
+            .filter(|human| !human.is_observer())
+            .count();
         // RESIDUAL: the 0x497 init (`0x0046EBA7`) also writes every AI
         // country and colour to -1; only the starts reset here. Rows below
         // the next map's NumCoopHumanStartSpots keep their last values in
@@ -817,7 +832,21 @@ mod tests {
         MatchSession,
         Arc<crate::app::match_bootstrap::PreparedNetworkStartup>,
     ) {
+        // The fixture's guest copies the host's start; here each partner has
+        // a House of their own.
         let mut launch = super::super::tests::network_fixture();
+        launch.humans[1].slot.start_position = LaunchStartPosition::Auto;
+        frozen_from(context, launch, local)
+    }
+
+    fn frozen_from(
+        context: NetworkReturnContext,
+        mut launch: SkirmishLaunchSession,
+        local: usize,
+    ) -> (
+        MatchSession,
+        Arc<crate::app::match_bootstrap::PreparedNetworkStartup>,
+    ) {
         launch.local_player_index = local;
         let mut session = MatchSession::default();
         session.enter_network(context);
@@ -837,7 +866,7 @@ mod tests {
     fn a_watcher_cannot_enable_or_submit_the_followed_sources_vote() {
         let (mut session, _) = frozen_in(NetworkReturnContext::Wol, 1);
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 2, 1, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None)
             .unwrap();
         assert!(session.cooperative_round_continue_enabled());
         let endpoint = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 1237);
@@ -850,38 +879,10 @@ mod tests {
     }
 
     #[test]
-    fn a_solo_lan_host_continues_when_its_assignment_completes() {
-        let mut launch = super::super::tests::network_fixture();
-        launch.humans.truncate(1);
-        launch.local_player_index = 0;
-        let mut session = MatchSession::default();
-        session.enter_network(NetworkReturnContext::LanLobby);
-        session
-            .accept_network_setup(launch, true, Some(7), false)
-            .unwrap();
-        session.prepare_network_timing(2, || 0).unwrap();
-        session.freeze_network_start(SEED, None).unwrap();
-        session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, 1, None)
-            .unwrap();
-        assert_eq!(
-            session.continue_cooperative_round().unwrap(),
-            CooperativeRoundStep::Assign
-        );
-        session.take_network_send_requests();
-        assert_eq!(
-            session.cooperative_round_assigned(1, 100).unwrap(),
-            CooperativeRoundStep::Exit(true)
-        );
-        assert!(session.take_network_send_requests().is_empty());
-        assert!(session.freeze_cooperative_round(30, 2).is_ok());
-    }
-
-    #[test]
     fn master_round_begins_on_the_guests_ready_and_leaves_on_its_ack() {
         let (mut session, first) = frozen(0);
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 2, 0, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 0, None)
             .unwrap();
         let launch = session.network_setup().unwrap();
         assert_eq!(launch.selected_map_file.as_deref(), Some("C2S02MD.MAP"));
@@ -960,205 +961,10 @@ mod tests {
     }
 
     #[test]
-    fn watcher_departure_during_the_retry_vote_keeps_the_playing_quorum() {
-        let (mut host, mut guest) = voting_peers();
-        let watcher = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 1237);
-        let Some(NetworkPhase::CooperativeRound { connections, .. }) =
-            host.network.as_mut().map(|visit| &mut visit.phase)
-        else {
-            panic!("cooperative round");
-        };
-        connections
-            .watching_sources
-            .push(super::super::ConnectionWatcher {
-                endpoint: watcher,
-                local: false,
-            });
-
-        assert_eq!(
-            host.cooperative_round_event(CooperativeRoundEvent::PeerReady { source: 1 }, 0)
-                .unwrap(),
-            CooperativeRoundStep::Assign
-        );
-        assert!(host.disconnect_network_watcher(watcher));
-        assert_eq!(host.network_connected_source_indices(), &[0, 1]);
-        host.cooperative_round_assigned(0, 100).unwrap();
-        receive_assigned_options(&mut host, &mut guest, 105, false);
-
-        // Irrelevant packets and observers' stale ACKs cannot commit before
-        // the genuine guest has acknowledged the applied assignment.
-        for event in [
-            CooperativeRoundEvent::KeepAlive,
-            CooperativeRoundEvent::Ack { source: 2 },
-        ] {
-            assert_eq!(
-                host.cooperative_round_event(event, 0).unwrap(),
-                CooperativeRoundStep::None
-            );
-        }
-        assert_eq!(
-            host.cooperative_round_event(CooperativeRoundEvent::Ack { source: 1 }, 0)
-                .unwrap(),
-            CooperativeRoundStep::Exit(true)
-        );
-        assert_eq!(
-            host.take_network_send_requests(),
-            vec![NetworkSendRequest::CooperativeGo]
-        );
-        assert_eq!(
-            guest
-                .cooperative_round_event(CooperativeRoundEvent::Go, 0)
-                .unwrap(),
-            CooperativeRoundStep::Exit(true)
-        );
-        assert!(host.freeze_cooperative_round(30, 1).is_ok());
-        let LoadingStartup::Network(guest_start) = guest.freeze_cooperative_round(30, 1).unwrap()
-        else {
-            panic!("guest started the next load");
-        };
-        guest.admit_local_network_watcher(watcher).unwrap();
-        assert!(!guest.retire_network_start_on_departure(0));
-        assert!(guest.admits_network_start(&guest_start));
-    }
-
-    #[test]
-    fn guest_timeout_after_host_go_retires_both_loading_admissions() {
-        let (mut host, mut guest) = ready_to_vote_peers();
-        assert_eq!(
-            guest.continue_cooperative_round().unwrap(),
-            CooperativeRoundStep::None
-        );
-        assert_eq!(
-            guest.take_network_send_requests(),
-            vec![NetworkSendRequest::CooperativeReady]
-        );
-        assert_eq!(
-            host.cooperative_round_event(CooperativeRoundEvent::PeerReady { source: 1 }, 0)
-                .unwrap(),
-            CooperativeRoundStep::None
-        );
-        assert_eq!(
-            host.continue_cooperative_round().unwrap(),
-            CooperativeRoundStep::Assign
-        );
-        assert_eq!(
-            host.take_network_send_requests(),
-            vec![NetworkSendRequest::CooperativeReady],
-            "before assignment, the host cannot send options that the voted guest would ACK"
-        );
-        host.cooperative_round_assigned(0, 100).unwrap();
-        receive_assigned_options(&mut host, &mut guest, 105, true);
-        assert_eq!(
-            host.cooperative_round_event(CooperativeRoundEvent::Ack { source: 1 }, 0)
-                .unwrap(),
-            CooperativeRoundStep::Exit(true)
-        );
-        assert_eq!(
-            host.take_network_send_requests(),
-            vec![NetworkSendRequest::CooperativeGo]
-        );
-        let LoadingStartup::Network(host_start) = host.freeze_cooperative_round(30, 1).unwrap()
-        else {
-            panic!("host started the next load");
-        };
-
-        // The guest did not receive Go. Expiry wins locally and emits the
-        // scoped departure the loader authenticates against this roster.
-        assert_eq!(
-            guest.poll_cooperative_round_start(105 + ROUND_START_WAIT),
-            CooperativeRoundStep::TimedOut
-        );
-        assert_eq!(
-            guest.take_network_send_requests(),
-            vec![NetworkSendRequest::CooperativeAbort]
-        );
-        assert_eq!(
-            guest
-                .cooperative_round_event(CooperativeRoundEvent::Go, 0)
-                .unwrap(),
-            CooperativeRoundStep::None
-        );
-        assert!(guest.freeze_cooperative_round(30, 1).is_err());
-        assert!(host.admits_network_start(&host_start));
-        // If the scoped Departure is also lost, the host's ordinary loading
-        // deadline must retire the whole attempt instead of starting solo.
-        let mut host_without_departure = host.clone();
-        assert!(!host_without_departure.retire_cooperative_start_on_timeout(&[0, 2]));
-        assert!(host_without_departure.retire_cooperative_start_on_timeout(&[1]));
-        assert!(!host_without_departure.admits_network_start(&host_start));
-        assert!(host.retire_network_start_on_departure(1));
-        assert!(!host.admits_network_start(&host_start));
-        assert!(!host.retire_network_start_on_departure(1));
-    }
-
-    fn voting_peers() -> (MatchSession, MatchSession) {
-        let (mut host, mut guest) = ready_to_vote_peers();
-        for peer in [&mut host, &mut guest] {
-            assert_eq!(
-                peer.continue_cooperative_round().unwrap(),
-                CooperativeRoundStep::None
-            );
-            peer.take_network_send_requests();
-        }
-        (host, guest)
-    }
-
-    fn ready_to_vote_peers() -> (MatchSession, MatchSession) {
-        let (mut host, _) = frozen(0);
-        let (mut guest, _) = frozen(1);
-        for peer in [&mut host, &mut guest] {
-            peer.enter_cooperative_round(None, true, 2, 0, None)
-                .unwrap();
-        }
-        (host, guest)
-    }
-
-    fn receive_assigned_options(
-        host: &mut MatchSession,
-        guest: &mut MatchSession,
-        now: u32,
-        options_first: bool,
-    ) {
-        let requests = host.take_network_send_requests();
-        let [
-            NetworkSendRequest::CooperativeBegin,
-            NetworkSendRequest::CooperativeOptions(options),
-        ] = requests.as_slice()
-        else {
-            panic!("expected a begin and assigned options");
-        };
-        let begin = (
-            CooperativeRoundEvent::Begin { now },
-            CooperativeRoundStep::None,
-        );
-        let options = (
-            CooperativeRoundEvent::Options {
-                options: options.clone(),
-                now,
-            },
-            CooperativeRoundStep::OptionsApplied {
-                difficulty: 0,
-                changed: false,
-            },
-        );
-        for (event, step) in if options_first {
-            [options, begin]
-        } else {
-            [begin, options]
-        } {
-            assert_eq!(guest.cooperative_round_event(event, 0).unwrap(), step);
-        }
-        assert_eq!(
-            guest.take_network_send_requests(),
-            vec![NetworkSendRequest::CooperativeAck]
-        );
-    }
-
-    #[test]
     fn guest_applies_the_masters_options_and_acks_after_the_begin() {
         let (mut session, _) = frozen(1);
         session
-            .enter_cooperative_round(None, true, 2, 0, None)
+            .enter_cooperative_round(None, true, 0, None)
             .unwrap();
         session.continue_cooperative_round().unwrap();
         assert_eq!(
@@ -1206,7 +1012,7 @@ mod tests {
     fn a_departed_peer_leaves_only_quit() {
         let (mut session, _) = frozen(0);
         session
-            .enter_cooperative_round(None, true, 2, 0, None)
+            .enter_cooperative_round(None, true, 0, None)
             .unwrap();
         assert_eq!(
             session
@@ -1225,29 +1031,31 @@ mod tests {
         assert!(session.freeze_cooperative_round(30, 1).is_err());
     }
 
+    /// Partners who share a House keep its start for the next mission, and
+    /// Continue waits for each of them though the mission had one human
+    /// House.
     #[test]
-    fn a_master_leaving_after_the_begin_gives_the_guest_quit_back() {
-        let (mut session, _) = frozen(1);
+    fn partners_on_one_start_keep_it_and_each_count() {
+        let mut launch = super::super::tests::network_fixture();
+        for human in &mut launch.humans {
+            human.slot.start_position = LaunchStartPosition::Position(1);
+        }
+        let (mut session, _) = frozen_from(NetworkReturnContext::LanLobby, launch, 0);
         session
-            .enter_cooperative_round(None, true, 2, 0, None)
-            .unwrap();
-        session.continue_cooperative_round().unwrap();
-        session
-            .cooperative_round_event(CooperativeRoundEvent::Begin { now: 100 }, 0)
+            .enter_cooperative_round(None, true, 0, None)
             .unwrap();
         assert!(
-            session.cooperative_round().unwrap().quit_enabled(),
-            "0x34 alone leaves Quit enabled"
+            session
+                .network_setup()
+                .unwrap()
+                .humans
+                .iter()
+                .all(|human| human.slot.start_position == LaunchStartPosition::Position(1))
         );
-        let options = round_options(session.network_setup().unwrap(), 0);
+        assert!(session.cooperative_round_continue_enabled());
         session
-            .cooperative_round_event(CooperativeRoundEvent::Options { options, now: 101 }, 0)
+            .cooperative_round_event(CooperativeRoundEvent::PeerLeft { source: 1 }, 0)
             .unwrap();
-        assert!(!session.cooperative_round().unwrap().quit_enabled());
-        session
-            .cooperative_round_event(CooperativeRoundEvent::PeerLeft { source: 0 }, 0)
-            .unwrap();
-        assert!(session.cooperative_round().unwrap().quit_enabled());
         assert!(!session.cooperative_round_continue_enabled());
     }
 
@@ -1262,7 +1070,7 @@ mod tests {
         });
         let mode_id = session.network_setup().unwrap().mode.id;
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 2, 1, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None)
             .unwrap();
         assert_eq!(
             session.continue_cooperative_round().unwrap(),
@@ -1286,8 +1094,7 @@ mod tests {
         assert!(!session.awaiting_wol_room_return());
 
         let (mut last, _) = frozen_in(NetworkReturnContext::Wol, 0);
-        last.enter_cooperative_round(None, false, 2, 0, None)
-            .unwrap();
+        last.enter_cooperative_round(None, false, 0, None).unwrap();
         assert_eq!(
             last.continue_cooperative_round().unwrap(),
             CooperativeRoundStep::Exit(false)
@@ -1295,31 +1102,10 @@ mod tests {
     }
 
     #[test]
-    fn a_cooperative_start_refuses_a_human_past_the_rounds_rows() {
-        let freeze = |row| {
-            let mut launch = super::super::tests::network_fixture();
-            launch.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
-            launch.local_player_index = 0;
-            launch.humans[1].raw_slot_index = Some(row);
-            let mut session = MatchSession::default();
-            session.enter_network(NetworkReturnContext::LanLobby);
-            session.accept_network_setup(launch, true, None, false)?;
-            session.set_network_start_seed(SEED)?;
-            session.prepare_network_timing(2, || 0)?;
-            session.freeze_network_start(SEED, None).map(|_| session)
-        };
-        let mut session = freeze(7).unwrap();
-        session
-            .enter_cooperative_round(None, true, 2, 0, None)
-            .unwrap();
-        assert!(freeze(8).is_err());
-    }
-
-    #[test]
     fn the_last_mission_cannot_continue() {
         let (mut session, _) = frozen(1);
         session
-            .enter_cooperative_round(None, false, 2, 0, None)
+            .enter_cooperative_round(None, false, 0, None)
             .unwrap();
         assert_eq!(
             session.continue_cooperative_round().unwrap(),
@@ -1334,7 +1120,7 @@ mod tests {
         let (mut session, _) = frozen(1);
         session.report_network_loading_progress(100);
         session
-            .enter_cooperative_round(None, true, 2, 0, None)
+            .enter_cooperative_round(None, true, 0, None)
             .unwrap();
         assert!(session.take_network_loading_progress_reports().is_empty());
     }

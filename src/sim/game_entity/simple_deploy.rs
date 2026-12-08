@@ -36,6 +36,14 @@ impl GameEntity {
         self.seldom.deploy_attachment.deploy_anim = Some(anim);
     }
 
+    /// App-side presentation tests cannot reach the core-private retention
+    /// writer; this keeps the same single owner without widening production
+    /// visibility.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn retain_deploy_anim_for_test(&mut self, anim: AnimId) {
+        self.retain_deploy_anim(anim);
+    }
+
     /// Techno710410 (710443..71044E) /70794C clear only the matching pointer.
     pub(crate) fn expire_deploy_anim(&mut self, anim: AnimId) {
         if self.seldom.deploy_attachment.deploy_anim == Some(anim) {

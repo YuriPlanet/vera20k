@@ -1,5 +1,5 @@
 //! Formation lock: a VERA feature, gamemd has none
-//! ([docs](../../../docs/formation-line.md)).
+//! ([docs](../../../docs/en/formation-line.md)).
 //!
 //! The selected units remember where each stands relative to the others; a
 //! plain move click then sends each to its own place around the clicked

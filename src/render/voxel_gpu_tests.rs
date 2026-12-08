@@ -41,7 +41,7 @@ fn draw(
             &[pass],
             vpl,
         );
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         let texels = gpu.read_uint_texels(&page.view, [0, 0], [3 * CELL, 3 * CELL]);
         for (index, (_, [width, height])) in chunk.iter().enumerate() {
             let [x, y] = corner(index);
@@ -127,6 +127,7 @@ fn buffered_retail_hull_matches_the_native_raster_on_stale_depth() {
         &params,
         Some(&vpl),
         Some(&mut reference_depth),
+        false,
     );
     let mut stores = Vec::new();
     program.apply(&mut depth, Some(&mut stores));
@@ -186,7 +187,8 @@ fn retail_paints_match_the_cpu_raster_in_every_orientation() {
                     body_tilt: Some(tilt),
                     ..VxlRenderParams::default()
                 };
-                let image = vxl_raster::voxel_image(part.vxl(), part.hva(), &params, Some(&vpl));
+                let image =
+                    vxl_raster::voxel_image(part.vxl(), part.hva(), &params, Some(&vpl), false);
                 let admitted = raster
                     .admit(&image, Some(&vpl))
                     .unwrap_or_else(|| panic!("{name} {facing} {tilt:?} draws on the GPU"));
@@ -200,7 +202,8 @@ fn retail_paints_match_the_cpu_raster_in_every_orientation() {
                         params.reverse,
                     )
                 }));
-                let sprite = vxl_raster::render_vxl(part.vxl(), part.hva(), &params, Some(&vpl));
+                let sprite =
+                    vxl_raster::render_vxl(part.vxl(), part.hva(), &params, Some(&vpl), false);
                 images.push((admitted, crop(&sprite)));
                 expected.push(((name, facing, tilt), sprite.palette_indices));
             }
@@ -281,11 +284,18 @@ fn retail_stencils_match_the_cpu_raster() {
         Some(&vpl),
         false,
         None,
+        false,
     )
     .unwrap();
-    let (paint, stencil) =
-        crate::render::unit_atlas::UnitModel::tumble_images(&model, 2, matrix, Some(&vpl), false)
-            .unwrap();
+    let (paint, stencil) = crate::render::unit_atlas::UnitModel::tumble_images(
+        &model,
+        2,
+        matrix,
+        Some(&vpl),
+        false,
+        false,
+    )
+    .unwrap();
     let mut raster = VoxelGpu::default();
     let mut images = Vec::new();
     let mut expected = Vec::new();
@@ -305,14 +315,20 @@ fn retail_stencils_match_the_cpu_raster() {
         draw(&gpu, &batch, &mut raster, &images, Some(&vpl)),
         expected
     );
-    let (buffered, _) =
-        crate::render::unit_atlas::UnitModel::tumble_images(&model, 2, matrix, Some(&vpl), true)
-            .unwrap();
+    let (buffered, _) = crate::render::unit_atlas::UnitModel::tumble_images(
+        &model,
+        2,
+        matrix,
+        Some(&vpl),
+        true,
+        false,
+    )
+    .unwrap();
     assert!(
         raster.admit(&buffered, Some(&vpl)).is_none(),
         "UseBuffer stays on the shared CPU depth path"
     );
-    let buffered = buffered.render_cpu(Some(&vpl)).unwrap();
+    let buffered = buffered.render_cpu(Some(&vpl), false).unwrap();
     let (cpu, _) = crate::render::unit_atlas::UnitModel::render_tumble(
         &model,
         2,
@@ -320,6 +336,7 @@ fn retail_stencils_match_the_cpu_raster() {
         Some(&vpl),
         true,
         None,
+        false,
     )
     .unwrap();
     assert_eq!(buffered.palette_indices, cpu.palette_indices);

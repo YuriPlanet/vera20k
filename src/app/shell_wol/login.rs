@@ -7,6 +7,8 @@ use vera20k_gui::{Key, NodeKind, NodeSpec, Prop, Value};
 use super::leaf::{self, Pointer};
 use super::service::{self, WolServiceRequest};
 use super::{WolPage, WolVisit};
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::input::state::MatchInputState;
@@ -15,24 +17,29 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
+use crate::app::ui_sound::UiSounds;
 use crate::app::{App, AppState};
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::WolAccountFormLayout;
-use crate::ui::wol_account::{AccountSuccess, POPUP, WolAccountForm};
+use crate::ui::wol_account::{
+    AccountSuccess, FieldKind, FormKind, POPUP, VIRTUAL_ID_CONFIRM, VIRTUAL_ID_EMAIL,
+    VIRTUAL_ID_PASSWORD, WolAccountForm,
+};
 use crate::ui::wol_login::*;
 use crate::util::config::GameConfig;
 use winit::keyboard::{KeyCode, ModifiersState};
-use winit::window::Window;
 
 pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLoginLayout {
-    // The page's own step: the legacy WOL page, or VERA online's entry
-    // chooser or account page.
     let policy = wol
         .and_then(WolVisit::login)
         .map_or(LoginPolicy::Legacy, |login| login.policy);
-    shell_layout::on(gpu, |w, h, scale| WolLoginLayout::new(w, h, scale, policy))
+    shell_layout::on_wide(
+        gpu,
+        super::wide_pages(wol),
+        |w, h, scale| WolLoginLayout::new(w, h, scale, policy),
+        WolLoginLayout::widened,
+    )
 }
 
 /// The open popup's rects on the login page's shell mapping.
@@ -41,11 +48,11 @@ pub(crate) fn account_form_layout(
     gpu: &GpuContext,
 ) -> Option<WolAccountFormLayout> {
     let form = wol?.login()?.account.as_ref()?;
-    let scale = login_layout(wol, gpu).page.scale;
+    let layout = login_layout(wol, gpu);
     Some(crate::ui::shell::modal::wol_account_form_layout_on(
-        POPUP_AREA,
+        layout.popup_area(),
         form.fields.len(),
-        scale,
+        layout.page.scale,
     ))
 }
 
@@ -53,19 +60,26 @@ pub(crate) fn account_form_layout(
 /// art, the empty backdrop and `UI__BeginDialog(0x10F)`. The nickname is the
 /// process global the flow prefilled.
 pub(super) fn open(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     game_config: Option<&GameConfig>,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
-    let remembered = super::live_service::remembered_name(frontend.wol.as_ref(), game_config);
-    let last = &options_profile.online_name;
+    let remembered = super::live_service::remembered_name(
+        frontend.wol.as_ref(),
+        &frontend.launcher_sign_in,
+        game_config,
+    );
+    let last = options_profile.online_name();
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
-    frontend.shell_controller.reset_to(DIALOG);
-    let ui = &mut frontend.shell_controller;
+    dialogs.reset_to(DIALOG);
+    let ui = &mut *dialogs;
     let cx = &mut LoginCx {
         ui,
         globals: &mut frontend.wol_account,
@@ -73,7 +87,7 @@ pub(super) fn open(
     };
     let online = visit.provider == super::WolProvider::Online;
     let login = if online {
-        WolLoginState::open_online(cx, remembered.as_deref(), Some(last.as_str()))
+        WolLoginState::open_online(cx, remembered.as_deref(), Some(last))
     } else {
         WolLoginState::open(cx)
     };
@@ -81,22 +95,23 @@ pub(super) fn open(
     if online {
         super::login_info::refresh(&mut frontend.login_info);
     }
-    super::leaf::open_art(frontend, process_assets, renderer, DIALOG);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-    sync(frontend, renderer);
+    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    sync(frontend, dialogs, renderer);
 }
 
 /// The login page and what it works on; what the tree shows from the model
 /// follows.
 fn with_login<R>(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     f: impl FnOnce(&mut WolLoginState, &mut LoginCx<'_>) -> R,
 ) -> Option<R> {
     let visit: &mut WolVisit = frontend.wol.as_mut()?;
     let WolPage::Login(login) = &mut visit.page else {
         return None;
     };
-    let ui = &mut frontend.shell_controller;
+    let ui = dialogs;
     let cx = &mut LoginCx {
         ui,
         globals: &mut frontend.wol_account,
@@ -107,24 +122,274 @@ fn with_login<R>(
     Some(result)
 }
 
+fn field_autofill_spec(
+    form_kind: FormKind,
+    field_kind: FieldKind,
+    focused_kind: Option<FieldKind>,
+    password_filled: bool,
+) -> (&'static str, i32, bool) {
+    use crate::util::android_editable::{
+        HINT_EMAIL, HINT_NEW_PASSWORD, HINT_NEW_USERNAME, HINT_PASSWORD, HINT_USERNAME,
+        INPUT_EMAIL, INPUT_NUMBER, INPUT_PASSWORD, INPUT_TEXT,
+    };
+
+    if form_kind == FormKind::Register {
+        // Isolate Create Account's email field from its password fields:
+        // when Google Autofill sees `emailAddress` beside `newPassword`, it
+        // classifies the email row as the app's credential username and
+        // suggests previously saved org.vera20k usernames instead of the
+        // user's saved email addresses. Focusing Email exposes only
+        // `emailAddress`; focusing Password/Confirm exposes `newUsername` +
+        // `newPassword` (never touching Email); returning to Username after a
+        // password is already filled keeps the `newUsername` + `newPassword`
+        // session alive (with `focused = -1` so no old-credential popup opens)
+        // so username edits still sync via `notifyValueChanged` before commit.
+        let email_mode = focused_kind == Some(FieldKind::Email);
+        let credential_mode =
+            matches!(focused_kind, Some(FieldKind::Password | FieldKind::Confirm))
+                || (focused_kind == Some(FieldKind::Name) && password_filled);
+        return match field_kind {
+            FieldKind::Name | FieldKind::NameOrEmail => {
+                (HINT_NEW_USERNAME, INPUT_TEXT, credential_mode)
+            }
+            FieldKind::Email => (HINT_EMAIL, INPUT_EMAIL, email_mode),
+            FieldKind::Password => (HINT_NEW_PASSWORD, INPUT_PASSWORD, credential_mode),
+            FieldKind::Confirm => (HINT_NEW_PASSWORD, INPUT_PASSWORD, credential_mode),
+            FieldKind::Code => ("", INPUT_NUMBER, false),
+        };
+    }
+
+    match field_kind {
+        FieldKind::Name | FieldKind::NameOrEmail => (HINT_USERNAME, INPUT_TEXT, true),
+        FieldKind::Email => (HINT_EMAIL, INPUT_EMAIL, true),
+        FieldKind::Password => {
+            let hint = if form_kind == FormKind::Reset {
+                HINT_NEW_PASSWORD
+            } else {
+                HINT_PASSWORD
+            };
+            (hint, INPUT_PASSWORD, true)
+        }
+        FieldKind::Confirm => (HINT_NEW_PASSWORD, INPUT_PASSWORD, true),
+        FieldKind::Code => ("", INPUT_NUMBER, false),
+    }
+}
+
+/// Publish the open account form's fields to Android's virtual Autofill host.
+pub(crate) fn sync_autofill(
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+    renderer: &RendererState,
+) {
+    use crate::util::android_editable::{EditableField, EditableRect, EditableSnapshot};
+
+    if !crate::util::android_autofill::is_editing() {
+        return;
+    }
+
+    let Some(visit) = frontend.wol.as_ref() else {
+        crate::util::android_autofill::sync(&EditableSnapshot::empty());
+        return;
+    };
+    let WolPage::Login(login) = &visit.page else {
+        crate::util::android_autofill::sync(&EditableSnapshot::empty());
+        return;
+    };
+    let ui = dialogs;
+    let (form, dialog, fields) = if let Some(form) = login.account.as_ref() {
+        // Keep Register's virtual fields alive across the email-code Verify
+        // step so Autofill still has the new credentials when sign-in commits.
+        if form.kind == FormKind::Verify {
+            crate::util::android_autofill::await_authentication();
+            return;
+        }
+        let Some(layout) = account_form_layout(frontend.wol.as_ref(), &renderer.gpu) else {
+            return;
+        };
+        (
+            form,
+            POPUP,
+            layout
+                .fields
+                .iter()
+                .map(|(_, edit)| *edit)
+                .collect::<Vec<_>>(),
+        )
+    } else if let Some(form) = login.form.as_ref() {
+        let layout = login_layout(frontend.wol.as_ref(), &renderer.gpu);
+        let fields = (0..form.fields.len())
+            .filter_map(|index| layout.rect_of(WolAccountForm::field_id(index)))
+            .collect::<Vec<_>>();
+        (form, DIALOG, fields)
+    } else {
+        crate::util::android_autofill::sync(&EditableSnapshot::empty());
+        return;
+    };
+    let focused_index = form.focused(ui);
+    let focused_kind = form.fields.get(focused_index).map(|field| field.kind);
+    let password_filled = form.fields.iter().enumerate().any(|(index, field)| {
+        field.kind == FieldKind::Password && !form.autofill_text(ui, index).is_empty()
+    });
+    let mut out = Vec::with_capacity(fields.len());
+    for (index, (account, rect)) in form.fields.iter().zip(fields).enumerate() {
+        let (hint, input_type, autofill) =
+            field_autofill_spec(form.kind, account.kind, focused_kind, password_filled);
+        let focused = index == focused_index;
+        let caret = ui
+            .control(dialog, WolAccountForm::field_id(index))
+            .and_then(|node| ui.gui().edit_state(node))
+            .map_or(0, |edit| edit.caret);
+        out.push(EditableField {
+            id: form.virtual_id(index).unwrap_or(0),
+            rect: EditableRect {
+                left: rect.x,
+                top: rect.y,
+                width: rect.w,
+                height: rect.h,
+            },
+            hint,
+            input_type,
+            text: form.autofill_text(ui, index),
+            caret,
+            composing: None,
+            visible: rect.w > 0 && rect.h > 0,
+            autofill,
+            focused,
+        });
+    }
+    let focused = if form.kind == FormKind::Register && focused_kind == Some(FieldKind::Name) {
+        -1
+    } else {
+        form.virtual_id(focused_index).unwrap_or(-1)
+    };
+    crate::util::android_autofill::sync(&EditableSnapshot {
+        fields: out,
+        focused,
+    });
+}
+
+/// The system filled one virtual Autofill field.
+pub(crate) fn autofill_text(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    id: i32,
+    text: &str,
+) {
+    with_login(frontend, dialogs, |login, cx| {
+        let form = login.account.as_mut().or(login.form.as_mut());
+        let Some(form) = form else {
+            return;
+        };
+        if let Some(index) = form.index_of_virtual_id(id) {
+            form.fill_field(cx.ui, index, text);
+        }
+    });
+}
+
+/// A saved credential or generated-password dataset also carries the account
+/// name in the email field. Keep a genuine email suggestion that arrived by
+/// itself, but never let a password-bearing batch or a non-email account name
+/// rewrite the registration email row.
+fn filter_autofill_batch(batch: Vec<(i32, String)>) -> Vec<(i32, String)> {
+    let fills_password = batch
+        .iter()
+        .any(|(id, _)| *id == VIRTUAL_ID_PASSWORD || *id == VIRTUAL_ID_CONFIRM);
+    batch
+        .into_iter()
+        .filter(|(id, text)| {
+            if *id == VIRTUAL_ID_EMAIL && (fills_password || !text.contains('@')) {
+                return false;
+            }
+            true
+        })
+        .collect()
+}
+
+pub(crate) fn poll_autofill(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    renderer: &RendererState,
+    window: &crate::app::state::PlatformWindow,
+) {
+    let batches = crate::util::android_autofill::take_batches();
+    if batches.is_empty() {
+        return;
+    }
+    let mut changed = false;
+    for batch in batches {
+        for (id, text) in filter_autofill_batch(batch) {
+            autofill_text(frontend, dialogs, id, &text);
+            changed = true;
+        }
+    }
+    if changed {
+        sync(frontend, dialogs, renderer);
+        window.request_redraw();
+    }
+}
+
+/// Fill the open sign-in form from a system credential result.
+pub(crate) fn saved_credential(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    name: &str,
+    password: &str,
+) -> bool {
+    with_login(frontend, dialogs, |login, cx| {
+        if login.account.is_some() {
+            return false;
+        }
+        let Some(form) = login.form.as_mut() else {
+            return false;
+        };
+        crate::util::android_credentials::note_loaded(name, password);
+        form.fill_saved_credential(cx.ui, name, password);
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// Drain answers from Android's credential provider.
+pub(crate) fn poll_saved_credentials(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    renderer: &RendererState,
+    window: &crate::app::state::PlatformWindow,
+) {
+    let Some(result) = crate::util::android_credentials::take() else {
+        return;
+    };
+    if let Some(error) = result.error {
+        log::debug!("WOL credential provider: {error}");
+        return;
+    }
+    if let (Some(name), Some(password)) = (result.name, result.password)
+        && saved_credential(frontend, dialogs, &name, &password)
+    {
+        sync(frontend, dialogs, renderer);
+        window.request_redraw();
+    }
+}
+
 /// Puts the top dialog's widgets, the page's or its popup's, on the layout.
-fn sync(frontend: &mut FrontendState, renderer: &RendererState) {
+fn sync(frontend: &FrontendState, dialogs: &mut DialogController, renderer: &RendererState) {
     let layout = login_layout(frontend.wol.as_ref(), &renderer.gpu);
     let scale = layout.page.scale;
     if let Some(rects) = account_form_layout(frontend.wol.as_ref(), &renderer.gpu) {
         // Its form built the popup's nodes.
         leaf::sync(
-            &mut frontend.shell_controller,
+            dialogs,
             &renderer.bit_font,
             POPUP,
             scale,
             || NodeSpec::new(NodeKind::Dialog),
             |id| WolAccountForm::rect_of(&rects, id),
         );
+        sync_autofill(frontend, dialogs, renderer);
         return;
     }
     if leaf::sync(
-        &mut frontend.shell_controller,
+        dialogs,
         &renderer.bit_font,
         DIALOG,
         scale,
@@ -135,7 +400,7 @@ fn sync(frontend: &mut FrontendState, renderer: &RendererState) {
     {
         return;
     }
-    let ui = &mut frontend.shell_controller;
+    let ui = dialogs;
     ui.set_prop(
         DIALOG,
         NICKNAME,
@@ -148,6 +413,7 @@ fn sync(frontend: &mut FrontendState, renderer: &RendererState) {
         Prop::VisibleRows,
         Value::Int(layout.drop_rows()),
     );
+    sync_autofill(frontend, ui, renderer);
 }
 
 /// The widgets back on the layout (edits scrolled to their carets), then
@@ -155,11 +421,12 @@ fn sync(frontend: &mut FrontendState, renderer: &RendererState) {
 #[must_use]
 fn finish(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     action: Option<WolLoginAction>,
 ) -> Option<ClientStep> {
-    sync(frontend, renderer);
+    sync(frontend, dialogs, renderer);
     dispatch(frontend, game_config, action?)
 }
 
@@ -221,24 +488,28 @@ fn dispatch(
 #[must_use]
 pub(super) fn account_answered(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     answer: Result<AccountSuccess, String>,
 ) -> Option<ClientStep> {
-    let action = with_login(frontend, |login, cx| {
+    let action = with_login(frontend, dialogs, |login, cx| {
         let form = login.account.as_mut().filter(|form| form.busy)?;
         let sign_in = form.answered(cx.ui, answer)?;
         Some(login.signed_up(cx, sign_in))
     });
-    finish(frontend, renderer, game_config, action.flatten())
+    finish(frontend, dialogs, renderer, game_config, action.flatten())
 }
 
 /// `0x10F`'s teardown has run: Back returns 0 to `WOL_Main` (the welcome
 /// again); Login starts the connect over the empty backdrop. The online
 /// sign-in is the visit's first page, so its Back leaves WOL.
 pub(super) fn commit_close(state: &mut AppState, result: u16) {
+    crate::util::android_credentials::cancel();
     super::leaf::free_art(&mut state.frontend.wol_art, DIALOG);
     if result != LOGIN {
+        crate::util::android_autofill::cancel();
+        crate::util::android_credentials::clear_loaded();
         if state
             .frontend
             .wol
@@ -251,6 +522,10 @@ pub(super) fn commit_close(state: &mut AppState, result: u16) {
         }
         return;
     }
+    if state.frontend.wol_account.generated_guest {
+        crate::util::android_autofill::cancel();
+        crate::util::android_credentials::clear_loaded();
+    }
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.page = WolPage::Backdrop { wait: None };
     }
@@ -261,6 +536,7 @@ pub(super) fn commit_close(state: &mut AppState, result: u16) {
 #[must_use]
 pub(super) fn key_press(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     live_modifiers: ModifiersState,
@@ -270,9 +546,9 @@ pub(super) fn key_press(
     let shift = live_modifiers.shift_key();
     let key = code.and_then(|code| crate::ui::shell::controller::gui_key(code, shift));
     if matches!(key, Some(Key::Enter | Key::Escape)) {
-        sync(frontend, renderer);
+        sync(frontend, dialogs, renderer);
     }
-    let action = with_login(frontend, |login, cx| match key {
+    let action = with_login(frontend, dialogs, |login, cx| match key {
         Some(key @ (Key::Enter | Key::Escape)) => login.dialog_key(cx, key),
         Some(key) => {
             login.edit_key(cx, key);
@@ -283,53 +559,51 @@ pub(super) fn key_press(
             None
         }
     });
-    finish(frontend, renderer, game_config, action.flatten())
+    finish(frontend, dialogs, renderer, game_config, action.flatten())
 }
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
-    window: &Window,
+    dialogs: &mut DialogController,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
-    sync(frontend, renderer);
+    sync(frontend, dialogs, renderer);
     leaf::pointer(
         frontend,
+        dialogs,
         window,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         Pointer::Move,
     );
-    // VERA online's chooser: the button under the pointer takes the focus.
-    with_login(frontend, |login, cx| login.pointer_moved(cx.ui));
 }
 
 /// A button on `0x10F` or its popup; the page's close is the returned step.
 #[must_use]
 pub(super) fn mouse(
     frontend: &mut FrontendState,
-    window: &Window,
+    dialogs: &mut DialogController,
+    window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     pressed: bool,
 ) -> Option<ClientStep> {
-    sync(frontend, renderer);
+    sync(frontend, dialogs, renderer);
     let events = leaf::pointer(
         frontend,
+        dialogs,
         window,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
-    let action = with_login(frontend, |login, cx| login.handle(cx, events));
-    finish(frontend, renderer, game_config, action.flatten())
+    let action = with_login(frontend, dialogs, |login, cx| login.handle(cx, events));
+    finish(frontend, dialogs, renderer, game_config, action.flatten())
 }
 
 /// The status help under the pointer (`0x006040B0`). Over the nickname
@@ -352,4 +626,199 @@ pub(crate) fn status_key<'a>(
     let node = gui.hit_at(controller.root_in(DIALOG)?, x, y, false)?;
     let id = u16::try_from(gui.id_of(node)?).ok()?;
     tooltip_key(if id == NICKNAME_DROP { NICKNAME } else { id })
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_bearing_batch_skips_email_row() {
+        let batch = vec![
+            (VIRTUAL_ID_EMAIL, "wrong-account-name".into()),
+            (VIRTUAL_ID_PASSWORD, "Generated!Pass1".into()),
+            (VIRTUAL_ID_CONFIRM, "Generated!Pass1".into()),
+        ];
+        assert_eq!(
+            filter_autofill_batch(batch),
+            vec![
+                (VIRTUAL_ID_PASSWORD, "Generated!Pass1".into()),
+                (VIRTUAL_ID_CONFIRM, "Generated!Pass1".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn standalone_email_batch_is_preserved() {
+        let batch = vec![(VIRTUAL_ID_EMAIL, "player@gmail.com".into())];
+        assert_eq!(
+            filter_autofill_batch(batch),
+            vec![(VIRTUAL_ID_EMAIL, "player@gmail.com".into())]
+        );
+    }
+
+    #[test]
+    fn bare_username_is_rejected_for_email_field() {
+        let batch = vec![(VIRTUAL_ID_EMAIL, "SavedPlayerName".into())];
+        assert_eq!(filter_autofill_batch(batch), Vec::<(i32, String)>::new());
+    }
+
+    #[test]
+    fn autofill_field_specs_match_form_semantics() {
+        use crate::util::android_editable::{
+            HINT_EMAIL, HINT_NEW_PASSWORD, HINT_NEW_USERNAME, HINT_PASSWORD, HINT_USERNAME,
+            INPUT_EMAIL, INPUT_NUMBER, INPUT_PASSWORD, INPUT_TEXT,
+        };
+
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::SignIn,
+                FieldKind::Name,
+                Some(FieldKind::Name),
+                false
+            ),
+            (HINT_USERNAME, INPUT_TEXT, true)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::SignIn,
+                FieldKind::Password,
+                Some(FieldKind::Password),
+                false
+            ),
+            (HINT_PASSWORD, INPUT_PASSWORD, true)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Delete,
+                FieldKind::Password,
+                Some(FieldKind::Password),
+                false
+            ),
+            (HINT_PASSWORD, INPUT_PASSWORD, true)
+        );
+        // Register focused on Username before password is filled hides Autofill.
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Name,
+                Some(FieldKind::Name),
+                false
+            ),
+            (HINT_NEW_USERNAME, INPUT_TEXT, false)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Email,
+                Some(FieldKind::Name),
+                false
+            ),
+            (HINT_EMAIL, INPUT_EMAIL, false)
+        );
+        // Register focused on Username AFTER password is filled keeps the
+        // credential session alive (`newUsername` + `newPassword`) so edits
+        // update the session via `notifyValueChanged` without restarting it.
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Name,
+                Some(FieldKind::Name),
+                true
+            ),
+            (HINT_NEW_USERNAME, INPUT_TEXT, true)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Password,
+                Some(FieldKind::Name),
+                true
+            ),
+            (HINT_NEW_PASSWORD, INPUT_PASSWORD, true)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Email,
+                Some(FieldKind::Name),
+                true
+            ),
+            (HINT_EMAIL, INPUT_EMAIL, false)
+        );
+        // Register focused on Email exposes ONLY Email (no password nodes).
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Email,
+                Some(FieldKind::Email),
+                true
+            ),
+            (HINT_EMAIL, INPUT_EMAIL, true)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Name,
+                Some(FieldKind::Email),
+                true
+            ),
+            (HINT_NEW_USERNAME, INPUT_TEXT, false)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Password,
+                Some(FieldKind::Email),
+                true
+            ),
+            (HINT_NEW_PASSWORD, INPUT_PASSWORD, false)
+        );
+        // Register focused on Password exposes newUsername + newPassword, hides Email.
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Name,
+                Some(FieldKind::Password),
+                false
+            ),
+            (HINT_NEW_USERNAME, INPUT_TEXT, true)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Email,
+                Some(FieldKind::Password),
+                false
+            ),
+            (HINT_EMAIL, INPUT_EMAIL, false)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Register,
+                FieldKind::Password,
+                Some(FieldKind::Password),
+                false
+            ),
+            (HINT_NEW_PASSWORD, INPUT_PASSWORD, true)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Reset,
+                FieldKind::Password,
+                Some(FieldKind::Password),
+                false
+            ),
+            (HINT_NEW_PASSWORD, INPUT_PASSWORD, true)
+        );
+        assert_eq!(
+            field_autofill_spec(
+                FormKind::Reset,
+                FieldKind::Code,
+                Some(FieldKind::Code),
+                false
+            ),
+            ("", INPUT_NUMBER, false)
+        );
+    }
 }

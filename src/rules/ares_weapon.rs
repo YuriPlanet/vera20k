@@ -28,48 +28,48 @@ pub struct AresIvanBomb {
     /// `IvanBomb.DeathBomb` (+0x68): a bomb planted on a victim the planter's
     /// house does not count an ally is a death bomb (BombClass+0x30 = 1): it
     /// has no fuse and goes off only with its carrier.
-    pub(crate) death_bomb: bool,
+    pub death_bomb: bool,
     /// `IvanBomb.DeathBombOnAllies` (+0x69): the same for an allied victim.
-    pub(crate) death_bomb_on_allies: bool,
+    pub death_bomb_on_allies: bool,
     /// `IvanBomb.DestroysBridges` (+0x6A, yes): a `BridgeRepairHut=`
     /// carrier's blast drops its bridge (BombClass_Detonate3, hook 0x438879).
-    pub(crate) destroys_bridges: bool,
+    pub destroys_bridges: bool,
     /// `IvanBomb.Detachable` (+0x6B, yes): an Engineer may defuse it (hooks
     /// 0x6FCBAD, 0x51E488).
-    pub(crate) detachable: bool,
+    pub detachable: bool,
     /// `IvanBomb.Damage` (+0x6C), else `[CombatDamage] IvanDamage`.
-    pub(crate) damage: Option<i32>,
+    pub damage: Option<i32>,
     /// `IvanBomb.Delay` (+0x74), else `[CombatDamage] IvanTimedDelay`.
-    pub(crate) delay: Option<i32>,
+    pub delay: Option<i32>,
     /// `IvanBomb.FlickerRate` (+0x9C), else `IvanIconFlickerRate`.
-    pub(crate) flicker_rate: Option<i32>,
+    pub flicker_rate: Option<i32>,
     /// `IvanBomb.TickingSound` (+0x7C) and `IvanBomb.AttachSound` (+0x84),
     /// NullableIdx<VocClass>, else `[AudioVisual] BombTickingSound` /
     /// `BombAttachSound`; `Some(None)` is an explicit silence. Bound against
     /// the fixed sound catalog by `RuleSet::bind_type_sound_references`.
-    pub(crate) ticking_sound: Option<Option<String>>,
-    pub(crate) attach_sound: Option<Option<String>>,
+    pub ticking_sound: Option<Option<String>>,
+    pub attach_sound: Option<Option<String>>,
     /// `IvanBomb.Warhead` (+0x8C), a Nullable<WarheadTypeClass*> whose Find
     /// never allocates, else `IvanWarhead`; `Some(None)` is an explicit none.
-    pub(crate) warhead: Option<Option<String>>,
+    pub warhead: Option<Option<String>>,
     /// `IvanBomb.Image` (+0x94), Nullable<SHPStruct*> (`read<SHPStruct*>`
     /// 10040640): each pass's `<value>.shp` (at most 255 bytes), in pass
     /// order. Native keeps the last one that loads; the app, which owns the
     /// art, picks it, else BOMBCURS.SHP.
-    pub(crate) image: Vec<String>,
+    pub image: Vec<String>,
     /// `IvanBomb.CanDetonateTimeBomb` (+0xA4) and `.CanDetonateDeathBomb`
     /// (+0xA6), Nullable<bool> over Rules `CanDetonateTimeBomb`/
     /// `CanDetonateDeathBomb` (`TechnoExt::CanDetonateAttachedBomb`).
     can_detonate: [Option<bool>; 2],
     /// `IvanBomb.DetonateOnSell` (+0xA8, yes): a bomb on a sold object goes
     /// off (`WeaponTypeExt::OnSell` 10055A80).
-    pub(crate) detonate_on_sell: bool,
+    pub detonate_on_sell: bool,
 }
 
 impl AresIvanBomb {
     /// The constructor's values (100548B0: +0x68 = 0x01010000, +0xA8 = 1),
     /// also what a bomb without a planting weapon reads.
-    pub(crate) const CONSTRUCTED: Self = Self {
+    pub const CONSTRUCTED: Self = Self {
         death_bomb: false,
         death_bomb_on_allies: false,
         destroys_bridges: true,
@@ -93,12 +93,7 @@ impl AresIvanBomb {
     /// `TechnoExt::CanDetonateAttachedBomb @ 100433A0`'s keys: a death bomb's
     /// `IvanBomb.CanDetonateDeathBomb` (+0xA6), else
     /// `IvanBomb.CanDetonateTimeBomb` (+0xA4), each over its Rules key.
-    pub(crate) fn can_detonate(
-        &self,
-        death_bomb: bool,
-        rules_time: bool,
-        rules_death: bool,
-    ) -> bool {
+    pub fn can_detonate(&self, death_bomb: bool, rules_time: bool, rules_death: bool) -> bool {
         if death_bomb {
             self.can_detonate[1].unwrap_or(rules_death)
         } else {
@@ -108,7 +103,7 @@ impl AresIvanBomb {
 
     /// LoadFromINIFile 10055520's reads of these keys, in its order. The
     /// warhead and the two sounds are bound by their own owners.
-    pub(crate) fn read(section: &IniSection) -> Self {
+    pub fn read(section: &IniSection) -> Self {
         let _ares = crate::rules::ares_switch::ares_reads();
         let mut bomb = Self::CONSTRUCTED;
         bomb.death_bomb = section.read_ares_bool("IvanBomb.DeathBomb", bomb.death_bomb);
@@ -155,26 +150,26 @@ impl AresIvanBomb {
 pub struct AresAbductor {
     /// `Abductor` (+0xB0): the weapon puts an eligible target into its
     /// firer's passenger hold instead of hitting it.
-    pub(crate) abductor: bool,
+    pub abductor: bool,
     /// `Abductor.ChangeOwner` (+0xB1): the abductee joins the firer's house.
-    pub(crate) change_owner: bool,
+    pub change_owner: bool,
     /// `Abductor.Temporal` (+0xB2): abduct when the warp erases the target
     /// (hook 0x71AAAC) instead of on impact (hook 0x46920B).
-    pub(crate) temporal: bool,
+    pub temporal: bool,
     /// `Abductor.AbductBelowPercent` (+0xB8, Valueable<double>, 1.0): only a
     /// target at or below this health ratio.
-    pub(crate) abduct_below_percent: NativeF64Bits,
+    pub abduct_below_percent: NativeF64Bits,
     /// `Abductor.MaxHealth` (+0xC0, 0 = any): only a target with at most this
     /// much health.
-    pub(crate) max_health: i32,
+    pub max_health: i32,
     /// `Abductor.Anim` (+0xC4, Valueable<AnimTypeClass*>, Find): played at
     /// the abductee.
-    pub(crate) anim: Option<String>,
+    pub anim: Option<String>,
 }
 
 impl AresAbductor {
     /// The constructor's values (100548B0: +0xB0..+0xB2 zero, +0xB8 1.0).
-    pub(crate) const CONSTRUCTED: Self = Self {
+    pub const CONSTRUCTED: Self = Self {
         abductor: false,
         change_owner: false,
         temporal: false,
@@ -184,7 +179,7 @@ impl AresAbductor {
     };
 
     /// LoadFromINIFile 10055520's reads of these keys, in its order.
-    pub(crate) fn read(section: &IniSection) -> Self {
+    pub fn read(section: &IniSection) -> Self {
         let _ares = crate::rules::ares_switch::ares_reads();
         let mut abductor = Self::CONSTRUCTED;
         abductor.abductor = section.read_ares_bool("Abductor", abductor.abductor);
@@ -213,19 +208,19 @@ pub enum WaveReverseTarget {
 pub struct AresWeaponVisuals {
     /// `IsDetachedRailgun` (+0x08): FireAt always runs the railgun arm and
     /// never stores the system in Techno+0x314.
-    pub(crate) is_detached_railgun: bool,
+    pub is_detached_railgun: bool,
     /// `Beam.Color` (+0x09, nullable).
-    pub(crate) beam_color: Option<[u8; 3]>,
+    pub beam_color: Option<[u8; 3]>,
     /// `Beam.Duration` (+0x10, 15) and `Beam.Amplitude` (+0x18, 40.0).
-    pub(crate) beam_duration: i32,
-    pub(crate) beam_amplitude: NativeF64Bits,
+    pub beam_duration: i32,
+    pub beam_amplitude: NativeF64Bits,
     /// `Beam.IsHouseColor` (+0x20): keep the firing House's colour.
-    pub(crate) beam_is_house_color: bool,
+    pub beam_is_house_color: bool,
     /// `Bolt.Color1..3` (+0x21, +0x25, +0x29, nullable).
-    pub(crate) bolt_colors: [Option<[u8; 3]>; 3],
+    pub bolt_colors: [Option<[u8; 3]>; 3],
     /// `Bolt.ParticleSystem` (+0x30, nullable): `Some(None)` is an explicit
     /// `none`; `None` falls back to `[CombatDamage] DefaultSparkSystem`.
-    pub(crate) bolt_particle_system: Option<Option<String>>,
+    pub bolt_particle_system: Option<Option<String>>,
     /// `Wave.IsLaser` (+0x39) and `Wave.IsBigLaser` (+0x3A): the weapon
     /// fires a TS laser wave ([`Self::laser_wave_type`]).
     wave_is_laser: [bool; 2],
@@ -239,7 +234,7 @@ pub struct AresWeaponVisuals {
     /// `LaserThickness` (+0x64, Valueable<int>, -1): the laser's line width
     /// for SpawnLaser (100563A0), FireAt (100563D0) and the Prism support
     /// beam (10016490); each keeps its own default for -1.
-    pub(crate) laser_thickness: i32,
+    pub laser_thickness: i32,
 }
 
 impl AresWeaponVisuals {
@@ -266,7 +261,7 @@ impl AresWeaponVisuals {
     /// LoadFromINIFile 10055520's reads of these keys, in its order. The
     /// vehicle reversal is seeded from this projection's IsMagBeam; native
     /// seeds it from the value after the first pass that read the weapon.
-    pub(crate) fn read(section: &IniSection, is_mag_beam: bool) -> Self {
+    pub fn read(section: &IniSection, is_mag_beam: bool) -> Self {
         let _ares = crate::rules::ares_switch::ares_reads();
         let mut visuals = Self::constructed(is_mag_beam);
         visuals.is_detached_railgun =
@@ -311,7 +306,7 @@ impl AresWeaponVisuals {
     /// TechnoClass_Fire_OtherWaves (Ares.dll 10056E60, hook 0x6FF5F5)'s
     /// laser pick: `Wave.IsBigLaser` makes WaveClass type 2 (BigLaser), else
     /// `Wave.IsLaser` type 1 (Laser).
-    pub(crate) fn laser_wave_type(&self) -> Option<u8> {
+    pub fn laser_wave_type(&self) -> Option<u8> {
         match self.wave_is_laser {
             [_, true] => Some(2),
             [true, false] => Some(1),
@@ -321,13 +316,13 @@ impl AresWeaponVisuals {
 
     /// `IsWaveReversedAgainst` (Ares.dll 100553F0, called by
     /// WaveClass_Update_Beam 10057290): the slot of the target's class.
-    pub(crate) fn wave_reversed_against(&self, target: WaveReverseTarget) -> bool {
+    pub fn wave_reversed_against(&self, target: WaveReverseTarget) -> bool {
         self.wave_reverse[target as usize]
     }
 
     /// `GetBeamColor` (Ares.dll 10055210): `Beam.Color`, else
     /// ChronoBeamColor for a temporal RadBeam/RadEruption, else RadColor.
-    pub(crate) fn beam_color(
+    pub fn beam_color(
         &self,
         temporal_beam: bool,
         chrono_beam_color: [u8; 3],
@@ -400,107 +395,5 @@ mod tests {
         assert_eq!(visuals.wave_intensity, Some([1, -2, 3]));
         assert!(!visuals.wave_reversed_against(WaveReverseTarget::Vehicle));
         assert!(visuals.wave_reversed_against(WaveReverseTarget::Other));
-    }
-
-    /// The ordered processor's Find: a listed system resolves, `none` stores
-    /// null, and a name no pass registered keeps the earlier pass's value.
-    #[test]
-    fn bolt_particle_system_finds_existing_types_across_passes() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[InfantryTypes]\n0=PROBE\n[PROBE]\nPrimary=ZAP\nSecondary=OFF\n\
-             [ParticleSystems]\n0=SPARKY\n[SPARKY]\n\
-             [ZAP]\nBolt.ParticleSystem=sparky\n[OFF]\nBolt.ParticleSystem=none\n",
-        ));
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[ZAP]\nBolt.ParticleSystem=Missing\n"),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).unwrap();
-        let system = |weapon| {
-            rules
-                .weapon(weapon)
-                .unwrap()
-                .ares_visuals
-                .bolt_particle_system
-                .clone()
-        };
-        assert_eq!(system("ZAP"), Some(Some("SPARKY".to_string())));
-        assert_eq!(system("OFF"), Some(None));
-    }
-
-    /// The Ivan bomb keys over two passes: constructor defaults, Nullable
-    /// presence, the `.shp` image names in pass order, and the warhead's
-    /// non-allocating Find (`none` stores null, an unknown name retains).
-    #[test]
-    fn ivan_bomb_keys_read_over_passes() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[InfantryTypes]\n0=PROBE\n[PROBE]\nPrimary=BOOM\nSecondary=DUD\n\
-             [Warheads]\n0=BLAST\n[BLAST]\n\
-             [BOOM]\nIvanBomb.Warhead=blast\nIvanBomb.Damage=x\nIvanBomb.Delay=90\n\
-             IvanBomb.Image=CLOCK\nIvanBomb.Detachable=no\n\
-             [DUD]\nIvanBomb.Warhead=none\n",
-        ));
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[BOOM]\nIvanBomb.Warhead=Missing\nIvanBomb.Image=MAPCLOCK\n"),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).unwrap();
-        let bomb = |weapon| rules.weapon(weapon).unwrap().ares_ivan_bomb.clone();
-        let boom = bomb("BOOM");
-        assert_eq!(boom.warhead, Some(Some("BLAST".to_string())));
-        assert_eq!((boom.damage, boom.delay), (None, Some(90)));
-        assert_eq!(boom.image, ["CLOCK.shp", "MAPCLOCK.shp"]);
-        assert!(!boom.detachable && boom.destroys_bridges && boom.detonate_on_sell);
-        assert_eq!(bomb("DUD").warhead, Some(None));
-        let read = AresIvanBomb::read(IniFile::from_str("[W]\nDamage=1\n").section("W").unwrap());
-        assert_eq!(read, AresIvanBomb::CONSTRUCTED);
-    }
-
-    #[test]
-    fn wave_color_data_takes_kind_defaults_house_color_and_disables_on_zero() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let mut visuals = AresWeaponVisuals::constructed(false);
-        assert_eq!(
-            visuals.wave_color_data(true, false, Some([9, 9, 9])),
-            Some(([128, 0, 1024], [0, 0, 0]))
-        );
-        visuals.wave_is_house_color = true;
-        assert_eq!(
-            visuals.wave_color_data(false, true, Some([1, 2, 3])),
-            Some(([0, 256, 256], [1, 2, 3]))
-        );
-        visuals.wave_intensity = Some([0; 3]);
-        assert_eq!(visuals.wave_color_data(false, true, None), None);
-    }
-
-    /// 10055520's reads of `Wave.IsLaser`/`Wave.IsBigLaser` (Valueable<bool>,
-    /// false; BigLaser wins the wave type) and
-    /// `IvanBomb.CanDetonateTimeBomb`/`DeathBomb` (Nullable<bool>, unset),
-    /// which nothing consumes.
-    #[test]
-    fn laser_wave_and_detonation_keys_read_over_constructor_defaults() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let visuals = read("[W]\nWave.IsLaser=yes\nWave.IsBigLaser=x\n", false);
-        assert_eq!(visuals.wave_is_laser, [true, false]);
-        assert_eq!(visuals.laser_wave_type(), Some(1));
-        let big = read("[W]\nWave.IsLaser=yes\nWave.IsBigLaser=yes\n", false);
-        assert_eq!(big.laser_wave_type(), Some(2));
-        assert_eq!(visuals.laser_thickness, -1);
-        assert_eq!(read("[W]\nLaserThickness=6\n", false).laser_thickness, 6);
-        assert_eq!(read("[W]\nDamage=1\n", false).laser_wave_type(), None);
-        let file = IniFile::from_str(
-            "[W]\nIvanBomb.CanDetonateTimeBomb=no\nIvanBomb.CanDetonateDeathBomb=bad\n",
-        );
-        let bomb = AresIvanBomb::read(file.section("W").unwrap());
-        assert_eq!(bomb.can_detonate, [Some(false), None]);
-        assert_eq!(AresIvanBomb::CONSTRUCTED.can_detonate, [None, None]);
     }
 }

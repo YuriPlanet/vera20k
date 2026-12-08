@@ -67,7 +67,7 @@ impl MonitorChoice {
 /// `Window::available_monitors` is `ActiveEventLoop::available_monitors`
 /// (`winit` 0.30's own note), so the window alone is enough and the list can be
 /// rebuilt without threading the event loop through the shell.
-pub(crate) fn current_displays(window: &Window) -> Vec<MonitorChoice> {
+pub(crate) fn current_displays(window: &crate::app::state::PlatformWindow) -> Vec<MonitorChoice> {
     attached_displays(window.available_monitors())
 }
 
@@ -127,7 +127,10 @@ fn centered_corner(
 /// Where the window sits on `monitor` when it is not full screen: centred. The
 /// centring happens against the monitor's own rectangle, so a mixed-DPI desktop
 /// keeps the window on the screen it was moved to.
-fn centered_outer_position(window: &Window, monitor: &MonitorHandle) -> PhysicalPosition<i32> {
+fn centered_outer_position(
+    window: &crate::app::state::PlatformWindow,
+    monitor: &MonitorHandle,
+) -> PhysicalPosition<i32> {
     centered_corner(monitor.position(), monitor.size(), window.outer_size())
 }
 
@@ -135,7 +138,7 @@ fn centered_outer_position(window: &Window, monitor: &MonitorHandle) -> Physical
 /// the window is on when the list names none or that screen is gone. A browser
 /// tab has no screens, so its canvas stays where the page put it.
 fn home_screen(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     displays: &[MonitorChoice],
     target: &DisplayTarget,
 ) -> Option<MonitorHandle> {
@@ -146,10 +149,12 @@ fn home_screen(
 
 /// A windowed launch opens in the middle of its screen.
 pub(crate) fn center_at_launch(
-    window: &Window,
+    window: &std::sync::Arc<Window>,
     displays: &[MonitorChoice],
     target: &DisplayTarget,
 ) {
+    let window = crate::app::state::PlatformWindow::from_winit(std::sync::Arc::clone(window));
+    let window = &window;
     if let Some(monitor) = home_screen(window, displays, target) {
         window.set_outer_position(centered_outer_position(window, &monitor));
     }
@@ -162,7 +167,7 @@ pub(crate) fn center_at_launch(
 /// one it reports, because a resize can land after the request returns
 /// (`SWP_ASYNCWINDOWPOS` in winit's Windows backend).
 pub(crate) fn restore_launch_placement(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     displays: &[MonitorChoice],
     target: &DisplayTarget,
     size: LogicalSize<u32>,
@@ -186,7 +191,11 @@ pub(crate) fn restore_launch_placement(
 /// The windowed half of [`apply`], for callers that already know the window is
 /// not full screen and must not ask it: `winit`'s full-screen change is applied
 /// on its own thread, so the window's own answer is stale for a while after one.
-pub(crate) fn center_windowed(window: &Window, displays: &[MonitorChoice], target: &DisplayTarget) {
+pub(crate) fn center_windowed(
+    window: &crate::app::state::PlatformWindow,
+    displays: &[MonitorChoice],
+    target: &DisplayTarget,
+) {
     let Some(monitor) = screen_for(displays, target) else {
         return;
     };
@@ -198,7 +207,7 @@ pub(crate) fn center_windowed(window: &Window, displays: &[MonitorChoice], targe
 /// True when the target answers no screen at all: there is nothing to move it
 /// to, which is always the case for Auto.
 pub(crate) fn window_is_on(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     displays: &[MonitorChoice],
     target: &DisplayTarget,
 ) -> bool {
@@ -228,7 +237,11 @@ pub(crate) fn window_is_on(
 /// that placement: leaving full screen later would then put a screen-sized
 /// window back, on the screen the player left. Leaving first restores the real
 /// windowed placement, and the entry that follows saves that one.
-pub(crate) fn apply(window: &Window, displays: &[MonitorChoice], target: &DisplayTarget) {
+pub(crate) fn apply(
+    window: &crate::app::state::PlatformWindow,
+    displays: &[MonitorChoice],
+    target: &DisplayTarget,
+) {
     if window.fullscreen().is_none() {
         center_windowed(window, displays, target);
         return;

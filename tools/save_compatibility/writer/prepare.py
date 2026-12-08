@@ -17,7 +17,7 @@ def git(*args):
 def main():
     commits = {
         git("rev-parse", f"{tag}^{{commit}}"): tag
-        for tag in ("v0.3.8", "v0.3.9", "v0.4.0")
+        for tag in ("v0.3.8", "v0.3.9", "v0.4.0", "v0.4.3")
     }
     commits["eb05f451e965337534a68d631a2217a242271b36"] = "main-eb05f451e"
     commits["41f140f93db4d28dcc5b8f4f4a839593bf8de787"] = "main-41f140f93"
@@ -38,6 +38,31 @@ def main():
     commits["0b918d0535c0944b07c013b5921aec44b2c59228"] = "main-0b918d053"
     commits["c3609b58aea0f0e261252dc89e6ec78c287073b8"] = "main-c3609b58a"
     commits["a17a144ca3b40bedcb8b615a982f9f3b4a9c3d1b"] = "main-a17a144ca"
+    commits["1ec2905bba884f3accd844957f916f60e585cf72"] = "npatch-1ec2905bba"
+    commits["91a672bbb1532e356378546b066d19b8ae75acca"] = "main-91a672bbb"
+    commits["3d1927ff99c8b841c9a36a711231e0a4d66a9f74"] = "main-3d1927ff9"
+    commits["349f00abaeaa2703a3318f37bade2a3353ede111"] = "sparse-349f00aba"
+    commits["384dc4046077ae52ed7a62163fe5309a04950b8f"] = "main-384dc4046"
+    commits["272bc4f52b4ebbe655b737854b8a0dbff02c9a50"] = "storms-272bc4f52"
+    commits["96902ab33b64ab89151f3d4287c8c6456c44627c"] = "vera-ai-96902ab33"
+    commits["7c66571131f0dcb74e8396535ae712fda660b409"] = "vera-commander-7c6657113"
+    commits["640d23603227306ae302444a65141603d310f7d5"] = "ra2-drop-640d23603"
+    commits["164fa3ba343530ba09ce71387ac6c58035733bae"] = "ra2-drop-164fa3ba3"
+    commits["a37147b3fcd990e30d39bc4a896bb0708bf8aab1"] = "main-a37147b3f"
+    commits["e54fc3786ed7c11a1493060f56e932ffa04db33e"] = "brutal-queues-e54fc3786"
+    commits["a4464d4c868bb6ce199f632657e5f658490a909a"] = "brutal-queues-a4464d4c8"
+    commits["7f10b24a6ed253019afe6cf5caa98fad91a51aae"] = "ra2-ai-7f10b24a6"
+    commits["d544daedbf622d3231621b5aba6475502cccc06d"] = "derelicts-d544daedb"
+    commits["b27dea44e82993331dc9cd42c6b0363b19fa2165"] = "main-manager-stores"
+    commits["f62cad1ae93fa379b3757ae94d57d1ec329f12e2"] = "derelict-manager-stores"
+    commits["4a3b3ab311f85f5cdc54ee5e3cdfa43c3faec370"] = "ra2-ai-4a3b3ab31"
+    commits["4ffbf189b55017629b34a8c32742af64d07e556e"] = "main-4ffbf189b5"
+    commits["a91ae1cbb381febe433f19600ac114890b2dd4c1"] = "main-a91ae1cbb3"
+    commits["9b32d6cbd2468b73e61a88d87ec400cd0874d30a"] = "main-9b32d6cbd2"
+    commits["f5624a8bac8ca42a18214349cc8eebcd8b925856"] = "main-f5624a8ba"
+    commits["2fa56e65bf4c326eaf4edca735c5bf4587a7028f"] = "main-2fa56e65b"
+    commits["ccccbcf1d3f08fb2113e16feb81e25d2de94d451"] = "main-ccccbcf1d"
+    commits["26715e34eadf4c5208c984889543874c96f15e32"] = "main-26715e34e"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")
@@ -80,6 +105,27 @@ def main():
         dispatch += (HERE / "warp.rs").read_text(encoding="utf-8")
     else:
         dispatch += 'fn write_temporal(_: &std::path::Path) { panic!("temporal requires the warp-flag writer") }\n'
+    if tag.startswith("brutal-queues-"):
+        production = ROOT / "src/sim/production"
+        (production / "save_fixture.rs").write_bytes((HERE / "commander.rs").read_bytes())
+        with (production / "mod.rs").open("a", encoding="utf-8") as module:
+            module.write('\n#[cfg(feature = "test-support")]\npub mod save_fixture;\n')
+        dispatch += """
+fn write_commander(path: &std::path::Path) {
+    use std::io::Write;
+    use sim::production::save_fixture::{INI, populate, verify};
+    use sim::snapshot::storage::{self, StorageMode};
+    let temp = tempfile::tempdir().unwrap();
+    let plain = temp.path().join("commander.sav");
+    writer::write(&plain, false, writer::Scenario { ini: INI, populate, verify });
+    let bytes = std::fs::read(plain).unwrap();
+    let stored = storage::encode(&bytes, StorageMode::Zlib).unwrap();
+    assert_eq!(storage::decode(&stored).unwrap(), bytes);
+    std::fs::File::create_new(path).unwrap().write_all(&stored).unwrap();
+}
+"""
+    else:
+        dispatch += 'fn write_commander(_: &std::path::Path) { panic!("commander requires the Brutal queues writer") }\n'
     (staged / "revision_cases.rs").write_text(dispatch, encoding="utf-8")
     (ROOT / "src/bin/snapshot-layout.rs").write_bytes((HERE / "main.rs").read_bytes())
 

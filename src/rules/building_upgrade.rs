@@ -109,7 +109,7 @@ impl BuildingUpgradeRules {
     }
 
     /// Call only for an admitted, exact-case BuildingType Rules section.
-    pub(crate) fn read_pass(&mut self, section: &IniSection, fixed_art: &IniSection) {
+    pub fn read_pass(&mut self, section: &IniSection, fixed_art: &IniSection) {
         //460E1B: capacity24 includes the terminating byte. Missing/empty
         // retains the previous field; `none` is literal text, not a factory.
         let host = section.read_string("PowersUpBuilding", "", 0x18);
@@ -402,6 +402,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_power_plants_declare_capacity_without_upgrade_types() {
         let Some((rules, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
             return;

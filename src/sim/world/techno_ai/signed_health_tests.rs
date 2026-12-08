@@ -1,6 +1,8 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 // The stock pulse these executions record; Ares 3.0 hooks 0x70BE80
 // (1004B2F0) and 0x6FA743 (1004B820) replace it with GetSelfHealAmount
@@ -63,7 +65,7 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             let mut cell = test_flat_cell(entity.position.rx(), entity.position.ry());
             cell.level = input["level"].as_u64().unwrap() as u8;
             cell.slope_type = input["slope"].as_u64().unwrap() as u8;
-            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
+            sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
         }
         sim.substrate.entities.insert(entity);
         sim.session.set_binary_frame_for_test(900);
@@ -90,7 +92,7 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             &rules,
         );
@@ -151,17 +153,28 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     entity
         .health
         .set_for_test(input["current"].as_i64().unwrap() as i32);
-    entity.estimated_health = crate::sim::estimated_health::EstimatedHealth::from_raw(-987654321);
     entity.set_category_for_test(if input["kind"] == "building" {
         EntityCategory::Structure
     } else {
         EntityCategory::Unit
     });
     entity.lifecycle.set_in_limbo_for_test(false);
+    let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(id)
+        .unwrap() = crate::sim::estimated_health::EstimatedHealth::from_raw(-987654321);
     sim.session
         .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.smudge_grid.as_ref(),
+        vec![1],
+    );
     (sim, rules)
 }
 
@@ -192,7 +205,7 @@ fn production_self_heal_matches_original_signed_cadence_and_increment() {
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             &rules,
         );
@@ -203,7 +216,11 @@ fn production_self_heal_matches_original_signed_cadence_and_increment() {
             "{row}"
         );
         assert_eq!(
-            entity.estimated_health.get(),
+            sim.substrate
+                .entities
+                .estimated_health(entity.stable_id())
+                .unwrap()
+                .get(),
             -987654321,
             "self-heal must not reset reservations"
         );
@@ -217,7 +234,7 @@ fn production_self_heal_matches_original_signed_cadence_and_increment() {
                 &sim.interner,
                 &sim.session,
                 &mut sim.substrate,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 1,
                 &rules,
             )

@@ -403,6 +403,78 @@ class CacheTests(unittest.TestCase):
                          json.loads((self.store / 'cache-roots.json').read_text())['roots'][
                              str(self.target)]['profile_use_unix']['debug'])
 
+    def test_short_reserve_clears_an_idle_profile(self):
+        hour = cache.ACTIVE_PROFILE_SECONDS
+        tests = self.write('debug/deps/vera20k_core-0123456789abcdef', content=b'\xcf\xfa\xed\xfetests')
+        named = self.write('debug/deps/vera20k_core-0123456789abcdef.core.0.rcgu.o')
+        game = self.write('debug/vera20k', content=b'\xcf\xfa\xed\xfegame')
+        cargo_run.publish_binaries(self.store, self.namespace, self.target, {game})
+        output = [tests, named, game] + [self.write(relative) for relative in (
+            'debug/.cargo-lock', 'debug/.fingerprint/crate-0123/lib-crate',
+            'debug/build/crate-0123/out/generated.rs', 'debug/deps/libcrate-0123456789abcdef.rlib')]
+        required = self.write('debug/deps/required.rcgu.o')
+        label, _ = self.label()
+        # A link outside the caches keeps an executable, and so what it names.
+        linked = self.write('debug/deps/tool-0123456789abcdef', content=b'\xcf\xfa\xed\xfetool')
+        os.link(linked, self.root / 'tool')
+        linked_object = self.write('debug/deps/tool-0123456789abcdef.tool.0.rcgu.o')
+        sidecar = self.write('debug/vera20k.dSYM/Contents/Resources/DWARF/vera20k')
+        active = self.write('fast/deps/libcrate-0123456789abcdef.rlib')
+        checkout, busy = self.worktree('busy')
+        running = self.put(busy, 'debug/deps/libcrate-0123456789abcdef.rlib')
+        self.used('debug', 2 * hour)
+        self.used('fast', 60)
+        self.used('debug', 2 * hour, checkout=checkout, target=busy)
+        names = {tests: {named}, label: {required}, linked: {linked_object}}
+        dependencies = lambda binary: names.get(binary, set())
+        # The budgets alone never clear a profile.
+        budgets = self.trim(cache.CachePolicy(0, 0, 0), dependencies=dependencies)
+        self.assertEqual(budgets['removed_files'], [], budgets)
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)), \
+                cargo_run.file_lock(self.store / 'checkouts' / f'{busy.name}.lock', time.monotonic() + 5):
+            result = self.trim(cache.CachePolicy(1 << 40, 1 << 40, 200, 0), dependencies=dependencies)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(set(result['removed_files']), set(map(str, output)), result)
+        self.assertEqual(result['evicted_profiles'], [str(self.target / 'debug')], result)
+        self.assertEqual(result['lock_protected_namespaces'], [busy.name], result)
+        # What a saved or kept executable names stays, and so does a debug sidecar;
+        # a profile used within the hour and a checkout whose run holds its lock
+        # keep their files.
+        self.assertTrue(all(path.exists() for path in (
+            required, label, linked, linked_object, sidecar, active, running)))
+        # No empty fingerprint tree is left to pass for a seed source (_cargo_seed).
+        self.assertFalse((self.target / 'debug' / '.fingerprint').exists())
+
+    def test_a_cleared_profile_leaves_no_directory_so_its_next_build_seeds(self):
+        # rustc keeps a lock file beside each session, and a stopped build leaves
+        # its session -working; cargo_run seeds only a missing profile directory.
+        files = [self.write(relative) for relative in (
+            'debug/deps/libcrate-0123456789abcdef.rlib', 'debug/.fingerprint/crate-0123/lib-crate',
+            'debug/incremental/crate-1/s-final-1abc/object.o',
+            'debug/incremental/crate-2/s-stopped-working/object.o')]
+        files += [self.write(relative, content=b'') for relative in (
+            'debug/incremental/crate-1/s-final.lock', 'debug/incremental/crate-2/s-stopped.lock')]
+        self.used('debug', 2 * cache.ACTIVE_PROFILE_SECONDS)
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)):
+            result = self.trim(cache.CachePolicy(1 << 40, 1 << 40, 200, 0))
+        self.assertEqual(set(result['removed_files']), set(map(str, files)), result)
+        self.assertFalse((self.target / 'debug').exists())
+
+    def test_idle_profiles_are_cleared_least_recently_used_first(self):
+        hour = cache.ACTIVE_PROFILE_SECONDS
+        outputs = {}
+        for name, ago in (('older', 3 * hour), ('newer', 2 * hour)):
+            checkout, target = self.worktree(name)
+            outputs[name] = [self.put(target, relative) for relative in (
+                'debug/deps/libcrate-0123456789abcdef.rlib', 'debug/.fingerprint/crate-0123/lib-crate')]
+            self.used('debug', ago, checkout=checkout, target=target)
+        size = sum(cache._allocated(path.stat()) for path in outputs['older'])
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)):
+            plan = self.trim(cache.CachePolicy(1 << 40, 1 << 40, 100 + size, 0), dry_run=True)
+        # Restoring the reserve takes the older profile whole and leaves the newer.
+        self.assertEqual(set(plan['selected_files']), set(map(str, outputs['older'])), plan)
+        self.assertEqual(plan['evicted_profiles'], [str(outputs['older'][0].parents[1])], plan)
+
     def test_disposable_files_of_active_profiles_go_before_any_working_set(self):
         previous = self.write('debug/incremental/crate-1/s-previous/object.o', age=100)
         current = self.write('debug/incremental/crate-1/s-current/object.o', age=200)
@@ -1254,6 +1326,7 @@ class CacheTests(unittest.TestCase):
 
     def test_automatic_pass_reclaims_older_executable_after_checkout_unlocks(self):
         older, newer, objects, dependencies = self.older_executable()
+        self.used('debug', 60)  # Recently built, so the reserve leaves its output.
         policy = cache.CachePolicy(1 << 40, 1 << 40, 1 << 62)  # Keep the reserve short.
         lock = self.store / 'checkouts' / f'{self.namespace}.lock'
         receipts = self.store / 'retention'

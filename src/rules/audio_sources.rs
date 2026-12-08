@@ -97,10 +97,10 @@ impl AudioDefinitions {
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {
     use super::*;
-    use crate::map::source::test_support::TestDirectory;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::process_owner::NativeRulesProcessOwner;
     use crate::rules::sound_ini::EvaSide;
+    use crate::test_fixture::TestDirectory;
     use crate::util::sha256::sha256_hex;
 
     #[test]
@@ -380,56 +380,5 @@ mod tests {
                 .insufficient_funds_eva
                 .is_none()
         );
-    }
-
-    #[test]
-    fn superweapon_money_eva_keeps_startup_catalog_after_files_change() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::process_owner::NativeScenarioRulesPrefix;
-        use crate::rules::retail_sources::RetailRulesSources;
-
-        let directory = TestDirectory::new("money-fixed-eva");
-        directory.write("rulesmd.ini", b"[SuperWeaponTypes]\n0=Paid\n[Paid]\nType=PsychicReveal\nMoney.Amount=-500\nEVA.InsufficientFunds=Known\n");
-        directory.write("artmd.ini", b"; fixed art\n");
-        directory.write(
-            "evamd.ini",
-            b"[DialogList]\n0=EVA_InsufficientFunds\n1=Known\n",
-        );
-        let assets = AssetManager::from_loose_root_with_ares_for_test(directory.path());
-        let definitions = AudioDefinitions::select(&assets);
-        let (startup, _, mut owner) = RetailRulesSources::select(&assets)
-            .unwrap()
-            .into_startup(
-                Arc::clone(definitions.sounds()),
-                Arc::clone(definitions.eva()),
-            )
-            .unwrap()
-            .into_parts();
-        assert_eq!(
-            startup
-                .unwrap()
-                .super_weapon("Paid")
-                .unwrap()
-                .insufficient_funds_eva
-                .as_deref(),
-            Some("Known")
-        );
-        directory.write("evamd.ini", b"[DialogList]\n0=Missing\n");
-        let (rules, _, _, _) = owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::NonCampaign(None),
-                &IniFile::from_str("[Paid]\nEVA.InsufficientFunds=Missing\n"),
-            )
-            .unwrap()
-            .into_parts();
-        assert_eq!(
-            rules
-                .super_weapon("Paid")
-                .unwrap()
-                .insufficient_funds_eva
-                .as_deref(),
-            Some("Known")
-        );
-        assert!(definitions.eva().entry("Missing").is_none());
     }
 }

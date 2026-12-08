@@ -53,7 +53,7 @@
 //! system's preferred languages. The pseudo-language [`PSEUDO_LANGUAGE`]
 //! rewrites and lengthens every text, VERA's and the game's, so a screen
 //! shows any text that does not come from a language file or does not fit;
-//! `VERA20K_TEXT_AUDIT` logs both ([`crate::render::text_audit`]).
+//! `VERA20K_TEXT_AUDIT` logs both (the renderer's `text_audit`).
 //!
 //! Options' Developer page arms a hotkey ([`set_show_string_keys`]) that shows
 //! every label as its own string-table key ([`toggle_string_keys`]), so a
@@ -83,7 +83,7 @@ use icu_plurals::{PluralCategory, PluralOperands, PluralRules};
 
 use crate::assets::csf_file::CsfFile;
 
-pub(crate) mod cameo_labels;
+pub mod cameo_labels;
 
 use cameo_labels::CameoLabel;
 
@@ -124,7 +124,7 @@ pub fn is_right_to_left_letter(c: char) -> bool {
 /// The characters GAME.FNT draws on its full-cell grid and Noto Sans CJK on
 /// its ideographic em: CJK ideographs, kana, Hangul, Bopomofo, CJK symbols and
 /// punctuation, and the fullwidth and halfwidth forms.
-pub(crate) fn is_cjk_sized(cp: u32) -> bool {
+pub fn is_cjk_sized(cp: u32) -> bool {
     matches!(
         cp,
         0x1100..=0x11FF
@@ -273,10 +273,12 @@ fn plural_rules(tag: &str) -> PluralRules {
         .expect("compiled plural rules hold the root locale")
 }
 
-/// The languages and the one in use. English is always first.
+/// The languages and the one in use, plus any mod `strings.ini` overrides.
+/// English is always first.
 struct Catalog {
     languages: Vec<Arc<Language>>,
     selected: Arc<Language>,
+    mod_strings: ModStrings,
 }
 
 impl Catalog {
@@ -285,6 +287,7 @@ impl Catalog {
         Self {
             languages,
             selected,
+            mod_strings: ModStrings::default(),
         }
     }
 
@@ -477,7 +480,12 @@ fn reload_languages(settings_dir: Option<&Path>, source_dir: Option<&Path>) {
         None => next.languages[0].clone(),
     };
     let tag = next.selected.tag.clone();
-    install_catalog(next);
+    {
+        let mut current = CATALOG.write().unwrap_or_else(PoisonError::into_inner);
+        next.mod_strings = std::mem::take(&mut current.mod_strings);
+        *current = next;
+        CATALOG_REVISION.fetch_add(1, Ordering::Relaxed);
+    }
     log::info!("Interface language reloaded: {tag}");
 }
 
@@ -514,7 +522,7 @@ fn languages(settings_dir: Option<&Path>) -> Vec<Arc<Language>> {
 }
 
 /// The folder of languages and fonts an installer put with the running game.
-pub(crate) fn installed_language_dir() -> Option<PathBuf> {
+pub fn installed_language_dir() -> Option<PathBuf> {
     crate::util::platform_dir::packaged_resource_dir(
         std::env::current_exe().ok()?.parent()?,
         "languages",
@@ -733,8 +741,8 @@ pub struct LanguageChoice {
 /// Each shipped language's text for every label `wanted` picks, then the
 /// pseudo-language's, as (tag, label, text): for tests that check a text
 /// fits where it is drawn in every language.
-#[cfg(test)]
-pub(crate) fn shipped_texts(wanted: impl Fn(&str) -> bool) -> Vec<(String, String, String)> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn shipped_texts(wanted: impl Fn(&str) -> bool) -> Vec<(String, String, String)> {
     let languages: Vec<Language> = shipped::FILES
         .iter()
         .map(|(tag, text)| Language::from_file(tag, text))
@@ -773,7 +781,7 @@ pub fn choices() -> Vec<LanguageChoice> {
 /// The index in `available` of the best language for `preferred` (most
 /// preferred first): the first preference any language shares a language
 /// with, and among those the one that also shares its script, then region.
-pub(crate) fn best_match<'a>(
+pub fn best_match<'a>(
     available: &[&str],
     preferred: impl Iterator<Item = &'a str>,
 ) -> Option<usize> {
@@ -832,6 +840,118 @@ impl Subtags {
     }
 }
 
+/// The labels a mod's `strings.ini` and
+/// `strings.<tag>.ini` give (docs/en/modding.md, "Changing the game's
+/// text"). They are read with the string table ([`load_mod_strings`]) and
+/// answer ahead of the language files and the game's table, for one label at
+/// a time.
+#[derive(Default)]
+struct ModStrings {
+    /// `strings.ini`: upper-case label to text, in every language.
+    all: HashMap<String, String>,
+    /// `strings.<tag>.ini`, by tag: only while that language is in use.
+    by_tag: Vec<(String, HashMap<String, String>)>,
+}
+
+impl ModStrings {
+    /// Read `strings.ini` and `strings.<tag>.ini` for each of `tags` through
+    /// `read`, which looks a file up by name as the game's files are.
+    fn read<'a>(
+        tags: impl IntoIterator<Item = &'a str>,
+        read: impl Fn(&str) -> Option<Vec<u8>>,
+    ) -> Self {
+        let labels = |name: &str| -> Option<HashMap<String, String>> {
+            let bytes = read(name)?;
+            let text = String::from_utf8(bytes).unwrap_or_else(|error| {
+                log::warn!("{name} is not UTF-8 text; its other letters are replaced");
+                String::from_utf8_lossy(error.as_bytes()).into_owned()
+            });
+            let contents = parse(&text);
+            for problem in &contents.problems {
+                log::warn!("{name}: {problem}");
+            }
+            let labels: HashMap<String, String> = contents
+                .entries
+                .into_iter()
+                .filter_map(|entry| {
+                    if entry.form.is_some() {
+                        log::warn!(
+                            "{name}: line {}: plural forms are not read here; give one text",
+                            entry.line
+                        );
+                        return None;
+                    }
+                    Some((entry.key(), entry.text))
+                })
+                .collect();
+            log::info!("{name}: {} labels", labels.len());
+            Some(labels)
+        };
+        Self {
+            all: labels(MOD_STRINGS_FILE).unwrap_or_default(),
+            by_tag: tags
+                .into_iter()
+                .filter_map(|tag| {
+                    let labels = labels(&format!("strings.{tag}.ini"))?;
+                    Some((tag.to_owned(), labels))
+                })
+                .collect(),
+        }
+    }
+
+    /// The labels for language `tag`: `strings.ini`'s, then its own file's,
+    /// which win where both give a label.
+    fn for_language<'a>(&'a self, tag: &str) -> impl Iterator<Item = (&'a String, &'a String)> {
+        let own = self
+            .by_tag
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(tag))
+            .map(|(_, labels)| labels);
+        self.all.iter().chain(own.into_iter().flatten())
+    }
+
+    /// The text for upper-case `key` in language `tag`, when a file gives one.
+    fn text(&self, tag: &str, key: &str) -> Option<&str> {
+        self.by_tag
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(tag))
+            .and_then(|(_, labels)| labels.get(key))
+            .or_else(|| self.all.get(key))
+            .map(String::as_str)
+    }
+}
+
+/// The file a mod's text for every language comes from.
+const MOD_STRINGS_FILE: &str = "strings.ini";
+
+/// Whether `name`, a file in a mod's folder itself, is one of its
+/// text files: `strings.ini` or `strings.<tag>.ini`. They change only what
+/// one player sees, so players need not share them (`app::mod_files`).
+pub fn is_mod_strings_file(name: &str) -> bool {
+    crate::util::mod_package::is_mod_strings_file(name)
+}
+
+/// Read the mods' text, `strings.ini` and `strings.<tag>.ini` for each
+/// language the player can choose, through `read`: the game's file lookup,
+/// so the game folder's and the selected mod's files answer as any game file
+/// does, a mod's file replacing the game folder's. Stored on [`CATALOG`] so
+/// [`apply`] re-applies them after a language change without the game's files
+/// in reach, and [`tr`] answers from them. The string table loader calls this
+/// before [`apply`].
+pub fn load_mod_strings(read: impl Fn(&str) -> Option<Vec<u8>>) {
+    let tags: Vec<String> = catalog()
+        .languages
+        .iter()
+        .filter(|language| !language.is_pseudo())
+        .map(|language| language.tag.clone())
+        .collect();
+    let next = ModStrings::read(tags.iter().map(String::as_str), read);
+    CATALOG
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .mod_strings = next;
+}
+
 /// Put the language in use over a loaded string table: its texts answer
 /// ahead of the game's, and English answers labels neither has. Called by the
 /// one CSF loader and after a language change.
@@ -857,6 +977,16 @@ fn apply_catalog(catalog: &Catalog, csf: &mut CsfFile, show_keys: bool) {
     for (key, text) in catalog.selected.strings.iter().filter(single) {
         csf.set_override(key, text);
     }
+    // The mods' text over both, `strings.ini` then the language's
+    // own `strings.<tag>.ini` ([`ModStrings`]); the pseudo-language rewrites
+    // it as it does the game's.
+    for (key, text) in catalog.mod_strings.for_language(&catalog.selected.tag) {
+        if catalog.selected.is_pseudo() {
+            csf.set_override(key, &pseudo(text));
+        } else {
+            csf.set_override(key, text);
+        }
+    }
     if show_keys {
         // Every label reads as its own key. The catalog's labels are in the
         // table as VERA's overrides and fallbacks, so they need their own key
@@ -867,6 +997,12 @@ fn apply_catalog(catalog: &Catalog, csf: &mut CsfFile, show_keys: bool) {
             .strings
             .keys()
             .chain(catalog.selected.strings.keys())
+            .chain(
+                catalog
+                    .mod_strings
+                    .for_language(&catalog.selected.tag)
+                    .map(|(key, _)| key),
+            )
             .filter(|key| !key.ends_with(']'));
         let keys: Vec<String> = csf
             .entries()
@@ -900,9 +1036,28 @@ pub fn tr(key: &str) -> String {
     if show_string_keys() {
         return key.to_ascii_uppercase();
     }
-    catalog()
-        .text(key)
-        .map_or_else(|| missing(key), str::to_owned)
+    lookup_text(key).unwrap_or_else(|| missing(key))
+}
+
+/// The text for `key` in the language in use: a mod's ([`ModStrings`]),
+/// then the language files'.
+fn lookup_text(key: &str) -> Option<String> {
+    catalog_text(&catalog(), key)
+}
+
+fn catalog_text(catalog: &Catalog, key: &str) -> Option<String> {
+    let selected = &catalog.selected;
+    if let Some(text) = catalog
+        .mod_strings
+        .text(&selected.tag, &key.to_ascii_uppercase())
+    {
+        return Some(if selected.is_pseudo() {
+            pseudo(text)
+        } else {
+            text.to_owned()
+        });
+    }
+    catalog.text(key).map(str::to_owned)
 }
 
 /// [`tr`] with each `{name}` filled in.
@@ -920,25 +1075,38 @@ where
     if show_string_keys() {
         return key.to_ascii_uppercase();
     }
-    let text = catalog()
-        .plural(key, count.into())
-        .map_or_else(|| missing(key), str::to_owned);
+    let text = catalog_plural(&catalog(), key, count.into()).unwrap_or_else(|| missing(key));
     let mut all: Vec<(&str, &dyn Display)> = vec![("count", &count)];
     all.extend_from_slice(values);
     fill(&text, &all)
+}
+
+fn catalog_plural(catalog: &Catalog, key: &str, count: PluralOperands) -> Option<String> {
+    let selected = &catalog.selected;
+    if let Some(text) = catalog
+        .mod_strings
+        .text(&selected.tag, &key.to_ascii_uppercase())
+    {
+        return Some(if selected.is_pseudo() {
+            pseudo(text)
+        } else {
+            text.to_owned()
+        });
+    }
+    catalog.plural(key, count).map(str::to_owned)
 }
 
 /// [`tr`]'s text before any value is filled in, or `None` when no language
 /// file has `key`: for keys that come from outside VERA, such as the lobby's
 /// lines, whose sender's own text stands in for an unknown key.
 pub fn find(key: &str) -> Option<String> {
-    catalog().text(key).map(str::to_owned)
+    lookup_text(key)
 }
 
 /// [`tr_count`]'s form for `count` before any value is filled in, or `None`
 /// as for [`find`].
 pub fn find_count(key: &str, count: PluralOperands) -> Option<String> {
-    catalog().plural(key, count).map(str::to_owned)
+    catalog_plural(&catalog(), key, count)
 }
 
 fn missing(key: &str) -> String {
@@ -1388,57 +1556,12 @@ pub fn check(file_name: &str, text: &str) -> CheckReport {
     report
 }
 
-#[cfg(all(test, tests_root))]
+#[cfg(all(test, tests_i18n))]
 mod tests {
     use super::*;
-    use crate::assets::csf_file::test_csf;
 
     fn language(tag: &str, text: &str) -> Arc<Language> {
         Arc::new(Language::from_file(tag, text))
-    }
-
-    fn catalog_with(selected: &str, file: &str) -> Catalog {
-        let english = language("en", shipped::FILES[0].1);
-        let mut catalog = Catalog::new(vec![english, language(selected, file)]);
-        catalog.selected = catalog.languages[1].clone();
-        catalog
-    }
-
-    /// The AutoLoad result line ships in English with a `{count}` slot so the
-    /// hotkey's issued-order count can be shown without a type lookup.
-    #[test]
-    fn autoload_result_line_ships_with_a_count_slot() {
-        let english = language("en", shipped::FILES[0].1);
-        let template = english
-            .strings
-            .get("VERA:EVAAUTOLOADED")
-            .map(String::as_str)
-            .expect("the AutoLoad result line is in the English file");
-        let filled = fill(template, &[("count", &3usize)]);
-        assert!(filled.contains('3'));
-        assert!(!filled.contains("{count}"));
-    }
-
-    /// The text-only detailed EVA alerts all ship in English. They carry no
-    /// `{name}` slot because their sim/app events have no subject type.
-    #[test]
-    fn text_only_eva_alert_lines_ship_without_a_name_slot() {
-        let english = language("en", shipped::FILES[0].1);
-        for key in [
-            "VERA:EVABASEUNDERATTACK",
-            "VERA:EVAHARVESTERUNDERATTACK",
-            "VERA:EVAALLYUNDERATTACK",
-            "VERA:EVACASHSTOLEN",
-            "VERA:EVANEWCONSTRUCTION",
-        ] {
-            let text = english
-                .strings
-                .get(key)
-                .map(String::as_str)
-                .unwrap_or_else(|| panic!("{key} is missing from the English file"));
-            assert!(!text.is_empty(), "{key} is empty");
-            assert!(!text.contains("{name}"), "{key} must not need a subject");
-        }
     }
 
     /// The detailed object status lines ship in English with the slots their
@@ -1460,94 +1583,19 @@ mod tests {
         }
     }
 
-    /// A language's subtitles and cameo names load from the files beside its
-    /// text in the settings folder, and a damaged cameo file only loses those.
+    /// The quick-team preset that takes every seat off its team says only
+    /// what it does, "No teams": the old label named a mode the preset is
+    /// not, and said two things at once.
     #[test]
-    fn a_languages_companion_files_load_from_beside_its_text() {
-        let dir = std::env::temp_dir().join(format!("vera-i18n-beside-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("vera20k.xx.ini"), "[Language]\nName=Test\n").unwrap();
-        std::fs::write(dir.join("vera20k.yy.ini"), "[Language]\nName=Other\n").unwrap();
-        std::fs::write(dir.join("vera20k.xx.subtitles.txt"), b"cues").unwrap();
-        let canvas = vec![1u8; cameo_labels::CAMEO_WIDTH * cameo_labels::CAMEO_HEIGHT];
-        let labels = cameo_labels::test_support::label_file("icon.shp", 40, &canvas, &canvas);
-        std::fs::write(dir.join("vera20k.xx.cameos"), labels).unwrap();
-        std::fs::write(dir.join("vera20k.yy.cameos"), b"damaged").unwrap();
-
-        let loaded = languages(Some(&dir));
-        let find = |tag: &str| loaded.iter().find(|language| language.tag == tag).unwrap();
-        assert_eq!(find("xx").subtitles.as_deref(), Some(&b"cues"[..]));
-        assert!(find("xx").cameo_labels.contains_key("icon.shp"));
-        assert_eq!(find("yy").subtitles, None);
-        assert!(find("yy").cameo_labels.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// An installer's folder brings a language and its other files, a copy of
-    /// its text in the settings folder replaces only the text, and deleting
-    /// the files takes the language out of the game.
-    #[test]
-    fn an_installed_language_can_be_replaced_and_removed() {
-        let root = std::env::temp_dir().join(format!("vera-i18n-installed-{}", std::process::id()));
-        let installed = root.join("languages");
-        let settings = root.join("settings");
-        std::fs::create_dir_all(&installed).unwrap();
-        std::fs::create_dir_all(&settings).unwrap();
-        let installed_text = installed.join("vera20k.xx.ini");
-        let settings_text = settings.join("vera20k.xx.ini");
-        std::fs::write(&installed_text, "[Language]\nName=Installed\n").unwrap();
-        std::fs::write(installed.join("vera20k.xx.subtitles.txt"), b"cues").unwrap();
-        let load = || {
-            languages_from(Some(&installed), Some(&settings))
-                .into_iter()
-                .find(|language| language.tag == "xx")
-        };
-
-        let language = load().expect("the installed language");
-        assert_eq!(language.name, "Installed");
-        assert_eq!(language.subtitles.as_deref(), Some(&b"cues"[..]));
-
-        std::fs::write(&settings_text, "[Language]\nName=Mine\n").unwrap();
-        let language = load().expect("the player's copy");
-        assert_eq!(language.name, "Mine");
-        assert_eq!(language.subtitles.as_deref(), Some(&b"cues"[..]));
-
-        std::fs::remove_file(&settings_text).unwrap();
-        std::fs::remove_file(&installed_text).unwrap();
-        assert!(load().is_none());
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// The game finds the language folder of each installer's layout, and
-    /// none where there is no folder.
-    #[test]
-    fn each_installers_language_folder_is_found() {
-        let root = std::env::temp_dir().join(format!("vera-i18n-layouts-{}", std::process::id()));
-        for (program, folder) in [
-            ("windows", "windows/languages"),
-            (
-                "VERA20K.app/Contents/MacOS",
-                "VERA20K.app/Contents/Resources/languages",
-            ),
-            ("AppDir/usr/bin", "AppDir/usr/share/vera20k/languages"),
-            ("Launcher/usr/bin", "Launcher/usr/lib/VERA20K/languages"),
-        ] {
-            let program = root.join(program);
-            let folder = root.join(folder);
-            std::fs::create_dir_all(&program).unwrap();
-            assert_eq!(
-                crate::util::platform_dir::packaged_resource_dir(&program, "languages"),
-                None
-            );
-            std::fs::create_dir_all(&folder).unwrap();
-            let found = crate::util::platform_dir::packaged_resource_dir(&program, "languages")
-                .expect("the folder");
-            assert_eq!(
-                found.canonicalize().unwrap(),
-                folder.canonicalize().unwrap()
-            );
-        }
-        std::fs::remove_dir_all(&root).unwrap();
+    fn free_for_all_preset_says_no_teams() {
+        let english = language("en", shipped::FILES[0].1);
+        assert_eq!(
+            english
+                .strings
+                .get("VERA:FREEFORALL")
+                .map(String::as_str),
+            Some("No teams")
+        );
     }
 
     /// A value is never read for names: a player called `{count}` keeps the
@@ -1565,21 +1613,6 @@ mod tests {
             fill_all("{name} has {count} {", &values).as_deref(),
             Some("{count} has 3 {")
         );
-    }
-
-    #[test]
-    fn the_chosen_language_translates_the_game_and_english_fills_gaps() {
-        let file = "[Strings]\nGUI:Ok=确定\nVERA:Pausing=正在暂停...\n";
-        let catalog = catalog_with("zh-CN", file);
-        let mut csf = test_csf(&[("GUI:Ok", "OK"), ("GUI:Cancel", "Cancel")]);
-        apply_catalog(&catalog, &mut csf, false);
-        // The chosen language replaces the game's own text...
-        assert_eq!(csf.text("GUI:Ok"), "确定");
-        assert_eq!(csf.text("GUI:Cancel"), "Cancel");
-        assert_eq!(csf.text("VERA:Pausing"), "正在暂停...");
-        // ...and English answers what it lacks.
-        assert_eq!(csf.text("VERA:Resuming"), "Resuming...");
-        assert_eq!(catalog.text("VERA:Resuming"), Some("Resuming..."));
     }
 
     /// The watch sees a language file added or rewritten, and ignores files
@@ -1604,50 +1637,6 @@ mod tests {
         .unwrap();
         assert_ne!(language_file_stamp(Some(&dir), None), before);
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A checkout's language file replaces the loaded language of its tag,
-    /// so an edit answers on the next poll instead of the next build.
-    #[test]
-    fn checkout_language_files_replace_the_loaded_tag() {
-        let root = std::env::temp_dir().join(format!("vera-i18n-source-{}", std::process::id()));
-        let settings = root.join("settings");
-        let source = root.join("source");
-        std::fs::create_dir_all(&settings).unwrap();
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(
-            settings.join("vera20k.xx.ini"),
-            "[Language]\nName=Settings\n[Strings]\nVERA:ChooseMap=Settings\n",
-        )
-        .unwrap();
-        std::fs::write(
-            source.join("vera20k.xx.ini"),
-            "[Language]\nName=Source\n[Strings]\nVERA:ChooseMap=Source\n",
-        )
-        .unwrap();
-        let languages = languages_with_source(Some(&settings), Some(&source));
-        let xx = languages
-            .iter()
-            .find(|language| language.tag == "xx")
-            .unwrap();
-        assert_eq!(
-            xx.strings.get("VERA:CHOOSEMAP").map(String::as_str),
-            Some("Source")
-        );
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// The Developer page's box shows every label's key, the game's and
-    /// VERA's own alike.
-    #[test]
-    fn string_keys_replace_every_label_including_vera_labels() {
-        let file = "[Strings]\nGUI:Ok=确定\nVERA:Pausing=正在暂停...\n";
-        let catalog = catalog_with("zh-CN", file);
-        let mut csf = test_csf(&[("GUI:Ok", "OK"), ("TXT_MONEY_FORMAT", "%s $%d")]);
-        apply_catalog(&catalog, &mut csf, true);
-        assert_eq!(csf.text("GUI:Ok"), "GUI:OK");
-        assert_eq!(csf.text("TXT_MONEY_FORMAT"), "TXT_MONEY_FORMAT");
-        assert_eq!(csf.text("VERA:Pausing"), "VERA:PAUSING");
     }
 
     #[test]
@@ -1690,61 +1679,129 @@ mod tests {
         assert_eq!(pseudo(" "), " ");
     }
 
-    /// A file named only `vera20k.ini` has no tag between the two affixes,
-    /// which overlap; it is not a language file and must not stop startup.
+    /// A catalog of English and Thai with Thai in use, and the mods' text
+    /// read from `files` (name, text).
+    fn thai_with_mod_strings(files: &[(&str, &str)]) -> Catalog {
+        let english = "[Strings]\nGUI:Ok=OK\nVERA:ChooseMap=Choose map\n";
+        let thai = "[Strings]\nGUI:Ok=ตกลง\n";
+        let mut catalog = Catalog::new(vec![language("en", english), language("th", thai)]);
+        catalog.selected = catalog.languages[1].clone();
+        catalog.mod_strings = ModStrings::read(["en", "th"], |name| {
+            files
+                .iter()
+                .find(|(file, _)| file.eq_ignore_ascii_case(name))
+                .map(|(_, text)| text.as_bytes().to_vec())
+        });
+        catalog
+    }
+
+    /// A mod's `strings.ini` beats the game's table and the
+    /// language file, its `strings.<tag>.ini` beats `strings.ini` only while
+    /// that language is in use, and String Keys still shows keys.
     #[test]
-    fn a_language_file_name_without_a_tag_has_none() {
-        assert_eq!(check("vera20k.ini", "").tag, None);
-        assert_eq!(check("VERA20K.INI", "").tag, None);
-        assert_eq!(check("VERA20K.de.INI", "").tag.as_deref(), Some("de"));
+    fn mod_strings_win_over_the_table_and_the_language_and_yield_to_keys() {
+        let mut catalog = thai_with_mod_strings(&[
+            (
+                "strings.ini",
+                "; a mod's text\n[Strings]\nGUI:Ok=Okay; sure\nGUI:Exit=Leave\\nnow\n",
+            ),
+            ("STRINGS.TH.INI", "\u{feff}[Strings]\ngui:exit=ออก\n"),
+            ("strings.de.ini", "[Strings]\nGUI:Exit=Raus\n"),
+        ]);
+        let mut csf =
+            crate::assets::csf_file::test_csf(&[("GUI:Ok", "Okay?"), ("GUI:Exit", "Exit Game")]);
+        apply_catalog(&catalog, &mut csf, false);
+        assert_eq!(csf.text("GUI:OK"), "Okay; sure");
+        assert_eq!(csf.text("GUI:Exit"), "ออก");
+
+        catalog.selected = catalog.languages[0].clone();
+        apply_catalog(&catalog, &mut csf, false);
+        assert_eq!(csf.text("GUI:Exit"), "Leave\nnow");
+
+        apply_catalog(&catalog, &mut csf, true);
+        assert_eq!(csf.text("GUI:Exit"), "GUI:EXIT");
+        assert_eq!(csf.text("GUI:Ok"), "GUI:OK");
+    }
+
+    /// A mod can rename VERA's own labels too, including counted labels.
+    #[test]
+    fn mod_strings_rename_veras_own_labels() {
+        let catalog = thai_with_mod_strings(&[(
+            "strings.th.ini",
+            "[Strings]\nVERA:ChooseMap=เลือกแผนที่\nVERA:LobbySpectators={count} กำลังดู\n",
+        )]);
+        assert_eq!(
+            catalog_text(&catalog, "VERA:ChooseMap").as_deref(),
+            Some("เลือกแผนที่")
+        );
+        assert_eq!(
+            catalog_plural(&catalog, "VERA:LobbySpectators", 2u32.into()).as_deref(),
+            Some("{count} กำลังดู")
+        );
+        let catalog = thai_with_mod_strings(&[]);
+        assert_eq!(
+            catalog_text(&catalog, "VERA:ChooseMap").as_deref(),
+            Some("Choose map")
+        );
+    }
+
+    /// The game folder's `strings.ini` gives way to the player's mod's
+    /// whole file.
+    #[test]
+    fn mod_strings_from_the_players_mod_replace_the_game_folders() {
+        use crate::map::source::test_support::TestDirectory;
+        let game = TestDirectory::new("mod-strings-game");
+        game.write("strings.ini", b"[Strings]
+GUI:A=game
+GUI:B=game
+");
+        let player = TestDirectory::new("mod-strings-player");
+        player.write("Strings.ini", b"[Strings]
+GUI:C=player
+");
+        player.write("strings.th.ini", "[Strings]
+GUI:C=ผู้เล่น
+".as_bytes());
+        let assets = crate::assets::asset_manager::AssetStore::<
+            crate::assets::asset_manager::NoRoomInis,
+        >::from_loose_roots_with_mod_for_test(game.path(), player.path());
+        let mods = ModStrings::read(["en", "th"], |name| assets.get(name));
+        let text = |tag: &str, key: &str| mods.text(tag, key).map(str::to_owned);
+        assert_eq!(text("en", "GUI:A"), None);
+        assert_eq!(text("en", "GUI:C").as_deref(), Some("player"));
+        assert_eq!(text("th", "GUI:C").as_deref(), Some("ผู้เล่น"));
     }
 
     #[test]
-    fn the_check_lists_untranslated_texts_missing_forms_and_values() {
-        let file = "[Language]\nName=Русский\n[Strings]\nVERA:LobbyInGameRooms[one]={count} в комнате\nVERA:PlayersOnline=Игроки\nVERA:Bogus=?\nNoEquals\n";
-        assert!(!check("russian.ini", file).complete());
-        let report = check("vera20k.ru.ini", file);
-        assert!(!report.complete());
-        assert!(
-            report
-                .untranslated
-                .iter()
-                .any(|(label, _)| label == "VERA:Pausing")
-        );
-        assert!(
-            report
-                .missing_forms
-                .contains(&"VERA:LobbyInGameRooms[few]".to_owned())
-        );
-        assert!(
-            report
-                .placeholders
-                .iter()
-                .any(|line| line.contains("VERA:PLAYERSONLINE, needs {count}"))
-        );
-        assert_eq!(report.unknown.len(), 1);
-        assert_eq!(report.problems.len(), 1);
-    }
-
-    /// A language reads right to left when most of its texts start with a
-    /// right-to-left letter; a value VERA fills in does not count.
-    #[test]
-    fn a_language_reads_right_to_left_when_its_texts_do() {
-        let arabic = "[Language]\nName=العربية\n[Strings]\nGUI:Ok=موافق\n\
-                      VERA:Joined={name} انضم\nVERA:Brand=VERA20k\n";
-        assert!(Language::from_file("ar", arabic).right_to_left);
-        assert!(
-            check("vera20k.ar.ini", arabic)
-                .to_string()
-                .contains("reads right to left")
-        );
-        for (tag, text) in shipped::FILES {
-            let right_to_left = Language::from_file(tag, text).right_to_left;
-            assert_eq!(right_to_left, *tag == "ar", "{tag}");
+    fn mod_strings_files_are_strings_ini_and_its_language_copies() {
+        for name in [
+            "strings.ini",
+            "STRINGS.INI",
+            "strings.th.ini",
+            "Strings.pt-BR.ini",
+            "strings.zh-Hans-CN.ini",
+            "strings.es-419.ini",
+        ] {
+            assert!(is_mod_strings_file(name), "{name}");
+        }
+        for name in [
+            "strings..ini",
+            "strings.txt",
+            "mystrings.ini",
+            "strings.th.ini.bak",
+            "strings.foo/bar.ini",
+            "strings.v2.ini",
+            "strings.en.bak.ini",
+            "strings.my ai.ini",
+            "strings.qps-ploc.ini",
+            "strings.rulesmd.ini",
+        ] {
+            assert!(!is_mod_strings_file(name), "{name}");
         }
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn shipped_languages_are_complete() {
         for (tag, text) in shipped::FILES {
             let report = check(&format!("vera20k.{tag}.ini"), text);

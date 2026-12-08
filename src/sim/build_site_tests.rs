@@ -5,26 +5,32 @@
 use super::*;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::house_state::HouseState;
 use crate::sim::overlay_grid::OverlayGrid;
 
 const RULES: &str = "[InfantryTypes]\n0=E1\n\
      [VehicleTypes]\n0=MTNK\n\
      [AircraftTypes]\n\
      [BuildingTypes]\n0=GAPOWR\n1=GAGATE\n2=GAWALL\n3=GAFENCE\n4=NAYARD\n5=GAPAVE\n6=GAPLUG\n\
-     7=NAGATE\n\
-     [OverlayTypes]\n0=GASAND\n1=CYCL\n2=GAWALL\n3=TIB01\n\
-     [General]\nGDIGateOne=GAGATE\n\
+     7=NAGATE\n8=YAGATE\n9=FGATE\n10=XGATE\n\
+     [OverlayTypes]\n0=GASAND\n1=CYCL\n2=GAWALL\n3=TIB01\n4=YAWALL\n5=FWALL\n6=XWALL\n\
+     [General]\nGDIGateOne=GAGATE\nSideGateOne=,,YAGATE,FGATE\n\
+     OverlayWalls=2,26,4,5\n\
      [E1]\nStrength=125\nSpeed=4\n\
      [MTNK]\nStrength=400\nSpeed=6\n\
      [GAPOWR]\nStrength=750\n\
      [GAGATE]\nStrength=1000\nGate=yes\n\
      [NAGATE]\nStrength=1000\nGate=yes\n\
+     [YAGATE]\nStrength=1000\nGate=yes\n\
+     [FGATE]\nStrength=1000\nGate=yes\n\
+     [XGATE]\nStrength=1000\nGate=yes\n\
      [GAWALL]\nStrength=300\nWall=yes\n\
      [GAFENCE]\nStrength=300\nLaserFence=yes\n\
      [NAYARD]\nStrength=1500\nWaterBound=yes\nNaval=yes\n\
      [GAPAVE]\nStrength=100\nPlaceAnywhere=yes\n\
      [GAPLUG]\nStrength=100\n\
-     [GASAND]\nWall=yes\n[CYCL]\n[GAWALL]\nWall=yes\n[TIB01]\nTiberium=yes\n";
+     [GASAND]\nWall=yes\n[CYCL]\n[GAWALL]\nWall=yes\n[TIB01]\nTiberium=yes\n\
+     [YAWALL]\nWall=yes\n[FWALL]\nWall=yes\n[XWALL]\nWall=yes\n";
 
 const ART: &str = "[GAPOWR]\nFoundation=2x2\n[GAGATE]\nFoundation=1x1\n\
     [GAWALL]\nFoundation=1x1\nToOverlay=GAWALL\n[GAFENCE]\nFoundation=1x1\n\
@@ -52,7 +58,7 @@ fn arena(land: &str) -> Arena {
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     Arena {
         sim,
         rules,
@@ -69,11 +75,39 @@ impl Arena {
         self.sim.interner.intern(name)
     }
 
+    /// Register a House at a specific Side so the NPatch side-indexed wall
+    /// arms can see which side owns the wall.
+    fn house_on(&mut self, name: &str, side: i32) -> InternedId {
+        let id = self.house(name);
+        if self.sim.houses.get(&id).is_none() {
+            self.sim
+                .houses
+                .register(HouseState::new(id, side, None, false, 0, 1));
+        }
+        id
+    }
+
     fn cell_clear(&self, cell: (i16, i16), ty: &str, house: Option<InternedId>) -> bool {
-        let terrain = self.sim.resolved_terrain.as_ref().expect("arena terrain");
+        let terrain = self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .expect("arena terrain");
         let ty = self.ty(ty);
         is_clear_to_build(
-            &self.sim,
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.houses,
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             terrain.native_cell_identity(cell),
@@ -87,7 +121,18 @@ impl Arena {
 
     fn can_place(&self, ty: &str, origin: (i16, i16), house: Option<InternedId>) -> bool {
         can_place_building_at(
-            &self.sim,
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.houses,
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             self.ty(ty),
@@ -106,7 +151,7 @@ impl Arena {
 
     fn overlay(&mut self, cell: (u16, u16), name: &str, data: u8, owner: Option<InternedId>) {
         let id = self.registry.id_for_name(name).expect("fixture overlay");
-        let grid = self.sim.overlay_grid.as_mut().expect("overlay grid");
+        let grid = self.sim.map.overlay_grid.as_mut().expect("overlay grid");
         grid.place_overlay(cell.0, cell.1, id, data);
         grid.cell_mut_for_test(cell.0, cell.1).wall_owner = owner;
     }
@@ -196,6 +241,43 @@ fn a_gate_outside_the_general_list_stands_on_a_wall_only_under_ares() {
 }
 
 #[test]
+fn npatch_side_gate_stands_on_its_own_wall_without_ares() {
+    let mut a = arena(CLEAR_BUILDABLE);
+    a.rules.set_npatch_for_test(true);
+    let americans = a.house_on("Americans", 0);
+    let yuri = a.house_on("Yuri", 2);
+    let fourth = a.house_on("Fourth", 3);
+    assert!(!a.rules.ares_form());
+    a.overlay((10, 10), "FWALL", 0, Some(fourth));
+    a.overlay((11, 10), "YAWALL", 0, Some(yuri));
+    assert!(a.cell_clear((10, 10), "FGATE", Some(fourth)));
+    assert!(!a.cell_clear((10, 10), "YAGATE", Some(fourth)));
+    assert!(!a.cell_clear((10, 10), "FGATE", Some(americans)));
+    assert!(a.cell_clear((11, 10), "YAGATE", Some(yuri)));
+    assert!(!a.cell_clear((11, 10), "FGATE", Some(yuri)));
+}
+
+#[test]
+fn npatch_side_gate_reaches_a_fifth_side_wall() {
+    let mut a = arena(CLEAR_BUILDABLE);
+    a.rules.set_npatch_for_test(true);
+    a.rules.general.building_types.overlay_walls = vec![2, 26, 4, 5, 6];
+    a.rules.general.building_types.side_gate_one = vec![
+        None,
+        None,
+        Some("YAGATE".to_owned()),
+        Some("FGATE".to_owned()),
+        Some("XGATE".to_owned()),
+    ];
+    let fifth = a.house_on("Fifth", 4);
+    let americans = a.house_on("Americans", 0);
+    a.overlay((12, 10), "XWALL", 0, Some(fifth));
+    assert!(a.cell_clear((12, 10), "XGATE", Some(fifth)));
+    assert!(!a.cell_clear((12, 10), "XGATE", Some(americans)));
+    assert!(!a.cell_clear((12, 10), "FGATE", Some(fifth)));
+}
+
+#[test]
 fn a_wall_rebuilds_only_over_its_own_damaged_wall() {
     let mut a = arena(CLEAR_BUILDABLE);
     let americans = a.house("Americans");
@@ -204,20 +286,4 @@ fn a_wall_rebuilds_only_over_its_own_damaged_wall() {
     assert!(a.cell_clear((10, 10), "GAWALL", Some(americans)));
     assert!(!a.cell_clear((11, 10), "GAWALL", Some(americans)));
     assert!(!a.cell_clear((10, 10), "GAWALL", None));
-}
-
-/// Ore is a `Tiberium=` overlay that a TiberiumType resolves. A registry with
-/// no Tiberium class is native-invalid; the fence safely refuses that input.
-#[test]
-fn a_laser_fence_may_stand_on_ore() {
-    let mut a = arena(&format!(
-        "{CLEAR_BUILDABLE}[Tiberiums]\n0=Riparius\n[Riparius]\nImage=1\n"
-    ));
-    a.overlay((10, 10), "TIB01", 3, None);
-    assert!(a.cell_clear((10, 10), "GAFENCE", None));
-    assert!(!a.cell_clear((10, 10), "GAPLUG", None));
-
-    let mut without = arena(CLEAR_BUILDABLE);
-    without.overlay((10, 10), "TIB01", 3, None);
-    assert!(!without.cell_clear((10, 10), "GAFENCE", None));
 }

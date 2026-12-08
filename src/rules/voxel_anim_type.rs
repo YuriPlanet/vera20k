@@ -54,7 +54,7 @@ pub struct VoxelAnimType {
     pub name: String,
     /// Inherited `ObjectTypeClass::ReadINI @ 0x005F92D0` AlphaImage buffer
     /// (`+0x213`, `char[25]`), separate from the VoxelAnim model Image.
-    pub(crate) alpha_image: String,
+    pub alpha_image: String,
     /// `ImageFile` (`+0x1F8`): the type's ID until `ObjectTypeClass::ReadINI`
     /// reads `Image=` over it (`0x005F92F8..0x005F933B`, 25 bytes, the current
     /// value as default). `ReadINI` loads the model from it, `%s.VXL` with no
@@ -96,7 +96,7 @@ pub struct VoxelAnimType {
     /// Tiberian Sun's `BounceSound=` and `ExpireSound=` (Firestorm 2.0
     /// VoxelAnimType +170/+174), which gamemd no longer reads: played where
     /// the piece bounces and where it comes down on dry ground. See
-    /// docs/ts-anim-sounds.md.
+    /// docs/en/ts-anim-sounds.md.
     #[serde(default)]
     pub bounce_sound: Option<String>,
     #[serde(default)]

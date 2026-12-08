@@ -8,20 +8,20 @@ use crate::util::lepton::absolute_leptons_to_screen;
 use crate::util::native_x87::adjust_for_z_standard;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UnitShadowMask {
+pub enum UnitShadowMask {
     None,
     Retained,
     Fresh,
 }
 
-pub(crate) struct UnitShadowContext {
+pub struct UnitShadowContext {
     pub xyz: [i32; 3],
     pub on_bridge: bool,
     pub marked: bool,
     pub primary_facing: u16,
 }
 
-pub(crate) struct UnitShadowPose {
+pub struct UnitShadowPose {
     pub anchor: [f32; 2],
     pub facing: u8,
     pub slope: u8,
@@ -33,7 +33,7 @@ impl UnitShadowPose {
     /// The atlas stencil drawn. The cache key (73B619, 73C21E..73C287)
     /// carries no body HVA frame and 707280 samples frame zero; the grounded
     /// mask has its own entry.
-    pub(crate) fn key(&self, type_id: &str) -> crate::render::unit_atlas::UnitSpriteKey {
+    pub fn key(&self, type_id: &str) -> crate::render::unit_atlas::UnitSpriteKey {
         use crate::render::unit_atlas::{GROUNDED_SHADOW_FRAME_FLAG, UnitSpriteKey, VxlLayer};
         UnitSpriteKey {
             type_id: type_id.into(),
@@ -72,7 +72,7 @@ fn height_over_cell(
 /// but Fly keeps `LocomotionClass::Shadow_Point @ 0x0055A8C0`,
 /// `(0, AdjustForZ(GetHeight()))`, so a lifted body's shadow lies on the
 /// ground below it; Fly's `0x004CF940` answers `(0, 0)`.
-pub(crate) fn shadow_point_y(
+pub fn shadow_point_y(
     xyz: [i32; 3],
     on_bridge: bool,
     fly: bool,
@@ -84,7 +84,7 @@ pub(crate) fn shadow_point_y(
     height_over_cell(xyz, on_bridge, lookup).map(|(height, _)| adjust_for_z_standard(height))
 }
 
-pub(crate) fn pose(
+pub fn pose(
     context: UnitShadowContext,
     lookup: impl FnOnce([i16; 2]) -> DepthCell,
 ) -> Option<UnitShadowPose> {

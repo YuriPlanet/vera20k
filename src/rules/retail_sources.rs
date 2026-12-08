@@ -23,20 +23,19 @@ const INCLUDE_BYTES_EXCEEDED: &str = "INI included sources exceed the 32 MiB exp
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct IniSourceIdentity {
-    pub(crate) logical_name: String,
+    pub logical_name: String,
     pub source_archive: String,
-    pub(crate) entry_id: i32,
-    pub(crate) payload_len: usize,
-    pub(crate) source_sha256: String,
+    pub entry_id: i32,
+    pub payload_len: usize,
+    pub source_sha256: String,
 }
 
-#[derive(Debug)]
-#[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
+#[derive(Debug, Clone)]
 pub struct SelectedIni {
     pub ini: IniFile,
     /// Root bytes parsed before optional Ares include expansion. LANGRULE's
     /// native Digest covers this physical file, not the composed reader layer.
-    pub(crate) physical_ini: IniFile,
+    pub physical_ini: IniFile,
     pub source: IniSourceIdentity,
     /// Physical child snapshots in traversal order (including repeated DAG
     /// references). Root identity still describes the original root bytes.
@@ -54,6 +53,22 @@ pub fn select_ini(assets: &AssetManager, name: &str) -> Result<SelectedIni, Stri
     select_game_ini(assets, name, assets.ships_ares())
 }
 
+/// `uimd.ini` as the game loads it, or `None` without the file. Ares.dll
+/// hooks every `CCINIClass::ReadCCFile` (`0x004741F0`), so a game read the
+/// Ares way expands the file's `[#include]` like any other INI ([`select_ini`]),
+/// and a Phobos build its `$Include`. A file that fails to load reads as
+/// absent, as a missing one does.
+pub fn select_uimd(assets: &AssetManager) -> Option<IniFile> {
+    match select_optional_ini(assets, "UIMD.INI", assets.ships_ares()) {
+        OptionalIniSelection::Absent => None,
+        OptionalIniSelection::Selected(selected) => Some(selected.ini),
+        OptionalIniSelection::SelectionFailed(error) => {
+            log::warn!("Could not load UIMD.INI: {error}");
+            None
+        }
+    }
+}
+
 /// [`select_ini`] for a game that ships `ares.mix` or not: such a game loads
 /// its INIs with Ares' syntax and `[#include]` (`ares_switch::ares_way`), as
 /// its launch does.
@@ -62,6 +77,11 @@ pub(crate) fn select_game_ini(
     name: &str,
     ships_ares: bool,
 ) -> Result<SelectedIni, String> {
+    if let Some(selected) = assets.room_inis.as_ref().and_then(|room| room.get(name)) {
+        return selected
+            .clone()
+            .ok_or_else(|| format!("room INI {name} is absent"));
+    }
     let _ares_way = crate::rules::ares_switch::read_ares_way(ships_ares);
     if expands_directives(ships_ares) {
         select_ini_with_options(assets, name, DirectiveOptions::production())
@@ -71,7 +91,7 @@ pub(crate) fn select_game_ini(
 }
 
 /// Whether a game that ships `ares.mix` or not expands its INIs' directives.
-fn expands_directives(ships_ares: bool) -> bool {
+pub(crate) fn expands_directives(ships_ares: bool) -> bool {
     ships_ares || crate::rules::PHOBOS_ENABLED
 }
 
@@ -92,7 +112,7 @@ pub fn select_ini_with_options(
 
 /// Maps already own their decoded physical INI (including MMX wrappers).
 /// They enter the same traversal/provider instead of selecting a second root.
-pub(crate) fn expand_ini_with_assets(
+pub fn expand_ini_with_assets(
     assets: &AssetManager,
     ini: IniFile,
     name: &str,
@@ -203,6 +223,13 @@ pub fn select_mode_ini(
     if name.is_empty() {
         return Ok(Some(IniFile::empty()));
     }
+    if let Some(selected) = assets.room_inis.as_ref().and_then(|room| room.get(name)) {
+        return Ok(Some(
+            selected
+                .as_ref()
+                .map_or_else(IniFile::empty, |ini| ini.ini.clone()),
+        ));
+    }
     if assets.resolve_ref(name).is_none() {
         log::warn!("Selected mode INI {name} is missing; processing an empty layer");
         return Ok(Some(IniFile::empty()));
@@ -233,6 +260,16 @@ pub struct RetailRulesSources {
     /// The player's Kratos setting (`AssetManager::kratos_setting`), which
     /// every game this owner loads carries into `RuleSet::kratos`.
     kratos_setting: crate::util::kratos_launch::KratosSetting,
+    /// The player's NPatch setting (`AssetManager::npatch_setting`), which
+    /// every game this owner loads carries into `RuleSet::npatch` and
+    /// `RuleSet::npatch_fixes`.
+    npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// The player's Phobos setting (AssetManager::phobos_setting), which
+    /// every game this owner loads carries into RuleSet::phobos.
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
+    /// The selected mod supplies the rules root (`AssetManager::mod_supplies`):
+    /// its computers play Original AI unless that root sets `[General] VeraAI=`.
+    mod_rules: bool,
 }
 
 impl RetailRulesSources {
@@ -251,7 +288,7 @@ impl RetailRulesSources {
         // VERA's Original mode deliberately omits the optional LANGRULE pass
         // of Load_Game_Rules (0x0052CD70) and Reset (0x00668B05). A selected
         // mod keeps it, including its native Digest validation and layering.
-        let langrule = if assets.mod_selected() {
+        let langrule = if assets.mod_selected() || assets.room_inis.is_some() {
             select_optional_ini(assets, "langrule.ini", ships_ares)
         } else {
             OptionalIniSelection::Absent
@@ -271,6 +308,12 @@ impl RetailRulesSources {
             ships_ares,
             ares_keys_off: assets.ares_setting() == crate::util::ares_launch::AresSetting::Off,
             kratos_setting: assets.kratos_setting(),
+            npatch_setting: assets.npatch_setting(),
+            phobos_setting: assets.phobos_setting(),
+            mod_rules: assets.room_inis.as_ref().map_or_else(
+                || assets.mod_supplies(assets.ini_roots().rules()),
+                |room| room.mod_rules,
+            ),
         })
     }
 
@@ -308,6 +351,9 @@ impl RetailRulesSources {
             self.ships_ares,
             self.ares_keys_off,
             self.kratos_setting,
+            self.npatch_setting,
+            self.phobos_setting,
+            self.mod_rules,
         )
         .map_err(|error| format!("Native rules cold startup failed: {error}"))?;
         Ok(owner)
@@ -356,6 +402,11 @@ fn select_optional_ini(
     name: &str,
     ships_ares: bool,
 ) -> OptionalIniSelection {
+    if let Some(selected) = assets.room_inis.as_ref().and_then(|room| room.get(name)) {
+        return selected
+            .clone()
+            .map_or(OptionalIniSelection::Absent, OptionalIniSelection::Selected);
+    }
     if assets.resolve_ref(name).is_none() {
         return OptionalIniSelection::Absent;
     }
@@ -376,9 +427,12 @@ const SHIPPED_ARCHIVES: [&str; 5] = [
     "ra2md.mix",
     "ra2.mix",
 ];
-/// The master archive whose nested `localmd.mix` ships most INIs.
+/// The master archive whose nested `localmd.mix` ships most YR INIs, and the
+/// base master whose nested `local.mix` ships classic RA2 INIs.
 const SHIPPED_MASTER: &str = "ra2md.mix";
 const SHIPPED_LOCAL: &str = "localmd.mix";
+const SHIPPED_RA2_MASTER: &str = "ra2.mix";
+const SHIPPED_RA2_LOCAL: &str = "local.mix";
 
 /// Whether a source (`AssetResolutionRef::source_archive`, an archive's name)
 /// is a shipped archive or nested in one. A loose file never is.
@@ -404,11 +458,11 @@ pub fn game_folder_file(source: &str) -> String {
 /// One archive a retail install searches ([`retail_archive`]): the name its
 /// files report as their source, the game-folder source it stands in for,
 /// and the archive.
-pub(crate) type RetailArchive<'a> = (&'a str, Option<&'a str>, std::borrow::Cow<'a, MixArchive>);
+pub type RetailArchive<'a> = (&'a str, Option<&'a str>, std::borrow::Cow<'a, MixArchive>);
 
 /// The registered archives as a retail install searches them, in their
 /// order ([`retail_archive`]).
-pub(crate) fn registered_retail(asset_manager: &AssetManager) -> Vec<RetailArchive<'_>> {
+pub fn registered_retail(asset_manager: &AssetManager) -> Vec<RetailArchive<'_>> {
     asset_manager
         .registered_archives()
         .filter_map(|(source, archive)| {
@@ -422,7 +476,7 @@ pub(crate) fn registered_retail(asset_manager: &AssetManager) -> Vec<RetailArchi
 /// does not open): the archive itself when it ships; else the shipped copy of
 /// the archive of its name, with the source it stands in for; else nothing
 /// (`expandmd99.mix`).
-pub(crate) fn retail_archive<'a>(
+pub fn retail_archive<'a>(
     assets: &AssetManager,
     source: &'a str,
     archive: Option<&'a MixArchive>,
@@ -447,7 +501,7 @@ pub(crate) struct FolderFiles<'a> {
 }
 
 impl<'a> FolderFiles<'a> {
-    pub(crate) fn new(assets: &'a AssetManager) -> Self {
+    pub fn new(assets: &'a AssetManager) -> Self {
         Self {
             assets,
             retail: std::cell::OnceCell::new(),
@@ -457,7 +511,7 @@ impl<'a> FolderFiles<'a> {
     /// `name` as the game reads it (`AssetManager::get_ref`'s bytes), with
     /// the game-folder file that supplies it ([`game_folder_file`]) when no
     /// shipped archive does ([`shipped_source`]).
-    pub(crate) fn read(&self, name: &str) -> Option<(&'a [u8], Option<String>)> {
+    pub fn read(&self, name: &str) -> Option<(&'a [u8], Option<String>)> {
         let (bytes, source) = self.assets.get_with_source_ref(name)?;
         Some((
             bytes,
@@ -467,7 +521,7 @@ impl<'a> FolderFiles<'a> {
 
     /// The copy of `name` a retail install reads from the registered
     /// archives; `None` when it ships none.
-    pub(crate) fn shipped(&self, name: &str) -> Option<&[u8]> {
+    pub fn shipped(&self, name: &str) -> Option<&[u8]> {
         let id = crate::assets::mix_hash::mix_hash(name);
         self.retail
             .get_or_init(|| registered_retail(self.assets))
@@ -494,7 +548,7 @@ impl<'a> FolderFiles<'a> {
         Some(bytes)
     }
 
-    /// VERA-only, experimental (docs/picture-model-art.md): notes in
+    /// VERA-only, experimental (docs/en/picture-model-art.md): notes in
     /// `changed` the picture or model `file` a binder read in place of an
     /// SHP or VXL when what it took from it, `taken` (None when the file
     /// gave nothing), is not what the copy a retail install reads of the
@@ -515,13 +569,22 @@ impl<'a> FolderFiles<'a> {
         value: impl FnOnce(&[u8]) -> Option<V>,
         changed: &mut std::collections::BTreeSet<String>,
     ) -> bool {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let shipped = retail
             .into_iter()
             .find_map(|name| self.shipped(name.as_ref()))
             .and_then(value);
+        // The browser build reads the retail copy for this value alone, not
+        // kept by its archive in wasm memory, which never shrinks.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let shipped = retail
+            .into_iter()
+            .find_map(|name| self.shipped_shared(name.as_ref()))
+            .and_then(|bytes| value(&*bytes));
         if shipped == taken {
             return false;
         }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         match self.assets.get_with_source_ref(file) {
             Some((_, source)) if shipped_source(source) => {}
             Some((_, source)) => {
@@ -531,7 +594,37 @@ impl<'a> FolderFiles<'a> {
                 changed.insert(file.to_owned());
             }
         }
+        // The browser build's: where `file` comes from, without its archive
+        // keeping it. Where a repacked archive dropped the retail file (every
+        // picture of an HD pack), this ran for every picture a binder read,
+        // and a borrowed lookup kept each one in wasm memory for good.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        match self
+            .assets
+            .resolve_file_unkept_with_limit(file, None)
+            .expect("unbounded asset resolution cannot exceed a read limit")
+            .map(|resolved| resolved.source_archive())
+        {
+            Some(source) if shipped_source(source) => {}
+            Some(source) => {
+                changed.insert(game_folder_file(source));
+            }
+            None => {
+                changed.insert(file.to_owned());
+            }
+        }
         true
+    }
+
+    /// The browser build's [`Self::shipped`], read for its caller alone.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn shipped_shared(&self, name: &str) -> Option<crate::assets::mix_archive::SharedBytes> {
+        let id = crate::assets::mix_hash::mix_hash(name);
+        self.retail
+            .get_or_init(|| registered_retail(self.assets))
+            .iter()
+            .find(|(_, _, archive)| archive.contains_id(id))
+            .and_then(|(_, _, archive)| archive.get_shared_by_id(id))
     }
 }
 
@@ -556,8 +649,9 @@ pub(crate) fn shipped_nested_archive(assets: &AssetManager, name: &str) -> Optio
 /// VERA: the game-folder files that change any of `names` from the copy the
 /// retail game ships, for Quick Match, which plays the original game. Each
 /// is a loose file's name or an archive's outermost name (`expandmd99.mix`),
-/// once. A copy from a shipped archive is the original (a replaced retail
-/// archive is not caught, and is never named). Any other copy is compared
+/// once. A copy from a shipped archive counts as the original here: a
+/// replaced or edited shipped archive is named by [`original_files`], from
+/// the CRCs the join compares, and only for those INIs. Any other copy is compared
 /// with the shipped one: a shipped archive's own entry, else the one in
 /// `ra2md.mix`'s own `localmd.mix`, read there because a mod's archive can
 /// mount another `localmd.mix` first. The same entries
@@ -588,6 +682,9 @@ pub struct ShippedInis<'a> {
     /// `ra2md.mix`'s own `localmd.mix`, opened by the first comparison that
     /// needs it.
     local: std::cell::OnceCell<Option<MixArchive>>,
+    /// `ra2.mix`'s own `local.mix`, opened by the first comparison that
+    /// needs it.
+    ra2_local: std::cell::OnceCell<Option<MixArchive>>,
 }
 
 /// One INI as the game reads it ([`ShippedInis::used`]).
@@ -623,6 +720,7 @@ impl<'a> ShippedInis<'a> {
         Self {
             assets,
             local: std::cell::OnceCell::new(),
+            ra2_local: std::cell::OnceCell::new(),
         }
     }
 
@@ -641,7 +739,7 @@ impl<'a> ShippedInis<'a> {
         if shipped_source(source) {
             return Some(found);
         }
-        let shipped = self.shipped(name);
+        let shipped = self.shipped(name).map(|(_, bytes)| bytes);
         let dropped = vera_drawing_keys(self.assets, name);
         if !shipped.is_some_and(|shipped| same_entries(shipped, bytes, dropped)) {
             found.shipped = ShippedCopy::Changed(shipped);
@@ -649,28 +747,102 @@ impl<'a> ShippedInis<'a> {
         Some(found)
     }
 
-    /// The copy of `name` a retail install ships: a shipped archive's own
-    /// entry, else the one in `ra2md.mix`'s own `localmd.mix`.
-    fn shipped(&self, name: &str) -> Option<&[u8]> {
-        let local = self.local.get_or_init(|| {
-            self.assets
-                .archive_with_source(SHIPPED_MASTER)
-                .and_then(|(_, master)| {
-                    master
-                        .nested_archive_by_id(crate::assets::mix_hash::mix_hash(SHIPPED_LOCAL))
-                        .ok()
-                        .flatten()
-                })
-        });
+    /// The copy of `name` a retail install ships, with the shipped archive
+    /// that holds it by outermost name: a shipped archive's own entry, else
+    /// `ra2md.mix`'s `localmd.mix`, else `ra2.mix`'s `local.mix`.
+    pub fn shipped(&self, name: &str) -> Option<(&'static str, &[u8])> {
         SHIPPED_ARCHIVES
             .iter()
-            .find_map(|archive| {
+            .find_map(|&archive| {
                 self.assets
                     .archive_with_source(archive)
-                    .and_then(|(_, archive)| archive.get_by_name(name))
+                    .and_then(|(_, mix)| mix.get_by_name(name))
+                    .map(|bytes| (archive, bytes))
             })
-            .or_else(|| local.as_ref().and_then(|archive| archive.get_by_name(name)))
+            .or_else(|| Some((SHIPPED_MASTER, self.local()?.get_by_name(name)?)))
+            .or_else(|| Some((SHIPPED_RA2_MASTER, self.ra2_local()?.get_by_name(name)?)))
     }
+
+    fn nested_local(&self, master: &str, local: &str) -> Option<MixArchive> {
+        self.assets
+            .archive_with_source(master)
+            .and_then(|(_, archive)| {
+                archive
+                    .nested_archive_by_id(crate::assets::mix_hash::mix_hash(local))
+                    .ok()
+                    .flatten()
+            })
+    }
+
+    fn local(&self) -> Option<&MixArchive> {
+        self.local
+            .get_or_init(|| self.nested_local(SHIPPED_MASTER, SHIPPED_LOCAL))
+            .as_ref()
+    }
+
+    fn ra2_local(&self) -> Option<&MixArchive> {
+        self.ra2_local
+            .get_or_init(|| self.nested_local(SHIPPED_RA2_MASTER, SHIPPED_RA2_LOCAL))
+            .as_ref()
+    }
+}
+
+/// VERA: the original game's own files that keep a game out of the original
+/// game's rooms ([`original_files`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OriginalFiles {
+    /// The rules root is `ra2md.mix`'s own copy, as no YR 1.001 patch
+    /// archive (`expandmd01.mix`) holds one: Yuri's Revenge without patch
+    /// 1.001, whose rules differ from the patched game's.
+    pub unpatched: bool,
+    /// The shipped archives, by outermost name (`expandmd01.mix`,
+    /// `ra2md.mix`), that hold another copy of one of those INIs than the
+    /// original game's, each once.
+    pub edited: Vec<String>,
+}
+
+/// VERA: where the game's copies of `inis` come from, INIs the join's rules
+/// hash reads whose CRCs are not the original game's
+/// (`native_ini_hash::NativeIniCrcs::not_original`). Each name comes with
+/// whether the hash reads the shipped copy whatever the game folder holds
+/// (the joined AI INI, `AiFile::Original`). A copy the game folder changes
+/// is a changed game file ([`files_changing_shipped_inis`]) and is left out
+/// here, as is a name no shipped archive holds; a folder copy with the
+/// shipped one's entries stands for it. [`files_changing_shipped_inis`]
+/// takes every shipped archive for the original, so a replaced or edited
+/// one is named only here. Each finding is logged with its INI.
+pub fn original_files(
+    assets: &AssetManager,
+    rules_root: &str,
+    inis: &[(&str, bool)],
+) -> OriginalFiles {
+    let shipped = ShippedInis::new(assets);
+    let mut found = OriginalFiles::default();
+    for &(name, reads_shipped) in inis {
+        if !reads_shipped
+            && shipped
+                .used(name)
+                .is_some_and(|used| used.shipped != ShippedCopy::Same)
+        {
+            continue;
+        }
+        let Some((archive, _)) = shipped.shipped(name) else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case(rules_root) && archive == SHIPPED_MASTER {
+            log::warn!(
+                "Yuri's Revenge without patch 1.001: {name} comes from {archive}'s \
+                 {SHIPPED_LOCAL}, as no expandmd01.mix holds one"
+            );
+            found.unpatched = true;
+        } else {
+            log::warn!("{name} in {archive} is not the original game's");
+            if !found.edited.iter().any(|edited| edited == archive) {
+                found.edited.push(archive.to_owned());
+            }
+        }
+    }
+    found
 }
 
 /// VERA: which AI INI (`IniRoots::ai`) a match reads.
@@ -709,13 +881,19 @@ pub fn match_ai_file(assets: &AssetManager, network: bool, computers: bool) -> A
 /// folder's too where a retail install ships no AI INI.
 pub fn select_ai_ini(assets: &AssetManager, file: AiFile) -> Result<IniFile, String> {
     let name = assets.ini_roots().ai();
+    if let Some(selected) = assets.room_inis.as_ref().and_then(|room| room.get(name)) {
+        return selected
+            .as_ref()
+            .map(|ini| ini.ini.clone())
+            .ok_or_else(|| "room AI INI is absent".into());
+    }
     let shipped = ShippedInis::new(assets);
     let from_folder = assets
         .resolve_ref(name)
         .is_some_and(|used| !shipped_source(used.source_archive));
     if file == AiFile::Original
         && from_folder
-        && let Some(bytes) = shipped.shipped(name)
+        && let Some((_, bytes)) = shipped.shipped(name)
     {
         let ships_ares = assets.ships_ares();
         let _ares_way = crate::rules::ares_switch::read_ares_way(ships_ares);
@@ -743,11 +921,11 @@ fn same_entries(shipped: &[u8], used: &[u8], dropped: &[&str]) -> bool {
         }
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): the keys of the INI
+/// VERA-only, experimental (docs/en/picture-model-art.md): the keys of the INI
 /// `name` the game reads that only choose what is drawn, which every
 /// agreement on that INI leaves out (`IniFile::multiplayer_digest_without`):
 /// VERA's art keys in the Art root (`art_data::VERA_ART_KEYS`), the tile
-/// pictures' key in a theater INI (`map::theater::VERA_THEATER_KEYS`), none
+/// pictures' key in a theater INI (`theater::VERA_THEATER_KEYS`), none
 /// in any other. So an art pack's INIs that add only those keys are the
 /// original game's to rooms, Quick Match and the rules parts. Retail INIs
 /// hold none of them.
@@ -755,11 +933,11 @@ pub fn vera_drawing_keys(assets: &AssetManager, name: &str) -> &'static [&'stati
     let name = name.trim();
     if name.eq_ignore_ascii_case(assets.ini_roots().art()) {
         crate::rules::art_data::VERA_ART_KEYS
-    } else if crate::map::theater::theater_ini_names(assets)
+    } else if crate::rules::theater::theater_ini_names(assets)
         .iter()
         .any(|theater| theater.eq_ignore_ascii_case(name))
     {
-        crate::map::theater::VERA_THEATER_KEYS
+        crate::rules::theater::VERA_THEATER_KEYS
     } else {
         &[]
     }
@@ -783,15 +961,18 @@ impl StartupRulesLoad {
     }
 }
 
-/// Production cold-start selection. Failed compatibility projection does not
-/// discard the native registry owner; only selection/cold construction can fail.
+/// Production cold-start selection of the native registry owner alone: only
+/// selection/cold construction can fail. The shell's compatibility projection
+/// ([`RetailRulesSources::into_startup`]) is left out; none of these callers
+/// reads it, and deriving it took about half of each headless scenario's
+/// startup Rules load.
 pub fn load_startup_rules(
     assets: &AssetManager,
     sounds: Arc<SoundRegistry>,
     eva: Arc<EvaRegistry>,
-) -> Option<StartupRulesLoad> {
+) -> Option<NativeRulesProcessOwner> {
     RetailRulesSources::select(assets)
-        .and_then(|sources| sources.into_startup(sounds, eva))
+        .and_then(|sources| sources.into_owner(sounds, eva))
         .map_err(|error| log::warn!("{error}"))
         .ok()
 }
@@ -799,587 +980,3 @@ pub fn load_startup_rules(
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "ini_root_tests.rs"]
 mod ini_root_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
-mod tests {
-    use super::*;
-    use crate::map::source::test_support::TestDirectory;
-
-    #[test]
-    fn include_byte_limit_refuses_sparse_source_before_retaining_a_snapshot() {
-        let directory = TestDirectory::new("include-sparse-limit");
-        directory.write("root.ini", b"[#include]\n0=child.ini\n");
-        let child = directory.path().join("child.ini");
-        let sparse = std::fs::File::create(&child).unwrap();
-        sparse.set_len(32 * 1024 * 1024 + 1).unwrap();
-        drop(sparse);
-        let assets = AssetManager::from_loose_root_for_test(directory.path());
-        let error = select_ini_with_options(&assets, "root.ini", DirectiveOptions::default())
-            .err()
-            .expect("even non-strict traversal must refuse an over-budget source");
-        assert!(error.contains("32 MiB expansion budget"));
-
-        // Refusal must leave the lazy source untouched. Retrying through the
-        // same manager after shrinking the physical file consumes its new bytes.
-        let bytes = b"[Unit]\nValue=bounded\n";
-        std::fs::write(child, bytes).unwrap();
-        let selected =
-            select_ini_with_options(&assets, "root.ini", DirectiveOptions::default()).unwrap();
-        assert_eq!(selected.included_sources.len(), 1);
-        assert_eq!(selected.included_sources[0].payload_len, bytes.len());
-        assert_eq!(
-            selected.included_sources[0].source_sha256,
-            sha256_hex(bytes)
-        );
-        assert_eq!(
-            selected
-                .ini
-                .section_or_empty("Unit")
-                .read_string("Value", "", 32),
-            "bounded"
-        );
-    }
-
-    #[test]
-    fn selected_sources_hash_consumed_bytes_and_survive_disk_changes() {
-        let directory = TestDirectory::new("rules-selection");
-        let root = b"[General]\r\nBuildSpeed=.7\r\nFlightLevel=1500\r\n";
-        directory.write("rulesmd.ini", root);
-        directory.write("artmd.ini", b"[TECH]\nFoundation=2x3\n");
-        let assets = AssetManager::from_loose_root_for_test(directory.path());
-        let selected = RetailRulesSources::select(&assets).expect("selected sources");
-        assert_eq!(selected.rulesmd.source.source_sha256, sha256_hex(root));
-        assert_eq!(selected.rulesmd.source.payload_len, root.len());
-        assert!(selected.langrule.is_none());
-        directory.write("rulesmd.ini", b"[General]\nBuildSpeed=9\n");
-        directory.write("artmd.ini", b"[TECH]\nFoundation=8x8\n");
-        let (_, _, mut owner) = selected
-            .into_startup(Arc::default(), Default::default())
-            .expect("cold startup")
-            .into_parts();
-        let (rules, projection, art, _) = owner
-            .load_scenario(
-                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
-                &IniFile::empty(),
-            )
-            .expect("scenario from retained startup")
-            .into_parts();
-        assert_eq!(
-            projection
-                .section("General")
-                .unwrap()
-                .get_for_test("BuildSpeed"),
-            Some(".7")
-        );
-        assert_eq!(
-            art.section("TECH").unwrap().get_for_test("Foundation"),
-            Some("2x3")
-        );
-        assert_eq!(
-            rules.production.build_speed.bits(),
-            f64::from(0.7_f32).to_bits()
-        );
-        assert_eq!(
-            owner
-                .selected_rules_root()
-                .section("General")
-                .unwrap()
-                .get_for_test("FlightLevel"),
-            Some("1500")
-        );
-    }
-
-    #[test]
-    fn optional_langrule_selection_preserves_absent_empty_and_bad_digest_sources() {
-        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
-
-        let install = audio_test_install("langrule-mod-install");
-        let directory = TestDirectory::new("optional-langrule-physical-source");
-        directory.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
-        directory.write("artmd.ini", b"[TECH]\nFoundation=2x3\n");
-
-        let open = || {
-            AssetManager::with_mod(
-                install.path(),
-                Some(directory.path()),
-                MediaArchiveMode::STOCK_DIGITAL,
-            )
-            .unwrap()
-        };
-        let absent_assets = open();
-        assert!(
-            RetailRulesSources::select(&absent_assets)
-                .expect("required sources")
-                .langrule
-                .is_none(),
-            "a missing physical source has no retained parsed layer"
-        );
-
-        directory.write("langrule.ini", b"");
-        let empty_assets = open();
-        let empty = RetailRulesSources::select(&empty_assets)
-            .expect("required sources")
-            .langrule
-            .expect("present empty LANGRULE remains selected");
-        assert_eq!(empty.source.payload_len, 0);
-        assert!(empty.ini.is_empty());
-
-        let invalid = b"[General]\nBuildSpeed=.58\n[Digest]\n1=AAAAAAAAAAAAAAAAAAAAAAAAAAA=\n";
-        directory.write("langrule.ini", invalid);
-        let invalid_assets = open();
-        let selected = RetailRulesSources::select(&invalid_assets)
-            .expect("required sources")
-            .langrule
-            .expect("a rejected digest is still a present physical source");
-        assert_eq!(selected.source.payload_len, invalid.len());
-        assert!(selected.ini.section("Digest").is_some());
-    }
-
-    /// A selected mod that mounts `ares.mix` (Load_Bootstrap_AresMIX, hook
-    /// `0x0053029E`) selects its INIs with Ares' syntax. No mod ignores the
-    /// installed archive and keeps gamemd's syntax. The game's asset manager
-    /// gives that answer, whichever way the calling thread reads.
-    #[test]
-    fn a_game_with_ares_mix_selects_its_rules_with_ares_syntax() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        for ares_way in [false, true] {
-            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-            let directory = crate::assets::asset_manager::test_support::audio_test_install(
-                "ares-mix-rules-syntax",
-            );
-            std::fs::write(
-                directory.path().join("rulesmd.ini"),
-                b"[BuildingTypes]\n+=GAPOWR\n",
-            )
-            .unwrap();
-            std::fs::write(
-                directory.path().join("artmd.ini"),
-                b"[GAPOWR]\nFoundation=2x2\n",
-            )
-            .unwrap();
-            let mod_dir = TestDirectory::new("ares-rules-mod");
-            let keys = |selected_mod: bool| {
-                let assets = AssetManager::with_mod(
-                    directory.path(),
-                    selected_mod.then_some(mod_dir.path()),
-                    MediaArchiveMode::STOCK_DIGITAL,
-                )
-                .unwrap();
-                let sources = RetailRulesSources::select(&assets).unwrap();
-                let keys: Vec<String> = sources
-                    .rulesmd
-                    .ini
-                    .section_or_empty("BuildingTypes")
-                    .keys()
-                    .map(str::to_owned)
-                    .collect();
-                (assets.ships_ares(), sources.ships_ares, keys)
-            };
-            assert_eq!(keys(false), (false, false, vec!["+".to_owned()]));
-            directory.write_mix("ares.mix", "ares.txt", b"ares");
-            assert_eq!(keys(false), (false, false, vec!["+".to_owned()]));
-            assert_eq!(keys(true), (true, true, vec!["var_0".to_owned()]));
-        }
-    }
-
-    #[test]
-    fn langrule_selection_expands_ares_includes_and_keeps_physical_root_for_digest() {
-        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
-
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let install = audio_test_install("langrule-include-install");
-        let directory = TestDirectory::new("langrule-ares-include");
-        directory.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
-        directory.write("artmd.ini", b"[TECH]\nFoundation=2x3\n");
-        directory.write(
-            "langrule.ini",
-            b"[#include]\n0=lang-extra.ini\n[General]\nBuildSpeed=.58\n",
-        );
-        directory.write(
-            "lang-extra.ini",
-            b"[General]\nBuildSpeed=.4\n[ColorAdd]\nLANG0=7,8,9\n",
-        );
-        // The selected mod mounts the installation's `ares.mix`, so its game
-        // reads the Ares way.
-        install.write_mix("ares.mix", "ares.txt", b"ares");
-        let assets = AssetManager::with_mod(
-            install.path(),
-            Some(directory.path()),
-            MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let selected = RetailRulesSources::select(&assets)
-            .expect("required sources")
-            .langrule
-            .expect("physical LANGRULE");
-
-        assert_eq!(selected.included_sources.len(), 1);
-        assert_eq!(
-            selected
-                .ini
-                .section_or_empty("General")
-                .read_string("BuildSpeed", "", 16),
-            ".4",
-            "the Ares include wins in the composed LANGRULE layer"
-        );
-        assert_eq!(
-            selected
-                .physical_ini
-                .section_or_empty("General")
-                .read_string("BuildSpeed", "", 16),
-            ".58",
-            "Digest sees the selected physical root before include expansion"
-        );
-        assert!(selected.physical_ini.section("#include").is_some());
-    }
-
-    #[test]
-    fn optional_mode_ini_missing_file_continues_with_an_empty_layer() {
-        // Reset668BA0..668BAA processes the empty INI returned by 5D67B0.
-        // ReadTypeData679A5D..679A82 must sweep fixed ART before the map
-        // allocates MAP, including an animation first named by AudioVisual.
-        let directory = TestDirectory::new("optional-mode-ini-missing");
-        directory.write(
-            "rulesmd.ini",
-            b"[General]\nBuildSpeed=.7\n[AudioVisual]\nSmoke=LATE\n",
-        );
-        directory.write("artmd.ini", b"[LATE]\nNext=CHILD\n[CHILD]\nRate=1\n");
-        directory.write("MPEmptyMD.ini", b"");
-        let assets = AssetManager::from_loose_root_for_test(directory.path());
-        assert!(
-            select_ini(&assets, "MPMissingMD.ini").is_err(),
-            "the required-INI selector keeps a missing file fatal (rulesmd policy)"
-        );
-        let load = |name| {
-            let selected = select_mode_ini(&assets, Some(name)).expect("select mode");
-            let (_, _, mut owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-                .expect("startup")
-                .into_parts();
-            let (rules, ini, _, receipt) = owner
-                .load_scenario(
-                    crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
-                        selected.as_ref(),
-                    ),
-                    &IniFile::from_str("[Animations]\n0=MAP\n[General]\nFlightLevel=1500\n"),
-                )
-                .expect("scenario rebuild with selected mode")
-                .into_parts();
-            assert_eq!(
-                rules.production.build_speed.bits(),
-                f64::from(0.7_f32).to_bits()
-            );
-            assert_eq!(
-                ini.section("General").unwrap().get_for_test("FlightLevel"),
-                Some("1500")
-            );
-            let (pre, post) = receipt.into_parts();
-            (rules.source_ini_hash(), pre.into_parts(), post.into_parts())
-        };
-        let missing = load("MPMissingMD.ini");
-        let empty = load("MPEmptyMD.ini");
-        assert_eq!(
-            missing.2, empty.2,
-            "a missing file must retain the empty Process pass"
-        );
-        assert_eq!(
-            missing.1, empty.1,
-            "the pre-reset constructor prefix stays identical"
-        );
-        assert_eq!(
-            missing.0, empty.0,
-            "selected empty sources have the same rules identity"
-        );
-        assert_eq!(
-            load(""),
-            empty,
-            "an object with an empty filename still processes its INI"
-        );
-    }
-
-    #[test]
-    fn no_selected_mode_object_selects_no_layer() {
-        let directory = TestDirectory::new("no-mode-ini");
-        directory.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
-        directory.write("artmd.ini", b"[TECH]\nFoundation=2x3\n");
-        let assets = AssetManager::from_loose_root_for_test(directory.path());
-        let selected = select_mode_ini(&assets, None).expect("no selected mode");
-        assert!(selected.is_none());
-    }
-
-    #[test]
-    fn optional_mode_ini_present_file_overlays_rulesmd_under_the_map() {
-        let directory = TestDirectory::new("optional-mode-ini-present");
-        directory.write(
-            "rulesmd.ini",
-            b"[General]\nBuildSpeed=.7\nFlightLevel=1500\n",
-        );
-        directory.write("artmd.ini", b"[TECH]\nFoundation=2x3\n");
-        directory.write("MPBattleMD.ini", b"[General]\nFlightLevel=1200\n");
-        let assets = AssetManager::from_loose_root_for_test(directory.path());
-        let selected = select_mode_ini(&assets, Some("MPBattleMD.ini"))
-            .expect("present optional INI selects")
-            .expect("a present file yields a layer");
-        assert_eq!(
-            selected
-                .section("General")
-                .unwrap()
-                .get_for_test("FlightLevel"),
-            Some("1200")
-        );
-        let (_, _, mut owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-            .expect("startup")
-            .into_parts();
-        let (_, ini, _, _) = owner
-            .load_scenario(
-                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(
-                    &selected,
-                )),
-                &IniFile::from_str("[General]\nBuildSpeed=1\n"),
-            )
-            .expect("scenario rebuild with the mode layer")
-            .into_parts();
-        let general = ini.section("General").unwrap();
-        assert_eq!(
-            general.get_for_test("FlightLevel"),
-            Some("1200"),
-            "the mode layer beats rulesmd"
-        );
-        assert_eq!(
-            general.get_for_test("BuildSpeed"),
-            Some("1"),
-            "the map layer beats the mode layer"
-        );
-    }
-
-    #[test]
-    fn langrule_overlays_standalone_rulesmd_through_retained_owner() {
-        // Migrated from the deleted app-local compose_rules_layers regression.
-        let owner = NativeRulesProcessOwner::from_cold_start_sources(
-            IniFile::from_str("[General]\nBuildSpeed=.7\nFlightLevel=1500\n"),
-            Some(IniFile::from_str("[General]\nBuildSpeed=.58\n")),
-            IniFile::empty(),
-            Arc::default(),
-            Default::default(),
-        )
-        .expect("cold startup");
-        let processed = owner
-            .startup_compatibility_projection()
-            .expect("startup projection");
-        let ini = processed.ini();
-        assert_eq!(
-            ini.section("General").unwrap().get_for_test("BuildSpeed"),
-            Some(".58")
-        );
-        assert_eq!(
-            ini.section("General").unwrap().get_for_test("FlightLevel"),
-            Some("1500")
-        );
-        let rules = RuleSet::from_processed_rules(&processed).expect("processed rules");
-        assert_eq!(
-            rules.production.build_speed.bits(),
-            f64::from(0.58_f32).to_bits()
-        );
-    }
-
-    #[test]
-    fn random_map_catalog_uses_retained_root_langrule_and_fixed_art() {
-        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
-
-        let install = audio_test_install("rmg-langrule-install");
-        let directory = TestDirectory::new("rmg-retained-rules");
-        // TECH2 is registered so that Ares's Find-only list read (Buf_AI
-        // 1005B830, hook 0x672B0E) resolves the langrule list too.
-        directory.write(
-            "rulesmd.ini",
-            b"[BuildingTypes]\n0=TECH2\n[AI]\nNeutralTechBuildings=TECH1\n",
-        );
-        // The original Reset's ReadCCFile4741F0 accepted this Digest for the
-        // exact physical body through the existing RawFile/INI owners.
-        directory.write(
-            "langrule.ini",
-            b"[AI]\nNeutralTechBuildings=TECH2\n[Digest]\n1=CGLFHoNX2UiC0RYwRTmgBnJVpec=\n",
-        );
-        directory.write("artmd.ini", b"[TECH2]\nFoundation=2x3\n");
-        let assets = AssetManager::with_mod(
-            install.path(),
-            Some(directory.path()),
-            MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let (_, _, owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-            .expect("startup")
-            .into_parts();
-        directory.write(
-            "langrule.ini",
-            b"[AI]\nNeutralTechBuildings=WRONG\n[Digest]\n1=CGLFHoNX2UiC0RYwRTmgBnJVpec=\n",
-        );
-        directory.write("artmd.ini", b"[TECH2]\nFoundation=1x1\n");
-        let projected = owner
-            .startup_compatibility_projection()
-            .expect("read-only startup projection");
-        let types = crate::map::rmg::tech_catalog::resolve(
-            projected.neutral_tech_buildings(),
-            owner.fixed_art(),
-        );
-        assert_eq!(types.len(), 1);
-        assert_eq!(types[0].name, "TECH2");
-        assert_eq!(
-            types[0].footprint,
-            vec![(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)]
-        );
-        let again = owner
-            .startup_compatibility_projection()
-            .expect("repeated projection");
-        assert_eq!(again.content_hash(), projected.content_hash());
-    }
-    /// Stock field regressions through retained startup, scenario passes and
-    /// fixed ART. These are retail-data checks, not fresh native goldens.
-    #[test]
-    #[ignore = "slow; run when changing what it covers"]
-    fn stock_hills_battle_fields_match_retail_contracts() {
-        use crate::util::fixed_math::SimFixed;
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let rules = retail.rules;
-        let gacnst = rules.object("GACNST").expect("retail GACNST");
-        assert_eq!(gacnst.strength, 1000);
-        assert_eq!(gacnst.armor, "concrete");
-        assert_eq!(gacnst.adjacent, 2);
-        assert_eq!(gacnst.power, 0);
-        let gapowr = rules.object("GAPOWR").expect("retail GAPOWR");
-        assert_eq!(gapowr.strength, 750);
-        assert_eq!(gapowr.armor, "wood");
-        assert_eq!(gapowr.adjacent, 2);
-        assert_eq!(gapowr.power, 200);
-        let amradr = rules.object("AMRADR").expect("retail AMRADR");
-        assert_eq!(amradr.strength, 600);
-        assert_eq!(amradr.armor, "steel");
-        assert_eq!(amradr.adjacent, 2);
-        assert_eq!(amradr.power, -50);
-        assert!(amradr.radar);
-
-        for id in ["GAWEAP", "NAWEAP", "GAYARD", "NAYARD", "YAWEAP", "YAYARD"] {
-            assert!(
-                rules
-                    .object(id)
-                    .is_some_and(|object| object.weapons_factory)
-            );
-        }
-        for id in ["GAPILE", "GAPOWR"] {
-            assert!(
-                !rules
-                    .object(id)
-                    .is_some_and(|object| object.weapons_factory)
-            );
-        }
-
-        assert_eq!(
-            rules.object("APOC").expect("retail APOC").weight,
-            SimFixed::lit("3.5")
-        );
-        assert_eq!(
-            rules.object("MTNK").expect("retail MTNK").weight,
-            SimFixed::ONE
-        );
-        assert_eq!(
-            rules.object("DEST").expect("retail DEST").weight,
-            SimFixed::lit("3")
-        );
-        assert_eq!(
-            rules.general.direct_rocking_coefficient,
-            SimFixed::lit("1.5")
-        );
-        assert_eq!(rules.general.fallback_coefficient, SimFixed::lit("0.1"));
-        let v3wh = rules.warhead("V3WH").expect("processed retail V3WH");
-        assert!(v3wh.rocker);
-        assert!(!v3wh.direct_rocker);
-
-        for id in ["GHOST", "TANY", "PTROOP"] {
-            assert!(rules.object(id).is_some_and(|object| object.c4));
-        }
-        for id in ["CAMISC01", "CAMISC02", "CAMISC06", "AMMOCRAT"] {
-            assert!(!rules.object(id).is_some_and(|object| object.can_c4));
-        }
-        let napowr = rules.object("NAPOWR").expect("retail NAPOWR");
-        assert_eq!(napowr.strength, 750);
-        assert!(napowr.can_c4);
-        assert_eq!(rules.c4_delay_frames(), 26);
-    }
-
-    #[test]
-    fn game_folder_files_that_change_shipped_inis_are_named() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        use crate::assets::asset_manager::test_support::audio_test_install;
-        use crate::map::source::test_support::make_new_format_mix_bytes;
-        let dir = audio_test_install("shipped-inis");
-        let local = make_new_format_mix_bytes(&[("aimd.ini", b"[AI]\nValue=1\n")]);
-        std::fs::remove_file(dir.path().join("localmd.mix")).unwrap();
-        std::fs::write(
-            dir.path().join("ra2md.mix"),
-            make_new_format_mix_bytes(&[("localmd.mix", &local)]),
-        )
-        .unwrap();
-        dir.write_mix(
-            "expandmd01.mix",
-            "rulesmd.ini",
-            b"[General]\nBuildSpeed=.7\n",
-        );
-        let changed = || {
-            let assets = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            files_changing_shipped_inis(&assets, &["rulesmd.ini", "aimd.ini", "langrule.ini"])
-        };
-        assert!(changed().is_empty());
-        // A localized edition's own archive is the original too.
-        dir.write_mix("langmd.mix", "langrule.ini", b"[General]\nName=x\n");
-        assert!(changed().is_empty());
-        let rules = dir.path().join("rulesmd.ini");
-        std::fs::write(&rules, b"; same entries\r\n[General]\r\nBuildSpeed=.7\r\n").unwrap();
-        assert!(changed().is_empty());
-        std::fs::write(&rules, b"[General]\nBuildSpeed=.5\n").unwrap();
-        dir.write_mix("expandmd99.mix", "aimd.ini", b"[AI]\nValue=2\n");
-        assert_eq!(changed(), ["rulesmd.ini", "expandmd99.mix"]);
-    }
-
-    /// VERA (docs/picture-model-art.md): a loose art INI that only adds
-    /// VERA's drawing keys, a section of only those among them, changes no
-    /// game file (`vera_drawing_keys`); one that changes any other key does.
-    /// The same key in the Rules root still counts.
-    #[test]
-    fn an_art_ini_that_only_adds_veras_drawing_keys_changes_no_game_file() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        use crate::assets::asset_manager::test_support::audio_test_install;
-        use crate::map::source::test_support::make_new_format_mix_bytes;
-        let dir = audio_test_install("shipped-art-pictures");
-        let local = make_new_format_mix_bytes(&[
-            ("artmd.ini", b"[GI]\nSequence=GISequence\n"),
-            ("rulesmd.ini", b"[General]\nBuildSpeed=.7\n"),
-        ]);
-        std::fs::remove_file(dir.path().join("localmd.mix")).unwrap();
-        std::fs::write(
-            dir.path().join("ra2md.mix"),
-            make_new_format_mix_bytes(&[("localmd.mix", &local)]),
-        )
-        .unwrap();
-        let changed = || {
-            let assets = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            files_changing_shipped_inis(&assets, &["artmd.ini", "rulesmd.ini"])
-        };
-        let art = dir.path().join("artmd.ini");
-        std::fs::write(
-            &art,
-            b"[GI]\nPicture=gi.png\nSequence=GISequence\nPictureSize=40,50\n\
-              [APMUZZLE]\nPicture=apmuzzle.png\n",
-        )
-        .unwrap();
-        assert!(changed().is_empty());
-        std::fs::write(
-            dir.path().join("rulesmd.ini"),
-            b"[General]\nBuildSpeed=.7\nPicture=x.png\n",
-        )
-        .unwrap();
-        assert_eq!(changed(), ["rulesmd.ini"]);
-        std::fs::write(&art, b"[GI]\nPicture=gi.png\nSequence=Other\n").unwrap();
-        assert_eq!(changed(), ["artmd.ini", "rulesmd.ini"]);
-    }
-}

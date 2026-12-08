@@ -10,15 +10,17 @@ use winit::keyboard::KeyCode;
 
 use super::service::WolServiceRequest;
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
 use crate::app::shell_wol::buddies::WolBuddies;
+use crate::app::strings::Strings;
 use crate::app::web_link;
 use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::modal::{WolPlayerCardLayout, wol_player_card_layout_on};
 use crate::ui::wol_lobby::{
@@ -29,7 +31,6 @@ use crate::ui::wol_lobby::{
 use crate::ui::wol_login::WolAccountGlobals;
 use crate::ui::wol_persona::{LOCALE_COUNT, locale_rows};
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// What the card shows, for the painter.
 pub(crate) struct PlayerCardView {
@@ -63,7 +64,7 @@ fn card_ui_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolLobbyState> {
     Some(ui)
 }
 
-fn close(frontend: &mut FrontendState, window: &Window) {
+fn close(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindow) {
     if let Some(lobby) = frontend.wol.as_mut().and_then(|visit| visit.lobby_mut()) {
         lobby.ui.close_card();
     }
@@ -73,8 +74,8 @@ fn close(frontend: &mut FrontendState, window: &Window) {
 
 pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolPlayerCardLayout {
     wol_player_card_layout_on(
-        gpu.config.width as i32,
-        gpu.config.height as i32,
+        gpu.config().width as i32,
+        gpu.config().height as i32,
         super::lobby::popup_scale(wol, gpu),
     )
 }
@@ -99,7 +100,12 @@ fn buttons(layout: &WolPlayerCardLayout, own: bool) -> [(u16, RectPx); 4] {
 
 /// Puts the open card's buttons on its box, the first one by whose card it
 /// is, each taking a press while it can act.
-pub(super) fn sync(frontend: &mut FrontendState, process_assets: &ProcessAssets, gpu: &GpuContext) {
+pub(super) fn sync(
+    shell_art: &ShellArt,
+    frontend: &mut FrontendState,
+    strings: &Strings,
+    gpu: &GpuContext,
+) {
     let Some(name) = card(frontend.wol.as_ref()).map(|card| card.name.clone()) else {
         return;
     };
@@ -112,7 +118,7 @@ pub(super) fn sync(frontend: &mut FrontendState, process_assets: &ProcessAssets,
     .collect();
     let value = country_value(frontend.wol.as_ref(), gpu);
     let layout = layout(frontend.wol.as_ref(), gpu);
-    let shown = rows(frontend, process_assets, &name);
+    let shown = rows(frontend, strings, &name);
     // Each shown row hovers from its caption to its value's end.
     let rows: Vec<RectPx> = (layout.rows.iter().take(shown.len()))
         .map(|(caption, value)| {
@@ -128,7 +134,7 @@ pub(super) fn sync(frontend: &mut FrontendState, process_assets: &ProcessAssets,
     // on it, as the player list draws it.
     let badge = super::lobby::player_badge(&frontend.wol_lobby_globals, &name)
         .filter(|_| badged)
-        .and_then(|file| frontend.skirmish_shell_chrome.as_ref()?.wol_badge(file))
+        .and_then(|file| shell_art.skirmish_chrome()?.wol_badge(file))
         .zip(layout.rows.first())
         .map(|(entry, &(_, value))| {
             let base = scale.base_rect(value);
@@ -137,7 +143,7 @@ pub(super) fn sync(frontend: &mut FrontendState, process_assets: &ProcessAssets,
             let [w, h] = scale.art_size(entry.pixel_size[0], entry.pixel_size[1]);
             RectPx::new(x, y, w.round() as i32, h.round() as i32)
         });
-    let status = status_help(frontend, process_assets).unwrap_or_default();
+    let status = status_help(frontend, strings).unwrap_or_default();
     // Each row's caption and value, then the status line.
     let statics = |id: u16| {
         if id == CARD_STATUS {
@@ -226,13 +232,10 @@ fn own_locale(frontend: &FrontendState) -> i32 {
 }
 
 /// Change Country: `0xFE`'s rows, every `WOL:Locale%02d`, with yours lit.
-fn open_countries(frontend: &mut FrontendState, process_assets: &ProcessAssets, gpu: &GpuContext) {
-    let rows = locale_rows((0..LOCALE_COUNT).map(|locale| {
-        (
-            locale,
-            process_assets.csf_text(&format!("WOL:Locale{locale:02}")),
-        )
-    }));
+fn open_countries(frontend: &mut FrontendState, strings: &Strings, gpu: &GpuContext) {
+    let rows = locale_rows(
+        (0..LOCALE_COUNT).map(|locale| (locale, strings.text(&format!("WOL:Locale{locale:02}")))),
+    );
     let locale = own_locale(frontend);
     if let Some(value) = country_value(frontend.wol.as_ref(), gpu)
         && let Some(ui) = card_ui_mut(frontend.wol.as_mut())
@@ -247,16 +250,14 @@ fn open_countries(frontend: &mut FrontendState, process_assets: &ProcessAssets, 
 fn choose_country(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     locale: i32,
 ) {
-    if options_profile.online_locale != locale {
-        options_profile.online_locale = locale;
-        if let Some(config) = game_config
-            && let Err(error) = options_profile.commit_online_locale(config.paths.settings_dir())
-        {
-            log::warn!("Could not save the online country: {error}");
-        }
+    if settings.choose_online_locale(locale)
+        && let Some(config) = game_config
+        && let Err(error) = settings.commit_online_locale(config.paths.settings_dir())
+    {
+        log::warn!("Could not save the online country: {error}");
     }
     super::service::send_locale(frontend, locale);
 }
@@ -265,17 +266,21 @@ fn choose_country(
 pub(super) fn country_picked(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     row: usize,
 ) {
     if let Some(locale) = card_ui(frontend.wol.as_ref()).and_then(|ui| ui.country_locale(row)) {
-        choose_country(frontend, game_config, options_profile, locale);
+        choose_country(frontend, game_config, settings, locale);
     }
 }
 
 /// A press on a modern player row opened `name`'s card. The lobby asks for
 /// a locale it has not heard; gamemd's locale queue `0xB765F8` is not ported.
-pub(super) fn opened(mut wol: Option<&mut WolVisit>, window: &Window, name: &str) {
+pub(super) fn opened(
+    mut wol: Option<&mut WolVisit>,
+    window: &crate::app::state::PlatformWindow,
+    name: &str,
+) {
     let unheard = wol
         .as_deref()
         .is_some_and(|visit| visit.api && !visit.locales.contains_key(&name.to_ascii_lowercase()));
@@ -292,16 +297,17 @@ pub(super) fn opened(mut wol: Option<&mut WolVisit>, window: &Window, name: &str
 
 /// A press outside the box closes the card (the card's widgets report it;
 /// the open country list takes every press first, ComboDropWin's capture).
-pub(super) fn dismissed(frontend: &mut FrontendState, window: &Window) {
+pub(super) fn dismissed(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindow) {
     close(frontend, window);
 }
 
 /// Card button `id` released.
 pub(super) fn button(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     platform: &mut PlatformState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     id: u16,
 ) {
@@ -311,9 +317,10 @@ pub(super) fn button(
     ) {
         act(
             frontend,
+            dialogs,
             platform,
             match_state,
-            process_assets,
+            strings,
             renderer,
             name,
             action,
@@ -323,9 +330,10 @@ pub(super) fn button(
 
 fn act(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     platform: &mut PlatformState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     name: String,
     action: WolCardAction,
@@ -335,14 +343,15 @@ fn act(
             close(frontend, &platform.window);
             super::page::open_page_dialog(
                 frontend,
+                dialogs,
                 platform,
                 match_state,
-                process_assets,
+                strings,
                 renderer,
                 Some(&name),
             );
         }
-        WolCardAction::Country => open_countries(frontend, process_assets, &renderer.gpu),
+        WolCardAction::Country => open_countries(frontend, strings, &renderer.gpu),
         WolCardAction::Buddy => match buddy(&frontend.wol_buddies, &name) {
             Some(known) => super::buddies::remove(frontend, &known),
             None => super::buddies::add(frontend, name),
@@ -364,10 +373,7 @@ pub(super) fn key_press(wol: Option<&WolVisit>, code: Option<KeyCode>) -> bool {
 
 /// The hovered button's help while the card is open, else the help of the
 /// row under the pointer.
-pub(super) fn status_help(
-    frontend: &FrontendState,
-    process_assets: &ProcessAssets,
-) -> Option<String> {
+pub(super) fn status_help(frontend: &FrontendState, strings: &Strings) -> Option<String> {
     let ui = card_ui(frontend.wol.as_ref())?;
     let card = ui.card.as_ref()?;
     let open = ui.countries_open();
@@ -385,7 +391,7 @@ pub(super) fn status_help(
             let row = hovered.and_then(|id| id.checked_sub(CARD_ROWS));
             let help = row
                 .and_then(|row| {
-                    rows(frontend, process_assets, &card.name)
+                    rows(frontend, strings, &card.name)
                         .into_iter()
                         .nth(usize::from(row))
                 })
@@ -394,7 +400,7 @@ pub(super) fn status_help(
         }
     };
     Some(crate::i18n::fill(
-        &process_assets.csf_text(key),
+        &strings.text(key),
         &[("name", &card.name)],
     ))
 }
@@ -411,8 +417,8 @@ struct CardRow {
 /// own card always, Unknown without one), the season's rank and OS or
 /// Unranked, and the season's wins and losses. The badge and the season
 /// explain themselves under the pointer.
-fn rows(frontend: &FrontendState, process_assets: &ProcessAssets, name: &str) -> Vec<CardRow> {
-    let label = |key: &str| process_assets.csf_text(key);
+fn rows(frontend: &FrontendState, strings: &Strings, name: &str) -> Vec<CardRow> {
+    let label = |key: &str| strings.text(key);
     let row = |caption: &str, value: String| CardRow {
         caption: label(caption),
         value,
@@ -426,7 +432,7 @@ fn rows(frontend: &FrontendState, process_assets: &ProcessAssets, name: &str) ->
         ..row("VERA:Username", name.to_owned())
     }];
     rows.extend(clan(frontend.wol.as_ref(), name).map(|clan| row("GUI:Clan", clan)));
-    let country = super::lobby::locale_name(frontend.wol.as_ref(), process_assets, name)
+    let country = super::lobby::locale_name(frontend.wol.as_ref(), strings, name)
         .or_else(|| own(&frontend.wol_account, name).then(|| label("WOL:Locale00")));
     rows.extend(country.map(|country| row("VERA:Country", country)));
     let ladder = frontend
@@ -459,15 +465,15 @@ fn rows(frontend: &FrontendState, process_assets: &ProcessAssets, name: &str) ->
 /// The open card's rows and buttons.
 pub(crate) fn view(
     frontend: &FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gpu: &GpuContext,
 ) -> Option<PlayerCardView> {
     let card = card(frontend.wol.as_ref())?;
     let name = card.name.as_str();
     let own = own(&frontend.wol_account, name);
-    let label = |key: &str| process_assets.csf_text(key);
+    let label = |key: &str| strings.text(key);
     let badge = super::lobby::player_badge(&frontend.wol_lobby_globals, name);
-    let rows = rows(frontend, process_assets, name)
+    let rows = rows(frontend, strings, name)
         .into_iter()
         .map(|row| (row.caption, row.value))
         .collect();

@@ -28,112 +28,203 @@
 //! the Techno curtain (hook 70E2B0, 1004A880; `invulnerability`).
 
 use crate::map::entities::EntityCategory;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
-use crate::rules::superweapon_targeting::TargetMask;
+use crate::rules::superweapon_targeting::{HouseMask, TargetMask};
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::CellObjectMember;
-use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::targeting::ares_house_relation;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
+use crate::sim::world::native_cell_content;
 
-/// SW_Protect::Activate `0x10074750` for `owner`'s Super of `sw_type`.
-pub(super) fn launch(
-    sim: &mut Simulation,
+/// Prepared SW_Protect::Activate (`0x10074750`) walk for [`step_target`].
+#[must_use = "curtain each target with step_target + apply_call_follow_ups"]
+pub(super) struct ProtectLaunch {
+    owner: InternedId,
+    duration: i32,
+    affects_house: HouseMask,
+    affects_target: TargetMask,
+    targets: Vec<u64>,
+}
+
+impl ProtectLaunch {
+    pub(super) fn targets(&self) -> &[u64] {
+        &self.targets
+    }
+}
+
+/// SW_Protect::Activate `0x10074750` opening for `owner`'s Super of `sw_type`:
+/// checks charge, plays StartSound, arms fade, starts blackout, and collects
+/// the UniqueID-ordered candidates for [`step_target`].
+pub(super) fn begin_launch(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &mut PowerStates,
+    super_weapons: &mut SuperWeapons,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     sw: &SuperWeaponType,
     (rx, ry): (u16, u16),
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    frame_effects: &mut FrameEffects<'_>,
-) {
-    if !super::is_charged(sim, owner, sw_type) {
-        return;
+) -> Option<ProtectLaunch> {
+    if !super::is_charged(super_weapons, owner, sw_type) {
+        return None;
     }
-    let Some(metadata) = rules.super_weapon_metadata(&sw.id) else {
-        return;
-    };
+    let metadata = rules.super_weapon_metadata(&sw.id)?;
     let launch = metadata.launch();
     let targeting = metadata.targeting();
     let duration = launch
         .protect_duration()
         .unwrap_or(rules.general.iron_curtain_duration);
-    let coords @ [x, y, z] = super::deck_coords(sim, (rx, ry));
+    let coords @ [x, y, z] = super::deck_coords(map.resolved_terrain.as_ref(), (rx, ry));
     // 1007479B: StartSound (+0xC4) through VocClass::PlayAt.
     if sw.start_sound.is_some() {
-        sim.sound_events.emit(SimSoundEvent::SuperWeaponActivation {
+        sounds.emit(SimSoundEvent::SuperWeaponActivation {
             sw_type,
             world: crate::sim::anim_class::AnimWorldCoord { x, y, z },
         });
     }
     // The SpecialSound countdown and its location (Super+0x50/+0x54).
     if sw.special_sound.is_some()
-        && let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_type)
+        && let Some(instance) = super_weapons.instance_mut(&owner, &sw_type)
     {
         let fade = launch.protect_fade_sound_time().unwrap_or(0);
         instance.arm_fade(duration.wrapping_sub(fade), coords);
     }
     // HouseClass::CreatePowerOutage (0x0050BC90) for a positive blackout.
     let outage = launch.protect_power_outage().unwrap_or(0);
-    if outage > 0 && sim.houses.contains_key(&owner) {
-        let frame = sim.session.binary_frame();
-        sim.power_states
-            .house_mut(owner)
-            .start_blackout(frame, outage);
+    if outage > 0 && houses.contains_key(&owner) {
+        let frame = binary_frame;
+        power_states.house_mut(owner).start_blackout(frame, outage);
     }
     // GetRange10074AD0: the type's SW.Range, else a 3x3 rectangle.
     let range = match launch.range() {
         (width, height) if width < 0.0 && height < 0 => (3.0, 3),
         range => range,
     };
-    for id in area_technos(sim, range, (rx, ry)) {
-        let Some(entity) = sim.substrate.entities.get(id) else {
-            continue;
-        };
-        if entity.chrono_warp_latch() || entity.is_warped_out() {
-            continue;
-        }
-        let relation = sim.ares_house_relation(owner, entity.owner());
-        if !targeting.affects_house().intersects(relation)
-            || !techno_affected(sim, entity, targeting.affects_target())
-        {
-            continue;
-        }
-        let category = entity.category();
-        super::iron_curtain::curtain_object(
-            sim,
-            rules,
-            overlay_registry,
-            id,
-            category,
-            Some(owner),
-            duration,
-            frame_effects,
-        );
+    let targets = area_technos(
+        occupancy,
+        entities,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        range,
+        (rx, ry),
+    );
+    Some(ProtectLaunch {
+        owner,
+        duration,
+        affects_house: targeting.affects_house(),
+        affects_target: targeting.affects_target(),
+        targets,
+    })
+}
+
+/// Apply IronCurtain (vt+0x154) to one collected candidate `id` if still
+/// eligible; returns `true` when `curtain_object` ran and the caller must
+/// drain follow-ups before checking the next candidate.
+pub(super) fn step_target(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    alliances: &HouseAlliances,
+    map: &WorldMap,
+    binary_frame: u32,
+    launch: &ProtectLaunch,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    if entity.chrono_warp_latch() || entity.is_warped_out() {
+        return false;
     }
+    let relation = ares_house_relation(interner, alliances, launch.owner, entity.owner());
+    if !launch.affects_house.intersects(relation)
+        || !techno_affected(map.resolved_terrain.as_ref(), entity, launch.affects_target)
+    {
+        return false;
+    }
+    let category = entity.category();
+    super::iron_curtain::curtain_object(
+        substrate,
+        interner,
+        binary_frame,
+        rules,
+        id,
+        category,
+        Some(launch.owner),
+        launch.duration,
+    );
+    true
 }
 
 /// Helpers::Alex::for_each_in_rect_or_range over an SWRange, collected by a
 /// DistinctCollector: the Technos in the cells' GetContent lists, each once,
 /// in UniqueID order. An SWRange that is neither a rectangle nor a radius
 /// covers nothing.
-pub(super) fn area_technos(sim: &Simulation, range: (f32, i32), center: (u16, u16)) -> Vec<u64> {
-    area_technos_with(sim, range, center, false)
+pub(super) fn area_technos(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    range: (f32, i32),
+    center: (u16, u16),
+) -> Vec<u64> {
+    area_technos_with(
+        occupancy,
+        entities,
+        terrain_objects,
+        terrain,
+        range,
+        center,
+        false,
+    )
 }
 
 /// Helpers::Alex::for_each_in_rect_or_spread (the Dominator's,
 /// `10037840`): the same rectangle, else for a height of 0 or less the
 /// CellSpread of `max(int(width), 0)` when positive.
 pub(super) fn area_technos_in_spread(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     range: (f32, i32),
     center: (u16, u16),
 ) -> Vec<u64> {
-    area_technos_with(sim, range, center, true)
+    area_technos_with(
+        occupancy,
+        entities,
+        terrain_objects,
+        terrain,
+        range,
+        center,
+        true,
+    )
 }
 
 fn area_technos_with(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     (width, height): (f32, i32),
     center: (u16, u16),
     spread: bool,
@@ -171,7 +262,7 @@ fn area_technos_with(
             }
         }
     }
-    let terrain = sim.resolved_terrain.as_ref();
+    let terrain = resolved_terrain;
     let mut found = std::collections::BTreeMap::new();
     for (x, y) in cells {
         // MapClass::TryGetCellAt: only real cells.
@@ -180,11 +271,16 @@ fn area_technos_with(
         else {
             continue;
         };
-        for member in sim.native_cell_content((real.rx, real.ry)) {
+        for member in native_cell_content(
+            occupancy,
+            terrain_objects,
+            resolved_terrain,
+            (real.rx, real.ry),
+        ) {
             let CellObjectMember::Entity(id) = member else {
                 continue;
             };
-            if let Some(entity) = sim.substrate.entities.get(id) {
+            if let Some(entity) = entities.get(id) {
                 found.entry(entity.native_unique_id()).or_insert(id);
             }
         }
@@ -196,18 +292,13 @@ fn area_technos_with(
 /// bits and its kind the content bits of `SW.AffectsTarget`, each only when
 /// the mask names any of them.
 pub(super) fn techno_affected(
-    sim: &Simulation,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
     allowed: TargetMask,
 ) -> bool {
     if allowed.intersects(TargetMask::ALL_CELLS) {
-        let coords = crate::sim::movement::ground_pose::object_get_coords(
-            entity,
-            sim.resolved_terrain.as_ref(),
-        );
-        let water = sim
-            .resolved_terrain
-            .as_ref()
+        let coords = crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain);
+        let water = resolved_terrain
             .and_then(|terrain| terrain.cell((coords.x / 256) as u16, (coords.y / 256) as u16))
             .is_some_and(|cell| {
                 cell.land_type == crate::rules::terrain_rules::LandType::Water.as_index()

@@ -5,11 +5,37 @@
 
 use super::track_process::TrackFamily;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::{GameEntity, NameNote};
-use crate::sim::world::FrameEffects;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
+use crate::sim::movement::tunnel_process::tunnel_stop_moving;
+use crate::sim::movement::walk_path::walk_stop_moving;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
+use crate::sim::world::fly_stop_moving;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(test)]
 use crate::util::fixed_math::SimFixed;
 
@@ -22,54 +48,141 @@ use crate::util::fixed_math::SimFixed;
 /// mission override's save, the list's queue and send
 /// (`super::nav_list`), and the clears of PointerExpired, the MEGAMISSION
 /// and IDLE events and Remove_Member.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+/// Cold/rare navigation fields kept out of line so ordinary moving/idle units
+/// carry a single nullable pointer instead of inline vectors and optional slots.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+struct NavOverflow {
+    nav_com_aux: Option<NavTargetRef>,
+    suspended_nav_com: Option<NavTargetRef>,
+    nav_queue: Vec<NavTargetRef>,
+    nav_list: Vec<NavTargetRef>,
+    nav_list_loops: bool,
+}
+
+static DEFAULT_NAV_OVERFLOW: NavOverflow = NavOverflow {
+    nav_com_aux: None,
+    suspended_nav_com: None,
+    nav_queue: Vec::new(),
+    nav_list: Vec::new(),
+    nav_list_loops: false,
+};
+
+impl crate::util::sparse::SparseDefault for NavOverflow {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_NAV_OVERFLOW
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NavigationState {
     /// Foot+55C is retained lifecycle history, not current occupancy.
-    #[serde(default)]
     neighbor_state: crate::sim::cell_neighbors::FootNeighborState,
     /// Foot timers, retry count and blockage latch survive path retirement.
-    #[serde(default)]
     path_runtime: crate::sim::components::FootPathRuntime,
     /// Foot-owned direction replay and reference cell (+5E0/+558), shared by
     /// every locomotor instance. Retirement must not discard the owner queue.
     /// Native chain tails reload the owner at Drive4B1DF7 / Ship6A143A.
-    #[serde(default)]
     path_replay: crate::sim::components::FootPathQueue,
-    /// `Foot+0x5A0`, NavCom's auxiliary slot, cleared whenever NavCom is
-    /// published or stopped.
-    #[serde(default)]
-    nav_com_aux: Option<NavTargetRef>,
     /// `Foot+0x5A4`, NavCom.
-    #[serde(default)]
     nav_com: Option<NavTargetRef>,
-    /// `Foot+0x5A8`, SuspendedNavCom.
-    #[serde(default)]
-    suspended_nav_com: Option<NavTargetRef>,
-    /// `Foot+0x588` (count `+0x598`), the NavQueue, oldest first.
-    #[serde(default)]
-    nav_queue: Vec<NavTargetRef>,
-    /// `Foot+0x5AC` (count `+0x5BC`), the navigation list, oldest first: the
-    /// posts Queue_Navigation_List (`0x004DA0E0`) appends, which
-    /// Handle_Navigation_List (`0x004DA030`) and Mission_Area_Guard's head
-    /// (`0x004D6B23..0x004D6B8D`) send the Foot to one at a time. The shared
-    /// Ghidra database calls this field `NavQueue`.
-    #[serde(default)]
-    nav_list: Vec<NavTargetRef>,
-    /// `Foot+0x6B1`: a sent list head is appended again, so the list loops.
-    #[serde(default)]
-    nav_list_loops: bool,
+    /// Rare navigation fields (`Foot+0x5A0` NavComAux, `+0x5A8` SuspendedNavCom,
+    /// `+0x588` NavQueue, `+0x5AC` NavList, `+0x6B1` NavListLoops) stored out of
+    /// line behind a `Sparse` pointer while preserving exact wire compatibility.
+    overflow: crate::util::sparse::Sparse<NavOverflow>,
     /// A class-setter call (vt+0x480) that Rust deferred and still owes: a
     /// mission restore's `Assign_Destination(saved, 1)` (`0x004D8F99`) made
-    /// where only NavCom could be written. `Simulation::complete_pending_order`
+    /// where only NavCom could be written. `crate::sim::movement::track_path::complete_pending_order`
     /// makes it at the object's next Process entry.
-    #[serde(default)]
     pending_destination_setter: bool,
     /// FootClass+530, constructor positive-zero. FootUnlimbo4D72EA..4D72F4
     /// copies TechnoType+2F0 only after successful Techno placement, neighbor
     /// publication and the optional AirTracker tail. It outlives routes and
     /// locomotor instances; native getter4DC760 reads this retained double.
+    threat_avoidance_coefficient: crate::util::native_x87::NativeF64Bits,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename = "NavigationState")]
+struct NavigationStateWireRef<'a> {
+    neighbor_state: &'a crate::sim::cell_neighbors::FootNeighborState,
+    path_runtime: &'a crate::sim::components::FootPathRuntime,
+    path_replay: &'a crate::sim::components::FootPathQueue,
+    nav_com_aux: Option<NavTargetRef>,
+    nav_com: Option<NavTargetRef>,
+    suspended_nav_com: Option<NavTargetRef>,
+    nav_queue: &'a [NavTargetRef],
+    nav_list: &'a [NavTargetRef],
+    nav_list_loops: bool,
+    pending_destination_setter: bool,
+    threat_avoidance_coefficient: crate::util::native_x87::NativeF64Bits,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename = "NavigationState")]
+struct NavigationStateWire {
+    #[serde(default)]
+    neighbor_state: crate::sim::cell_neighbors::FootNeighborState,
+    #[serde(default)]
+    path_runtime: crate::sim::components::FootPathRuntime,
+    #[serde(default)]
+    path_replay: crate::sim::components::FootPathQueue,
+    #[serde(default)]
+    nav_com_aux: Option<NavTargetRef>,
+    #[serde(default)]
+    nav_com: Option<NavTargetRef>,
+    #[serde(default)]
+    suspended_nav_com: Option<NavTargetRef>,
+    #[serde(default)]
+    nav_queue: Vec<NavTargetRef>,
+    #[serde(default)]
+    nav_list: Vec<NavTargetRef>,
+    #[serde(default)]
+    nav_list_loops: bool,
+    #[serde(default)]
+    pending_destination_setter: bool,
     #[serde(default = "default_threat_avoidance_coefficient")]
     threat_avoidance_coefficient: crate::util::native_x87::NativeF64Bits,
+}
+
+impl serde::Serialize for NavigationState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        NavigationStateWireRef {
+            neighbor_state: &self.neighbor_state,
+            path_runtime: &self.path_runtime,
+            path_replay: &self.path_replay,
+            nav_com_aux: self.overflow.nav_com_aux,
+            nav_com: self.nav_com,
+            suspended_nav_com: self.overflow.suspended_nav_com,
+            nav_queue: &self.overflow.nav_queue,
+            nav_list: &self.overflow.nav_list,
+            nav_list_loops: self.overflow.nav_list_loops,
+            pending_destination_setter: self.pending_destination_setter,
+            threat_avoidance_coefficient: self.threat_avoidance_coefficient,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for NavigationState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = NavigationStateWire::deserialize(deserializer)?;
+        let overflow = crate::util::sparse::Sparse::from_value(NavOverflow {
+            nav_com_aux: wire.nav_com_aux,
+            suspended_nav_com: wire.suspended_nav_com,
+            nav_queue: wire.nav_queue,
+            nav_list: wire.nav_list,
+            nav_list_loops: wire.nav_list_loops,
+        });
+        Ok(Self {
+            neighbor_state: wire.neighbor_state,
+            path_runtime: wire.path_runtime,
+            path_replay: wire.path_replay,
+            nav_com: wire.nav_com,
+            overflow,
+            pending_destination_setter: wire.pending_destination_setter,
+            threat_avoidance_coefficient: wire.threat_avoidance_coefficient,
+        })
+    }
 }
 
 const fn default_threat_avoidance_coefficient() -> crate::util::native_x87::NativeF64Bits {
@@ -146,12 +259,8 @@ impl NavigationState {
             neighbor_state: Default::default(),
             path_runtime: crate::sim::components::FootPathRuntime::at_frame(frame),
             path_replay: Default::default(),
-            nav_com_aux: None,
             nav_com: None,
-            suspended_nav_com: None,
-            nav_queue: Vec::new(),
-            nav_list: Vec::new(),
-            nav_list_loops: false,
+            overflow: crate::util::sparse::Sparse::default(),
             pending_destination_setter: false,
             threat_avoidance_coefficient: default_threat_avoidance_coefficient(),
         }
@@ -164,12 +273,12 @@ impl NavigationState {
 
     /// `Foot+0x5A0`, NavCom's auxiliary slot.
     pub(crate) fn nav_com_aux(&self) -> Option<NavTargetRef> {
-        self.nav_com_aux
+        self.overflow.nav_com_aux
     }
 
     /// `Foot+0x5A8`, SuspendedNavCom.
     pub fn suspended_nav_com(&self) -> Option<NavTargetRef> {
-        self.suspended_nav_com
+        self.overflow.suspended_nav_com
     }
 
     /// `FootClass::Set_Destination`'s publication: NavComAux cleared
@@ -177,7 +286,9 @@ impl NavigationState {
     /// class-setter call ([`Self::pending_destination_setter`]) settled by the
     /// setter it stood for.
     pub(crate) fn publish_nav_com(&mut self, nav_com: Option<NavTargetRef>, _: NameNote) {
-        self.nav_com_aux = None;
+        if self.overflow.is_stored() {
+            self.overflow.nav_com_aux = None;
+        }
         self.nav_com = nav_com;
         self.pending_destination_setter = false;
     }
@@ -185,27 +296,35 @@ impl NavigationState {
     /// `FootClass::Stop_Moving @ 0x004DF0D0`: NavComAux (`0x004DF0D2`) and
     /// NavCom (`0x004DF0D8`) cleared.
     pub(crate) fn stop_moving(&mut self) {
-        self.nav_com_aux = None;
+        if self.overflow.is_stored() {
+            self.overflow.nav_com_aux = None;
+        }
         self.nav_com = None;
     }
 
     /// `FootClass::PointerExpired`'s NavCom arm: NavComAux (`0x004D9ABD`) and
     /// NavCom (`0x004D9AC3`) cleared when NavCom is the expiring object.
     pub(crate) fn expire_nav_com(&mut self) {
-        self.nav_com_aux = None;
+        if self.overflow.is_stored() {
+            self.overflow.nav_com_aux = None;
+        }
         self.nav_com = None;
     }
 
     /// The destination prologue's NavComAux clear (vt+0x47C, `0x004D94A4`),
     /// made before its refusal tests.
     pub(crate) fn clear_nav_com_aux(&mut self) {
-        self.nav_com_aux = None;
+        if self.overflow.is_stored() {
+            self.overflow.nav_com_aux = None;
+        }
     }
 
     /// FootClass::Set_NavComAux 0x004D94A0 stores the pointer at +0x5A0.
     /// EventClass::Execute calls it after Set_Destination (0x004C74BA).
     pub(crate) fn set_nav_com_aux(&mut self, target: Option<NavTargetRef>) {
-        self.nav_com_aux = target;
+        if target.is_some() || self.overflow.is_stored() {
+            self.overflow.nav_com_aux = target;
+        }
     }
 
     /// NavCom stored alone, without the setter's NavComAux clear: the null
@@ -220,14 +339,18 @@ impl NavigationState {
     /// `FootClass::Override_Mission`'s save of NavCom into SuspendedNavCom
     /// (`0x004D8F5B`).
     pub(crate) fn suspend_nav_com(&mut self) {
-        self.suspended_nav_com = self.nav_com;
+        if self.nav_com.is_some() || self.overflow.is_stored() {
+            self.overflow.suspended_nav_com = self.nav_com;
+        }
     }
 
     /// SuspendedNavCom cleared: the MEGAMISSION event (`0x004C73C7`),
     /// `TeamClass::Remove_Member` (`0x006EA9AD`) and PointerExpired
     /// (`0x004D9A09`).
     pub(crate) fn clear_suspended_nav_com(&mut self) {
-        self.suspended_nav_com = None;
+        if self.overflow.is_stored() {
+            self.overflow.suspended_nav_com = None;
+        }
     }
 
     /// A fixture's NavCom.
@@ -239,48 +362,57 @@ impl NavigationState {
     /// A fixture's NavComAux.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_nav_com_aux_for_test(&mut self, nav_com_aux: Option<NavTargetRef>) {
-        self.nav_com_aux = nav_com_aux;
+        if nav_com_aux.is_some() || self.overflow.is_stored() {
+            self.overflow.nav_com_aux = nav_com_aux;
+        }
     }
 
     /// A fixture's SuspendedNavCom.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_suspended_nav_com_for_test(&mut self, suspended_nav_com: Option<NavTargetRef>) {
         NameNote::fixture();
-        self.suspended_nav_com = suspended_nav_com;
+        if suspended_nav_com.is_some() || self.overflow.is_stored() {
+            self.overflow.suspended_nav_com = suspended_nav_com;
+        }
     }
 
     /// `Foot+0x588`, the NavQueue, oldest first.
     pub fn nav_queue(&self) -> &[NavTargetRef] {
-        &self.nav_queue
+        &self.overflow.nav_queue
     }
 
     /// A fixture's NavQueue.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_nav_queue_for_test(&mut self, nav_queue: Vec<NavTargetRef>) {
         NameNote::fixture();
-        self.nav_queue = nav_queue;
+        if !nav_queue.is_empty() || self.overflow.is_stored() {
+            self.overflow.nav_queue = nav_queue;
+        }
     }
 
     /// Empty the NavQueue.
     pub(crate) fn clear_nav_queue(&mut self) {
-        self.nav_queue.clear();
+        if self.overflow.is_stored() {
+            self.overflow.nav_queue.clear();
+        }
     }
 
     /// Insert at the NavQueue's front (`DynamicVectorClass` growth then a
     /// `memmove` up and a store at index 0, `0x0074231E..0x00742374`).
     pub(crate) fn push_nav_queue_front(&mut self, target: NavTargetRef, _: NameNote) {
-        self.nav_queue.insert(0, target);
+        self.overflow.nav_queue.insert(0, target);
     }
 
     /// Take the NavQueue's oldest entry.
     pub(crate) fn pop_nav_queue_front(&mut self) -> Option<NavTargetRef> {
-        (!self.nav_queue.is_empty()).then(|| self.nav_queue.remove(0))
+        (self.overflow.is_stored() && !self.overflow.nav_queue.is_empty())
+            .then(|| self.overflow.nav_queue.remove(0))
     }
 
     /// Unit7447B0 appends route posts, then returns the first through the
     /// same queue owner. Entries retain their native order and duplicates.
     pub(crate) fn append_nav_queue(&mut self, target: NavTargetRef, _: NameNote) {
-        self.nav_queue.push(target);
+        self.overflow.nav_queue.push(target);
     }
 
     /// Append to a fixture's NavQueue.
@@ -291,23 +423,25 @@ impl NavigationState {
 
     /// Keep only the NavQueue entries `keep` accepts.
     pub(crate) fn retain_nav_queue(&mut self, keep: impl FnMut(&NavTargetRef) -> bool) {
-        self.nav_queue.retain(keep);
+        if self.overflow.is_stored() {
+            self.overflow.nav_queue.retain(keep);
+        }
     }
 
     /// `Foot+0x5AC`, the navigation list, oldest first.
     pub(crate) fn nav_list(&self) -> &[NavTargetRef] {
-        &self.nav_list
+        &self.overflow.nav_list
     }
 
     /// `Foot+0x6B1`, the list's loop flag.
     pub(crate) fn nav_list_loops(&self) -> bool {
-        self.nav_list_loops
+        self.overflow.nav_list_loops
     }
 
     /// Unit741F40..741FB6 prepends a moving Drive's next destination without
     /// Queue_Navigation_List's self-reference or empty-list loop rewrites.
     pub(crate) fn prepend_nav_list(&mut self, target: NavTargetRef, _: NameNote) {
-        self.nav_list.insert(0, target);
+        self.overflow.nav_list.insert(0, target);
     }
 
     /// Queue_Navigation_List's list writes (`0x004DA0F1..0x004DA157`): the
@@ -315,14 +449,15 @@ impl NavigationState {
     /// of being appended; a target appended to an empty list first clears
     /// the loop.
     pub(crate) fn queue_nav_list(&mut self, target: NavTargetRef, names_self: bool, _: NameNote) {
-        if names_self && !self.nav_list.is_empty() {
-            self.nav_list_loops = true;
+        let overflow = &mut *self.overflow;
+        if names_self && !overflow.nav_list.is_empty() {
+            overflow.nav_list_loops = true;
             return;
         }
-        if self.nav_list.is_empty() {
-            self.nav_list_loops = false;
+        if overflow.nav_list.is_empty() {
+            overflow.nav_list_loops = false;
         }
-        self.nav_list.push(target);
+        overflow.nav_list.push(target);
     }
 
     /// After the head is sent: the entry at index 0 is removed (`0x0045ADD0`,
@@ -330,31 +465,41 @@ impl NavigationState {
     /// and a looping list appends `head` again (`0x004A7FE0`, inlined at
     /// `0x004DA096..0x004DA0D8`).
     pub(crate) fn rotate_nav_list(&mut self, head: NavTargetRef, _: NameNote) {
-        if !self.nav_list.is_empty() {
-            self.nav_list.remove(0);
+        if !self.overflow.is_stored() {
+            return;
         }
-        if self.nav_list_loops {
-            self.nav_list.push(head);
+        let overflow = &mut *self.overflow;
+        if !overflow.nav_list.is_empty() {
+            overflow.nav_list.remove(0);
+        }
+        if overflow.nav_list_loops {
+            overflow.nav_list.push(head);
         }
     }
 
     /// The list's DynamicVectorClass Clear (vt+0xC): `0x004DA1C0` and its
     /// inlined copies. The loop flag stays.
     pub(crate) fn clear_nav_list(&mut self) {
-        self.nav_list.clear();
+        if self.overflow.is_stored() {
+            self.overflow.nav_list.clear();
+        }
     }
 
     /// Keep only the list entries `keep` accepts.
     pub(crate) fn retain_nav_list(&mut self, keep: impl FnMut(&NavTargetRef) -> bool) {
-        self.nav_list.retain(keep);
+        if self.overflow.is_stored() {
+            self.overflow.nav_list.retain(keep);
+        }
     }
 
     /// A fixture's navigation list and loop flag.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_nav_list_for_test(&mut self, nav_list: Vec<NavTargetRef>, loops: bool) {
         NameNote::fixture();
-        self.nav_list = nav_list;
-        self.nav_list_loops = loops;
+        if !nav_list.is_empty() || loops || self.overflow.is_stored() {
+            self.overflow.nav_list = nav_list;
+            self.overflow.nav_list_loops = loops;
+        }
     }
 
     /// A deferred class-setter call is owed; see the field.
@@ -374,12 +519,12 @@ impl NavigationState {
         self.pending_destination_setter = false;
     }
 
-    /// Whether a call is owed for `Simulation::complete_pending_order`.
+    /// Whether a call is owed for `crate::sim::movement::track_path::complete_pending_order`.
     pub(crate) fn destination_setter_owed(&self) -> bool {
         self.pending_destination_setter
     }
 
-    /// Take the owed call for `Simulation::complete_pending_order` to make.
+    /// Take the owed call for `crate::sim::movement::track_path::complete_pending_order` to make.
     pub(crate) fn take_destination_setter(&mut self) -> bool {
         std::mem::take(&mut self.pending_destination_setter)
     }
@@ -433,6 +578,7 @@ const TRACK_STOP_TARGET_FRACTION: crate::util::native_x87::NativeF64Bits =
 /// See walk_head_occupation.json destination rows, including actual Cell+4C.
 pub(crate) fn set_walk_destination_coord(
     entity: &mut GameEntity,
+    unit_death_counter: crate::sim::animation::UnitDeathCounter,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
@@ -444,7 +590,7 @@ pub(crate) fn set_walk_destination_coord(
     };
     // Both Move_To slots (Walk 75ACBD, Mech 5B008A) check EMP and the
     // two warp bytes. Only Mech checks the Foot's paralysis timer at 5B0099.
-    if entity.is_under_emp()
+    if entity.is_under_emp(unit_death_counter)
         || super::locomotor_owner::owner_is_warping(entity)
         || (kind == LocomotorKind::Mech && entity.parasite.is_paralyzed(binary_frame))
     {
@@ -661,7 +807,9 @@ pub(crate) fn building_dock_coordinate(
 pub(crate) fn nav_target_coordinate(
     target: NavTargetRef,
     requester: Option<u64>,
-    world: &crate::sim::world::Simulation,
+    entity_store: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: Option<(
         &crate::rules::ruleset::RuleSet,
@@ -680,14 +828,16 @@ pub(crate) fn nav_target_coordinate(
         }
         NavTargetRef::Object { id } => id,
     };
-    let entities = &world.substrate.entities;
+    let entities = entity_store;
     let Some(entity) = entities.get(id) else {
         // Terrain7F522C+4C is Object4104F0, which forwards virtual+48;
         // the requester does not alter its retained coordinate.
         let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         return super::ground_pose::target_get_coords(
             crate::sim::combat::TargetKind::Entity(id),
-            world,
+            entity_store,
+            voxel_anims,
+            terrain_objects,
             cells.as_ref(),
         )
         .ok_or_else(|| format!("NavCom coordinate target {id} disappeared"));
@@ -744,14 +894,42 @@ impl crate::sim::world::Simulation {
         requester: Option<u64>,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Result<DriveCoord, String> {
-        nav_target_coordinate(
+        navigation_target_coordinate(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
             target,
             requester,
-            self,
-            self.resolved_terrain.as_ref(),
-            Some((rules, &self.interner)),
+            rules,
         )
     }
+}
+
+/// Query the existing virtual+4C navigation owner with the actual requester.
+/// Unlike Object+48, a moving Foot can return its retained head or tube exit;
+/// Buildings retain their requester/type-dependent coordinate policy.
+/// Radar6567F4 passes a null requester before its own signed cell clamp.
+pub fn navigation_target_coordinate(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: NavTargetRef,
+    requester: Option<u64>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<DriveCoord, String> {
+    nav_target_coordinate(
+        target,
+        requester,
+        entities,
+        voxel_anims,
+        terrain_objects,
+        terrain,
+        Some((rules, interner)),
+    )
 }
 
 /// Cell callers of the shared non-null destination owner. Object callers
@@ -772,6 +950,7 @@ pub(crate) fn set_destination_internal_cell(
     );
     set_destination_internal_coord(
         entity,
+        crate::sim::animation::UnitDeathCounter::default(),
         NavTargetRef::cell(target.0, target.1),
         coord,
         resolved_terrain,
@@ -785,6 +964,7 @@ pub(crate) fn set_destination_internal_cell(
 /// Move_To still owes `Simulation::hover_move_to_path_step`.
 pub(crate) fn set_destination_internal_coord(
     entity: &mut GameEntity,
+    unit_death_counter: crate::sim::animation::UnitDeathCounter,
     target: NavTargetRef,
     coord: DriveCoord,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -818,9 +998,13 @@ pub(crate) fn set_destination_internal_coord(
         match super::hover::hover_move_to(entity, coord, resolved_terrain, binary_frame) {
             HoverMoveTo::PathStepOwed => return true,
             HoverMoveTo::Done => {}
-            HoverMoveTo::NotHover => {
-                set_walk_destination_coord(entity, coord, resolved_terrain, binary_frame)
-            }
+            HoverMoveTo::NotHover => set_walk_destination_coord(
+                entity,
+                unit_death_counter,
+                coord,
+                resolved_terrain,
+                binary_frame,
+            ),
         }
     }
     false
@@ -991,71 +1175,73 @@ fn ship_stop_moving(entity: &mut GameEntity) {
     // eventual zero, after the destination/head/path gates (track_turn).
 }
 
+/// FootClass::Set_Destination_Internal calls the installed ground
+/// locomotor's Move_To (0x004D965D). Hover's immediate path step belongs
+/// to that call, for both Infantry and Unit receivers: this answers
+/// whether it follows, and the caller runs it
+/// ([`Simulation::hover_move_to_path_step`]).
+#[must_use = "run the Hover path step when true (hover_move_to_path_step)"]
+pub(super) fn ground_foot_move_to(
+    entities: &mut EntityStore,
+    map: &WorldMap,
+    binary_frame: u32,
+    id: u64,
+    requested: NavTargetRef,
+    coord: DriveCoord,
+) -> bool {
+    let unit_death_counter = entities.unit_death_counter(id).unwrap_or_default();
+    let Some(actor) = entities.get_mut(id) else {
+        return false;
+    };
+    set_destination_internal_coord(
+        actor,
+        unit_death_counter,
+        requested,
+        coord,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+    )
+}
+
+/// Foot4D94B0 clears NavComAux before its three nonnull admission gates:
+/// a Magnetron-lifted object (`+0x6AD`), a passenger of an open transport
+/// (`+0x82`) and a bunkered vehicle (`+0x2E4`) take no destination. An
+/// admitted one lets go of any object it holds aloft (`0x004D9509`,
+/// [`crate::sim::world::Simulation::release_locomotor`]) before NavCom is
+/// written: this leaves the release as its last act
+/// ([`CallFollowUp::ReleaseLift`]), which the world caller makes when its
+/// call returns. Class
+/// preprocessing precedes this call; publication, locomotor dispatch and
+/// accepted timers follow it. Retained-particle cleanup still requires
+/// its missing native owner and is not implied here.
+pub(crate) fn begin_foot_destination(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    id: u64,
+    nonnull: bool,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let refused = nonnull
+        && (entity.lift.swap_active()
+            || entity.passenger_role().in_open_transport()
+            || entity.bunker.link().installed_in().is_some());
+    let holds = entity.lift.target().is_some();
+    entities.get_mut(id).unwrap().navigation.clear_nav_com_aux();
+    if refused {
+        return false;
+    }
+    // The release is the admission's last act: left for the world caller
+    // ([`CallFollowUp::ReleaseLift`]), which makes it when its
+    // call returns, before it writes NavCom.
+    if nonnull && holds {
+        call_follow_ups.push(CallFollowUp::ReleaseLift { id });
+    }
+    true
+}
+
 impl crate::sim::world::Simulation {
-    /// FootClass::Set_Destination_Internal calls the installed ground
-    /// locomotor's Move_To (0x004D965D). Hover's immediate path step belongs
-    /// to that call, for both Infantry and Unit receivers.
-    pub(super) fn ground_foot_move_to(
-        &mut self,
-        id: u64,
-        requested: NavTargetRef,
-        coord: DriveCoord,
-        rules: &crate::rules::ruleset::RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), crate::sim::world::FrameAdvanceError> {
-        if let Some(actor) = self.substrate.entities.get_mut(id)
-            && set_destination_internal_coord(
-                actor,
-                requested,
-                coord,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-            )
-        {
-            self.hover_move_to_path_step(id, rules, effects)?;
-        }
-        Ok(())
-    }
-
-    /// Foot4D94B0 clears NavComAux before its three nonnull admission gates:
-    /// a Magnetron-lifted object (`+0x6AD`), a passenger of an open transport
-    /// (`+0x82`) and a bunkered vehicle (`+0x2E4`) take no destination. An
-    /// admitted one lets go of any object it holds aloft (`0x004D9509`,
-    /// [`Self::release_locomotor`]) before NavCom is written. Class
-    /// preprocessing precedes this call; publication, locomotor dispatch and
-    /// accepted timers follow it. Retained-particle cleanup still requires
-    /// its missing native owner and is not implied here.
-    pub(crate) fn begin_foot_destination(
-        &mut self,
-        id: u64,
-        nonnull: bool,
-        rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let refused = nonnull
-            && (entity.lift.swap_active()
-                || entity.passenger_role().in_open_transport()
-                || entity.bunker.link().installed_in().is_some());
-        let holds = entity.lift.target().is_some();
-        self.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .navigation
-            .clear_nav_com_aux();
-        if refused {
-            return false;
-        }
-        if nonnull && holds {
-            self.release_locomotor(id, true, rules, registry, frame_effects);
-        }
-        true
-    }
-
     /// Foot's `Set_Destination` with a NULL target (`0x004D94B0`), where every
     /// class setter's null arm ends: Unit's at `0x0074314F`, Infantry's at
     /// `0x0051B1D2` and Aircraft's at once (`0x0041AA8B` -> `0x0041ADAC`).
@@ -1066,159 +1252,597 @@ impl crate::sim::world::Simulation {
     ///   (`+0xB4`) mission is Attack and which holds a TarCom (`+0x2B4`) skips
     ///   the locomotor Stop (`0x004D9672..0x004D969C`): its Fly flies on.
     /// - Otherwise the active locomotor's `Stop_Moving` runs (`0x004D96B9`,
-    ///   [`Self::locomotor_stop_moving`]) and NavCom is cleared again
-    ///   (`0x004D96BC`), so a re-target's NavCom does not survive.
+    ///   [`locomotor_stop_moving`]) and NavCom is cleared again
+    ///   (`0x004D96BC`), so a re-target's NavCom does not survive. A stop
+    ///   that left the world a follow-up leaves this clear and the timer
+    ///   tail behind it
+    ///   ([`CallFollowUp::FootNullTail`](crate::sim::world::CallFollowUp::FootNullTail)).
     /// - The timer tail (`0x004D96C2..0x004D9707`) follows either way.
     ///
     /// The caller's class prelude runs first.
+    #[cfg(test)]
     pub(crate) fn foot_null_destination(
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
-        use crate::sim::mission::{MissionId, MissionType};
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
+        foot_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+        )
+    }
+}
+
+/// Foot's `Set_Destination` with a NULL target (`0x004D94B0`), where every
+/// class setter's null arm ends: Unit's at `0x0074314F`, Infantry's at
+/// `0x0051B1D2` and Aircraft's at once (`0x0041AA8B` -> `0x0041ADAC`).
+/// - NavComAux (`0x004D94C7`) and NavCom (`0x004D9510`) clear.
+/// - A lifted object a Magnetron still holds loses both links and may end
+///   its lift (`0x004D9518..0x004D953F`, [`ObjectSubstrate::lifted_null_destination`](crate::sim::world::ObjectSubstrate::lifted_null_destination)).
+/// - An Aircraft (What_Am_I 2) whose current (`+0xAC`) or queued
+///   (`+0xB4`) mission is Attack and which holds a TarCom (`+0x2B4`) skips
+///   the locomotor Stop (`0x004D9672..0x004D969C`): its Fly flies on.
+/// - Otherwise the active locomotor's `Stop_Moving` runs (`0x004D96B9`,
+///   [`locomotor_stop_moving`]) and NavCom is cleared again
+///   (`0x004D96BC`), so a re-target's NavCom does not survive. A stop
+///   that left the world a follow-up leaves this clear and the timer
+///   tail behind it
+///   ([`CallFollowUp::FootNullTail`](crate::sim::world::CallFollowUp::FootNullTail)).
+/// - The timer tail (`0x004D96C2..0x004D9707`) follows either way.
+///
+/// The caller's class prelude runs first.
+pub(crate) fn foot_null_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    use crate::sim::mission::{MissionId, MissionType};
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    publish_null_nav_com(entity);
+    substrate.lifted_null_destination(id);
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let attack = MissionId::from_known(MissionType::Attack);
+    let attacking_aircraft = entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && (entity.mission.current() == attack || entity.mission.queued() == attack)
+        && entity.attack_target.target().is_some();
+    if !attacking_aircraft {
+        let left = substrate.call_follow_ups.len();
+        locomotor_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+        )
+        .unwrap_or_else(|cause| panic!("Foot null destination {id}: {cause}"));
+        if substrate.call_follow_ups.len() > left {
+            substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::FootNullTail { id });
             return;
-        };
-        publish_null_nav_com(entity);
-        self.substrate.lifted_null_destination(id);
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let attack = MissionId::from_known(MissionType::Attack);
-        let attacking_aircraft = entity.category()
-            == crate::map::entities::EntityCategory::Aircraft
-            && (entity.mission.current() == attack || entity.mission.queued() == attack)
-            && entity.attack_target.target().is_some();
-        if !attacking_aircraft {
-            self.locomotor_stop_moving(id, rules, registry, frame_effects)
-                .unwrap_or_else(|cause| panic!("Foot null destination {id}: {cause}"));
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                let note = entity.note_names();
-                entity.navigation.store_nav_com(None, note);
-            }
         }
-        let timing = super::DestinationTiming::from_rules(self.session.binary_frame(), rules);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            timing.accept(entity);
+        if let Some(entity) = substrate.entities.get_mut(id) {
+            let note = entity.note_names();
+            entity.navigation.store_nav_com(None, note);
         }
     }
+    let timing = super::DestinationTiming::from_rules(session.binary_frame(), rules);
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        timing.accept(entity);
+    }
+}
 
+impl crate::sim::world::Simulation {
     /// `Stop_Moving` (ILocomotion `+0x48`) of the owner's active locomotor, as
     /// Foot's null destination calls it (`0x004D96B9`) and as Foot's
     /// `Stop_Driver` is (`0x004D55C0`: the Unit and Aircraft vtable `+0x500`,
     /// and the tail of Infantry's `0x0051DAF0`):
     /// - Drive `0x004AFE00`, Ship `0x0069F510` and Hover `0x00516320`
     ///   ([`track_stop_moving`]);
-    /// - Walk `0x0075ADA0` (`Simulation::walk_stop_moving`);
-    /// - Jumpjet `0x0054B4D0` (`Simulation::jumpjet_stop_moving`), which
+    /// - Walk `0x0075ADA0` (`crate::sim::movement::walk_path::walk_stop_moving`);
+    /// - Jumpjet `0x0054B4D0` (`crate::sim::movement::jumpjet_movement::jumpjet_stop_moving`), which
     ///   re-targets a moving owner to the passable cell nearest it;
     /// - Teleport `0x00718230`
     ///   ([`teleport_stop_moving`](super::teleport_movement::teleport_stop_moving));
-    /// - Fly `0x004CCFD0` (`Simulation::fly_stop_moving`), which re-targets a
+    /// - Fly `0x004CCFD0` (`crate::sim::world::fly_orders::fly_stop_moving`), which re-targets a
     ///   moving aircraft through its own class setter;
     /// - Rocket `0x006633C0`, an empty body (`RET 4`);
-    /// - Tunnel `0x00728C00` (`Simulation::tunnel_stop_moving`), which
+    /// - Tunnel `0x00728C00` (`crate::sim::movement::tunnel_process::tunnel_stop_moving`), which
     ///   re-targets an owner travelling underground far from its destination.
     ///
-    /// The Jumpjet's needs the map and, for a failed search, the rules; the
-    /// Fly's needs the rules. A world without them leaves the owner as it
-    /// was.
+    /// The Jumpjet's needs the map and the Fly's the rules; a world without
+    /// them leaves the owner as it was. What the Fly, Jumpjet and Tunnel
+    /// stops do to damage or the aircraft setter they leave for the world
+    /// ([`CallFollowUp`](crate::sim::world::CallFollowUp)): the caller holding
+    /// the world applies it as its call returns.
+    #[cfg(test)]
     pub(crate) fn locomotor_stop_moving(
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
-        if let Some(cars) = self.train_cars_to_stop(id, rules) {
-            // A car normally has its follower byte set. A change of owner can
-            // clear it; that car then stops its own followers before itself.
-            // Use explicit frames so a long chain never consumes the call stack.
-            let mut pending = vec![(id, cars)];
-            let mut expanded = std::collections::BTreeSet::from([id]);
-            while let Some((engine, cars)) = pending.last_mut() {
-                if let Some(car) = cars.next(&self.substrate.entities) {
-                    if let Some(followers) = self.train_cars_to_stop(car, rules)
-                        && expanded.insert(car)
-                    {
-                        pending.push((car, followers));
-                    } else {
-                        self.stop_active_locomotor(car, rules, registry, frame_effects)?;
-                    }
+        locomotor_stop_moving(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+        )
+    }
+}
+
+/// `Stop_Moving` (ILocomotion `+0x48`) of the owner's active locomotor, as
+/// Foot's null destination calls it (`0x004D96B9`) and as Foot's
+/// `Stop_Driver` is (`0x004D55C0`: the Unit and Aircraft vtable `+0x500`,
+/// and the tail of Infantry's `0x0051DAF0`):
+/// - Drive `0x004AFE00`, Ship `0x0069F510` and Hover `0x00516320`
+///   ([`track_stop_moving`]);
+/// - Walk `0x0075ADA0` (`crate::sim::movement::walk_path::walk_stop_moving`);
+/// - Jumpjet `0x0054B4D0` (`crate::sim::movement::jumpjet_movement::jumpjet_stop_moving`), which
+///   re-targets a moving owner to the passable cell nearest it;
+/// - Teleport `0x00718230`
+///   ([`teleport_stop_moving`](super::teleport_movement::teleport_stop_moving));
+/// - Fly `0x004CCFD0` (`crate::sim::world::fly_orders::fly_stop_moving`), which re-targets a
+///   moving aircraft through its own class setter;
+/// - Rocket `0x006633C0`, an empty body (`RET 4`);
+/// - Tunnel `0x00728C00` (`crate::sim::movement::tunnel_process::tunnel_stop_moving`), which
+///   re-targets an owner travelling underground far from its destination.
+///
+/// The Jumpjet's needs the map and the Fly's the rules; a world without
+/// them leaves the owner as it was. What the Fly, Jumpjet and Tunnel
+/// stops do to damage or the aircraft setter they leave for the world
+/// ([`CallFollowUp`](crate::sim::world::CallFollowUp)): the caller holding
+/// the world applies it as its call returns.
+pub(crate) fn locomotor_stop_moving(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<(), String> {
+    if let Some(cars) = train_cars_to_stop(&substrate.entities, &*interner, id, rules) {
+        // A car normally has its follower byte set. A change of owner can
+        // clear it; that car then stops its own followers before itself.
+        // Use explicit frames so a long chain never consumes the call stack.
+        let mut pending = vec![(id, cars)];
+        let mut expanded = std::collections::BTreeSet::from([id]);
+        while let Some((engine, cars)) = pending.last_mut() {
+            if let Some(car) = cars.next(&substrate.entities) {
+                if let Some(followers) =
+                    train_cars_to_stop(&substrate.entities, &*interner, car, rules)
+                    && expanded.insert(car)
+                {
+                    pending.push((car, followers));
                 } else {
-                    self.stop_active_locomotor(*engine, rules, registry, frame_effects)?;
-                    pending.pop();
+                    stop_active_locomotor(
+                        playfield_bounds,
+                        playfield_size_height,
+                        object_placement_scope_depth,
+                        substrate,
+                        interner,
+                        terrain_objects,
+                        session,
+                        debug_tools,
+                        rng,
+                        fog,
+                        alliances,
+                        lifecycle_test_events,
+                        sounds,
+                        teams,
+                        houses,
+                        zone_grid,
+                        path_grid_slot,
+                        resolved_terrain,
+                        shared_cell_dummy,
+                        overlays,
+                        ares_firestorm,
+                        triggers,
+                        car,
+                        rules,
+                    )?;
                 }
+            } else {
+                stop_active_locomotor(
+                    playfield_bounds,
+                    playfield_size_height,
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    session,
+                    debug_tools,
+                    rng,
+                    fog,
+                    alliances,
+                    lifecycle_test_events,
+                    sounds,
+                    teams,
+                    houses,
+                    zone_grid,
+                    path_grid_slot,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlays,
+                    ares_firestorm,
+                    triggers,
+                    *engine,
+                    rules,
+                )?;
+                pending.pop();
             }
-            Ok(())
-        } else {
-            self.stop_active_locomotor(id, rules, registry, frame_effects)
-        }
-    }
-
-    /// Drive 4AFE0C..4AFE57 / Ship 69F51C..69F567: a nonzero committed
-    /// HeadToCoord, IsTrain and a clear Unit follower byte dispatch a Stop
-    /// through every linked car's currently installed locomotor.
-    fn train_cars_to_stop(
-        &self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<TrackFollowers> {
-        let unit = self.substrate.entities.get(id)?;
-        let first = unit.unit_follower()?;
-        if unit.is_unit_follower() || !self.object_type(unit.type_ref(), rules)?.is_train {
-            return None;
-        }
-        let locomotor = unit.locomotor.as_ref()?;
-        let family = TrackFamily::from_kind(locomotor.active_kind())?;
-        let head = locomotor.track_head(family)?;
-        (head.x != 0 || head.y != 0 || head.z != 0).then(|| TrackFollowers::new(id, first))
-    }
-
-    fn stop_active_locomotor(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return Ok(());
-        };
-        let Some(kind) = entity.locomotor.as_ref().map(|loco| loco.active_kind()) else {
-            return Ok(());
-        };
-        match kind {
-            LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover => {
-                track_stop_moving(entity);
-            }
-            LocomotorKind::Walk | LocomotorKind::Mech => {
-                self.walk_stop_moving(id, rules, frame_effects)?
-            }
-            LocomotorKind::Jumpjet => {
-                if !self.jumpjet_stop_moving(id, rules, registry, frame_effects) {
-                    log::debug!("Jumpjet {id} Stop_Moving lacks the map or rules");
-                }
-            }
-            LocomotorKind::Teleport => super::teleport_movement::teleport_stop_moving(entity),
-            LocomotorKind::Fly => {
-                if !self.fly_stop_moving(id, rules, registry, frame_effects) {
-                    log::debug!("Fly {id} Stop_Moving lacks the rules");
-                }
-            }
-            LocomotorKind::Rocket => {}
-            LocomotorKind::Tunnel => self.tunnel_stop_moving(id, rules, registry, frame_effects),
         }
         Ok(())
+    } else {
+        stop_active_locomotor(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+        )
     }
+}
+
+/// Drive 4AFE0C..4AFE57 / Ship 69F51C..69F567: a nonzero committed
+/// HeadToCoord, IsTrain and a clear Unit follower byte dispatch a Stop
+/// through every linked car's currently installed locomotor.
+fn train_cars_to_stop(
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<TrackFollowers> {
+    let unit = entities.get(id)?;
+    let first = unit.unit_follower()?;
+    if unit.is_unit_follower() || !interner.object_type(unit.type_ref(), rules)?.is_train {
+        return None;
+    }
+    let locomotor = unit.locomotor.as_ref()?;
+    let family = TrackFamily::from_kind(locomotor.active_kind())?;
+    let head = locomotor.track_head(family)?;
+    (head.x != 0 || head.y != 0 || head.z != 0).then(|| TrackFollowers::new(id, first))
+}
+
+fn stop_active_locomotor(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<(), String> {
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return Ok(());
+    };
+    let Some(kind) = entity.locomotor.as_ref().map(|loco| loco.active_kind()) else {
+        return Ok(());
+    };
+    match kind {
+        LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover => {
+            track_stop_moving(entity);
+        }
+        LocomotorKind::Walk | LocomotorKind::Mech => walk_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+        )?,
+        LocomotorKind::Jumpjet => {
+            if !jumpjet_stop_moving(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                &*interner,
+                terrain_objects,
+                rng,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                overlays,
+                session.binary_frame(),
+                id,
+                rules,
+            ) {
+                log::debug!("Jumpjet {id} Stop_Moving lacks the map or rules");
+            }
+        }
+        LocomotorKind::Teleport => super::teleport_movement::teleport_stop_moving(entity),
+        LocomotorKind::Fly => {
+            if !fly_stop_moving(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                &substrate.occupancy,
+                &substrate.raw_cell_occupation,
+                &substrate.entities,
+                &mut substrate.call_follow_ups,
+                &substrate.voxel_anims,
+                &*interner,
+                terrain_objects,
+                session,
+                rng,
+                lifecycle_test_events,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot.as_deref(),
+                resolved_terrain.as_ref(),
+                overlays,
+                id,
+                rules,
+            ) {
+                log::debug!("Fly {id} Stop_Moving lacks the rules");
+            }
+        }
+        LocomotorKind::Rocket => {}
+        LocomotorKind::Tunnel => tunnel_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            terrain_objects,
+            zone_grid,
+            path_grid_slot.as_deref(),
+            resolved_terrain.as_ref(),
+            overlays,
+            session.binary_frame(),
+            id,
+        ),
+    }
+    Ok(())
 }
 
 #[cfg(all(test, tests_sim_movement))]
 #[path = "track_destination_tests.rs"]
 mod native_destination_tests;
+
+#[cfg(all(test, tests_sim_movement))]
+mod nav_overflow_tests {
+    use super::*;
+
+    #[test]
+    fn sparse_nav_overflow_preserves_wire_layout_and_allocation_discipline() {
+        let mut nav = NavigationState::default();
+        assert!(!nav.overflow.is_stored());
+        assert_eq!(nav.nav_com_aux(), None);
+        assert_eq!(nav.suspended_nav_com(), None);
+        assert!(nav.nav_queue().is_empty());
+        assert!(nav.nav_list().is_empty());
+        assert!(!nav.nav_list_loops());
+
+        // Reading/clearing default fields never allocates overflow.
+        nav.clear_nav_queue();
+        nav.clear_nav_list();
+        nav.retain_nav_list(|_| true);
+        assert!(!nav.overflow.is_stored());
+
+        // Wire round-trip of default state preserves exact field names and stays unallocated.
+        let json = serde_json::to_value(&nav).unwrap();
+        assert!(json.get("nav_com_aux").is_some());
+        assert!(json.get("suspended_nav_com").is_some());
+        assert!(json.get("nav_queue").is_some());
+        assert!(json.get("nav_list").is_some());
+        assert!(json.get("nav_list_loops").is_some());
+        let restored_default: NavigationState = serde_json::from_value(json).unwrap();
+        assert!(!restored_default.overflow.is_stored());
+        assert_eq!(restored_default, nav);
+
+        // Populated overflow survives binary and JSON round-trips.
+        nav.set_nav_com_aux_for_test(Some(NavTargetRef::cell(3, 4)));
+        nav.set_suspended_nav_com_for_test(Some(NavTargetRef::object(77)));
+        nav.set_nav_queue_for_test(vec![NavTargetRef::cell(8, 9)]);
+        nav.set_nav_list_for_test(vec![NavTargetRef::cell(10, 11)], true);
+        assert!(nav.overflow.is_stored());
+
+        let bytes = crate::util::save_codec::serialize(&nav).unwrap();
+        let restored: NavigationState = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(restored.overflow.is_stored());
+        assert_eq!(restored, nav);
+
+        // `rotate_nav_list` loops cleanly when stored, and is a no-op without
+        // allocating when unallocated; `suspend_nav_com` with no nav_com never allocates.
+        let mut looping = nav.clone();
+        looping.set_nav_list_for_test(
+            vec![NavTargetRef::cell(1, 2), NavTargetRef::cell(3, 4)],
+            true,
+        );
+        looping.rotate_nav_list(NavTargetRef::cell(1, 2), NameNote::fixture());
+        assert_eq!(
+            looping.nav_list(),
+            &[NavTargetRef::cell(3, 4), NavTargetRef::cell(1, 2)]
+        );
+        let mut empty = NavigationState::default();
+        empty.rotate_nav_list(NavTargetRef::cell(1, 2), NameNote::fixture());
+        empty.suspend_nav_com();
+        assert!(!empty.overflow.is_stored());
+
+        // Clearing all overflow fields back to default compares and hashes equal
+        // to an unallocated NavigationState and deserializes unallocated.
+        let mut cleared = nav;
+        cleared.set_nav_com_aux_for_test(None);
+        cleared.clear_suspended_nav_com();
+        cleared.clear_nav_queue();
+        cleared.set_nav_list_for_test(Vec::new(), false);
+        assert_eq!(cleared, NavigationState::default());
+        let hash_of = |value: &NavigationState| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash_of(&cleared), hash_of(&NavigationState::default()));
+        let cleared_bytes = crate::util::save_codec::serialize(&cleared).unwrap();
+        let cleared_restored: NavigationState =
+            crate::util::save_codec::deserialize(&cleared_bytes).unwrap();
+        assert!(!cleared_restored.overflow.is_stored());
+        assert_eq!(cleared_restored, NavigationState::default());
+    }
+}
 
 /// Stop4AFEA4/69F5B4 always spills the selected value. TEST AH,1 keeps
 /// Less/Unordered, and Equal/Greater selects the promoted-float floor.

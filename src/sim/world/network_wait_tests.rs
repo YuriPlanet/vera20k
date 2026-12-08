@@ -3,6 +3,10 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::GameSpeedRecord;
 use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::command_schedule::admit_native_command_record;
+use crate::sim::world::master_frame::pending_network_interruption;
+use crate::sim::world::master_frame::pending_network_wait;
+use crate::sim::world::sim_map_services::ready_outcome_for_owner;
 use crate::sim::world::{FrameEffects, NetworkCommandBoundary, NetworkCommandError, TickLane};
 
 struct Boundary {
@@ -50,17 +54,20 @@ fn world() -> Simulation {
         .register(HouseState::new(owner, 0, None, true, 0, 10));
     sim.session.set_game_mode(ScenarioGameMode::Lan);
     sim.session.game_options_mut_for_test().game_speed = 3;
-    assert!(
-        sim.admit_native_command_record(
-            GameSpeedRecord {
-                house_id: 0,
-                frame: 0,
-                speed: 4
-            }
-            .encode()
-            .unwrap()
-        )
-    );
+    assert!(admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        GameSpeedRecord {
+            house_id: 0,
+            frame: 0,
+            speed: 4
+        }
+        .encode()
+        .unwrap()
+    ));
     sim
 }
 
@@ -131,7 +138,7 @@ fn repeated_network_waits_resume_only_dispatch_and_commit_after_one_logic_visit(
     assert_eq!(third.take_admitted_commands().len(), 1);
     assert_eq!(boundary.checksums, 1);
     assert_eq!(boundary.visits, 3);
-    assert!(!sim.pending_network_wait());
+    assert!(!pending_network_wait(&sim.frame_continuation));
     assert!(
         sim.resume_network_wait(
             RuleSet::empty_for_test(),
@@ -167,7 +174,15 @@ fn natural_outcome_waits_for_terminal_network_dispatch_and_score_snapshot() {
     assert!(waiting.network_waiting);
     assert!(sim.session.outcome_request().is_some());
     assert!(sim.terminal_score_snapshot().is_none());
-    assert!(sim.ready_outcome_for_owner(owner).is_none());
+    assert!(
+        ready_outcome_for_owner(
+            &sim.session,
+            &sim.houses,
+            sim.frame_continuation.as_ref(),
+            owner
+        )
+        .is_none()
+    );
     assert_eq!(sim.session.game_options().game_speed, 3);
     let rng_before_score = sim.scenario_rng.state();
 
@@ -187,7 +202,14 @@ fn natural_outcome_waits_for_terminal_network_dispatch_and_score_snapshot() {
     assert_eq!(sim.terminal_score_snapshot().unwrap().rows.len(), 1);
     assert_ne!(sim.scenario_rng.state(), rng_before_score);
     assert_eq!(
-        sim.ready_outcome_for_owner(owner).unwrap().kind,
+        ready_outcome_for_owner(
+            &sim.session,
+            &sim.houses,
+            sim.frame_continuation.as_ref(),
+            owner
+        )
+        .unwrap()
+        .kind,
         crate::sim::house_state::HouseOutcomeKind::Victory
     );
     assert_eq!(boundary.checksums, 1);
@@ -202,7 +224,7 @@ fn skipped_network_dispatch_commits_without_consuming_or_retiring_dolist() {
         wait_visits: 0,
         skip: true,
     };
-    let before = (*sim.pending_commands).clone();
+    let before = sim.pending_commands.clone();
     let output = sim
         .advance_app_frame(
             &[],
@@ -215,7 +237,7 @@ fn skipped_network_dispatch_commits_without_consuming_or_retiring_dolist() {
     assert!(output.tick.frame_committed);
     assert_eq!(output.tick.executed_commands, 0);
     assert_eq!(sim.session.game_options().game_speed, 3);
-    assert_eq!(*sim.pending_commands, before);
+    assert_eq!(sim.pending_commands, before);
     assert_eq!(boundary.checksums, 1);
 }
 
@@ -240,7 +262,7 @@ fn fatal_receive_failure_suspends_before_dispatch_and_acknowledges_only_frame_ta
         }
     }
     let mut sim = world();
-    let before = (*sim.pending_commands).clone();
+    let before = sim.pending_commands.clone();
     let output = sim
         .advance_app_frame(
             &[],
@@ -252,9 +274,9 @@ fn fatal_receive_failure_suspends_before_dispatch_and_acknowledges_only_frame_ta
         .unwrap();
     assert!(!output.tick.frame_committed);
     assert!(!output.network_waiting);
-    assert_eq!(*sim.pending_commands, before);
+    assert_eq!(sim.pending_commands, before);
     assert_eq!(
-        sim.pending_network_interruption(),
+        pending_network_interruption(sim.frame_continuation.as_ref()),
         Some(crate::sim::world::NetworkInterruption::QueueFull)
     );
     let bytes = serde_json::to_vec(&sim).unwrap();
@@ -265,8 +287,8 @@ fn fatal_receive_failure_suspends_before_dispatch_and_acknowledges_only_frame_ta
     assert!(output.tick.frame_committed);
     assert_eq!(sim.session.binary_frame(), 1);
     assert_eq!(sim.session.game_options().game_speed, 3);
-    assert_eq!(*sim.pending_commands, before);
-    assert!(sim.pending_network_interruption().is_none());
+    assert_eq!(sim.pending_commands, before);
+    assert!(pending_network_interruption(sim.frame_continuation.as_ref()).is_none());
     assert!(
         sim.resume_after_network_failure(RuleSet::empty_for_test(), &mut FrameEffects::empty())
             .is_err()
@@ -299,8 +321,8 @@ fn external_wait_timeout_or_quit_resumes_the_same_tail_without_dispatch() {
                     crate::sim::world::NetworkInterruption::ConnectionFailed
                 )
             );
-            assert!(!sim.pending_network_wait());
-            assert!(sim.pending_network_interruption().is_some());
+            assert!(!pending_network_wait(&sim.frame_continuation));
+            assert!(pending_network_interruption(sim.frame_continuation.as_ref()).is_some());
             sim.resume_after_network_failure(RuleSet::empty_for_test(), &mut FrameEffects::empty())
                 .unwrap()
         } else {

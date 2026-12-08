@@ -6,7 +6,7 @@ use super::*;
 use serde_json::Value;
 use std::sync::OnceLock;
 
-pub(crate) fn native() -> &'static Value {
+pub fn native() -> &'static Value {
     static FIXTURE: OnceLock<Value> = OnceLock::new();
     FIXTURE.get_or_init(|| {
         serde_json::from_str(crate::test_fixture::text(
@@ -16,7 +16,7 @@ pub(crate) fn native() -> &'static Value {
     })
 }
 
-pub(crate) fn control(label: &str) -> &'static Value {
+pub fn control(label: &str) -> &'static Value {
     native()["audio_core_controls"]["controls"]
         .as_array()
         .unwrap()

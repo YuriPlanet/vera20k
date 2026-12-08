@@ -28,7 +28,7 @@ impl SlaveDepositQuery<'_> {
         let master = self.entities.get(slave)?.seldom.slave.owner()?;
         self.entities
             .get(master)?
-            .slave_manager
+            .slave_manager()
             .is_some()
             .then_some(master)
     }
@@ -76,8 +76,7 @@ impl SlaveDepositQuery<'_> {
         //6B09E0 only touches the manager list after geometry has matched.
         matched
             && owner
-                .slave_manager
-                .as_ref()
+                .slave_manager()
                 .is_some_and(|manager| manager.holds(slave))
     }
 

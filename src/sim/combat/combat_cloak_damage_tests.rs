@@ -70,7 +70,7 @@ fn store(attacker_type: &str, attacker_owner: &str) -> EntityStore {
     let mut victim = live(GameEntity::test_default(2, "DLPH", "Soviet", 11, 10));
     let mut cloak = CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
-    victim.cloak = Some(Box::new(cloak));
+    victim.install_cloak(Some(Box::new(cloak)));
     store.insert(victim);
     store
 }
@@ -149,7 +149,7 @@ fn hit_records(
 
     let victim = entities.get(2).expect("victim survives the fixture");
     Landed {
-        cloak_state: victim.cloak.as_ref().map_or(-1, |cloak| cloak.state()),
+        cloak_state: victim.cloak().map_or(-1, |cloak| cloak.state()),
         sounds: collected,
         victim_hp: victim.health.current(),
     }

@@ -9,12 +9,12 @@ ra2_dir = "C:/Westwood/RA2"
 # Relative paths are resolved beside this config file, outside the game folder.
 # settings_dir = "."
 # Optional mod to play with: the name of a folder in VERA20k's Mods folder,
-# read on top of the game folder (docs/modding.md). Without it, the original game.
+# read on top of the game folder (docs/en/modding.md). Without it, the original game.
 # The game's Mods menu writes this line.
 # mod = "MyMod"
 
 [ini]
-# Host root-file overrides (docs/ini-roots.md). A selected mod can declare its
+# Host root-file overrides (docs/en/ini-roots.md). A selected mod can declare its
 # own files and archive names in mod.ini without changing this configuration.
 # Default yr preserves Yuri's Revenge; auto requires its complete root triplet.
 profile = "yr" # yr | auto | custom

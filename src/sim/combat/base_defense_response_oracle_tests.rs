@@ -133,18 +133,21 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 0,
                 category != EntityCategory::Infantry,
             );
-            actor
-                .passive_scan
-                .set_passively_acquired_target_for_test(true);
             if category == EntityCategory::Infantry {
                 actor.mission_leaf.set_infantry_doing_verified(-1).unwrap();
             }
+            let actor_id = actor.stable_id();
             sim.substrate.entities.insert(actor);
+            sim.substrate
+                .entities
+                .passive_scan_mut_for_test(actor_id)
+                .unwrap()
+                .set_passively_acquired_target_for_test(true);
         }
         for label in input["base_defense_team"].as_array().into_iter().flatten() {
             install_supplied_base_defense_team(&mut sim, ids[label.as_str().unwrap()]);
         }
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         assert_eq!(
             sim.scenario_rng.native_state_hex(),
             row["rng_before"],
@@ -164,8 +167,26 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 })
                 .collect(),
         };
-        let (assigned, draws) =
-            trace_draws(|| selection.dispatch(&mut sim, &rules, ids["victim"], ids["attacker"]));
+        let (assigned, draws) = trace_draws(|| {
+            let assigned = selection.dispatch(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &rules,
+                ids["victim"],
+                ids["attacker"],
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
+            assigned
+        });
         assert_eq!(assigned, signed(&row["assigned"]), "{name}");
         assert_eq!(
             sim.scenario_rng.native_state_hex(),
@@ -216,7 +237,11 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 "{name}:{label}"
             );
             assert_eq!(
-                actor.passive_scan.acquired(),
+                sim.substrate
+                    .entities
+                    .passive_scan(actor.stable_id())
+                    .unwrap()
+                    .acquired(),
                 state["passive"] != 0,
                 "{name}:{label}"
             );
