@@ -740,3 +740,38 @@ fn saved_variant_beyond_registered_files_restores_with_first_file() {
     grid.bind_saved_damaged_radar(&catalog)
         .expect("the saved baseline binds");
 }
+
+#[test]
+fn recalc_resident_bridge_cell_is_noop_matches_fixed_point_and_clone() {
+    let mut grid = bridge_constructor_terrain();
+    let registry = OverlayTypeRegistry::empty();
+    let overlay = FinalizedOverlayCell::default();
+    let interior = grid.index(16, 16).unwrap();
+    let edge = grid.index(12, 12).unwrap();
+
+    // Edge of allocated 12..=20 diamond touches shared_cell_dummy: never clean.
+    assert!(
+        !grid.recalc_resident_bridge_cell_is_noop(edge, overlay, &registry, None),
+        "edge cell touching shared_cell_dummy must not report recalc no-op"
+    );
+
+    // Reconcile interior cell once; afterwards read-only check must report no-op,
+    // remain identical across Clone (where transient memo resets), and flip to
+    // false if the cell diverges from its reconciled state.
+    grid.recalc_resident_bridge_cell(interior, overlay, -1, &registry, None)
+        .expect("reconcile interior cell");
+    assert!(
+        grid.recalc_resident_bridge_cell_is_noop(interior, overlay, &registry, None),
+        "reconciled interior cell must report recalc no-op"
+    );
+    let cloned = grid.clone();
+    assert!(
+        cloned.recalc_resident_bridge_cell_is_noop(interior, overlay, &registry, None),
+        "clone with cold TrackRecalcClean must return identical read-only no-op answer"
+    );
+    grid.cells[interior].slope_type = 5;
+    assert!(
+        !grid.recalc_resident_bridge_cell_is_noop(interior, overlay, &registry, None),
+        "mutated cell must immediately report recalc needed"
+    );
+}

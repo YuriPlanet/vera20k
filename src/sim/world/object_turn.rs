@@ -2185,6 +2185,10 @@ impl Simulation {
                                 &self.trigger_runtime,
                                 &self.ext_modules,
                             ),
+                            module_path_found_active: self
+                                .trigger_runtime
+                                .module_decides(vera20k_wasm_ext::decide::EVENT_PATH_FOUND),
+                            structure_navigation_cells: &self.map.structure_navigation_cells,
                             rules,
                             dummy: &dummy,
                         };
@@ -2194,6 +2198,7 @@ impl Simulation {
                     let (mut admitted, deferred) =
                         movement::parallel_pass::apply_pure_movement_batch(
                             &mut self.substrate.entities,
+                            &mut self.substrate.occupancy,
                             &mut self.substrate.raw_cell_occupation,
                             &mut self.path_batch,
                             &mut self.idle_sleep.locomotor,
