@@ -73,6 +73,7 @@ pub(super) struct Phase1WorldInvalidation {
     pub(super) bridge_state_changed: bool,
     pub(super) building_entries_changed: bool,
     pub(super) destroyed_structure: bool,
+    pub(super) zone_grid_changed: bool,
     pub(super) house_heal_due: bool,
     pub(super) firestorm_active: bool,
 }
@@ -175,6 +176,10 @@ pub(super) enum PreMovePlan {
         due_handler: SteadyHandler,
         /// Dependency bitmask (`DEP_*`) for narrowed Phase 1 world invalidation.
         plan_deps: u8,
+        /// Entity attack target read while planning this steady Foot (even on
+        /// non-dispatch frames, where `steady_visit_acts` checked illegal /
+        /// allied / reach drops against it).
+        watch_target_id: Option<u64>,
         /// Its passive block is due and its scan finds nothing
         /// ([`passive_scan_finds_nothing`]): the commit takes the pass's
         /// answer, stamps, draws the jitter after any cadence and arms the
@@ -195,6 +200,14 @@ pub(super) fn compute_pre_move_batch(
     let serial_scan = serial_passive_scan();
     let counted_recover = super::steady_ai::counted_recover();
     let target_check = super::steady_ai::planned_target_check();
+    #[cfg(test)]
+    let observe_fire_visit = crate::sim::combat::receiver_fixture::is_observing_fire_visit();
+    #[cfg(not(test))]
+    let observe_fire_visit = false;
+    #[cfg(test)]
+    let approach_oracle_active = crate::sim::movement::approach_oracle_seam::has_approach_returns();
+    #[cfg(not(test))]
+    let approach_oracle_active = false;
     crate::sim::parallel::map(logic_ids, |&stable_id| {
         let (plan, stamped) = view.dummy.detached_stamps(|| {
             compute_pre_move_one(
@@ -204,12 +217,15 @@ pub(super) fn compute_pre_move_batch(
                 serial_scan,
                 counted_recover,
                 target_check,
+                observe_fire_visit,
+                approach_oracle_active,
             )
         });
         if stamped { PreMovePlan::Deferred } else { plan }
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_pre_move_one(
     view: &PreMoveView<'_>,
     stable_id: u64,
@@ -217,6 +233,8 @@ fn compute_pre_move_one(
     serial_scan: bool,
     counted_recover: bool,
     target_check: bool,
+    observe_fire_visit: bool,
+    approach_oracle_active: bool,
 ) -> PreMovePlan {
     let Some(slot) = view.entities.slot_of(stable_id) else {
         return PreMovePlan::NonEntity;
@@ -363,6 +381,8 @@ fn compute_pre_move_one(
             object,
             stable_id,
             view.rules,
+            observe_fire_visit,
+            approach_oracle_active,
         ) else {
             return PreMovePlan::Deferred;
         };
@@ -488,7 +508,12 @@ fn compute_pre_move_one(
         .estimated_health_at(slot)
         .recovers(actual_health, frame);
     let recover_health = recovers.then_some(actual_health);
-    let has_target = entity.attack_target.target().is_some();
+    let attack_target = entity.attack_target.target();
+    let has_target = attack_target.is_some();
+    let watch_target_id = match attack_target {
+        Some(crate::sim::combat::TargetKind::Entity(tid)) => Some(tid),
+        _ => None,
+    };
     let target_check_counted = super::techno_ai::illegal_target_drop_frame(frame) && has_target;
     let object_strength = cached_object
         .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
@@ -522,6 +547,7 @@ fn compute_pre_move_one(
         gattling,
         due_handler,
         plan_deps,
+        watch_target_id,
         passive_scan,
     }
 }
@@ -679,6 +705,7 @@ pub(super) fn try_commit_pure_steady_foot(
     recover_health: Option<i32>,
     target_check_counted: bool,
     plan_deps: u8,
+    watch_target_id: Option<u64>,
     body_frame_before_process: Option<u32>,
     turn: Option<SteadyTurnCommit<'_>>,
 ) -> Option<MoveCandidate> {
@@ -692,6 +719,9 @@ pub(super) fn try_commit_pure_steady_foot(
         && (plan_deps & (DEP_HAS_TARGET | DEP_HAS_QUEUED | DEP_HURT)) != 0)
         || (invalidation.bridge_state_changed
             && (plan_deps & (DEP_ON_BRIDGE | DEP_HAS_TARGET | DEP_HAS_QUEUED)) != 0)
+        || ((invalidation.building_entries_changed || invalidation.destroyed_structure)
+            && (plan_deps & DEP_HAS_QUEUED) != 0)
+        || (invalidation.zone_grid_changed && (plan_deps & DEP_HAS_TARGET) != 0)
         || (invalidation.house_heal_due
             && (invalidation.building_entries_changed || invalidation.destroyed_structure)
             && (plan_deps & DEP_HURT) != 0);
@@ -742,25 +772,38 @@ pub(super) fn try_commit_pure_steady_foot(
     if !entities.is_steady_at(actual_slot) {
         return None;
     }
+    if let Some(tid) = watch_target_id
+        && (entities.written_this_pass(tid) || !entities.contains(tid))
+    {
+        return None;
+    }
     if let Some(turn_ref) = turn.as_ref() {
-        let (target_id, reads_approach) = match turn_ref.due_handler {
-            SteadyHandler::None => (None, false),
-            SteadyHandler::FixedDelay { target_id, .. } => (target_id, false),
+        let (target_id, nav_id, reads_approach) = match turn_ref.due_handler {
+            SteadyHandler::None => (None, None, false),
+            SteadyHandler::FixedDelay { target_id, .. } => (target_id, None, false),
             SteadyHandler::Cadence {
                 target_id,
+                nav_id,
                 reads_approach,
                 ..
-            } => (target_id, reads_approach),
+            } => (target_id, nav_id, reads_approach),
         };
         if reads_approach
             && (invalidation.building_entries_changed
                 || invalidation.destroyed_structure
-                || invalidation.bridge_state_changed)
+                || invalidation.bridge_state_changed
+                || invalidation.zone_grid_changed)
         {
             return None;
         }
         if let Some(tid) = target_id
+            && watch_target_id != Some(tid)
             && (entities.written_this_pass(tid) || !entities.contains(tid))
+        {
+            return None;
+        }
+        if let Some(nid) = nav_id
+            && (entities.written_this_pass(nid) || !entities.contains(nid))
         {
             return None;
         }
@@ -1088,6 +1131,7 @@ mod tests {
             gattling: false,
             due_handler: SteadyHandler::None,
             plan_deps,
+            watch_target_id,
             passive_scan: false,
         } = plans[0]
         else {
@@ -1115,6 +1159,7 @@ mod tests {
             recover_health,
             target_check_counted,
             plan_deps,
+            watch_target_id,
             body_frame_before_process,
             None,
         )
@@ -1183,6 +1228,7 @@ mod tests {
                 None,
                 false,
                 0,
+                None,
                 Some(0),
                 None,
             )
@@ -1472,6 +1518,7 @@ mod tests {
                 None,
                 false,
                 0,
+                None,
                 Some(0),
                 None,
             )
@@ -1507,6 +1554,7 @@ mod tests {
             bridge_state_changed: true,
             building_entries_changed: true,
             destroyed_structure: true,
+            zone_grid_changed: true,
             house_heal_due: true,
             firestorm_active: false,
         };
@@ -1525,6 +1573,7 @@ mod tests {
             None,
             false,
             0,
+            None,
             Some(0),
             None,
         );
@@ -1551,12 +1600,137 @@ mod tests {
             None,
             false,
             DEP_HAS_TARGET,
+            None,
             Some(0),
             None,
         );
         assert!(
             rejected.is_none(),
             "DEP_HAS_TARGET must fall back when ownership changed"
+        );
+        // `DEP_HAS_QUEUED` falls back on building/structure changes (weapons-factory hold).
+        assert!(
+            try_commit_pure_steady_foot(
+                &mut sim.substrate.entities,
+                &sim.bombs,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                Phase1WorldInvalidation {
+                    destroyed_structure: true,
+                    ..Phase1WorldInvalidation::default()
+                },
+                None,
+                tank,
+                slot,
+                false,
+                false,
+                None,
+                false,
+                DEP_HAS_QUEUED,
+                None,
+                Some(0),
+                None,
+            )
+            .is_none(),
+            "DEP_HAS_QUEUED must fall back when a structure is destroyed"
+        );
+        // `DEP_HAS_TARGET` falls back when `zone_grid_changed` or when `watch_target_id`
+        // was written earlier in Phase 1 (even on non-dispatch frames).
+        assert!(
+            try_commit_pure_steady_foot(
+                &mut sim.substrate.entities,
+                &sim.bombs,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                Phase1WorldInvalidation {
+                    zone_grid_changed: true,
+                    ..Phase1WorldInvalidation::default()
+                },
+                None,
+                tank,
+                slot,
+                false,
+                false,
+                None,
+                false,
+                DEP_HAS_TARGET,
+                None,
+                Some(0),
+                None,
+            )
+            .is_none(),
+            "DEP_HAS_TARGET must fall back when zone_grid changed"
+        );
+        let foe = sim
+            .spawn_object("MTNK", "Russians", 14, 12, 0, &rules)
+            .expect("spawn foe");
+        let nav_ent = sim
+            .spawn_object("MTNK", "Americans", 16, 12, 0, &rules)
+            .expect("spawn nav entity");
+        sim.substrate.entities.begin_pass();
+        let _ = sim.substrate.entities.get_mut(foe);
+        assert!(
+            try_commit_pure_steady_foot(
+                &mut sim.substrate.entities,
+                &sim.bombs,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                Phase1WorldInvalidation::default(),
+                None,
+                tank,
+                slot,
+                false,
+                false,
+                None,
+                false,
+                DEP_HAS_TARGET,
+                Some(foe),
+                Some(0),
+                None,
+            )
+            .is_none(),
+            "watch_target_id mutated earlier in Phase 1 must fall back even with SteadyHandler::None"
+        );
+        // `SteadyHandler::Cadence` with `nav_id != target_id` falls back when `nav_id` is written.
+        sim.substrate.entities.begin_pass();
+        let _ = sim.substrate.entities.get_mut(nav_ent);
+        assert!(
+            try_commit_pure_steady_foot(
+                &mut sim.substrate.entities,
+                &sim.bombs,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                Phase1WorldInvalidation::default(),
+                None,
+                tank,
+                slot,
+                false,
+                false,
+                None,
+                false,
+                DEP_HAS_TARGET,
+                Some(foe),
+                Some(0),
+                Some(SteadyTurnCommit {
+                    scenario_rng: &mut sim.scenario_rng,
+                    turn_streams: true,
+                    rules: &rules,
+                    due_handler: SteadyHandler::Cadence {
+                        mission: crate::sim::mission::MissionType::Attack,
+                        half_cadence: false,
+                        target_id: Some(foe),
+                        nav_id: Some(nav_ent),
+                        reads_approach: true,
+                    },
+                    passive_scan: None,
+                }),
+            )
+            .is_none(),
+            "SteadyHandler::Cadence nav_id mutated earlier in Phase 1 must fall back"
         );
     }
 
@@ -1659,6 +1833,142 @@ mod tests {
         assert!(
             sim_par.steady_move_handlers() > 0,
             "pure steady Guard/Attack handlers must commit during skirmish frames"
+        );
+    }
+
+    #[test]
+    fn phobos_shield_autodeath_and_ares_firestorm_wall_stay_awake_under_idle_sleep() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[General]\nAres=yes\n\
+             [Guard]\nRate=.010\n\
+             [ShieldTypes]\n0=TestShield\n\
+             [TestShield]\nStrength=100\nInitialStrength=50\nArmor=none\nSelfHealing=10\nSelfHealing.Rate=0.01\n\
+             [BuildingTypes]\n0=GAPOWR\n1=SHLD\n2=ADTH\n3=FWALL\n\
+             [GAPOWR]\nStrength=750\nPower=200\nHasStupidGuardMode=yes\n\
+             [SHLD]\nStrength=400\nHasStupidGuardMode=yes\nShieldType=TestShield\n\
+             [ADTH]\nStrength=400\nHasStupidGuardMode=yes\nAutoDeath.Behavior=kill\nAutoDeath.AfterDelay=5\n\
+             [FWALL]\nStrength=100\nFoundation=1x1\nHasStupidGuardMode=yes\nFirestorm.Wall=yes\n",
+        ))
+        .expect("parse phobos/ares sleep rules");
+        assert!(rules.ares());
+        assert!(
+            rules
+                .object("FWALL")
+                .is_some_and(|o| o.building_type_ext().firestorm_wall)
+        );
+
+        let mut sim_sleep = rival_arena(&rules, 0x41);
+        let mut sim_awake = rival_arena(&rules, 0x41);
+        sim_sleep.sleep_idle_objects(true);
+        sim_awake.sleep_idle_objects(false);
+
+        let mut ids_sleep = (0u64, 0u64, 0u64);
+        let mut ids_awake = (0u64, 0u64, 0u64);
+        for (sim, out) in [
+            (&mut sim_sleep, &mut ids_sleep),
+            (&mut sim_awake, &mut ids_awake),
+        ] {
+            sim.session_mut_for_test()
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            sim.spawn_object("GAPOWR", "Americans", 4, 4, 0, &rules)
+                .expect("americans power");
+            sim.spawn_object("GAPOWR", "Russians", 20, 20, 0, &rules)
+                .expect("russians power");
+            let shld = sim
+                .spawn_object("SHLD", "Americans", 8, 8, 0, &rules)
+                .expect("spawn shielded");
+            let adth = sim
+                .spawn_object("ADTH", "Americans", 12, 8, 0, &rules)
+                .expect("spawn autodeath");
+            let fwall = sim
+                .spawn_object("FWALL", "Americans", 16, 8, 0, &rules)
+                .expect("spawn firestorm wall");
+            let americans = sim.interner.intern("Americans");
+            sim.ares_set_firestorm_state(
+                americans,
+                true,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+            *out = (shld, adth, fwall);
+        }
+        assert_eq!(ids_sleep, ids_awake);
+        let (shld, adth, fwall) = ids_sleep;
+
+        // Run 20 frames: AutoDeath must die identically, Shield must heal
+        // identically, and active Firestorm wall must never sleep (preserving
+        // flicker RNG draws).
+        for _ in 0..20 {
+            for sim in [&mut sim_sleep, &mut sim_awake] {
+                sim.advance_app_frame(
+                    &[],
+                    &rules,
+                    33,
+                    crate::sim::world::TickLane::Ordinary,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .expect("frame advances");
+            }
+            assert_eq!(sim_sleep.state_hash(), sim_awake.state_hash());
+            assert!(
+                sim_sleep
+                    .substrate
+                    .entities
+                    .get_in_hot_slot(fwall)
+                    .is_some_and(|(slot, _)| sim_sleep.substrate.entities.sleeps_until_at(slot).is_none()),
+                "Ares Firestorm.Wall building must not sleep"
+            );
+            assert!(
+                sim_sleep
+                    .substrate
+                    .entities
+                    .get_in_hot_slot(shld)
+                    .is_some_and(|(slot, _)| sim_sleep.substrate.entities.sleeps_until_at(slot).is_none()),
+                "Phobos shielded building must not sleep"
+            );
+        }
+        assert!(
+            sim_sleep.substrate.entities.get(adth).is_none(),
+            "AutoDeath building must die on schedule even with idle sleep on"
+        );
+    }
+
+    #[test]
+    fn zone_hierarchy_generation_advances_across_full_dynamic_navigation_rebuild() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x42);
+        let gen_before = sim
+            .map
+            .zone_grid
+            .as_ref()
+            .expect("initial zone grid")
+            .hierarchy_generation();
+        // Exercise `NavigationCaches::rebuild_zones_full`'s non-user-load branch
+        // directly (the same path used mid-pass on ice/overlay/firestorm changes).
+        assert!(crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation_full(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &rules,
+        ));
+        let gen_after = sim
+            .map
+            .zone_grid
+            .as_ref()
+            .expect("rebuilt zone grid")
+            .hierarchy_generation();
+        assert_eq!(
+            gen_after.0,
+            gen_before.0 + 1,
+            "rebuild_zones_full must advance ZoneGrid::hierarchy_replaces so ApproachThreatMemoCache never serves stale memos"
         );
     }
 }

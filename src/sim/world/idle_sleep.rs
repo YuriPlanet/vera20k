@@ -635,8 +635,19 @@ pub(super) fn extension_ai_acts(
     object: &ObjectType,
     rules: &RuleSet,
 ) -> bool {
+    // Phobos `TechnoExt::OnEarlyUpdate` per-visit hooks (`techno_ai.rs`):
+    // shield tick, passenger deletion, auto-death, and (when enabled)
+    // Phobos attach effects and mind-control range limit.
+    if entity.shield().is_some()
+        || object.phobos_passenger_deletion().is_some()
+        || object.phobos_auto_death().behavior.is_some()
+    {
+        return true;
+    }
     #[cfg(feature = "phobos")]
-    if !entity.phobos_attach_effects().is_empty() {
+    if !entity.phobos_attach_effects().is_empty()
+        || entity.seldom.mind_control.controller.is_some()
+    {
         return true;
     }
     if entity.seldom.ares.bounty_display.has_pending() {
@@ -654,6 +665,9 @@ pub(super) fn extension_ai_acts(
         || object.techno_combat().movement().passenger_turret()
         || !object.cloak_power().powered_by().is_empty()
         || !entity.seldom.ares.attach_effects_idle(object)
+        || entity.ares_drop_pod().is_some()
+        || (entity.category() == EntityCategory::Structure
+            && (object.building_type_ext().firestorm_wall || object.sensor_array))
         || (entity.category().is_foot()
             && !matches!(
                 object.driver_rules().operator(),

@@ -1485,8 +1485,11 @@ pub(in crate::sim::world) enum SteadyHandler {
         half_cadence: bool,
         /// Target entity id read while planning the handler, if any.
         target_id: Option<u64>,
+        /// NavCom entity id read by `approach_target_is_noop`, if any.
+        nav_id: Option<u64>,
         /// True when `approach_target_is_noop` read line-of-fire / terrain /
-        /// buildings so building/bridge changes earlier in Phase 1 invalidate it.
+        /// buildings / zones so building, bridge, or zone changes earlier in
+        /// Phase 1 invalidate it.
         reads_approach: bool,
     },
 }
@@ -1519,6 +1522,8 @@ pub(in crate::sim::world) fn steady_due_handler(
     object: &crate::rules::object_type::ObjectType,
     id: u64,
     rules: &RuleSet,
+    observe_fire_visit: bool,
+    approach_oracle_active: bool,
 ) -> Option<SteadyHandler> {
     if entity.mission.queued() != MissionId::NONE {
         return None;
@@ -1543,6 +1548,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                 mission: MissionType::Move,
                 half_cadence: false,
                 target_id: None,
+                nav_id: None,
                 reads_approach: false,
             })
         }
@@ -1575,8 +1581,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                     }
                 }
                 EntityCategory::Infantry => {
-                    #[cfg(test)]
-                    if crate::sim::combat::receiver_fixture::is_observing_fire_visit() {
+                    if observe_fire_visit {
                         return None;
                     }
                     if entity.infantry_deploy_doing() || entity.attack_target.target().is_none() {
@@ -1662,6 +1667,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                 mission,
                 half_cadence: false,
                 target_id,
+                nav_id: None,
                 reads_approach: false,
             })
         }
@@ -1726,9 +1732,14 @@ pub(in crate::sim::world) fn steady_due_handler(
                 id,
                 rules,
                 overlay_registry,
+                approach_oracle_active,
             ) {
                 return None;
             }
+            let nav_id = match entity.navigation.nav_com() {
+                Some(crate::sim::components::NavTargetRef::Object { id: nid }) => Some(nid),
+                _ => None,
+            };
             let half_cadence = foot_dispatch_in_cadence_band(
                 entities,
                 voxel_anims,
@@ -1742,6 +1753,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                 mission: MissionType::Attack,
                 half_cadence,
                 target_id,
+                nav_id,
                 reads_approach: true,
             })
         }

@@ -372,6 +372,7 @@ struct PlanSwitches {
     default_arm: bool,
     blocked_entry: bool,
     disguise: bool,
+    latched_choice_counting: bool,
 }
 
 /// A pure Gattling's firing-update tail (`gattling::unit_fire_update_tail`):
@@ -435,6 +436,8 @@ fn current_plan_switches() -> PlanSwitches {
             default_arm: !SERIAL_DEFAULT_ARM.get(),
             blocked_entry: !SERIAL_BLOCKED_ENTRY.get(),
             disguise: !SERIAL_DISGUISE.get(),
+            latched_choice_counting:
+                crate::sim::combat::world_fire::latched_choice::is_counting_for_test(),
         }
     }
     #[cfg(not(test))]
@@ -444,6 +447,7 @@ fn current_plan_switches() -> PlanSwitches {
             default_arm: true,
             blocked_entry: true,
             disguise: true,
+            latched_choice_counting: false,
         }
     }
 }
@@ -1280,8 +1284,7 @@ fn compute_pure_infantry(
                 if stage_val != infantry_fire_frame(obj, sequences, 0, prone)
                     && stage_val != infantry_fire_frame(obj, sequences, 1, prone)
                 {
-                    #[cfg(test)]
-                    if crate::sim::combat::world_fire::latched_choice::is_counting_for_test() {
+                    if switches.latched_choice_counting {
                         return PostTurnPlan::Deferred;
                     }
                     if !crate::sim::combat::world_fire::latched_choice::selection_is_quiet(

@@ -922,9 +922,9 @@ pub(crate) fn approach_target_is_noop(
     id: u64,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
+    approach_oracle_active: bool,
 ) -> bool {
-    #[cfg(test)]
-    if super::approach_oracle_seam::has_approach_returns() {
+    if approach_oracle_active {
         return false;
     }
     if unit_approach_head(

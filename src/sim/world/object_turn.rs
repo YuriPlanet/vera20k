@@ -1786,6 +1786,7 @@ impl Simulation {
             let rad_gen_before = self.radiation.generation();
             let owner_changes_before = self.substrate.entities.owner_changes();
             let building_entries_before = self.substrate.occupancy.building_entries();
+            let zone_gen_before = self.map.zone_grid.as_ref().map(|z| z.hierarchy_generation());
             let pre_plans = {
                 let pre_view = super::parallel_ai::PreMoveView {
                     playfield_bounds: self.playfield_bounds(),
@@ -2021,6 +2022,7 @@ impl Simulation {
                             gattling,
                             due_handler,
                             plan_deps,
+                            watch_target_id,
                             passive_scan,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
@@ -2044,6 +2046,12 @@ impl Simulation {
                                     .building_entries()
                                     != building_entries_before,
                                 destroyed_structure: outcome.destroyed_structure,
+                                zone_grid_changed: self
+                                    .map
+                                    .zone_grid
+                                    .as_ref()
+                                    .map(|z| z.hierarchy_generation())
+                                    != zone_gen_before,
                                 house_heal_due,
                                 firestorm_active: rules.ares() && self.ares_firestorm.any_active(),
                             };
@@ -2110,6 +2118,7 @@ impl Simulation {
                                 recover_health,
                                 target_check_counted,
                                 plan_deps,
+                                watch_target_id,
                                 body_frame_before_process,
                                 turn,
                             ) {
