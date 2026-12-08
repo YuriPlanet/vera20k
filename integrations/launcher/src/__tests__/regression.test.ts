@@ -5142,11 +5142,20 @@ describe('Frontend regression suite', () => {
     expect(document.querySelector('#top-player-badge [data-rank-badge]')).toBeNull();
     expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('UNRANKED');
 
-    // Sign-out clears online ladder/profile state cleanly and Quick Match shows no stale rank
+    // Sign-out clears online ladder/profile state cleanly; signed-out Commander Profile stays uncluttered
     await app.performSignOut();
     expect(app.state.online.connected).toBe(false);
     expect(app.state.online.myProfile).toBeNull();
     expect(app.state.user.badge).toBe('');
+    app.setTopSection('multiplayer', 'profile');
+    expect(document.getElementById('prof-signin-btn')).not.toBeNull();
+    expect(document.getElementById('prof-empty-signin')).toBeNull();
+    expect(document.getElementById('prof-settings-btn')).toBeNull();
+    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(10);
+    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('UNRANKED');
+    document.getElementById('prof-signin-btn')!.click();
+    expect(document.querySelector('#modal-root #auth-cover-art')).not.toBeNull();
+    app.closeModal();
     app.setTopSection('multiplayer', 'quickmatch');
     expect(document.getElementById('main-stage')!.querySelector('[data-rank-badge]')).toBeNull();
 
