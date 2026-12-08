@@ -55,6 +55,25 @@ impl Default for PhobosStatMultipliers {
     }
 }
 
+impl crate::util::sparse::SparseDefault for PhobosStatMultipliers {
+    fn sparse_default() -> &'static Self {
+        const DEFAULT: PhobosStatMultipliers = PhobosStatMultipliers {
+            firepower: 1.0,
+            armor: 1.0,
+            speed: 1.0,
+            rof: 1.0,
+            cloakable: false,
+            force_decloak: false,
+            disable_weapons: false,
+            unkillable: false,
+            has_restricted_armor: false,
+            has_range_modifier: false,
+            has_crit_modifiers: false,
+        };
+        &DEFAULT
+    }
+}
+
 impl AttachEffectList {
     /// The active effects with their catalog entries, in attach order.
     pub(crate) fn active_effects<'a>(

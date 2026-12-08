@@ -216,6 +216,7 @@ impl Simulation {
         // `TechnoExt::InitializeAttachEffects` does.
         let mut attached = 0;
         if let Some(obj) = obj {
+            let mut initial = crate::sim::attach_effect::AttachEffectList::default();
             let invulnerability = ge.invulnerability.clone();
             let frame = session.binary_frame();
             let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
@@ -223,7 +224,7 @@ impl Simulation {
                 armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),
             };
             attached = crate::sim::attach_effect::attach_initial_effects(
-                ge.phobos_attach_effects_mut(),
+                &mut initial,
                 category.into(),
                 invulnerability.as_ref(),
                 obj,
@@ -236,7 +237,7 @@ impl Simulation {
             if let Some(country) = houses.get(&ge.owner()).and_then(|house| house.country()) {
                 let country = interner.resolve(country).to_owned();
                 attached += crate::sim::attach_effect::attach_country_effects(
-                    ge.phobos_attach_effects_mut(),
+                    &mut initial,
                     category.into(),
                     invulnerability.as_ref(),
                     obj,
@@ -246,6 +247,9 @@ impl Simulation {
                     &[],
                     incoming,
                 );
+            }
+            if !initial.is_empty() {
+                *ge.phobos_attach_effects_mut() = initial;
             }
         }
         if attached > 0 {

@@ -629,6 +629,15 @@ pub struct AttachEffectList {
     instances: Vec<AttachEffectInstance>,
 }
 
+impl crate::util::sparse::SparseDefault for AttachEffectList {
+    fn sparse_default() -> &'static Self {
+        static EMPTY: AttachEffectList = AttachEffectList {
+            instances: Vec::new(),
+        };
+        &EMPTY
+    }
+}
+
 impl AttachEffectList {
     pub fn instances(&self) -> &[AttachEffectInstance] {
         &self.instances

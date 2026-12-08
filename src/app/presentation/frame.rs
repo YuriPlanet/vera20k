@@ -291,7 +291,8 @@ struct Answers {
     is_under_emp: bool,
     /// Boxed for the few objects that have a shield.
     shield: Option<Box<crate::sim::shield::ShieldState>>,
-    phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
+    /// Kept out of line for the few objects that carry Phobos AttachEffects.
+    phobos_attach_effects: crate::util::sparse::Sparse<crate::sim::attach_effect::AttachEffectList>,
 }
 
 impl Answers {
@@ -323,7 +324,11 @@ impl Answers {
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
             shield: entity.shield().cloned().map(Box::new),
-            phobos_attach_effects: entity.phobos_attach_effects().clone(),
+            phobos_attach_effects: if entity.phobos_attach_effects().is_empty() {
+                crate::util::sparse::Sparse::default()
+            } else {
+                crate::util::sparse::Sparse::from_value(entity.phobos_attach_effects().clone())
+            },
         }
     }
 }

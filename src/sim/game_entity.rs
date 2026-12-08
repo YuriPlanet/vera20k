@@ -693,13 +693,14 @@ pub struct Seldom {
     /// 4C9DED retains its owner's Cost_Of quote; Grand_Opening446AF2 consumes
     /// it independently of remaining debt and later House discounts (gamemd).
     production_start_price: i32,
-    /// Phobos AttachEffect instances, owned by `sim::attach_effect`.
+    /// Phobos AttachEffect instances, owned by `sim::attach_effect`, kept out
+    /// of line until an object carries an effect.
     #[serde(default)]
-    phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
+    phobos_attach_effects: Sparse<crate::sim::attach_effect::AttachEffectList>,
     /// Derived from those instances; never saved or hashed. Recalculated when
     /// the list changes, each AI frame, and after a load restores the lists.
     #[serde(skip)]
-    phobos_stat_multipliers: crate::sim::attach_effect::PhobosStatMultipliers,
+    phobos_stat_multipliers: Sparse<crate::sim::attach_effect::PhobosStatMultipliers>,
     /// Derived stats and counts rebuilt by the Wasm modifier store; `None`
     /// without modifiers. Not saved or hashed.
     #[serde(skip)]
@@ -2755,8 +2756,8 @@ impl GameEntity {
                 useless: false,
                 production_start_price: 0,
                 ares: Sparse::default(),
-                phobos_attach_effects: Default::default(),
-                phobos_stat_multipliers: Default::default(),
+                phobos_attach_effects: Sparse::default(),
+                phobos_stat_multipliers: Sparse::default(),
                 module_modifiers: None,
                 techno_ctor_random_word,
                 object_group: -1,
@@ -3618,8 +3619,23 @@ impl GameEntity {
         &mut self,
         effects: &[crate::rules::attach_effect::AttachEffectType],
     ) {
-        self.seldom.phobos_stat_multipliers =
-            self.seldom.phobos_attach_effects.stat_multipliers(effects);
+        if self.seldom.phobos_attach_effects.is_empty() {
+            self.seldom.phobos_attach_effects = Sparse::default();
+            self.seldom.phobos_stat_multipliers = Sparse::default();
+        } else {
+            self.seldom.phobos_stat_multipliers =
+                Sparse::from_value(self.seldom.phobos_attach_effects.stat_multipliers(effects));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn phobos_attach_effects_is_stored(&self) -> bool {
+        self.seldom.phobos_attach_effects.is_stored()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn phobos_stat_multipliers_is_stored(&self) -> bool {
+        self.seldom.phobos_stat_multipliers.is_stored()
     }
 
     /// A live effect drives future frames, so it joins the state hash; an
