@@ -172,6 +172,23 @@ AttachEffect.IgnoreFromSameSource=no
 AttachEffect.SameSourceOnly=no            ; match only same-source instances
 ```
 
+The duration factors read the existing combat stages. Each per-type key is a
+Phobos nullable: absent uses the global stock value. The stages follow
+`[General] Phobos=`, so `no` keeps them out even when the keys exist.
+
+```ini
+[CombatDamage]
+OpenTransport.DamageMultiplier=1.0   ; global for the passenger's own stage
+[BFRT]
+OpenTopped.DamageMultiplier=         ; the transport's open-topped stage
+[E1]
+OpenTransport.DamageMultiplier=       ; the passenger's own stage
+[BARRACKS]
+OccupyDamageMultiplier=              ; an occupiable building's garrison stage
+[BUNKER]
+BunkerDamageMultiplier=              ; the tank bunker's stage
+```
+
 ## Where VERA20K owns it
 
 - `rules/attach_effect.rs`: the `[AttachEffectTypes]` catalog
@@ -221,10 +238,12 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
   `DiscardOn.OwnerChange.IgnoreRevertOnExit` reads the transport-exit revert
   latch, but nothing in VERA20K currently sets `Passengers.SyncOwner_RevertOnExit`,
   so that arm stays dormant until the producer lands.
-- The duration factors are the entity's base armor plus attached armor, and
-  the shared firepower multiplier. The house, veteran and warhead armor
-  stages and the bunker and per-type open-topped firepower arms are not part
-  of those two values yet.
+- The duration armor factor now folds the unit armor, the owner country's
+  category armor, the unconditional AttachEffect product and the STRONGER rank
+  stage. The restricted-attachment armor arm, whose chance is drawn per
+  applicable effect with a warhead and source house, is still not modeled.
+  The duration firepower factor now folds the occupied-building, bunker and
+  per-type open-topped/transport stages over their globals.
 - The per-target pass runs only in the ordinary-damage arm of bullet
   detonation and `DamageArea`; a warhead on a special arm (Ivan bomb, mind
   control, temporal, locomotor, ...) skips its per-target effects and

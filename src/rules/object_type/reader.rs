@@ -285,6 +285,26 @@ impl ObjectType {
                         .read_phobos_nullable_bool("OpenTopped.CheckTransportDisableWeapons", None)
                 },
             ),
+            occupy_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_nullable_double("OccupyDamageMultiplier", None)
+                    .map(|value| value as f32)
+            }),
+            bunker_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_nullable_double("BunkerDamageMultiplier", None)
+                    .map(|value| value as f32)
+            }),
+            open_topped_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_nullable_double("OpenTopped.DamageMultiplier", None)
+                    .map(|value| value as f32)
+            }),
+            open_transport_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_nullable_double("OpenTransport.DamageMultiplier", None)
+                    .map(|value| value as f32)
+            }),
             #[cfg(feature = "phobos")]
             placement_preview: category == ObjectCategory::Building
                 && section.read_bool("PlacementPreview", true),

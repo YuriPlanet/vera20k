@@ -165,6 +165,21 @@ AttachEffect.IgnoreFromSameSource=no
 AttachEffect.SameSourceOnly=no            ; 只匹配同源实例
 ```
 
+时长因子读取既有的战斗阶段。每个类型键都是 Phobos nullable：缺省时使用全局原版值。这些阶段服从 `[General] Phobos=`，`no` 时即使键存在也不会应用。
+
+```ini
+[CombatDamage]
+OpenTransport.DamageMultiplier=1.0   ; 乘客自身阶段的全局值
+[BFRT]
+OpenTopped.DamageMultiplier=         ; 运输载具的开顶阶段
+[E1]
+OpenTransport.DamageMultiplier=       ; 乘客自身阶段
+[BARRACKS]
+OccupyDamageMultiplier=              ; 可驻军建筑的驻军阶段
+[BUNKER]
+BunkerDamageMultiplier=              ; 坦克地堡阶段
+```
+
 ## VERA20K 的归属
 
 - `rules/attach_effect.rs`：`[AttachEffectTypes]` 目录（`AttachEffectTypeClass`，一个 `Enumerable`；每个条目在每次到达的规则趟里重读自己的段，缺键时保留上一次的值）。
@@ -182,5 +197,5 @@ AttachEffect.SameSourceOnly=no            ; 只匹配同源实例
 - `LaserTrail.Type` 只保留原始键文本：VERA20K 还没有 LaserTrail 目录或尾迹所有者，因此不绘制尾迹。
 - `AllowTransfer` 会被保留（`Nullable<bool>`，另有 `AllowTransfer.Convert`），但还没有转移点消费它。
 - `Duration.ApplyFirepowerMult` 与 `Duration.ApplyArmorMultOnTarget` 会把调用者当前火力与目标当前护甲折算进 `RefreshDuration`（包括覆盖 Duration）。刷新后的动画遵循 `Animation.ResetOnReapply`；被超时空冻结的目标在其 temporal 趟应用 `Animation.TemporalAction`；`CumulativeAnimations.RestartOnChange=no` 的累积列表会原地修改现有 AnimClass 的类型，并保留穿过 `End` 的百分比。`DiscardOn.OwnerChange.IgnoreRevertOnExit` 读取运输卸载回退闩锁，但 VERA20K 目前还没有设置 `Passengers.SyncOwner_RevertOnExit` 的位置，因此在生产者落地前该分支保持休眠。
-- 时长因子目前使用实体基础护甲加附着护甲，以及共享火力乘数。房子、等级与弹头相关的护甲阶段，以及地堡与按类型的开顶火力分支，尚未计入这两个值。
+- 时长护甲因子现在折入实体护甲、所属国家的类别护甲、无条件附着护甲与 STRONGER 等级；受限附着的护甲分支（按弹头与来源阵营逐个抽取机会）仍未建模。火力因子现在折入驻军建筑、地堡与按类型开顶/运输阶段及其全局默认。
 - 逐目标趟只在子弹引爆的普通伤害分支与 `DamageArea` 里运行；走特殊分支的弹头（伊万炸弹、精神控制、超时空、移动器……）会跳过其逐目标效果与前置绘制。

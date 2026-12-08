@@ -735,6 +735,22 @@ pub struct ObjectType {
     /// A passenger in this open-topped transport cannot fire while the
     /// transport's weapons are disabled.
     open_topped_check_transport_disable_weapons: Option<bool>,
+    /// Phobos `BuildingTypeExt::BuildingOccupyDamageMult`
+    /// (`OccupyDamageMultiplier=`); `None` inherits
+    /// `[CombatDamage] OccupyDamageMultiplier=`.
+    occupy_damage_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingBunkerDamageMult`
+    /// (`BunkerDamageMultiplier=`); `None` inherits
+    /// `[CombatDamage] BunkerDamageMultiplier=`.
+    bunker_damage_multiplier: Option<f32>,
+    /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`
+    /// (`OpenTopped.DamageMultiplier=` on the transport); `None` inherits
+    /// `[CombatDamage] OpenToppedDamageMultiplier=`.
+    open_topped_damage_multiplier: Option<f32>,
+    /// Phobos `TechnoTypeExt::OpenTransport_DamageMultiplier`
+    /// (`OpenTransport.DamageMultiplier=` on the passenger); `None` inherits
+    /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
+    open_transport_damage_multiplier: Option<f32>,
     /// Phobos `BuildingTypeExt::PlacementPreview` (`PlacementPreview=`),
     /// default true. The preview also needs the rules global and the client
     /// switch.

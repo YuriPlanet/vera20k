@@ -389,13 +389,18 @@ impl RuleSet {
             rad_types.hash(&mut hasher);
         }
         if self.phobos {
-            // AttachEffects and critical hits change a match's stats, damage
-            // and animations. Hash the whole authored slice by its owning
-            // rules so two peers that differ in any field refuse the start.
-            // The catalogs carry floats whose text form is platform-stable
-            // (`serde_json`), and the per-type maps are sorted by identity so
-            // load order does not enter the digest.
+            // AttachEffects, their duration factors and critical hits change a
+            // match's stats, damage and animations. Hash the whole authored
+            // slice by its owning rules so two peers that differ in any field
+            // refuse the start. The catalogs carry floats whose text form is
+            // platform-stable (`serde_json`), and the per-type maps are sorted
+            // by identity so load order does not enter the digest.
             b"phobos-attach-effect-and-crit-v1".hash(&mut hasher);
+            b"phobos-duration-firepower-globals-v1".hash(&mut hasher);
+            self.garrison_rules
+                .open_transport_damage_multiplier
+                .to_bits()
+                .hash(&mut hasher);
             let objects: BTreeMap<(ObjectCategory, String), _> = self
                 .object_list
                 .iter()
@@ -410,6 +415,10 @@ impl RuleSet {
                             object.attach_effect_recreation_delays(),
                             object.open_topped_use_transport_range_modifiers(),
                             object.open_topped_check_transport_disable_weapons(),
+                            object.occupy_damage_multiplier(),
+                            object.bunker_damage_multiplier(),
+                            object.open_topped_damage_multiplier(),
+                            object.open_transport_damage_multiplier(),
                             object.immune_to_crit(),
                             object.veteran_crit_chance(),
                             object.phobos_abilities(),

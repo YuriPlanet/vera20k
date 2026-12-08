@@ -640,7 +640,13 @@ fn crit_effects(
     if crit.extra_damage_apply_firepower_mult(globals)
         && let Some(owner) = world.substrate.entities.get(source_id)
     {
-        let firepower = current_firepower_multiplier(&world.interner, &world.houses, rules, owner);
+        let firepower = current_firepower_multiplier(
+            &world.substrate.entities,
+            &world.interner,
+            &world.houses,
+            rules,
+            owner,
+        );
         damage = crate::sim::attach_effect::scale_i32(damage, firepower);
     }
 
@@ -719,12 +725,16 @@ fn crit_effects(
     true
 }
 
-/// `TechnoExt::GetCurrentFirepowerMultiplier`: `Techno+0x158`-adjacent
-/// `FirepowerMultiplier`, the house bias, the AttachEffect firepower product,
-/// the FIREPOWER rank stage, an occupiable building's
-/// `OccupyDamageMultiplier=` and an open-topped passenger's global
-/// `OpenToppedDamageMultiplier=`.
+/// `TechnoExt::GetCurrentFirepowerMultiplier` (`Body.cpp:195..223`):
+/// `Techno+0x158`-adjacent `FirepowerMultiplier`, the house bias, the
+/// AttachEffect firepower product, the FIREPOWER rank stage, then the Phobos
+/// stage: an occupiable firing building's type `OccupyDamageMultiplier=`,
+/// else a linked bunker's type `BunkerDamageMultiplier=`, else an open-topped
+/// passenger's transport type `OpenTopped.DamageMultiplier=` and the
+/// passenger type's `OpenTransport.DamageMultiplier=`. Each per-type key
+/// falls back to its `[CombatDamage]` global.
 pub(crate) fn current_firepower_multiplier(
+    entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,
@@ -738,19 +748,53 @@ pub(crate) fn current_firepower_multiplier(
         .get(&entity.owner())
         .map_or(1.0, |house| f64_bits(house.firepower_bias()));
     multiplier *= entity.phobos_stat_multipliers().firepower;
-    if entity.passenger_role().in_open_transport() {
-        multiplier *= f64::from(rules.garrison_rules.open_topped_damage_multiplier);
-    }
-    if let Some(object) = interner.object_type(entity.type_ref(), rules) {
+    let object = interner.object_type(entity.type_ref(), rules);
+    if let Some(object) = object {
         if has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Firepower) {
             multiplier *= rules.general.veteran_combat;
         }
-        if entity.category() == EntityCategory::Structure
+    }
+    if !rules.phobos() {
+        return multiplier;
+    }
+    if entity.category() == EntityCategory::Structure {
+        if let Some(object) = object
             && object.can_be_occupied
             && object.can_occupy_fire
             && object.max_number_occupants > 0
         {
-            multiplier *= f64::from(rules.garrison_rules.occupy_damage_multiplier);
+            multiplier *= f64::from(
+                object
+                    .occupy_damage_multiplier()
+                    .unwrap_or(rules.garrison_rules.occupy_damage_multiplier),
+            );
+        }
+    } else if let Some(bunker_id) = entity.bunker.link().installed_in() {
+        if let Some(bunker) = entities.get(bunker_id)
+            && let Some(bunker_object) = interner.object_type(bunker.type_ref(), rules)
+        {
+            multiplier *= f64::from(
+                bunker_object
+                    .bunker_damage_multiplier()
+                    .unwrap_or(rules.garrison_rules.bunker_damage_multiplier),
+            );
+        }
+    } else if entity.passenger_role().in_open_transport()
+        && let Some(transport_id) = entity.passenger_role().inside_transport_id()
+        && let Some(transport) = entities.get(transport_id)
+        && let Some(transport_object) = interner.object_type(transport.type_ref(), rules)
+    {
+        multiplier *= f64::from(
+            transport_object
+                .open_topped_damage_multiplier()
+                .unwrap_or(rules.garrison_rules.open_topped_damage_multiplier),
+        );
+        if let Some(object) = object {
+            multiplier *= f64::from(
+                object
+                    .open_transport_damage_multiplier()
+                    .unwrap_or(rules.garrison_rules.open_transport_damage_multiplier),
+            );
         }
     }
     multiplier

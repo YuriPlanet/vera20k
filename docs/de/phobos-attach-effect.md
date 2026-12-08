@@ -173,6 +173,21 @@ AttachEffect.IgnoreFromSameSource=no
 AttachEffect.SameSourceOnly=no            ; match only same-source instances
 ```
 
+Die Dauerfaktoren lesen die vorhandenen Kampfstufen. Jeder Typ-Schlüssel ist ein Phobos-Nullable: fehlt er, gilt der globale Stockwert. Die Stufen folgen `[General] Phobos=`, `no` hält sie also auch bei vorhandenen Schlüsseln heraus.
+
+```ini
+[CombatDamage]
+OpenTransport.DamageMultiplier=1.0   ; global für die eigene Stufe des Passagiers
+[BFRT]
+OpenTopped.DamageMultiplier=         ; die Open-Topped-Stufe des Transports
+[E1]
+OpenTransport.DamageMultiplier=       ; die eigene Stufe des Passagiers
+[BARRACKS]
+OccupyDamageMultiplier=              ; die Besatzungsstufe eines belegbaren Gebäudes
+[BUNKER]
+BunkerDamageMultiplier=              ; die Stufe des Panzerbunkers
+```
+
 ## Wo VERA20K es besitzt
 
 - `rules/attach_effect.rs`: der `[AttachEffectTypes]`-Katalog (`AttachEffectTypeClass`, ein `Enumerable`, dessen Einträge bei jedem erreichten Regeldurchlauf ihren eigenen Abschnitt neu lesen und dabei den vorherigen Wert für einen fehlenden Schlüssel beibehalten).
@@ -190,5 +205,5 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 - `LaserTrail.Type` wird als Rohschlüsseltext beibehalten: VERA20K hat noch keinen LaserTrail-Katalog oder Trail-Besitzer, daher wird kein Trail gezeichnet.
 - `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.
 - `Duration.ApplyFirepowerMult` und `Duration.ApplyArmorMultOnTarget` falten die aktuelle Feuerkraft des Aufrufers und die aktuelle Panzerung des Ziels in `RefreshDuration`, auch bei einer Override-Dauer. Eine aktualisierte Animation folgt `Animation.ResetOnReapply`; ein temporal eingefrorenes Ziel wendet `Animation.TemporalAction` in seinem Temporal-Durchlauf an; und eine kumulative Liste mit `CumulativeAnimations.RestartOnChange=no` ändert den Typ der vorhandenen AnimClass an Ort und Stelle und behält den Prozentwert durch `End`. `DiscardOn.OwnerChange.IgnoreRevertOnExit` liest das Transport-Exit-Revert-Latch, aber VERA20K setzt `Passengers.SyncOwner_RevertOnExit` derzeit nirgends, sodass dieser Zweig bis zum Producer ruht.
-- Die Dauerfaktoren sind die Basispanzerung der Einheit plus angehängte Panzerung und der gemeinsame Feuerkraft-Multiplikator. Die Haus-, Veteranen- und Sprengkopf-Panzerungsstufen sowie die Bunker- und typbezogenen Open-Topped-Feuerkraftzweige fehlen in diesen beiden Werten noch.
+- Der Dauer-Panzerungsfaktor faltet jetzt die Einheitenpanzerung, die Kategorie-Panzerung des Besitzerlandes, das unbedingte AttachEffect-Produkt und die STRONGER-Rangstufe. Der bedingte AttachEffect-Panzerungszweig, dessen Chance pro Effekt mit Sprengkopf und Quellhaus gezogen wird, fehlt noch. Der Feuerkraftfaktor faltet jetzt die Besatzungs-, Bunker- und typbezogenen Open-Topped-/Transport-Stufen über ihren Globals.
 - Der Pro-Ziel-Pass läuft nur im normalen Schadensarm der Kugeldetonation und `DamageArea`; ein Sprengkopf an einem Spezialarm (Ivan-Bombe, Gedankenkontrolle, Zeit-, Bewegungs-, ...) überspringt seine zielbezogenen Effekte und Präfixzüge.

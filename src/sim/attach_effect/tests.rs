@@ -502,6 +502,195 @@ fn reset_arms_the_recreation_delay() {
     assert!(instance.should_refresh(), "the queued refresh refills it");
 }
 
+/// `TechnoExt::GetCurrentArmorMultiplier`: the duration factor is the unit
+/// armor times the owner country's category armor, the AttachEffect product
+/// and the STRONGER rank stage.
+#[test]
+fn duration_armor_folds_country_attach_effect_and_rank() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n\
+         [VehicleTypes]\n0=TARGET\n\
+         [Americans]\nArmorUnitsMult=2.0\n\
+         [General]\nVeteranArmor=0.25\n\
+         [AttachEffectTypes]\n0=ARMOR\n\
+         [ARMOR]\nDuration=-1\nArmorMultiplier=0.5\n\
+         [TARGET]\nStrength=100\nArmor=none\nSpeed=6\nVeteranAbilities=STRONGER\n\
+         AttachEffect.AttachTypes=ARMOR\n",
+        0x51_AA_17,
+    );
+    let target = sim
+        .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
+        .expect("target");
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_rank_for_test(100);
+    sim.update_phobos_attach_effects(target, &rules);
+    let factors = attach_effect_duration_factors(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        target,
+        None,
+        &rules,
+    );
+    assert_eq!(factors.armor, 0.25, "2.0 country * 0.25 rank * 0.5 AE");
+}
+
+/// `TechnoExt::GetCurrentFirepowerMultiplier` folds the transport's
+/// `OpenTopped.DamageMultiplier` and the passenger's
+/// `OpenTransport.DamageMultiplier`, each over its global.
+#[test]
+fn duration_firepower_folds_open_topped_type_multipliers() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n\
+         [VehicleTypes]\n0=BFRT\n1=E1\n\
+         [Americans]\n\
+         [CombatDamage]\nOpenToppedDamageMultiplier=0.5\nOpenTransport.DamageMultiplier=0.5\n\
+         [BFRT]\nStrength=600\nArmor=heavy\nSpeed=4\nPassengers=1\nSizeLimit=2\n\
+         OpenTopped=yes\nOpenTopped.DamageMultiplier=2.0\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [E1]\nStrength=125\nArmor=none\nSpeed=4\nSize=1\n\
+         OpenTransport.DamageMultiplier=4.0\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n",
+        0x51_AA_18,
+    );
+    let transport = sim
+        .spawn_object("BFRT", "Americans", 20, 20, 0, &rules)
+        .expect("transport");
+    let passenger = sim
+        .spawn_object("E1", "Americans", 21, 20, 0, &rules)
+        .expect("passenger");
+    sim.substrate
+        .entities
+        .get_mut(passenger)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
+            transport, true,
+        ));
+    let factors = attach_effect_duration_factors(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        passenger,
+        Some(passenger),
+        &rules,
+    );
+    assert_eq!(
+        factors.firepower, 8.0,
+        "2.0 transport * 4.0 own; the arena's house bias stays 1"
+    );
+}
+
+/// The bunker branch uses the bunker building type's
+/// `BunkerDamageMultiplier` over the global.
+#[test]
+fn duration_firepower_folds_the_bunker_type_multiplier() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n\
+         [VehicleTypes]\n0=TANK\n\
+         [BuildingTypes]\n0=BUNKER\n\
+         [CombatDamage]\nBunkerDamageMultiplier=0.5\n\
+         [BUNKER]\nStrength=1000\nBunker=yes\nBunkerDamageMultiplier=2.0\n\
+         [TANK]\nStrength=300\nArmor=heavy\nSpeed=6\nBunkerable=yes\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+        0x51_AA_19,
+    );
+    let bunker = sim
+        .spawn_object("BUNKER", "Americans", 20, 20, 0, &rules)
+        .expect("bunker");
+    let tank = sim
+        .spawn_object("TANK", "Americans", 22, 20, 0, &rules)
+        .expect("tank");
+    sim.substrate
+        .entities
+        .get_mut(tank)
+        .unwrap()
+        .bunker
+        .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(
+            bunker,
+        ));
+    let firepower = crate::sim::combat::crit::current_firepower_multiplier(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        sim.substrate.entities.get(tank).unwrap(),
+    );
+    assert_eq!(firepower, 2.0, "the bunker type's 2.0 over the global 0.5");
+}
+
+/// An occupiable building's own `OccupyDamageMultiplier` replaces the global.
+#[test]
+fn duration_firepower_folds_the_building_occupy_multiplier() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n\
+         [BuildingTypes]\n0=BARRACKS\n\
+         [CombatDamage]\nOccupyDamageMultiplier=0.5\n\
+         [BARRACKS]\nStrength=1000\nCanBeOccupied=yes\nCanOccupyFire=yes\n\
+         MaxNumberOccupants=5\nOccupyDamageMultiplier=4.0\n",
+        0x51_AA_1A,
+    );
+    let building = sim
+        .spawn_object("BARRACKS", "Americans", 20, 20, 0, &rules)
+        .expect("building");
+    let firepower = crate::sim::combat::crit::current_firepower_multiplier(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        sim.substrate.entities.get(building).unwrap(),
+    );
+    assert_eq!(
+        firepower, 4.0,
+        "the building type's 4.0 over the global 0.5"
+    );
+}
+
+/// `[General] Phobos=no` keeps the Phobos firepower stages out even when the
+/// type and global keys are present.
+#[test]
+fn master_switch_off_keeps_the_phobos_firepower_stages_out() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n\
+         [BuildingTypes]\n0=BARRACKS\n\
+         [General]\nPhobos=no\n\
+         [CombatDamage]\nOccupyDamageMultiplier=0.5\n\
+         [BARRACKS]\nStrength=1000\nCanBeOccupied=yes\nCanOccupyFire=yes\n\
+         MaxNumberOccupants=5\nOccupyDamageMultiplier=4.0\n",
+        0x51_AA_1B,
+    );
+    let building = sim
+        .spawn_object("BARRACKS", "Americans", 20, 20, 0, &rules)
+        .expect("building");
+    assert!(!rules.phobos());
+    let firepower = crate::sim::combat::crit::current_firepower_multiplier(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        sim.substrate.entities.get(building).unwrap(),
+    );
+    assert_eq!(firepower, 1.0, "the master switch keeps the 4.0 stage out");
+}
+
+/// `[CombatDamage] OpenTransport.DamageMultiplier` is a Phobos key and enters
+/// the simulation digest.
+#[test]
+fn open_transport_global_turns_phobos_on_and_enters_the_digest() {
+    let (_, mut rules) = arena_scene(
+        "[Countries]\n0=Americans\n\
+         [CombatDamage]\nOpenTransport.DamageMultiplier=0.5\n",
+        0x51_AA_1C,
+    );
+    assert!(rules.phobos(), "the global is a Phobos-only key");
+    let hash = rules.simulation_config_hash();
+    rules.garrison_rules.open_transport_damage_multiplier = 2.0;
+    assert_ne!(rules.simulation_config_hash(), hash);
+}
+
 /// `GetCritChance`'s AttachEffect fold: a multiplier scales the warhead's
 /// chance, extra chances add after it, and the Allow/Disallow lists gate
 /// the effect's contribution.

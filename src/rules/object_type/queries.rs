@@ -824,6 +824,30 @@ impl ObjectType {
         self.open_topped_check_transport_disable_weapons
     }
 
+    /// Phobos `BuildingTypeExt::BuildingOccupyDamageMult`; `None` inherits
+    /// `[CombatDamage] OccupyDamageMultiplier=`.
+    pub fn occupy_damage_multiplier(&self) -> Option<f32> {
+        self.occupy_damage_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingBunkerDamageMult`; `None` inherits
+    /// `[CombatDamage] BunkerDamageMultiplier=`.
+    pub fn bunker_damage_multiplier(&self) -> Option<f32> {
+        self.bunker_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`; `None` inherits
+    /// `[CombatDamage] OpenToppedDamageMultiplier=`.
+    pub fn open_topped_damage_multiplier(&self) -> Option<f32> {
+        self.open_topped_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTransport_DamageMultiplier`; `None` inherits
+    /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
+    pub fn open_transport_damage_multiplier(&self) -> Option<f32> {
+        self.open_transport_damage_multiplier
+    }
+
     /// Phobos `DigitalDisplay.Health.FakeAtDisguise=`, `None` when inheriting.
     pub fn digital_display_health_fake_at_disguise(&self) -> Option<bool> {
         self.digital_display_health_fake_at_disguise
