@@ -647,13 +647,118 @@ fn gsi_04_07_damage_receiver_pipeline_source_admission_and_house_snapshot() {
     assert_eq!(crush_hp, [100, 60, 100]);
 
     // Phobos `Explosion_Damage_DamageSelf @ 0x004896EC` skips the source
-    // exclusion, so a DamageSelf=no source still collects its own hit.
-    #[cfg(feature = "phobos")]
-    {
-        let (allow_ids, _, allow_hp) = run(false, "SelfWH");
-        assert_eq!(allow_ids, vec![1, 2, 3]);
-        assert_eq!(allow_hp, [100, 60, 100]);
+    // exclusion, so a DamageSelf=no source still collects its own hit. The
+    // key also turns Phobos on for this fixture.
+    let (allow_ids, _, allow_hp) = run(false, "SelfWH");
+    assert_eq!(allow_ids, vec![1, 2, 3]);
+    assert_eq!(allow_hp, [100, 60, 100]);
+}
+
+/// `MapClass_DamageArea_AirDamageSelfFix @ 0x00489416`: while Phobos plays,
+/// the airborne list applies the same source rule as the ground list, but
+/// `CrushWarhead` does not admit the source there.
+#[test]
+fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
+    fn run(phobos_master: bool, damage_self: bool, warhead_name: &str) -> (Vec<u64>, bool) {
+        let general = if phobos_master {
+            "Phobos=yes"
+        } else {
+            "FixtureOnly=1"
+        };
+        let self_allow = if warhead_name == "SelfWH" {
+            "AllowDamageOnSelf=yes\n"
+        } else {
+            ""
+        };
+        let ini = IniFile::from_str(&format!(
+            "[General]\n{general}\n\
+             [VehicleTypes]\n\
+             [InfantryTypes]\n\
+             [AircraftTypes]\n0=SOURCE\n\
+             [BuildingTypes]\n\
+             [Warheads]\n0=OrdinaryWH\n1=SelfWH\n\
+             [SOURCE]\nStrength=100\nArmor=heavy\nDamageSelf={}\n\
+             [OrdinaryWH]\nCellSpread=0\nAffectsAllies=no\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [SelfWH]\nCellSpread=0\nAffectsAllies=no\n{self_allow}\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+            if damage_self { "yes" } else { "no" }
+        ));
+        let rules = RuleSet::from_ini(&ini).expect("airborne self-damage fixture");
+        let warhead = rules.warhead(warhead_name).unwrap().clone();
+        let mut interner = test_interner();
+        let _handles =
+            crate::sim::type_handle_table::ResolvedRuleHandles::resolve(&rules, &mut interner);
+        let warhead_ref = interner.intern(warhead_name);
+        let source_house = interner.intern("SourceHouse");
+        let source_type = interner.intern("SOURCE");
+
+        let mut entities = EntityStore::new();
+        let mut source = GameEntity::test_default(1, "SOURCE", "SourceHouse", 5, 5);
+        source.set_type_ref_for_test(source_type);
+        source.set_category_for_test(EntityCategory::Aircraft);
+        source.lifecycle.set_cell_marked_for_test(true);
+        source.position.set_sub_x_for_test(SimFixed::from_num(128));
+        source.position.set_sub_y_for_test(SimFixed::from_num(128));
+        source.position.set_z_for_test(4);
+        source.position.set_exact_z_leptons_for_test(Some(4 * 256));
+        entities.insert(source);
+        let bucket = crate::sim::occupancy::air_spatial_bucket_index(5, 5, 10, 10);
+        entities.set_air_membership(1, Some(bucket), 1);
+
+        let mut terrain = crate::map::resolved_terrain::test_grid(10, 10, test_terrain_cell);
+        let occupancy = OccupancyGrid::new();
+        let center = crate::sim::cell_rect::get_cellclass_fallback(Some(&terrain), 5, 5);
+        assert_eq!(
+            entities
+                .airborne_in_query_order(&center, 0, (10, 10))
+                .collect::<Vec<_>>(),
+            vec![1],
+            "the fixture source is in the centre air bucket"
+        );
+        assert!(
+            impact_is_above_ground(&terrain, 5, 5, center_impact(4 * 256), &warhead, &rules),
+            "the fixture impact is above the ground"
+        );
+        let aoe = apply_aoe_damage(
+            &mut entities,
+            5,
+            5,
+            10,
+            &warhead,
+            &rules,
+            &mut interner,
+            (1, Some(source_house), warhead_ref),
+            native_lists(&occupancy, &mut terrain, Some(4 * 256)),
+        );
+        (hit_ids(&aoe.hits), rules.phobos())
     }
+
+    let (retail_ids, retail_phobos) = run(false, false, "OrdinaryWH");
+    assert!(!retail_phobos);
+    assert_eq!(
+        retail_ids,
+        vec![1],
+        "retail's airborne phase admits the source unconditionally"
+    );
+
+    let (fixed_ids, fixed_phobos) = run(true, false, "OrdinaryWH");
+    assert!(fixed_phobos);
+    assert!(
+        fixed_ids.is_empty(),
+        "the Phobos air fix drops a DamageSelf=no source"
+    );
+
+    let (own_ids, _) = run(true, true, "OrdinaryWH");
+    assert_eq!(own_ids, vec![1], "DamageSelf=yes still admits the source");
+
+    let (allow_ids, allow_phobos) = run(false, false, "SelfWH");
+    assert!(allow_phobos, "the warhead key opens the switch");
+    assert_eq!(
+        allow_ids,
+        vec![1],
+        "AllowDamageOnSelf admits the source in the air phase"
+    );
 }
 
 #[test]

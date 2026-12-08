@@ -198,24 +198,15 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     assert_eq!(frame(&houses), i32::MIN + 1, "the wrapper is Building-only");
 
     // Phobos `BuildingClass_ReceiveDamage_DamageSelf @ 0x0044224F` skips the
-    // `0x00442262` self return when the warhead admits the firer.
-    #[cfg(feature = "phobos")]
-    {
-        let allow_wh = interner.intern("SELFWH");
-        let allow_self = EntityDamageEvent::area(5, 10, 0, 5, Some(victim_owner), allow_wh);
-        assert_eq!(
-            apply_building_receive_prelude(
-                &allow_self,
-                &entities,
-                &rules,
-                &interner,
-                &mut houses,
-                50,
-            ),
-            BuildingReceivePrelude::Respond,
-            "DamageSelf=no building admits its own AllowDamageOnSelf warhead"
-        );
-    }
+    // `0x00442262` self return when the warhead admits the firer. The
+    // `SELFWH` key also turns Phobos on for this fixture.
+    let allow_wh = interner.intern("SELFWH");
+    let allow_self = EntityDamageEvent::area(5, 10, 0, 5, Some(victim_owner), allow_wh);
+    assert_eq!(
+        apply_building_receive_prelude(&allow_self, &entities, &rules, &interner, &mut houses, 50,),
+        BuildingReceivePrelude::Respond,
+        "DamageSelf=no building admits its own AllowDamageOnSelf warhead"
+    );
 }
 
 #[test]

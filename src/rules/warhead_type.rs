@@ -377,8 +377,8 @@ pub struct WarheadType {
     /// `MapClass_DamageArea_AirDamageSelfFix @ 0x00489416` applies the same
     /// rule to the airborne phase. `None` falls back to
     /// [`crate::rules::ruleset::RuleSet::allow_damage_on_self_for`]'s
-    /// `[General] AllowDamageOnSelf` value.
-    #[cfg(feature = "phobos")]
+    /// `[General] AllowDamageOnSelf` value. The key is read in every build
+    /// and only applied while the Phobos switch is on.
     allow_damage_on_self: Option<bool>,
     /// Phobos `WarheadTypeExt::DecloakDamagedTargets` (`Nullable<bool>`): a
     /// surviving object this warhead damages calls native
@@ -593,7 +593,6 @@ impl WarheadType {
 
     /// Phobos `AllowDamageOnSelf`: `Some` is the authored per-warhead value;
     /// `None` falls back to the `[General]` global.
-    #[cfg(feature = "phobos")]
     pub fn allow_damage_on_self(&self) -> Option<bool> {
         self.allow_damage_on_self
     }
@@ -741,8 +740,9 @@ impl WarheadType {
             show_me_the_money: crate::rules::kratos_switch::kratos_read(|| {
                 section.read_int("ShowMeTheMoney", 0)
             }),
-            #[cfg(feature = "phobos")]
-            allow_damage_on_self: section.read_phobos_nullable_bool("AllowDamageOnSelf", None),
+            allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("AllowDamageOnSelf", None)
+            }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("DecloakDamagedTargets", None)
             }),
@@ -947,6 +947,61 @@ mod tests {
         assert!(
             rules.warhead("SPIKE").is_some(),
             "the AttachEffect catalog keeps the warhead it alone names"
+        );
+    }
+
+    /// Phobos `AllowDamageOnSelf` is read in every build: the key opens the
+    /// Phobos switch, the global falls back to the warhead, and the master
+    /// switch still wins over both.
+    #[test]
+    fn allow_damage_on_self_reads_through_phobos_switch() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("self-damage fixture")
+        }
+
+        let stock = rules("FixtureOnly=1", "");
+        assert!(!stock.phobos());
+        assert!(!stock.allow_damage_on_self_for(stock.warhead("W").unwrap()));
+
+        let global = rules("AllowDamageOnSelf=yes", "");
+        assert!(global.phobos(), "the global key opens the switch");
+        assert!(global.allow_damage_on_self_for(global.warhead("W").unwrap()));
+
+        let global_off = rules("Phobos=yes\nAllowDamageOnSelf=no", "");
+        assert!(global_off.phobos());
+        assert_ne!(
+            global.simulation_config_hash(),
+            global_off.simulation_config_hash(),
+            "the global value is part of the rules digest"
+        );
+
+        let warhead = rules("FixtureOnly=1", "AllowDamageOnSelf=yes");
+        assert!(warhead.phobos(), "the warhead key opens the switch");
+        assert!(warhead.allow_damage_on_self_for(warhead.warhead("W").unwrap()));
+
+        let override_no = rules("AllowDamageOnSelf=yes", "AllowDamageOnSelf=no");
+        assert!(override_no.phobos());
+        assert!(
+            !override_no.allow_damage_on_self_for(override_no.warhead("W").unwrap()),
+            "the warhead's no overrides the global yes"
+        );
+        assert_ne!(
+            global.simulation_config_hash(),
+            override_no.simulation_config_hash(),
+            "a per-warhead override is part of the rules digest"
+        );
+
+        let master_off = rules("Phobos=no\nAllowDamageOnSelf=yes", "AllowDamageOnSelf=yes");
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+        assert!(
+            !master_off.allow_damage_on_self_for(master_off.warhead("W").unwrap()),
+            "the master switch overrides the self-damage keys"
         );
     }
 
