@@ -2431,7 +2431,17 @@ mod tests {
         state.set_checkbox(C::SidebarSixTabs, true);
         assert!(!state.shell_checkbox_checked(C::SidebarSixTabs), "greyed");
         state.set_checkbox(C::ExperimentalMaster, true);
+        #[cfg(target_os = "android")]
+        assert!(!state.checkbox_enabled(C::TouchHudCompactDrawers));
         state.set_checkbox(C::SidebarSixTabs, true);
+        #[cfg(target_os = "android")]
+        {
+            assert!(state.checkbox_enabled(C::TouchHudCompactDrawers));
+            state.set_checkbox(C::SidebarSixTabs, false);
+            assert!(!state.checkbox_enabled(C::TouchHudCompactDrawers));
+            assert!(state.shell_checkbox_checked(C::TouchHudCompactDrawers));
+            state.set_checkbox(C::SidebarSixTabs, true);
+        }
         state.set_checkbox(C::ExperimentalMaster, false);
         assert!(!state.checkbox_enabled(C::SidebarSixTabs));
         assert!(

@@ -1664,6 +1664,14 @@ impl RetailOptionsProfile {
     }
     /// Whether non-production Touch HUD drawers keep 4-tab width while 6-tab
     /// mode is active.
+    #[cfg_attr(
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            test
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
     pub(crate) fn effective_compact_non_build_drawers(&self) -> bool {
         self.effective_six_tabs() && self.touch_hud_compact_drawers
     }
