@@ -68,7 +68,13 @@ jobs:
       matrix:
         # ubuntu-22.04 keeps AppImage glibc compatibility broad and avoids
         # Ubuntu 24.04 linuxdeploy strip issues.
-        platform: [windows-latest, macos-latest, ubuntu-22.04]
+        include:
+          - platform: windows-latest
+            bundles: nsis,msi
+          - platform: macos-latest
+            bundles: app,dmg
+          - platform: ubuntu-22.04
+            bundles: deb,rpm,appimage
     defaults:
       run:
         working-directory: integrations/launcher
@@ -102,10 +108,11 @@ jobs:
         working-directory: integrations/launcher/src-tauri
         run: cargo test --locked
       - name: Build Tauri bundle
+        shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         # tauri.conf.json's beforeBuildCommand runs `npm run build` automatically.
-        run: npx tauri build --ci -- --locked
+        run: npx --no-install tauri build --ci --bundles "${{ matrix.bundles }}" -- --locked
       - name: Upload installer artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -624,44 +624,98 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       };
     };
 
+    const parseDirectives = (policy: string) =>
+      new Map(
+        policy
+          .split(';')
+          .map((part) => part.trim())
+          .filter(Boolean)
+          .map((part) => {
+            const [name, ...values] = part.split(' ');
+            expect(values.every(Boolean), `CSP directive ${name} has double spaces`).toBe(true);
+            return [name, values] as const;
+          })
+      );
+
     const csp = conf.app?.security?.csp;
     expect(typeof csp).toBe('string');
-    const directives = new Map(
-      String(csp)
-        .split(';')
-        .map((part) => part.trim())
-        .filter(Boolean)
-        .map((part) => {
-          const [name, ...values] = part.split(/\s+/);
-          return [name, values] as const;
-        })
-    );
+    const directives = parseDirectives(String(csp));
 
-    expect(directives.get('default-src')).toEqual(["'self'"]);
-    expect(directives.get('script-src')).toEqual(["'self'"]);
+    expect(directives.get('default-src')).toEqual(["'self'", 'tauri:', 'http://tauri.localhost']);
+    expect(directives.get('script-src')).toEqual(["'self'", 'tauri:', 'http://tauri.localhost']);
     expect(directives.get('script-src')).not.toContain("'unsafe-inline'");
     expect(directives.get('script-src')).not.toContain("'unsafe-eval'");
-    expect(directives.get('style-src')).toEqual(expect.arrayContaining(["'self'", "'unsafe-inline'"]));
-    expect(directives.get('img-src')).toEqual(expect.arrayContaining(["'self'", 'data:', 'blob:', 'https:']));
-    expect(directives.get('media-src')).toEqual(expect.arrayContaining(["'self'", 'blob:']));
+    expect(directives.get('style-src')).toEqual(
+      expect.arrayContaining(["'self'", 'tauri:', 'http://tauri.localhost', "'unsafe-inline'"])
+    );
+    expect(directives.get('img-src')).toEqual(
+      expect.arrayContaining([
+        "'self'",
+        'tauri:',
+        'http://tauri.localhost',
+        'data:',
+        'blob:',
+        'https:',
+        'http://127.0.0.1:*',
+        'http://localhost:*',
+        'http://[::1]:*',
+      ])
+    );
+    expect(directives.get('media-src')).toEqual(
+      expect.arrayContaining(["'self'", 'tauri:', 'http://tauri.localhost', 'blob:'])
+    );
     expect(directives.get('connect-src')).toEqual(
-      expect.arrayContaining(["'self'", 'ipc:', 'http://ipc.localhost'])
+      expect.arrayContaining(["'self'", 'tauri:', 'http://tauri.localhost', 'ipc:', 'http://ipc.localhost'])
     );
     expect(directives.get('object-src')).toEqual(["'none'"]);
     expect(directives.get('frame-src')).toEqual(["'none'"]);
     expect(directives.get('base-uri')).toEqual(["'self'"]);
     expect(directives.get('form-action')).toEqual(["'self'"]);
 
-    // Dev CSP allows local Vite HMR while keeping production CSP strict
+    // Dev CSP allows local Vite HMR (including TAURI_DEV_HOST port 1421 & IPv6) while keeping production CSP strict
     const devCsp = conf.app?.security?.devCsp;
     expect(typeof devCsp).toBe('string');
-    expect(devCsp).toContain('ws://localhost:1420');
-    expect(devCsp).toContain('ipc:');
+    const devDirectives = parseDirectives(String(devCsp));
+    expect(devDirectives.get('connect-src')).toEqual(
+      expect.arrayContaining([
+        "'self'",
+        'tauri:',
+        'http://tauri.localhost',
+        'ipc:',
+        'http://ipc.localhost',
+        'ws://localhost:1420',
+        'ws://localhost:1421',
+        'ws://[::1]:1420',
+        'http://localhost:1420',
+      ])
+    );
 
-    // index.html must stay compatible with strict `script-src 'self'`
+    // index.html and all non-test TS templates must stay compatible with strict `script-src`
     const htmlSrc = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
     expect(htmlSrc).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
-    expect(htmlSrc).not.toMatch(/\son(?:click|error|load|change|input|submit)=["']/i);
+    expect(htmlSrc).not.toMatch(/\son[a-z]+\s*=\s*["']/i);
+    expect(htmlSrc).not.toMatch(/(?:href|src|action)\s*=\s*["']\s*javascript:/i);
+
+    const walkTs = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === '__tests__') continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walkTs(full));
+        else if (entry.name.endsWith('.ts')) out.push(full);
+      }
+      return out;
+    };
+    for (const tsFile of walkTs(path.join(repoRoot, 'src'))) {
+      const text = fs.readFileSync(tsFile, 'utf8');
+      const rel = path.relative(repoRoot, tsFile);
+      expect(text, `${rel} must not emit inline HTML on*= event handlers`).not.toMatch(
+        /<[^>\n]*\son[a-z]+\s*=\s*["']/i
+      );
+      expect(text, `${rel} must not emit javascript: URLs`).not.toMatch(
+        /(?:href|src|action)\s*=\s*["']\s*javascript:/i
+      );
+    }
 
     // Legal & third-party notices are explicitly bundled at resource root
     expect(conf.bundle?.license).toBe('GPL-3.0-only');
