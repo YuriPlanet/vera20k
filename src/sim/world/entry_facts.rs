@@ -209,6 +209,32 @@ impl EntryFacts {
         )
     }
 
+    /// Borrow real cell `index`'s kept [`CellFacts`] without copying on cache
+    /// hit, falling back to an owned copy only when another search claimed the
+    /// slot concurrently before its store landed.
+    #[inline]
+    pub(super) fn cell_ref<'a>(
+        &'a self,
+        index: usize,
+        read: impl Fn() -> CellFacts,
+    ) -> CellFactsRef<'a> {
+        if let Some(facts) = self.cells[index].get() {
+            debug_assert!(
+                !crate::sim::touch_log::live_read_check_enabled() || *facts == read(),
+                "real cell {index} changed during a path search"
+            );
+            return CellFactsRef::Ref(facts);
+        }
+        let facts = read();
+        if self.cells_claimed.claim(index) {
+            let _ = self.cells[index].set(facts);
+            if let Some(stored) = self.cells[index].get() {
+                return CellFactsRef::Ref(stored);
+            }
+        }
+        CellFactsRef::Owned(facts)
+    }
+
     /// Real cell `index`'s [`PlainCell`], kept from this batch's first ask.
     /// Searches asking at once may each read it and store the same bits:
     /// every read sees the one unchanged world.
@@ -232,6 +258,7 @@ impl EntryFacts {
 
     /// The facts of the entity in `slot`, kept from this batch's first ask
     /// ([`Self::keep`]).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn blocker(&self, slot: usize, read: impl Fn() -> BlockerFacts) -> BlockerFacts {
         Self::keep(
             &self.blockers[slot],
@@ -246,6 +273,28 @@ impl EntryFacts {
                 facts
             },
         )
+    }
+
+    /// Like [`Self::blocker`], returning `Option` so the caller avoids even
+    /// loading the cold `GameEntity` record on a cached hit.
+    #[inline]
+    pub(super) fn blocker_or_init(
+        &self,
+        slot: usize,
+        read: impl Fn() -> Option<BlockerFacts>,
+    ) -> Option<BlockerFacts> {
+        if let Some(&facts) = self.blockers[slot].get() {
+            debug_assert!(
+                !crate::sim::touch_log::live_read_check_enabled() || read() == Some(facts),
+                "the entity in slot {slot} changed during a path search"
+            );
+            return Some(facts);
+        }
+        let facts = read()?;
+        if self.blockers_claimed.claim(slot) {
+            let _ = self.blockers[slot].set(facts);
+        }
+        Some(facts)
     }
 
     /// Whether the code-2 chain from real cell `index`'s `layer` list jams
@@ -313,6 +362,23 @@ impl EntryFacts {
             let _ = kept.set(facts);
         }
         see(&facts)
+    }
+}
+
+/// Borrowed or owned [`CellFacts`] returned by [`EntryFacts::cell_ref`].
+#[derive(Clone, Copy)]
+pub(super) enum CellFactsRef<'a> {
+    Ref(&'a CellFacts),
+    Owned(CellFacts),
+}
+
+impl CellFactsRef<'_> {
+    #[inline]
+    pub(super) fn get(&self) -> &CellFacts {
+        match self {
+            Self::Ref(facts) => facts,
+            Self::Owned(facts) => facts,
+        }
     }
 }
 
@@ -721,9 +787,30 @@ mod tests {
         assert!(facts.cells_claimed.claim(0));
         assert!(facts.blockers_claimed.claim(0));
         assert_eq!(facts.cell(0, || cell_facts(4), |&own| own), cell_facts(4));
+        assert_eq!(facts.cell_ref(0, || cell_facts(5)).get().level, 5);
         assert_eq!(facts.blocker(0, || blocker(1, 7)), blocker(1, 7));
+        assert_eq!(
+            facts.blocker_or_init(0, || Some(blocker(1, 8))),
+            Some(blocker(1, 8))
+        );
         assert!(facts.cells[0].get().is_none());
         assert!(facts.blockers[0].get().is_none());
+
+        // `blocker_or_init` with `None` does not claim or populate the slot.
+        facts.reset(1, 2);
+        assert_eq!(facts.blocker_or_init(1, || None), None);
+        assert!(facts.blockers[1].get().is_none());
+        assert_eq!(
+            facts.blocker_or_init(1, || Some(blocker(2, 11))),
+            Some(blocker(2, 11))
+        );
+        assert_eq!(facts.blockers[1].get(), Some(&blocker(2, 11)));
+        // `cell_ref` caches on first ask and borrows on subsequent asks.
+        assert_eq!(facts.cell_ref(0, || cell_facts(9)).get().level, 9);
+        assert!(matches!(
+            facts.cell_ref(0, || cell_facts(9)),
+            CellFactsRef::Ref(stored) if stored.level == 9
+        ));
     }
 
     /// Two searches asking about one cell, or one blocker, at once both

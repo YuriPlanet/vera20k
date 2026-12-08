@@ -1042,12 +1042,10 @@ fn starting_object_cell_placeable(
     if let Some(occupancy) = occupancy_grid.get(rx, ry) {
         let compatible_infantry = category == crate::rules::object_type::ObjectCategory::Infantry
             && occupancy
-                .occupants
                 .first()
                 .and_then(|occupant| entities.get(occupant.entity_id))
                 .is_some_and(|entity| entity.category() == EntityCategory::Infantry)
             && occupancy
-                .occupants
                 .iter()
                 .filter(|occupant| occupant.sub_cell.is_some())
                 .count()

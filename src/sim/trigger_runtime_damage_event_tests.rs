@@ -51,7 +51,6 @@ fn a_wave_hit_can_ally_the_next_receiver_before_it_writes_the_shared_damage() {
         .occupancy()
         .get(17, 15)
         .unwrap()
-        .occupants
         .iter()
         .map(|slot| slot.entity_id)
         .collect();

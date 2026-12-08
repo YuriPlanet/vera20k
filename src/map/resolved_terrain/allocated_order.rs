@@ -232,7 +232,8 @@ impl InteriorCells {
             .flatten()
     }
 
-    fn contains_index(&self, index: usize) -> bool {
+    #[inline]
+    pub(crate) fn contains_index(&self, index: usize) -> bool {
         self.bits
             .get(index / 64)
             .is_some_and(|word| word >> (index % 64) & 1 != 0)
@@ -252,7 +253,7 @@ impl ResolvedTerrainGrid {
     /// Cells stored row-major, narrower than the 512 stride, so that no
     /// neighbour lookup wraps onto a real cell and a real cell's lookup
     /// index is its storage index.
-    pub(super) fn is_regular(&self) -> bool {
+    pub(crate) fn is_regular(&self) -> bool {
         *self.allocation_caches.regular.get_or_init(|| {
             let width = usize::from(self.width);
             width < usize::from(self.cell_grid().side())

@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::cell_map::CellMap;
+use crate::sim::entity_store::EntitySlot;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -32,6 +33,14 @@ pub(crate) const BUILDING_OCCUPATION_BIT: u8 = 0x80;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CellObjectMember {
     Entity(u64),
+    Terrain(u64),
+}
+
+/// Like [`CellObjectMember`], carrying each entity occupant's optional cached
+/// generational [`EntitySlot`] so hot grid walks skip id-index hashing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CellObjectMemberSlot {
+    Entity { id: u64, slot: Option<EntitySlot> },
     Terrain(u64),
 }
 
@@ -747,7 +756,7 @@ fn hidden_map_cell(rx: i32, ry: i32, map_size: Option<(u16, u16)>) -> Option<(u1
 }
 
 /// Single occupant entry in a cell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CellOccupant {
     pub entity_id: u64,
     pub layer: MovementLayer,
@@ -763,6 +772,21 @@ pub struct CellOccupant {
     /// ordering information — so the category is recorded per occupant.
     #[serde(skip)]
     pub is_building: bool,
+    /// Transient generational `EntityStore` slot hint for hot grid scans.
+    /// Always validated against `EntityStore` generations; never serialized or
+    /// compared as authoritative state.
+    #[serde(skip)]
+    pub(crate) slot: Option<EntitySlot>,
+}
+
+impl PartialEq for CellOccupant {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.entity_id == other.entity_id
+            && self.layer == other.layer
+            && self.sub_cell == other.sub_cell
+            && self.is_building == other.is_building
+    }
 }
 
 /// Requested insertion order for a cell's selected gamemd object list.
@@ -782,19 +806,64 @@ impl CellListInsertion {
     }
 }
 
+/// Inline-1 occupant storage for a cell: most occupied cells hold a single
+/// vehicle, building, or infantryman, so storing one occupant inline avoids a
+/// per-cell heap `Vec` allocation and pointer chase on grid reads.
+#[derive(Debug, Clone, Default)]
+enum CellOccupantsStorage {
+    #[default]
+    Empty,
+    One(CellOccupant),
+    Many(Vec<CellOccupant>),
+}
+
 /// All occupants of a single cell.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct CellOccupancy {
-    /// Occupant list. Common case is 0-3 infantry or 1 vehicle per cell.
-    pub occupants: Vec<CellOccupant>,
+    storage: CellOccupantsStorage,
+}
+
+impl serde::Serialize for CellOccupancy {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        #[serde(rename = "CellOccupancy")]
+        struct CellOccupancyWire<'a> {
+            occupants: &'a [CellOccupant],
+        }
+        CellOccupancyWire {
+            occupants: self.as_slice(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CellOccupancy {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename = "CellOccupancy")]
+        struct CellOccupancyWire {
+            occupants: Vec<CellOccupant>,
+        }
+        let wire = CellOccupancyWire::deserialize(deserializer)?;
+        Ok(Self::from_vec(wire.occupants))
+    }
 }
 
 impl crate::sim::cell_map::CellValue for CellOccupancy {
     #[inline]
     fn copy_cell_from(&mut self, source: &Self) {
-        // Keep the destination's list allocation: a cell's occupants change
-        // rarely, and a map's copy runs every tick.
-        self.occupants.clone_from(&source.occupants);
+        match (&mut self.storage, &source.storage) {
+            (_, CellOccupantsStorage::Empty) => self.storage = CellOccupantsStorage::Empty,
+            (_, CellOccupantsStorage::One(occ)) => self.storage = CellOccupantsStorage::One(*occ),
+            (CellOccupantsStorage::Many(dst), CellOccupantsStorage::Many(src)) => {
+                // Keep the destination's list allocation when a multi-occupant
+                // cell updates during presentation sync.
+                dst.clone_from(src);
+            }
+            (_, CellOccupantsStorage::Many(src)) => {
+                self.storage = CellOccupantsStorage::Many(src.clone());
+            }
+        }
     }
 }
 
@@ -806,9 +875,140 @@ impl crate::sim::cell_map::CellValue for RawCellOccupation {
 }
 
 impl CellOccupancy {
+    fn from_vec(mut occupants: Vec<CellOccupant>) -> Self {
+        let storage = match occupants.len() {
+            0 => CellOccupantsStorage::Empty,
+            1 => CellOccupantsStorage::One(occupants.pop().expect("len == 1")),
+            _ => CellOccupantsStorage::Many(occupants),
+        };
+        Self { storage }
+    }
+
+    /// Borrow all occupants in this cell across layers.
+    #[inline]
+    pub fn as_slice(&self) -> &[CellOccupant] {
+        match &self.storage {
+            CellOccupantsStorage::Empty => &[],
+            CellOccupantsStorage::One(occ) => std::slice::from_ref(occ),
+            CellOccupantsStorage::Many(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [CellOccupant] {
+        match &mut self.storage {
+            CellOccupantsStorage::Empty => &mut [],
+            CellOccupantsStorage::One(occ) => std::slice::from_mut(occ),
+            CellOccupantsStorage::Many(vec) => vec.as_mut_slice(),
+        }
+    }
+
+    /// Whether this cell holds no occupants on any layer.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        matches!(self.storage, CellOccupantsStorage::Empty)
+    }
+
+    /// Total number of occupants across all layers.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    /// Iterate all occupants across layers.
+    #[inline]
+    pub fn iter(&self) -> std::slice::Iter<'_, CellOccupant> {
+        self.as_slice().iter()
+    }
+
+    /// First occupant in stored order, if any.
+    #[inline]
+    pub fn first(&self) -> Option<&CellOccupant> {
+        self.as_slice().first()
+    }
+
+    fn insert_occupant(
+        &mut self,
+        new_occupant: CellOccupant,
+        insertion: CellListInsertion,
+        spare: &mut Vec<CellOccupant>,
+    ) {
+        match &mut self.storage {
+            CellOccupantsStorage::Empty => {
+                self.storage = CellOccupantsStorage::One(new_occupant);
+            }
+            CellOccupantsStorage::One(existing) => {
+                let existing = *existing;
+                let mut vec = std::mem::take(spare);
+                vec.clear();
+                vec.reserve(2);
+                match insertion {
+                    CellListInsertion::PrependNonBuilding => {
+                        vec.push(new_occupant);
+                        vec.push(existing);
+                    }
+                    CellListInsertion::AppendBuilding => {
+                        vec.push(existing);
+                        vec.push(new_occupant);
+                    }
+                }
+                self.storage = CellOccupantsStorage::Many(vec);
+            }
+            CellOccupantsStorage::Many(vec) => match insertion {
+                CellListInsertion::PrependNonBuilding => {
+                    let index = vec
+                        .iter()
+                        .position(|o| o.layer == new_occupant.layer)
+                        .unwrap_or(0);
+                    vec.insert(index, new_occupant);
+                }
+                CellListInsertion::AppendBuilding => {
+                    let index = vec
+                        .iter()
+                        .rposition(|o| o.layer == new_occupant.layer)
+                        .map_or(vec.len(), |i| i + 1);
+                    vec.insert(index, new_occupant);
+                }
+            },
+        }
+    }
+
+    fn retain_occupants(
+        &mut self,
+        mut keep: impl FnMut(&CellOccupant) -> bool,
+        spare: &mut Vec<CellOccupant>,
+    ) {
+        match &mut self.storage {
+            CellOccupantsStorage::Empty => {}
+            CellOccupantsStorage::One(occ) => {
+                if !keep(occ) {
+                    self.storage = CellOccupantsStorage::Empty;
+                }
+            }
+            CellOccupantsStorage::Many(vec) => {
+                vec.retain(keep);
+                if vec.is_empty() {
+                    let emptied = std::mem::take(vec);
+                    if spare.capacity() == 0 {
+                        *spare = emptied;
+                    }
+                    self.storage = CellOccupantsStorage::Empty;
+                } else if vec.len() == 1 {
+                    let only = vec.pop().expect("len == 1");
+                    let emptied = std::mem::take(vec);
+                    if spare.capacity() == 0 {
+                        *spare = emptied;
+                    }
+                    self.storage = CellOccupantsStorage::One(only);
+                }
+            }
+        }
+    }
+
     /// All occupants on a selected movement layer in gamemd list order.
+    #[inline]
     pub fn iter_layer(&self, layer: MovementLayer) -> impl Iterator<Item = &CellOccupant> + '_ {
-        self.occupants.iter().filter(move |o| o.layer == layer)
+        self.as_slice().iter().filter(move |o| o.layer == layer)
     }
 
     /// Read the selected CellClass object-list head at the time of the call.
@@ -829,30 +1029,33 @@ impl CellOccupancy {
     /// Infantry occupants on a given layer, preserving layer-list order.
     #[cfg(test)]
     pub fn infantry(&self, layer: MovementLayer) -> impl Iterator<Item = (u64, u8)> + '_ {
-        self.occupants
+        self.as_slice()
             .iter()
             .filter(move |o| o.layer == layer && o.sub_cell.is_some())
             .map(|o| (o.entity_id, o.sub_cell.unwrap()))
     }
 
     /// Whether this cell has any occupants on the given layer.
+    #[inline]
     pub fn is_empty_on(&self, layer: MovementLayer) -> bool {
-        !self.occupants.iter().any(|o| o.layer == layer)
+        !self.as_slice().iter().any(|o| o.layer == layer)
     }
 
     /// Whether this cell holds a structure on the given layer.
     ///
     /// Vehicles do not count: this is the predicate for gamemd's per-cell
     /// building lookup, which returns only BuildingClass objects.
+    #[inline]
     pub fn has_building_on(&self, layer: MovementLayer) -> bool {
-        self.occupants
+        self.as_slice()
             .iter()
             .any(|o| o.layer == layer && o.is_building)
     }
 
     /// Count occupants on a given layer.
+    #[inline]
     pub fn count_on(&self, layer: MovementLayer) -> usize {
-        self.occupants.iter().filter(|o| o.layer == layer).count()
+        self.as_slice().iter().filter(|o| o.layer == layer).count()
     }
 
     /// Snapshot one selected native Cell object list before callbacks mutate it.
@@ -926,7 +1129,7 @@ impl OccupancyGrid {
     ) -> Result<(), String> {
         for (cell, occupants) in self.cells.iter() {
             let mut seen = BTreeSet::new();
-            for occupant in &occupants.occupants {
+            for occupant in occupants.as_slice() {
                 if !matches!(
                     occupant.layer,
                     MovementLayer::Ground | MovementLayer::Bridge
@@ -963,10 +1166,11 @@ impl OccupancyGrid {
     ) -> Result<(), String> {
         self.validate_memberships(entities)?;
         for occupants in self.cells.values_mut() {
-            for occupant in &mut occupants.occupants {
-                let entity = entities
-                    .get(occupant.entity_id)
+            for occupant in occupants.as_mut_slice() {
+                let (slot, entity) = entities
+                    .get_in_hot_slot(occupant.entity_id)
                     .expect("validated reference");
+                occupant.slot = Some(slot);
                 occupant.is_building = entity.category() == EntityCategory::Structure;
                 occupant.sub_cell = if entity.category() == EntityCategory::Infantry {
                     entity.sub_cell()
@@ -1043,8 +1247,9 @@ impl OccupancyGrid {
                 None
             };
             let insertion = CellListInsertion::from_category(entity.category());
+            let slot = entities.slot_of(sid);
             for (rx, ry) in entity_occupancy_cells(entity) {
-                grid.add(rx, ry, sid, layer, sub, insertion);
+                grid.add_with_slot(rx, ry, sid, slot, layer, sub, insertion);
             }
         }
         grid
@@ -1125,36 +1330,39 @@ impl OccupancyGrid {
         sub_cell: Option<u8>,
         insertion: CellListInsertion,
     ) {
+        self.add_with_slot(rx, ry, entity_id, None, layer, sub_cell, insertion);
+    }
+
+    /// Add an entity to a cell together with its generational `EntityStore`
+    /// slot hint for hot grid scans.
+    #[inline]
+    pub(crate) fn add_with_slot(
+        &mut self,
+        rx: u16,
+        ry: u16,
+        entity_id: u64,
+        slot: Option<EntitySlot>,
+        layer: MovementLayer,
+        sub_cell: Option<u8>,
+        insertion: CellListInsertion,
+    ) {
         self.bump_generation();
+        let is_building = insertion == CellListInsertion::AppendBuilding;
+        if is_building {
+            self.building_entries = self.building_entries.wrapping_add(1);
+        }
         let new_occupant = CellOccupant {
             entity_id,
             layer,
             sub_cell,
-            is_building: insertion == CellListInsertion::AppendBuilding,
+            is_building,
+            slot,
         };
         let spare = &mut self.spare_list;
-        let occ = self.cells.get_or_insert_with((rx, ry), || CellOccupancy {
-            occupants: std::mem::take(spare),
-        });
-        match insertion {
-            CellListInsertion::PrependNonBuilding => {
-                let index = occ
-                    .occupants
-                    .iter()
-                    .position(|o| o.layer == layer)
-                    .unwrap_or(0);
-                occ.occupants.insert(index, new_occupant);
-            }
-            CellListInsertion::AppendBuilding => {
-                self.building_entries = self.building_entries.wrapping_add(1);
-                let index = occ
-                    .occupants
-                    .iter()
-                    .rposition(|o| o.layer == layer)
-                    .map_or(occ.occupants.len(), |i| i + 1);
-                occ.occupants.insert(index, new_occupant);
-            }
-        }
+        let occ = self
+            .cells
+            .get_or_insert_with((rx, ry), CellOccupancy::default);
+        occ.insert_occupant(new_occupant, insertion, spare);
     }
 
     /// Remove an entity from a cell, walking ALL layers. No-op if entity not found.
@@ -1162,9 +1370,10 @@ impl OccupancyGrid {
     #[cfg(test)]
     pub fn remove(&mut self, rx: u16, ry: u16, entity_id: u64) {
         self.bump_generation();
+        let spare = &mut self.spare_list;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
-            occ.occupants.retain(|o| o.entity_id != entity_id);
-            if occ.occupants.is_empty() {
+            occ.retain_occupants(|o| o.entity_id != entity_id, spare);
+            if occ.is_empty() {
                 self.cells.remove(&(rx, ry));
             }
         }
@@ -1184,14 +1393,11 @@ impl OccupancyGrid {
     /// the remove/add halves on the verified independent layers.
     pub fn remove_on_layer(&mut self, rx: u16, ry: u16, entity_id: u64, layer: MovementLayer) {
         self.bump_generation();
+        let spare = &mut self.spare_list;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
-            occ.occupants
-                .retain(|o| !(o.entity_id == entity_id && o.layer == layer));
-            if occ.occupants.is_empty()
-                && let Some(emptied) = self.cells.remove(&(rx, ry))
-                && self.spare_list.capacity() == 0
-            {
-                self.spare_list = emptied.occupants;
+            occ.retain_occupants(|o| !(o.entity_id == entity_id && o.layer == layer), spare);
+            if occ.is_empty() {
+                self.cells.remove(&(rx, ry));
             }
         }
     }
@@ -1221,6 +1427,39 @@ impl OccupancyGrid {
         self.cells.get(&(rx, ry))
     }
 
+    /// Like [`Self::cell_objects`], preserving each entity occupant's optional
+    /// generational slot hint.
+    pub(crate) fn cell_objects_with_slots<'a, I>(
+        &'a self,
+        rx: u16,
+        ry: u16,
+        layer: MovementLayer,
+        terrain_ids: I,
+    ) -> impl Iterator<Item = CellObjectMemberSlot> + 'a
+    where
+        I: IntoIterator<Item = u64> + 'a,
+        I::IntoIter: 'a,
+    {
+        let mut terrain = terrain_ids
+            .into_iter()
+            .filter(move |_| layer == MovementLayer::Ground)
+            .peekable();
+        let mut entities = self
+            .get(rx, ry)
+            .into_iter()
+            .flat_map(move |cell| cell.iter_layer(layer))
+            .peekable();
+        std::iter::from_fn(move || {
+            if terrain.peek().is_some() && entities.peek().is_none_or(|member| member.is_building) {
+                return terrain.next().map(CellObjectMemberSlot::Terrain);
+            }
+            entities.next().map(|member| CellObjectMemberSlot::Entity {
+                id: member.entity_id,
+                slot: member.slot,
+            })
+        })
+    }
+
     /// Borrow the live mixed list without allocating a replacement member
     /// vector. Callers decide whether to capture the next member before or
     /// after a receiver callback; those two native traversals are different.
@@ -1238,23 +1477,11 @@ impl OccupancyGrid {
         I: IntoIterator<Item = u64> + 'a,
         I::IntoIter: 'a,
     {
-        let mut terrain = terrain_ids
-            .into_iter()
-            .filter(move |_| layer == MovementLayer::Ground)
-            .peekable();
-        let mut entities = self
-            .get(rx, ry)
-            .into_iter()
-            .flat_map(move |cell| cell.iter_layer(layer))
-            .peekable();
-        std::iter::from_fn(move || {
-            if terrain.peek().is_some() && entities.peek().is_none_or(|member| member.is_building) {
-                return terrain.next().map(CellObjectMember::Terrain);
-            }
-            entities
-                .next()
-                .map(|member| CellObjectMember::Entity(member.entity_id))
-        })
+        self.cell_objects_with_slots(rx, ry, layer, terrain_ids)
+            .map(|member| match member {
+                CellObjectMemberSlot::Entity { id, .. } => CellObjectMember::Entity(id),
+                CellObjectMemberSlot::Terrain(id) => CellObjectMember::Terrain(id),
+            })
     }
 
     /// First BuildingClass identity on a selected native list, preserving
@@ -1329,14 +1556,13 @@ impl OccupancyGrid {
     pub fn contains_entity(&self, rx: u16, ry: u16, entity_id: u64) -> bool {
         self.cells
             .get(&(rx, ry))
-            .is_some_and(|occ| occ.occupants.iter().any(|o| o.entity_id == entity_id))
+            .is_some_and(|occ| occ.iter().any(|o| o.entity_id == entity_id))
     }
 
     /// The list (ground or deck) this cell links the entity in, if any.
     pub(crate) fn listed_layer(&self, rx: u16, ry: u16, entity_id: u64) -> Option<MovementLayer> {
         self.cells
             .get(&(rx, ry))?
-            .occupants
             .iter()
             .find(|o| o.entity_id == entity_id)
             .map(|o| o.layer)
@@ -1455,5 +1681,201 @@ mod tests {
         grid.clear_deck(11, 12, 0x40);
         assert_eq!(grid.ground_bits(11, 12), 0x01);
         assert_eq!(grid.deck_bits(11, 12), 0x80);
+    }
+
+    #[test]
+    fn inline_occupancy_transitions_order_sync_and_serde_wire_format() {
+        let mut grid = OccupancyGrid::new();
+        grid.add(
+            5,
+            6,
+            10,
+            MovementLayer::Ground,
+            None,
+            CellListInsertion::AppendBuilding,
+        );
+        assert!(matches!(
+            grid.get(5, 6).unwrap().storage,
+            CellOccupantsStorage::One(_)
+        ));
+        grid.add(
+            5,
+            6,
+            20,
+            MovementLayer::Ground,
+            Some(2),
+            CellListInsertion::PrependNonBuilding,
+        );
+        assert!(matches!(
+            grid.get(5, 6).unwrap().storage,
+            CellOccupantsStorage::Many(_)
+        ));
+        let ids: Vec<u64> = grid
+            .get(5, 6)
+            .unwrap()
+            .iter_layer(MovementLayer::Ground)
+            .map(|o| o.entity_id)
+            .collect();
+        assert_eq!(ids, vec![20, 10]);
+
+        // Mirror sync handles Many -> One -> Empty transitions cleanly.
+        let mut mirror = OccupancyGrid::new();
+        grid.sync_into(&mut mirror);
+        assert_eq!(
+            mirror
+                .get(5, 6)
+                .unwrap()
+                .iter_layer(MovementLayer::Ground)
+                .map(|o| o.entity_id)
+                .collect::<Vec<_>>(),
+            vec![20, 10]
+        );
+
+        // Removing one downgrades Many back to inline One.
+        grid.remove_on_layer(5, 6, 20, MovementLayer::Ground);
+        assert!(matches!(
+            grid.get(5, 6).unwrap().storage,
+            CellOccupantsStorage::One(_)
+        ));
+        grid.sync_into(&mut mirror);
+        assert!(matches!(
+            mirror.get(5, 6).unwrap().storage,
+            CellOccupantsStorage::One(_)
+        ));
+        assert_eq!(
+            mirror
+                .get(5, 6)
+                .unwrap()
+                .iter_layer(MovementLayer::Ground)
+                .map(|o| o.entity_id)
+                .collect::<Vec<_>>(),
+            vec![10]
+        );
+
+        // Wire format keeps `{ occupants: Vec<CellOccupant> }` byte-identically.
+        #[derive(serde::Serialize)]
+        #[serde(rename = "CellOccupancy")]
+        struct LegacyCellOccupancy {
+            occupants: Vec<CellOccupant>,
+        }
+        let cell = grid.get(5, 6).unwrap();
+        let legacy = LegacyCellOccupancy {
+            occupants: cell.as_slice().to_vec(),
+        };
+        let bytes = crate::util::save_codec::serialize(cell).unwrap();
+        assert_eq!(bytes, crate::util::save_codec::serialize(&legacy).unwrap());
+        let restored: CellOccupancy = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(matches!(restored.storage, CellOccupantsStorage::One(_)));
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored.as_slice()[0].entity_id, 10);
+        assert_eq!(restored.as_slice()[0].layer, MovementLayer::Ground);
+        assert_eq!(restored.as_slice()[0].sub_cell, None);
+        assert!(!restored.as_slice()[0].is_building);
+
+        // Mixed Ground + Bridge ordering, Many -> Many sync, Many -> Empty
+        // downgrade, serde for Empty/Many, and restore_memberships slot fill.
+        grid.add(
+            5,
+            6,
+            30,
+            MovementLayer::Bridge,
+            None,
+            CellListInsertion::PrependNonBuilding,
+        );
+        grid.add(
+            5,
+            6,
+            40,
+            MovementLayer::Ground,
+            Some(3),
+            CellListInsertion::PrependNonBuilding,
+        );
+        assert_eq!(
+            grid.get(5, 6)
+                .unwrap()
+                .iter_layer(MovementLayer::Ground)
+                .map(|o| o.entity_id)
+                .collect::<Vec<_>>(),
+            vec![40, 10]
+        );
+        assert_eq!(
+            grid.get(5, 6)
+                .unwrap()
+                .iter_layer(MovementLayer::Bridge)
+                .map(|o| o.entity_id)
+                .collect::<Vec<_>>(),
+            vec![30]
+        );
+        grid.sync_into(&mut mirror);
+        assert_eq!(mirror.get(5, 6).unwrap().len(), 3);
+        grid.add(
+            5,
+            6,
+            50,
+            MovementLayer::Bridge,
+            None,
+            CellListInsertion::PrependNonBuilding,
+        );
+        grid.sync_into(&mut mirror);
+        assert_eq!(
+            mirror
+                .get(5, 6)
+                .unwrap()
+                .iter_layer(MovementLayer::Bridge)
+                .map(|o| o.entity_id)
+                .collect::<Vec<_>>(),
+            vec![50, 30]
+        );
+
+        // Serde round-trip for Many and Empty matches LegacyCellOccupancy bytes.
+        let many_cell = grid.get(5, 6).unwrap();
+        let many_legacy = LegacyCellOccupancy {
+            occupants: many_cell.as_slice().to_vec(),
+        };
+        let many_bytes = crate::util::save_codec::serialize(many_cell).unwrap();
+        assert_eq!(
+            many_bytes,
+            crate::util::save_codec::serialize(&many_legacy).unwrap()
+        );
+        let many_restored: CellOccupancy =
+            crate::util::save_codec::deserialize(&many_bytes).unwrap();
+        assert!(matches!(many_restored.storage, CellOccupantsStorage::Many(_)));
+        assert_eq!(many_restored.len(), 4);
+
+        let empty_cell = CellOccupancy::default();
+        let empty_legacy = LegacyCellOccupancy {
+            occupants: Vec::new(),
+        };
+        let empty_bytes = crate::util::save_codec::serialize(&empty_cell).unwrap();
+        assert_eq!(
+            empty_bytes,
+            crate::util::save_codec::serialize(&empty_legacy).unwrap()
+        );
+        let empty_restored: CellOccupancy =
+            crate::util::save_codec::deserialize(&empty_bytes).unwrap();
+        assert!(empty_restored.is_empty());
+
+        // `restore_memberships` repopulates generational slot hints.
+        let mut store = crate::sim::entity_store::EntityStore::new();
+        for id in [10u64, 30, 40, 50] {
+            store.insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 6));
+        }
+        grid.restore_memberships(&store).unwrap();
+        for occ in grid.get(5, 6).unwrap().as_slice() {
+            assert_eq!(occ.slot, store.slot_of(occ.entity_id));
+        }
+
+        // Remove all occupants (Many -> Empty) removes cell and syncs cleanly.
+        for (id, layer) in [
+            (50, MovementLayer::Bridge),
+            (30, MovementLayer::Bridge),
+            (40, MovementLayer::Ground),
+            (10, MovementLayer::Ground),
+        ] {
+            grid.remove_on_layer(5, 6, id, layer);
+        }
+        assert!(grid.get(5, 6).is_none());
+        grid.sync_into(&mut mirror);
+        assert!(mirror.get(5, 6).is_none());
     }
 }
