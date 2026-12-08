@@ -215,7 +215,7 @@ const EXTRA_UPGRADE_CRATES: u32 = 0xCC5E_136F;
 // AttachEffect instances and their derived stat cache joined `Seldom`; saves
 // written before this writer have neither field and convert with an empty list
 // and identity multipliers.
-const PHOBOS_ATTACH_EFFECT: u32 = 0xD250_546D;
+const PHOBOS_ATTACH_EFFECT: u32 = 0xE3A9_F9AE;
 
 // The combined writer stores AttachEffect instances beside Extra Upgrade Crates.
 // Its traced layout is filled in once the combined snapshot type is built.
@@ -2868,7 +2868,8 @@ mod tests {
                 "GameOptions",
                 "CrateMultipliers",
                 "GameOptions",
-                "CrateMultipliers"
+                "CrateMultipliers",
+                "Seldom"
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
