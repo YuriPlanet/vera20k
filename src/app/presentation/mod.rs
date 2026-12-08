@@ -57,6 +57,8 @@ pub(crate) mod sw_sidebar_build;
 pub(crate) mod super_timer_groups;
 pub(crate) mod super_timers;
 pub(crate) mod tactical_composite;
+#[cfg(target_os = "android")]
+pub(crate) mod touch_sidebar_panels;
 pub(crate) mod talk_bubble;
 pub(crate) mod target_lines;
 pub(crate) mod ui_overlays;

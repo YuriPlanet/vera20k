@@ -990,6 +990,12 @@ the view there and drags it along, whatever is selected
 units, which a finger, unable to hover, would give by accident. A second finger
 hands it to the two-finger pan.
 
+Team buttons down the battlefield's left edge show each team's number, size
+and the cameo of its most frequent unit type: tap to recall (twice to
+centre), hold half a second to assign the selection (with nothing selected a hold does nothing), and tap **+** to put the
+selection in the first empty team (`app::presentation::touch_sidebar_panels`
+draws them). A finger slid off a button does nothing.
+
 Residuals:
 
 - The command bar's beacon, planning mode and cheer buttons have no touch

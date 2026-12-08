@@ -2638,7 +2638,7 @@ fn touch_sidebar_scene(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     touch: &winit::event::Touch,
 ) -> crate::app::input::touch_sidebar::Scene {
-    use crate::app::input::touch_sidebar::{Landing, Scene};
+    use crate::app::input::touch_sidebar::{Landing, Scene, first_empty_team, team_sizes};
     let screen = &frontend.screen;
     let rules_source = crate::app::shell_rules::RulesSource::of(frontend.shell_route, screen);
     let playing = crate::app::state::touch_sidebar_playing(frontend, match_state);
@@ -2672,6 +2672,16 @@ fn touch_sidebar_scene(
         playing,
         in_game: *screen == GameScreen::InGame,
         scale: platform.window.scale_factor(),
+        first_empty_team: first_empty_team(&team_sizes(&match_state.sim_runtime)),
+        selected: !crate::app::input::dispatch::selected_in_order(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        )
+        .is_empty(),
         landing,
     }
 }
@@ -3063,6 +3073,9 @@ impl ApplicationHandler for App {
                                     &state.shell_rules,
                                     &state.settings,
                                 );
+                            }
+                            Step::Team(command) => {
+                                crate::app::input::dispatch::dispatch_hud_hotkey(state, command);
                             }
                         }
                     }
