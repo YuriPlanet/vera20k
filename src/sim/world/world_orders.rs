@@ -2014,14 +2014,14 @@ pub(super) fn assign_control_group(
         })
         .collect();
     // VERA network adaptation: the key's store is local to one client, so
-    // a network game keeps it in the local player's slot, off +214.
+    // a network game keeps it in the local player's slot, off +214, without
+    // waking sleeping/steady/quiet entities or polluting touch logs on one peer.
     let local = session.execution_topology().is_lockstep();
     for (id, group) in changes {
-        let entity = entities.get_mut(id).unwrap();
         if local {
-            entity.assign_local_control_group(group);
+            entities.assign_local_control_group_without_waking(id, group);
         } else {
-            entity.assign_object_group(group);
+            entities.get_mut(id).unwrap().assign_object_group(group);
         }
     }
     true

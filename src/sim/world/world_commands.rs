@@ -257,7 +257,7 @@ impl Selection {
     }
 
     /// `ObjectClass::Deselect`'s write.
-    fn deselect(&mut self) {
+    pub(in crate::sim) fn deselect(&mut self) {
         self.selected = false;
     }
 

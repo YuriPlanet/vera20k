@@ -175,11 +175,13 @@ struct Columns {
     /// beside the boxed entities so the live object pass passes a sleeping
     /// object without loading it, and a quiet or steady one's turn skips
     /// steps without reading their state. Every route to a `&mut GameEntity`
-    /// settles and clears them first ([`EntityStore::wake_slot`]), so a
-    /// sleeping, quiet or steady entity is one nothing has written since its
-    /// last turn. Kept through compaction as `owners` is; a load starts every
-    /// object awake and unmarked. Never saved or hashed: the save form and
-    /// the state hash read a sleeping object as settled.
+    /// settles and clears them first ([`EntityStore::wake_slot`]), except the
+    /// dedicated client-local UI helpers (`set_selected_without_waking`,
+    /// `deselect_where_without_waking`, `assign_local_control_group_without_waking`),
+    /// so a sleeping, quiet or steady entity is one no simulation write has
+    /// touched since its last turn. Kept through compaction as `owners` is; a
+    /// load starts every object awake and unmarked. Never saved or hashed: the
+    /// save form and the state hash read a sleeping object as settled.
     sleep: Vec<SleepCell>,
     /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
     /// serialized as part of each `"GameEntity"` wire record). Kept in lockstep
@@ -2659,6 +2661,69 @@ impl EntityStore {
                 visit(EntryMut { store: self, slot });
             }
         }
+    }
+
+    /// Update client-local UI selection on `stable_id` without waking resting
+    /// marks or recording touch-log hand-outs. Selection never affects sleep,
+    /// steady/quiet invariants, blockers, or pointer-expiry names, so local
+    /// clicks must not perturb simulation wake state on a single peer.
+    ///
+    /// Returns `None` if `stable_id` is absent, or `Some(changed)` indicating
+    /// whether `is_selected()` changed.
+    pub(crate) fn set_selected_without_waking(
+        &mut self,
+        stable_id: u64,
+        selected: bool,
+    ) -> Option<bool> {
+        let slot = self.slot(stable_id)? as usize;
+        let entity = self.cols.entities[slot].as_deref_mut()?;
+        let was_selected = entity.seldom.selection.is_selected();
+        if selected {
+            entity.seldom.selection.select();
+        } else {
+            entity.seldom.selection.deselect();
+        }
+        Some(was_selected != selected)
+    }
+
+    /// Clear client-local UI selection on every selected entity for which
+    /// `keep(stable_id)` is `false`, in store (id) order, without waking
+    /// resting marks or recording touch-log hand-outs.
+    pub(crate) fn deselect_where_without_waking(
+        &mut self,
+        mut keep: impl FnMut(u64) -> bool,
+        mut on_deselected: impl FnMut(u64),
+    ) {
+        self.check_attached();
+        for slot in 0..self.cols.entities.len() {
+            let Some(entity) = self.cols.entities[slot].as_deref_mut() else {
+                continue;
+            };
+            let id = self.cols.ids[slot];
+            if entity.seldom.selection.is_selected() && !keep(id) {
+                entity.seldom.selection.deselect();
+                on_deselected(id);
+            }
+        }
+    }
+
+    /// Update client-local lockstep control-group assignment (`Ctrl+0..9`) on
+    /// `stable_id` without waking resting marks or recording touch-log
+    /// hand-outs. In lockstep multiplayer, local control groups are UI-only
+    /// state unread by simulation, hashes, blockers, or pointer expiry.
+    pub(crate) fn assign_local_control_group_without_waking(
+        &mut self,
+        stable_id: u64,
+        group: i32,
+    ) -> bool {
+        let Some(slot) = self.slot(stable_id) else {
+            return false;
+        };
+        let Some(entity) = self.cols.entities[slot as usize].as_deref_mut() else {
+            return false;
+        };
+        entity.assign_local_control_group(group);
+        true
     }
 
     /// Walk only live entries with `has_animation` set matching `keep`, skipping
