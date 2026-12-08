@@ -47,6 +47,12 @@ mod disk_laser_tests;
 pub(crate) mod entry_test_fixture;
 mod frame_channel;
 mod frame_effects;
+#[cfg(feature = "unit-ai-split")]
+pub mod hash_profile;
+#[cfg(feature = "unit-ai-split")]
+pub mod per_cell_profile;
+#[cfg(feature = "unit-ai-split")]
+pub mod unit_ai_profile;
 pub(crate) mod gated;
 mod ice;
 mod idle_sleep;

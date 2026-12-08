@@ -495,6 +495,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // search steps, not time.
                 "sim/frame_profile.rs",
                 "sim/movement/path_batch.rs",
+                "sim/world/hash_profile.rs",
+                "sim/world/per_cell_profile.rs",
+                "sim/world/unit_ai_profile.rs",
             ],
         ),
         (
