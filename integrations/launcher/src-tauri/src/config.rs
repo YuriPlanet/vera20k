@@ -318,6 +318,8 @@ pub struct LauncherConfig {
     pub menu_music_enabled: bool,
     #[serde(default = "default_menu_music_volume")]
     pub menu_music_volume: u8,
+    #[serde(default)]
+    pub menu_music_extra_tracks: bool,
 }
 
 pub fn default_lobby_url() -> String {
@@ -361,6 +363,7 @@ impl Default for LauncherConfig {
             audio_cue_events: AudioCueEvents::default(),
             menu_music_enabled: true,
             menu_music_volume: default_menu_music_volume(),
+            menu_music_extra_tracks: false,
         }
     }
 }
@@ -992,8 +995,16 @@ mod tests {
         assert_eq!(clamp_audio_cues_volume(0), 0);
         assert!(cfg.menu_music_enabled);
         assert_eq!(cfg.menu_music_volume, 35);
+        assert!(!cfg.menu_music_extra_tracks);
         assert_eq!(clamp_menu_music_volume(150), 100);
         assert_eq!(clamp_menu_music_volume(0), 0);
+
+        let extra_on_raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Commander","uiLang":"en","translateLang":"EN","activeMod":null,"menuMusicExtraTracks":true}"#;
+        let extra_on_cfg: LauncherConfig = serde_json::from_str(extra_on_raw).unwrap();
+        assert!(extra_on_cfg.menu_music_extra_tracks);
+        assert!(!click_off_cfg.menu_music_extra_tracks);
+        let serialized = serde_json::to_string(&extra_on_cfg).unwrap();
+        assert!(serialized.contains(r#""menuMusicExtraTracks":true"#));
 
         let partial_events: AudioCueEvents =
             serde_json::from_str(r#"{"whisper":false,"matchFound":false}"#).unwrap();

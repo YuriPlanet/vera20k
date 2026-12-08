@@ -516,7 +516,7 @@ fn launcher_update_info_from_doc(
         .unwrap_or_default();
     let release_page_url = doc
         .html_url
-        .filter(|u| validate_external_url(u).is_ok())
+        .filter(|u| validate_updater_url(u).is_ok())
         .unwrap_or_else(|| LAUNCHER_GITHUB_RELEASES_URL.to_string());
 
     LauncherUpdateInfo {
@@ -528,7 +528,7 @@ fn launcher_update_info_from_doc(
         asset_name: picked.map(|a| a.name.clone()),
         asset_url: picked
             .map(|a| a.browser_download_url.clone())
-            .filter(|u| validate_external_url(u).is_ok()),
+            .filter(|u| validate_updater_url(u).is_ok()),
         release_page_url,
         published_at: doc.published_at,
         error: None,
@@ -1094,9 +1094,7 @@ pub async fn download_verified_engine_installer(
     })
 }
 
-/// Validates that an external URL uses HTTPS, contains no dangerous characters,
-/// and points strictly to an official VERA20k host or `github.com/YuriPlanet/...`.
-pub fn validate_external_url(raw: &str) -> Result<String, String> {
+fn parse_validated_https_url(raw: &str) -> Result<reqwest::Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed
@@ -1112,6 +1110,13 @@ pub fn validate_external_url(raw: &str) -> Result<String, String> {
     if !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
         return Err("URL authority is not allowed.".to_string());
     }
+    Ok(parsed)
+}
+
+/// Validates that a launcher update / release URL uses HTTPS and points strictly
+/// to an official VERA20k host or `github.com/YuriPlanet/...`.
+pub fn validate_updater_url(raw: &str) -> Result<String, String> {
+    let parsed = parse_validated_https_url(raw)?;
     let host_lower = parsed
         .host_str()
         .ok_or_else(|| "URL host is missing.".to_string())?
@@ -1126,12 +1131,64 @@ pub fn validate_external_url(raw: &str) -> Result<String, String> {
                 Err("Refusing to open non-YuriPlanet GitHub URL.".to_string())
             }
         }
+        _ => Err(format!("Refusing to use untrusted updater host: {host_lower}")),
+    }
+}
+
+/// Validates that an external browser URL uses HTTPS, contains no dangerous characters,
+/// and points strictly to an official VERA20k host, `github.com/YuriPlanet/...`,
+/// the official Discord invite, or exact-path-pinned menu-music attribution / CC license pages.
+pub fn validate_external_url(raw: &str) -> Result<String, String> {
+    if let Ok(url) = validate_updater_url(raw) {
+        return Ok(url);
+    }
+    let parsed = parse_validated_https_url(raw)?;
+    let host_lower = parsed
+        .host_str()
+        .ok_or_else(|| "URL host is missing.".to_string())?
+        .to_ascii_lowercase();
+    let no_query_or_fragment = parsed.query().is_none() && parsed.fragment().is_none();
+    let path_lower = parsed.path().trim_end_matches('/').to_ascii_lowercase();
+    match host_lower.as_str() {
+        "github.com" => Err("Refusing to open non-YuriPlanet GitHub URL.".to_string()),
         "discord.gg" => {
-            let path_lower = parsed.path().trim_end_matches('/').to_ascii_lowercase();
-            if path_lower == "/kmjrun5m5f" {
+            if no_query_or_fragment && path_lower == "/kmjrun5m5f" {
                 Ok(parsed.to_string())
             } else {
                 Err("Refusing to open non-official Discord invite URL.".to_string())
+            }
+        }
+        "opengameart.org" => {
+            if no_query_or_fragment
+                && matches!(
+                    path_lower.as_str(),
+                    "/content/claimed-by-the-void" | "/content/target-position"
+                )
+            {
+                Ok(parsed.to_string())
+            } else {
+                Err("Refusing to open non-attribution OpenGameArt URL.".to_string())
+            }
+        }
+        "creatorchords.com" => {
+            if no_query_or_fragment
+                && matches!(path_lower.as_str(), "/music/circuits" | "/music/anemo")
+            {
+                Ok(parsed.to_string())
+            } else {
+                Err("Refusing to open non-attribution CreatorChords URL.".to_string())
+            }
+        }
+        "creativecommons.org" => {
+            if no_query_or_fragment
+                && matches!(
+                    path_lower.as_str(),
+                    "/publicdomain/zero/1.0" | "/licenses/by/3.0" | "/licenses/by/4.0"
+                )
+            {
+                Ok(parsed.to_string())
+            } else {
+                Err("Refusing to open non-attribution Creative Commons URL.".to_string())
             }
         }
         _ => Err(format!("Refusing to open untrusted host: {host_lower}")),
@@ -1449,7 +1506,39 @@ mod tests {
         assert!(validate_external_url("https://vera20k.org/download/macos").is_ok());
         assert!(validate_external_url("https://downloads.vera20k.org/latest.json").is_ok());
         assert!(validate_external_url("https://discord.gg/kmjRUn5m5F").is_ok());
+        assert!(validate_external_url("https://discord.gg/kmjRUn5m5F?x=1").is_err());
         assert!(validate_external_url("https://discord.gg/random-server").is_err());
+
+        // Exact-path-pinned music attribution & CC license URLs open in the browser...
+        for allowed in [
+            "https://opengameart.org/content/claimed-by-the-void",
+            "https://opengameart.org/content/target-position",
+            "https://creatorchords.com/music/circuits/",
+            "https://creatorchords.com/music/anemo/",
+            "https://creativecommons.org/publicdomain/zero/1.0/",
+            "https://creativecommons.org/licenses/by/3.0/",
+            "https://creativecommons.org/licenses/by/4.0/",
+        ] {
+            assert!(validate_external_url(allowed).is_ok(), "should allow {allowed}");
+            // ...but updater release/asset URLs never permit third-party hosts.
+            assert!(validate_updater_url(allowed).is_err(), "updater must reject {allowed}");
+        }
+        assert!(validate_updater_url("https://discord.gg/kmjRUn5m5F").is_err());
+        assert!(validate_updater_url("https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.1.0/app.dmg").is_ok());
+
+        // Arbitrary paths, queries, or fragments on attribution hosts are rejected.
+        for disallowed in [
+            "https://opengameart.org/content/other-track",
+            "https://opengameart.org/content/claimed-by-the-void?ref=evil",
+            "https://opengameart.org/content/target-position#frag",
+            "https://creatorchords.com/music/other/",
+            "https://creatorchords.com/music/circuits/?dl=1",
+            "https://creativecommons.org/licenses/by-nc/4.0/",
+            "https://creativecommons.org/licenses/by/4.0/?x=1",
+        ] {
+            assert!(validate_external_url(disallowed).is_err(), "should reject {disallowed}");
+        }
+
         assert!(validate_external_url("https://github.com/someone-else/evil").is_err());
         assert!(validate_external_url("http://github.com/YuriPlanet/vera20k").is_err());
         assert!(validate_external_url("file:///etc/passwd").is_err());

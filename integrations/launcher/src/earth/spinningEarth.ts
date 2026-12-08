@@ -13,12 +13,12 @@ export const OBLIQ_DRIFT_RATE = 0.00011; // rad/s (~15.9 h ultra-subtle obliquit
 
 // Periodic ~1-minute orbital magnetospheric aurora / violet hue sweep around Earth's limb
 export const ATMO_PULSE_PERIOD_SEC = 60.0; // Repeats once every 60 seconds
-export const ATMO_PULSE_DURATION_SEC = 16.0; // Smooth ~16s bloom, sweep, and fade (44s pure classic blue)
+export const ATMO_PULSE_DURATION_SEC = 32.0; // Smooth ~32s bloom, sweep, and fade (28s pure classic blue)
 export const ATMO_PULSE_LEAD_IN_SEC = 12.0; // Calm classic-blue lead-in after launch before first sweep
 const GOLDEN_ANGLE_RAD = 2.39996323;
 
 export interface AtmoPulseState {
-  /** Smooth C³ bell envelope in [0, 1] (0 during the 44s calm blue phase, 1 at crest). */
+  /** Smooth C³ bell envelope in [0, 1] (0 during the 28s calm blue phase, 1 at crest). */
   strength: number;
   /** Monotonic sweep progress in [0, 1) across the active window (0 when inactive). */
   phase: number;
@@ -28,8 +28,8 @@ export interface AtmoPulseState {
 
 /**
  * Computes the periodic ~1-minute atmospheric purple resonance envelope at `elapsedSec`
- * of active animation time. Rests at exact 0 for 44s of every 60s cycle so the classic
- * sapphire-blue atmosphere dominates and each 16s violet aurora sweep feels special.
+ * of active animation time. Spends 32s in a smooth C³ violet aurora bloom/sweep/fade
+ * and rests at exact 0 for 28s of every 60s cycle.
  */
 export function computeAtmoPulse(elapsedSec: number): AtmoPulseState {
   if (!Number.isFinite(elapsedSec) || elapsedSec < ATMO_PULSE_LEAD_IN_SEC) {
@@ -419,10 +419,86 @@ export interface EarthController {
   getMode(): BackdropMode;
 }
 
+export interface AtmoVioletCssValues {
+  clamped: number;
+  active: boolean;
+  css: string;
+  glowAlphaInner: string;
+  glowAlphaOuter: string;
+}
+
+/**
+ * Clamps and formats the shared atmospheric violet envelope into CSS custom property values.
+ * Threshold `>= 0.005` guarantees active frames always format to `>= '0.01'` (never `'0.00'`)
+ * while keeping DOM mutations minimal (~0.26° per step on the 20K logo).
+ */
+export function formatAtmoVioletCss(strength: number): AtmoVioletCssValues {
+  const clamped = Number.isFinite(strength) ? Math.min(1, Math.max(0, strength)) : 0;
+  const active = clamped >= 0.005;
+  if (!active) {
+    return { clamped: 0, active: false, css: '0', glowAlphaInner: '0', glowAlphaOuter: '0' };
+  }
+  return {
+    clamped,
+    active: true,
+    css: clamped.toFixed(2),
+    glowAlphaInner: (clamped * 0.72).toFixed(3),
+    glowAlphaOuter: (clamped * 0.42).toFixed(3),
+  };
+}
+
+export interface AtmoVioletTargets {
+  glowEl?: HTMLElement | null;
+  logoTargets?: readonly (HTMLElement | null)[];
+}
+
+function resolveDefaultLogoTargets(): HTMLElement[] {
+  if (typeof document === 'undefined') return [];
+  const targets: HTMLElement[] = [];
+  const brandBtn = document.getElementById('brand-home-btn');
+  if (brandBtn) targets.push(brandBtn);
+  const overlayLogo = document.querySelector<HTMLElement>('#launch-transition-overlay .brand-logo-aurora');
+  if (overlayLogo) targets.push(overlayLogo);
+  return targets;
+}
+
+/**
+ * Synchronizes `--atmo-violet` and pre-scaled drop-shadow alpha custom properties directly onto
+ * the cached leaf elements (`#earth-glow`, `#brand-home-btn`, and the launch-overlay logo) rather
+ * than mutating `<html>` on every animation frame, while toggling `atmo-violet-active` on `<html>`
+ * only twice per minute (on aurora enter/exit).
+ */
+export function applyAtmoVioletDom(strength: number, targets?: AtmoVioletTargets): string {
+  const fmt = formatAtmoVioletCss(strength);
+  const root = typeof document !== 'undefined' ? document.documentElement : null;
+  if (root) {
+    root.classList.toggle('atmo-violet-active', fmt.active);
+  }
+  const targetGlow =
+    targets && 'glowEl' in targets
+      ? targets.glowEl
+      : typeof document !== 'undefined'
+        ? document.getElementById('earth-glow')
+        : null;
+  targetGlow?.style.setProperty('--atmo-violet', fmt.css);
+
+  const logoEls =
+    targets && targets.logoTargets !== undefined
+      ? targets.logoTargets
+      : resolveDefaultLogoTargets();
+  for (const el of logoEls) {
+    if (!el) continue;
+    el.style.setProperty('--atmo-violet', fmt.css);
+    el.style.setProperty('--atmo-violet-glow-a', fmt.glowAlphaInner);
+    el.style.setProperty('--atmo-violet-glow-b', fmt.glowAlphaOuter);
+  }
+  return fmt.css;
+}
+
 function createNoopController(initialMode: BackdropMode = 'full'): EarthController {
   const pauseReasons = new Set<string>();
   let mode: BackdropMode = initialMode;
-  document.getElementById('earth-glow')?.style.setProperty('--atmo-violet', '0');
+  applyAtmoVioletDom(0);
   const syncClasses = () => {
     const paused = mode === 'static' || pauseReasons.size > 0;
     document.body.classList.toggle('backdrop-paused', paused);
@@ -795,7 +871,7 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
           float ovalD = (absLat - 0.79) / 0.095;
           float ovalBand = exp(-ovalD * ovalD) * smoothstep(0.55, 0.72, absLat);
           if (ovalBand > 0.002) {
-            float aurFlow = uAtmoPhase * 4.2 + uAtmoSeed;
+            float aurFlow = uAtmoPhase * 7.6 + uAtmoSeed;
             float aurLon = lon * 2.0 * PI;
             float fold1 = sin(aurLon * 7.0 - aurFlow + sin(aurLon * 3.0 + aurFlow * 0.6) * 1.4);
             float fold2 = cos(aurLon * 13.0 + aurFlow * 1.2 + sin(aurLon * 5.0) * 1.1);
@@ -965,7 +1041,7 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
 
         if (uAtmoPulse > 0.0005) {
           float theta = atan(limbDir.y, limbDir.x);
-          float flow = uAtmoPhase * 4.8 + uAtmoSeed;
+          float flow = uAtmoPhase * 8.4 + uAtmoSeed;
 
           // Integer angular harmonics ensure exact 2*PI periodicity with zero seam at +-PI
           float w1 = sin(theta * 12.0 - flow + sin(theta * 4.0 + flow * 0.7) * 1.45);
@@ -1090,14 +1166,15 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
   const dayTexture = createTex(0, uDayTex);
   const cloudTexture = createTex(1, uCloudTex);
   const glowEl = document.getElementById('earth-glow');
+  const logoTargets = resolveDefaultLogoTargets();
+  const violetTargets: AtmoVioletTargets = { glowEl, logoTargets };
   let lastGlowCss = '';
 
   function syncAmbientGlow(strength: number): void {
-    if (!glowEl) return;
-    const nextCss = strength > 0.004 ? strength.toFixed(2) : '0';
-    if (nextCss !== lastGlowCss) {
-      lastGlowCss = nextCss;
-      glowEl.style.setProperty('--atmo-violet', nextCss);
+    const fmt = formatAtmoVioletCss(strength);
+    if (fmt.css !== lastGlowCss) {
+      lastGlowCss = fmt.css;
+      applyAtmoVioletDom(fmt.clamped, violetTargets);
     }
   }
   syncAmbientGlow(0);
@@ -1279,6 +1356,7 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
       if (staticToggled) {
         orb.effectTime = 0.0;
         lockedEventSlot = -1;
+        syncAmbientGlow(0);
       }
       if (changed) {
         resize();
