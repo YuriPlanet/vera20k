@@ -7868,17 +7868,26 @@ describe('Frontend regression suite', () => {
     const prevRoomMap = app.state.online.room.localMapPath;
     const prevProbe = app.state.online.room.localMapProbe;
     const prevProbeMode = app.state.online.room.localMapProbeModeId;
+    const prevInRoom = app.state.online.room.inRoom;
     const prevIsHost = app.state.online.room.isHost;
     const prevIsQm = app.state.online.room.isQuickMatch;
     const prevPaired = app.state.online.qm.paired;
     const prevConnected = app.state.online.connected;
     const prevBin = app.state.engine.veraBin;
     const prevRa2 = app.state.engine.ra2Dir;
+    const prevSkirmishMap = app.state.skirmish.mapPath;
+    const prevCardPreviews = app.state.mapCardPreviews;
     const prevTauri = mocks.isTauriRuntime.getMockImplementation();
     try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = true;
+      app.state.engine.veraBin = '/usr/local/bin/vera20k';
+      app.state.engine.ra2Dir = '/Games/RA2';
+      app.state.online.room.inRoom = true;
       app.state.online.room.isHost = true;
       app.state.online.room.isQuickMatch = true;
       app.state.online.room.localMapPath = '/maps/stale-custom.map';
+      app.state.skirmish.mapPath = '/maps/shitpostXL.map';
       app.state.online.qm.paired = {
         seed: 0,
         host: { name: 'Halvor', country: 0, color: 2 },
@@ -7934,18 +7943,35 @@ describe('Frontend regression suite', () => {
       app.applyResolvedQuickMatchSetup();
       expect(app.state.online.room.localMapPath).toBe('/maps/2_Ancient_Dune.map');
 
-      // When zero eligible local 2P maps exist, stale rm.localMapPath is cleared cleanly
-      app.state.localMaps = app.state.localMaps.slice(0, 3);
+      // When zero eligible local 2P maps exist, stale rm.localMapPath is cleared cleanly AND
+      // publishHostOptions(true) must NOT fall back to skirmish.mapPath, localMaps[0], or non-QM matches.
+      app.state.localMaps = [
+        ...app.state.localMaps.slice(0, 3),
+        {
+          name: '[4] Official Tournament Map B',
+          filename: '4_Official_Tournament_Map_B.map',
+          path: '/maps/4_tournament.map',
+          theater: 'Temperate',
+          maxPlayers: 4,
+          sizeBytes: 120_000,
+          modifiedEpochMs: 1,
+          source: 'vera-maps',
+          quickMatchEligible: false,
+        },
+      ];
+      mocks.probeRoomMap.mockClear();
       app.applyResolvedQuickMatchSetup();
       expect(app.state.online.room.localMapPath).toBeNull();
+      await app.publishHostOptions(true);
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(mocks.probeRoomMap).not.toHaveBeenCalled();
 
       // Showcase live-eviction: when a mislabeled 2P candidate finishes async HD rendering with 5 spawn pins,
       // qmShowcaseHdUnsub refreshes the showcase DOM and drops it from the rendered pool.
-      mocks.isTauriRuntime.mockReturnValue(true);
-      app.state.online.connected = true;
-      app.state.engine.veraBin = '/usr/local/bin/vera20k';
-      app.state.engine.ra2Dir = '/Games/RA2';
+      app.state.online.room.inRoom = false;
+      app.state.online.room.isQuickMatch = false;
       app.state.hdPreviews = {};
+      app.state.mapCardPreviews = {};
       app.state.hdPreviewFailed.clear();
       app.state.qm.poolIndex = 0;
       const mislabeledPath = '/maps/mislabeled_5p_as_2p.map';
@@ -8018,6 +8044,52 @@ describe('Frontend regression suite', () => {
       const updatedShowcaseText = document.getElementById('qm-pool-showcase')?.textContent ?? '';
       expect(updatedShowcaseText).not.toContain('(AAA) Mislabeled 5P');
       expect(updatedShowcaseText).toContain('[2] Ancient Dune');
+
+      // Evicting the last remaining local 2P candidate falls back cleanly to the featured 1v1 pool.
+      app.state.localMaps = [
+        {
+          name: '(BBB) Only Mislabeled',
+          filename: 'only_mislabeled.map',
+          path: '/maps/only_mislabeled.map',
+          theater: 'Temperate',
+          maxPlayers: 2,
+          sizeBytes: 300_000,
+          modifiedEpochMs: 1,
+          source: 'vera-maps',
+          quickMatchEligible: true,
+        },
+      ];
+      app.state.hdPreviews = {};
+      app.state.hdPreviewFailed.clear();
+      app.state.qm.poolIndex = 0;
+      let resolveOnly!: (v: {
+        sha256: string;
+        dataUrl: string;
+        markers: { n: number; x: number; y: number }[];
+        cached: boolean;
+      }) => void;
+      mocks.renderMapPreview.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveOnly = resolve;
+        })
+      );
+      app.setTopSection('multiplayer', 'quickmatch');
+      expect(document.getElementById('qm-pool-showcase')?.textContent).toContain('(BBB) Only Mislabeled');
+      resolveOnly({
+        sha256: '6'.repeat(64),
+        dataUrl: 'data:image/png;base64,SIXP',
+        markers: [
+          { n: 1, x: 10, y: 10 },
+          { n: 2, x: 20, y: 20 },
+          { n: 3, x: 30, y: 30 },
+          { n: 4, x: 40, y: 40 },
+        ],
+        cached: false,
+      });
+      await flushAsync();
+      const fallbackText = document.getElementById('qm-pool-showcase')?.textContent ?? '';
+      expect(fallbackText).not.toContain('(BBB) Only Mislabeled');
+      expect(fallbackText.length).toBeGreaterThan(0);
     } finally {
       mocks.renderMapPreview.mockReset();
       if (prevTauri) mocks.isTauriRuntime.mockImplementation(prevTauri);
@@ -8025,8 +8097,11 @@ describe('Frontend regression suite', () => {
       app.state.online.connected = prevConnected;
       app.state.engine.veraBin = prevBin;
       app.state.engine.ra2Dir = prevRa2;
+      app.state.skirmish.mapPath = prevSkirmishMap;
       app.state.localMaps = prevMaps;
       app.state.hdPreviews = prevHd;
+      app.state.mapCardPreviews = prevCardPreviews;
+      app.state.online.room.inRoom = prevInRoom;
       app.state.online.room.localMapPath = prevRoomMap;
       app.state.online.room.localMapProbe = prevProbe;
       app.state.online.room.localMapProbeModeId = prevProbeMode;

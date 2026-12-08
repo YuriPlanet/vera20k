@@ -3837,6 +3837,7 @@ function setActiveRoomGameMode(modeId: number): void {
 
 function resolveDefaultRoomMapPath(): string | null {
   if (state.online.room.localMapPath) return state.online.room.localMapPath;
+  if (state.online.room.isQuickMatch) return null;
   const featured = findMatchingLocalMapForFeatured(state.activeRoom.mapId);
   if (featured) return featured.path;
   if (state.skirmish.mapPath) return state.skirmish.mapPath;
@@ -7969,6 +7970,16 @@ function flushInspectMapCardBatch(): void {
           if (visibleMapLibPaths.has(p) && !state.hdPreviewFailed.has(p)) {
             ensureHdPreview(p, false, true);
           }
+        }
+      }
+      if (state.subTab === 'quickmatch') {
+        const affectsQm =
+          state.localMaps.some((m) => m.maxPlayers === 2 && returned.has(m.path)) ||
+          getQuickMatchShowcasePool().items.some(
+            (it) => Boolean(it.localEntry?.path && returned.has(it.localEntry.path))
+          );
+        if (affectsQm) {
+          patchQmPoolShowcaseDom();
         }
       }
       if (

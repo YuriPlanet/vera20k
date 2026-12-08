@@ -188,9 +188,12 @@ fn is_battle_quick_match_mode(game_modes: &[String]) -> bool {
                 | "battle"
                 | "ra2 ladder"
                 | "ra2 ladder maps"
+                | "yr ladder"
+                | "yr ladder maps"
                 | "tournament"
                 | "duel"
                 | "freeforall"
+                | "free for all"
         )
     })
 }
@@ -209,6 +212,7 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
     let mut theater = String::new();
     let mut max_player: Option<u32> = None;
     let mut max_players_ext: Option<u32> = None;
+    let mut max_players_fallback: Option<u32> = None;
     let mut random_map_players: Option<u32> = None;
     let mut start_wp_mask: u8 = 0;
     let mut multiplayer_only: Option<bool> = None;
@@ -275,9 +279,15 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
                         }
                     }
                 } else if key.eq_ignore_ascii_case("MaxPlayers") {
+                    // In RA2/YR loose maps, `[Basic] MaxPlayers <= 8` is a mode player-range
+                    // bound (e.g. MinPlayers=2, MaxPlayers=8 on a 2-waypoint map), whereas
+                    // VERA's extended-capacity rule (`src/map/waypoints.rs`) only overrides
+                    // capacity for `9..=120`.
                     if let Ok(p) = val.parse::<u32>() {
-                        if p >= 1 {
+                        if p >= 9 {
                             max_players_ext = Some(p.min(120));
+                        } else if p >= 1 {
+                            max_players_fallback = Some(p);
                         }
                     }
                 } else if key.eq_ignore_ascii_case("MultiplayerOnly") {
@@ -334,14 +344,18 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
         (Some(declared), wp) if wp >= 2 => declared.max(wp),
         (Some(declared), _) => declared,
         (None, wp) if wp >= 1 => wp,
-        (None, 0) => random_map_players.unwrap_or(DEFAULT_UNKNOWN_PLAYER_CAPACITY),
+        (None, 0) => max_players_fallback
+            .or(random_map_players)
+            .unwrap_or(DEFAULT_UNKNOWN_PLAYER_CAPACITY),
         _ => DEFAULT_UNKNOWN_PLAYER_CAPACITY,
     };
 
     let is_singleplayer = (has_singleplayer_owner && multiplayer_only != Some(true))
         || (multiplayer_only == Some(false) && game_modes.is_empty());
-    let quick_match_eligible =
-        final_players == 2 && !is_singleplayer && is_battle_quick_match_mode(&game_modes);
+    let quick_match_eligible = final_players == 2
+        && waypoint_starts == 2
+        && !is_singleplayer
+        && is_battle_quick_match_mode(&game_modes);
 
     ParsedMapIniMeta {
         name: final_name,
@@ -1725,6 +1739,37 @@ Theater=TEMPERATE
         let no_mode_meta = parse_map_ini_meta_full(no_mode_sp.as_bytes(), "stub");
         assert_eq!(no_mode_meta.max_players, 2);
         assert!(!no_mode_meta.quick_match_eligible);
+
+        // 7. MaxPlayer=2 with 0 or 1 start waypoints, or [RandomMap] NumPlayers=2 stub without waypoints,
+        // cannot enter Quick Match (engine requires 2 authored start waypoints).
+        let zero_wp = "[Basic]\nName=No Spawns\nMaxPlayer=2\nGameMode=standard\n";
+        let zero_wp_meta = parse_map_ini_meta_full(zero_wp.as_bytes(), "zero_wp");
+        assert_eq!(zero_wp_meta.max_players, 2);
+        assert!(!zero_wp_meta.quick_match_eligible);
+
+        let one_wp = "[Basic]\nName=One Spawn\nMaxPlayer=2\nGameMode=standard\n[Waypoints]\n0=1001\n";
+        let one_wp_meta = parse_map_ini_meta_full(one_wp.as_bytes(), "one_wp");
+        assert_eq!(one_wp_meta.max_players, 2);
+        assert!(!one_wp_meta.quick_match_eligible);
+
+        let rmg_2p = "[Basic]\nName=RMG 2P Stub\nGameMode=standard\n[RandomMap]\nNumPlayers=2\n";
+        let rmg_2p_meta = parse_map_ini_meta_full(rmg_2p.as_bytes(), "rmg2p");
+        assert_eq!(rmg_2p_meta.max_players, 2);
+        assert!(!rmg_2p_meta.quick_match_eligible);
+
+        // 8. Loose 2-waypoint map with mode player-range bound MinPlayers=2 / MaxPlayers=8
+        // keeps 2P capacity and remains Quick Match eligible.
+        let range_bound = "[Basic]\nName=Loose Duel\nMinPlayers=2\nMaxPlayers=8\nGameMode=YR Ladder Maps\n[Waypoints]\n0=1001\n1=2002\n";
+        let range_meta = parse_map_ini_meta_full(range_bound.as_bytes(), "loose_duel");
+        assert_eq!(range_meta.max_players, 2);
+        assert!(range_meta.quick_match_eligible);
+
+        // 9. YR Ladder and spaced Free for All modes remain Quick Match eligible.
+        for mode in ["YR Ladder", "YR Ladder Maps", "Free for All"] {
+            let sample = format!("[Basic]\nName=Mode Check\nMaxPlayer=2\nGameMode={mode}\n[Waypoints]\n0=1001\n1=2002\n");
+            let parsed = parse_map_ini_meta_full(sample.as_bytes(), "mode_check");
+            assert!(parsed.quick_match_eligible, "expected mode {mode} to be QM-eligible");
+        }
     }
 
     #[test]
@@ -1869,8 +1914,40 @@ Theater=TEMPERATE
         assert_eq!(catalog.maps.len(), 2);
         assert_eq!(catalog.maps[0].name, "Zebra Random");
         assert_eq!(catalog.maps[0].source, "generated");
+        assert!(!catalog.maps[0].quick_match_eligible);
         assert_eq!(catalog.maps[1].name, "Alpha Map");
         assert_eq!(catalog.maps[1].source, "vera-maps");
+        assert!(!catalog.maps[1].quick_match_eligible); // missing start waypoints
+
+        // Verify source-level Quick Match eligibility across generated, network-maps, vera-maps, and retail-loose
+        let net_dir = root.join("net");
+        let retail_dir = root.join("retail");
+        fs::create_dir_all(&net_dir).unwrap();
+        fs::create_dir_all(&retail_dir).unwrap();
+        let valid_2p = "[Basic]\nName=Duel Check\nMaxPlayer=2\nGameMode=standard\n[Map]\nTheater=DESERT\n[Waypoints]\n0=1001\n1=2002\n";
+        fs::write(gen_dir.join("gen_2p.map"), valid_2p).unwrap();
+        fs::write(net_dir.join("net_2p.map"), valid_2p).unwrap();
+        fs::write(maps_dir.join("vera_2p.map"), valid_2p).unwrap();
+        fs::write(retail_dir.join("retail_2p.map"), valid_2p).unwrap();
+
+        let multi = scan_local_maps_in_targets(vec![
+            (gen_dir.clone(), "generated"),
+            (net_dir.clone(), "network-maps"),
+            (maps_dir.clone(), "vera-maps"),
+            (retail_dir.clone(), "retail-loose"),
+        ]);
+        let qm_by_file = |fname: &str| {
+            multi
+                .maps
+                .iter()
+                .find(|m| m.filename == fname)
+                .expect("expected map entry")
+                .quick_match_eligible
+        };
+        assert!(!qm_by_file("gen_2p.map"));
+        assert!(!qm_by_file("net_2p.map"));
+        assert!(qm_by_file("vera_2p.map"));
+        assert!(qm_by_file("retail_2p.map"));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2085,7 +2162,7 @@ JSON
         fs::create_dir_all(&src_dir).unwrap();
         let map_a = src_dir.join("duel.map");
         let txt_bad = src_dir.join("notes.txt");
-        fs::write(&map_a, "[Basic]\nName=Custom Duel\nMaxPlayer=2\n[Map]\nTheater=SNOW\n").unwrap();
+        fs::write(&map_a, "[Basic]\nName=Custom Duel\nMaxPlayer=2\n[Map]\nTheater=SNOW\n[Waypoints]\n0=1001\n1=2002\n").unwrap();
         fs::write(&txt_bad, "ignore me").unwrap();
 
         let first = import_map_files_into_dir(
@@ -2100,6 +2177,7 @@ JSON
         assert_eq!(first[0].name, "Custom Duel");
         assert_eq!(first[0].theater, "Snow");
         assert_eq!(first[0].filename, "duel.map");
+        assert!(first[0].quick_match_eligible);
 
         let second =
             import_map_files_into_dir(&[map_a.to_string_lossy().to_string()], &dest_dir).unwrap();
