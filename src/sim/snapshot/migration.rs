@@ -2010,6 +2010,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // caches in the thread-local compatibility map. Every conversion starts
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
+    crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
     if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != EXTRA_UPGRADE_CRATES {
         return Err(MigrationError::UnsupportedTarget(target));

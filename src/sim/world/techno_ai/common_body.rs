@@ -1954,7 +1954,7 @@ pub(super) fn techno_after_acquisition(
     };
     if !quiet {
         if sim.bombs.has_bomb(id)
-            || entity.slave_manager().is_some()
+            || sim.substrate.slave_managers.get(id).is_some()
             || entity.capture_manager().is_some()
         {
             let Some(updated) = update_attached_managers(sim, id, rules, ctx, outcome) else {

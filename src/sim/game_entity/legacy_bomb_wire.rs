@@ -42,6 +42,11 @@ pub(super) fn absent(_slot: &Slot) -> bool {
     !save_codec::historical_layout()
 }
 
+/// The entity the historical codec is reading or writing right now.
+pub(super) fn carrier() -> u64 {
+    CURRENT.with(Cell::get)
+}
+
 pub(super) fn serialize_stable_id<S: Serializer>(
     id: &u64,
     serializer: S,

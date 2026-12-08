@@ -365,15 +365,16 @@ pub struct GameEntity {
         deserialize_with = "legacy_manager_cache::deserialize"
     )]
     miner: Option<Box<Miner>>,
-    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`),
-    /// a read/save cache of the record `ObjectSubstrate::slave_managers`
-    /// owns. A current save omits it; conversion reads an old save's value.
+    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
+    /// `ObjectSubstrate::slave_managers` owns every record; this zero-sized
+    /// slot exists only to read an old save's value into the store.
     #[serde(
-        default,
-        skip_serializing_if = "legacy_manager_cache::absent",
-        deserialize_with = "legacy_manager_cache::deserialize"
+        rename = "slave_manager",
+        skip_serializing_if = "legacy_slave_wire::absent",
+        serialize_with = "legacy_slave_wire::serialize",
+        deserialize_with = "legacy_slave_wire::deserialize"
     )]
-    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    legacy_slave_wire: legacy_slave_wire::Slot,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object. A current save omits the entity cache; conversion reads an
@@ -1285,6 +1286,17 @@ pub(crate) fn clear_legacy_bomb_decode() {
     legacy_bomb_wire::clear_decoded();
 }
 
+/// Old layout slave managers decoded off the entity records, keyed by master.
+pub(crate) fn take_legacy_slave_managers()
+-> std::collections::BTreeMap<u64, crate::sim::slave_manager::SlaveManager> {
+    legacy_slave_wire::take_decoded()
+}
+
+/// Clear any old-layout slave-manager records before a new snapshot decode.
+pub(crate) fn clear_legacy_slave_manager_decode() {
+    legacy_slave_wire::clear_decoded();
+}
+
 impl GameEntity {
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
@@ -2156,41 +2168,6 @@ impl GameEntity {
         legacy_bomb_wire::seed(self.stable_id, bomb);
     }
 
-    /// The slave manager owned by this master, if any.
-    pub fn slave_manager(&self) -> Option<&crate::sim::slave_manager::SlaveManager> {
-        self.slave_manager.as_deref()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn slave_manager_mut_for_test(
-        &mut self,
-    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
-        let _ = self.note_names();
-        self.slave_manager.as_deref_mut()
-    }
-
-    /// The save/read cache a player load re-anchors before the world table
-    /// rebuilds from it.
-    pub(crate) fn slave_manager_mut(
-        &mut self,
-    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
-        let _ = self.note_names();
-        self.slave_manager.as_deref_mut()
-    }
-
-    pub(crate) fn install_slave_manager(
-        &mut self,
-        manager: Box<crate::sim::slave_manager::SlaveManager>,
-    ) {
-        let _ = self.note_names();
-        self.slave_manager = Some(manager);
-    }
-
-    pub(crate) fn clear_slave_manager(&mut self) {
-        let _ = self.note_names();
-        self.slave_manager = None;
-    }
-
     /// The reversible mind-control manager owned by this controller, if any.
     pub fn capture_manager(&self) -> Option<&crate::sim::capture_manager::CaptureManagerState> {
         self.capture_manager.as_deref()
@@ -2712,7 +2689,7 @@ impl GameEntity {
             on_bridge: Default::default(),
             animation: None,
             miner: None,
-            slave_manager: None,
+            legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: None,
             stealth_ability: StealthAbility::default(),
             low_bridge_tube_state: None,
@@ -3716,6 +3693,7 @@ impl GameEntity {
 /// Decoding sets the entity id from the preceding `stable_id`, so the
 /// zero-sized wire slot can hand the record to the snapshot's store owner.
 mod legacy_bomb_wire;
+mod legacy_slave_wire;
 
 /// The six manager records are read/save caches of world-owned stores now.
 /// A current save omits them and restores them from `manager_stores`; an old

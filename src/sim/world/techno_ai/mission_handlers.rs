@@ -1505,6 +1505,7 @@ pub(in crate::sim::world) fn steady_due_handler(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -1565,7 +1566,7 @@ pub(in crate::sim::world) fn steady_due_handler(
             }
             match entity.category() {
                 EntityCategory::Unit => {
-                    if entity.slave_manager().is_some()
+                    if slave_managers.get(id).is_some()
                         || object.harvester
                         || crate::sim::mcv_deploy::guard_queues_unload(
                             entities,

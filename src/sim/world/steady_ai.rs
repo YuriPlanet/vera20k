@@ -578,6 +578,7 @@ fn steady_check(
 pub(super) fn steady_candidate(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     entity: &GameEntity,
     object: &ObjectType,
@@ -608,6 +609,7 @@ pub(super) fn steady_candidate(
     ai_rests(
         entity,
         entities,
+        slave_managers,
         slot,
         object,
         frame,
@@ -637,6 +639,7 @@ fn resting_candidate_at(
     logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -665,6 +668,7 @@ fn resting_candidate_at(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let quiet = quiet_candidate(
         entities,
+        slave_managers,
         slot,
         entity,
         object,
@@ -679,10 +683,11 @@ fn resting_candidate_at(
         && quiet.is_none()
         && !entities.is_quiet_at(slot)
         && !entities.is_quiet_impossible_at(slot)
-        && quiet_impossible(entity, object, rules);
+        && quiet_impossible(entity, object, rules, slave_managers);
     let steady = steady_candidate(
         hidden_occupation,
         entities,
+        slave_managers,
         slot,
         entity,
         object,
@@ -720,6 +725,7 @@ pub(super) fn mark_resting_after_pass(
     logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -740,6 +746,7 @@ pub(super) fn mark_resting_after_pass(
                 logic,
                 hidden_occupation,
                 &*entities,
+                slave_managers,
                 bombs,
                 interner,
                 terrain_objects,
@@ -771,6 +778,7 @@ pub(super) fn mark_resting_after_pass(
 fn ai_rests(
     entity: &GameEntity,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     frame: u32,
@@ -832,7 +840,7 @@ fn ai_rests(
         && !entity.is_falling_down()
         // The bomb, the managers and the cloak steps.
         && !bombed
-        && entity.slave_manager().is_none()
+        && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
         && entity.cloak().is_none()

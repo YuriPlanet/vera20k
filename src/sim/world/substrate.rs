@@ -602,7 +602,6 @@ impl ObjectSubstrate {
         for id in self.entities.keys_sorted() {
             let capture_manager = self.capture_managers.records().get(&id).cloned();
             let spawn_manager = self.spawn_managers.records().get(&id).cloned();
-            let slave_manager = self.slave_managers.records().get(&id).cloned();
             let cloak = self.cloaks.records().get(&id).copied();
             let miner = self.miners.records().get(&id).cloned();
             let Some(entity) = self.entities.get_mut(id) else {
@@ -615,10 +614,6 @@ impl ObjectSubstrate {
             match spawn_manager {
                 Some(record) => entity.install_spawn_manager(Box::new(record)),
                 None => entity.clear_spawn_manager(),
-            }
-            match slave_manager {
-                Some(record) => entity.install_slave_manager(Box::new(record)),
-                None => entity.clear_slave_manager(),
             }
             entity.install_cloak(cloak.map(Box::new));
             match miner {

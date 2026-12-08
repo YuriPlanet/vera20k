@@ -278,6 +278,7 @@ pub(crate) fn retaliation_weapon_index(
 pub(crate) fn should_retaliate(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entity_store: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     string_interner: &StringInterner,
@@ -327,7 +328,7 @@ pub(crate) fn should_retaliate(
     }
     if !victim_type.can_retaliate
         || victim.seldom.slave.owner().is_some()
-        || victim.slave_manager().is_some()
+        || slave_managers.get(victim_id).is_some()
     {
         return false;
     }

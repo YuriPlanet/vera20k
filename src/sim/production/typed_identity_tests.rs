@@ -388,6 +388,7 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
         );
         validate_restored_factory_state(
             &runtime.simulation.substrate.entities,
+            &runtime.simulation.substrate.slave_managers,
             &runtime.simulation.interner,
             &runtime.simulation.production,
             &runtime.resources.rules,
@@ -493,6 +494,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
         assert!(restored.rebuild_dynamic_navigation(rules));
         validate_restored_factory_state(
             &restored.substrate.entities,
+            &restored.substrate.slave_managers,
             &restored.interner,
             &restored.production,
             rules,
@@ -528,6 +530,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             assert!(
                 validate_restored_factory_state(
                     &bad.substrate.entities,
+                    &bad.substrate.slave_managers,
                     &bad.interner,
                     &bad.production,
                     rules
@@ -663,6 +666,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             assert_type(runtime, successor, family, "E1");
             validate_restored_factory_state(
                 &runtime.simulation.substrate.entities,
+                &runtime.simulation.substrate.slave_managers,
                 &runtime.simulation.interner,
                 &runtime.simulation.production,
                 &runtime.resources.rules,
@@ -699,6 +703,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             );
             validate_restored_factory_state(
                 &runtime.simulation.substrate.entities,
+                &runtime.simulation.substrate.slave_managers,
                 &runtime.simulation.interner,
                 &runtime.simulation.production,
                 &runtime.resources.rules,

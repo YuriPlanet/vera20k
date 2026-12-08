@@ -342,6 +342,7 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
     restored.restore_after_snapshot_load().unwrap();
     crate::sim::production::validate_restored_factory_state(
         &restored.substrate.entities,
+        &restored.substrate.slave_managers,
         &restored.interner,
         &restored.production,
         rules,

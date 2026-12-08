@@ -23,7 +23,7 @@ use crate::util::sparse::Sparse;
 
 use super::{
     BuildingPart, GameEntity, NamesUnread, RareEntityLinks, Seldom, emp, foot_air,
-    legacy_bomb_wire, legacy_manager_cache, voxel_recoil,
+    legacy_bomb_wire, legacy_manager_cache, legacy_slave_wire, voxel_recoil,
 };
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
@@ -76,8 +76,12 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
     animation: &'a Option<Animation>,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
     miner: &'a Option<Box<Miner>>,
-    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    slave_manager: &'a Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    #[serde(
+        rename = "slave_manager",
+        skip_serializing_if = "legacy_slave_wire::absent",
+        serialize_with = "legacy_slave_wire::serialize"
+    )]
+    legacy_slave_wire: legacy_slave_wire::Slot,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
     cloak: &'a Option<Box<CloakRuntime>>,
     stealth_ability: &'a StealthAbility,
@@ -179,7 +183,7 @@ impl<'a> GameEntityWireRef<'a> {
             on_bridge: &entity.on_bridge,
             animation: &entity.animation,
             miner: &entity.miner,
-            slave_manager: &entity.slave_manager,
+            legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: &entity.cloak,
             stealth_ability: &entity.stealth_ability,
             low_bridge_tube_state: &entity.low_bridge_tube_state,
@@ -293,8 +297,12 @@ pub(in crate::sim) struct GameEntityWire {
     animation: Option<Animation>,
     #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
     miner: Option<Box<Miner>>,
-    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
-    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    #[serde(
+        rename = "slave_manager",
+        default,
+        deserialize_with = "legacy_slave_wire::deserialize"
+    )]
+    legacy_slave_wire: legacy_slave_wire::Slot,
     #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
     cloak: Option<Box<CloakRuntime>>,
     #[serde(default)]
@@ -424,7 +432,7 @@ impl GameEntityWire {
             on_bridge: self.on_bridge,
             animation: self.animation,
             miner: self.miner,
-            slave_manager: self.slave_manager,
+            legacy_slave_wire: self.legacy_slave_wire,
             cloak: self.cloak,
             stealth_ability: self.stealth_ability,
             low_bridge_tube_state: self.low_bridge_tube_state,

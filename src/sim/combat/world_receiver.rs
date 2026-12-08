@@ -2116,6 +2116,7 @@ fn commit_entity(
                 let native = combat_targeting::should_retaliate(
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.substrate.slave_managers,
                     &world.bombs,
                     &world.substrate.voxel_anims,
                     &world.interner,

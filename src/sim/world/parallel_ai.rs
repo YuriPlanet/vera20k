@@ -102,6 +102,7 @@ pub(super) struct PreMoveView<'a> {
     pub(super) occupancy: &'a OccupancyGrid,
     pub(super) hidden_occupation: &'a HiddenOccupationGrid,
     pub(super) entities: &'a EntityStore,
+    pub(super) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     pub(super) bombs: &'a BombList,
     pub(super) voxel_anims: &'a VoxelAnimStore,
     pub(super) interner: &'a StringInterner,
@@ -333,6 +334,7 @@ fn compute_pre_move_one(
     if entered_quiet {
         check_quiet(
             view.entities,
+            view.slave_managers,
             view.bombs,
             view.interner,
             view.houses,
@@ -364,6 +366,7 @@ fn compute_pre_move_one(
             view.playfield_bounds,
             view.occupancy,
             view.entities,
+            view.slave_managers,
             view.voxel_anims,
             view.interner,
             view.type_tech_levels,
@@ -954,6 +957,7 @@ mod tests {
             occupancy: &sim.substrate.occupancy,
             hidden_occupation: &sim.substrate.hidden_occupation,
             entities: &sim.substrate.entities,
+            slave_managers: &sim.substrate.slave_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,

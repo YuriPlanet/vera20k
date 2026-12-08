@@ -244,6 +244,7 @@ fn held_infantry_survives_launch(name: &str) {
     );
     production::validate_restored_factory_state(
         &sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.production,
         &rules,

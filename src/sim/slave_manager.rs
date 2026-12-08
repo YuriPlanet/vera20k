@@ -381,6 +381,11 @@ impl SlaveManagerStore {
         &self.records
     }
 
+    /// The record of `master`, if this world holds one.
+    pub(crate) fn get(&self, master: u64) -> Option<&SlaveManager> {
+        self.records.get(&master)
+    }
+
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SlaveManager>) {
         self.records = records;
     }
@@ -1892,9 +1897,9 @@ pub(crate) fn slave_master_kick_due(
     let Some(entity) = substrate.entities.get(id) else {
         return Ok(Recall::Decided(false));
     };
-    // The entity's cache mirrors the manager's record; asking the
-    // record would look a manager-less Unit up again on every Guard.
-    if entity.slave_manager().is_none() {
+    // The world table owns the manager record; a manager-less Unit answers
+    // here without looking it up again on every Guard.
+    if substrate.slave_managers.get(id).is_none() {
         return Ok(Recall::Decided(false));
     }
     let started = entity.mission.mission_start_frame() as i32;
@@ -2921,10 +2926,7 @@ impl Simulation {
 
 impl crate::sim::world::ObjectSubstrate {
     pub(crate) fn slave_manager(&self, master: u64) -> Option<&SlaveManager> {
-        self.slave_managers
-            .records
-            .get(&master)
-            .or_else(|| self.entities.get(master)?.slave_manager())
+        self.slave_managers.get(master)
     }
 
     pub(crate) fn update_slave_manager(
@@ -2932,85 +2934,23 @@ impl crate::sim::world::ObjectSubstrate {
         master: u64,
         update: impl FnOnce(&mut SlaveManager),
     ) -> Option<()> {
-        if !self.slave_managers.records.contains_key(&master) {
-            self.import_slave_manager_cache(master);
-        }
         update(self.slave_managers.records.get_mut(&master)?);
-        let manager = self.slave_managers.records.get(&master)?;
-        if self
-            .entities
-            .get(master)
-            .and_then(|entity| entity.slave_manager())
-            == Some(manager)
-        {
-            return Some(());
-        }
-        if let Some(cached) = self
-            .entities
-            .get_mut(master)
-            .and_then(|entity| entity.slave_manager_mut())
-        {
-            cached.clone_from(manager);
-        } else if let Some(entity) = self.entities.get_mut(master) {
-            entity.install_slave_manager(Box::new(manager.clone()));
-        }
         Some(())
     }
 
     pub(crate) fn install_slave_manager_record(&mut self, master: u64, manager: SlaveManager) {
-        let Some(entity) = self.entities.get_mut(master) else {
+        if self.entities.get(master).is_none() {
             return;
-        };
-        self.slave_managers.records.insert(master, manager.clone());
-        entity.install_slave_manager(Box::new(manager));
-    }
-
-    pub(crate) fn import_slave_manager_cache(&mut self, master: u64) {
-        if let Some(manager) = self
-            .entities
-            .get(master)
-            .and_then(|entity| entity.slave_manager())
-            .cloned()
-        {
-            self.slave_managers.records.insert(master, manager);
         }
+        self.slave_managers.records.insert(master, manager);
     }
 
     pub(crate) fn take_slave_manager_record(&mut self, master: u64) -> Option<SlaveManager> {
-        if !self.slave_managers.records.contains_key(&master) {
-            self.import_slave_manager_cache(master);
-        }
-        let manager = self.slave_managers.records.remove(&master)?;
-        if let Some(entity) = self.entities.get_mut(master) {
-            entity.clear_slave_manager();
-        }
-        Some(manager)
+        self.slave_managers.records.remove(&master)
     }
 
     pub(crate) fn remove_slave_manager(&mut self, master: u64) {
         self.slave_managers.records.remove(&master);
-        if let Some(entity) = self.entities.get_mut(master) {
-            entity.clear_slave_manager();
-        }
-    }
-
-    #[cfg(debug_assertions)]
-    fn debug_assert_slave_managers(&self) {
-        for (id, entity) in self.entities.iter_sorted() {
-            debug_assert_eq!(
-                entity.slave_manager(),
-                self.slave_managers.records.get(&id),
-                "slave manager cache differs from its authoritative record"
-            );
-        }
-        debug_assert_eq!(
-            self.slave_managers.records.len(),
-            self.entities
-                .iter_sorted()
-                .filter(|(_, entity)| entity.slave_manager().is_some())
-                .count(),
-            "slave manager table contains a missing master"
-        );
     }
 
     fn set_manager_state(&mut self, master: u64, state: ManagerState, frame: i32) {

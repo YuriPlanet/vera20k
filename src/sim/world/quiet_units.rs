@@ -54,6 +54,7 @@ impl Simulation {
 /// every object side by side before it publishes the marks.
 pub(super) fn quiet_candidate(
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     entity: &GameEntity,
     object: &ObjectType,
@@ -75,6 +76,7 @@ pub(super) fn quiet_candidate(
     rests(
         entity,
         entities,
+        slave_managers,
         slot,
         object,
         speed,
@@ -93,7 +95,12 @@ pub(super) fn quiet_candidate(
 /// Only checks immutable type flags and state fields that cannot clear without
 /// a mutable hand-out to `entity` (never time-dependent fields or external
 /// stores such as `bombs`).
-pub(super) fn quiet_impossible(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) -> bool {
+pub(super) fn quiet_impossible(
+    entity: &GameEntity,
+    object: &ObjectType,
+    rules: &RuleSet,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+) -> bool {
     object.is_gattling
         || object.turret_spins
         || object.idle_rate != 0
@@ -105,7 +112,7 @@ pub(super) fn quiet_impossible(entity: &GameEntity, object: &ObjectType, rules: 
         || entity.lifecycle.in_limbo()
         || entity.death.is_dying()
         || entity.active_tube().is_some()
-        || entity.slave_manager().is_some()
+        || slave_managers.get(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
         || entity.spawn_manager().is_some()
         || entity.cloak().is_some()
@@ -119,6 +126,7 @@ pub(super) fn quiet_impossible(entity: &GameEntity, object: &ObjectType, rules: 
 #[cfg(debug_assertions)]
 pub(super) fn check_quiet(
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     houses: &Houses,
@@ -141,6 +149,7 @@ pub(super) fn check_quiet(
         rests(
             entity,
             entities,
+            slave_managers,
             slot,
             object,
             speed,
@@ -163,6 +172,7 @@ pub(super) fn check_quiet(
 pub(crate) fn rests(
     entity: &GameEntity,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     speed: SpeedRules<'_>,
@@ -221,7 +231,7 @@ pub(crate) fn rests(
         && !entity.navigation.destination_setter_owed()
         // The bomb, the managers and the cloak steps.
         && !bombed
-        && entity.slave_manager().is_none()
+        && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
         && entity.cloak().is_none()

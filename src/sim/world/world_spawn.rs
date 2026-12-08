@@ -2754,7 +2754,6 @@ impl Simulation {
         substrate.entities.insert_with_hot(ge, hot);
         substrate.import_capture_manager_cache(stable_id);
         substrate.import_spawn_manager_cache(stable_id);
-        substrate.import_slave_manager_cache(stable_id);
         substrate.import_cloak_cache(stable_id);
         substrate.import_miner_cache(stable_id);
         // Phobos TechnoExt::InitializeState, hook 0x006F42F7: every Foot
