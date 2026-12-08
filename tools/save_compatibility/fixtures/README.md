@@ -141,9 +141,9 @@ unstarted, as a new object's, and with no shield, death verdict or first
 placement. The Phobos Mission.Move writer `2fa56e65b` stores each House's
 `OnlyTargetHouseEnemy` override with its resolved flag, and each team script's
 `CloseEnough` distance and `MoveMissionEndStatus` (PR #5813), layout
-`0xE22F31C7`. The AttachEffect runtime-switch writer `ac65815a7` stores each
+`0xE22F31C7`. The AttachEffect runtime-switch writer `5c39b4800` stores each
 Techno's AttachEffect list and no longer stores its derived stat cache, layout
-`0xD250546D`. An older object converts with an empty list; the cache defaults to
+`0xE3A9F9AE`. An older object converts with an empty list; the cache defaults to
 identity and is rebuilt from the list on its next update.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
