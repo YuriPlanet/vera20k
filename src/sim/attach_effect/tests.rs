@@ -937,6 +937,45 @@ fn an_open_topped_transport_weapons_disable_returns_out_of_range() {
     );
 }
 
+/// The same check from the `[General]` fallback when the transport type sets
+/// no `OpenTopped.CheckTransportDisableWeapons` of its own.
+#[test]
+fn an_open_topped_general_check_rejects_passenger_fire() {
+    use crate::sim::combat::fire_error::FireError;
+
+    let (mut sim, rules) = arena_scene(
+        "[General]\nOpenTopped.CheckTransportDisableWeapons=yes\n\
+         [Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=RIDER\n1=TRANSPORT\n2=TARGET\n\
+         [RIDER]\nStrength=1000\nSpeed=6\nArmor=none\nPrimary=GUN\n\
+         [TRANSPORT]\nStrength=1000\nSpeed=6\nArmor=none\nOpenTopped=yes\n\
+         AttachEffect.AttachTypes=DISA\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [HIT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [GUN]\nDamage=10\nRange=5\nWarhead=HIT\nOmniFire=yes\nFireInTransport=yes\n\
+         [AttachEffectTypes]\n0=DISA\n[DISA]\nDuration=-1\nDisableWeapons=yes\n",
+        47,
+    );
+    let rider = spawn(&mut sim, &rules, "RIDER", "Russians", 20, 20);
+    let transport = spawn(&mut sim, &rules, "TRANSPORT", "Russians", 21, 20);
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 24, 20);
+    sim.substrate
+        .entities
+        .get_mut(rider)
+        .expect("rider")
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
+            transport, true,
+        ));
+    assert_eq!(
+        fire_error_for(&sim, &rules, rider, "RIDER", target),
+        FireError::Ok
+    );
+    sim.update_phobos_attach_effects(transport, &rules);
+    assert_eq!(
+        fire_error_for(&sim, &rules, rider, "RIDER", target),
+        FireError::Range
+    );
+}
+
 /// A non-empty list keeps every instance field through the save codec, not
 /// only through JSON.
 #[test]
