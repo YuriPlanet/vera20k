@@ -72,9 +72,11 @@ struct SlotIndex {
     /// push/remove and refreshed when `EntityStore::slot_layout_version` moves.
     /// Never saved or hashed.
     entity_slots: Vec<Option<EntitySlot>>,
-    /// VERA-only cached [`ObjectKind`] beside `order`, so refreshes skip
-    /// probing `EntityStore` for known Bullets/Anims/Waves. Never saved/hashed.
-    kinds: Vec<Option<ObjectKind>>,
+    /// VERA-only cached [`ObjectKind`] / tombstone tag beside `order`, so
+    /// refreshes skip probing `EntityStore` for known Bullets/Anims/Waves and
+    /// deferred removals mark tombstones out-of-band without reserving any
+    /// `u64` sentinel. Never saved/hashed.
+    kinds: Vec<SlotKind>,
     /// Last `EntityStore::slot_layout_version` `entity_slots` was synced to.
     synced_layout: u64,
     /// True when any entry may lack a resolved `EntitySlot` (e.g. after load
@@ -91,15 +93,24 @@ struct SlotIndex {
     /// Monotonic count of removals from this vector, allowing callers to skip
     /// membership hash probes when no removal occurred since a snapshot.
     removals: u64,
-    /// When true (during `advance_live_object_pass`), `remove_first` writes
-    /// `TOMBSTONE` in O(1) instead of shifting all 4 parallel vectors, and
-    /// `flush_deferred_removals` compacts them once at pass end.
+    /// When true (during `advance_live_object_pass`), `remove_first` marks
+    /// `SlotKind::Tombstone` in O(1) instead of shifting all 4 parallel
+    /// vectors, and `flush_deferred_removals` compacts them once at pass end.
     deferred_removals: bool,
-    /// Number of `TOMBSTONE` entries currently in `order`.
+    /// Number of `SlotKind::Tombstone` entries currently in `order`.
     tombstones: usize,
 }
 
-const TOMBSTONE: u64 = u64::MAX;
+/// Out-of-band per-slot classification parallel to `LogicVector::order`.
+/// Keeps tombstones disjoint from all `0..=u64::MAX` ids in a single byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotKind {
+    Unknown,
+    Live(ObjectKind),
+    Tombstone,
+}
+
+const _: () = assert!(std::mem::size_of::<SlotKind>() == 1);
 
 /// An id's first slot, and the kind its registration named.
 #[derive(Debug, Clone, Copy)]
@@ -171,7 +182,8 @@ impl LogicVector {
     pub(crate) fn remove_first(&mut self, id: u64) -> bool {
         let Some(first) = self.slots.first.remove(&id) else {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled() || !self.order.contains(&id),
+                !crate::sim::touch_log::live_read_check_enabled()
+                    || !self.iter().any(|live| live == id),
                 "the Logic slot index misses {id}, which the order holds"
             );
             return false;
@@ -183,19 +195,24 @@ impl LogicVector {
             .expect("an id's first slot is stored");
         debug_assert!(
             !crate::sim::touch_log::live_read_check_enabled()
-                || self.order.iter().position(|&candidate| candidate == id) == Some(index),
+                || self
+                    .order
+                    .iter()
+                    .zip(self.slots.kinds.iter())
+                    .position(|(&candidate, &kind)| kind != SlotKind::Tombstone && candidate == id)
+                    == Some(index),
             "the Logic slot index disagrees with the order for {id}"
         );
-        if self.slots.deferred_removals && id != TOMBSTONE {
-            self.order[index] = TOMBSTONE;
+        if self.slots.deferred_removals {
             self.slots.entity_slots[index] = None;
-            self.slots.kinds[index] = None;
+            self.slots.kinds[index] = SlotKind::Tombstone;
             self.slots.tombstones += 1;
             self.slots.removals = self.slots.removals.wrapping_add(1);
             if self.slots.repeats > 0
                 && let Some(offset) = self.order[index + 1..]
                     .iter()
-                    .position(|&other| other == id)
+                    .zip(self.slots.kinds[index + 1..].iter())
+                    .position(|(&other, &kind)| kind != SlotKind::Tombstone && other == id)
             {
                 self.slots.first.insert(
                     id,
@@ -214,7 +231,10 @@ impl LogicVector {
         self.slots.kinds.remove(index);
         self.slots.removals = self.slots.removals.wrapping_add(1);
         if self.slots.repeats > 0
-            && let Some(offset) = self.order[index..].iter().position(|&other| other == id)
+            && let Some(offset) = self.order[index..]
+                .iter()
+                .zip(self.slots.kinds[index..].iter())
+                .position(|(&other, &kind)| kind != SlotKind::Tombstone && other == id)
         {
             self.slots.first.insert(
                 id,
@@ -255,13 +275,13 @@ impl LogicVector {
         let mut write = 0usize;
         let len = self.order.len();
         for read in 0..len {
-            let id = self.order[read];
-            if id != TOMBSTONE {
+            let kind = self.slots.kinds[read];
+            if kind != SlotKind::Tombstone {
                 if write != read {
-                    self.order[write] = id;
+                    self.order[write] = self.order[read];
                     self.slots.appended[write] = self.slots.appended[read];
                     self.slots.entity_slots[write] = self.slots.entity_slots[read];
-                    self.slots.kinds[write] = self.slots.kinds[read];
+                    self.slots.kinds[write] = kind;
                 }
                 write += 1;
             }
@@ -305,7 +325,7 @@ impl LogicVector {
             .zip(self.slots.entity_slots.iter_mut())
             .zip(self.slots.kinds.iter_mut())
         {
-            if matches!(*kind_cell, Some(k) if k != ObjectKind::Entity) {
+            if matches!(*kind_cell, SlotKind::Live(k) if k != ObjectKind::Entity) {
                 *slot_cell = None;
                 continue;
             }
@@ -315,7 +335,7 @@ impl LogicVector {
             let resolved = entities.slot_of(id);
             *slot_cell = resolved;
             if resolved.is_some() {
-                *kind_cell = Some(ObjectKind::Entity);
+                *kind_cell = SlotKind::Live(ObjectKind::Entity);
             }
         }
         self.slots.synced_layout = version;
@@ -346,7 +366,7 @@ impl LogicVector {
         if let Some(first) = self.slots.first.get_mut(&id) {
             first.kind = Some(kind);
             if let Ok(index) = self.slots.appended.binary_search(&first.number) {
-                self.slots.kinds[index] = Some(kind);
+                self.slots.kinds[index] = SlotKind::Live(kind);
                 if kind != ObjectKind::Entity {
                     self.slots.entity_slots[index] = None;
                 }
@@ -359,18 +379,18 @@ impl LogicVector {
         if self.slots.tombstones == 0 {
             self.order.clone()
         } else {
-            self.order
-                .iter()
-                .copied()
-                .filter(|&id| id != TOMBSTONE)
-                .collect()
+            self.iter().collect()
         }
     }
 
     /// Iterate live ids in Logic order, skipping any deferred tombstones.
     #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = u64> + '_ {
-        self.order.iter().copied().filter(|&id| id != TOMBSTONE)
+        self.order
+            .iter()
+            .copied()
+            .zip(self.slots.kinds.iter().copied())
+            .filter_map(|(id, kind)| (kind != SlotKind::Tombstone).then_some(id))
     }
 
     /// Whether `id` is currently registered in the Logic vector.
@@ -421,10 +441,9 @@ impl LogicVector {
     pub(crate) fn next_appended_since(&self, mark: &mut u64) -> Option<u64> {
         let mut index = self.slots.appended.partition_point(|&num| num < *mark);
         while let Some(&num) = self.slots.appended.get(index) {
-            let id = self.order[index];
             *mark = num.wrapping_add(1);
-            if id != TOMBSTONE {
-                return Some(id);
+            if self.slots.kinds[index] != SlotKind::Tombstone {
+                return Some(self.order[index]);
             }
             index += 1;
         }
@@ -472,7 +491,10 @@ impl SlotIndex {
     fn append(&mut self, id: u64, kind: Option<ObjectKind>, entity_slot: Option<EntitySlot>) {
         self.appended.push(self.next);
         self.entity_slots.push(entity_slot);
-        self.kinds.push(kind);
+        self.kinds.push(match kind {
+            Some(kind) => SlotKind::Live(kind),
+            None => SlotKind::Unknown,
+        });
         if entity_slot.is_none() && matches!(kind, None | Some(ObjectKind::Entity)) {
             self.has_unresolved_slots = true;
         }
@@ -615,5 +637,39 @@ mod tests {
         v.flush_deferred_removals();
         assert_eq!(v.as_slice(), &[10, 30, 60]);
         assert_eq!(v.entity_slots().len(), 3);
+    }
+
+    #[test]
+    fn deferred_tombstones_do_not_collide_with_u64_max() {
+        // Removing an absent u64::MAX while deferred tombstones are pending
+        // must not trip the slot-index check.
+        let mut v = LogicVector::new();
+        v.try_push(1, ObjectKind::Entity).unwrap();
+        v.try_push(2, ObjectKind::Entity).unwrap();
+        v.begin_deferred_removals();
+        assert!(v.remove_first(1));
+        assert!(!v.remove_first(u64::MAX));
+
+        // Storing u64::MAX directly must remain visible to iter/snapshot/serde,
+        // survive compaction of other tombstones, and remove cleanly.
+        v.try_push(u64::MAX, ObjectKind::Entity).unwrap();
+        assert_eq!(v.iter().collect::<Vec<_>>(), vec![2, u64::MAX]);
+        assert_eq!(v.snapshot(), vec![2, u64::MAX]);
+        v.flush_deferred_removals();
+        assert_eq!(v.as_slice(), &[2, u64::MAX]);
+        assert_eq!(v.iter().collect::<Vec<_>>(), vec![2, u64::MAX]);
+
+        v.begin_deferred_removals();
+        assert!(v.remove_first(u64::MAX));
+        assert!(!v.contains(u64::MAX));
+        assert_eq!(v.iter().collect::<Vec<_>>(), vec![2]);
+        v.flush_deferred_removals();
+        assert_eq!(v.as_slice(), &[2]);
+
+        // Deserializing a malformed snapshot containing u64::MAX preserves it
+        // in `iter()` so restore validation catches invalid ids.
+        let loaded: LogicVector =
+            serde_json::from_str(&format!("[{}, {}]", u64::MAX, u64::MAX)).unwrap();
+        assert_eq!(loaded.iter().collect::<Vec<_>>(), vec![u64::MAX, u64::MAX]);
     }
 }

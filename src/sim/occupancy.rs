@@ -2149,7 +2149,6 @@ mod tests {
 
         // Sync grid after compaction and verify every surviving slot hint is fresh
         // without causing `CellMap` full-rebuild churn.
-        grid.sync_into(&mut mirror);
         grid.sync_entity_slots(&store);
         for &(id, rx, ry) in &ids[70..] {
             let occ = grid
@@ -2160,6 +2159,8 @@ mod tests {
                 .unwrap();
             assert_eq!(occ.slot, store.slot_of(id));
         }
+        grid.sync_into(&mut mirror);
+        assert_eq!(mirror.occupied_cell_count(), grid.occupied_cell_count());
 
         // Dense filled bitset agrees cell-for-cell with `get(rx, ry)`.
         let (side, shift, filled) = grid.dense_filled().expect("grid with coords <= 32 is dense");
@@ -2176,5 +2177,23 @@ mod tests {
                 );
             }
         }
+
+        // An outside-dense coordinate disables `dense_filled` and still gets
+        // its slot synced by `sync_entity_slots`.
+        store.insert(GameEntity::test_default(999, "MTNK", "Americans", 2000, 5));
+        grid.add(
+            2000,
+            5,
+            999,
+            MovementLayer::Ground,
+            None,
+            CellListInsertion::PrependNonBuilding,
+        );
+        assert!(grid.dense_filled().is_none());
+        grid.sync_entity_slots(&store);
+        assert_eq!(
+            grid.get(2000, 5).unwrap().as_slice()[0].slot,
+            store.slot_of(999)
+        );
     }
 }
