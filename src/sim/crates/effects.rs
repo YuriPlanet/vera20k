@@ -455,7 +455,9 @@ pub(crate) fn apply_extra_crate(
         }
         if kind == UpgradeKind::Hp {
             let step = |n: u16| 1.0 + HP_STEP * f64::from(n);
-            let value = f64::from_bits(multipliers.armor.bits()) * step(level + 1) / step(level);
+            let value = (f64::from_bits(multipliers.armor.bits())
+                * (step(level.saturating_add(1)) / step(level)))
+            .min(f64::MAX);
             multipliers.armor = NativeF64Bits::from_bits(value.to_bits());
         }
         multipliers.bump(kind);

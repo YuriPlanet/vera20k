@@ -531,7 +531,14 @@ mod extra_upgrade_crates {
 
     #[test]
     fn a_range_upgraded_garrison_reaches_past_occupy_weapon_range() {
-        for (level, reaches) in [(0, false), (4, true)] {
+        // (23, 18) is ~7.38 cells (1890 leptons) from the 2x2 reactor at
+        // (16, 14): past 6.0 cells (level 0) and 7.0 integer-truncated cells,
+        // inside 7.5 cells (1920 leptons at level 1, +25%).
+        for (level, target_cell, reaches) in [
+            (0, (23, 18), false),
+            (1, (23, 18), true),
+            (4, (26, 14), true),
+        ] {
             let Some((mut scene, reactor, _)) = garrison(|gi| {
                 gi.seldom
                     .crate_multipliers
@@ -539,14 +546,54 @@ mod extra_upgrade_crates {
             }) else {
                 return;
             };
-            // ~9.5 cells: past OccupyWeaponRange=5 (+1), inside twice that.
-            let target = scene.spawn("SMCV", "Russians", (26, 14));
+            let target = scene.spawn("SMCV", "Russians", target_cell);
             assert_eq!(
                 shots(&mut scene, reactor, target, 120) > 0,
                 reaches,
-                "range level {level}"
+                "range level {level} at {target_cell:?}"
             );
         }
+    }
+
+    #[test]
+    fn bunker_air_uses_the_anti_air_occupants_crates() {
+        let mut fired = Vec::new();
+        let mut damage = Vec::new();
+        for upgraded in [false, true] {
+            let Some(mut scene) = Scene::new("[NABNKR]\nCanPassiveAquire=no\n[GGI]\nOccupier=yes\n")
+            else {
+                return;
+            };
+            extra_upgrade_crates(&mut scene);
+            let bunker = scene.spawn("NABNKR", "Americans", (16, 14));
+            let _gi = scene.enter("E1", "Americans", bunker, true);
+            let ggi = scene.enter("GGI", "Americans", bunker, true);
+            if upgraded {
+                let crates = &mut scene
+                    .0
+                    .simulation
+                    .substrate
+                    .entities
+                    .get_mut(ggi)
+                    .unwrap()
+                    .seldom
+                    .crate_multipliers;
+                crates.set_level_for_test(UpgradeKind::RateOfFire, 4);
+                crates.set_firepower_multiplier_for_test(
+                    crate::util::native_x87::NativeF64Bits::from_bits(2.0_f64.to_bits()),
+                );
+            }
+            let kirov = scene.spawn("ZEP", "Russians", (19, 14));
+            let before = scene.actor(kirov).health.current();
+            fired.push(shots(&mut scene, bunker, kirov, 240));
+            damage.push(before - scene.actor(kirov).health.current());
+        }
+        assert!(fired[1] > fired[0], "bunker AA shots {fired:?}");
+        let per_shot = |i: usize| damage[i] as f64 / fired[i].max(1) as f64;
+        assert!(
+            per_shot(1) > per_shot(0) * 1.5,
+            "bunker AA damage {damage:?} shots {fired:?}"
+        );
     }
 
     #[test]
@@ -591,14 +638,18 @@ mod extra_upgrade_crates {
         let ifv = scene.spawn("FV", "Americans", (10, 20));
         let rider = scene.enter("E1", "Americans", ifv, false);
         let walker = scene.spawn("E1", "Americans", (8, 8));
-        for id in [rider, walker] {
+        let tank = scene.spawn("MTNK", "Americans", (12, 8));
+        for id in [rider, walker, tank] {
             let e = scene.0.simulation.substrate.entities.get_mut(id).unwrap();
             e.seldom
                 .crate_multipliers
                 .set_level_for_test(UpgradeKind::Healing, 3);
             e.health.heal(-60);
         }
-        let ids = [gi, rider, walker];
+        // Real matches enable idle sleep, quiet units, and steady AI visits.
+        scene.0.simulation.sleep_idle_objects(true);
+        scene.0.simulation.check_idle_sleep(true);
+        let ids = [gi, rider, walker, tank];
         let before = ids.map(|id| scene.actor(id).health.current());
         for _ in 0..100 {
             scene.frame();

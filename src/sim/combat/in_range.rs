@@ -423,7 +423,7 @@ fn direct_reach_is_planar(attacker: &GameEntity, ares: bool) -> bool {
 /// in place of the range so far, AirRangeBonus included. The bunker and
 /// open-topped arms then add to it, and both arms measure from it. VERA's
 /// Extra Upgrade Crates widen it by the occupants' Range crates
-/// ([`combat_weapon::occupied_reach_cells_upgraded`]).
+/// ([`combat_weapon::occupied_reach_leptons_upgraded`]).
 fn occupied_range_leptons(
     attacker: &GameEntity,
     rules: &RuleSet,
@@ -437,10 +437,9 @@ fn occupied_range_leptons(
     }
     let obj = interner.object_type(attacker.type_ref(), rules)?;
     combat_weapon::is_occupied(attacker, obj).then(|| {
-        i64::from(
-            combat_weapon::occupied_reach_cells_upgraded(attacker, obj, rules, entities)
-                .wrapping_shl(8),
-        )
+        i64::from(combat_weapon::occupied_reach_leptons_upgraded(
+            attacker, obj, rules, entities,
+        ))
     })
 }
 
