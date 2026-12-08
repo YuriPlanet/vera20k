@@ -198,12 +198,17 @@ class BuildDocsAtlasTest(unittest.TestCase):
         from tools.build_docs_atlas import residual_headings
 
         body = (
-            "# Page\n\n"
+            "# RFC draft 尚未提交\n\n"
             "## Residuals\n\n"
             "```text\n# Residuals inside code\n```\n\n"
-            "## 残留\n"
+            "## Not included\n\n"
+            "## 未包含\n\n"
+            "### Not covered in part 2\n"
         )
-        self.assertEqual(residual_headings(body), ["Residuals", "残留"])
+        self.assertEqual(
+            residual_headings(body),
+            ["Residuals", "Not included", "未包含", "Not covered in part 2"],
+        )
 
     def test_drift_reports_only_unresolved_references(self):
         with tempfile.TemporaryDirectory() as tmp:
