@@ -110,14 +110,18 @@ standalone branding files in any fork, modified build, repack, commercial produc
 website or third-party service. **Forks and modified builds must replace these files with their
 own artwork (or remove references to them) before distributing.**
 
-The three desktop branding PNGs compiled directly into the Rust executable —
+The desktop branding PNGs and icons compiled into the Rust executables —
 `src/app/title_bar_logo.png` and `src/app/title_bar_logo@2x.png` (copyright © 2026 Halvor
-Nikolai Rusten), and `src/app/vera_icon.png` (contributed by jamesulip, incorporating VERA20K's
-brand artwork) — remain part of the GPLv3 source tree so the desktop program stays cleanly
+Nikolai Rusten), `src/app/vera_icon.png` (contributed by jamesulip, incorporating VERA20K's
+brand artwork), and the desktop launcher's `launcher/public/assets/title_logo.png`,
+`launcher/public/assets/vera_icon.png` and `launcher/src-tauri/icons/*` (copyright © 2026 Halvor
+Nikolai Rusten) — remain part of the GPLv3 source tree so the desktop programs stay cleanly
 self-contained under the GPLv3. **However, the GPLv3 grants no trademark or branding rights**
 (see [The VERA20K name](#the-vera20k-name) and [Additional terms](#additional-terms)): forks and
-modified desktop builds must replace those PNGs with their own artwork (or remove their use)
-before distributing so the build is not presented as VERA20K.
+modified desktop builds must replace those files with their own artwork (or remove their use)
+before distributing so the build is not presented as VERA20K. Third-party media and libraries
+bundled in the desktop launcher are credited in
+[launcher/THIRD_PARTY_NOTICES.md](launcher/THIRD_PARTY_NOTICES.md).
 
 ## VERA20K's own art
 

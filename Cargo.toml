@@ -21,6 +21,9 @@ publish = false
 # file `src/...`.
 [workspace]
 members = ["src", "src/util", "src/assets", "src/rules", "src/map", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+# The Tauri desktop launcher keeps its own Cargo workspace and lockfile under
+# launcher/src-tauri so engine builds and CI do not pull in Tauri/WebKitGTK.
+exclude = ["launcher/src-tauri"]
 # Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
 default-members = [".", "src", "src/util", "src/assets", "src/rules", "src/map", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools"]
 
