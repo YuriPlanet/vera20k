@@ -114,6 +114,22 @@ impl<'a> EntryReadContext<'a> {
         }
     }
 
+    /// Real cell `index`'s [`CellFacts`], read through kept `facts`.
+    #[inline]
+    fn cell_facts<'b>(&self, facts: &'b EntryFacts, index: usize) -> CellFactsRef<'b> {
+        facts.cell_ref(index, || {
+            CellFacts::of(
+                self.playfield_bounds,
+                self.occupancy,
+                self.raw_occupation,
+                self.terrain_objects,
+                self.terrain,
+                self.overlays,
+                index,
+            )
+        })
+    }
+
     /// Real cell `index`'s [`PlainCell`], read through the kept `facts`
     /// without populating `EntryFacts::cells`.
     #[inline]
@@ -1223,6 +1239,7 @@ struct EntryMover<'a> {
     crusher: bool,
     infantry: bool,
     unrestricted_plain: bool,
+    plain_occupied_ok: bool,
     has_tubes: bool,
     in_playfield: bool,
     tethered: bool,
@@ -1255,15 +1272,21 @@ impl<'a> EntryMover<'a> {
             .and_then(|record| record.weapon(live.rules));
         let crusher = crate::sim::combat::veterancy::is_crusher(e.veterancy.rank_kind(), obj);
         let infantry = e.category() == EntityCategory::Infantry;
+        let infantry_tests_targets =
+            infantry && infantry_mission_tests_targets(e, obj, live.rules.ares());
         let nav_com = e.navigation.nav_com();
-        let nav_com_cell = match (nav_com, live.terrain) {
-            (Some(NavTargetRef::Cell { rx, ry }), Some(terrain)) => Some(
-                terrain
-                    .native_fixed_cell_index(rx as i16, ry as i16)
-                    .map(Cell::Real)
-                    .unwrap_or(Cell::Dummy),
-            ),
-            _ => None,
+        let nav_com_cell = if infantry_tests_targets {
+            match (nav_com, live.terrain) {
+                (Some(NavTargetRef::Cell { rx, ry }), Some(terrain)) => Some(
+                    terrain
+                        .native_fixed_cell_index(rx as i16, ry as i16)
+                        .map(Cell::Real)
+                        .unwrap_or(Cell::Dummy),
+                ),
+                _ => None,
+            }
+        } else {
+            None
         };
         let victim_cell = e
             .parasite
@@ -1284,6 +1307,23 @@ impl<'a> EntryMover<'a> {
             _ => None,
         };
         let frame = live.session.binary_frame();
+        let unrestricted_plain = infantry || obj.movement_restricted_to.is_none();
+        let has_tubes = live
+            .terrain
+            .is_some_and(|terrain| !terrain.tube_facts().is_empty());
+        let mission = e.mission.effective().known();
+        let slave_owner = if infantry {
+            e.seldom.slave.owner()
+        } else {
+            None
+        };
+        let plain_occupied_ok = unrestricted_plain
+            && !has_tubes
+            && victim_cell.is_none()
+            && slave_owner.is_none()
+            && !obj.small_visceroid
+            && !infantry_tests_targets
+            && !matches!(mission, Some(MissionType::Enter | MissionType::AreaGuard));
         Self {
             id,
             e,
@@ -1291,27 +1331,21 @@ impl<'a> EntryMover<'a> {
             weapon0,
             crusher,
             infantry,
-            unrestricted_plain: infantry || obj.movement_restricted_to.is_none(),
-            has_tubes: live
-                .terrain
-                .is_some_and(|terrain| !terrain.tube_facts().is_empty()),
+            unrestricted_plain,
+            plain_occupied_ok,
+            has_tubes,
             in_playfield: e.in_playfield(),
             tethered: e.seldom.tether.partner().is_some(),
-            infantry_tests_targets: infantry
-                && infantry_mission_tests_targets(e, obj, live.rules.ares()),
+            infantry_tests_targets,
             mover_dir: crate::util::direction_tables::dir_from_facing16(
                 e.body_facing_current(frame),
             ),
             owner: e.owner(),
             asker_allies: live.alliances.asker_allies(live.interner, e.owner()),
-            mission: e.mission.effective().known(),
+            mission,
             nav_com,
             nav_com_cell,
-            slave_owner: if infantry {
-                e.seldom.slave.owner()
-            } else {
-                None
-            },
+            slave_owner,
             archive_target_entity,
             attack_target_entity,
             victim_cell,
@@ -1537,8 +1571,11 @@ fn plain_entry(
         return None;
     }
     let to = live.plain_cell(facts, target, mover.has_tubes);
-    if !to.empty() || args.height != i32::from(to.level()) {
+    if args.height != i32::from(to.level()) {
         return None;
+    }
+    if !to.empty() {
+        return plain_occupied_entry(live, mover, facts, target, source, to, backstep_verified);
     }
     if !live.plain_cell(facts, source, mover.has_tubes).flat() {
         return None;
@@ -1559,6 +1596,156 @@ fn plain_entry(
     }
     let nonzero = to.row_nonzero(mover.speed_row?)?;
     Some(if nonzero { 0 } else { 7 })
+}
+
+/// VERA-only fast path for [`full_foot_entry`] on flat single-occupant interior
+/// ground cells (no bridges/tubes, no walls/crates, no buildings/aircraft, no
+/// Enter/AreaGuard/slave/victim/visceroid/disguise edge cases). Reads cached
+/// `CellFacts` + `BlockerFacts` directly without touching cold `GameEntity`
+/// records or the full 600-line entry state machine.
+#[inline]
+fn plain_occupied_entry(
+    live: &EntryReadContext<'_>,
+    mover: &EntryMover<'_>,
+    facts: &EntryFacts,
+    target: usize,
+    source: usize,
+    to: PlainCell,
+    backstep_verified: bool,
+) -> Option<u8> {
+    if !backstep_verified
+        || !mover.plain_occupied_ok
+        || !to.flat()
+        || object_placement_scope_active(live.object_placement_scope_depth)
+        || !live.plain_cell(facts, source, false).flat()
+    {
+        return None;
+    }
+    let cell_ref = live.cell_facts(facts, target);
+    let cf = cell_ref.get();
+    if !cf.in_playfield() || cf.terrain_object() {
+        return None;
+    }
+    if let Some(overlay) = cf.overlay().overlay_id
+        && !live
+            .rules
+            .overlay_registry()
+            .flags(overlay)
+            .is_some_and(|f| !f.wall && !f.crate_type)
+    {
+        return None;
+    }
+    let entry_facts::CellOccupantsHint::One {
+        id: blocker_id,
+        slot: blocker_slot,
+        is_building: false,
+    } = cf.occupants_hint(MovementLayer::Ground)
+    else {
+        return None;
+    };
+    if blocker_id == mover.id {
+        return None;
+    }
+    let (_, b) = live.blocker(blocker_id, blocker_slot)?;
+    let b_cat = b.category();
+    if matches!(b_cat, EntityCategory::Structure | EntityCategory::Aircraft) {
+        return None;
+    }
+    let (bits, owner) = cf.ground();
+    let vehicle_occupied = bits & 0x20 != 0;
+    let allied = mover.allied_with(live, b.owner());
+    let mut entry_result = 0u8;
+    let mut stationary_infantry = 0u32;
+    let mut crush_latch = false;
+    if !allied {
+        if b.fully_cloaked() {
+            entry_result = 1;
+        } else if !mover.infantry
+            && mover.crusher
+            && bump_crush::can_crush(
+                CrushCapability::new(true, mover.obj.omni_crusher),
+                b.crush(),
+                |o| mover.allied_with(live, o),
+            )
+        {
+            crush_latch = true;
+        } else if if mover.infantry {
+            mover.weapon_damage(live) <= 0
+        } else {
+            mover.weapon0.is_none() && !mover.obj.is_train
+        } {
+            return Some(7);
+        } else if mover.infantry {
+            if b_cat == EntityCategory::Infantry {
+                if b.disguised() {
+                    return None;
+                }
+            } else {
+                entry_result = 5;
+            }
+        } else {
+            entry_result = 5;
+        }
+    } else if !mover.infantry {
+        if b.nav_com() || b.rotating() || b.moving() == Some(true) {
+            if head_on(mover, &b) {
+                return Some(7);
+            }
+            if (b.foot_occupation() && b_cat != EntityCategory::Infantry) || b.occupant_slot_a4() {
+                entry_result = 2;
+            }
+        } else {
+            entry_result = 6;
+        }
+    } else if b_cat == EntityCategory::Unit {
+        if b.moving() != Some(true) && !b.nav_com() {
+            entry_result = 6;
+        } else if b.foot_occupation() || b.occupant_slot_a4() {
+            entry_result = 2;
+        }
+    } else if b.moving() != Some(true) {
+        stationary_infantry = 1;
+    }
+    if (!mover.infantry || !mover.tethered) && !cf.row_nonzero(mover.obj.speed_type)? {
+        return Some(7);
+    }
+    if mover.infantry {
+        if entry_result == 0 && vehicle_occupied {
+            return Some(2);
+        }
+        if let Some(owner) = owner {
+            if mover.allied_with(live, owner) {
+                if bits & 0x1c == 0x1c && entry_result < 2 {
+                    entry_result = if stationary_infantry == 3 { 6 } else { 2 };
+                }
+            } else {
+                if mover.weapon_damage(live) <= 0 {
+                    return Some(7);
+                }
+                entry_result = entry_result.max(5);
+            }
+        }
+        Some(if entry_result == 0 && bits & 0x1c == 0x1c {
+            7
+        } else {
+            entry_result
+        })
+    } else if entry_result != 0 {
+        Some(entry_result)
+    } else {
+        Some(unit_post_walk_tail(
+            live,
+            mover,
+            cf.coord,
+            UnitWalk {
+                running_code: 0,
+                crush_latch,
+                bits,
+                vehicle_occupied,
+                owner,
+            },
+        ))
+    }
 }
 
 /// Whether the backstep of a `direction` step to real cell `target`

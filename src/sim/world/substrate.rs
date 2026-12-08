@@ -660,7 +660,7 @@ impl ObjectSubstrate {
                 return Err(SnapshotRestoreError::MissingDisplayIdentity { object_id });
             }
         }
-        for &object_id in self.logic.as_slice() {
+        for object_id in self.logic.iter() {
             if !seen_logic.insert(object_id) {
                 return Err(SnapshotRestoreError::DuplicateLogicIdentity { object_id });
             }

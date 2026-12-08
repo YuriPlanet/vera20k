@@ -842,6 +842,57 @@ fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -
     None
 }
 
+/// When the attacker's weapon selection is guaranteed to return the same slot
+/// for every live target without consulting `TargetFacts`, return that slot.
+/// Covers `target_independent_weapon_index`, arms C/D/E (missing primary or
+/// secondary weapon, or `NeverUse` secondary), arm F (`!has_target`), arm G
+/// (`OpenTransportWeapon`), and Ares `NoAmmoWeapon`.
+pub(super) fn fixed_weapon_index_for_target(
+    rules: &RuleSet,
+    attacker_entity: &GameEntity,
+    attacker_obj: &ObjectType,
+    attacker: &AttackerFacts,
+    has_target: bool,
+    entities: &EntityStore,
+    interner: &StringInterner,
+) -> Option<i32> {
+    if attacker.is_occupied_building && attacker_obj.is_battle_bunker() {
+        return None;
+    }
+    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+        return Some(index);
+    }
+    // Arms C/D/E: without both weapons or with a NeverUse secondary,
+    // `techno_what_weapon_should_i_use` always returns 0.
+    let Some(secondary) = get_weapon(attacker_entity, attacker_obj, 1, entities, rules, interner)
+    else {
+        return Some(0);
+    };
+    if get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner).is_none()
+        || secondary.never_use
+    {
+        return Some(0);
+    }
+    if !has_target {
+        return Some(0);
+    }
+    // Arm G: open-topped passenger with explicit OpenTransportWeapon.
+    if let Some(slot) = attacker.open_transport_weapon {
+        return Some(slot);
+    }
+    // Ares NoAmmoWeapon arm (before H).
+    if rules.ares()
+        && attacker_obj.ammo >= 0
+        && let Some(slot) = attacker_obj
+            .techno_combat()
+            .ammo()
+            .no_ammo_weapon(attacker.ammo)
+    {
+        return Some(slot);
+    }
+    None
+}
+
 /// Weapon-slot selection with the class overrides that run BEFORE the base
 /// ladder. Returns the weapon-array index native returns; it never returns
 /// "no weapon" — legality is `GetFireError`'s job ([`super::fire_error`]).
@@ -856,7 +907,7 @@ pub(crate) fn what_weapon_should_i_use<'r>(
     obj: &ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetFacts>,
-    get_weapon: impl Fn(i32) -> Option<&'r WeaponType>,
+    mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
     if attacker.is_occupied_building
         && obj.is_battle_bunker()
@@ -909,7 +960,7 @@ fn techno_what_weapon_should_i_use<'r>(
     obj: &ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetFacts>,
-    get_weapon: impl Fn(i32) -> Option<&'r WeaponType>,
+    mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
     // C @ 0x006F3391 / D @ 0x006F33AB: both slots must resolve to a weapon.
     let Some(secondary) = get_weapon(1) else {
@@ -1153,7 +1204,7 @@ pub(super) fn resolve_weapon_index_against<'a>(
     selected_weapon(rules, index, record)
 }
 
-fn selected_weapon<'a>(
+pub(super) fn selected_weapon<'a>(
     rules: &'a RuleSet,
     index: i32,
     record: WeaponRecord<'a>,
@@ -1507,6 +1558,17 @@ fn select_weapon_index_against_in_query_resolved(
                     Some((_, obj)) => obj?,
                     None => interner.object_type(target_entity.type_ref(), rules)?,
                 };
+                if let Some(index) = fixed_weapon_index_for_target(
+                    rules,
+                    attacker_entity,
+                    attacker_obj,
+                    attacker,
+                    true,
+                    entities,
+                    interner,
+                ) {
+                    return Some(index);
+                }
                 let is_ally = is_ally_by_object(
                     alliances,
                     interner,
@@ -1896,7 +1958,7 @@ pub(crate) fn get_weapon_record<'r>(
 }
 
 #[inline]
-fn weapon_record_against<'r>(
+pub(super) fn weapon_record_against<'r>(
     entity: &GameEntity,
     obj: &'r ObjectType,
     index: i32,

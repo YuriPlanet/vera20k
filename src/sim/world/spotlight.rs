@@ -470,7 +470,7 @@ pub(crate) fn validate_restored_spotlights(
         {
             return Err((id, "unmatched parent or target pointer"));
         }
-        if !l.alive && logic.as_slice().contains(&id) {
+        if !l.alive && logic.contains(id) {
             return Err((id, "retired spotlight remains in Logic"));
         }
     }

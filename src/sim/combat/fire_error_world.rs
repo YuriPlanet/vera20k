@@ -20,6 +20,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::warhead_type::WarheadType;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::attach_effect::weapon_attach_effects_allow;
 use crate::sim::bomb::{BombList, bomb_detachable};
@@ -147,13 +148,13 @@ impl<'a> FireSubject<'a> {
     }
 
     /// GetFireError when the caller already holds the firer's [`EntitySlot`],
-    /// pre-resolved entity target, and/or preselected weapon `(index, weapon)`
-    /// from `select_weapon_against`, avoiding repeat id/type lookups.
+    /// pre-resolved entity target, and/or preselected weapon `(index, weapon,
+    /// warhead)` from `select_weapon_against`, avoiding repeat id/type lookups.
     pub(crate) fn fire_error_with_resolved_hints(
         &self,
         firer_slot: Option<crate::sim::entity_store::EntitySlot>,
         target_entity: Option<(&'a GameEntity, Option<&'a ObjectType>)>,
-        preselected: Option<(i32, &'a WeaponType)>,
+        preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
         check_range: bool,
     ) -> FireError {
         let resolved = target_entity.map(|(entity, obj)| {
@@ -175,12 +176,14 @@ impl<'a> FireSubject<'a> {
     }
 
     /// [`Self::fire_error_with`] when the caller already resolved the entity
-    /// target reference (avoiding a hash lookup in `entities.get`).
+    /// target reference (avoiding a hash lookup in `entities.get`) and
+    /// optionally preselected the weapon `(index, weapon, warhead)`.
     pub(crate) fn fire_error_with_entity_target(
         &self,
         firer: &FirerPart,
         target_entity: &'a GameEntity,
         target_obj: Option<&'a ObjectType>,
+        preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
         check_range: bool,
     ) -> FireError {
         debug_assert!(
@@ -206,7 +209,7 @@ impl<'a> FireSubject<'a> {
             terrain: None,
             obj: target_obj,
         };
-        let mut query = WorldQuery::new_with_hints(self, Some(resolved), None);
+        let mut query = WorldQuery::new_with_hints(self, Some(resolved), preselected);
         let facts = self.facts(firer, query.target);
         super::fire_error::get_fire_error(&facts, &mut query, check_range)
     }
@@ -291,8 +294,24 @@ impl<'a> FireSubject<'a> {
         )
     }
 
-    fn weapon_facts(&self, weapon: &WeaponType, target_obj: Option<&ObjectType>) -> WeaponFacts {
-        let warhead = self.rules.weapon_warhead(weapon);
+    fn weapon_facts(
+        &self,
+        weapon: &WeaponType,
+        preselected_warhead: Option<&WarheadType>,
+        target_obj: Option<&ObjectType>,
+    ) -> WeaponFacts {
+        #[cfg(debug_assertions)]
+        if let Some(wh) = preselected_warhead {
+            debug_assert!(
+                !live_read_check_enabled()
+                    || self
+                        .rules
+                        .weapon_warhead(weapon)
+                        .is_some_and(|w| std::ptr::eq(w, wh)),
+                "preselected warhead disagrees with RuleSet::weapon_warhead"
+            );
+        }
+        let warhead = preselected_warhead.or_else(|| self.rules.weapon_warhead(weapon));
         let projectile = self.rules.weapon_projectile(weapon);
         let armor = target_obj.map(ObjectType::armor_id);
         WeaponFacts {
@@ -612,15 +631,11 @@ impl<'a> FireSubject<'a> {
                             EntityCategory::Aircraft => FireTargetKind::Aircraft,
                             EntityCategory::Structure => FireTargetKind::Building,
                         },
-                        bomb: self.bombs.has_bomb(entity.stable_id()),
-                        bomb_fixed: self.rules.ares()
-                            && self.bombs.has_bomb(entity.stable_id())
-                            && !bomb_detachable(
-                                self.bombs,
-                                self.interner,
-                                entity.stable_id(),
-                                self.rules,
-                            ),
+                        // Computed lazily by `WorldQuery::target_bomb` and
+                        // `WorldQuery::target_bomb_fixed` (only for IvanBomb /
+                        // BombDisarm warheads).
+                        bomb: false,
+                        bomb_fixed: false,
                         in_limbo: entity.lifecycle.in_limbo(),
                         crashing: entity.crash.is_crashing(),
                         sinking: entity.sinking.is_active(),
@@ -636,8 +651,9 @@ impl<'a> FireSubject<'a> {
                         warped_out: entity.is_warped_out(),
                         chrono_warp_latch: entity.chrono_warp_latch(),
                         bunkered: entity.bunker.link().installed_in().is_some(),
-                        // T18 reads the target's `+0x418` tether latch.
-                        tethered: entity.seldom.tether.partner().is_some(),
+                        // Computed lazily by `WorldQuery::target_tethered`
+                        // (only for `balloon_hover` targets).
+                        tethered: false,
                         health: entity.health,
                         parasite_lock_until: entity.parasite.launch_lock() as i32,
                         deploying: entity.unit_deploying(),
@@ -648,32 +664,17 @@ impl<'a> FireSubject<'a> {
                         drainable: target_obj.drainable,
                         berserk_friendly: target_obj.berserk_friendly,
                         unnatural: target_obj.unnatural,
-                        // Ares TechnoClass_CanFire_PsionicsImmune (10049EF0,
-                        // hook 0x6FC417): the rank's PSIONICSIMMUNE joins the
-                        // type flag and `ImmuneToBerserk` overrides both.
-                        // A module's `ImmunityFlags` bit 6 (berserk) replaces it.
-                        immune_to_psionics: entity.module_immune(
-                            crate::sim::ext_modules::modifiers::Immunity::Berserk,
-                            if self.rules.ares() {
-                                target_obj.techno_combat().combat().immune_to_berserk(
-                                    target_obj.immune_to_psionics
-                                        || target_obj.promotion_abilities().is_some_and(
-                                            |abilities| {
-                                                abilities.psionics_immune(entity.veterancy.raw())
-                                            },
-                                        ),
-                                )
-                            } else {
-                                target_obj.immune_to_psionics
-                            },
-                        ),
+                        // Computed lazily by `WorldQuery::target_immune_to_psionics`
+                        // (only for `Psychedelic=` warheads).
+                        immune_to_psionics: false,
                         spawned: target_obj.spawned,
                         balloon_hover: target_obj.balloon_hover,
                         jumpjet: target_obj.jumpjet,
                         organic: target_obj.organic,
                         is_simple_deployer: target_obj.is_simple_deployer,
                         non_vehicle: target_obj.non_vehicle,
-                        is_1x1_with_undeploy: target_obj.is_1x1_with_undeploy(),
+                        is_1x1_with_undeploy: entity.category() == EntityCategory::Structure
+                            && target_obj.is_1x1_with_undeploy(),
                         allow_airstrike: target_obj.allow_airstrike,
                         can_c4: target_obj.can_c4,
                     },
@@ -729,11 +730,12 @@ struct WorldQuery<'s, 'a> {
     target: ResolvedTarget<'a>,
     /// The flight heights, and what InRange reads of the firer and target.
     range: in_range::RangeMemo,
-    /// Pre-selected weapon `(slot, WeaponType)` hint from the caller, resolved
-    /// into `WeaponFacts` lazily only when `GetFireError` queries that slot.
-    preselected: Option<(i32, &'a WeaponType)>,
+    /// Pre-selected weapon `(slot, WeaponType, Option<WarheadType>)` hint from
+    /// the caller, resolved into `WeaponFacts` lazily only when `GetFireError`
+    /// queries that slot.
+    preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
     /// GetWeapon of each slot asked, with its facts ([`Self::slot`]).
-    weapons: [Option<WeaponSlot<'a>>; 4],
+    weapons: [Option<WeaponSlot<'a>>; 2],
     /// [`FireQuery::target_cell`] and [`FireQuery::firer_cell`], when kept.
     target_cell: Option<Option<CellFacts>>,
     firer_cell: Option<FirerCell>,
@@ -747,11 +749,11 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
     fn new_with_hints(
         subject: &'s FireSubject<'a>,
         resolved_target: Option<ResolvedTarget<'a>>,
-        preselected: Option<(i32, &'a WeaponType)>,
+        preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
     ) -> Self {
         let target = resolved_target.unwrap_or_else(|| subject.resolve_target());
         #[cfg(debug_assertions)]
-        if let Some((index, weapon)) = preselected {
+        if let Some((index, weapon, _)) = preselected {
             debug_assert!(
                 !live_read_check_enabled()
                     || subject
@@ -767,7 +769,7 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
             target,
             range: in_range::RangeMemo::default(),
             preselected,
-            weapons: [None; 4],
+            weapons: [None; 2],
             target_cell: None,
             firer_cell: None,
         }
@@ -782,33 +784,45 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
         {
             return (weapon, facts);
         }
-        if let Some((_, weapon, facts)) = self.weapons[1..]
-            .iter()
-            .flatten()
-            .find(|(slot, ..)| *slot == index)
+        if let Some((slot, weapon, facts)) = self.weapons[1]
+            && slot == index
         {
-            return (*weapon, *facts);
+            return (weapon, facts);
         }
         let subject = self.subject;
-        let weapon = match self.preselected {
-            Some((hint_index, hint_weapon)) if hint_index == index => Some(hint_weapon),
-            _ => subject.weapon_at(index),
+        let (weapon, warhead) = match self.preselected {
+            Some((hint_index, hint_weapon, hint_warhead)) if hint_index == index => {
+                (Some(hint_weapon), hint_warhead)
+            }
+            _ => (subject.weapon_at(index), None),
         };
-        let facts = weapon.map(|weapon| subject.weapon_facts(weapon, self.target.obj));
-        if let Some(free) = self.weapons.iter_mut().find(|entry| entry.is_none()) {
-            *free = Some((index, weapon, facts));
+        let facts = weapon.map(|weapon| subject.weapon_facts(weapon, warhead, self.target.obj));
+        if self.weapons[0].is_none() {
+            self.weapons[0] = Some((index, weapon, facts));
+        } else if self.weapons[1].is_none() {
+            self.weapons[1] = Some((index, weapon, facts));
         }
         (weapon, facts)
     }
 
     #[inline]
     fn slot_weapon_only(&mut self, index: i32) -> Option<&'a WeaponType> {
-        if let Some((hint_index, hint_weapon)) = self.preselected
+        if let Some((hint_index, hint_weapon, _)) = self.preselected
             && hint_index == index
         {
             return Some(hint_weapon);
         }
-        self.slot(index).0
+        if let Some((slot, weapon, _)) = self.weapons[0]
+            && slot == index
+        {
+            return weapon;
+        }
+        if let Some((slot, weapon, _)) = self.weapons[1]
+            && slot == index
+        {
+            return weapon;
+        }
+        self.subject.weapon_at(index)
     }
 
     /// The target's coordinates in leptons (a building's foundation center),
@@ -1383,6 +1397,11 @@ impl FireQuery for WorldQuery<'_, '_> {
         }
     }
 
+    fn weapon_damage(&mut self, index: i32) -> Option<i32> {
+        self.slot_weapon_only(index)
+            .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
+    }
+
     fn bridge_parasite_z_gap(&mut self, _firer_z: i32, _target_z: i32) -> i32 {
         let Some(terrain) = self.subject.terrain() else {
             return 0;
@@ -1395,6 +1414,57 @@ impl FireQuery for WorldQuery<'_, '_> {
             crate::sim::movement::ground_pose::object_world_z_leptons(entity, Some(terrain))
         });
         firer_z.wrapping_sub(target_z).wrapping_abs()
+    }
+
+    fn target_tethered(&mut self, _fallback: bool) -> bool {
+        self.target
+            .entity
+            .is_some_and(|entity| entity.seldom.tether.partner().is_some())
+    }
+
+    fn target_immune_to_psionics(&mut self, _fallback: bool) -> bool {
+        self.target
+            .entity
+            .zip(self.target.obj)
+            .is_some_and(|(entity, target_obj)| {
+                // Ares TechnoClass_CanFire_PsionicsImmune (10049EF0, hook
+                // 0x6FC417): the rank's PSIONICSIMMUNE joins the type flag and
+                // `ImmuneToBerserk` overrides both. A module's `ImmunityFlags`
+                // bit 6 (berserk) replaces it.
+                entity.module_immune(
+                    crate::sim::ext_modules::modifiers::Immunity::Berserk,
+                    if self.subject.rules.ares() {
+                        target_obj.techno_combat().combat().immune_to_berserk(
+                            target_obj.immune_to_psionics
+                                || target_obj.promotion_abilities().is_some_and(|abilities| {
+                                    abilities.psionics_immune(entity.veterancy.raw())
+                                }),
+                        )
+                    } else {
+                        target_obj.immune_to_psionics
+                    },
+                )
+            })
+    }
+
+    fn target_bomb(&mut self, _fallback: bool) -> bool {
+        self.target
+            .entity
+            .is_some_and(|entity| self.subject.bombs.has_bomb(entity.stable_id()))
+    }
+
+    fn target_bomb_fixed(&mut self, _fallback: bool) -> bool {
+        let subject = self.subject;
+        subject.rules.ares()
+            && self.target.entity.is_some_and(|entity| {
+                subject.bombs.has_bomb(entity.stable_id())
+                    && !bomb_detachable(
+                        subject.bombs,
+                        subject.interner,
+                        entity.stable_id(),
+                        subject.rules,
+                    )
+            })
     }
 }
 

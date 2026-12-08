@@ -790,6 +790,8 @@ impl Simulation {
     ) -> bool {
         let mut bridge_state_changed = false;
         let mut index = 0;
+        let prev_deferred = self.substrate.logic.is_deferred_removals();
+        self.substrate.logic.flush_deferred_removals();
         while index < self.substrate.logic.len() {
             let stable_id = self.substrate.logic.as_slice()[index];
             if stable_id >= first_tail_id && !self.substrate.entities.contains(stable_id) {
@@ -806,6 +808,9 @@ impl Simulation {
                     .bridge_state_changed;
             }
             index += 1;
+        }
+        if prev_deferred {
+            self.substrate.logic.begin_deferred_removals();
         }
         bridge_state_changed
     }

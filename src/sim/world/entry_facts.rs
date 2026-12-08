@@ -269,6 +269,7 @@ impl EntryFacts {
         let cells_len = terrain.cells().len();
         let slots_len = entities.slot_count();
         let entity_layout = entities.slot_layout_version();
+        occupancy.sync_entity_slots(entities);
 
         // --- 1. Reconcile cells & plain ---
         let terrain_writes = terrain.cells_writes();

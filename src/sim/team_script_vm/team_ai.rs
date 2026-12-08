@@ -291,6 +291,9 @@ impl Simulation {
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
         self.team_script_vm.sync_action3_cache();
+        self.substrate
+            .occupancy
+            .sync_entity_slots(&self.substrate.entities);
         if self.target_scans_batched() {
             let leaders = due_patrol_leaders(
                 self.object_placement_scope_depth(),

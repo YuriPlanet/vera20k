@@ -1256,7 +1256,7 @@ fn make_ally_with(
         // target is a Techno of a house it now counts as friendly takes
         // Assign_Target(NULL) (vt+0x3C8), left as a note for the world
         // caller, so Logic stands still during the walk.
-        for &id in substrate.logic.as_slice() {
+        for id in substrate.logic.iter() {
             let Some(entity) = substrate.entities.get(id) else {
                 continue;
             };
@@ -1329,7 +1329,7 @@ fn make_ally_with(
 /// Assign_Target (`0x004F9C7F..0x004F9D48`): one out of limbo with a
 /// Techno target, whoever owns it.
 fn may_drop_targets(logic: &LogicVector, entities: &EntityStore, owner: InternedId) -> bool {
-    logic.as_slice().iter().any(|&id| {
+    logic.iter().any(|id| {
         entities.get(id).is_some_and(|entity| {
             entity.owner() == owner
                 && entity.is_ai_alive()

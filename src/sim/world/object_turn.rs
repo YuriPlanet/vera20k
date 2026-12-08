@@ -1744,6 +1744,9 @@ impl Simulation {
             self.session.binary_frame(),
         );
         self.team_script_vm.sync_action3_cache();
+        self.substrate
+            .occupancy
+            .sync_entity_slots(&self.substrate.entities);
         self.answer_batched_work(rules, overlay_registry);
         let mut object_ctx = techno_ai::ObjectAiCtx {
             effects: effects.reborrow(),
@@ -1849,6 +1852,7 @@ impl Simulation {
             scratch
                 .initial_slots
                 .extend_from_slice(self.substrate.logic.entity_slots());
+            self.substrate.logic.begin_deferred_removals();
             let initial_logic = &scratch.initial_logic;
             let initial_slots = &scratch.initial_slots;
             let initial_appended_mark = self.substrate.logic.append_watermark();
@@ -2885,6 +2889,7 @@ impl Simulation {
                     }
                 }
             }
+            self.substrate.logic.flush_deferred_removals();
             scratch.clear();
             self.pass_scratch = scratch;
         }

@@ -413,7 +413,7 @@ fn fold_checksum_objects(
             &particles,
         )?);
     }
-    for &stable_id in logic.as_slice() {
+    for stable_id in logic.iter() {
         checksum.fold_object(checksum_object(
             logic,
             entities,

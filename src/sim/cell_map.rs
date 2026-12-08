@@ -242,6 +242,41 @@ impl<V: Clone> CellMap<V> {
     pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
         self.iter_mut().map(|(_, value)| value)
     }
+
+    /// Visit every occupied entry mutably to refresh derived transient hints
+    /// (such as cached `EntitySlot`s) without marking cells changed for
+    /// presentation sync.
+    pub(crate) fn for_each_value_mut_transient(&mut self, mut visit: impl FnMut(&mut V)) {
+        for (word, &bits) in self.own.filled.iter().enumerate() {
+            if bits == 0 {
+                continue;
+            }
+            let base = word * 64;
+            for bit in SetBits(bits) {
+                if let Some(value) = self.own.slots[base + bit].as_mut() {
+                    visit(value);
+                }
+            }
+        }
+        for value in self.own.outside.values_mut() {
+            visit(value);
+        }
+    }
+
+    /// Expose the dense L1-resident occupancy bitset `(side, side_shift, filled)`
+    /// when every entry lives in the dense x-major array (`outside` is empty).
+    #[inline]
+    pub(crate) fn dense_filled(&self) -> Option<(usize, u8, &[u64])> {
+        (self.own.outside.is_empty() && !self.own.filled.is_empty())
+            .then_some((self.own.side, self.own.side_shift, &self.own.filled))
+    }
+
+    /// Read a dense slot `(x << side_shift) | y` whose bit in `dense_filled()`
+    /// was already tested nonzero.
+    #[inline]
+    pub(crate) fn get_dense_slot(&self, slot: usize) -> Option<&V> {
+        self.own.slots.get(slot)?.as_ref()
+    }
 }
 
 impl<V: Clone> Cells<V> {
