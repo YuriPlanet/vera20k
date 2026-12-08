@@ -23,6 +23,7 @@ pub mod base64;
 pub mod bit_span;
 pub mod case_insensitive_path;
 pub mod config;
+pub mod dense_id_map;
 pub mod device_identity;
 pub mod direction;
 pub mod direction_tables;

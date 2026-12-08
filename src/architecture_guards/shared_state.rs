@@ -133,7 +133,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/parallel.rs",
-        16,
+        17,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
     (
@@ -464,10 +464,9 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        10,
-        "a path batch's facts table, each entry kept once and read by every worker, \
-         with its kept-entry marks and their words' marks; emptied each batch, never \
-         saved or hashed",
+        6,
+        "a path batch's generation-stamped lock-free facts table, each entry kept once \
+         and read by every worker; reset in O(1) each batch, never saved or hashed",
     ),
     (
         "sim/world/hash_profile.rs",

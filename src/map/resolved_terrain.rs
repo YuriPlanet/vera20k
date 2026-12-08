@@ -1465,6 +1465,7 @@ impl ResolvedTerrainGrid {
         &self.tile_animations
     }
 
+    #[inline]
     pub fn width(&self) -> u16 {
         self.width
     }
@@ -1543,6 +1544,7 @@ impl ResolvedTerrainGrid {
         self.damaged_radar_metadata[index] = Some(Ok(metadata));
     }
 
+    #[inline]
     pub fn height(&self) -> u16 {
         self.height
     }
@@ -1638,6 +1640,7 @@ impl ResolvedTerrainGrid {
         )
     }
 
+    #[inline]
     pub fn index(&self, rx: u16, ry: u16) -> Option<usize> {
         if rx < self.width && ry < self.height {
             let index = ry as usize * self.width as usize + rx as usize;
@@ -1647,6 +1650,7 @@ impl ResolvedTerrainGrid {
         }
     }
 
+    #[inline]
     pub fn cell(&self, rx: u16, ry: u16) -> Option<&ResolvedTerrainCell> {
         self.index(rx, ry).and_then(|i| self.cells.get(i))
     }
@@ -1689,6 +1693,7 @@ impl ResolvedTerrainGrid {
 
     /// Immutable cells in the grid's established storage order.
     /// Synced in chunks into the presentation copy (see `terrain_cells`).
+    #[inline]
     pub fn cells(&self) -> &crate::util::synced::ChunkedVec<ResolvedTerrainCell> {
         self.cells.all()
     }
@@ -1852,6 +1857,7 @@ impl ResolvedTerrainGrid {
 
     /// Whether the cell at storage `index` is allocated, one [`Self::iter`]
     /// yields.
+    #[inline]
     pub fn is_allocated(&self, index: usize) -> bool {
         self.native_allocated
             .as_ref()

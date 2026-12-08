@@ -197,9 +197,21 @@ pub(super) enum PreMovePlan {
 
 /// Evaluate all Phase 1 `LogicVector` slots in parallel without mutating any
 /// simulation owner or stamping the shared cell Dummy.
+#[cfg(test)]
 pub(super) fn compute_pre_move_batch(
     view: &PreMoveView<'_>,
     logic_ids: &[u64],
+) -> Vec<PreMovePlan> {
+    compute_pre_move_batch_with_slots(view, logic_ids, &[])
+}
+
+/// Evaluate all Phase 1 `LogicVector` slots in parallel using cached
+/// generational [`EntitySlot`] handles beside `logic_ids` to avoid per-object
+/// hash lookups.
+pub(super) fn compute_pre_move_batch_with_slots(
+    view: &PreMoveView<'_>,
+    logic_ids: &[u64],
+    logic_slots: &[Option<EntitySlot>],
 ) -> Vec<PreMovePlan> {
     let serial_handler = serial_move_handler();
     let serial_scan = serial_passive_scan();
@@ -213,11 +225,14 @@ pub(super) fn compute_pre_move_batch(
     let approach_oracle_active = crate::sim::movement::approach_oracle_seam::has_approach_returns();
     #[cfg(not(test))]
     let approach_oracle_active = false;
-    crate::sim::parallel::map(logic_ids, |&stable_id| {
+    crate::sim::parallel::map_indices(logic_ids.len(), |index| {
+        let stable_id = logic_ids[index];
+        let cached_slot = logic_slots.get(index).copied().flatten();
         let (plan, stamped) = view.dummy.detached_stamps(|| {
             compute_pre_move_one(
                 view,
                 stable_id,
+                cached_slot,
                 serial_handler,
                 serial_scan,
                 counted_recover,
@@ -234,6 +249,7 @@ pub(super) fn compute_pre_move_batch(
 fn compute_pre_move_one(
     view: &PreMoveView<'_>,
     stable_id: u64,
+    cached_slot: Option<EntitySlot>,
     serial_handler: bool,
     serial_scan: bool,
     counted_recover: bool,
@@ -241,7 +257,7 @@ fn compute_pre_move_one(
     observe_fire_visit: bool,
     approach_oracle_active: bool,
 ) -> PreMovePlan {
-    let Some(slot) = view.entities.slot_of(stable_id) else {
+    let Some(slot) = view.entities.resolve_slot(cached_slot, stable_id) else {
         return PreMovePlan::NonEntity;
     };
     if cfg!(feature = "debug-tools") {

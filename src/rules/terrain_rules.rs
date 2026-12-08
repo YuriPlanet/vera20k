@@ -157,6 +157,7 @@ impl SpeedCostProfile {
         winged: Some(NativeF32Bits::POSITIVE_ZERO),
     };
 
+    #[inline]
     pub fn cost_for_speed_type(&self, speed_type: SpeedType) -> Option<NativeF32Bits> {
         match speed_type {
             SpeedType::Invalid => None,
@@ -173,11 +174,31 @@ impl SpeedCostProfile {
 
     /// Drive4B3CA3 / Ship6A32F2 widen the stored binary32 row. Keep its
     /// fraction and sign; FootSetSpeedFraction4D3710 owns the later zero floor.
+    #[inline]
     pub fn native_speed_multiplier_for(&self, speed_type: SpeedType) -> NativeF64Bits {
-        let value = X::load_f32(
-            self.cost_for_speed_type(speed_type)
-                .unwrap_or(NativeF32Bits::ONE),
-        );
+        let bits = self
+            .cost_for_speed_type(speed_type)
+            .unwrap_or(NativeF32Bits::ONE);
+        let f = f32::from_bits(bits.bits());
+        if f.is_finite() {
+            let clamped = if f > 1.0f32 {
+                NativeF64Bits::ONE
+            } else {
+                NativeF64Bits::from_bits((f as f64).to_bits())
+            };
+            #[cfg(debug_assertions)]
+            {
+                let value = X::load_f32(bits);
+                let slow = if X::compare(value, X::load_i32(1)) == MaskedX87Ordering::Greater {
+                    NativeF64Bits::ONE
+                } else {
+                    X::store_f64_masked_chop(value)
+                };
+                debug_assert_eq!(clamped, slow);
+            }
+            return clamped;
+        }
+        let value = X::load_f32(bits);
         if X::compare(value, X::load_i32(1)) == MaskedX87Ordering::Greater {
             NativeF64Bits::ONE
         } else {
@@ -218,6 +239,7 @@ pub struct LandTypeSemantics {
 }
 
 impl LandTypeSemantics {
+    #[inline]
     pub fn cost_for_speed_type(&self, speed_type: SpeedType) -> Option<NativeF32Bits> {
         self.speed_costs.cost_for_speed_type(speed_type)
     }
@@ -295,12 +317,14 @@ impl TerrainRules {
     }
 
     /// The row of `land_type`: its section's, or the zero row.
+    #[inline]
     pub fn row(&self, land_type: LandType) -> &LandTypeSemantics {
         &self.rows[usize::from(land_type.as_index())]
     }
 
     /// [`Self::row`] for a `CellClass+0xEC` value; `None` only for a value
     /// outside the twelve land types.
+    #[inline]
     pub fn semantics_for_land_type(&self, land_type: u8) -> Option<&LandTypeSemantics> {
         LandType::from_index(land_type).map(|land_type| self.row(land_type))
     }

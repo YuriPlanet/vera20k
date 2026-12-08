@@ -317,6 +317,7 @@ impl NativeAllocatedCellCursor {
 impl<'a> NativeCellQuery<'a> {
     /// Simulation queries retain the map's one live fallback identity. The
     /// same nested query APIs also serve isolated ordinary input producers.
+    #[inline]
     pub fn canonical(terrain: &'a ResolvedTerrainGrid) -> Self {
         Self {
             terrain,
@@ -344,6 +345,7 @@ impl<'a> NativeCellQuery<'a> {
         }
     }
 
+    #[inline]
     pub fn terrain(&self) -> &'a ResolvedTerrainGrid {
         self.terrain
     }
@@ -418,6 +420,7 @@ impl<'a> NativeCellQuery<'a> {
         self.terrain.canonical_cell_index(rx, ry)
     }
 
+    #[inline]
     pub fn coord(&self, cell: NativeCellIdentity) -> (i16, i16) {
         match cell {
             NativeCellIdentity::Real(_) => self.terrain.native_cell_coord(cell),
@@ -431,6 +434,7 @@ impl<'a> NativeCellQuery<'a> {
     /// CellClass::GetAdjacentCell481810: re-read the retained cell's current
     /// packed coordinate before lookup. A Dummy center can be stamped by each
     /// neighbor lookup; retaining only its initial coordinate loses that order.
+    #[inline]
     pub fn neighbor(&self, cell: NativeCellIdentity, direction: usize) -> NativeCellIdentity {
         let Some(&(dx, dy)) = crate::util::direction::DIRECTION_DELTAS.get(direction) else {
             return cell;
@@ -475,6 +479,7 @@ impl<'a> NativeCellQuery<'a> {
         }
     }
 
+    #[inline]
     pub fn projection_view(&self, x: i32, y: i32) -> CellClassProjectionView {
         let cell = self.lookup((x as i16, y as i16));
         CellClassProjectionView {
@@ -1076,6 +1081,7 @@ fn canonical_resolved_cell_index(
 
 impl ResolvedTerrainGrid {
     /// Derived from this grid's existing rectangle; no global map mode is retained.
+    #[inline]
     pub fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
         crate::map::cell_index::CellGrid::for_extent(self.width, self.height)
     }
@@ -1138,6 +1144,7 @@ impl ResolvedTerrainGrid {
     }
 
     /// Native5657A0 lookup; retain the returned identity across callbacks.
+    #[inline]
     pub fn native_cell_identity(&self, coord: (i16, i16)) -> NativeCellIdentity {
         self.native_fixed_cell_index(coord.0, coord.1).map_or_else(
             || {
@@ -1154,6 +1161,7 @@ impl ResolvedTerrainGrid {
     /// coordinate, the one their index gives: a real cell is at `coord`
     /// exactly when it has this index. `None` on any other terrain, or when
     /// no real cell is at `coord`.
+    #[inline]
     pub fn regular_cell_index(&self, (x, y): (i16, i16)) -> Option<usize> {
         let width = usize::from(self.width);
         let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
@@ -1161,6 +1169,7 @@ impl ResolvedTerrainGrid {
         (x < width && index < self.cells.len() && self.is_regular()).then_some(index)
     }
 
+    #[inline]
     pub fn native_cell_coord(&self, cell: NativeCellIdentity) -> (i16, i16) {
         match cell {
             NativeCellIdentity::Real(index) if self.is_regular() => {

@@ -237,6 +237,10 @@ struct Columns {
     /// removed entity's. A field cleared otherwise leaves its pair until
     /// then. Rebuilt on load, never saved or hashed.
     anim_holders: BTreeSet<(u64, u64)>,
+    /// VERA-only monotonic counter bumped whenever existing `EntitySlot`
+    /// handles may shift or regenerate (compaction, out-of-order insert, or
+    /// in-place replacement). Never saved or hashed.
+    layout_version: u64,
 }
 
 impl Default for Columns {
@@ -260,6 +264,7 @@ impl Default for Columns {
             building_registry: Vec::new(),
             airborne: BTreeSet::new(),
             anim_holders: BTreeSet::new(),
+            layout_version: 0,
         }
     }
 }
@@ -1052,11 +1057,12 @@ impl EntityStore {
         let cell = self.fresh_cell();
         let cols = &mut self.cols;
         let mut generation = cols.alloc_generation();
-        if let Some(&existing) = cols.slot_of.get(&id) {
+        let replaced_category = if let Some(&existing) = cols.slot_of.get(&id) {
             if generation == existing.generation() {
                 generation = cols.alloc_generation();
             }
             let idx = existing.index();
+            let old_cat = cols.categories[idx];
             let fresh = EntitySlot::new(existing.raw(), generation);
             cols.slot_of.insert(id, fresh);
             cols.generations[idx] = Some(generation);
@@ -1070,6 +1076,8 @@ impl EntityStore {
             cols.animated_count += usize::from(has_anim);
             cols.sleep[idx] = cell;
             cols.hot.write_row(idx, hot);
+            cols.layout_version = cols.layout_version.wrapping_add(1);
+            Some(old_cat)
         } else if cols.ids.last().is_none_or(|&last| last < id) {
             let raw = cols.ids.len() as u32;
             cols.slot_of.insert(id, EntitySlot::new(raw, generation));
@@ -1082,6 +1090,7 @@ impl EntityStore {
             cols.animated_count += usize::from(has_anim);
             cols.sleep.push(cell);
             cols.hot.push(hot);
+            None
         } else {
             // An id below the newest: a fixture's, or a removed id stored again.
             let slot = cols.ids.partition_point(|&stored| stored < id);
@@ -1099,6 +1108,7 @@ impl EntityStore {
                 cols.hot.write_row(slot, hot);
                 cols.slot_of
                     .insert(id, EntitySlot::new(slot as u32, generation));
+                cols.layout_version = cols.layout_version.wrapping_add(1);
             } else {
                 cols.ids.insert(slot, id);
                 cols.generations.insert(slot, Some(generation));
@@ -1111,37 +1121,57 @@ impl EntityStore {
                 cols.hot.insert(slot, hot);
                 self.reindex_from(slot);
             }
-        }
+            None
+        };
         self.refocus();
-        let cols = &mut self.cols;
-        if let Err(index) = cols.techno_registry.binary_search(&id) {
-            cols.techno_registry.insert(index, id);
-        }
-        if let Ok(index) = cols.building_registry.binary_search(&id) {
-            cols.building_registry.remove(index);
-        }
-        if category == EntityCategory::Structure {
-            let index = cols
-                .building_registry
-                .partition_point(|&existing| existing < id);
-            cols.building_registry.insert(index, id);
-        }
-        self.remove_infantry_index(id);
-        let cols = &mut self.cols;
-        if infantry {
-            let index = cols
-                .infantry_registry
-                .partition_point(|&existing| existing < id);
-            cols.infantry_registry.insert(index, id);
-        }
-        if let Ok(index) = cols.foot_registry.binary_search(&id) {
-            cols.foot_registry.remove(index);
-        }
-        if foot {
-            let index = cols
-                .foot_registry
-                .partition_point(|&existing| existing < id);
-            cols.foot_registry.insert(index, id);
+        let insert_sorted = |vec: &mut Vec<u64>, val: u64| {
+            if vec.last().is_none_or(|&last| last < val) {
+                vec.push(val);
+            } else if let Err(index) = vec.binary_search(&val) {
+                vec.insert(index, val);
+            }
+        };
+        if let Some(old_cat) = replaced_category {
+            if old_cat != category {
+                let cols = &mut self.cols;
+                if old_cat == EntityCategory::Structure
+                    && let Ok(index) = cols.building_registry.binary_search(&id)
+                {
+                    cols.building_registry.remove(index);
+                }
+                if old_cat == EntityCategory::Infantry {
+                    self.remove_infantry_index(id);
+                }
+                let cols = &mut self.cols;
+                if old_cat != EntityCategory::Structure
+                    && !foot
+                    && let Ok(index) = cols.foot_registry.binary_search(&id)
+                {
+                    cols.foot_registry.remove(index);
+                }
+                if category == EntityCategory::Structure {
+                    insert_sorted(&mut cols.building_registry, id);
+                }
+                if infantry {
+                    insert_sorted(&mut cols.infantry_registry, id);
+                }
+                if foot {
+                    insert_sorted(&mut cols.foot_registry, id);
+                }
+            }
+        } else {
+            let cols = &mut self.cols;
+            insert_sorted(&mut cols.techno_registry, id);
+            if category == EntityCategory::Structure {
+                insert_sorted(&mut cols.building_registry, id);
+            } else {
+                if infantry {
+                    insert_sorted(&mut cols.infantry_registry, id);
+                }
+                if foot {
+                    insert_sorted(&mut cols.foot_registry, id);
+                }
+            }
         }
         id
     }
@@ -1158,6 +1188,7 @@ impl EntityStore {
         }
         self.refocus();
         let removed = self.cols.entities[slot].take().map(|entity| *entity);
+        let removed_cat = removed.as_ref().map(|entity| entity.category());
         if let Some(entity) = &removed {
             self.unlist_owned(stable_id, (entity.owner(), entity.category()));
             if let Some(entry) = airborne_entry(entity) {
@@ -1168,15 +1199,21 @@ impl EntityStore {
             }
         }
         self.touched.note(stable_id, self.len());
-        self.remove_infantry_index(stable_id);
+        if removed_cat == Some(EntityCategory::Infantry) {
+            self.remove_infantry_index(stable_id);
+        }
         let cols = &mut self.cols;
-        if let Ok(index) = cols.foot_registry.binary_search(&stable_id) {
+        if removed_cat != Some(EntityCategory::Structure)
+            && let Ok(index) = cols.foot_registry.binary_search(&stable_id)
+        {
             cols.foot_registry.remove(index);
         }
         if let Ok(index) = cols.techno_registry.binary_search(&stable_id) {
             cols.techno_registry.remove(index);
         }
-        if let Ok(index) = cols.building_registry.binary_search(&stable_id) {
+        if removed_cat == Some(EntityCategory::Structure)
+            && let Ok(index) = cols.building_registry.binary_search(&stable_id)
+        {
             cols.building_registry.remove(index);
         }
         // Compact once a quarter of the slots are empty, so a walk skips few
@@ -1186,6 +1223,13 @@ impl EntityStore {
             self.compact();
         }
         removed
+    }
+
+    /// Monotonic counter bumped whenever existing `EntitySlot` handles may
+    /// shift or regenerate (compaction, out-of-order insert, replacement).
+    #[inline]
+    pub(crate) fn slot_layout_version(&self) -> u64 {
+        self.cols.layout_version
     }
 
     /// Drop the empty slots, keeping the order, and re-index. A slot's cell,
@@ -1220,6 +1264,7 @@ impl EntityStore {
     /// Re-point the index at every stored slot from `first` on.
     fn reindex_from(&mut self, first: usize) {
         let cols = &mut self.cols;
+        cols.layout_version = cols.layout_version.wrapping_add(1);
         for slot in first..cols.ids.len() {
             if let Some(generation) = cols.generations[slot] {
                 cols.slot_of

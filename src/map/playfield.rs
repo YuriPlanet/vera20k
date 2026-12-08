@@ -103,6 +103,7 @@ impl PlayfieldBounds {
     /// This is pure geometry: it does not perform a CellClass lookup and uses
     /// `h = 0`. Every add/subtract/double is explicit wrapping i32 arithmetic,
     /// matching the x86 instructions and signed branches.
+    #[inline]
     pub const fn contains_geometry_packed(self, x: i32, y: i32) -> bool {
         let (x, y) = packed_cell_coord(x, y);
         self.contains_with_height(x, y, 0)
@@ -112,6 +113,7 @@ impl PlayfieldBounds {
     /// supplies the selected CellClass's signed level and unsigned slope byte.
     /// `MapClass::IsCellInViewRegion @ 0x00578640` with checkLevel set is the
     /// same arithmetic over a caller's rect and the same `Size` width.
+    #[inline]
     pub const fn contains_height_aware_packed(self, x: i32, y: i32, level: i8, slope: u8) -> bool {
         let (x, y) = packed_cell_coord(x, y);
         let height = self.slope_adjusted_height(x.wrapping_add(y), level, slope);
@@ -121,6 +123,7 @@ impl PlayfieldBounds {
     /// Shared signed-level/slope adjustment in Map578460 and Map586E50.
     /// The clamp retains full i32 coordinates after correcting the side edges;
     /// the membership query supplies its packed-cell sum instead.
+    #[inline]
     pub const fn slope_adjusted_height(self, sum: i32, level: i8, slope: u8) -> i32 {
         let mut height = level as i32;
         let slope_threshold = self
@@ -134,6 +137,7 @@ impl PlayfieldBounds {
         height
     }
 
+    #[inline]
     const fn contains_with_height(self, x: i32, y: i32, height: i32) -> bool {
         let sum = x.wrapping_add(y);
         let difference = x.wrapping_sub(y);

@@ -45,6 +45,7 @@ impl CellGrid {
         }
     }
 
+    #[inline]
     pub const fn for_extent(width: u16, height: u16) -> Self {
         if width > CELL_ROW_STRIDE as u16 || height > CELL_ROW_STRIDE as u16 {
             Self::Extended
@@ -53,6 +54,7 @@ impl CellGrid {
         }
     }
 
+    #[inline]
     pub const fn shift(self) -> u32 {
         match self {
             Self::Retail => 9,
@@ -60,14 +62,17 @@ impl CellGrid {
         }
     }
 
+    #[inline]
     pub const fn side(self) -> u16 {
         1u16 << self.shift()
     }
 
+    #[inline]
     pub const fn is_extended(self) -> bool {
         matches!(self, Self::Extended)
     }
 
+    #[inline]
     pub fn linear_index(self, x: i32, y: i32) -> Option<i64> {
         let (x, y) = packed_cell_coord(x, y);
         let side = i64::from(self.side());
@@ -75,6 +80,7 @@ impl CellGrid {
         (0..side * side).contains(&index).then_some(index)
     }
 
+    #[inline]
     pub fn coord_from_index(self, index: i64) -> Option<(u16, u16)> {
         let shift = self.shift();
         let side = 1i64 << shift;
@@ -83,6 +89,7 @@ impl CellGrid {
             .then_some(((index & (side - 1)) as u16, (index >> shift) as u16))
     }
 
+    #[inline]
     pub fn canonical_coord(self, x: i32, y: i32) -> Option<(u16, u16)> {
         self.linear_index(x, y)
             .and_then(|index| self.coord_from_index(index))

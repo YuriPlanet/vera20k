@@ -22,7 +22,8 @@
 //! asks about a few thousand of the map's cells, so the tables mark what they
 //! keep and the reset empties only those.
 
-use std::sync::OnceLock;
+use std::cell::UnsafeCell;
+use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::map::entities::EntityCategory;
@@ -42,33 +43,103 @@ use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 
-/// Set in every kept [`EntryFacts::code2_chain`] word, so 0 is "not walked
-/// yet". Below the two flags the word holds the walk's
-/// [`Code2Chain::named`] bits.
+/// Set in every kept [`EntryFacts::code2_chain`] word. Below the two flags the
+/// word holds the walk's [`Code2Chain::named`] bits.
 const CHAIN_KEPT: u64 = 1 << 63;
 /// The kept chain jams.
 const CHAIN_JAMS: u64 = 1 << 62;
 
+/// Generation-stamped, lock-free per-batch cache slot for a `Copy` value.
+///
+/// Each batch advances an even generation `gen >= 2`:
+/// - `state == gen`: initialized for this batch and immutable until `&mut reset`.
+/// - `state == gen - 1`: one worker claimed the slot and is writing `value`;
+///   concurrent readers do not wait and fall back to their own owned read.
+/// - any other value: empty or stale from a previous batch.
+struct GenSlot<T: Copy> {
+    state: AtomicU32,
+    value: UnsafeCell<MaybeUninit<T>>,
+}
+
+// SAFETY: `T: Copy + Send + Sync`; only the single worker winning the CAS into
+// `gen - 1` writes `value` before publishing `gen` with Release, and readers
+// synchronize via Acquire before borrowing `value` as `&T` for `&self`.
+unsafe impl<T: Copy + Send + Sync> Sync for GenSlot<T> {}
+
+impl<T: Copy> GenSlot<T> {
+    #[inline]
+    const fn new() -> Self {
+        Self {
+            state: AtomicU32::new(0),
+            value: UnsafeCell::new(MaybeUninit::uninit()),
+        }
+    }
+
+    #[inline]
+    fn get(&self, ready: u32) -> Option<&T> {
+        if self.state.load(Ordering::Acquire) == ready {
+            // SAFETY: `ready` is published with Release only after `value` is
+            // initialized for this batch, and `value` is not mutated again
+            // until `&mut EntryFacts::reset` advances the generation.
+            Some(unsafe { (*self.value.get()).assume_init_ref() })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn try_insert(&self, ready: u32, facts: T) -> Option<&T> {
+        let writing = ready - 1;
+        let prev = self.state.load(Ordering::Relaxed);
+        if prev != ready
+            && prev != writing
+            && self
+                .state
+                .compare_exchange(prev, writing, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+        {
+            // SAFETY: Winning CAS into `writing` grants exclusive write access
+            // to `value` for this generation. `facts: Copy` needs no Drop of
+            // any stale bytes, and no reader observes `value` until Release
+            // stores `ready`.
+            unsafe {
+                (*self.value.get()).write(facts);
+            }
+            self.state.store(ready, Ordering::Release);
+            // SAFETY: Just initialized and published as immutable for `&self`.
+            return Some(unsafe { (*self.value.get()).assume_init_ref() });
+        }
+        None
+    }
+}
+
 /// One batch's [`CellFacts`], [`PlainCell`] and code-2 chains by real cell
 /// index and [`BlockerFacts`] by entity slot, each kept from its first ask.
-#[derive(Default)]
 pub(crate) struct EntryFacts {
-    cells: Vec<OnceLock<CellFacts>>,
-    /// The real cells whose `cells` entry a search claimed this batch: the
-    /// one search that stores it ([`EntryFacts::keep`]).
-    cells_claimed: KeptBits,
-    /// Each real cell's [`PlainCell`] bits, 0 until asked.
-    plain: Vec<AtomicU32>,
-    /// The real cells whose `plain` entry this batch filled.
-    plain_kept: KeptBits,
-    blockers: Vec<OnceLock<BlockerFacts>>,
-    /// The slots whose `blockers` entry a search claimed this batch.
-    blockers_claimed: KeptBits,
+    /// Current even generation (>= 2) for `cells`, `plain`, and `blockers`.
+    generation: u32,
+    cells: Vec<GenSlot<CellFacts>>,
+    /// Each real cell's `(generation << 32) | PlainCell.0`.
+    plain: Vec<AtomicU64>,
+    blockers: Vec<GenSlot<BlockerFacts>>,
+    /// Current even generation (>= 2) for `chains` (reset once per batch).
+    chains_generation: u32,
     /// Each real cell's ground (`2 * index`) and deck (`2 * index + 1`)
-    /// code-2 chain ([`EntryFacts::code2_chain`]), 0 until kept.
-    chains: Vec<AtomicU64>,
-    /// The entries of `chains` this batch kept.
-    chains_kept: KeptBits,
+    /// code-2 chain ([`EntryFacts::code2_chain`]).
+    chains: Vec<GenSlot<u64>>,
+}
+
+impl Default for EntryFacts {
+    fn default() -> Self {
+        Self {
+            generation: 2,
+            cells: Vec::new(),
+            plain: Vec::new(),
+            blockers: Vec::new(),
+            chains_generation: 2,
+            chains: Vec::new(),
+        }
+    }
 }
 
 /// A copy starts empty. The facts belong to the batch in flight, and the one
@@ -77,70 +148,6 @@ pub(crate) struct EntryFacts {
 impl Clone for EntryFacts {
     fn clone(&self) -> Self {
         Self::default()
-    }
-}
-
-/// One bit per table entry, set when an ask fills it, so a reset empties only
-/// the filled entries. Searches on several threads may set one bit at once.
-/// A second level holds a bit per word that has any set, so a reset visits
-/// only those words: a search asks about a few hundred of the map's cells.
-#[derive(Default)]
-struct KeptBits {
-    words: Vec<AtomicU64>,
-    /// Bit `w % 64` of entry `w / 64` is set once word `w` has a bit set.
-    marked_words: Vec<AtomicU64>,
-}
-
-impl KeptBits {
-    fn mark(&self, index: usize) {
-        let _ = self.claim(index);
-    }
-
-    /// Set `index`'s bit, answering whether this call set it: of several
-    /// searches claiming one entry at once, exactly one does. Of several
-    /// setting the first bits of one word at once, exactly one finds it
-    /// empty and marks the word.
-    fn claim(&self, index: usize) -> bool {
-        let word_index = index / 64;
-        let (word, bit) = (&self.words[word_index], 1u64 << (index % 64));
-        if word.load(Ordering::Relaxed) & bit != 0 {
-            return false;
-        }
-        let before = word.fetch_or(bit, Ordering::Relaxed);
-        if before == 0 {
-            self.marked_words[word_index / 64]
-                .fetch_or(1u64 << (word_index % 64), Ordering::Relaxed);
-        }
-        before & bit == 0
-    }
-
-    /// `empty` every marked entry and clear the marks, then fit them to `len`
-    /// entries.
-    fn empty_marked(&mut self, len: usize, mut empty: impl FnMut(usize)) {
-        for (summary_index, summary) in self.marked_words.iter_mut().enumerate() {
-            let mut marked = std::mem::take(summary.get_mut());
-            while marked != 0 {
-                let word_index = summary_index * 64 + marked.trailing_zeros() as usize;
-                let mut bits = std::mem::take(self.words[word_index].get_mut());
-                while bits != 0 {
-                    empty(word_index * 64 + bits.trailing_zeros() as usize);
-                    bits &= bits - 1;
-                }
-                marked &= marked - 1;
-            }
-        }
-        debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
-                || self
-                    .words
-                    .iter()
-                    .all(|word| word.load(Ordering::Relaxed) == 0),
-            "a kept bit's word was not marked"
-        );
-        let words = len.div_ceil(64);
-        self.words.resize_with(words, AtomicU64::default);
-        self.marked_words
-            .resize_with(words.div_ceil(64), AtomicU64::default);
     }
 }
 
@@ -155,56 +162,53 @@ impl std::fmt::Debug for EntryFacts {
 
 impl EntryFacts {
     /// Forget every kept fact and fit the tables to `cells` real cells and
-    /// `slots` entity slots, before a batch.
+    /// `slots` entity slots, before a batch. Runs in O(1) via generation bump.
     pub(crate) fn reset(&mut self, cells: usize, slots: usize) {
-        let kept_cells = &mut self.cells;
-        self.cells_claimed.empty_marked(cells, |index| {
-            kept_cells[index].take();
-        });
-        self.cells.resize_with(cells, OnceLock::new);
-        let plain = &mut self.plain;
-        self.plain_kept.empty_marked(cells, |index| {
-            *plain[index].get_mut() = 0;
-        });
-        self.plain.resize_with(cells, AtomicU32::default);
-        let blockers = &mut self.blockers;
-        self.blockers_claimed.empty_marked(slots, |slot| {
-            blockers[slot].take();
-        });
-        self.blockers.resize_with(slots, OnceLock::new);
+        let next_gen = self.generation.wrapping_add(2);
+        if next_gen < 2 {
+            for slot in &mut self.cells {
+                *slot.state.get_mut() = 0;
+            }
+            for slot in &mut self.plain {
+                *slot.get_mut() = 0;
+            }
+            for slot in &mut self.blockers {
+                *slot.state.get_mut() = 0;
+            }
+            self.generation = 2;
+        } else {
+            self.generation = next_gen;
+        }
+        self.cells.resize_with(cells, GenSlot::new);
+        self.plain.resize_with(cells, AtomicU64::default);
+        self.blockers.resize_with(slots, GenSlot::new);
     }
 
     /// Forget every kept code-2 chain and fit the table to `cells` real
     /// cells, before a batch: only a batch's searches share chains.
     pub(crate) fn reset_chains(&mut self, cells: usize) {
-        let chains = &mut self.chains;
-        self.chains_kept.empty_marked(2 * cells, |note| {
-            *chains[note].get_mut() = 0;
-        });
-        self.chains.resize_with(2 * cells, AtomicU64::default);
+        let next_gen = self.chains_generation.wrapping_add(2);
+        if next_gen < 2 {
+            for slot in &mut self.chains {
+                *slot.state.get_mut() = 0;
+            }
+            self.chains_generation = 2;
+        } else {
+            self.chains_generation = next_gen;
+        }
+        self.chains.resize_with(2 * cells, GenSlot::new);
     }
 
-    /// Real cell `index`'s facts, kept from this batch's first ask
-    /// ([`Self::keep`]), lent to `see`: most asks read a few fields of them.
+    /// Real cell `index`'s facts, kept from this batch's first ask, lent to
+    /// `see`: most asks read a few fields of them.
     pub(super) fn cell<R>(
         &self,
         index: usize,
         read: impl Fn() -> CellFacts,
         see: impl FnOnce(&CellFacts) -> R,
     ) -> R {
-        Self::keep(
-            &self.cells[index],
-            &self.cells_claimed,
-            index,
-            &read,
-            |facts| {
-                debug_assert!(
-                    !crate::sim::touch_log::live_read_check_enabled() || *facts == read(),
-                    "real cell {index} changed during a path search"
-                );
-                see(facts)
-            },
-        )
+        let kept = self.cell_ref(index, read);
+        see(kept.get())
     }
 
     /// Borrow real cell `index`'s kept [`CellFacts`] without copying on cache
@@ -216,7 +220,9 @@ impl EntryFacts {
         index: usize,
         read: impl Fn() -> CellFacts,
     ) -> CellFactsRef<'a> {
-        if let Some(facts) = self.cells[index].get() {
+        let ready = self.generation;
+        let slot = &self.cells[index];
+        if let Some(facts) = slot.get(ready) {
             debug_assert!(
                 !crate::sim::touch_log::live_read_check_enabled() || *facts == read(),
                 "real cell {index} changed during a path search"
@@ -224,11 +230,8 @@ impl EntryFacts {
             return CellFactsRef::Ref(facts);
         }
         let facts = read();
-        if self.cells_claimed.claim(index) {
-            let _ = self.cells[index].set(facts);
-            if let Some(stored) = self.cells[index].get() {
-                return CellFactsRef::Ref(stored);
-            }
+        if let Some(stored) = slot.try_insert(ready, facts) {
+            return CellFactsRef::Ref(stored);
         }
         CellFactsRef::Owned(facts)
     }
@@ -236,16 +239,20 @@ impl EntryFacts {
     /// Real cell `index`'s [`PlainCell`], kept from this batch's first ask.
     /// Searches asking at once may each read it and store the same bits:
     /// every read sees the one unchanged world.
+    #[inline]
     pub(super) fn plain(&self, index: usize, read: impl Fn() -> PlainCell) -> PlainCell {
+        let ready = self.generation;
         let kept = &self.plain[index];
-        let cell = match kept.load(Ordering::Relaxed) {
-            0 => {
-                let cell = read();
-                self.plain_kept.mark(index);
-                kept.store(cell.0, Ordering::Relaxed);
-                cell
-            }
-            bits => PlainCell(bits),
+        let word = kept.load(Ordering::Relaxed);
+        let cell = if (word >> 32) as u32 == ready {
+            PlainCell(word as u32)
+        } else {
+            let cell = read();
+            kept.store(
+                (u64::from(ready) << 32) | u64::from(cell.0),
+                Ordering::Relaxed,
+            );
+            cell
         };
         debug_assert!(
             !crate::sim::touch_log::live_read_check_enabled() || cell == read(),
@@ -254,23 +261,13 @@ impl EntryFacts {
         cell
     }
 
-    /// The facts of the entity in `slot`, kept from this batch's first ask
-    /// ([`Self::keep`]).
+    /// The facts of the entity in `slot`, kept from this batch's first ask.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn blocker(&self, slot: usize, read: impl Fn() -> BlockerFacts) -> BlockerFacts {
-        Self::keep(
-            &self.blockers[slot],
-            &self.blockers_claimed,
-            slot,
-            &read,
-            |&facts| {
-                debug_assert!(
-                    !crate::sim::touch_log::live_read_check_enabled() || facts == read(),
-                    "the entity in slot {slot} changed during a path search"
-                );
-                facts
-            },
-        )
+        *self
+            .blocker_ref(slot, || Some(read()))
+            .expect("blocker closure returned Some")
+            .get()
     }
 
     /// Like [`Self::blocker`], returning a borrowed [`BlockerFactsRef`] so
@@ -279,22 +276,21 @@ impl EntryFacts {
     #[inline]
     pub(super) fn blocker_ref<'a>(
         &'a self,
-        slot: usize,
+        slot_index: usize,
         read: impl Fn() -> Option<BlockerFacts>,
     ) -> Option<BlockerFactsRef<'a>> {
-        if let Some(facts) = self.blockers[slot].get() {
+        let ready = self.generation;
+        let slot = &self.blockers[slot_index];
+        if let Some(facts) = slot.get(ready) {
             debug_assert!(
                 !crate::sim::touch_log::live_read_check_enabled() || read() == Some(*facts),
-                "the entity in slot {slot} changed during a path search"
+                "the entity in slot {slot_index} changed during a path search"
             );
             return Some(BlockerFactsRef::Ref(facts));
         }
         let facts = read()?;
-        if self.blockers_claimed.claim(slot) {
-            let _ = self.blockers[slot].set(facts);
-            if let Some(stored) = self.blockers[slot].get() {
-                return Some(BlockerFactsRef::Ref(stored));
-            }
+        if let Some(stored) = slot.try_insert(ready, facts) {
+            return Some(BlockerFactsRef::Ref(stored));
         }
         Some(BlockerFactsRef::Owned(facts))
     }
@@ -321,9 +317,10 @@ impl EntryFacts {
                 return walk().map(|chain| chain.jams);
             }
         };
-        let kept = &self.chains[note];
-        let word = kept.load(Ordering::Relaxed);
-        if word & CHAIN_KEPT != 0
+        let ready = self.chains_generation;
+        let slot = &self.chains[note];
+        if let Some(&word) = slot.get(ready)
+            && word & CHAIN_KEPT != 0
             && unlisted.is_none_or(|mover| word & Code2Chain::name_bit(mover) == 0)
         {
             let jams = word & CHAIN_JAMS != 0;
@@ -335,35 +332,11 @@ impl EntryFacts {
             return Ok(jams);
         }
         let chain = walk()?;
-        if chain.shared && word & CHAIN_KEPT == 0 {
-            self.chains_kept.mark(note);
+        if chain.shared {
             let jams = if chain.jams { CHAIN_JAMS } else { 0 };
-            kept.store(CHAIN_KEPT | jams | chain.named, Ordering::Relaxed);
+            let _ = slot.try_insert(ready, CHAIN_KEPT | jams | chain.named);
         }
         Ok(chain.jams)
-    }
-
-    /// `see` of entry `index`'s kept facts, else of a search's own `read`,
-    /// which it keeps when it is the one to claim the entry. Only that search
-    /// sets `kept`, so the set never waits, and a search asking before the
-    /// set lands sees its own read instead of waiting for it. Each search
-    /// reads before it claims, so searches asking at once read side by side.
-    /// Every read sees the one unchanged world, so the answers are equal.
-    fn keep<T: Copy, R>(
-        kept: &OnceLock<T>,
-        claimed: &KeptBits,
-        index: usize,
-        read: impl Fn() -> T,
-        see: impl FnOnce(&T) -> R,
-    ) -> R {
-        if let Some(facts) = kept.get() {
-            return see(facts);
-        }
-        let facts = read();
-        if claimed.claim(index) {
-            let _ = kept.set(facts);
-        }
-        see(&facts)
     }
 }
 
@@ -846,7 +819,10 @@ mod tests {
         facts.reset_chains(130);
         for index in [0, 63, 64, 129] {
             assert_eq!(facts.cell(index, || cell_facts(2), |kept| kept.level), 2);
-            assert_eq!(facts.cells[index].get(), Some(&cell_facts(2)));
+            assert_eq!(
+                facts.cells[index].get(facts.generation),
+                Some(&cell_facts(2))
+            );
             assert_eq!(
                 facts.plain(index, || PlainCell(PlainCell::KNOWN | 2)),
                 PlainCell(PlainCell::KNOWN | 2)
@@ -858,55 +834,56 @@ mod tests {
             );
         }
         assert_eq!(facts.blocker(69, || blocker(2, 9)).rx, 9);
-        assert_eq!(facts.blockers[69].get(), Some(&blocker(2, 9)));
+        assert_eq!(
+            facts.blockers[69].get(facts.generation),
+            Some(&blocker(2, 9))
+        );
     }
 
-    /// A reset visits exactly the marked entries, ascending, across words
-    /// and the words' own marks, and leaves none marked; claims made on
-    /// several threads at once mark every word they fill.
+    /// Generation wraparound clears stale slots cleanly so a wrapped table
+    /// never aliases a previously cached entry.
     #[test]
-    fn a_reset_empties_exactly_the_marked_entries() {
-        let len = 64 * 64 * 3 + 10;
-        let mut bits = KeptBits::default();
-        bits.empty_marked(len, |_| unreachable!("nothing is marked"));
-        let marked = [0, 1, 63, 64, 4095, 4096, 4097, 8191, 12_000, len - 1];
-        for &index in &marked {
-            assert!(bits.claim(index));
-            assert!(!bits.claim(index));
-        }
-        let mut emptied = Vec::new();
-        bits.empty_marked(len, |index| emptied.push(index));
-        assert_eq!(emptied, marked);
-        bits.empty_marked(len, |_| unreachable!("the reset cleared every mark"));
-        std::thread::scope(|scope| {
-            for thread in 0..4 {
-                let bits = &bits;
-                scope.spawn(move || {
-                    for index in (thread..len).step_by(97) {
-                        bits.mark(index);
-                    }
-                });
-            }
-        });
-        let mut emptied = Vec::new();
-        bits.empty_marked(len, |index| emptied.push(index));
-        let mut expected: Vec<usize> = (0..4)
-            .flat_map(|thread| (thread..len).step_by(97))
-            .collect();
-        expected.sort_unstable();
-        expected.dedup();
-        assert_eq!(emptied, expected);
+    fn generation_wraparound_clears_stale_entries() {
+        let mut facts = EntryFacts::default();
+        facts.generation = u32::MAX - 1;
+        facts.chains_generation = u32::MAX - 1;
+        facts.reset(4, 4);
+        facts.reset_chains(4);
+        assert_eq!(facts.generation, 2);
+        assert_eq!(facts.chains_generation, 2);
+        facts.cell(0, || cell_facts(5), |_| ());
+        facts.plain(0, || PlainCell(PlainCell::KNOWN | 5));
+        facts.blocker(0, || blocker(1, 5));
+        assert_eq!(
+            facts.code2_chain(0, MovementLayer::Ground, None, || Ok(shared_walk(true))),
+            Ok(true)
+        );
+        facts.generation = u32::MAX - 1;
+        facts.chains_generation = u32::MAX - 1;
+        facts.reset(4, 4);
+        facts.reset_chains(4);
+        assert!(facts.cells[0].get(facts.generation).is_none());
+        assert!(facts.blockers[0].get(facts.generation).is_none());
+        assert_eq!(
+            facts.plain(0, || PlainCell(PlainCell::KNOWN | 9)),
+            PlainCell(PlainCell::KNOWN | 9)
+        );
+        assert_eq!(
+            facts.code2_chain(0, MovementLayer::Ground, None, || Ok(shared_walk(false))),
+            Ok(false)
+        );
     }
 
-    /// A search asking while another holds an entry's claim but has not kept
-    /// its facts answers from its own read at once and leaves the entry to
-    /// the claimer, so only the claimer ever sets it.
+    /// A search asking while another holds an entry's writing state answers
+    /// from its own read at once without waiting and leaves the slot to the
+    /// active writer.
     #[test]
     fn an_ask_before_the_claimer_keeps_answers_from_its_own_read() {
         let mut facts = EntryFacts::default();
         facts.reset(1, 1);
-        assert!(facts.cells_claimed.claim(0));
-        assert!(facts.blockers_claimed.claim(0));
+        let writing = facts.generation - 1;
+        facts.cells[0].state.store(writing, Ordering::Relaxed);
+        facts.blockers[0].state.store(writing, Ordering::Relaxed);
         assert_eq!(facts.cell(0, || cell_facts(4), |&own| own), cell_facts(4));
         assert_eq!(facts.cell_ref(0, || cell_facts(5)).get().level, 5);
         assert_eq!(facts.blocker(0, || blocker(1, 7)), blocker(1, 7));
@@ -914,18 +891,21 @@ mod tests {
             facts.blocker_ref(0, || Some(blocker(1, 8))).map(|r| *r.get()),
             Some(blocker(1, 8))
         );
-        assert!(facts.cells[0].get().is_none());
-        assert!(facts.blockers[0].get().is_none());
+        assert!(facts.cells[0].get(facts.generation).is_none());
+        assert!(facts.blockers[0].get(facts.generation).is_none());
 
         // `blocker_ref` with `None` does not claim or populate the slot.
         facts.reset(1, 2);
         assert!(facts.blocker_ref(1, || None).is_none());
-        assert!(facts.blockers[1].get().is_none());
+        assert!(facts.blockers[1].get(facts.generation).is_none());
         assert_eq!(
             facts.blocker_ref(1, || Some(blocker(2, 11))).map(|r| *r.get()),
             Some(blocker(2, 11))
         );
-        assert_eq!(facts.blockers[1].get(), Some(&blocker(2, 11)));
+        assert_eq!(
+            facts.blockers[1].get(facts.generation),
+            Some(&blocker(2, 11))
+        );
         assert!(matches!(
             facts.blocker_ref(1, || Some(blocker(2, 11))),
             Some(BlockerFactsRef::Ref(stored)) if *stored == blocker(2, 11)

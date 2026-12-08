@@ -203,6 +203,7 @@ impl RuleSet {
     }
 
     /// The immutable Overlay projection from this same processed Rules owner.
+    #[inline]
     pub fn overlay_registry(&self) -> &crate::rules::overlay_types::OverlayTypeRegistry {
         &self.overlay_registry
     }
