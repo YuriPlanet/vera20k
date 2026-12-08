@@ -2254,11 +2254,15 @@ fn after_simulation_pass<R>(
         shell_rules,
         sidebar_visits,
     );
+    let left_sw_active = !platform.capture.map_picture()
+        && !platform.capture.running()
+        && settings.effective_left_sw_bar();
     crate::app::presentation::sidebar_gadgets::update_sidebar_gadget_state(
         match_state,
         rules_source,
         shell_rules,
         sidebar_visits,
+        left_sw_active,
     );
     // Every unlocked pass republishes the complete sidebar projection,
     // including the retained House power pair the tooltip driver reads.

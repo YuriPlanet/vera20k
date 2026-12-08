@@ -211,9 +211,6 @@ pub(crate) fn expand_views_one_building_per_slot(
         .filter_map(|view| {
             let section = interner.resolve(view.type_id);
             let sw = rules.super_weapon(section)?;
-            if !sw.sw_show_cameo {
-                return None;
-            }
             Some((view, section, sw, classify_superweapon(sw)))
         })
         .collect();
@@ -436,10 +433,7 @@ pub(crate) fn refresh_draw_state(
                 continue;
             }
             let section = sim.interner().resolve(view.type_id);
-            let Some(sw) = rules.super_weapon(section) else {
-                continue;
-            };
-            if !sw.sw_show_cameo {
+            if rules.super_weapon(section).is_none() {
                 continue;
             }
             if view.building_shots.len() >= 2 {
@@ -1197,5 +1191,47 @@ mod tests {
             "Low Power Hold must not count as Ready in slot inputs or collapsed pill"
         );
         assert!(expanded_views.iter().all(|v| !v.can_fire));
+    }
+
+    #[test]
+    fn cameo_visibility_matches_ares_show_cameo_so_nothing_leaks_to_right_tab() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n\
+             [SuperWeaponTypes]\n0=VisibleShowCameoNo\n1=HiddenAutoFire\n\
+             [VisibleShowCameoNo]\nType=SpyPlane\nSW.ShowCameo=no\n\
+             [HiddenAutoFire]\nType=SpyPlane\nSW.AutoFire=yes\nSW.ShowCameo=no\n",
+        ))
+        .expect("rules");
+        let mut interner = StringInterner::new();
+        let visible_id = interner.intern("VisibleShowCameoNo");
+        let hidden_id = interner.intern("HiddenAutoFire");
+        let make_view = |type_id, name: &str, ares_show_cameo| SuperWeaponView {
+            type_id,
+            use_ai_targeting: false,
+            display_name: name.to_owned(),
+            progress: 1.0,
+            display: SuperWeaponDisplay {
+                stage: 54,
+                draw_progress: false,
+                status: Some(SuperWeaponStatus::Ready),
+            },
+            is_ready: true,
+            is_online: true,
+            should_flash_tab: true,
+            can_fire: true,
+            can_afford: true,
+            constraints_blocked: false,
+            ares_refusal: None,
+            ready_shots: 1,
+            building_shots: Vec::new(),
+            ares_show_cameo,
+        };
+        let views = vec![
+            make_view(visible_id, "VisibleShowCameoNo", true),
+            make_view(hidden_id, "HiddenAutoFire", false),
+        ];
+        let (slots, _) = expand_views_one_building_per_slot(&rules, &interner, None, &views);
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].type_id, "VisibleShowCameoNo");
     }
 }

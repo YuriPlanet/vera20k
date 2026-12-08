@@ -580,11 +580,7 @@ fn refresh_projection(
                 renderer.render_width(&frontend.screen) as f32,
                 renderer.render_height(&frontend.screen) as f32,
             ),
-            message_rows: match_state
-                .match_presentation
-                .message_list
-                .messages()
-                .len(),
+            message_rows: match_state.match_presentation.message_list.messages().len(),
             layout_pref: settings.left_support_power_layout(),
             scale_pref: settings.left_support_power_scale(),
         },
@@ -603,7 +599,11 @@ fn refresh_projection(
         strings,
         settings,
         owner,
-        if left_sw_active { &[] } else { &inputs.sw_views },
+        if left_sw_active {
+            &[]
+        } else {
+            &inputs.sw_views
+        },
     );
     let right_sw_views: Vec<crate::sim::superweapon::SuperWeaponView> = {
         #[cfg(feature = "phobos")]
@@ -711,6 +711,21 @@ fn refresh_projection(
             .sidebar_projection
             .model
             .set_six_tab_unit_counts(six_counts);
+        // When the Left Support Powers bar is toggled ON during a paused
+        // Options refresh (`!reuse_sim_inputs`), drop any Defense-tab flash
+        // that came only from ready superweapons while keeping a flash from a
+        // completed Defense building waiting to be placed.
+        if left_sw_active
+            && !reuse_sim_inputs
+            && presentation.sidebar_gadget_state.tab_flashes[1].is_active()
+            && let Some(frame) = match_state.sim_runtime.frame()
+            && !presentation
+                .sidebar_projection
+                .model
+                .ready_building_tabs(sim, frame, owner)[1]
+        {
+            presentation.sidebar_gadget_state.tab_flashes[1].stop();
+        }
     }
     if reconciled.build_inserted() {
         crate::app::input::dispatch::push_local_eva(
