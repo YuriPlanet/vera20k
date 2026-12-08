@@ -818,6 +818,12 @@ impl ObjectType {
         self.open_topped_use_transport_range_modifiers
     }
 
+    /// Phobos `TechnoTypeExt::OpenTopped_CheckTransportDisableWeapons`;
+    /// `None` inherits `[General] OpenTopped.CheckTransportDisableWeapons`.
+    pub fn open_topped_check_transport_disable_weapons(&self) -> Option<bool> {
+        self.open_topped_check_transport_disable_weapons
+    }
+
     /// Phobos `DigitalDisplay.Health.FakeAtDisguise=`, `None` when inheriting.
     pub fn digital_display_health_fake_at_disguise(&self) -> Option<bool> {
         self.digital_display_health_fake_at_disguise

@@ -314,6 +314,7 @@ pub struct AttachEffectType {
     /// running when the effect initializes.
     pub rof_multiplier: f64,
     pub rof_multiplier_apply_on_current_timer: bool,
+    /// `Cloakable`: the carrier gains cloak ability while the effect is active.
     pub cloakable: bool,
     pub force_decloak: bool,
     /// `WeaponRange.Multiplier` applies first, `.ExtraRange` (in cells) adds
@@ -568,6 +569,101 @@ impl AttachEffectType {
     pub fn penetrates_force_shield(&self) -> bool {
         self.penetrates_force_shield
             .unwrap_or(self.penetrates_iron_curtain)
+    }
+}
+
+/// Phobos `AEAttachInfoTypeClass`: the attach/remove list a WarheadType or
+/// WeaponType section carries. The two sections read the same keys; the
+/// caller owns the source identity and the optional `hasDelay` behavior.
+/// `Delays` and `RecreationDelays` stay out because no weapon or warhead
+/// attach call asks for them (`hasDelay = false`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AttachEffectAttachInfo {
+    pub attach_types: Vec<String>,
+    pub duration_overrides: Vec<i32>,
+    /// `AttachEffect.InitialDelays`, paired with `attach_types`. It applies
+    /// even when the caller passes `hasDelay = false`.
+    pub initial_delays: Vec<i32>,
+    /// `AttachEffect.CumulativeSourceMaxCount`; negative means no cap.
+    pub cumulative_source_max_count: i32,
+    pub cumulative_refresh_all: bool,
+    pub cumulative_refresh_all_on_attach: bool,
+    pub cumulative_refresh_same_source_only: bool,
+    /// `AttachEffect.ReplaceLongerDuration`; `None` inherits `[General]`.
+    pub replace_longer_duration: Option<bool>,
+    pub remove_types: Vec<String>,
+    pub remove_groups: Vec<String>,
+    pub cumulative_remove_min_counts: Vec<i32>,
+    pub cumulative_remove_max_counts: Vec<i32>,
+}
+
+impl Default for AttachEffectAttachInfo {
+    fn default() -> Self {
+        Self {
+            attach_types: Vec::new(),
+            duration_overrides: Vec::new(),
+            initial_delays: Vec::new(),
+            cumulative_source_max_count: -1,
+            cumulative_refresh_all: false,
+            cumulative_refresh_all_on_attach: false,
+            cumulative_refresh_same_source_only: true,
+            replace_longer_duration: None,
+            remove_types: Vec::new(),
+            remove_groups: Vec::new(),
+            cumulative_remove_min_counts: Vec::new(),
+            cumulative_remove_max_counts: Vec::new(),
+        }
+    }
+}
+
+impl AttachEffectAttachInfo {
+    pub fn from_section(section: &crate::rules::ini_parser::IniSection) -> Self {
+        // Every key below belongs to Phobos AttachEffect, so a weapon or
+        // warhead carrying one turns the runtime switch on.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
+        let list = |key: &str| {
+            section
+                .read_list(key, 0x800)
+                .map(|tokens| {
+                    tokens
+                        .into_iter()
+                        .map(|token| token.trim().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Self {
+            attach_types: list("AttachEffect.AttachTypes"),
+            duration_overrides: section
+                .read_int_list("AttachEffect.DurationOverrides")
+                .unwrap_or_default(),
+            initial_delays: section
+                .read_int_list("AttachEffect.InitialDelays")
+                .unwrap_or_default(),
+            cumulative_source_max_count: section
+                .read_int("AttachEffect.CumulativeSourceMaxCount", -1),
+            cumulative_refresh_all: section.read_bool("AttachEffect.CumulativeRefreshAll", false),
+            cumulative_refresh_all_on_attach: section
+                .read_bool("AttachEffect.CumulativeRefreshAll.OnAttach", false),
+            cumulative_refresh_same_source_only: section
+                .read_bool("AttachEffect.CumulativeRefreshSameSourceOnly", true),
+            replace_longer_duration: section
+                .read_phobos_nullable_bool("AttachEffect.ReplaceLongerDuration", None),
+            remove_types: list("AttachEffect.RemoveTypes"),
+            remove_groups: list("AttachEffect.RemoveGroups"),
+            cumulative_remove_min_counts: section
+                .read_int_list("AttachEffect.CumulativeRemoveMinCounts")
+                .unwrap_or_default(),
+            cumulative_remove_max_counts: section
+                .read_int_list("AttachEffect.CumulativeRemoveMaxCounts")
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.attach_types.is_empty()
+            && self.remove_types.is_empty()
+            && self.remove_groups.is_empty()
     }
 }
 

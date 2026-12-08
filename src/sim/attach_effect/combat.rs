@@ -2,7 +2,9 @@
 //! and hit animations, the unkillable clamp, weapon requirements, reflect,
 //! revenge and death weapons, and attaching or removing effects from warheads.
 
-use crate::rules::attach_effect::{AttachEffectType, ExpireWeaponCondition};
+use crate::rules::attach_effect::{
+    AttachEffectAttachInfo, AttachEffectType, ExpireWeaponCondition,
+};
 use crate::rules::phobos_shields::AffectedHouse;
 use crate::sim::world::Simulation;
 
@@ -1114,7 +1116,64 @@ impl Simulation {
         let Some(warhead) = self.interner.warhead_type(warhead_ref, rules) else {
             return;
         };
-        let info = &warhead.attach_effect;
+        // `Attach` passes `hasDelay = false`: `InitialDelays` still apply.
+        let info = &warhead.attach_effect.info;
+        self.apply_attach_effect_info(
+            target_id,
+            info,
+            AttachSource {
+                invoker,
+                source: Some(u64::from(warhead_ref.index())),
+                invoker_house: source_house,
+            },
+            rules,
+            effects,
+            overlay_registry,
+        );
+    }
+
+    /// Phobos `WeaponTypeExt::AttachEffects` at the firing hook
+    /// (`Hooks.Firing.cpp:761`): a hit weapon applies its own attach/remove
+    /// list to the target. The caller owns the target gate and source warhead;
+    /// `weapon` is the fired weapon, so its list and duration overrides are
+    /// read exactly once per shot.
+    pub(crate) fn apply_weapon_attach_effects(
+        &mut self,
+        target_id: u64,
+        weapon: &crate::rules::weapon_type::WeaponType,
+        invoker: Option<u64>,
+        source_house: Option<crate::sim::intern::InternedId>,
+        warhead_ref: Option<crate::sim::intern::InternedId>,
+        rules: &crate::rules::ruleset::RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    ) {
+        if !rules.phobos() || weapon.attach_effect.is_empty() {
+            return;
+        }
+        self.apply_attach_effect_info(
+            target_id,
+            &weapon.attach_effect,
+            AttachSource {
+                invoker,
+                source: warhead_ref.map(|r#ref| u64::from(r#ref.index())),
+                invoker_house: source_house,
+            },
+            rules,
+            effects,
+            overlay_registry,
+        );
+    }
+
+    fn apply_attach_effect_info(
+        &mut self,
+        target_id: u64,
+        info: &AttachEffectAttachInfo,
+        source: AttachSource,
+        rules: &crate::rules::ruleset::RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    ) {
         if info.is_empty() {
             return;
         }
@@ -1141,11 +1200,7 @@ impl Simulation {
             cumulative_refresh_all_on_attach: info.cumulative_refresh_all_on_attach,
             cumulative_refresh_same_source_only: info.cumulative_refresh_same_source_only,
         };
-        let source = Some(AttachSource {
-            invoker,
-            source: Some(u64::from(warhead_ref.index())),
-            invoker_house: source_house,
-        });
+        let source = Some(source);
         let Some(target) = self.substrate.entities.get_mut(target_id) else {
             return;
         };
@@ -1170,7 +1225,7 @@ impl Simulation {
                 // duration override but no delay lists, and its delay is -1.
                 duration_override: paired(&info.duration_overrides, index, 0),
                 delay: -1,
-                initial_delay: 0,
+                initial_delay: paired(&info.initial_delays, index, 0),
                 recreation_delay: -1,
             };
             list.attach(type_index, params, effect, policy, source);

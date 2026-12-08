@@ -279,6 +279,12 @@ impl ObjectType {
             open_topped_use_transport_range_modifiers: crate::rules::phobos_switch::phobos_read(
                 || section.read_phobos_nullable_bool("OpenTopped.UseTransportRangeModifiers", None),
             ),
+            open_topped_check_transport_disable_weapons: crate::rules::phobos_switch::phobos_read(
+                || {
+                    section
+                        .read_phobos_nullable_bool("OpenTopped.CheckTransportDisableWeapons", None)
+                },
+            ),
             #[cfg(feature = "phobos")]
             placement_preview: category == ObjectCategory::Building
                 && section.read_bool("PlacementPreview", true),

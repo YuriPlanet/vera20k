@@ -730,6 +730,11 @@ pub struct ObjectType {
     /// `[General]`. A passenger inside an `OpenTopped` transport with this
     /// set folds the transport's range modifiers instead of its own.
     open_topped_use_transport_range_modifiers: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_CheckTransportDisableWeapons`
+    /// (`OpenTopped.CheckTransportDisableWeapons=`); `None` inherits `[General]`.
+    /// A passenger in this open-topped transport cannot fire while the
+    /// transport's weapons are disabled.
+    open_topped_check_transport_disable_weapons: Option<bool>,
     /// Phobos `BuildingTypeExt::PlacementPreview` (`PlacementPreview=`),
     /// default true. The preview also needs the rules global and the client
     /// switch.

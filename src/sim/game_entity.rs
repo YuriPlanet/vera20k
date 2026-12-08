@@ -3665,6 +3665,13 @@ impl GameEntity {
     pub(crate) fn phobos_unkillable(&self) -> bool {
         self.seldom.phobos_stat_multipliers.unkillable
     }
+
+    /// `DisableWeapons` from the active AttachEffects; false with the switch
+    /// off. Phobos `TechnoClass_GetFireError_DisableWeapons` (`0x6FC0C5`)
+    /// answers Rearm while this is set.
+    pub(crate) fn phobos_disable_weapons(&self) -> bool {
+        self.seldom.phobos_stat_multipliers.disable_weapons
+    }
 }
 
 /// The bomb an old `0xE033_4F41` save wrote in each entity's cache reaches

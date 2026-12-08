@@ -481,25 +481,9 @@ impl WarheadType {
 /// and the reflect suppressor.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WarheadAttachEffectRules {
-    /// `AttachEffect.AttachTypes`.
-    pub attach_types: Vec<String>,
-    /// `AttachEffect.DurationOverrides`, paired with `attach_types`.
-    pub duration_overrides: Vec<i32>,
-    /// `AttachEffect.CumulativeSourceMaxCount`; negative means no cap.
-    pub cumulative_source_max_count: i32,
-    pub cumulative_refresh_all: bool,
-    pub cumulative_refresh_all_on_attach: bool,
-    pub cumulative_refresh_same_source_only: bool,
-    /// `AttachEffect.ReplaceLongerDuration`; `None` inherits `[General]`.
-    pub replace_longer_duration: Option<bool>,
-    /// `AttachEffect.RemoveTypes`.
-    pub remove_types: Vec<String>,
-    /// `AttachEffect.RemoveGroups`.
-    pub remove_groups: Vec<String>,
-    /// `AttachEffect.CumulativeRemoveMinCounts`, paired by list position.
-    pub cumulative_remove_min_counts: Vec<i32>,
-    /// `AttachEffect.CumulativeRemoveMaxCounts`, paired by list position.
-    pub cumulative_remove_max_counts: Vec<i32>,
+    /// The shared `AEAttachInfoTypeClass` keys; `Attach` passes
+    /// `hasDelay = false`.
+    pub info: crate::rules::attach_effect::AttachEffectAttachInfo,
     /// `SuppressReflectDamage`: the warhead turns reflection off. With
     /// `.Types`/`.Groups` listed it suppresses only those effects; alone it
     /// suppresses every effect's reflection.
@@ -508,21 +492,19 @@ pub struct WarheadAttachEffectRules {
     pub suppress_reflect_damage_groups: Vec<String>,
 }
 
+impl std::ops::Deref for WarheadAttachEffectRules {
+    type Target = crate::rules::attach_effect::AttachEffectAttachInfo;
+
+    fn deref(&self) -> &Self::Target {
+        &self.info
+    }
+}
+
 impl Default for WarheadAttachEffectRules {
     /// `AEAttachInfoTypeClass`'s constructor defaults.
     fn default() -> Self {
         Self {
-            attach_types: Vec::new(),
-            duration_overrides: Vec::new(),
-            cumulative_source_max_count: -1,
-            cumulative_refresh_all: false,
-            cumulative_refresh_all_on_attach: false,
-            cumulative_refresh_same_source_only: true,
-            replace_longer_duration: None,
-            remove_types: Vec::new(),
-            remove_groups: Vec::new(),
-            cumulative_remove_min_counts: Vec::new(),
-            cumulative_remove_max_counts: Vec::new(),
+            info: crate::rules::attach_effect::AttachEffectAttachInfo::default(),
             suppress_reflect_damage: false,
             suppress_reflect_damage_types: Vec::new(),
             suppress_reflect_damage_groups: Vec::new(),
@@ -535,45 +517,23 @@ impl WarheadAttachEffectRules {
         // Every key below belongs to Phobos AttachEffect, so a warhead that
         // carries one turns the runtime switch on.
         let _phobos = crate::rules::ares_switch::phobos_reads();
-        let list = |key: &str| {
-            section
-                .read_list(key, 0x800)
-                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
-                .unwrap_or_default()
-        };
         Self {
-            attach_types: list("AttachEffect.AttachTypes"),
-            duration_overrides: section
-                .read_int_list("AttachEffect.DurationOverrides")
-                .unwrap_or_default(),
-            cumulative_source_max_count: section
-                .read_int("AttachEffect.CumulativeSourceMaxCount", -1),
-            cumulative_refresh_all: section.read_bool("AttachEffect.CumulativeRefreshAll", false),
-            cumulative_refresh_all_on_attach: section
-                .read_bool("AttachEffect.CumulativeRefreshAll.OnAttach", false),
-            cumulative_refresh_same_source_only: section
-                .read_bool("AttachEffect.CumulativeRefreshSameSourceOnly", true),
-            replace_longer_duration: section
-                .read_phobos_nullable_bool("AttachEffect.ReplaceLongerDuration", None),
-            remove_types: list("AttachEffect.RemoveTypes"),
-            remove_groups: list("AttachEffect.RemoveGroups"),
-            cumulative_remove_min_counts: section
-                .read_int_list("AttachEffect.CumulativeRemoveMinCounts")
-                .unwrap_or_default(),
-            cumulative_remove_max_counts: section
-                .read_int_list("AttachEffect.CumulativeRemoveMaxCounts")
-                .unwrap_or_default(),
+            info: crate::rules::attach_effect::AttachEffectAttachInfo::from_section(section),
             suppress_reflect_damage: section.read_bool("SuppressReflectDamage", false),
-            suppress_reflect_damage_types: list("SuppressReflectDamage.Types"),
-            suppress_reflect_damage_groups: list("SuppressReflectDamage.Groups"),
+            suppress_reflect_damage_types: section
+                .read_list("SuppressReflectDamage.Types", 0x800)
+                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+                .unwrap_or_default(),
+            suppress_reflect_damage_groups: section
+                .read_list("SuppressReflectDamage.Groups", 0x800)
+                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+                .unwrap_or_default(),
         }
     }
 
     /// The detonation applies nothing to its targets.
     pub fn is_empty(&self) -> bool {
-        self.attach_types.is_empty()
-            && self.remove_types.is_empty()
-            && self.remove_groups.is_empty()
+        self.info.is_empty()
     }
 }
 
@@ -927,6 +887,7 @@ mod tests {
              AttachEffect.AttachTypes=AE1,AE2\nAttachEffect.RemoveTypes=AE3\n\
              AttachEffect.RemoveGroups=tag\n\
              AttachEffect.DurationOverrides=40,60\n\
+             AttachEffect.InitialDelays=7,8\n\
              AttachEffect.CumulativeSourceMaxCount=2\n\
              AttachEffect.CumulativeRefreshAll=yes\n\
              AttachEffect.CumulativeRefreshAll.OnAttach=yes\n\
@@ -944,6 +905,7 @@ mod tests {
         let warhead = rules.warhead("HIT").expect("warhead");
         assert_eq!(warhead.attach_effect.attach_types, vec!["AE1", "AE2"]);
         assert_eq!(warhead.attach_effect.duration_overrides, vec![40, 60]);
+        assert_eq!(warhead.attach_effect.initial_delays, vec![7, 8]);
         assert_eq!(warhead.attach_effect.cumulative_source_max_count, 2);
         assert!(warhead.attach_effect.cumulative_refresh_all);
         assert!(warhead.attach_effect.cumulative_refresh_all_on_attach);
@@ -976,6 +938,7 @@ mod tests {
         assert!(plain.attach_effect.cumulative_refresh_same_source_only);
         assert_eq!(plain.attach_effect.replace_longer_duration, None);
         assert!(plain.attach_effect.duration_overrides.is_empty());
+        assert!(plain.attach_effect.initial_delays.is_empty());
         assert!(!plain.attach_effect.suppress_reflect_damage);
         assert!(plain.attach_effect.suppress_reflect_damage_types.is_empty());
         assert!(

@@ -121,7 +121,7 @@ fn spawn(
     ry: u16,
 ) -> u64 {
     sim.spawn_object(type_name, owner, rx, ry, 0, rules)
-        .expect("arena spawn")
+        .unwrap_or_else(|| panic!("arena spawn {type_name}"))
 }
 
 fn health(sim: &Simulation, id: u64) -> i32 {
@@ -743,6 +743,197 @@ fn owner_change_attaches_the_new_countrys_list() {
             .phobos_armor_multiplier(),
         0.5,
         "the first pass after the owner change folds the new list into the cache"
+    );
+}
+
+/// A boarded rider's GetFireError against a live target, using the
+/// production fact reader.
+fn fire_error_for(
+    sim: &Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    firer: u64,
+    firer_type: &str,
+    target: u64,
+) -> crate::sim::combat::fire_error::FireError {
+    crate::sim::combat::fire_error_world::FireSubject {
+        occupancy: &sim.substrate.occupancy,
+        entities: &sim.substrate.entities,
+        bombs: &sim.bombs,
+        voxel_anims: &sim.substrate.voxel_anims,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        alliances: &sim.house_alliances,
+        active_wave_links: &sim.active_wave_links,
+        houses: &sim.houses,
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
+        power_states: &sim.power_states,
+        rules,
+        fog: None,
+        firer: sim.substrate.entities.get(firer).expect("firer"),
+        obj: rules.object(firer_type).expect("firer type"),
+        target: Some(crate::sim::combat::TargetKind::Entity(target)),
+        weapon_index: 0,
+    }
+    .fire_error(false)
+}
+
+/// Phobos `WeaponTypeExt::AttachEffects`: a weapon hit attaches its own
+/// `AttachEffect.AttachTypes` list and applies `DurationOverrides` and
+/// `InitialDelays`.
+#[test]
+fn a_weapon_hit_attaches_its_own_effect_list() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=ATTACKER\n1=TARGET\n\
+         [ATTACKER]\nStrength=1000\nSpeed=6\nArmor=none\nPrimary=W\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [HIT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [W]\nDamage=10\nRange=5\nWarhead=HIT\nOmniFire=yes\n\
+         AttachEffect.AttachTypes=BUFF,SLOW\n\
+         AttachEffect.DurationOverrides=20\n\
+         AttachEffect.InitialDelays=2\n\
+         [AttachEffectTypes]\n0=BUFF\n1=SLOW\n\
+         [BUFF]\nDuration=5\n[SLOW]\nDuration=-1\n",
+        43,
+    );
+    let attacker = spawn(&mut sim, &rules, "ATTACKER", "Russians", 20, 20);
+    let victim = spawn(&mut sim, &rules, "TARGET", "Americans", 22, 20);
+    let warhead_ref = sim.interner.intern("HIT");
+    let weapon = rules.weapon("W").expect("weapon");
+    let owner = sim
+        .substrate
+        .entities
+        .get(attacker)
+        .expect("attacker")
+        .owner();
+    sim.apply_weapon_attach_effects(
+        victim,
+        weapon,
+        Some(attacker),
+        Some(owner),
+        Some(warhead_ref),
+        &rules,
+        &mut crate::sim::world::FrameEffects::empty(),
+        None,
+    );
+
+    let instances = sim
+        .entities()
+        .get(victim)
+        .expect("victim")
+        .phobos_attach_effects()
+        .instances();
+    assert_eq!(instances.len(), 2, "both weapon entries reached the target");
+    assert_eq!(instances[0].initial_delay, 2, "InitialDelays applies");
+    assert_eq!(
+        instances[0].remaining() - instances[0].current_delay(),
+        20,
+        "DurationOverrides wins over BUFF's own duration"
+    );
+}
+
+/// Phobos `AEAttachInfoTypeClass::GetAttachParams(index, false)` still applies
+/// a warhead's `AttachEffect.InitialDelays`; only `Delays` and
+/// `RecreationDelays` are skipped.
+#[test]
+fn a_warhead_initial_delay_reaches_the_instance() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [Warheads]\n0=HIT\n\
+         [HIT]\n\
+         AttachEffect.AttachTypes=BUFF\nAttachEffect.InitialDelays=4\n\
+         [AttachEffectTypes]\n0=BUFF\n[BUFF]\nDuration=10\n",
+        44,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let warhead_ref = sim.interner.intern("HIT");
+    sim.apply_warhead_attach_effects(
+        target,
+        warhead_ref,
+        None,
+        None,
+        &rules,
+        &mut crate::sim::world::FrameEffects::empty(),
+        None,
+    );
+    let instance = &sim
+        .entities()
+        .get(target)
+        .expect("target")
+        .phobos_attach_effects()
+        .instances()[0];
+    assert_eq!(instance.initial_delay, 4);
+}
+
+/// Phobos `TechnoClass_GetFireError_DisableWeapons` (`0x6FC0C5`): an active
+/// AttachEffect with `DisableWeapons=yes` answers Rearm.
+#[test]
+fn an_attach_effect_disable_weapons_returns_rearm() {
+    use crate::sim::combat::fire_error::FireError;
+
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=ATTACKER\n1=TARGET\n\
+         [ATTACKER]\nStrength=1000\nSpeed=6\nArmor=none\nPrimary=GUN\n\
+         AttachEffect.AttachTypes=DISA\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [HIT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [GUN]\nDamage=10\nRange=5\nWarhead=HIT\nOmniFire=yes\n\
+         [AttachEffectTypes]\n0=DISA\n[DISA]\nDuration=-1\nDisableWeapons=yes\n",
+        45,
+    );
+    let attacker = spawn(&mut sim, &rules, "ATTACKER", "Russians", 20, 20);
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 22, 20);
+    assert_eq!(
+        fire_error_for(&sim, &rules, attacker, "ATTACKER", target),
+        FireError::Ok
+    );
+    sim.update_phobos_attach_effects(attacker, &rules);
+    assert_eq!(
+        fire_error_for(&sim, &rules, attacker, "ATTACKER", target),
+        FireError::Rearm
+    );
+}
+
+/// Phobos `OpenTopped.CheckTransportDisableWeapons`: a passenger in an
+/// open-topped transport cannot fire while the transport's `DisableWeapons`
+/// effect is active; the refusal is OutOfRange after T32/T33 pass and before
+/// T34's target checks.
+#[test]
+fn an_open_topped_transport_weapons_disable_returns_out_of_range() {
+    use crate::sim::combat::fire_error::FireError;
+
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=RIDER\n1=TRANSPORT\n2=TARGET\n\
+         [RIDER]\nStrength=1000\nSpeed=6\nArmor=none\nPrimary=GUN\n\
+         [TRANSPORT]\nStrength=1000\nSpeed=6\nArmor=none\nOpenTopped=yes\n\
+         OpenTopped.CheckTransportDisableWeapons=yes\n\
+         AttachEffect.AttachTypes=DISA\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [HIT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [GUN]\nDamage=10\nRange=5\nWarhead=HIT\nOmniFire=yes\nFireInTransport=yes\n\
+         [AttachEffectTypes]\n0=DISA\n[DISA]\nDuration=-1\nDisableWeapons=yes\n",
+        46,
+    );
+    let rider = spawn(&mut sim, &rules, "RIDER", "Russians", 20, 20);
+    let transport = spawn(&mut sim, &rules, "TRANSPORT", "Russians", 21, 20);
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 24, 20);
+    sim.substrate
+        .entities
+        .get_mut(rider)
+        .expect("rider")
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
+            transport, true,
+        ));
+    assert_eq!(
+        fire_error_for(&sim, &rules, rider, "RIDER", target),
+        FireError::Ok
+    );
+    sim.update_phobos_attach_effects(transport, &rules);
+    assert_eq!(
+        fire_error_for(&sim, &rules, rider, "RIDER", target),
+        FireError::Range
     );
 }
 

@@ -409,6 +409,7 @@ impl RuleSet {
                             object.attach_effect_initial_delays(),
                             object.attach_effect_recreation_delays(),
                             object.open_topped_use_transport_range_modifiers(),
+                            object.open_topped_check_transport_disable_weapons(),
                             object.immune_to_crit(),
                             object.veteran_crit_chance(),
                             object.phobos_abilities(),
@@ -437,6 +438,7 @@ impl RuleSet {
                             weapon.attach_effect_required_houses,
                             weapon.attach_effect_disallowed_houses,
                             weapon.attach_effect_same_source_only,
+                            &weapon.attach_effect,
                         ),
                     )
                 })

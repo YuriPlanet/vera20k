@@ -389,7 +389,32 @@ impl<'a> FireSubject<'a> {
                     .ares_disable_weapons
                     .remaining(frame as i32)
                     > 0,
-            module_weapons_disabled: firer.module_weapons_disabled(),
+            module_weapons_disabled: firer.module_weapons_disabled()
+                || firer.phobos_disable_weapons(),
+            transporter_weapons_disabled: self.rules.phobos()
+                && transport.is_some_and(|transport| {
+                    let check = self
+                        .interner
+                        .object_type(transport.type_ref(), self.rules)
+                        .and_then(|object| object.open_topped_check_transport_disable_weapons())
+                        .unwrap_or_else(|| {
+                            self.rules
+                                .attach_effect_globals()
+                                .open_topped_check_transport_disable_weapons
+                        });
+                    check
+                        && (transport.module_weapons_disabled()
+                            || transport.phobos_disable_weapons()
+                            || (self.rules.ares()
+                                && transport.seldom.ares.ares_disable_weapons.start_frame()
+                                    != crate::sim::timer::PAUSED_START_FRAME
+                                && transport
+                                    .seldom
+                                    .ares
+                                    .ares_disable_weapons
+                                    .remaining(frame as i32)
+                                    > 0))
+                }),
             emp_remaining: firer.emp_remaining(),
             death_frame_counter: self.entities.unit_death_counter_at(firer_slot).get(),
             webbed: firer.is_webbed(frame as i32),

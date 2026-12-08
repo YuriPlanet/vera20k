@@ -961,3 +961,34 @@ fn simulation_config_hash_covers_attach_effect_and_crit_rules() {
         "Crit.Chance changes the digest"
     );
 }
+
+/// The weapon-side attach list and the per-type open-topped check join the
+/// digest; two peers that differ only there must refuse the start.
+#[test]
+fn simulation_config_hash_covers_weapon_attach_effect_and_open_topped_checks() {
+    let make = |weapon_extra: &str, object_extra: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n[VehicleTypes]\n0=UNIT\n\
+             [UNIT]\nStrength=100\nPrimary=W\n{object_extra}\
+             [W]\nDamage=1\n{weapon_extra}\
+             [AttachEffectTypes]\n0=AE\n[AE]\nDuration=10\n"
+        )))
+        .expect("rules")
+    };
+    let base = make("", "");
+    assert!(
+        base.phobos(),
+        "the AttachEffect catalog turns the switch on"
+    );
+
+    assert_ne!(
+        base.simulation_config_hash(),
+        make("AttachEffect.AttachTypes=AE\n", "").simulation_config_hash(),
+        "a weapon's AttachEffect list changes the digest"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        make("", "OpenTopped.CheckTransportDisableWeapons=yes\n").simulation_config_hash(),
+        "the per-type open-topped check changes the digest"
+    );
+}

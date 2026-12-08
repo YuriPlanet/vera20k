@@ -1,7 +1,7 @@
 # Optional Phobos AttachEffect
 
 This feature is compiled into every build. It registers `[AttachEffectTypes]`,
-attaches those effects from warheads and TechnoTypes, and reads the stat,
+attaches those effects from warheads, weapons and TechnoTypes, and reads the stat,
 weapon, tint, discard and critical-hit blocks each effect carries only when the
 game's Phobos switch is on: `[VERA] Phobos=` or the Options setting, `[General]
 Phobos=`, or any Phobos-only key in the loaded rules (see [Phobos](phobos.md)).
@@ -14,18 +14,18 @@ instance lifecycle or weapon trigger, and plays as `gamemd.exe` does.
 
 [EXAMPLEBUFF]                       ; AttachEffectType
 Duration=0                          ; game frames; negative = indefinite
-Duration.ApplyFirepowerMult=no      ; fold FirepowerMultiplier into Duration
+Duration.ApplyFirepowerMult=no      ; retained; override refresh is not folded
 Cumulative=no                       ; same-type instances stack
 Cumulative.MaxCount=0               ; 0 = uncapped
 Powered=no                          ; an unpowered carrier pauses the effect
-Cloakable=no                        ; the effect hides while the carrier is cloaked
+Cloakable=no                        ; the carrier gains cloak ability
 ForceDecloak=no                     ; attach decloaks the carrier
 Unkillable=no                       ; clamps lethal damage; the carrier survives
 PenetratesIronCurtain=no
-AllowTransfer=                      ; move to a passenger/convert recipient
-AllowTransfer.Convert=              ; move across a type conversion
+AllowTransfer=                      ; retained; no transfer site consumes it
+AllowTransfer.Convert=              ; retained; no transfer site consumes it
 Animation=                          ; AnimType shown on the carrier
-Animation.ResetOnReapply=no
+Animation.ResetOnReapply=no         ; retained; no consumer yet
 Animation.UseInvokerAsOwner=no
 Animation.HideIfAttachedWith=       ; hide while these AttachEffectTypes are held
 Tint.Color=255,0,0                  ; 0..255 per channel
@@ -47,9 +47,8 @@ Crit.Multiplier=1.0                 ; critical-hit block, see the crit page
 Crit.ExtraChance=0.0
 Crit.AllowWarheads=
 Crit.DisallowWarheads=
-DisableWeapons=no
-AffectsTarget=All                   ; None/Land/Water/NoContent/Infantry/Unit/
-                                    ; Building/Aircraft/All/AllCells/AllTechnos
+DisableWeapons=no                   ; active effect answers Rearm
+AffectsTarget=All                   ; All/None/Infantry/Units/Aircraft/Buildings
 AffectTypes=                        ; only these TechnoTypes carry the effect
 IgnoreTypes=                        ; never these TechnoTypes
 Groups=                             ; ownership groups for Count gates
@@ -87,6 +86,8 @@ AttachEffect.Delays=                ; per-list-position attach delay, frames
 AttachEffect.InitialDelays=         ; per-list-position initial delay, frames
 AttachEffect.DurationOverrides=     ; per-list-position Duration override
 AttachEffect.RecreationDelays=      ; per-list-position re-create delay, frames
+OpenTopped.CheckTransportDisableWeapons= ; unset inherits [General]
+OpenTopped.UseTransportRangeModifiers=   ; unset inherits [General]
 ```
 
 A country's list attaches when a Techno is created, and again after an owner
@@ -103,12 +104,37 @@ AttachEffect.RecreationDelays=
 AttachEffect.AttachOnOwnerChange=no  ; attach when the new owner is this country
 ```
 
+`OpenTopped.CheckTransportDisableWeapons=yes` makes a passenger in an
+open-topped transport refuse fire with `OutOfRange` while the transport's
+weapons are disabled (an active `DisableWeapons` effect, a Wasm module
+modifier or the Ares timer). A TechnoType's own key overrides
+`[General] OpenTopped.CheckTransportDisableWeapons`.
+
 Warheads attach effects on detonation:
 
 ```ini
 EXAMPLEWH
 AttachEffect.AttachTypes=EXAMPLEBUFF
 AttachEffect.DurationOverrides=
+AttachEffect.InitialDelays=          ; per-list-position first delay
+AttachEffect.CumulativeSourceMaxCount=-1   ; negative = no cap
+AttachEffect.CumulativeRefreshAll=no
+AttachEffect.CumulativeRefreshAll.OnAttach=no
+AttachEffect.CumulativeRefreshSameSourceOnly=no
+AttachEffect.ReplaceLongerDuration=
+AttachEffect.RemoveTypes=
+AttachEffect.RemoveGroups=
+AttachEffect.CumulativeRemoveMinCounts=
+AttachEffect.CumulativeRemoveMaxCounts=
+```
+
+Weapons attach effects when they fire (`TechnoClass_FireAt_BeforeTruelyFire`):
+
+```ini
+[SOMEWEAPON]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.DurationOverrides=      ; per-list-position Duration override
+AttachEffect.InitialDelays=          ; per-list-position first delay
 AttachEffect.CumulativeSourceMaxCount=-1   ; negative = no cap
 AttachEffect.CumulativeRefreshAll=no
 AttachEffect.CumulativeRefreshAll.OnAttach=no
@@ -150,11 +176,15 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
   absent key).
 - `rules/phobos_crit.rs` and `sim/combat/crit.rs`: the `Crit.*` block and the
   per-target warhead pass; see [critical hits](phobos-critical-hit.md).
-- `rules/warhead_type.rs` and `rules/object_type.rs`: the warhead-side and
-  TechnoType-side `AttachEffect.*` lists above.
+- `rules/warhead_type.rs`, `rules/weapon_type.rs` and
+  `rules/object_type.rs`: the warhead-, weapon- and TechnoType-side
+  `AttachEffect.*` lists and `OpenTopped.CheckTransportDisableWeapons`.
 - `sim/attach_effect.rs`: one instance's timing state and the per-frame AI
   walk — initial delay, re-creation delay, duration refresh, duration tick,
   and the animation each effect shows (`AttachEffectClass::AI`).
+- `sim/attach_effect/combat.rs`: one shared `AttachEffectAttachInfo` pass for
+  warhead detonations and weapon firing; `sim/combat/world_fire.rs` calls the
+  weapon pass at `FireAt_BeforeTruelyFire`.
 - `sim/game_entity/attach_effect.rs`: the carrier-side attach sites
   (`CreateAndAttach` gate, stacking counts, source House).
 - `sim/combat/world_receiver.rs`: damage-time arms — expire/revenge weapons
@@ -165,7 +195,9 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
   `Disallowed` types and groups, counts, `CheckOnFirer`,
   `IgnoreFromSameSource`, `SameSourceOnly`, `Required.Any`/
   `Disallowed.Any`, `Required.Houses`/`Disallowed.Houses`
-  (`TechnoClass_CanFire 0x6FC339`).
+  (`TechnoClass_CanFire 0x6FC339`); `DisableWeapons` answers Rearm
+  (`0x6FC0C5`) and `OpenTopped.CheckTransportDisableWeapons` answers
+  OutOfRange after T32/T33 and before T34 (`0x6FC5C7`).
 - Presentation: the tint block feeds the existing damage-tint lane; a
   carrier's `ForceDecloak` runs through the stock cloak transitions.
 
@@ -175,10 +207,12 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
   LaserTrail catalog or trail owner yet, so no trail is drawn.
 - `AllowTransfer` is retained (`Nullable<bool>`, `AllowTransfer.Convert`
   alongside) but no transfer site consumes it yet.
-- `Duration.ApplyFirepowerMult` folds a firepower multiplier into the
-  duration the way the reader stores it; `ArmorMultiplier` folds onto the
-  target's armor the shared combat-stats owner already folds Ares
-  attachments through.
+- `Duration.ApplyFirepowerMult` and `Duration.ApplyArmorMultOnTarget` are
+  retained but not yet folded: an override refresh still uses the raw
+  duration. `Animation.ResetOnReapply`, `Animation.TemporalAction`,
+  `CumulativeAnimations.RestartOnChange` and
+  `DiscardOn.OwnerChange.IgnoreRevertOnExit` are also retained without a
+  consumer yet.
 - The per-target pass runs only in the ordinary-damage arm of bullet
   detonation and `DamageArea`; a warhead on a special arm (Ivan bomb, mind
   control, temporal, locomotor, ...) skips its per-target effects and

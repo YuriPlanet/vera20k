@@ -272,6 +272,10 @@ pub struct WeaponType {
     /// `AttachEffect.SameSourceOnly`: only instances from the shot's exact
     /// invoker and source match.
     pub attach_effect_same_source_only: bool,
+    /// Phobos `WeaponTypeExt::AttachEffects`: the attach/remove list a hit
+    /// applies (`AttachEffect.AttachTypes`, `RemoveTypes`, `RemoveGroups`, the
+    /// cumulative counts and `DurationOverrides`).
+    pub attach_effect: crate::rules::attach_effect::AttachEffectAttachInfo,
     /// Phobos `ROF.RandomDelay` (`WeaponType/Body.cpp:134`,
     /// `Nullable<PartialVector2D<int>>`): this weapon's full-rearm jitter
     /// range; `None` inherits `[CombatDamage]`.
@@ -438,6 +442,8 @@ impl WeaponType {
             ),
             section.read_bool("AttachEffect.SameSourceOnly", false),
         );
+        let attach_effect =
+            crate::rules::attach_effect::AttachEffectAttachInfo::from_section(section);
         drop(_phobos);
         Self {
             id: id.to_string(),
@@ -592,6 +598,7 @@ impl WeaponType {
             attach_effect_required_houses,
             attach_effect_disallowed_houses,
             attach_effect_same_source_only,
+            attach_effect,
             #[cfg(feature = "phobos")]
             rof_random_delay: Some(crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_partial_int_pair(
