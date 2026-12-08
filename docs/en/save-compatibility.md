@@ -191,6 +191,11 @@ keep deciding the house force from the team-level `OnlyTargetHouseEnemy=` and
 the distance from `[General] CloseEnough=`, and keep the leader-only arrival
 check. Its existing objects, Houses and team scripts keep their saved state.
 
+Layout `0xECEBF24E` stores VERA's Upgrade Crate Limit: the match option and
+how often each object took each upgrade crate under it. A `0xE22F31C7` save
+converts with the option off, gamemd's own, and no counts, as those games
+played.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

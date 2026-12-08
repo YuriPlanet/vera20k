@@ -71,6 +71,7 @@ released_saves! {
     main_9b32d6cbd2: "main-9b32d6cbd2", 0x914E_4CE9, Skirmish;
     main_f5624a8ba: "main-f5624a8ba", 0x84A0_D500, Skirmish;
     main_2fa56e65b: "main-2fa56e65b", 0xE22F_31C7, Skirmish;
+    main_ccccbcf1d: "main-ccccbcf1d", 0xECEB_F24E, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
