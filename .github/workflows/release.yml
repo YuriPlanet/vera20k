@@ -222,8 +222,8 @@ jobs:
             lto: fat
           # 64-bit ARM Linux, such as a Raspberry Pi 5 or Asahi Linux on an
           # Apple Silicon Mac, on the oldest supported Ubuntu ARM runner for
-          # the same reason. Thin LTO (with codegen-units = 1 and full PGO)
-          # keeps the instrumented pass within the 16 GiB hosted runner's
+          # the same reason. Use thin LTO (with codegen-units = 1 and full PGO)
+          # to keep the instrumented pass within the 16 GiB hosted runner's
           # memory limit (fat LTO hit exit 143 / runner shutdown on 48075671502).
           - os: ubuntu-22.04-arm
             target: linux-arm64
