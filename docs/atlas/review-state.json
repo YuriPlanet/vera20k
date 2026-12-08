@@ -242,6 +242,30 @@
       "updated": "2026-12-08T14:20:00Z",
       "ai": true,
       "human": false
+    },
+    "en/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI review against sim/crates, the limit clamp and LAN/save paths; front matter added and LAN wording limited to the room box",
+      "hash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "5c501f10de5fc8aa7b9b4a0774446ee050262f2a910b59870a671281635ecec3",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "fd8795b11f211fd89d34dc1615cd36daa6c78df80ddaef0593c83b3cf2c94a75",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }

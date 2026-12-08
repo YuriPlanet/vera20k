@@ -1741,6 +1741,16 @@
       "source": "en/extra-upgrade-crates.md",
       "sourceHash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
       "translationHash": "049b0f95badbd8f503e55e9e7cff6c3466a8c412530d204acde8b3ba27a2a370"
+    },
+    "zh-CN/upgrade-crate-limit.md": {
+      "source": "en/upgrade-crate-limit.md",
+      "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "translationHash": "5c501f10de5fc8aa7b9b4a0774446ee050262f2a910b59870a671281635ecec3"
+    },
+    "de/upgrade-crate-limit.md": {
+      "source": "en/upgrade-crate-limit.md",
+      "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "translationHash": "fd8795b11f211fd89d34dc1615cd36daa6c78df80ddaef0593c83b3cf2c94a75"
     }
   }
 }
