@@ -309,8 +309,9 @@ it neither replays the launcher's events nor asks for ones the lobby no longer k
 left out, as before, and cannot go with `ResumeCursor`, which a returning game reads after instead.
 
 `BackToRoom=Yes` asks the lobby to keep the player in their custom game room for a rematch
-(`finish` sets `back_to_room: true`, and a failed admission does not send `leave`). Leave it out
-(or `No`) for Quick Match or standalone spawners. It cannot go with a watch ticket.
+(`finish` sets `back_to_room: true`, and a locally failed fresh start aborts the pending match via
+`finish` without sending `leave`). Leave it out (or `No`) for Quick Match or standalone spawners.
+It cannot go with a watch ticket.
 
 The game's lobby commands carry `request_id`s under a prefix it draws at random, so they never
 repeat the launcher's or another game's on the same session (the lobby answers a repeated ID

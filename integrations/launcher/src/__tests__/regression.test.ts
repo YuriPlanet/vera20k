@@ -861,6 +861,43 @@ describe('Frontend regression suite', () => {
     app.openActiveRoom();
     expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
     expect(app.state.online.room.visitingLobby).toBe(false);
+
+    // Switching back via setSubTab('room') and via setChatChannel('lobby') -> setChatChannel('room')
+    // dispatches visit_lobby / end_visit cleanly, and a late joined{visit:true} after returning
+    // immediately triggers end_visit without stranding visitingLobby=true.
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.visitingLobby = true;
+    app.setSubTab('lobbies');
+    app.setSubTab('room');
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
+    expect(app.state.online.room.visitingLobby).toBe(false);
+
+    mocks.sendLobbyCommand.mockClear();
+    document.getElementById('ctab-lobby')!.click();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('visit_lobby', {});
+    app.state.online.room.visitingLobby = true;
+    document.getElementById('ctab-room')!.click();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
+    expect(app.state.online.room.visitingLobby).toBe(false);
+
+    // Late joined { visit: true } arriving after user is already back on room tab + room chat
+    mocks.sendLobbyCommand.mockClear();
+    app.applyLobbyEvents({
+      cursor: 880,
+      events: [
+        {
+          sequence: 880,
+          kind: 'joined',
+          payload: {
+            visit: true,
+            channel: { name: 'Lob_41_2', kind: 0 },
+            members: [],
+          },
+        },
+      ],
+    });
+    expect(app.state.online.room.visitingLobby).toBe(false);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
   });
 
   it('switches Control Center tabs cleanly without duplicate IDs and applies EngineSettings & Launcher presets', async () => {
@@ -3103,6 +3140,104 @@ describe('Frontend regression suite', () => {
     expect(app.state.online.room.inRoom).toBe(false);
     expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
 
+    // Quick Match `disconnected` (exit 13) also exits the dead QM room back to Lob_41_2
+    // while keeping resumableMatch available on Lobbies if the engine's finish failed offline.
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isQuickMatch = true;
+    app.state.online.room.activeMatchId = '44444444-2222-3333-4444-555555555555';
+    app.state.online.resumableMatch = {
+      matchId: '44444444-2222-3333-4444-555555555555',
+      gameStarted: { match_id: '44444444-2222-3333-4444-555555555555', users: [] },
+      hostOptions: { map_metadata: { display_name: 'Heck' } },
+      pings: [20, 20],
+      pingsConfirmed: true,
+      mapPath: '/maps/heck.map',
+      mapName: 'Heck',
+      backToRoom: false,
+    };
+    app.handleEngineExit({
+      pid: 7780,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 13,
+      result: 'disconnected',
+      reason: 'peer timeout',
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 30,
+      frames: 600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    app.closeModal();
+    await flushAsync();
+    expect(app.state.online.room.inRoom).toBe(false);
+    expect(app.state.online.resumableMatch).not.toBeNull();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    // Crashed/stopped watch exit (`mode: 'watch', watch: false`) must NOT clear activeMatchId or resumableMatch.
+    app.state.online.room.activeMatchId = '55555555-2222-3333-4444-555555555555';
+    app.handleEngineExit({
+      pid: 7781,
+      mode: 'watch',
+      label: 'Watch: Live',
+      exitCode: 1,
+      result: 'failed',
+      reason: 'stopped',
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 5,
+      frames: 0,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    app.closeModal();
+    expect(app.state.online.room.activeMatchId).toBe('55555555-2222-3333-4444-555555555555');
+    expect(app.state.online.resumableMatch).not.toBeNull();
+
+    // Even when room_reopened arrives BEFORE engine-exited (clearing activeMatchId),
+    // online player exit still invalidates cached profile and refreshes lobby snapshot.
+    app.state.user.isGuest = false;
+    app.state.online.myProfileLoadedFor = 'Halvor';
+    app.state.online.room.visitingLobby = true;
+    app.applyLobbyEvents({
+      cursor: 912,
+      events: [
+        {
+          sequence: 912,
+          kind: 'room_reopened',
+          payload: {
+            channel: { id: 'room-r', name: 'Custom Rematch Room', kind: 41, max_users: 4 },
+            members: [{ player_id: 'p1', name: 'Halvor', flags: 1 }],
+          },
+        },
+      ],
+    });
+    expect(app.state.online.room.activeMatchId).toBeNull();
+    expect(app.state.online.room.visitingLobby).toBe(false);
+    mocks.refreshLobbySnapshot.mockClear();
+    app.handleEngineExit({
+      pid: 7782,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 90,
+      frames: 2700,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.myProfileLoadedFor).toBeNull();
+    expect(mocks.refreshLobbySnapshot).toHaveBeenCalled();
+
     // Sign-out clears stale resumableMatch cleanly
     await app.performSignOut();
     expect(app.state.online.resumableMatch).toBeNull();
@@ -4199,6 +4334,53 @@ describe('Frontend regression suite', () => {
     expect(seatedHalvor.colorIdx).not.toBe(1);
     expect(seatedHalvor.colorRandom).toBe(false);
     expect(seatedHalvor.country).toBe('Random');
+
+    // Already-seated guest explicitly toggling color_random=true preserves colorRandom=true;
+    // native engine spectator (color_index=8, color_random=false) claiming a seat keeps a free color.
+    app.applyLobbyEvents({
+      cursor: 92001,
+      events: [
+        {
+          sequence: 92001,
+          kind: 'choices',
+          payload: {
+            from: 'Halvor',
+            observer: false,
+            slot: {
+              color_index: seatedHalvor.colorIdx,
+              color_random: true,
+              country: 0,
+              country_random: false,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+        {
+          sequence: 92002,
+          kind: 'choices',
+          payload: {
+            from: 'NativeSpec',
+            observer: false,
+            slot: {
+              color_index: 8,
+              color_random: false,
+              country: 2,
+              country_random: false,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+      ],
+    });
+    expect(app.state.activeRoom.seats.find((s) => s.name === 'Halvor')!.colorRandom).toBe(true);
+    const nativeSeated = app.state.activeRoom.seats.find((s) => s.name === 'NativeSpec')!;
+    expect(nativeSeated).toBeDefined();
+    expect(nativeSeated.colorIdx).not.toBe(0);
+    expect(nativeSeated.colorIdx).not.toBe(1);
+    expect(nativeSeated.colorIdx).not.toBe(seatedHalvor.colorIdx);
+    expect(nativeSeated.colorRandom).toBe(false);
 
     // buildHostOptionsPayload omits any stale non-observer name from opts.queue
     app.state.activeRoom.spectatorQueue = ['Halvor', 'GhostObserver'];

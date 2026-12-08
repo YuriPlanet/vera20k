@@ -339,6 +339,22 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
     let parsed_read_on = relay(&read_on).unwrap();
     assert_eq!(parsed_read_on.cursor, 4096);
     assert!(parsed_read_on.back_to_room);
+    let explicit_no = text.replacen("[Relay]\n", "[Relay]\nBackToRoom=No\n", 1);
+    assert!(!relay(&explicit_no).unwrap().back_to_room);
+    let resumed_back = text.replacen(
+        "[Relay]\n",
+        "[Relay]\nResumePings=12,30\nResumeCursor=2\nBackToRoom=Yes\n",
+        1,
+    );
+    let parsed_resumed_back = relay(&resumed_back).unwrap();
+    assert!(parsed_resumed_back.back_to_room);
+    assert_eq!(
+        parsed_resumed_back.resume,
+        Some(RelayResume {
+            pings: vec![12, 30],
+            cursor: 2,
+        })
+    );
     let watch_ticket = {
         use crate::net::udp::{RelayWatchTicket, test_support::SecretKey};
         use base64::Engine;
@@ -376,6 +392,7 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
     for bad in [
         "Cursor=-1\n",
         "Cursor=x\n",
+        "BackToRoom=maybe\n",
         // A returning process reads from its own cursor.
         "Cursor=5\nResumePings=12,30\nResumeCursor=2\n",
     ] {

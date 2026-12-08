@@ -197,6 +197,39 @@ pub struct LobbyManager {
     stop_tx: Arc<Mutex<Option<watch::Sender<bool>>>>,
     /// When the session's relay probe passes are due (relay_probes.rs).
     probes: Arc<std::sync::Mutex<ProbeSchedule>>,
+    /// Serializes live watch setup so double-clicks cannot overwrite or unwatch an active watch.
+    watch_in_flight: Arc<AtomicBool>,
+}
+
+struct WatchInFlightGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for WatchInFlightGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+fn try_begin_watch_launch(
+    running: &RunningEngine,
+    in_flight: &Arc<AtomicBool>,
+) -> Result<WatchInFlightGuard, String> {
+    if running.busy() {
+        return Err(
+            "VERA20k is already running. Close the active game before watching another match."
+                .to_string(),
+        );
+    }
+    if in_flight
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("A live watch launch is already in progress.".to_string());
+    }
+    Ok(WatchInFlightGuard {
+        flag: Arc::clone(in_flight),
+    })
 }
 
 impl Default for LobbyManager {
@@ -211,6 +244,7 @@ impl Default for LobbyManager {
             session: Arc::new(Mutex::new(None)),
             stop_tx: Arc::new(Mutex::new(None)),
             probes: Arc::new(std::sync::Mutex::new(ProbeSchedule::default())),
+            watch_in_flight: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -1425,6 +1459,8 @@ impl LobbyManager {
         mod_folder: Option<&str>,
         match_id: &str,
     ) -> Result<LaunchResponse, String> {
+        let _watch_guard = try_begin_watch_launch(running, &self.watch_in_flight)?;
+
         let (base, player_id, token) = {
             let guard = self.session.lock().await;
             let sess = guard
@@ -1552,10 +1588,13 @@ impl LobbyManager {
         let launch_res = match launch_result {
             Ok(res) => res,
             Err(err) => {
-                // Release the lobby watch slot so failed watch setup never leaves `session.watching` dangling.
-                let _ = self
-                    .send_command(app, "unwatch", json!({ "match_id": match_id }))
-                    .await;
+                // Release the lobby watch slot so failed watch setup never leaves `session.watching`
+                // dangling, unless another watch process somehow became active concurrently.
+                if running.current().is_none_or(|st| st.mode != "watch") {
+                    let _ = self
+                        .send_command(app, "unwatch", json!({ "match_id": match_id }))
+                        .await;
+                }
                 return Err(err);
             }
         };
@@ -1633,7 +1672,11 @@ impl LobbyManager {
             } {
                 return Ok(payload);
             }
-            let _ = self.poll_events_once(app).await;
+            if let Err(poll_err) = self.poll_events_once(app).await {
+                if self.session.lock().await.is_none() {
+                    return Err(poll_err);
+                }
+            }
             if let Some(payload) = {
                 let mut guard = self.session.lock().await;
                 guard
@@ -3217,7 +3260,7 @@ fn find_watch_started_payload(events: &[Value], match_id: &str) -> Option<Value>
         .iter()
         .filter(|e| e.get("kind").and_then(|k| k.as_str()) == Some("watch_started"))
         .filter_map(|e| e.get("payload"))
-        .find(|p| p.get("match_id").and_then(|v| v.as_str()) == Some(match_id))
+        .rfind(|p| p.get("match_id").and_then(|v| v.as_str()) == Some(match_id))
         .cloned()
 }
 
@@ -4998,19 +5041,80 @@ mod tests {
                 "kind": "watch_started",
                 "payload": { "match_id": "m-target", "seed": 2 }
             }),
+            json!({
+                "sequence": 13,
+                "kind": "watch_started",
+                "payload": { "match_id": "m-target", "seed": 3 }
+            }),
         ];
         assert_eq!(
             find_watch_started_payload(&delayed_batch, "m-target")
                 .and_then(|v| v.get("seed").and_then(|s| s.as_i64())),
-            Some(2)
+            Some(3),
+            "newest watch_started for match_id wins when multiple exist in one batch"
         );
         let mut recorded = HashMap::new();
         record_watch_started_events(&mut recorded, &delayed_batch);
         assert_eq!(recorded.len(), 2);
         assert_eq!(
             recorded.remove("m-target").and_then(|v| v.get("seed").and_then(|s| s.as_i64())),
-            Some(2)
+            Some(3)
         );
+
+        // Watch launch guard rejects busy engines and concurrent double-clicks before touching lobby.
+        let running = RunningEngine::default();
+        let in_flight = Arc::new(AtomicBool::new(false));
+        {
+            let _guard = try_begin_watch_launch(&running, &in_flight).unwrap();
+            assert!(try_begin_watch_launch(&running, &in_flight).is_err());
+        }
+        assert!(try_begin_watch_launch(&running, &in_flight).is_ok());
+        running.try_reserve("Watch: Live").unwrap();
+        assert!(try_begin_watch_launch(&running, &in_flight).is_err());
+        running.cancel_reservation();
+        assert!(try_begin_watch_launch(&running, &in_flight).is_ok());
+
+        // Resumed matches emit BackToRoom=Yes only when back_to_room is true (custom rooms, not QM).
+        let resume = RelayResumeConfig {
+            pings: vec![24, 38],
+            cursor: 90,
+        };
+        let resumed_custom = build_player_relay_spawn_ini_with_resume_and_scenario(
+            &gs,
+            &opts,
+            "pid-host",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            Some(&resume),
+            None,
+            RelayRoomKeys {
+                room: true,
+                cursor: Some(12),
+                back_to_room: true,
+            },
+        )
+        .unwrap();
+        assert!(resumed_custom.contains("BackToRoom=Yes\n"));
+        assert!(resumed_custom.contains("ResumePings=24,38\nResumeCursor=90\n"));
+        assert!(!resumed_custom.contains("Cursor=12\n"));
+        let resumed_qm = build_player_relay_spawn_ini_with_resume_and_scenario(
+            &gs,
+            &opts,
+            "pid-host",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            Some(&resume),
+            None,
+            RelayRoomKeys {
+                room: true,
+                cursor: Some(12),
+                back_to_room: false,
+            },
+        )
+        .unwrap();
+        assert!(!resumed_qm.contains("BackToRoom="));
 
         let (gs2, opts2) = two_player_match(88);
         let default_ini = build_player_relay_spawn_ini_with_resume(

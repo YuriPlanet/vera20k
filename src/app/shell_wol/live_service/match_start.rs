@@ -685,8 +685,40 @@ pub(crate) fn end_spawned_match(wol: Option<&mut WolVisit>) -> bool {
     true
 }
 
+pub(super) fn begin_spawned_exit_cleanup(
+    service: &mut LiveService,
+    result: crate::app::external_launch::ExternalMatchResult,
+    opponents_left: bool,
+    now: Instant,
+) {
+    if service.spawned_watch.is_some() {
+        // A watch is no match of this player's: it finishes and leaves
+        // nothing (docs/en/spawn.md "Watching").
+        return;
+    }
+    let pending = service.pending.take();
+    if service.match_id.is_some() {
+        if service.finishing.is_none() {
+            service.finish_result = Some(result.as_str());
+            service.finish_opponents_left = opponents_left;
+            service.begin_finish(now);
+        }
+    } else if let Some(pending) = pending.filter(|pending| pending.resume_pings.is_none()) {
+        if service.back_to_room {
+            // Abort a fresh pending match on the lobby without leaving the custom room.
+            service.hold_match(Some(pending.match_id));
+            service.begin_finish(now);
+        } else {
+            service.begin_leave(now);
+        }
+    } else if !service.back_to_room {
+        service.begin_leave(now);
+    }
+}
+
 /// `finish` with the result after a match, else `leave` for a failed
-/// admission; the process quits on its acknowledgement or the deadline.
+/// admission (or `finish` to abort a fresh pending custom-room start without
+/// leaving); the process quits on its acknowledgement or the deadline.
 pub(super) fn poll_spawned_exit(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -714,16 +746,7 @@ pub(super) fn poll_spawned_exit(
     };
     let now = Instant::now();
     if !std::mem::replace(&mut spawned.cleanup_begun, true) {
-        if service.spawned_watch.is_some() {
-            // A watch is no match of this player's: it finishes and leaves
-            // nothing (docs/en/spawn.md "Watching").
-        } else if service.match_id.is_some() {
-            service.finish_result = Some(result.as_str());
-            service.finish_opponents_left = opponents_left;
-            service.begin_finish(now);
-        } else if !service.back_to_room {
-            service.begin_leave(now);
-        }
+        begin_spawned_exit_cleanup(service, result, opponents_left, now);
     }
     if (service.finishing.is_none() && service.leaving.is_none()) || now >= deadline {
         spawned.quit = true;
