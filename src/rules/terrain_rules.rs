@@ -723,7 +723,7 @@ mod tests {
         for &raw in cases {
             let bits = NativeF32Bits::from_bits(raw);
             let mut profile = SpeedCostProfile::ZERO;
-            profile.set_cost(SpeedType::Track, bits);
+            profile.track = Some(bits);
             let actual = profile.native_speed_multiplier_for(SpeedType::Track);
             let value = X::load_f32(bits);
             let expected = if X::compare(value, X::load_i32(1)) == MaskedX87Ordering::Greater {
