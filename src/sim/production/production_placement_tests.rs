@@ -478,7 +478,6 @@ fn a_second_place_of_one_ready_building_resolves_the_pending_foundation() {
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     let rules = stock_power_contract_rules();
-    let grid = PathGrid::new(64, 64);
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
     let americans = sim.interner.intern("Americans");
 
@@ -517,8 +516,118 @@ fn a_second_place_of_one_ready_building_resolves_the_pending_foundation() {
         placement,
         vec![
             crate::sim::world::LifecycleOutput::BuildingPlacementSucceeded { owner: americans },
-            crate::sim::world::LifecycleOutput::BuildingPlacementRefused { owner: americans },
+            crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                owner: americans,
+                category: ProductionCategory::Building,
+                cell: (12, 10),
+            },
         ]
+    );
+}
+
+/// Mobile unit PLACE refusals (including duplicate shared-House auto-exit
+/// `PlaceRecord`s at `(0, 0)`) and sentinel-cell building PLACE refusals must
+/// never emit `BuildingPlacementRefused` or disturb active building placement.
+#[test]
+fn mobile_and_sentinel_not_ready_places_never_emit_building_placement_refused() {
+    let mut sim = placement_sim();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    let rules = stock_power_contract_rules();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    let before = sim.lifecycle_outputs.as_slice().len();
+
+    for category in [ProductionCategory::Infantry, ProductionCategory::Vehicle] {
+        let res = place_production_with_overlays(
+            &mut sim,
+            &rules,
+            "Americans",
+            ProductionPlacement::Mobile { category },
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(res, Err(crate::sim::command::CommandRefusal::NotReady));
+    }
+
+    for sentinel in [(0, 0), (u16::MAX, u16::MAX)] {
+        let res = place_production_with_overlays(
+            &mut sim,
+            &rules,
+            "Americans",
+            ProductionPlacement::Building {
+                type_id: "GAPOWR".into(),
+                cell: sentinel,
+            },
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(res, Err(crate::sim::command::CommandRefusal::NotReady));
+    }
+
+    let refused_count = sim.lifecycle_outputs.as_slice()[before..]
+        .iter()
+        .filter(|fact| {
+            matches!(
+                fact,
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused { .. }
+            )
+        })
+        .count();
+    assert_eq!(refused_count, 0);
+}
+
+/// When no active Construction Yard exists at execution time (`object_find_factory`
+/// returns `None`, e.g. yard selling or lost), PLACE returns `CannotPlace` early
+/// without Unlimbo or retry and must still emit `BuildingPlacementRefused` so
+/// the saved pending foundation drops its cells while the ready object stays held.
+#[test]
+fn missing_construction_yard_emits_building_placement_refused() {
+    let mut sim = placement_sim();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    let rules = stock_power_contract_rules();
+    let americans = sim.interner.intern("Americans");
+    ready_building(&mut sim, &rules, "Americans", "GAPOWR");
+    let before = sim.lifecycle_outputs.as_slice().len();
+
+    let res = place_production_with_overlays(
+        &mut sim,
+        &rules,
+        "Americans",
+        ProductionPlacement::Building {
+            type_id: "GAPOWR".into(),
+            cell: (12, 10),
+        },
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(res, Err(crate::sim::command::CommandRefusal::CannotPlace));
+
+    let refused: Vec<_> = sim.lifecycle_outputs.as_slice()[before..]
+        .iter()
+        .copied()
+        .filter(|fact| {
+            matches!(
+                fact,
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        refused,
+        vec![crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+            owner: americans,
+            category: ProductionCategory::Building,
+            cell: (12, 10),
+        }]
+    );
+    assert!(
+        sim.production
+            .factories()
+            .view(americans, ProductionCategory::Building)
+            .and_then(|f| f.complete_object())
+            .is_some(),
+        "held building remains ready in factory"
     );
 }
 

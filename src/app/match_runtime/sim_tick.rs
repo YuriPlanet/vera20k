@@ -3866,6 +3866,7 @@ fn finish_simulation_frame(
                 | LifecycleOutput::ProductionFactoryUnlinked { .. }
                 | LifecycleOutput::BuildingPlacementRetry { .. }
                 | LifecycleOutput::BuildingPlacementSucceeded { .. }
+                | LifecycleOutput::BuildingPlacementRefused { .. }
                 | LifecycleOutput::BuildingProductionAbandoned { .. }
                 | LifecycleOutput::ConstructionYardCaptured { .. }
                 | LifecycleOutput::FollowReleased { .. }
@@ -3938,9 +3939,7 @@ fn finish_simulation_frame(
                 LifecycleOutput::DetachAttachedAnims { .. } => {}
                 LifecycleOutput::DirtyTacticalRect { .. }
                 | LifecycleOutput::ClearDrawnState { .. }
-                | LifecycleOutput::ClearRedraw { .. }
-                // Resolved by the input owner above (pending foundation drop).
-                | LifecycleOutput::BuildingPlacementRefused { .. } => {}
+                | LifecycleOutput::ClearRedraw { .. } => {}
             }
         }
         // The sidebar's next membership pass reads the House pass's AddCameo

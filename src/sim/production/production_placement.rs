@@ -396,17 +396,20 @@ pub(crate) fn place_production_with_overlays<'k>(
         // HouseClass::Place_Object 0x004FB0E0 returns with no completed
         // product (guard 0x004FB182..0x004FB18A to the 0x004FB512 epilogue);
         // the success clear 0x004FB328..0x004FB35A and the failed-Unlimbo
-        // restore 0x004FB395..0x004FB4A0 never run.
-        // The ready product is already gone (a same-team player placed it in
-        // this frame). No Unlimbo tail runs, so the pending foundation needs
-        // its own resolution or its cells stay marked on the terrain. Only
-        // buildings own that foundation; a mobile or other non-building
-        // category must not drop an armed building transaction.
-        if category.object_category() == ObjectCategory::Building {
-            sim.lifecycle_outputs
-                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+        // restore 0x004FB395..0x004FB4A0 never run. Emit only for non-sentinel
+        // building PLACE commands (never for mobile exits or sentinel cells)
+        // so a lost building placement drops its matching pending foundation
+        // without disturbing unrelated active cursors.
+        if category.object_category() == ObjectCategory::Building
+            && !matches!(cell, (0, 0) | (u16::MAX, u16::MAX))
+        {
+            sim.lifecycle_outputs.emit(
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                     owner: owner_id,
-                });
+                    category,
+                    cell,
+                },
+            );
         }
         return Err(CommandRefusal::NotReady);
     };
@@ -601,10 +604,12 @@ pub(crate) fn place_production_with_overlays<'k>(
         type_interned,
     ) else {
         // Same resolution as the missing completed product above: nothing is
-        // held to retry, so the pending foundation must drop its cells.
+        // held to retry, so the matching pending foundation must drop its cells.
         sim.lifecycle_outputs
             .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                 owner: owner_id,
+                category,
+                cell: (rx, ry),
             });
         return Err(CommandRefusal::NotReady);
     };
@@ -626,6 +631,16 @@ pub(crate) fn place_production_with_overlays<'k>(
         false,
         false,
     ) else {
+        // HouseClass::Place_Production4FB1E4 returns early before clear/retry
+        // when no active Construction Yard exists (e.g. yard selling or lost).
+        // Drop the matching saved pending foundation while leaving the held
+        // product and any unrelated active cursor untouched.
+        sim.lifecycle_outputs
+            .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                owner: owner_id,
+                category,
+                cell: (rx, ry),
+            });
         return Err(CommandRefusal::CannotPlace);
     };
     crate::sim::radio::transmit(
