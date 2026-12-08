@@ -9136,4 +9136,97 @@ describe('Frontend regression suite', () => {
       app.state.online.qm.paired = prevPaired;
     }
   });
+
+  it('showcases 6 accomplishment medallions ahead of Rank Insignia on Commander Profile', () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevAch = app.state.achievements.record;
+    const prevCampaignMedals = app.state.campaign.medals;
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = false;
+      app.state.achievements.record = {
+        version: 1,
+        skirmishWins: 2,
+        skirmishBrutalWins: 1,
+        skirmishOutnumberedWins: 0,
+        skirmishNoSwWins: 0,
+        fastWins: 0,
+        marathonWins: 0,
+        campaignWins: 1,
+        replaysWatched: 0,
+        rmgMapsGenerated: 0,
+        onlineMapsDownloaded: 0,
+        mapMastery: {
+          heck: {
+            key: 'heck',
+            displayName: 'Heck Freeze Over',
+            aliases: ['heck'],
+            wins: 2,
+            brutalWins: 1,
+            fastWins: 0,
+            bestWinSec: 420,
+            lastWonAt: 1700000001000,
+          },
+        },
+        unlockedAt: { first_blood: 1700000000000, brutal_slayer: 1700000001000 },
+        onlineUnlockedByAccount: {},
+        pinnedIds: ['first_blood'],
+      };
+      app.state.campaign.medals = { ALL01UMD: 1 };
+      app.setUiLang('en');
+      app.setTopSection('multiplayer', 'profile');
+
+      const showcase = document.getElementById('prof-pinned-badges');
+      expect(showcase).not.toBeNull();
+      expect(showcase!.textContent).toContain('Accomplishments');
+      expect(showcase!.textContent).toContain('Campaign 1/14');
+      expect(showcase!.textContent).toContain('Skirmish 2W');
+      expect(showcase!.textContent).toContain('1 Map');
+
+      // Appears above the Rank Insignia inspector in document order
+      const rankInspector = document.getElementById('prof-badge-inspector');
+      expect(rankInspector).not.toBeNull();
+      expect(
+        Boolean(showcase!.compareDocumentPosition(rankInspector!) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ).toBe(true);
+
+      // 6 visual medallion tiles rendered; pinned badge comes first and resets stale Collection filters on click
+      const tiles = showcase!.querySelectorAll<HTMLButtonElement>('[data-prof-open-badge]');
+      expect(tiles.length).toBe(6);
+      expect(tiles[0].dataset.profOpenBadge).toBe('first_blood');
+      expect(tiles[0].textContent).toContain('★');
+      expect(tiles[0].querySelector('svg')).not.toBeNull();
+
+      app.state.achievements.category = 'multiplayer';
+      app.state.achievements.statusFilter = 'unlocked';
+      const lockedTile = [...tiles].find((t) => t.classList.contains('locked'))!;
+      expect(lockedTile).toBeTruthy();
+      lockedTile.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('badges');
+      expect(app.state.achievements.category).toBe('all');
+      expect(app.state.achievements.statusFilter).toBe('all');
+      expect(app.state.achievements.selectedId).toBe(lockedTile.dataset.profOpenBadge);
+      expect(
+        document.querySelector(`#ach-grid-scroll [data-ach-select="${lockedTile.dataset.profOpenBadge}"]`)
+      ).not.toBeNull();
+
+      // Clicking "All Badges ->" from Profile also clears stale category/status filters
+      app.state.achievements.category = 'campaign';
+      app.state.achievements.statusFilter = 'locked';
+      app.setTopSection('multiplayer', 'profile');
+      document.getElementById('prof-open-badges-btn')!.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('badges');
+      expect(app.state.achievements.category).toBe('all');
+      expect(app.state.achievements.statusFilter).toBe('all');
+    } finally {
+      app.state.achievements.category = 'all';
+      app.state.achievements.statusFilter = 'all';
+      app.state.achievements.record = prevAch;
+      app.state.campaign.medals = prevCampaignMedals;
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+      app.setTopSection('multiplayer', 'profile');
+    }
+  });
 });
