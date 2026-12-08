@@ -19,9 +19,11 @@ export const CREDITS_MAX_FRAME_DT_SEC = 0.1;
 export const CREDITS_WHEEL_MULTIPLIER = 0.9;
 export const CREDITS_KEY_STEP_PX = 96;
 export const CREDITS_LOOP_PAUSE_MS = 1400;
+export const CREDITS_DRAG_CLICK_THRESHOLD_PX = 6;
 
 export interface CreditsMusicSnapshot {
   enabled: boolean;
+  awaitingGesture?: boolean;
   trackTitle: string;
   trackArtist: string;
   trackIndex: number;
@@ -317,9 +319,9 @@ export function getCreditsCopy(lang: UiLang): CreditsCopy {
     hintControls: L(
       'Space: Play/Pause · Wheel / ↑↓: Scroll · Esc: Exit',
       '空格：播放/暂停 · 滚轮 / ↑↓：手动滚动 · Esc：退出',
-      'Leertaste: Start/Pause · Mausrad / ↑↓: Scrollen · Esc: Beenden',
+      'Leertaste: Start/Pause · Rad / ↑↓: Scrollen · Esc: Ende',
       'Space: เล่น/พัก · ล้อเมาส์ / ↑↓: เลื่อน · Esc: ออก',
-      'Space: Phát/Tạm dừng · Cuộn chuột / ↑↓: Di chuyển · Esc: Thoát'
+      'Space: Phát/Dừng · Cuộn / ↑↓: Lướt · Esc: Thoát'
     ),
     reducedMotionNote: L(
       'Reduced motion detected — scroll manually or press Play to roll.',
@@ -578,6 +580,33 @@ function prefersReducedMotion(): boolean {
   }
 }
 
+function isBlockingModalOpen(): boolean {
+  const modalRoot = document.getElementById('modal-root');
+  return Boolean(modalRoot && !modalRoot.classList.contains('hidden'));
+}
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const nodes = container.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  );
+  return [...nodes].filter((el) => el.tabIndex >= 0);
+}
+
+interface CachedOverlayRefs {
+  viewport: HTMLElement;
+  track: HTMLElement;
+  progressFill: HTMLElement;
+  progressInput: HTMLInputElement;
+  playBtn: HTMLButtonElement;
+  playIcon: HTMLElement;
+  playLabel: HTMLElement;
+  speedBtn: HTMLButtonElement;
+  loopBtn: HTMLButtonElement;
+  musicLabel: HTMLElement;
+  musicToggleBtn: HTMLButtonElement;
+  musicNextBtn: HTMLButtonElement;
+}
+
 export function createCreditsRollController(callbacks: CreditsRollHostCallbacks): CreditsRollController {
   let open = false;
   let playing = false;
@@ -590,34 +619,21 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
   let lastFrameMs: number | null = null;
   let loopTimer: ReturnType<typeof setTimeout> | null = null;
   let overlayEl: HTMLElement | null = null;
+  let refs: CachedOverlayRefs | null = null;
+  let previousFocusedEl: HTMLElement | null = null;
+
   let pointerDragActive = false;
+  let pointerStartY = 0;
   let pointerLastY = 0;
+  let pointerTotalTravelPx = 0;
   let pointerMoved = false;
 
-  const endPointerDrag = (asClick: boolean) => {
-    if (!pointerDragActive) return;
-    const wasClick = asClick && !pointerMoved;
-    pointerDragActive = false;
-    pointerMoved = false;
-    if (wasClick) togglePlay();
-  };
-
-  const onWindowPointerMove = (e: PointerEvent) => {
-    if (!pointerDragActive) return;
-    const dy = pointerLastY - e.clientY;
-    if (Math.abs(dy) > 3) pointerMoved = true;
-    pointerLastY = e.clientY;
-    scrollByDelta(dy);
-  };
-
-  const onWindowPointerUp = () => endPointerDrag(true);
-  const onWindowPointerCancel = () => endPointerDrag(false);
-
-  const stopLoopTimer = () => {
+  const clearLoopFadeAndTimer = () => {
     if (loopTimer !== null) {
       clearTimeout(loopTimer);
       loopTimer = null;
     }
+    overlayEl?.classList.remove('credits-looping-fade');
   };
 
   const stopRaf = () => {
@@ -628,87 +644,102 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
     lastFrameMs = null;
   };
 
+  const endPointerDrag = (asClick: boolean) => {
+    if (!pointerDragActive) return;
+    const wasClick = asClick && !pointerMoved;
+    pointerDragActive = false;
+    pointerMoved = false;
+    pointerTotalTravelPx = 0;
+    if (wasClick) togglePlay();
+  };
+
+  const onWindowPointerMove = (e: PointerEvent) => {
+    if (!pointerDragActive) return;
+    const dy = pointerLastY - e.clientY;
+    pointerLastY = e.clientY;
+    pointerTotalTravelPx += Math.abs(dy);
+    if (
+      Math.abs(e.clientY - pointerStartY) >= CREDITS_DRAG_CLICK_THRESHOLD_PX ||
+      pointerTotalTravelPx >= CREDITS_DRAG_CLICK_THRESHOLD_PX
+    ) {
+      pointerMoved = true;
+    }
+    scrollByDelta(dy);
+  };
+
+  const onWindowPointerUp = () => endPointerDrag(true);
+  const onWindowPointerCancel = () => endPointerDrag(false);
+
   const measureMaxOffset = (): number => {
-    const viewport = overlayEl?.querySelector('#credits-roll-viewport') as HTMLElement | null;
-    const track = overlayEl?.querySelector('#credits-roll-track') as HTMLElement | null;
-    if (!viewport || !track) return maxOffsetPx;
-    const vh = viewport.clientHeight || window.innerHeight || 720;
-    const th = track.scrollHeight || track.offsetHeight || 0;
+    if (!refs) return maxOffsetPx;
+    const vh = refs.viewport.clientHeight || window.innerHeight || 720;
+    const th = refs.track.scrollHeight || refs.track.offsetHeight || 0;
     const nextMax = Math.max(0, th - vh);
     if (nextMax > 0) maxOffsetPx = nextMax;
     return maxOffsetPx;
   };
 
-  const applyTransformAndHud = () => {
-    if (!overlayEl) return;
-    const track = overlayEl.querySelector('#credits-roll-track') as HTMLElement | null;
-    if (track) {
-      track.style.transform = `translate3d(0, ${-offsetPx.toFixed(2)}px, 0)`;
-    }
+  /**
+   * Hot-path per-frame update: mutates ONLY GPU transform and progress bar
+   * values using cached element references — zero DOM queries, zero innerHTML,
+   * and zero forced synchronous layout.
+   */
+  const applyTransformAndProgress = () => {
+    if (!refs) return;
+    refs.track.style.transform = `translate3d(0, ${-offsetPx.toFixed(2)}px, 0)`;
     const progress = computeCreditsProgress(offsetPx, maxOffsetPx);
-    const fill = overlayEl.querySelector('#credits-progress-fill') as HTMLElement | null;
-    if (fill) fill.style.width = `${(progress * 100).toFixed(2)}%`;
-    const slider = overlayEl.querySelector('#credits-progress-input') as HTMLInputElement | null;
-    if (slider) slider.value = String(Math.round(progress * 1000));
+    refs.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+    refs.progressInput.value = String(Math.round(progress * 1000));
+  };
 
-    const lang = callbacks.getLang();
-    const copy = getCreditsCopy(lang);
-    const playBtn = overlayEl.querySelector('#credits-play-toggle') as HTMLButtonElement | null;
-    if (playBtn) {
-      playBtn.setAttribute('aria-pressed', String(playing));
-      playBtn.innerHTML = playing
-        ? `<span aria-hidden="true">❚❚</span><span>${escHtml(copy.pauseBtn)}</span>`
-        : `<span aria-hidden="true">▶</span><span>${escHtml(copy.playBtn)}</span>`;
-    }
-    const speedBtn = overlayEl.querySelector('#credits-speed-btn') as HTMLButtonElement | null;
-    if (speedBtn) {
-      speedBtn.textContent = `${speed}×`;
-      speedBtn.title = copy.speedTitle;
-    }
-    const loopBtn = overlayEl.querySelector('#credits-loop-btn') as HTMLButtonElement | null;
-    if (loopBtn) {
-      loopBtn.setAttribute('aria-pressed', String(loop));
-      loopBtn.classList.toggle('drawer-toggle-active', loop);
-    }
+  /**
+   * Updates interactive button states/labels only when playback state, speed,
+   * loop mode, or UI language changes — never on 60fps animation ticks.
+   */
+  const syncControlButtons = () => {
+    if (!refs) return;
+    const copy = getCreditsCopy(callbacks.getLang());
+    refs.playBtn.setAttribute('aria-pressed', String(playing));
+    refs.playIcon.textContent = playing ? '❚❚' : '▶';
+    refs.playLabel.textContent = playing ? copy.pauseBtn : copy.playBtn;
+    refs.speedBtn.textContent = `${speed}×`;
+    refs.speedBtn.title = copy.speedTitle;
+    refs.loopBtn.setAttribute('aria-pressed', String(loop));
+    refs.loopBtn.classList.toggle('drawer-toggle-active', loop);
   };
 
   const syncMusicDisplay = () => {
-    if (!overlayEl) return;
-    const lang = callbacks.getLang();
-    const copy = getCreditsCopy(lang);
+    if (!refs) return;
+    const copy = getCreditsCopy(callbacks.getLang());
     const music = callbacks.getMusicState();
-    const titleEl = overlayEl.querySelector('#credits-music-label');
-    if (titleEl) {
-      const trackInfo = music.trackArtist
-        ? `${music.trackTitle} — ${music.trackArtist}`
-        : music.trackTitle;
-      titleEl.textContent = trackInfo;
-    }
-    const toggleBtn = overlayEl.querySelector('#credits-music-toggle') as HTMLButtonElement | null;
-    if (toggleBtn) {
-      toggleBtn.setAttribute('aria-pressed', String(music.enabled));
-      toggleBtn.textContent = music.enabled ? `♪ ${copy.muteScoreBtn}` : `♪ ${copy.enableScoreBtn}`;
-      toggleBtn.classList.toggle('btn-cobalt', !music.enabled);
-      toggleBtn.classList.toggle('btn-steel', music.enabled);
-    }
-    const nextBtn = overlayEl.querySelector('#credits-music-next') as HTMLButtonElement | null;
-    if (nextBtn) {
-      nextBtn.title = `${copy.nextTrackTitle} (${music.trackIndex + 1}/${Math.max(1, music.trackCount)})`;
-      nextBtn.disabled = !music.enabled || music.trackCount <= 1;
-      nextBtn.classList.toggle('opacity-45', nextBtn.disabled);
-    }
+    const trackInfo = music.trackArtist
+      ? `${music.trackTitle} — ${music.trackArtist}`
+      : music.trackTitle;
+    refs.musicLabel.textContent = trackInfo;
+    const effectivelyPlaying = music.enabled && !music.awaitingGesture;
+    refs.musicToggleBtn.setAttribute('aria-pressed', String(effectivelyPlaying));
+    refs.musicToggleBtn.textContent = effectivelyPlaying
+      ? `♪ ${copy.muteScoreBtn}`
+      : `♪ ${copy.enableScoreBtn}`;
+    refs.musicToggleBtn.classList.toggle('btn-cobalt', !effectivelyPlaying);
+    refs.musicToggleBtn.classList.toggle('btn-steel', effectivelyPlaying);
+    refs.musicNextBtn.title = `${copy.nextTrackTitle} (${music.trackIndex + 1}/${Math.max(1, music.trackCount)})`;
+    refs.musicNextBtn.disabled = !music.enabled || music.trackCount <= 1;
+    refs.musicNextBtn.classList.toggle('opacity-45', refs.musicNextBtn.disabled);
   };
 
-  const scheduleTick = () => {
-    if (!open || !playing || pausedExternal || rafId !== null) return;
+  const scheduleTick = (resetClock = true) => {
+    if (!open || !playing || pausedExternal || rafId !== null || loopTimer !== null) return;
     if (typeof requestAnimationFrame !== 'function') return;
-    lastFrameMs = null;
+    if (resetClock) lastFrameMs = null;
     const step = (nowMs: number) => {
       rafId = null;
       if (!open || !playing || pausedExternal) return;
       const dtSec = lastFrameMs === null ? 0.016 : (nowMs - lastFrameMs) / 1000;
       lastFrameMs = nowMs;
-      measureMaxOffset();
+      if (maxOffsetPx <= 0) {
+        measureMaxOffset();
+      }
       if (maxOffsetPx > 0) {
         const res = stepCreditsOffset({
           offsetPx,
@@ -717,35 +748,62 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
           speed,
         });
         offsetPx = res.offsetPx;
-        applyTransformAndHud();
+        applyTransformAndProgress();
         if (res.reachedEnd) {
           if (loop) {
             overlayEl?.classList.add('credits-looping-fade');
-            stopLoopTimer();
+            if (loopTimer !== null) clearTimeout(loopTimer);
             loopTimer = setTimeout(() => {
               loopTimer = null;
               if (!open) return;
               offsetPx = 0;
-              applyTransformAndHud();
+              applyTransformAndProgress();
               overlayEl?.classList.remove('credits-looping-fade');
-              if (playing && !pausedExternal) scheduleTick();
+              if (playing && !pausedExternal) scheduleTick(true);
             }, CREDITS_LOOP_PAUSE_MS);
             return;
           }
           playing = false;
-          applyTransformAndHud();
+          syncControlButtons();
           return;
         }
       }
-      scheduleTick();
+      scheduleTick(false);
     };
     rafId = requestAnimationFrame(step);
   };
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
     if (!open) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' && (e.target as HTMLInputElement).type !== 'range') return;
+    if (isBlockingModalOpen()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const target = e.target as HTMLElement | null;
+    if (target) {
+      const tag = target.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
+      if (tag === 'INPUT' && target.id !== 'credits-progress-input') return;
+    }
+
+    if (e.key === 'Tab' && overlayEl) {
+      const focusables = getFocusableElements(overlayEl);
+      if (focusables.length > 0) {
+        const active = document.activeElement as HTMLElement | null;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!active || !overlayEl.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && active === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
 
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -789,7 +847,7 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
     const prevProgress = computeCreditsProgress(offsetPx, maxOffsetPx);
     measureMaxOffset();
     offsetPx = clampCreditsOffset(prevProgress * maxOffsetPx, maxOffsetPx);
-    applyTransformAndHud();
+    applyTransformAndProgress();
   };
 
   const renderOverlayDom = () => {
@@ -826,35 +884,53 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
 
       <div class="credits-hud-shell">
         <div class="credits-hud-bar floating-glass">
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button id="credits-play-toggle" type="button" class="btn-cobalt h-8 px-3 rounded-[3px] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"></button>
-            <button id="credits-speed-btn" type="button" class="btn-steel h-8 min-w-[3.1rem] px-2.5 rounded-[3px] text-xs font-mono font-semibold cursor-pointer"></button>
-            <button id="credits-restart-btn" type="button" class="btn-steel h-8 px-2.5 rounded-[3px] text-xs font-semibold cursor-pointer" title="${escHtml(copy.restartBtn)}">↺ ${escHtml(copy.restartBtn)}</button>
-            <button id="credits-loop-btn" type="button" class="btn-steel h-8 px-2.5 rounded-[3px] text-xs font-semibold cursor-pointer" aria-pressed="${String(loop)}">${escHtml(copy.loopBtn)}</button>
-          </div>
-
-          <div class="flex-1 min-w-[120px] flex flex-col gap-1 px-1">
+          <div class="credits-hud-progress-row">
             <div class="credits-progress-track">
               <div id="credits-progress-fill" class="credits-progress-fill"></div>
               <input id="credits-progress-input" type="range" min="0" max="1000" value="0" aria-label="${escHtml(copy.kicker)}" class="credits-progress-input" />
             </div>
-            <div class="hidden md:flex items-center justify-between gap-2 text-[10px] text-[#7ca4cf] font-mono">
-              <span class="truncate">${escHtml(copy.hintControls)}</span>
-              <span id="credits-music-label" class="truncate text-[#a8d6ff]"></span>
-            </div>
+            <span id="credits-music-label" class="credits-music-label"></span>
           </div>
 
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button id="credits-music-toggle" type="button" class="btn-steel h-8 px-2.5 rounded-[3px] text-xs font-semibold cursor-pointer whitespace-nowrap"></button>
-            <button id="credits-music-next" type="button" class="btn-steel h-8 w-8 rounded-[3px] text-xs font-semibold cursor-pointer inline-flex items-center justify-center" aria-label="${escHtml(copy.nextTrackTitle)}">⏭</button>
-            <button id="credits-close-btn" type="button" class="btn-amber h-8 px-3.5 rounded-[3px] text-xs font-bold uppercase cursor-pointer">${escHtml(copy.closeBtn)}</button>
+          <div class="credits-hud-controls-row">
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="credits-play-toggle" type="button" class="btn-cobalt h-8 px-3 rounded-[3px] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                <span id="credits-play-icon" aria-hidden="true"></span>
+                <span id="credits-play-label"></span>
+              </button>
+              <button id="credits-speed-btn" type="button" class="btn-steel h-8 min-w-[3.1rem] px-2.5 rounded-[3px] text-xs font-mono font-semibold cursor-pointer"></button>
+              <button id="credits-restart-btn" type="button" class="btn-steel h-8 px-2.5 rounded-[3px] text-xs font-semibold cursor-pointer" title="${escHtml(copy.restartBtn)}">↺ ${escHtml(copy.restartBtn)}</button>
+              <button id="credits-loop-btn" type="button" class="btn-steel h-8 px-2.5 rounded-[3px] text-xs font-semibold cursor-pointer" aria-pressed="${String(loop)}">${escHtml(copy.loopBtn)}</button>
+            </div>
+
+            <span class="hidden lg:inline-block text-[10px] text-[#7ca4cf] font-mono truncate px-2">${escHtml(copy.hintControls)}</span>
+
+            <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+              <button id="credits-music-toggle" type="button" class="btn-steel h-8 px-2.5 rounded-[3px] text-xs font-semibold cursor-pointer whitespace-nowrap"></button>
+              <button id="credits-music-next" type="button" class="btn-steel h-8 w-8 rounded-[3px] text-xs font-semibold cursor-pointer inline-flex items-center justify-center" aria-label="${escHtml(copy.nextTrackTitle)}">⏭</button>
+              <button id="credits-close-btn" type="button" class="btn-amber h-8 px-3.5 rounded-[3px] text-xs font-bold uppercase cursor-pointer">${escHtml(copy.closeBtn)}</button>
+            </div>
           </div>
         </div>
       </div>
     `;
 
-    const viewport = overlayEl.querySelector('#credits-roll-viewport') as HTMLElement;
-    viewport.addEventListener(
+    refs = {
+      viewport: overlayEl.querySelector('#credits-roll-viewport') as HTMLElement,
+      track: overlayEl.querySelector('#credits-roll-track') as HTMLElement,
+      progressFill: overlayEl.querySelector('#credits-progress-fill') as HTMLElement,
+      progressInput: overlayEl.querySelector('#credits-progress-input') as HTMLInputElement,
+      playBtn: overlayEl.querySelector('#credits-play-toggle') as HTMLButtonElement,
+      playIcon: overlayEl.querySelector('#credits-play-icon') as HTMLElement,
+      playLabel: overlayEl.querySelector('#credits-play-label') as HTMLElement,
+      speedBtn: overlayEl.querySelector('#credits-speed-btn') as HTMLButtonElement,
+      loopBtn: overlayEl.querySelector('#credits-loop-btn') as HTMLButtonElement,
+      musicLabel: overlayEl.querySelector('#credits-music-label') as HTMLElement,
+      musicToggleBtn: overlayEl.querySelector('#credits-music-toggle') as HTMLButtonElement,
+      musicNextBtn: overlayEl.querySelector('#credits-music-next') as HTMLButtonElement,
+    };
+
+    refs.viewport.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
@@ -862,33 +938,35 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
       },
       { passive: false }
     );
-    viewport.addEventListener('pointerdown', (e) => {
+    refs.viewport.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       pointerDragActive = true;
       pointerMoved = false;
+      pointerStartY = e.clientY;
       pointerLastY = e.clientY;
+      pointerTotalTravelPx = 0;
     });
 
-    overlayEl.querySelector('#credits-play-toggle')?.addEventListener('click', () => togglePlay());
-    overlayEl.querySelector('#credits-speed-btn')?.addEventListener('click', () => cycleSpeed(1));
+    refs.playBtn.addEventListener('click', () => togglePlay());
+    refs.speedBtn.addEventListener('click', () => cycleSpeed(1));
     overlayEl.querySelector('#credits-restart-btn')?.addEventListener('click', () => restart());
-    overlayEl.querySelector('#credits-loop-btn')?.addEventListener('click', () => toggleLoop());
+    refs.loopBtn.addEventListener('click', () => toggleLoop());
     overlayEl.querySelector('#credits-close-btn')?.addEventListener('click', () => close());
-    overlayEl.querySelector('#credits-music-toggle')?.addEventListener('click', () => {
+    refs.musicToggleBtn.addEventListener('click', () => {
       callbacks.onToggleMusic();
       syncMusicDisplay();
     });
-    overlayEl.querySelector('#credits-music-next')?.addEventListener('click', () => {
+    refs.musicNextBtn.addEventListener('click', () => {
       callbacks.onNextTrack();
       syncMusicDisplay();
     });
-    const slider = overlayEl.querySelector('#credits-progress-input') as HTMLInputElement | null;
-    slider?.addEventListener('input', () => {
-      scrubToProgress(Number(slider.value) / 1000);
+    refs.progressInput.addEventListener('input', () => {
+      scrubToProgress(Number(refs?.progressInput.value ?? 0) / 1000);
     });
 
     measureMaxOffset();
-    applyTransformAndHud();
+    applyTransformAndProgress();
+    syncControlButtons();
     syncMusicDisplay();
   };
 
@@ -898,6 +976,7 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
       syncMusicDisplay();
       return;
     }
+    previousFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     open = true;
     offsetPx = 0;
     maxOffsetPx = 0;
@@ -912,6 +991,7 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
     window.addEventListener('blur', onWindowPointerCancel);
     callbacks.onEnsureMusicPlaying?.();
     syncMusicDisplay();
+    refs?.playBtn.focus();
     if (playing && !pausedExternal) {
       scheduleTick();
     }
@@ -922,9 +1002,10 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
     open = false;
     playing = false;
     stopRaf();
-    stopLoopTimer();
+    clearLoopFadeAndTimer();
     pointerDragActive = false;
     pointerMoved = false;
+    pointerTotalTravelPx = 0;
     window.removeEventListener('keydown', onWindowKeyDown, true);
     window.removeEventListener('resize', onWindowResize);
     window.removeEventListener('pointermove', onWindowPointerMove);
@@ -936,18 +1017,28 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
       overlayEl.remove();
       overlayEl = null;
     }
+    refs = null;
+    const toRestore = previousFocusedEl;
+    previousFocusedEl = null;
+    if (toRestore && toRestore.isConnected) {
+      try {
+        toRestore.focus();
+      } catch {
+        // Ignore if element is no longer focusable
+      }
+    }
     callbacks.onClose?.();
   }
 
   function setPlaying(next: boolean): void {
     if (!open) return;
-    stopLoopTimer();
-    overlayEl?.classList.remove('credits-looping-fade');
+    clearLoopFadeAndTimer();
     if (next && maxOffsetPx > 0 && offsetPx >= maxOffsetPx - 1) {
       offsetPx = 0;
+      applyTransformAndProgress();
     }
     playing = next;
-    applyTransformAndHud();
+    syncControlButtons();
     if (playing && !pausedExternal) {
       scheduleTick();
     } else {
@@ -961,48 +1052,54 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
 
   function setSpeed(next: CreditsSpeed): void {
     speed = CREDITS_SPEED_OPTIONS.includes(next) ? next : 1;
-    applyTransformAndHud();
+    syncControlButtons();
   }
 
   function cycleSpeed(dir: 1 | -1 = 1): CreditsSpeed {
     speed = nextCreditsSpeed(speed, dir);
-    applyTransformAndHud();
+    syncControlButtons();
     return speed;
   }
 
   function toggleLoop(): void {
     loop = !loop;
-    applyTransformAndHud();
+    syncControlButtons();
   }
 
   function restart(): void {
     if (!open) return;
-    stopLoopTimer();
-    overlayEl?.classList.remove('credits-looping-fade');
+    clearLoopFadeAndTimer();
     offsetPx = 0;
     playing = true;
-    applyTransformAndHud();
+    applyTransformAndProgress();
+    syncControlButtons();
     if (!pausedExternal) scheduleTick();
   }
 
   function scrubToProgress(fraction: number): void {
     if (!open) return;
-    stopLoopTimer();
-    overlayEl?.classList.remove('credits-looping-fade');
+    const wasLoopFading = loopTimer !== null;
+    clearLoopFadeAndTimer();
     measureMaxOffset();
     const clampedFrac = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
     offsetPx = clampCreditsOffset(clampedFrac * maxOffsetPx, maxOffsetPx);
-    applyTransformAndHud();
+    applyTransformAndProgress();
+    if (wasLoopFading && playing && !pausedExternal) {
+      scheduleTick();
+    }
   }
 
   function scrollByDelta(deltaPx: number): void {
     if (!open) return;
-    stopLoopTimer();
-    overlayEl?.classList.remove('credits-looping-fade');
+    const wasLoopFading = loopTimer !== null;
+    clearLoopFadeAndTimer();
     measureMaxOffset();
     if (maxOffsetPx <= 0) return;
     offsetPx = clampCreditsOffset(offsetPx + deltaPx, maxOffsetPx);
-    applyTransformAndHud();
+    applyTransformAndProgress();
+    if (wasLoopFading && playing && !pausedExternal) {
+      scheduleTick();
+    }
   }
 
   function refreshLocale(): void {
@@ -1011,7 +1108,7 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
     renderOverlayDom();
     measureMaxOffset();
     offsetPx = clampCreditsOffset(prevProgress * maxOffsetPx, maxOffsetPx);
-    applyTransformAndHud();
+    applyTransformAndProgress();
   }
 
   function setPausedExternal(paused: boolean): void {
@@ -1019,8 +1116,12 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
     if (!open) return;
     if (pausedExternal) {
       stopRaf();
-      stopLoopTimer();
+      clearLoopFadeAndTimer();
     } else if (playing) {
+      if (maxOffsetPx > 0 && offsetPx >= maxOffsetPx && loop) {
+        offsetPx = 0;
+        applyTransformAndProgress();
+      }
       scheduleTick();
     }
   }

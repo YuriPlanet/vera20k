@@ -7691,16 +7691,27 @@ describe('Frontend regression suite', () => {
       expect(app.state.topSection).toBe('replays');
       expect(app.state.subTab).toBe('replays');
 
-      // 2. Orbit View exposes #orbit-credits-btn and launches the credits roll cleanly
+      // 2. Orbit View exposes #orbit-credits-btn with proper aria-hidden toggling and #orbit-show-ui-btn exit
+      const orbitActions = document.getElementById('orbit-view-actions')!;
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('true');
       app.togglePlanetView();
       expect(app.state.planetView).toBe(true);
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('false');
       const orbitCreditsBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
       expect(orbitCreditsBtn).not.toBeNull();
       orbitCreditsBtn!.click();
       expect(app.creditsRollController.isOpen()).toBe(true);
-      app.closeCreditsRoll();
-      app.togglePlanetView();
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('true');
+
+      // Opening a modal (e.g. Command Palette) while credits are open closes credits cleanly first
+      app.openCommandPalette();
+      expect(app.creditsRollController.isOpen()).toBe(false);
+      app.closeModal();
+
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('false');
+      (document.getElementById('orbit-show-ui-btn') as HTMLButtonElement).click();
       expect(app.state.planetView).toBe(false);
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('true');
 
       // 3. Settings -> Launcher tab exposes #ln-open-credits-btn
       app.openAccountModal('launcher');
@@ -7709,6 +7720,13 @@ describe('Frontend regression suite', () => {
       settingsCreditsBtn!.click();
       expect(document.getElementById('modal-root')?.classList.contains('hidden')).toBe(true);
       expect(app.creditsRollController.isOpen()).toBe(true);
+
+      // syncMenuMusicState propagates music mute changes to open credits HUD
+      app.state.engine.menuMusicEnabled = false;
+      app.syncMenuMusicState();
+      expect(document.getElementById('credits-music-toggle')?.textContent).toContain('Play Score');
+      app.state.engine.menuMusicEnabled = true;
+      app.syncMenuMusicState();
       app.closeCreditsRoll();
 
       // 4. Command Palette includes the Orbital Credits Roll action
@@ -7717,6 +7735,26 @@ describe('Frontend regression suite', () => {
       const creditsCmd = cmdBtns.find((b) => b.textContent?.includes('Orbital Credits Roll'));
       expect(creditsCmd).toBeTruthy();
       creditsCmd!.click();
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      app.closeCreditsRoll();
+
+      // 5. Non-empty Watch Live still offers #watch-header-credits-btn
+      app.state.online.liveMatches = [
+        {
+          match_id: 'live-1',
+          name: 'Pro 1v1',
+          map_name: 'Heck Freeze Over',
+          players: ['Alpha', 'Beta'],
+          watchers: 2,
+          max_watchers: 16,
+          delay_seconds: 120,
+        } as any,
+      ];
+      app.setTopSection('multiplayer', 'watch');
+      expect(document.getElementById('watch-credits-showcase')).toBeNull();
+      const headerCreditsBtn = document.getElementById('watch-header-credits-btn') as HTMLButtonElement | null;
+      expect(headerCreditsBtn).not.toBeNull();
+      headerCreditsBtn!.click();
       expect(app.creditsRollController.isOpen()).toBe(true);
       app.closeCreditsRoll();
     } finally {

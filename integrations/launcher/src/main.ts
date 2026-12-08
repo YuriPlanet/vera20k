@@ -2341,6 +2341,7 @@ const creditsRollController = createCreditsRollController({
     const tracks = menuMusicController.getTracks();
     return {
       enabled,
+      awaitingGesture: menuMusicController.isAwaitingGesture(),
       trackTitle: track.title,
       trackArtist: track.artist || '',
       trackIndex: menuMusicController.getTrackIndex(),
@@ -2362,11 +2363,21 @@ const creditsRollController = createCreditsRollController({
       menuMusicController.unlockFromUserGesture();
     }
   },
+  onClose: () => {
+    syncOrbitViewActionsVisibility();
+  },
 });
+
+function syncOrbitViewActionsVisibility(): void {
+  const el = document.getElementById('orbit-view-actions');
+  if (!el) return;
+  const visible = state.planetView && !creditsRollController.isOpen();
+  el.setAttribute('aria-hidden', String(!visible));
+}
 
 function syncCreditsRollExternalPause(): void {
   const hidden = typeof document !== 'undefined' && Boolean(document.hidden);
-  creditsRollController.setPausedExternal(hidden || Boolean(state.engine.running));
+  creditsRollController.setPausedExternal(hidden);
 }
 
 function openCreditsRoll(): void {
@@ -2376,10 +2387,12 @@ function openCreditsRoll(): void {
   togglePlayersDrawer(false);
   syncCreditsRollExternalPause();
   creditsRollController.open();
+  syncOrbitViewActionsVisibility();
 }
 
 function closeCreditsRoll(): void {
   creditsRollController.close();
+  syncOrbitViewActionsVisibility();
 }
 
 function syncOpenSettingsMenuMusicUi(): void {
@@ -2476,6 +2489,7 @@ function syncMenuMusicState(fromUserGesture = false): void {
   );
   renderMenuMusicButton();
   syncOpenSettingsMenuMusicUi();
+  creditsRollController.syncMusicDisplay();
 }
 
 function setMenuMusicExtraTracks(enabled: boolean): void {
@@ -8564,7 +8578,6 @@ function handleEngineExit(ev: EngineExitEvent): void {
   const launchMeta = state.engine.lastLaunchMeta;
   syncEarthBackdropState();
   syncMenuMusicState();
-  syncCreditsRollExternalPause();
   const eu = tr().engineUi;
   const completed = [0, 10, 11, 12, 13].includes(ev.exitCode) && ev.result !== 'failed';
   let newlyUnlockedBadges: EvaluatedAchievement[] = [];
@@ -9510,6 +9523,7 @@ function togglePlanetView(): void {
     btn.classList.toggle('drawer-toggle-active', state.planetView);
   }
   renderLiveActivityHud();
+  syncOrbitViewActionsVisibility();
 }
 
 let langMenuCleanup: (() => void) | null = null;
@@ -9980,6 +9994,7 @@ function renderChrome(): void {
       if (state.planetView) togglePlanetView();
     };
   }
+  syncOrbitViewActionsVisibility();
 
   const topTabs = [
     { id: 'campaign', label: t.nav.campaign },
@@ -17538,6 +17553,9 @@ function createModalSession(): {
 
 function openModal(html: string): HTMLElement {
   closeLangMenu();
+  if (creditsRollController.isOpen()) {
+    closeCreditsRoll();
+  }
   activeModalCleanup?.();
   activeModalCleanup = null;
   modalGeneration += 1;
@@ -20852,9 +20870,6 @@ async function boot(): Promise<void> {
   wireStaticListeners();
   applyUiScale(state.engine.uiScale);
   renderAll();
-  if (urlView === 'credits') {
-    openCreditsRoll();
-  }
   if (state.engine.audioCuesEnabled && state.engine.uiClickSoundsEnabled) {
     uiClickSound.preload();
   }
@@ -20864,6 +20879,9 @@ async function boot(): Promise<void> {
 
   if (!isTauriRuntime()) {
     syncMenuMusicState();
+    if (urlView === 'credits') {
+      openCreditsRoll();
+    }
     return;
   }
 
@@ -20871,9 +20889,11 @@ async function boot(): Promise<void> {
   await onEngineStarted((runningState) => {
     state.engine.running = runningState;
     state.engine.handoffPhase = 'starting';
+    if (creditsRollController.isOpen()) {
+      closeCreditsRoll();
+    }
     syncEarthBackdropState();
     syncMenuMusicState();
-    syncCreditsRollExternalPause();
     renderAll();
   });
   await onEngineHandoff((handoff) => {
@@ -21012,6 +21032,13 @@ async function boot(): Promise<void> {
   } else {
     syncEarthBackdropState();
     syncMenuMusicState();
+  }
+
+  if (urlView === 'credits') {
+    openCreditsRoll();
+  } else if (creditsRollController.isOpen()) {
+    creditsRollController.refreshLocale();
+    creditsRollController.syncMusicDisplay();
   }
 
   const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);

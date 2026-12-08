@@ -1723,18 +1723,21 @@ html[lang="vi"] .top-nav-tab.top-nav-tab {
    ========================================================================= */
 #orbit-view-actions {
   position: fixed;
-  bottom: 1.5rem;
+  bottom: 3.75rem;
   left: 50%;
   transform: translateX(-50%) translateY(10px);
   z-index: 25;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 280ms ease, transform 280ms ease;
+  transition: opacity 280ms ease, transform 280ms ease, visibility 0s linear 280ms;
 }
 body.planet-view:not(.credits-roll-active) #orbit-view-actions {
   opacity: 0.92;
+  visibility: visible;
   transform: translateX(-50%) translateY(0);
   pointer-events: auto;
+  transition: opacity 280ms ease, transform 280ms ease, visibility 0s linear 0s;
 }
 body.planet-view:not(.credits-roll-active) #orbit-view-actions:hover {
   opacity: 1;
@@ -1748,8 +1751,9 @@ body.credits-roll-active #sub-bar,
 body.credits-roll-active #main-stage,
 body.credits-roll-active footer {
   opacity: 0 !important;
+  visibility: hidden !important;
   pointer-events: none !important;
-  transition: opacity 260ms ease;
+  transition: opacity 260ms ease, visibility 0s linear 260ms;
 }
 body.credits-roll-active #orbital-scrim {
   opacity: 0.25;
@@ -1758,7 +1762,7 @@ body.credits-roll-active #orbital-scrim {
 .credits-roll-overlay {
   position: fixed;
   inset: 0;
-  z-index: 45;
+  z-index: 35;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2032,12 +2036,11 @@ body.credits-roll-active #orbital-scrim {
 
 .credits-hud-bar {
   width: min(96vw, 980px);
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem 0.55rem;
   border-radius: 5px;
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.6rem;
+  flex-direction: column;
+  gap: 0.45rem;
   border: 1px solid rgba(92, 178, 255, 0.36);
   opacity: 0.88;
   transition: opacity 180ms ease;
@@ -2047,8 +2050,36 @@ body.credits-roll-active #orbital-scrim {
   opacity: 1;
 }
 
+.credits-hud-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.credits-hud-controls-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.credits-music-label {
+  flex: 0 1 auto;
+  max-width: min(40vw, 280px);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.6875rem;
+  color: #a8d6ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .credits-progress-track {
   position: relative;
+  flex: 1 1 auto;
+  min-width: 120px;
   height: 10px;
   border-radius: 999px;
   background: rgba(8, 24, 48, 0.9);
@@ -2056,6 +2087,11 @@ body.credits-roll-active #orbital-scrim {
   overflow: hidden;
   display: flex;
   align-items: center;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.credits-progress-track:focus-within {
+  border-color: #9ad8ff;
+  box-shadow: 0 0 0 2px rgba(124, 200, 255, 0.85);
 }
 
 .credits-progress-fill {

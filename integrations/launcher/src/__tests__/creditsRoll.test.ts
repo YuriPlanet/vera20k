@@ -267,6 +267,147 @@ describe('Orbital credits controller DOM lifecycle & controls', () => {
     expect(document.getElementById('credits-roll-overlay')).toBeNull();
   });
 
+  it('preserves play button child nodes across rAF frames, handles loop fade + mid-fade scrub, and stops at end when loop=false', () => {
+    vi.useFakeTimers();
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const ctrl = createCreditsRollController({
+      getLang: () => 'en',
+      getMusicState: () => musicState,
+      onToggleMusic: vi.fn(),
+      onNextTrack: vi.fn(),
+    });
+    ctrl.open();
+
+    const overlay = document.getElementById('credits-roll-overlay')!;
+    const viewport = overlay.querySelector('#credits-roll-viewport') as HTMLElement;
+    const track = overlay.querySelector('#credits-roll-track') as HTMLElement;
+    const playIconBefore = overlay.querySelector('#credits-play-icon')!;
+    const playLabelBefore = overlay.querySelector('#credits-play-label')!;
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 600 });
+    Object.defineProperty(track, 'scrollHeight', { configurable: true, value: 610 });
+
+    // Trigger two rAF frames to advance without replacing child spans
+    expect(rafQueue.length).toBeGreaterThan(0);
+    rafQueue.shift()!(1000);
+    rafQueue.shift()!(1050);
+    expect(overlay.querySelector('#credits-play-icon')).toBe(playIconBefore);
+    expect(overlay.querySelector('#credits-play-label')).toBe(playLabelBefore);
+    expect(ctrl.getState().offsetPx).toBeGreaterThan(0);
+
+    // Advance past the 10px end so loop=true enters fade pause
+    for (let i = 0; i < 10 && rafQueue.length > 0; i++) {
+      rafQueue.shift()!(1100 + i * 100);
+    }
+    expect(overlay.classList.contains('credits-looping-fade')).toBe(true);
+
+    // Scrubbing mid-fade cancels the fade, moves offset, and resumes ticking
+    ctrl.scrubToProgress(0.2);
+    expect(overlay.classList.contains('credits-looping-fade')).toBe(false);
+    expect(ctrl.getState().playing).toBe(true);
+    expect(rafQueue.length).toBeGreaterThan(0);
+
+    // Drive to end again and verify full loop timer resets to 0
+    for (let i = 0; i < 10 && rafQueue.length > 0; i++) {
+      rafQueue.shift()!(2500 + i * 100);
+    }
+    expect(overlay.classList.contains('credits-looping-fade')).toBe(true);
+    vi.advanceTimersByTime(1500);
+    expect(overlay.classList.contains('credits-looping-fade')).toBe(false);
+    expect(ctrl.getState().offsetPx).toBe(0);
+    expect(rafQueue.length).toBeGreaterThan(0);
+
+    // External pause during fade clears fade class cleanly
+    for (let i = 0; i < 10 && rafQueue.length > 0; i++) {
+      rafQueue.shift()!(5000 + i * 100);
+    }
+    expect(overlay.classList.contains('credits-looping-fade')).toBe(true);
+    ctrl.setPausedExternal(true);
+    expect(overlay.classList.contains('credits-looping-fade')).toBe(false);
+    ctrl.setPausedExternal(false);
+    expect(ctrl.getState().offsetPx).toBe(0);
+
+    // With loop=false, reaching end stops playback and updates Play button label
+    ctrl.toggleLoop();
+    expect(ctrl.getState().loop).toBe(false);
+    for (let i = 0; i < 10 && rafQueue.length > 0; i++) {
+      rafQueue.shift()!(7000 + i * 100);
+    }
+    expect(ctrl.getState().playing).toBe(false);
+    expect(overlay.querySelector('#credits-play-label')?.textContent).toBe('Play');
+
+    ctrl.close();
+    vi.useRealTimers();
+  });
+
+  it('handles slow multi-step pointer drags without toggling play, click-to-toggle, wheel, focus restoration, modifier keys, and awaiting-gesture music label', () => {
+    const triggerBtn = document.createElement('button');
+    triggerBtn.id = 'test-trigger-btn';
+    document.body.appendChild(triggerBtn);
+    triggerBtn.focus();
+
+    musicState = {
+      enabled: true,
+      awaitingGesture: true,
+      trackTitle: 'Claimed by the Void',
+      trackArtist: 'vitalezzz',
+      trackIndex: 0,
+      trackCount: 2,
+    };
+
+    const ctrl = createCreditsRollController({
+      getLang: () => 'en',
+      getMusicState: () => musicState,
+      onToggleMusic: vi.fn(),
+      onNextTrack: vi.fn(),
+    });
+    ctrl.open();
+
+    const overlay = document.getElementById('credits-roll-overlay')!;
+    const viewport = overlay.querySelector('#credits-roll-viewport') as HTMLElement;
+    const track = overlay.querySelector('#credits-roll-track') as HTMLElement;
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 600 });
+    Object.defineProperty(track, 'scrollHeight', { configurable: true, value: 2600 });
+
+    // Focus moved inside dialog; awaitingGesture shows Play Score
+    expect(document.activeElement).toBe(overlay.querySelector('#credits-play-toggle'));
+    expect(overlay.querySelector('#credits-music-toggle')?.textContent).toContain('Play Score');
+
+    // Slow 10-step drag of 2px/event (20px total) scrolls without toggling play/pause on release
+    viewport.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientY: 300 }));
+    for (let i = 1; i <= 10; i++) {
+      window.dispatchEvent(new PointerEvent('pointermove', { clientY: 300 - i * 2 }));
+    }
+    window.dispatchEvent(new PointerEvent('pointerup', { clientY: 280 }));
+    expect(ctrl.getState().offsetPx).toBeCloseTo(20, 1);
+    expect(ctrl.getState().playing).toBe(true);
+
+    // Pure click (0px drag) toggles play/pause
+    viewport.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientY: 200 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { clientY: 200 }));
+    expect(ctrl.getState().playing).toBe(false);
+
+    // Wheel scrolls forward
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, cancelable: true }));
+    expect(ctrl.getState().offsetPx).toBeGreaterThan(20);
+
+    // Modifier keys (Cmd+= / Ctrl+- / Ctrl+Space) must NOT alter speed or play state
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', metaKey: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', ctrlKey: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true }));
+    expect(ctrl.getState().speed).toBe(1);
+    expect(ctrl.getState().playing).toBe(false);
+
+    // Closing restores focus to the trigger button
+    ctrl.close();
+    expect(document.activeElement).toBe(triggerBtn);
+  });
+
   it('starts paused with reduced-motion notice when prefers-reduced-motion matches', () => {
     const origMatchMedia = window.matchMedia;
     vi.stubGlobal(
