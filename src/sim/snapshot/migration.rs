@@ -218,8 +218,7 @@ const EXTRA_UPGRADE_CRATES: u32 = 0xCC5E_136F;
 const PHOBOS_ATTACH_EFFECT: u32 = 0xE3A9_F9AE;
 
 // The combined writer stores AttachEffect instances beside Extra Upgrade Crates.
-// Its traced layout is filled in once the combined snapshot type is built.
-const PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES: u32 = 0;
+const PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES: u32 = 0xB868_EF26;
 
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
 const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
@@ -2012,7 +2011,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ALTERNATE_FLH
             | AUTO_DEATH_AND_PASSENGER_DELETION
             | PHOBOS_MOVE_TEAM_STATE
-            | UPGRADE_CRATE_LIMIT => &[],
+            | UPGRADE_CRATE_LIMIT
+            | EXTRA_UPGRADE_CRATES
+            | PHOBOS_ATTACH_EFFECT => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2046,7 +2047,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | AUTO_DEATH_AND_PASSENGER_DELETION
             | NPATCH_SIDE_FEATURES
             | PHOBOS_MOVE_TEAM_STATE
-            | UPGRADE_CRATE_LIMIT => &[],
+            | UPGRADE_CRATE_LIMIT
+            | EXTRA_UPGRADE_CRATES
+            | PHOBOS_ATTACH_EFFECT => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2289,10 +2292,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(
-            snapshot_layout(),
-            PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES
-        );
+        assert_eq!(snapshot_layout(), PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES);
     }
 
     #[test]
