@@ -1723,7 +1723,7 @@ impl ResolvedTerrainGrid {
     /// O(1) read of the maintained signed minimum cell level for hot per-entity
     /// queries (same bound checked by [`Self::level_span`]).
     #[inline]
-    pub(crate) fn level_span_min(&self) -> i8 {
+    pub fn level_span_min(&self) -> i8 {
         self.level_span.min
     }
 
