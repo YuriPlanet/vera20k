@@ -743,21 +743,6 @@ impl EntityStore {
         ))
     }
 
-    /// `stable_id`'s hot-column slot, entity and quiet mark in one lookup.
-    #[inline]
-    pub(crate) fn get_in_hot_slot_and_quiet(
-        &self,
-        stable_id: u64,
-    ) -> Option<(EntitySlot, &GameEntity, bool)> {
-        let slot = self.slot_entry(stable_id)?;
-        let idx = slot.index();
-        Some((
-            slot,
-            self.cols.entities[idx].as_deref()?,
-            self.cols.sleep[idx].marks & QUIET != 0,
-        ))
-    }
-
     /// Mark `stable_id` quiet until its next mutable hand-out.
     #[cfg(test)]
     pub(crate) fn set_quiet(&mut self, stable_id: u64) {

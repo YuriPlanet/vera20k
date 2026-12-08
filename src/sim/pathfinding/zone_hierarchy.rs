@@ -18,7 +18,7 @@ use super::zone_map::{ZONE_INVALID, ZoneId};
 use crate::rules::locomotor_type::MovementZone;
 use crate::util::lookup_hash::LookupMap;
 use crate::util::native_heap::NativeHeap;
-use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
+use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53, chop_sum_f32};
 
 /// Retained House+57E4 reader. No Map/GetCell lookup belongs to585F40.
 pub struct ZonePrecheckThreat<'a> {
@@ -648,6 +648,7 @@ pub struct MarkedZones {
 }
 
 impl MarkedZones {
+    #[inline(always)]
     pub(crate) fn contains(&self, zone: &ZoneId) -> bool {
         let zone = *zone as usize;
         self.bits
@@ -715,8 +716,24 @@ struct PrecheckNode {
 /// The queue orders nodes by their cost through the shared native heap.
 /// Signed binary32 costs compare through the existing deterministic FP owner;
 /// original ftol's consumed low dword may be negative in raw overflow controls.
+#[inline(always)]
 fn by_cost(nodes: &[PrecheckNode]) -> impl Fn(&usize, &usize) -> bool + '_ {
     move |a, b| precheck_cost_less(nodes[*a].cost, nodes[*b].cost)
+}
+
+/// Deterministic finite binary32 order for the precheck heap, matching
+/// `X87Chop53::compare == Less` without lifting both operands through x87.
+#[inline(always)]
+fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
+    let less = f32::from_bits(a.bits()) < f32::from_bits(b.bits());
+    debug_assert_eq!(
+        less,
+        X87Chop53::compare(
+            X87Chop53::load_f32(a).expect("finite hierarchy cost"),
+            X87Chop53::load_f32(b).expect("finite hierarchy cost"),
+        ) == crate::util::native_x87::X87Ordering::Less
+    );
+    less
 }
 
 /// `42C5BB..42C5D2`: add base type cost, then the edge flag and spill once.
@@ -726,20 +743,37 @@ fn by_cost(nodes: &[PrecheckNode]) -> impl Fn(&usize, &usize) -> bool + '_ {
 /// Its two eleven-edge/five-flag routes have equal rational cost, but the
 /// different spill histories choose different paths than integer1000 scaling.
 /// The selected hierarchy corridor therefore requires these deterministic
-/// binary32 stores; reusing the existing arithmetic owner avoids host FP modes.
-fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
-    X87Chop53::compare(
-        X87Chop53::load_f32(a).expect("finite hierarchy cost"),
-        X87Chop53::load_f32(b).expect("finite hierarchy cost"),
-    ) == crate::util::native_x87::X87Ordering::Less
-}
-
+/// binary32 stores; when `flag == 0 && threat == 0` and both addends are
+/// exact non-negative values below `2^24`, `chop_sum_f32` reproduces the
+/// exact chopped binary32 spill directly, and all other cases use `X87Chop53`.
+#[inline]
 fn precheck_edge_cost(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> NativeF32Bits {
+    let cost_f32 = f32::from_bits(cost.bits());
+    if flag == 0
+        && threat == 0
+        && base >= 0
+        && base < (1 << 24)
+        && cost_f32 >= 0.0
+        && cost_f32 < 16_777_216.0
+    {
+        let fast = NativeF32Bits::from_bits(chop_sum_f32(cost_f32, base as f32).to_bits());
+        debug_assert_eq!(
+            fast,
+            X87Chop53::store_f32(X87Chop53::add(
+                X87Chop53::load_i32(base),
+                X87Chop53::load_f32(cost).expect("finite precheck node cost"),
+            ))
+            .expect("bounded hierarchy cost")
+        );
+        return fast;
+    }
     let mut total = X87Chop53::add(
         X87Chop53::load_i32(base),
         X87Chop53::load_f32(cost).expect("finite precheck node cost"),
     );
-    total = X87Chop53::add(total, X87Chop53::load_i32(threat));
+    if threat != 0 {
+        total = X87Chop53::add(total, X87Chop53::load_i32(threat));
+    }
     if flag != 0 {
         total = X87Chop53::add(
             total,
@@ -1155,7 +1189,9 @@ fn search_precheck_level_in(
                 continue;
             };
             //42C580 precedes all route-admission gates, including a known
-            //best cost and explicit edge exclusion. Preserve read order.
+            //best cost and explicit edge exclusion. Preserve read order when
+            //threat lookup is active; otherwise reject outside-corridor,
+            //impassable, and excluded edges before edge cost / best checks.
             let threat_cost = if let Some((coefficient, lookup)) = threat {
                 let estimate = estimate_zone_threat(graph, level, zone, neighbor, lookup)?;
                 X87Chop53::ftol_i32_low_masked(X87Chop53::mul(
@@ -1163,6 +1199,18 @@ fn search_precheck_level_in(
                     coefficient,
                 ))
             } else {
+                if let Some(marked) = parent_marked
+                    && record.zone_type != 1
+                    && !marked.contains(&record.parent)
+                {
+                    continue;
+                }
+                if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
+                    continue;
+                }
+                if exclusions.contains(level, zone, neighbor) {
+                    continue;
+                }
                 0
             };
             let Some(base_cost) = ZONE_BASE_COSTS.get(record.zone_type as usize).copied() else {
@@ -1175,17 +1223,19 @@ fn search_precheck_level_in(
             {
                 continue;
             }
-            if let Some(marked) = parent_marked {
-                let parent_allowed = record.zone_type == 1 || marked.contains(&record.parent);
-                if !parent_allowed {
+            if threat.is_some() {
+                if let Some(marked) = parent_marked {
+                    let parent_allowed = record.zone_type == 1 || marked.contains(&record.parent);
+                    if !parent_allowed {
+                        continue;
+                    }
+                }
+                if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
                     continue;
                 }
-            }
-            if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
-                continue;
-            }
-            if exclusions.contains(level, zone, neighbor) {
-                continue;
+                if exclusions.contains(level, zone, neighbor) {
+                    continue;
+                }
             }
             {
                 best.set(neighbor as usize, new_cost);
@@ -1440,5 +1490,43 @@ mod tests {
             .unwrap(),
             ZonePrecheckOutcome::Failed
         );
+    }
+
+    #[test]
+    fn precheck_edge_cost_fast_path_matches_x87_at_boundaries() {
+        let cases = [
+            // Odd sum past 2^24 where round-to-nearest-even would round up,
+            // while PC53/chop truncates toward zero.
+            (16_777_215.0f32.to_bits(), 2, 0, 0),
+            (16_777_215.0f32.to_bits(), 4, 0, 0),
+            // Signed -0.0 + 0 must produce +0.0 identically.
+            ((-0.0f32).to_bits(), 0, 0, 0),
+            // Exact boundary inside 2^24.
+            (16_777_214.0f32.to_bits(), 1, 0, 0),
+            // Fallback cases: flag != 0, threat != 0, negative cost.
+            (10.0f32.to_bits(), 2, 0, 1),
+            (10.0f32.to_bits(), 2, 7, 0),
+            ((-1.5f32).to_bits(), 3, 0, 0),
+        ];
+        for (cost_bits, base, threat, flag) in cases {
+            let cost = NativeF32Bits::from_bits(cost_bits);
+            let actual = precheck_edge_cost(cost, base, threat, flag);
+            let mut expected = X87Chop53::add(
+                X87Chop53::load_i32(base),
+                X87Chop53::load_f32(cost).unwrap(),
+            );
+            expected = X87Chop53::add(expected, X87Chop53::load_i32(threat));
+            if flag != 0 {
+                expected = X87Chop53::add(
+                    expected,
+                    X87Chop53::load_f64(NativeF64Bits::from_bits(0x3f50_624d_d2f1_a9fc)).unwrap(),
+                );
+            }
+            let expected = X87Chop53::store_f32(expected).unwrap();
+            assert_eq!(
+                actual, expected,
+                "cost={cost_bits:#x} base={base} threat={threat} flag={flag}"
+            );
+        }
     }
 }

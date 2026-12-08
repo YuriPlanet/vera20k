@@ -47,7 +47,6 @@ use crate::sim::movement::path_batch::entry_facts;
 use crate::sim::movement::path_batch::take_batched_search;
 use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_path::infantry_stop_driver;
-use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -71,7 +70,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
-use crate::sim::world::cell_objects;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::foot_entry_receiver;
 use crate::sim::world::gated::DebugTools;
@@ -218,6 +216,33 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
             },
         )
     }
+
+    #[inline]
+    fn classify_interior_step(
+        &self,
+        from: NativeCellIdentity,
+        candidate: NativeCellIdentity,
+        _from_coord: (u16, u16),
+        _candidate_coord: (u16, u16),
+        direction: i32,
+        path_height: i32,
+    ) -> Result<u8, String> {
+        let receiver = self.receiver.as_ref().map_err(Clone::clone)?;
+        if let (Some(own_index), NativeCellIdentity::Real(index)) = (self.own_index, candidate)
+            && index == own_index
+        {
+            self.read_own_cell.set(true);
+        }
+        receiver.can_enter_step(
+            candidate,
+            InfantryEntryArgs {
+                direction,
+                height: path_height,
+                previous_cell: Some(from),
+            },
+            true,
+        )
+    }
     fn hierarchy_house_threat(&self, padded_index: i32) -> Result<i32, String> {
         self.receiver
             .as_ref()
@@ -349,22 +374,43 @@ pub(crate) fn astar_code2_chain(
     };
     let mut list = Some((cell, layer));
     for _ in 0..CODE2_CHAIN_MAX_HOPS {
-        let Some(object) = list.and_then(|(cell, layer)| {
-            cell_objects(occupancy, terrain_objects, cell, layer).find(|object| {
-                let mover = matches!(*object, CellObjectMember::Entity(id) if Some(id) == unlisted);
-                chain.shared &= !mover;
-                !mover
-            })
-        }) else {
+        let Some((cell, layer)) = list else {
             return clears(chain);
         };
-        // A terrain object is no Foot.
-        let CellObjectMember::Entity(id) = object else {
-            return Ok(chain);
+        let mut found_entity: Option<(Option<crate::sim::entity_store::EntitySlot>, u64)> = None;
+        if let Some(cell_occ) = occupancy.get(cell.0, cell.1) {
+            for occ in cell_occ.iter_layer(layer) {
+                // Native Ground cell-list order: non-building entities ->
+                // ground terrain objects -> building entities. A terrain
+                // object is no Foot and jams the chain before any trailing
+                // building is reached or recorded in `chain.named`.
+                if occ.is_building
+                    && layer == MovementLayer::Ground
+                    && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
+                {
+                    return Ok(chain);
+                }
+                if Some(occ.entity_id) == unlisted {
+                    chain.shared = false;
+                    continue;
+                }
+                found_entity = Some((occ.slot, occ.entity_id));
+                break;
+            }
+        }
+        let Some((slot_hint, id)) = found_entity else {
+            // No entity preceded it on the Ground layer; a terrain object is
+            // no Foot and jams the chain.
+            if layer == MovementLayer::Ground
+                && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
+            {
+                return Ok(chain);
+            }
+            return clears(chain);
         };
         chain.named |= Code2Chain::name_bit(id);
-        let foot = entities
-            .get(id)
+        let (_, foot) = entities
+            .get_with_slot_hint(slot_hint, id)
             .ok_or("a cell list names a retired object")?;
         if !foot.category().is_foot() {
             return Ok(chain);

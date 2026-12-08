@@ -599,7 +599,7 @@ pub(super) fn steady_candidate(
             EntityCategory::Unit | EntityCategory::Infantry
         )
         || entities.is_steady_at(slot)
-        || object_custom_sounds.contains_key(&id)
+        || (!object_custom_sounds.is_empty() && object_custom_sounds.contains_key(&id))
         || extension_ai_acts(entity, object, rules)
         || session.uses_local_player_shroud()
         || !session.rule_policy().allows_idle_object_sleep()
@@ -695,6 +695,19 @@ fn resting_candidate_at(
     rules: &RuleSet,
     speed: crate::sim::movement::SpeedRules<'_>,
 ) -> Option<RestMark> {
+    if let Some((ahead_slot, _)) = entities.live_slot_at(index + 4) {
+        let ahead_cat = entities.category_at(ahead_slot);
+        if matches!(ahead_cat, EntityCategory::Unit | EntityCategory::Infantry) {
+            let ahead_steady_done = entities.is_steady_at(ahead_slot)
+                || entities.is_steady_impossible_at(ahead_slot);
+            let ahead_quiet_done = ahead_cat != EntityCategory::Unit
+                || entities.is_quiet_at(ahead_slot)
+                || entities.is_quiet_impossible_at(ahead_slot);
+            if !ahead_steady_done || !ahead_quiet_done {
+                entities.warm_at_slot(ahead_slot);
+            }
+        }
+    }
     let (slot, id) = entities.live_slot_at(index)?;
     let category = entities.category_at(slot);
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
@@ -711,6 +724,23 @@ fn resting_candidate_at(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let (quiet, quiet_imp) = if quiet_done {
         (None, false)
+    } else if quiet_impossible(entity, object, rules) {
+        debug_assert!(
+            quiet_candidate(
+                entities,
+                slot,
+                entity,
+                object,
+                bombs,
+                idle_sleep,
+                session.binary_frame(),
+                id,
+                rules,
+                speed,
+            )
+            .is_none()
+        );
+        (None, true)
     } else {
         let q = quiet_candidate(
             entities,
@@ -724,11 +754,28 @@ fn resting_candidate_at(
             rules,
             speed,
         );
-        let qi = q.is_none() && quiet_impossible(entity, object, rules);
-        (q, qi)
+        (q, false)
     };
     let (steady, steady_imp) = if steady_done {
         (false, false)
+    } else if steady_impossible(entity, object, rules) {
+        debug_assert!(!steady_candidate(
+            hidden_occupation,
+            entities,
+            slot,
+            entity,
+            object,
+            bombs,
+            interner,
+            terrain_objects,
+            session,
+            object_custom_sounds,
+            idle_sleep,
+            terrain,
+            id,
+            rules,
+        ));
+        (false, true)
     } else {
         let s = steady_candidate(
             hidden_occupation,
@@ -746,8 +793,7 @@ fn resting_candidate_at(
             id,
             rules,
         );
-        let si = !s && steady_impossible(entity, object, rules);
-        (s, si)
+        (s, false)
     };
     (quiet.is_some() || steady || quiet_imp || steady_imp)
         .then_some((slot, id, quiet, steady, quiet_imp, steady_imp))

@@ -373,8 +373,23 @@ impl PassScans<'_> {
     ) -> Option<ScanAnswer> {
         // Only the Logic list's objects take a turn.
         let id = *logic.as_slice().get(index)?;
-        let (slot, entity, quiet) = entities.get_in_hot_slot_and_quiet(id)?;
+        let slot = entities.slot_of(id)?;
+        if entities
+            .sleeps_until_at(slot)
+            .is_some_and(|(wake_at, _)| self.now < wake_at)
+        {
+            return None;
+        }
         let passive_scan = entities.passive_scan_at(slot);
+        if !matches!(
+            entities.category_at(slot),
+            EntityCategory::Unit | EntityCategory::Infantry
+        ) && !passive_scan.timer().due(self.now)
+        {
+            return None;
+        }
+        let entity = entities.get_slot(slot)?;
+        let quiet = entities.is_quiet_at(slot);
         if !scan_may_be_due(entity, passive_scan, self.now) {
             return None;
         }
