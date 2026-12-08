@@ -19,6 +19,7 @@
     <string name="hud_infantry">Infanteri</string>
     <string name="hud_vehicles">Fordon</string>
     <string name="hud_aircraft">Flyg</string>
+    <string name="hud_naval">Flotta</string>
     <string name="hud_power_values">Kraft %1$d / %2$d</string>
     <string name="hud_empty">Inget tillgängligt</string>
     <string name="hud_ready">Klar</string>

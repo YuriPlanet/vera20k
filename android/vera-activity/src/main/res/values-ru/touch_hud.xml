@@ -19,6 +19,7 @@
     <string name="hud_infantry">Пехота</string>
     <string name="hud_vehicles">Техника</string>
     <string name="hud_aircraft">Авиация</string>
+    <string name="hud_naval">Флот</string>
     <string name="hud_power_values">Энергия %1$d / %2$d</string>
     <string name="hud_empty">Нет доступного</string>
     <string name="hud_ready">Готово</string>

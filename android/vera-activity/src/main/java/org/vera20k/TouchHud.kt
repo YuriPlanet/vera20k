@@ -51,6 +51,7 @@ internal class TouchHud(
     private var playing = false
     private var panel: Panel? = null
     private var activeTab = 0
+    private var tabCount = 4
     private var chatDialog: AlertDialog? = null
     private var hardwarePress = false
     private val cutout = Rect()
@@ -218,12 +219,16 @@ internal class TouchHud(
             R.drawable.ic_hud_defences,
             R.drawable.ic_hud_infantry,
             R.drawable.ic_hud_vehicles,
+            R.drawable.ic_hud_aircraft,
+            R.drawable.ic_hud_naval,
         ).forEachIndexed { index, icon ->
             val label = listOf(
                 R.string.hud_structures,
                 R.string.hud_defences,
                 R.string.hud_infantry,
                 R.string.hud_vehicles,
+                R.string.hud_aircraft,
+                R.string.hud_naval,
             )[index]
             val button = ImageView(context).apply {
                 setImageResource(icon)
@@ -237,6 +242,7 @@ internal class TouchHud(
                 imageTintList = ColorStateList.valueOf(TextColor)
                 contentDescription = hudContext.getString(label)
                 tooltipText = contentDescription
+                show(index < tabCount)
                 setOnClickListener {
                     activeTab = index
                     command("tab", "tab" to index)
@@ -381,6 +387,7 @@ internal class TouchHud(
             width - start - end,
             resources.configuration.fontScale,
             resources.displayMetrics.density,
+            tabCount,
         )
         place(top, Gravity.TOP or Gravity.RIGHT, right = end, top = upper)
         top.measure(
@@ -627,6 +634,17 @@ internal class TouchHud(
         units.show(!observer)
         powers.show(state.optJSONArray("supers").objects().isNotEmpty() && !observer)
         val displayed = panel?.takeIf { !observer && !aiming }
+        val nextTabs = if (state.optJSONArray("tabs")?.length() == 6) 6 else 4
+        if (nextTabs != tabCount) {
+            tabCount = nextTabs
+            if (activeTab >= tabCount) activeTab = 3
+            for (index in 0 until tabs.childCount) {
+                tabs.getChildAt(index).show(index < tabCount)
+            }
+            drawerRequiredWidth = 0
+            layoutTabs()
+            tabs.requestLayout()
+        }
         drawer.show(displayed != null)
         val lit = flashLit()
         lastFlashLit = lit
@@ -832,6 +850,8 @@ internal class TouchHud(
         if (panel == Panel.Build) {
             for (index in 0 until tabs.childCount) {
                 val tab = tabs.getChildAt(index)
+                tab.show(index < tabCount)
+                if (index >= tabCount) continue
                 tab.isEnabled = jsonTabs?.optJSONObject(index)?.optBoolean("disabled") != true
                 tab.alpha = if (tab.isEnabled) 1f else 0.4f
                 tab.background = hudBackground(if (index == activeTab) ActiveColor else PanelColor)
@@ -902,12 +922,12 @@ internal class TouchHud(
         }
     }
 
-    /** Four equal 44 dp icon tabs plus the drawer's 8 dp horizontal padding: constant 184 dp. */
+    /** Equal 44 dp icon tabs plus the drawer's 8 dp horizontal padding (184 dp for 4, 272 dp for 6). */
     private fun layoutTabs() {
         for (index in 0 until tabs.childCount) {
             (tabs.getChildAt(index).layoutParams as LinearLayout.LayoutParams).weight = 1f
         }
-        tabDesiredWidth = dp(184)
+        tabDesiredWidth = dp(drawerMinDp(tabCount))
     }
 
     private fun buildRows(): List<Row> = state.optJSONArray("items").objects()
@@ -1096,6 +1116,11 @@ internal class TouchHud(
         camera.release()
         panel = null
         activeTab = 0
+        tabCount = 4
+        for (index in 0 until tabs.childCount) {
+            tabs.getChildAt(index).show(index < tabCount)
+        }
+        layoutTabs()
         renderedPanel = null
         lastDrawerWire = ""
         lastDockWire = ""

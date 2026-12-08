@@ -409,7 +409,12 @@ fn apply(state: &mut AppState, command: Command) {
     use crate::app::input::dispatch::{dispatch_command_bar, dispatch_hud_hotkey};
     match command {
         Command::Tab { tab } => {
-            if let Some(tab) = SidebarTab::all().get(tab).copied() {
+            let selected = if state.settings.effective_six_tabs() {
+                SidebarTab::all_six().get(tab).copied()
+            } else {
+                SidebarTab::all().get(tab).copied()
+            };
+            if let Some(tab) = selected {
                 sidebar(state, SidebarAction::SelectTab(tab));
             }
         }
@@ -671,8 +676,9 @@ fn cameo_tab(state: &AppState, id: &str) -> Option<SidebarTab> {
         &state.match_state.sim_runtime,
     )?;
     let object = rules.object(id)?;
-    Some(SidebarTab::for_category(
+    Some(SidebarTab::for_category_in_mode(
         crate::sim::production::category_for_object(object),
+        state.settings.effective_six_tabs(),
     ))
 }
 
@@ -1624,12 +1630,32 @@ fn snapshot(state: &mut AppState) -> Value {
             "low": view.low_power,
         });
         out["observer"] = json!(view.observer.is_some());
-        out["tabs"] = Value::Array(
+        let six_tabs = state.settings.effective_six_tabs();
+        let tabs = if six_tabs && view.tabs.len() != 6 {
+            let active_tab = presentation.active_sidebar_tab;
+            let vehicle_disabled = view.tabs.get(3).is_none_or(|tab| tab.disabled);
+            SidebarTab::all_six()
+                .into_iter()
+                .enumerate()
+                .map(|(idx, tab)| {
+                    let disabled = if idx < 3 {
+                        view.tabs.get(idx).is_none_or(|t| t.disabled)
+                    } else {
+                        vehicle_disabled
+                            || !items.iter().any(|item| {
+                                item.get("tab").and_then(Value::as_u64) == Some(idx as u64)
+                            })
+                    };
+                    json!({ "active": tab == active_tab, "disabled": disabled })
+                })
+                .collect()
+        } else {
             view.tabs
                 .iter()
                 .map(|tab| json!({ "active": tab.active, "disabled": tab.disabled }))
-                .collect(),
-        );
+                .collect()
+        };
+        out["tabs"] = Value::Array(tabs);
     }
     if let Some(alert) = attack_fraction(state) {
         out["alert"] = json!(alert);
@@ -1828,6 +1854,7 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
         .sidebar_projection
         .model
         .apply_cameo_draw_state(&mut scratch, sim, frame, rules, owner, armed_building);
+    let six_tabs = state.settings.effective_six_tabs();
     let mut items = Vec::new();
     let mut supers = Vec::new();
     for item in &scratch.items {
@@ -1843,8 +1870,11 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
             continue;
         }
         let tab = rules.object(&item.type_id).map_or(0, |object| {
-            SidebarTab::for_category(crate::sim::production::category_for_object(object))
-                .tab_index()
+            SidebarTab::for_category_in_mode(
+                crate::sim::production::category_for_object(object),
+                six_tabs,
+            )
+            .tab_index()
         });
         items.push(json!({
             "tab": tab,

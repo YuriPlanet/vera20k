@@ -19,6 +19,7 @@
     <string name="hud_infantry">Piyade</string>
     <string name="hud_vehicles">Araç</string>
     <string name="hud_aircraft">Hava aracı</string>
+    <string name="hud_naval">Deniz</string>
     <string name="hud_power_values">Güç %1$d / %2$d</string>
     <string name="hud_empty">Kullanılabilir yok</string>
     <string name="hud_ready">Hazır</string>

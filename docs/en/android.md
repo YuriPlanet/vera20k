@@ -912,10 +912,11 @@ top-docked row; overlays that do not report rects (such as the browser touch
 HUD) fall back to a 52 dp bottom inset, and compact timer folding limits stay
 the same across platforms.
 
-The top bar, category dock, build tabs and the **Base**/**Alert** controls use 44 dp Material
-Symbols vector drawables (`ic_hud_*.xml`) tinted with the active faction
-palette while keeping localized accessibility labels (`contentDescription` and
-`tooltipText`). Credits and power sit in separate icon blocks (`ic_hud_money`
+The top bar, category dock and **Base**/**Alert** controls use 44 dp Material
+Symbols vector drawables, while the Build drawer's production tabs use 44 dp
+RA2-style filled vector drawables (`ic_hud_*.xml`), all tinted with the active
+faction palette while keeping localized accessibility labels
+(`contentDescription` and `tooltipText`). Credits and power sit in separate icon blocks (`ic_hud_money`
 for Allied, `ic_hud_ruble` for Soviet and Yuri, with locale-formatted credits;
 `ic_hud_power` with `out / drain`, switching to the warning colour when low),
 and **Repair** and **Sell** sit on the dock beside the category toggles. During
@@ -956,16 +957,21 @@ blinks; with Powers open, each ready superweapon row blinks.
 | Build tabs | `ic_hud_structures.xml` | Selects the Structures production tab (`tab: 0`); blinks when inactive with a ready structure. |
 | Build tabs | `ic_hud_defences.xml` | Selects the Defences production tab (`tab: 1`); blinks when inactive with a ready defence. |
 | Build tabs | `ic_hud_infantry.xml` | Selects the Infantry production tab (`tab: 2`). |
-| Build tabs | `ic_hud_vehicles.xml` | Selects the Vehicles / Naval / Air production tab (`tab: 3`, composite MD3-aligned icon). |
+| Build tabs | `ic_hud_vehicles.xml` | Selects the Vehicles production tab (`tab: 3`; includes Aircraft & Naval in 4-tab mode, Vehicles only in 6-tab mode). |
+| Build tabs | `ic_hud_aircraft.xml` | Selects the Aircraft production tab (`tab: 4`, shown when 6-tab mode is active). |
+| Build tabs | `ic_hud_naval.xml` | Selects the Naval production tab (`tab: 5`, shown when 6-tab mode is active). |
 
 `DrawerWidth.kt` (`drawerWidthPx`) sizes the drawer from the widest row title
-or detail seen so far in the match, bounded by a 184 dp minimum (the four 44 dp
-icon tabs plus padding) and a 240 dp soft cap scaled by `fontScale` and clamped
-to the safe width. The width grows monotonically so paging or unlocking items
-never makes the drawer jump narrower, and resets on match start, configuration
-change or language change; long row titles wrap up to two lines with balanced
-breaks and normal hyphenation instead of widening past the soft cap. All 48
-touch HUD strings (`touch_hud.xml`) ship in 13 locales (`en`, `zh-CN`, `zh-TW`,
+or detail seen so far in the match, bounded by a minimum of 184 dp in 4-tab
+mode (four 44 dp icon tabs plus padding) or 272 dp in experimental 6-tab mode
+(`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`, which switches the
+Build drawer live between 4 and 6 tabs) and a 240 dp soft cap scaled by
+`fontScale` and clamped to the safe width. The width grows monotonically so
+paging or unlocking items never makes the drawer jump narrower, and resets on
+match start, configuration change, tab-count change or language change; long
+row titles wrap up to two lines with balanced breaks and normal hyphenation
+instead of widening past the soft cap. All 49 touch HUD strings (`touch_hud.xml`)
+ship in 13 locales (`en`, `zh-CN`, `zh-TW`,
 `de`, `es`, `pt-BR`, `ru`, `ko`, `sv`, `tr`, `ar`, `th`, `vi`). Because the
 engine's language can differ from the system locale and change at runtime,
 `app::mobile_hud` publishes `"lang"` (`i18n::selected_language()`), and

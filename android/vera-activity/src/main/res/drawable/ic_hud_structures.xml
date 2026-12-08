@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Material Symbols Outlined, Apache License 2.0. -->
+<!-- RA2 Structures production tab icon (adapted from ra2-building.svg). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -8,6 +8,6 @@
     <group android:translateY="960">
         <path
             android:fillColor="#FFFFFFFF"
-            android:pathData="M240-200h120v-240h240v240h120v-360L480-740 240-560v360Zm-80 80v-480l320-240 320 240v480H520v-240h-80v240H160Zm320-350Z" />
+            android:pathData="M454.4 -819.2Q480 -840 505.6 -819.2L816 -562C838 -544 825.2 -510 796.8 -510H163.2C134.8 -510 122 -544 144 -562Z M280 -450H680C702 -450 720 -432 720 -410V-160C720 -138 702 -120 680 -120H280C258 -120 240 -138 240 -160V-410C240 -432 258 -450 280 -450Z" />
     </group>
 </vector>

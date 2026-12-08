@@ -19,6 +19,7 @@
     <string name="hud_infantry">Infantería</string>
     <string name="hud_vehicles">Vehículo</string>
     <string name="hud_aircraft">Avión</string>
+    <string name="hud_naval">Naval</string>
     <string name="hud_power_values">Energía %1$d / %2$d</string>
     <string name="hud_empty">Nada disponible</string>
     <string name="hud_ready">Listo</string>

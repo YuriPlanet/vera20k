@@ -19,6 +19,7 @@
     <string name="hud_infantry">مشاة</string>
     <string name="hud_vehicles">مركبات</string>
     <string name="hud_aircraft">طائرات</string>
+    <string name="hud_naval">السفن</string>
     <string name="hud_power_values">طاقة %1$d / %2$d</string>
     <string name="hud_empty">لا يوجد شيء متاح</string>
     <string name="hud_ready">جاهز</string>
