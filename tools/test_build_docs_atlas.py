@@ -85,6 +85,14 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertEqual(records["zh-CN/feature.md"]["support"], expected)
             self.assertEqual(records["en/feature.md"]["updated"], "2026-12-07")
             html = (atlas / "index.html").read_text(encoding="utf-8")
+            # A translation keeps the feature tag, but the support facet counts
+            # and filters canonical pages only; otherwise one feature appears
+            # once per language in the list.
+            self.assertIn("const supPool = ctx.filter(d => d.pillar !== 'i18n'", html)
+            self.assertIn(
+                "(S.supExt !== 'all' || S.supState !== 'all') && d.pillar === 'i18n'",
+                html,
+            )
             self.assertIn("function supportTagHtml", html)
             self.assertIn("data-sup-ext", html)
             self.assertIn("s-implemented", html)
