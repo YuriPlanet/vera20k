@@ -1007,6 +1007,7 @@ const state = {
       pingsConfirmed: boolean;
       mapPath: string | null;
       mapName: string;
+      backToRoom?: boolean;
     } | null,
     room: {
       inRoom: false,
@@ -4255,10 +4256,18 @@ async function sendGuestChoice(observer = false): Promise<void> {
   const r = state.activeRoom;
   const me = r.seats.find((s) => s.isMe);
   const row = me ? Math.max(0, r.seats.indexOf(me)) : 0;
-  // Unseated spectators requesting a seat or queue omit color/country so the host assigns a free color & default faction.
+  // Protocol v4 `choices` always requires all 6 fields of `SkirmishLocalSlot` (`validSlot`);
+  // unseated spectators requesting a seat or queue send random country/color so the host assigns a free color.
   const slot: Record<string, unknown> =
     !observer && !me
-      ? {}
+      ? {
+          color_index: 0,
+          color_random: true,
+          country: 0,
+          country_random: true,
+          start_position: 'Auto',
+          team: 'None',
+        }
       : {
           color_index: observer ? OBSERVER_COLOR_INDEX : me?.colorIdx ?? 2,
           color_random: observer ? false : Boolean(me?.colorRandom),
@@ -4832,6 +4841,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
   const mapMeta = (hostOpts.map_metadata || {}) as Record<string, unknown>;
   const mapName = String(mapMeta.display_name || mapText(state.activeRoom.mapId).name);
   if (rm.localMapPath) recordRecentMap(rm.localMapPath);
+  const backToRoom = !rm.isQuickMatch;
   if (matchId) {
     const usersArr = Array.isArray(payload.users) ? payload.users : [];
     state.online.resumableMatch = {
@@ -4842,6 +4852,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       pingsConfirmed: false,
       mapPath: rm.localMapPath,
       mapName,
+      backToRoom,
     };
   }
   showToast(
@@ -4863,7 +4874,8 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       state.user.activeMod,
       payload,
       hostOpts,
-      rm.localMapPath
+      rm.localMapPath,
+      backToRoom
     );
     showToast(
       L(
@@ -4934,7 +4946,8 @@ async function triggerResumeOnlineMatch(): Promise<void> {
       rmMatch.gameStarted,
       rmMatch.hostOptions,
       rmMatch.pings,
-      rmMatch.mapPath
+      rmMatch.mapPath,
+      rmMatch.backToRoom ?? !state.online.room.isQuickMatch
     );
     state.online.room.activeMatchId = rmMatch.matchId;
     showToast(
@@ -5559,6 +5572,7 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
             if (wasSeated) promoteRoomQueue();
           } else {
             let seat = state.activeRoom.seats.find((s) => s.name === from);
+            const newlySeated = !seat;
             if (!seat) {
               const openSlots = Math.max(
                 0,
@@ -5618,11 +5632,16 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
               const nextCountry = countryIndexToLabel(Number(slot.country ?? 0), Boolean(slot.country_random));
               seat.country = isCountryBannedInRoom(nextCountry) ? 'Random' : nextCountry;
             }
-            if (typeof slot.color_index === 'number') {
-              seat.colorIdx = getLobbyColor(slot.color_index).index;
-            }
-            if (slot.color_random !== undefined) {
-              seat.colorRandom = Boolean(slot.color_random);
+            if (newlySeated && Boolean(slot.color_random)) {
+              // Keep the free non-colliding color picked above when an unseated spectator claims a seat.
+              seat.colorRandom = false;
+            } else {
+              if (typeof slot.color_index === 'number') {
+                seat.colorIdx = getLobbyColor(slot.color_index).index;
+              }
+              if (slot.color_random !== undefined) {
+                seat.colorRandom = Boolean(slot.color_random);
+              }
             }
             if (slot.start_position !== undefined) {
               const startObj = slot.start_position as Record<string, unknown> | string | undefined;
@@ -8824,7 +8843,7 @@ function handleEngineExit(ev: EngineExitEvent): void {
     openEnhancedExitDiagModal(ev, getPostMatchContext());
   }
   renderAll();
-  if (state.online.room.activeMatchId) {
+  if (!ev.watch && state.online.room.activeMatchId) {
     state.online.room.activeMatchId = null;
     const cleanlyFinished =
       ev.result === 'won' ||
@@ -8833,6 +8852,16 @@ function handleEngineExit(ev: EngineExitEvent): void {
       (ev.result === 'quit' && ev.exitCode === 0);
     if (cleanlyFinished) {
       state.online.resumableMatch = null;
+      // Quick Match rooms never reopen after a match; exit cleanly back to the public lobby.
+      if (state.online.room.inRoom && state.online.room.isQuickMatch) {
+        clearLiveRoomState();
+        renderAll();
+        if (state.online.connected) {
+          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+            .then((r) => applyLobbyEvents(r))
+            .catch(() => {});
+        }
+      }
     } else if (state.online.resumableMatch) {
       showToast(
         L(
@@ -9872,7 +9901,26 @@ function toggleLangMenu(): void {
   };
 }
 
+function maybeEndLobbyVisit(): void {
+  if (
+    isTauriRuntime() &&
+    state.online.connected &&
+    state.online.room.inRoom &&
+    state.online.room.visitingLobby &&
+    state.online.features.includes('visit_lobby')
+  ) {
+    state.online.room.visitingLobby = false;
+    void sendLobbyCommand('end_visit', {})
+      .then((ev) => applyLobbyEvents(ev))
+      .catch(() => {});
+  }
+}
+
 function maybeVisitLobbyIfSeated(targetSub: string): void {
+  if (targetSub === 'room') {
+    maybeEndLobbyVisit();
+    return;
+  }
   if (
     targetSub === 'lobbies' &&
     isTauriRuntime() &&
@@ -9915,6 +9963,7 @@ function openActiveRoom(): void {
     return;
   }
   if (state.planetView) togglePlanetView();
+  maybeEndLobbyVisit();
   state.topSection = 'multiplayer';
   state.subTab = 'room';
   state.chatChannel = 'room';

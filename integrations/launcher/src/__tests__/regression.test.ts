@@ -854,6 +854,13 @@ describe('Frontend regression suite', () => {
     expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
     app.setTopSection('multiplayer', 'lobbies');
     expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('visit_lobby', {});
+
+    // Returning to the room while actively visiting dispatches end_visit and clears visitingLobby
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.visitingLobby = true;
+    app.openActiveRoom();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
+    expect(app.state.online.room.visitingLobby).toBe(false);
   });
 
   it('switches Control Center tabs cleanly without duplicate IDs and applies EngineSettings & Launcher presets', async () => {
@@ -2997,8 +3004,104 @@ describe('Frontend regression suite', () => {
       expect.any(Object),
       expect.any(Object),
       [24, 38],
-      '/maps/heck.map'
+      '/maps/heck.map',
+      true
     );
+
+    // Custom room game_started passes backToRoom=true and stays in room after clean finish (for room_reopened);
+    // Quick Match game_started passes backToRoom=false and returns to Lob_41_2 after clean finish.
+    mocks.launchOnlineMatch.mockClear();
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.inRoom = true;
+    app.state.online.room.channelName = 'Custom Rematch Room';
+    app.state.online.room.isQuickMatch = false;
+    app.state.online.room.localMapPath = '/maps/heck.map';
+    app.state.online.room.hostOptions = { map_metadata: { display_name: 'Heck Freezes Over' } };
+    app.applyLobbyEvents({
+      cursor: 910,
+      events: [
+        {
+          sequence: 910,
+          kind: 'game_started',
+          payload: {
+            match_id: '22222222-2222-3333-4444-555555555555',
+            users: [{ name: 'Halvor' }, { name: 'Kironix' }],
+          },
+        },
+      ],
+    });
+    await flushAsync();
+    expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+      '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      '/Games/RA2YR',
+      null,
+      expect.objectContaining({ match_id: '22222222-2222-3333-4444-555555555555' }),
+      expect.any(Object),
+      '/maps/heck.map',
+      true
+    );
+    expect(app.state.online.resumableMatch?.backToRoom).toBe(true);
+    app.handleEngineExit({
+      pid: 7778,
+      mode: 'online',
+      label: 'Online: Heck Freezes Over',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 120,
+      frames: 3600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    expect(app.state.online.room.inRoom).toBe(true);
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    app.state.online.room.isQuickMatch = true;
+    app.applyLobbyEvents({
+      cursor: 911,
+      events: [
+        {
+          sequence: 911,
+          kind: 'game_started',
+          payload: {
+            match_id: '33333333-2222-3333-4444-555555555555',
+            users: [{ name: 'Halvor' }, { name: 'Kironix' }],
+          },
+        },
+      ],
+    });
+    await flushAsync();
+    expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+      '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      '/Games/RA2YR',
+      null,
+      expect.objectContaining({ match_id: '33333333-2222-3333-4444-555555555555' }),
+      expect.any(Object),
+      '/maps/heck.map',
+      false
+    );
+    expect(app.state.online.resumableMatch?.backToRoom).toBe(false);
+    app.handleEngineExit({
+      pid: 7779,
+      mode: 'online',
+      label: 'Online: Heck Freezes Over',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 120,
+      frames: 3600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.room.inRoom).toBe(false);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
 
     // Sign-out clears stale resumableMatch cleanly
     await app.performSignOut();
@@ -4046,23 +4149,55 @@ describe('Frontend regression suite', () => {
     app.state.activeRoom.spectatorQueue = [];
     app.state.online.room.isHost = false;
     mocks.sendLobbyCommand.mockClear();
-    app.toggleRoomJoinQueue(); // Join queue -> observer: false, slot: {}
-    expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', { row: 0, slot: {}, observer: false });
+    app.toggleRoomJoinQueue(); // Join queue -> observer: false with full validSlot
+    expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', {
+      row: 0,
+      slot: {
+        color_index: 0,
+        color_random: true,
+        country: 0,
+        country_random: true,
+        start_position: 'Auto',
+        team: 'None',
+      },
+      observer: false,
+    });
     expect(app.state.activeRoom.spectatorQueue).toEqual(['Halvor']);
     app.toggleRoomJoinQueue(); // Leave queue -> observer: true
     expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', expect.objectContaining({ observer: true }));
     expect(app.state.activeRoom.spectatorQueue).toEqual([]);
 
-    // Host receiving empty-slot spectator claim preserves free color instead of forcing color 2
+    // Host receiving spectator seat claim with valid random slot keeps a free non-colliding color
+    // even when Host already holds color_index 0.
     app.state.online.room.isHost = true;
     app.state.activeRoom.maxUsers = 4;
+    app.state.activeRoom.seats[0].colorIdx = 0;
     app.applyLobbyEvents({
       cursor: 9200,
-      events: [{ sequence: 9200, kind: 'choices', payload: { from: 'Halvor', observer: false, slot: {} } }],
+      events: [
+        {
+          sequence: 9200,
+          kind: 'choices',
+          payload: {
+            from: 'Halvor',
+            observer: false,
+            slot: {
+              color_index: 0,
+              color_random: true,
+              country: 0,
+              country_random: true,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+      ],
     });
     const seatedHalvor = app.state.activeRoom.seats.find((s) => s.name === 'Halvor')!;
     expect(seatedHalvor).toBeDefined();
-    expect(seatedHalvor.colorIdx).not.toBe(2); // Host has color 2 -> no collision!
+    expect(seatedHalvor.colorIdx).not.toBe(0);
+    expect(seatedHalvor.colorIdx).not.toBe(1);
+    expect(seatedHalvor.colorRandom).toBe(false);
     expect(seatedHalvor.country).toBe('Random');
 
     // buildHostOptionsPayload omits any stale non-observer name from opts.queue

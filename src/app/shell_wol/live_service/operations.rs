@@ -333,7 +333,9 @@ impl LiveService {
         self.relay_renewal_due = None;
         self.relay_lapses_at = None;
         let payload = self.finish_payload(&match_id, now);
-        self.back_to_room = false;
+        if !self.spawned {
+            self.back_to_room = false;
+        }
         self.network_quality = None;
         self.finish_result = None;
         self.finish_winners = None;

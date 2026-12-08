@@ -239,6 +239,9 @@ pub(crate) struct RelaySpawn {
     /// `[Relay] Cursor`: where the launcher's reading of its session's
     /// events ended; this game reads the events after it. 0 without it.
     pub(crate) cursor: u64,
+    /// `[Relay] BackToRoom`: whether `finish` asks the lobby to return this
+    /// player to their game room for a rematch (`back_to_room: true`).
+    pub(crate) back_to_room: bool,
     /// `[Relay] Room` (docs/en/spawn.md "Online rooms"): the room this
     /// match plays, whose mode settings, options and seats
     /// [`SpawnRequest::read`] put in the session.
@@ -266,6 +269,7 @@ impl std::fmt::Debug for RelaySpawn {
             .field("admission_timeout", &self.admission_timeout)
             .field("resume", &self.resume)
             .field("cursor", &self.cursor)
+            .field("back_to_room", &self.back_to_room)
             .field(
                 "room",
                 &self
@@ -1360,6 +1364,10 @@ fn transport(
                 !relay.is_present("ResumePings") && !relay.is_present("ResumeCursor"),
                 "[Relay] ResumePings and ResumeCursor cannot go with a watch ticket"
             );
+            ensure!(
+                !relay.is_present("BackToRoom"),
+                "[Relay] BackToRoom cannot go with a watch ticket"
+            );
             // The lobby's watch decoder checks the ticket's and certificate's
             // match and the key widths; a watch ticket names no source.
             crate::app::shell_wol::decode_external_watch_grant(
@@ -1428,6 +1436,7 @@ fn transport(
         } else {
             0
         };
+        let back_to_room = boolean(relay, "BackToRoom", false)?;
         return Ok(SpawnTransport::Relay(RelaySpawn {
             address,
             match_id,
@@ -1444,6 +1453,7 @@ fn transport(
             admission_timeout: crate::util::time::Duration::from_secs(admission_timeout as u64),
             resume,
             cursor,
+            back_to_room,
             room: None,
         }));
     }

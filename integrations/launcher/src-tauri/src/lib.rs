@@ -693,6 +693,7 @@ async fn lobby_launch_online_match(
     game_started: Value,
     host_options: Value,
     map_path: Option<String>,
+    back_to_room: Option<bool>,
 ) -> Result<LaunchResponse, String> {
     lobby
         .launch_online_match(
@@ -704,6 +705,7 @@ async fn lobby_launch_online_match(
             &game_started,
             &host_options,
             map_path.as_deref(),
+            back_to_room,
         )
         .await
 }
@@ -722,6 +724,7 @@ async fn lobby_resume_online_match(
     host_options: Value,
     pings: Vec<u32>,
     map_path: Option<String>,
+    back_to_room: Option<bool>,
 ) -> Result<LaunchResponse, String> {
     lobby
         .resume_online_match(
@@ -735,6 +738,7 @@ async fn lobby_resume_online_match(
             &host_options,
             &pings,
             map_path.as_deref(),
+            back_to_room,
         )
         .await
 }

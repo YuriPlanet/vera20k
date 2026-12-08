@@ -353,3 +353,29 @@ fn a_launchers_game_finishes_again_without_what_the_lobby_refuses() {
         )
     );
 }
+
+#[test]
+fn a_launchers_game_with_back_to_room_keeps_back_to_room_across_retry() {
+    let (mut service, _input, _output) = control_service(Some("m"));
+    service.spawned = true;
+    service.back_to_room = true;
+    service.finish_result = Some("won");
+    service.finish_opponents_left = false;
+    let now = Instant::now();
+    service.begin_finish(now);
+    let finish = service.finishing.as_ref().expect("a finish");
+    let id = finish.request_id;
+    assert_eq!(
+        finish.payload,
+        json!({"match_id": "m", "back_to_room": true, "result": "won", "opponents_left": false})
+    );
+    assert!(!service.finish_failed(id, http::CommandFailure::Rejected(0x8000_4005), now));
+    assert_eq!(
+        service.finishing.as_ref().expect("retried finish").payload,
+        json!({"match_id": "m", "back_to_room": true, "result": "won"})
+    );
+    assert!(
+        service.back_to_room,
+        "spawned service keeps back_to_room so poll_spawned_exit never sends leave after finish"
+    );
+}

@@ -1428,7 +1428,9 @@ impl super::WolVisit {
             return;
         }
         if let Some(service) = self.live_service.as_mut() {
-            service.back_to_room = back_to_room;
+            if !service.spawned {
+                service.back_to_room = back_to_room;
+            }
             service.match_returned(report, now);
         } else if !self.requests.contains(&WolServiceRequest::MatchReturned) {
             //poll holds the SAME service across HTTP callbacks. Loading abort

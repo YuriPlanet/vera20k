@@ -566,6 +566,7 @@ pub(crate) fn begin_spawned_match(
     }
     let mut service = LiveService::open(Some(&relay.service_url))?;
     service.spawned = true;
+    service.back_to_room = relay.back_to_room;
     service.relay_timeout = relay.admission_timeout;
     service.player_id = relay.player_id;
     let (mut resume_pings, resume_cursor) = relay.resume.map_or((None, None), |resume| {
@@ -720,7 +721,7 @@ pub(super) fn poll_spawned_exit(
             service.finish_result = Some(result.as_str());
             service.finish_opponents_left = opponents_left;
             service.begin_finish(now);
-        } else {
+        } else if !service.back_to_room {
             service.begin_leave(now);
         }
     }
