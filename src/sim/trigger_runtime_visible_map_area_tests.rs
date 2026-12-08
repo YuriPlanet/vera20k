@@ -54,7 +54,7 @@ fn trigger_action_40_normalizes_and_refreshes_authority_same_frame() {
     let mut terrain = flat_trigger_playfield_terrain(100, 100);
     terrain.recalc_playfield_attributes(initial_bounds);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.resolved_terrain = Some(terrain);
     rebuild_zone_grid(
         sim.playfield_bounds(),
         &mut sim.map.zone_grid,
@@ -175,7 +175,7 @@ fn action40_growth_fixture() -> (Simulation, Vec<(u16, u16)>) {
         .collect();
     sim.fog.set_width_for_test(100);
     sim.fog.set_height_for_test(100);
-    *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(100, 100));
+    sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(100, 100));
     (sim, added)
 }
 

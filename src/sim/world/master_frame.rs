@@ -325,7 +325,7 @@ impl Simulation {
         self.apply_debug_tools(rules);
         let mut inputs = FrameInputs::new(rules, overlay_registry, tick_ms, effects.reborrow());
         // A failed earlier frame never reached collection; drop its value.
-        *self.frame_sync_checksum = None;
+        self.frame_sync_checksum = None;
         self.combat_light_requests.discard();
         self.screen_shake_updates.discard();
         // The wrapping native frame counter is committed LATE (the tail's
@@ -681,7 +681,7 @@ impl Simulation {
                     self.advance_live_object_pass(rules, overlay_registry, effects)?;
                 frame.ownership_changed |= object_pass.ownership_changed();
                 inputs.tube_turns = object_pass.tube_turns;
-                frame.spawned_entities |= std::mem::take(&mut *self.mission_spawned_entities);
+                frame.spawned_entities |= std::mem::take(&mut self.mission_spawned_entities);
                 frame.destroyed_structure |= object_pass.destroyed_structure;
                 frame.bridge_state_changed |= object_pass.bridge_state_changed;
                 // Gate Open runs in Building Mission AI; factory clearance
@@ -1058,7 +1058,7 @@ impl Simulation {
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
             generated,
         );
         if self.trigger_movie_waiting() {
@@ -1098,7 +1098,7 @@ impl Simulation {
         // VERA appends money, health and trigger terms to the native fold.
         if self.session.execution_topology().command_queue_route() == CommandQueueRoute::Multiplayer
         {
-            *self.frame_sync_checksum = Some(FrameSyncChecksum {
+            self.frame_sync_checksum = Some(FrameSyncChecksum {
                 frame: self.session.binary_frame(),
                 checksum: compute_multiplayer_frame_checksum(
                     &self.substrate.logic,
@@ -1121,7 +1121,7 @@ impl Simulation {
             });
         }
 
-        let context = if let Some(sync) = &*self.frame_sync_checksum {
+        let context = if let Some(sync) = &self.frame_sync_checksum {
             let checksum = sync.checksum.as_ref().map_err(|error| {
                 FrameAdvanceError::new(
                     self.session.tick(),
@@ -1168,14 +1168,14 @@ impl Simulation {
                     &mut self.local_commands,
                     &self.dispatch_reserved_slots,
                     &mut self.frame_command_admissions,
-                    *self.replaying_recorded_commands,
+                    self.replaying_recorded_commands,
                 ),
             ) {
                 Ok(pass) => pass,
                 Err(NetworkCommandError::Interrupted(reason)) => {
                     frame
                         .commands
-                        .extend(std::mem::take(&mut *self.frame_command_admissions));
+                        .extend(std::mem::take(&mut self.frame_command_admissions));
                     return Ok(FrameTailResult::Interrupted(reason));
                 }
                 Err(error) => {
@@ -1193,7 +1193,7 @@ impl Simulation {
         if pass == Some(NetworkQueuePass::Waiting) {
             frame
                 .commands
-                .extend(std::mem::take(&mut *self.frame_command_admissions));
+                .extend(std::mem::take(&mut self.frame_command_admissions));
             return Ok(FrameTailResult::Waiting(context.expect("network context")));
         }
 
@@ -1207,7 +1207,7 @@ impl Simulation {
                 &mut self.local_commands,
                 &self.dispatch_reserved_slots,
                 &mut self.frame_command_admissions,
-                *self.replaying_recorded_commands,
+                self.replaying_recorded_commands,
             );
         }
 
@@ -1266,8 +1266,8 @@ impl Simulation {
         }
         frame
             .commands
-            .extend(std::mem::take(&mut *self.frame_command_admissions));
-        *self.replaying_recorded_commands = false;
+            .extend(std::mem::take(&mut self.frame_command_admissions));
+        self.replaying_recorded_commands = false;
         if failure.is_some() {
             //64CCEB's modal precedes Queue_AI clearing GameActive648266.
             //No retirement, staged MegaMission execution or frame commit yet.
@@ -1304,7 +1304,7 @@ impl Simulation {
         // Main_Tick returns immediately on a terminal result. The wrapping
         // frame commit, pacing tail, and pending-delete drain are all skipped
         // on that same terminating call.
-        if termination_frame_requested(&self.session, *self.quit_requested, *self.connection_lost) {
+        if termination_frame_requested(&self.session, self.quit_requested, self.connection_lost) {
             return FrameTailResult::Complete(false);
         }
 
@@ -1772,7 +1772,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
         if !matches!(
-            *self.frame_continuation,
+            self.frame_continuation,
             Some(FrameContinuation::Checksum(_) | FrameContinuation::Interrupted(_))
         ) {
             return Err(FrameAdvanceError::new(
@@ -1868,7 +1868,7 @@ impl Simulation {
         let result = match result {
             Ok(result) => result,
             Err(error) => {
-                *self.frame_continuation = Some(FrameContinuation::Waiting(pending));
+                self.frame_continuation = Some(FrameContinuation::Waiting(pending));
                 return Err(error);
             }
         };
@@ -1999,7 +1999,7 @@ impl Simulation {
             .any(|effect| matches!(effect, TriggerEffect::BridgeStateChanged));
         // An owner change outside the object pass (a MindControl shot)
         // reaches the tick's report too.
-        frame.ownership_changed |= std::mem::take(&mut *self.ownership_changed_since_output);
+        frame.ownership_changed |= std::mem::take(&mut self.ownership_changed_since_output);
         let frame_committed = if let FrameTailResult::Complete(committed) = result {
             committed
         } else {
@@ -2017,7 +2017,7 @@ impl Simulation {
             let trigger_movie_waiting = matches!(result, FrameTailResult::TriggerMovie(_));
             let (network_failure, network_waiting, outcome_waiting) = match result {
                 FrameTailResult::Checksum(failure) => {
-                    *self.frame_continuation =
+                    self.frame_continuation =
                         Some(FrameContinuation::Checksum(NetworkFailureContinuation {
                             failure,
                             tick_ms,
@@ -2026,7 +2026,7 @@ impl Simulation {
                     (Some(failure), false, false)
                 }
                 FrameTailResult::Waiting(context) => {
-                    *self.frame_continuation =
+                    self.frame_continuation =
                         Some(FrameContinuation::Waiting(NetworkWaitContinuation {
                             context,
                             tick_ms,
@@ -2035,7 +2035,7 @@ impl Simulation {
                     (None, true, false)
                 }
                 FrameTailResult::Interrupted(interruption) => {
-                    *self.frame_continuation = Some(FrameContinuation::Interrupted(
+                    self.frame_continuation = Some(FrameContinuation::Interrupted(
                         NetworkInterruptionContinuation {
                             interruption,
                             tick_ms,
@@ -2045,7 +2045,7 @@ impl Simulation {
                     (None, false, false)
                 }
                 FrameTailResult::OutcomeWait(cursor) => {
-                    *self.frame_continuation =
+                    self.frame_continuation =
                         Some(FrameContinuation::Outcome(HouseOutcomeContinuation {
                             cursor,
                             tick_ms,
@@ -2054,7 +2054,7 @@ impl Simulation {
                     (None, false, true)
                 }
                 FrameTailResult::TriggerMovie(resume) => {
-                    *self.frame_continuation = Some(FrameContinuation::TriggerMovie(
+                    self.frame_continuation = Some(FrameContinuation::TriggerMovie(
                         super::TriggerMovieContinuation {
                             resume,
                             tick_ms,
@@ -2107,7 +2107,7 @@ impl Simulation {
                 }
             };
         }
-        spawned_entities |= std::mem::take(&mut *self.mission_spawned_entities);
+        spawned_entities |= std::mem::take(&mut self.mission_spawned_entities);
         bridge_state_changed |= self
             .trigger_effects
             .iter()
@@ -2117,7 +2117,7 @@ impl Simulation {
         let navigation = self.navigation_requests.take();
         bridge_state_changed |= navigation.bridges;
         destroyed_structure |= navigation.structures;
-        *self.frame_overlay_updates = finalize_frame_overlays_and_navigation(
+        self.frame_overlay_updates = finalize_frame_overlays_and_navigation(
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
@@ -2230,7 +2230,7 @@ impl Simulation {
                 .record_with_particles(phases, total, particles);
         }
         // Resuming a suspended frame can transfer ownership in its remaining tail.
-        ownership_changed |= std::mem::take(&mut *self.ownership_changed_since_output);
+        ownership_changed |= std::mem::take(&mut self.ownership_changed_since_output);
         MasterFrameOutput {
             network_failure: None,
             network_waiting: false,

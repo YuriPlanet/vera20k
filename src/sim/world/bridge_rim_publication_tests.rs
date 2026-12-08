@@ -123,8 +123,8 @@ fn stock_world(rules: &RuleSet, input: &Value) -> Simulation {
         &mut sim.map.ice_cracks,
         terrain,
     );
-    *sim.map.bridge_state = Some(state);
-    *sim.map.overlay_grid = Some(grid);
+    sim.map.bridge_state = Some(state);
+    sim.map.overlay_grid = Some(grid);
     sim
 }
 
@@ -366,8 +366,8 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
         }
     }
     assert_eq!(
-        *sim.map.dynamic_terrain_cells,
-        *restored.map.dynamic_terrain_cells
+        sim.map.dynamic_terrain_cells,
+        restored.map.dynamic_terrain_cells
     );
     assert!(
         restored

@@ -803,12 +803,12 @@ mod tests {
             let input = &row["input"];
             let terrain = native::terrain(input);
             let mut sim = Simulation::new();
-            *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
-            *sim.map.resolved_terrain = Some(terrain);
+            sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+            sim.map.resolved_terrain = Some(terrain);
             sim.substrate
                 .entities
                 .insert(native::candidate(input, 1, "MINER"));
-            *sim.interner = crate::sim::intern::test_interner();
+            sim.interner = crate::sim::intern::test_interner();
             let reach = harvest_reach(
                 &sim.substrate.entities,
                 &sim.interner,

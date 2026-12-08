@@ -1292,7 +1292,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             self.object_placement_scope.depth(),
-            *self.buildup_bypass,
+            self.buildup_bypass,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
@@ -4308,7 +4308,7 @@ impl Simulation {
             new_sid,
             rules,
         );
-        *self.mission_spawned_entities = true;
+        self.mission_spawned_entities = true;
         if recalc_context.is_some() {
             // The new Building's committed north-west anchor is the native
             // `+0x9C/+0xA0` source. This bounded write order is load-bearing:

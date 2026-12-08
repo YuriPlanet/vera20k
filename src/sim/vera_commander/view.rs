@@ -313,8 +313,8 @@ impl View {
         multi_tactics: bool,
         memory: Option<&Memory>,
     ) -> Option<Self> {
-        let interner = &*sim.interner;
-        let houses = &*sim.houses;
+        let interner = &sim.interner;
+        let houses = &sim.houses;
         let house = houses.get(&owner)?;
         let relations = Relations::new(sim, owner);
         // Heights above the ground, read without touching the map's shared

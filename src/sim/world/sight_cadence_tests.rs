@@ -233,7 +233,7 @@ fn exact_zero_sight_gate_differs_from_empty_walk_and_override() {
     .unwrap();
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    *sim.fog = vision::FogState::new(32, 32);
+    sim.fog = vision::FogState::new(32, 32);
     let owner = sim.intern("Americans");
     sim.houses
         .register(crate::sim::house_state::HouseState::new(
@@ -1073,7 +1073,7 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
             }
             // Derive the LOS cache through its actual existing terrain reader.
             // Full Rust map vs sparse native crop is bounded to these receivers.
-            *sim.map.path_grid = Some(std::sync::Arc::new(
+            sim.map.path_grid = Some(std::sync::Arc::new(
                 PathGrid::from_resolved_terrain_with_bridges(
                     terrain,
                     sim.map.overlay_grid.as_ref(),
@@ -1330,7 +1330,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
             "dummy_prior": vision::discovery_corpus()["cache_controls"]["topology"]["dummy_prior"],
         });
         let (fog, _) = vision::native_map_cell_fixture(&topology, viewer);
-        *sim.fog = fog;
+        sim.fog = fog;
         let actual_xyz = {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
                 sim.map.resolved_terrain.as_ref().unwrap(),
@@ -1548,7 +1548,7 @@ fn an_infantry_corpse_keeps_its_sight_until_its_uninit() {
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    *sim.fog = vision::FogState::new(32, 32);
+    sim.fog = vision::FogState::new(32, 32);
     let owner = sim.intern("Americans");
     sim.houses
         .register(crate::sim::house_state::HouseState::new(
@@ -1605,7 +1605,7 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
     let Some((mut sim, rules, _)) = retail_arena() else {
         return;
     };
-    *sim.fog = vision::FogState::new(32, 32);
+    sim.fog = vision::FogState::new(32, 32);
     let owner = sim.intern("Americans");
     let id = sim
         .spawn_object("MTNK", "Americans", 12, 16, 0, &rules)
@@ -1618,7 +1618,7 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
     for y in 0..32 {
         terrain.cell_mut_for_test(15, y).unwrap().level = 8;
     }
-    *sim.map.path_grid = None;
+    sim.map.path_grid = None;
     sim.reveal_entity_with_context(id, UninitContext::new(&rules));
     assert!(!sim.substrate.entities.get(id).unwrap().lifecycle.in_limbo());
     let early = sim.fog.sight_admission(id, owner).unwrap().cells.clone();
@@ -1678,7 +1678,7 @@ fn an_owner_change_moves_the_sight_to_the_new_owner_within_the_call() {
     let Some((mut sim, rules, _)) = retail_arena() else {
         return;
     };
-    *sim.fog = vision::FogState::new(32, 32);
+    sim.fog = vision::FogState::new(32, 32);
     let americans = sim.intern("Americans");
     let russians = add_computer_house(&mut sim, "Russians");
     let id = sim
@@ -1709,7 +1709,7 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
     let Some((mut sim, rules, _)) = retail_arena() else {
         return;
     };
-    *sim.fog = vision::FogState::new(32, 32);
+    sim.fog = vision::FogState::new(32, 32);
     let americans = sim.intern("Americans");
     let russians = add_computer_house(&mut sim, "Russians");
     // Can_Ally refuses an alliance that leaves no live enemy.
@@ -1931,7 +1931,7 @@ fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     sim.session.set_current_house_for_test(Some(americans));
-    *sim.fog = vision::FogState::new(32, 32);
+    sim.fog = vision::FogState::new(32, 32);
     let russians = add_computer_house(&mut sim, "Russians");
     add_computer_house(&mut sim, "Confederation");
 
@@ -2079,7 +2079,7 @@ fn a_tank_promoted_into_the_playfield_reveals_at_its_next_arrival() {
     let Some((mut sim, rules, grid)) = retail_arena() else {
         return;
     };
-    *sim.fog = vision::FogState::new(32, 32);
+    sim.fog = vision::FogState::new(32, 32);
     let owner = sim.intern("Americans");
     let id = sim
         .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)

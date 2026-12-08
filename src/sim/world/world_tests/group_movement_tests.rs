@@ -32,15 +32,15 @@ fn stacking_world(size: u16) -> Option<(Simulation, RuleSet, PathGrid)> {
 /// to keep the fixtures focused on movement admission.
 fn stacking_navigation_world(rules: RuleSet, size: u16) -> (Simulation, RuleSet, PathGrid) {
     let mut sim = Simulation::new();
-    *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
+    sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
         base: i32::from(size),
         off_fc: -256,
         off_100: -256,
         off_104: 512,
         off_108: 512,
     });
-    *sim.playfield_size_height = Some(i32::from(size));
-    *sim.map.resolved_terrain = Some(gsi_04_10_clear_terrain(size, size));
+    sim.playfield_size_height = Some(i32::from(size));
+    sim.map.resolved_terrain = Some(gsi_04_10_clear_terrain(size, size));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,

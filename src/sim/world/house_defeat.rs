@@ -255,7 +255,7 @@ impl Simulation {
             &self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
             generated,
         );
     }

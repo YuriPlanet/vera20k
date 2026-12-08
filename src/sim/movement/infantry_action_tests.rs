@@ -609,7 +609,7 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
         let input = &row["input"];
         let name = format!("Teleport row {index} {input}");
         let mut sim = Simulation::with_seed(31);
-        *sim.map.resolved_terrain = Some(
+        sim.map.resolved_terrain = Some(
             crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(
                 32,
                 32,
@@ -762,7 +762,10 @@ fn finished_loop(doing: i32, prone: bool, fear: u16) -> Option<(Simulation, Rule
     let infantry = entity.infantry.as_mut().unwrap();
     infantry.set_is_prone_for_test(prone);
     infantry.set_fear_level_for_test(fear);
-    entity.mission_leaf.set_infantry_doing_verified(doing).ok()?;
+    entity
+        .mission_leaf
+        .set_infantry_doing_verified(doing)
+        .ok()?;
     entity.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
         7,
         0,
@@ -842,7 +845,10 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
             }
         }
     }
-    assert!(refused >= 4 && started >= 20, "{refused} refused, {started} started");
+    assert!(
+        refused >= 4 && started >= 20,
+        "{refused} refused, {started} started"
+    );
 }
 
 /// [`forced_do_action_refused`] answers as `Do_Action` acts on the moving
@@ -884,7 +890,8 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
                         requested,
                     );
                     let before = sim.state_hash();
-                    let case = format!("Doing {doing}, asked {requested}, prone {prone}, fear {fear}");
+                    let case =
+                        format!("Doing {doing}, asked {requested}, prone {prone}, fear {fear}");
                     let taken_now = sim
                         .infantry_do_action(id, requested, true, &rules)
                         .unwrap_or_else(|error| panic!("{case}: {error}"));

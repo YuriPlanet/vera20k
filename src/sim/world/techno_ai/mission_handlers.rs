@@ -1909,7 +1909,7 @@ pub(crate) fn enter_idle_mode(
             &mut sim.substrate.entities,
             &sim.interner,
             sim.object_placement_scope.depth(),
-            *sim.buildup_bypass,
+            sim.buildup_bypass,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
@@ -1967,7 +1967,7 @@ pub(crate) fn techno_unlimbo_idle_mode(
                 &mut sim.substrate.entities,
                 &sim.interner,
                 sim.object_placement_scope.depth(),
-                *sim.buildup_bypass,
+                sim.buildup_bypass,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
@@ -4066,7 +4066,7 @@ mod guard_rearm_tests {
                     .collect(),
             );
             sim.substrate.entities.insert(entity);
-            *sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+            sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
                 row["rng_before_hex"].as_str().unwrap(),
             );
             let main = sim.main_rng.state();

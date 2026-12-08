@@ -49,7 +49,7 @@ fn refinery_with_slaves(count: usize) -> SlaveScene {
             [18, 14, 0, 0, 5], [17, 12, 0, 0, 5], [18, 12, 0, 0, 5],
         ],
     }));
-    *s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+    s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
     s
 }
 
@@ -269,7 +269,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         &s.scene.sim.local_commands,
         &s.scene.sim.dispatch_reserved_slots,
         &mut s.scene.sim.frame_command_admissions,
-        *s.scene.sim.replaying_recorded_commands,
+        s.scene.sim.replaying_recorded_commands,
         CommandEnvelope::new(russians, tick + 1, move_order),
     );
     let doing = |s: &SlaveScene, id: u64| {
@@ -469,7 +469,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        std::mem::take(&mut *sim.mission_spawned_entities),
+        std::mem::take(&mut sim.mission_spawned_entities),
         "converted"
     );
     constructed(&sim, &mut expected);
@@ -606,7 +606,7 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        std::mem::take(&mut *sim.mission_spawned_entities),
+        std::mem::take(&mut sim.mission_spawned_entities),
         "converted"
     );
     let miner = sim
@@ -649,8 +649,8 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             "ore": if ore { serde_json::json!([[17,13,0,0,5],[24,13,0,0,5]]) }
                 else { serde_json::json!([[17,13,0,0,5]]) },
         }));
-        *s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
-        *s.scene.sim.input_delay_ticks = 0;
+        s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+        s.scene.sim.input_delay_ticks = 0;
         s.scene
             .rules
             .set_buildup_control_for_test("YAREFN", [0, 17, 3]);
@@ -701,7 +701,7 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
                 &s.scene.sim.local_commands,
                 &s.scene.sim.dispatch_reserved_slots,
                 &mut s.scene.sim.frame_command_admissions,
-                *s.scene.sim.replaying_recorded_commands,
+                s.scene.sim.replaying_recorded_commands,
                 CommandEnvelope::new(owner, execute, command),
             );
         }
@@ -858,7 +858,7 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
                 );
             },
         );
-        *s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+        s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
         s.scene.sim.session.game_options_mut_for_test().short_game = false;
         let russians = s.scene.sim.interner.intern("Russians");
         s.scene

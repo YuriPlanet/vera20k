@@ -75,10 +75,10 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
                 .collect(),
         ),
     );
-    *sim.playfield_bounds = Some(
+    sim.playfield_bounds = Some(
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(32, -32, -32, 64, 64),
     );
-    *sim.playfield_size_height = Some(32);
+    sim.playfield_size_height = Some(32);
     // Reveal preceded map installation in relocating_owner. Finish the same
     // Techno threat/Foot neighbor producers as the existing object-turn fixture.
     spatial_threat_after_unlimbo(
@@ -450,7 +450,7 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
 
     // Native load resets the Scenario stream; keep that independent policy
     // equal while checking the repaired target and its next flight step.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let saved = GameSnapshot::save(&sim, 0, 0, "teleport-target", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     retain_process_state_for_load(
@@ -462,7 +462,7 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
         &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
-    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
+    restored.map.resolved_terrain = sim.map.resolved_terrain.clone();
     restored.restore_after_snapshot_load().unwrap();
     // Bullet Load46AE9C..46AEB0 deliberately restarts the arm timer at zero.
     // Canonicalize that existing load policy before comparing continuation.

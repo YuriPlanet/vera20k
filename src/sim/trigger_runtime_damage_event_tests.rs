@@ -104,10 +104,9 @@ fn timer(value: &Value) -> CdTimer {
 }
 
 fn install_rng_boundary(sim: &mut Simulation, states: &Value) {
-    *sim.scenario_rng =
-        SimRng::from_native_state_hex_for_test(states["scenario"].as_str().unwrap());
-    *sim.main_rng = SimRng::from_native_state_hex_for_test(states["main"].as_str().unwrap());
-    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(states["mapgen"].as_str().unwrap());
+    sim.scenario_rng = SimRng::from_native_state_hex_for_test(states["scenario"].as_str().unwrap());
+    sim.main_rng = SimRng::from_native_state_hex_for_test(states["main"].as_str().unwrap());
+    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(states["mapgen"].as_str().unwrap());
 }
 
 fn rng_states(sim: &Simulation) -> Value {
@@ -307,7 +306,7 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
     let tag = sim.trigger_runtime.attachments[&TagAttachment::Object(aircraft)];
     sim.trigger_runtime.dispatch_trace.clear();
     sim.clear_lifecycle_test_events_for_test();
-    *sim.scenario_rng = SimRng::new(5);
+    sim.scenario_rng = SimRng::new(5);
     let (_, draws) = crate::sim::rng::trace_draws(|| {
         crate::sim::aircraft::enter_idle_mode_for(
             &mut sim,

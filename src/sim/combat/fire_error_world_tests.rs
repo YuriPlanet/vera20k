@@ -64,7 +64,7 @@ fn bridge_row_terrain() -> crate::map::resolved_terrain::ResolvedTerrainGrid {
 
 fn bridge_scene(firer: &str) -> crate::sim::world::Simulation {
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.map.resolved_terrain = Some(bridge_row_terrain());
+    sim.map.resolved_terrain = Some(bridge_row_terrain());
     spawn(
         &mut sim.substrate.entities,
         1,
@@ -82,7 +82,7 @@ fn bridge_scene(firer: &str) -> crate::sim::world::Simulation {
         (12, 10),
     );
     // After the spawns: `test_default` interns their names.
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     sim
 }
 
@@ -124,7 +124,7 @@ fn a_mapless_fire_gate_takes_the_shared_range_answer() {
         );
     }
     // After the spawns: `test_default` interns their names.
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     assert!(sim.map.resolved_terrain.is_none());
     let error = |firer: u64, kind: &str, target: u64| {
         crate::sim::combat::fire_error_world::FireSubject {
@@ -188,7 +188,7 @@ fn a_tethered_low_balloon_is_illegal_to_fire_at() {
         "Soviet",
         (7, 5),
     );
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     let error = |sim: &crate::sim::world::Simulation| {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
@@ -261,7 +261,7 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
     rider.health.set_for_test(100);
     rider.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(rider);
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     let error = |sim: &crate::sim::world::Simulation| {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
@@ -342,7 +342,7 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
         .collect();
     let terrain = crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(16, 16, cells);
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.resolved_terrain = Some(terrain);
     spawn(
         &mut sim.substrate.entities,
         1,
@@ -359,7 +359,7 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
         "Soviet",
         (9, 10),
     );
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     let error = |firer: u64, kind: &str| {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
@@ -419,7 +419,7 @@ fn npatch_a_crashing_firer_or_target_is_illegal() {
         "Americans",
         (6, 5),
     );
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     let error = |rules: &RuleSet, sim: &crate::sim::world::Simulation| {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
@@ -497,7 +497,7 @@ fn npatch_a_submerged_unit_refuses_a_shore_tree() {
         .map(|(rx, ry)| crate::map::resolved_terrain::test_flat_cell(rx, ry))
         .collect();
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.map.resolved_terrain =
+    sim.map.resolved_terrain =
         Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(16, 16, cells));
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     spawn(
@@ -519,7 +519,7 @@ fn npatch_a_submerged_unit_refuses_a_shore_tree() {
         false,
     );
     let tree = sim.terrain_objects.cell_index()[&(12, 10)];
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     let error = |rules: &RuleSet, sim: &crate::sim::world::Simulation| {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,

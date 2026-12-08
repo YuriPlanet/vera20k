@@ -244,8 +244,8 @@ fn test_destroyed_bridge_arms_fall_over_water_below() {
     let mut sim = Simulation::new();
     let (resolved, bridge_state) = structural_bridge_for_fallout(0, true);
     install_rectangular_test_playfield(&mut sim, resolved.width(), resolved.height());
-    *sim.map.resolved_terrain = Some(resolved.clone());
-    *sim.map.bridge_state = Some(bridge_state);
+    sim.map.resolved_terrain = Some(resolved.clone());
+    sim.map.bridge_state = Some(bridge_state);
 
     sim.spawn_from_map_with_resolved(
         &[MapEntity {
@@ -302,8 +302,8 @@ fn test_bridge_collapse_kills_ground_unit_under_destroyed_cell() {
     let mut sim = Simulation::new();
     let (resolved, bridge_state) = structural_bridge_for_fallout(0, false);
     install_rectangular_test_playfield(&mut sim, resolved.width(), resolved.height());
-    *sim.map.resolved_terrain = Some(resolved.clone());
-    *sim.map.bridge_state = Some(bridge_state);
+    sim.map.resolved_terrain = Some(resolved.clone());
+    sim.map.bridge_state = Some(bridge_state);
 
     // Spawn at (5, 5), then explicitly model the native lower object-list
     // occupant below the structural bridge deck. Constructor admission rightly
@@ -425,7 +425,7 @@ fn concrete_damage_fixture(
         let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let index = terrain.index(x, y).unwrap();
         terrain
-            .recalc_resident_bridge_cell(index, empty, -1, &registry, *sim.playfield_bounds)
+            .recalc_resident_bridge_cell(index, empty, -1, &registry, sim.playfield_bounds)
             .unwrap();
         let cell = terrain.cell(x, y).unwrap();
         assert_eq!(cell.final_tile_index, 0);
@@ -447,7 +447,7 @@ fn concrete_damage_fixture(
         let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let index = terrain.index(x, y).unwrap();
         let outcome = terrain
-            .recalc_resident_bridge_cell(index, finalized, -1, &registry, *sim.playfield_bounds)
+            .recalc_resident_bridge_cell(index, finalized, -1, &registry, sim.playfield_bounds)
             .unwrap();
         sim.map
             .overlay_grid
@@ -455,7 +455,7 @@ fn concrete_damage_fixture(
             .unwrap()
             .write_finalized_map_cell(x, y, outcome.finalized);
     }
-    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         sim.map.resolved_terrain.as_ref().unwrap(),
         true,
         strength,
@@ -524,9 +524,9 @@ fn assert_concrete_damage_result(sim: &Simulation, native: &serde_json::Value) {
 fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
     let mut sim = Simulation::new();
     let (resolved, bridge_state, overlays) = structural_bridge_for_damage_dispatch();
-    *sim.map.resolved_terrain = Some(resolved);
-    *sim.map.bridge_state = Some(bridge_state);
-    *sim.map.overlay_grid = Some(overlays);
+    sim.map.resolved_terrain = Some(resolved);
+    sim.map.bridge_state = Some(bridge_state);
+    sim.map.overlay_grid = Some(overlays);
     crate::sim::arena_fixture::supply_native_map(&mut sim);
 
     // This navigation fixture supplies a foundation at the native (0,0)

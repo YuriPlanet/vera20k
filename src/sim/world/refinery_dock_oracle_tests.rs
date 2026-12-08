@@ -438,14 +438,14 @@ pub(super) fn world_with(
     let mut sim = Simulation::with_seed(31);
     intern_rule_type_ids(&mut sim.interner, rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-    *sim.playfield_bounds = Some(bounds);
-    *sim.playfield_size_height = Some(32);
+    sim.playfield_bounds = Some(bounds);
+    sim.playfield_size_height = Some(32);
     sim.session.set_map_width_for_test(33);
     sim.session.set_map_height_for_test(33);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
-    *sim.map.bridge_state = Some(bridges);
-    *sim.map.zone_grid = Some(zones.into());
-    *sim.map.path_grid = Some(Arc::new(path));
+    sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
+    sim.map.bridge_state = Some(bridges);
+    sim.map.zone_grid = Some(zones.into());
+    sim.map.path_grid = Some(Arc::new(path));
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
         &mut sim.houses,

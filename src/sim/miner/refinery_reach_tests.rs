@@ -21,7 +21,7 @@ fn pick(water: impl IntoIterator<Item = (u16, u16)>) -> Option<(Option<u64>, u64
     let far = spawn(&mut sim, &rules, "NAREFN", "Russians", 4, 24);
     let miner = spawn(&mut sim, &rules, "HARV", "Russians", 14, 12);
     crate::sim::arena_fixture::flood(&mut sim, &rules, 40, water);
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
     for y in 11..=13 {
         for x in 13..=15 {
             place_tiberium_on_map(&mut sim, (x, y), ResourceType::Ore, 5);
@@ -194,7 +194,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
         off_104: 2000,
         off_108: 2000,
     }));
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
     let near = spawn(&mut sim, &rules, "NAREFN", "Americans", 20, 20);
     let far = spawn(&mut sim, &rules, "NAREFN", "Americans", 196, 196);
     let pad = crate::sim::radio::receive::dock_pad_cell(20, 20);
@@ -295,7 +295,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
         off_104: 2000,
         off_108: 2000,
     }));
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
     let near = spawn(&mut sim, &rules, "NAREFN", "Americans", 20, 20);
     let _far = spawn(&mut sim, &rules, "NAREFN", "Americans", 196, 196);
     let pad = crate::sim::radio::receive::dock_pad_cell(20, 20);

@@ -298,7 +298,7 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
     let before = &row["before"];
     let rules = native_deploy_rules(input);
     let mut sim = Simulation::with_seed(31);
-    *sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
+    sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
     sim.session
         .set_binary_frame_for_test(input["now"].as_i64().unwrap_or(100) as u32);
     sim.session.game_options_mut_for_test().game_speed =
@@ -325,7 +325,7 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
         0,
         0,
     );
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         crate::map::resolved_terrain::test_tiberium_cell(x, y)
     }));
     let id = spawn_infantry(

@@ -1640,10 +1640,10 @@ SpreadPercentage=.06
         );
 
         let mut sim = Simulation::new();
-        *sim.map.overlay_grid = Some(grid);
+        sim.map.overlay_grid = Some(grid);
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // packed-overlay persistence on that same post-load cursor.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let expected_hash = sim.state_hash();
         let bytes = GameSnapshot::save(&sim, 0, 0, "gsi_04_09_packed.map", 0);
         let restored = GameSnapshot::load(&bytes)
@@ -1663,7 +1663,7 @@ SpreadPercentage=.06
         }
 
         let mut raw_changed = restored;
-        *raw_changed.map.overlay_grid = Some(build_grid(0xA6));
+        raw_changed.map.overlay_grid = Some(build_grid(0xA6));
         assert_ne!(
             raw_changed.state_hash(),
             expected_hash,

@@ -601,7 +601,7 @@ fn phobos_attack_naval_targeting_skips_a_cloaked_submarine() {
             .spawn_object("SUB", "Americans", 26, 24, 64, rules)
             .expect("submarine on water");
         let owner = sim.substrate.entities.get(hunter).unwrap().owner();
-        *sim.fog = crate::sim::vision::FogState::new(48, 48);
+        sim.fog = crate::sim::vision::FogState::new(48, 48);
         {
             let entity = sim.substrate.entities.get_mut(submarine).unwrap();
             entity.set_cloak_for_test(Some(Box::new(

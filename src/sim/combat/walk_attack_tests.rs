@@ -143,7 +143,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
     }
     // The order reads the canonical grid, so publish the closed one for the
     // command and restore the open one for the object turn.
-    *sim.map.path_grid = Some(std::sync::Arc::new(closed_grid));
+    sim.map.path_grid = Some(std::sync::Arc::new(closed_grid));
     assert!(
         (sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),
@@ -159,7 +159,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
         ))
         .is_ok()
     );
-    *sim.map.path_grid = Some(open_grid.clone());
+    sim.map.path_grid = Some(open_grid.clone());
     let e = sim.substrate.entities.get(actor).unwrap();
     assert!(e.navigation.path_replay().remaining_directions().is_empty());
     assert_eq!(

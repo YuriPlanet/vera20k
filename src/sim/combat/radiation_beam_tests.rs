@@ -110,7 +110,7 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
     );
 
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xC30C_1E60);
-    *sim.fog = FogState::new(32, 32);
+    sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
     intern_rule_type_ids(&mut sim.interner, rules);
@@ -330,7 +330,7 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
     assert_eq!(warhead.cell_spread_f64, 10.0);
 
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xC29D_E500);
-    *sim.fog = FogState::new(32, 32);
+    sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
     intern_rule_type_ids(&mut sim.interner, rules);
@@ -423,7 +423,7 @@ fn native_eruption_births_and_main_draws_match_the_original() {
             cell_mut.slope_type = cell["slope"].as_u64().unwrap() as u8;
         }
         let source = place_native_actor(&mut sim, rules, "DESO", "Americans", &input["source"]);
-        *sim.main_rng =
+        sim.main_rng =
             SimRng::from_native_state_hex_for_test(row["main_rng_before"].as_str().unwrap());
         sim.lifecycle_outputs.clear_for_test();
         super::radiation_beam::erupted(

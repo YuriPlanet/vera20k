@@ -220,7 +220,7 @@ fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() 
         wave,
     );
     sim.active_wave_links.link(firer_id, wave_id);
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0x45_4d_50_54_59);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0x45_4d_50_54_59);
     let expected_rng = sim.scenario_rng.logical_state();
 
     assert!(sim.object_ai_visit_one(wave_id, Some(&rules), &mut ObjectAiCtx::default()));
@@ -513,7 +513,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
     }
     let mut terrain = ResolvedTerrainGrid::from_cells(6, 4, cells);
     terrain.test_install_destroyable_cliff_catalog(100);
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.resolved_terrain = Some(terrain);
     let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(6, 4);
     overlay.place_overlay(
         4,
@@ -521,7 +521,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
         registry.id_for_name("WALLX").expect("wall overlay"),
         0,
     );
-    *sim.map.overlay_grid = Some(overlay);
+    sim.map.overlay_grid = Some(overlay);
 
     let wave_id = sim.substrate.allocate_stable_id();
     let mut wave = Wave::new_owned(
@@ -547,7 +547,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
         wave,
     );
 
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0x57_41_4c_4c);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0x57_41_4c_4c);
     let mut expected = sim.scenario_rng.clone();
     // Ares WaveClass_DamageCell_Wall (1005D7A0, hook 0x75F46E) leaves the
     // wall to a `Wall=yes` warhead; WH is not one, so no wall roll.
@@ -616,10 +616,10 @@ fn assert_direct_fatal_death_weapon_starts_crater(bridge: bool) {
             cells.push(cell);
         }
     }
-    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(10, 10, cells));
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(10, 10));
-    *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
-    *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(10, 10, cells));
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(10, 10));
+    sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
+    sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
     let victim_id = sim.substrate.allocate_stable_id();
     insert_entity(&mut sim, victim_id, EntityCategory::Unit);
     let victim = sim.substrate.entities.get_mut(victim_id).unwrap();

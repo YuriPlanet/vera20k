@@ -115,7 +115,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
         TargetKind::Cell(x, y) => TargetKind::Cell(x, y),
     }));
     sim.substrate.entities.insert(source);
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 3);
     set_logic_order_for_test(
         &mut sim.substrate,

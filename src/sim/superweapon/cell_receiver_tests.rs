@@ -78,7 +78,7 @@ fn fixture_with_art(extra: &str, art: Option<&IniFile>) -> (Simulation, RuleSet)
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 50_000, 10));
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(16, 16, |x, y| {
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(16, 16, |x, y| {
         test_terrain_cell(x, y)
     }));
     sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
@@ -552,7 +552,7 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         true,
         1,
     );
-    *sim.map.bridge_state = Some(state);
+    sim.map.bridge_state = Some(state);
     // Older deck recipient is visited only after the newer Infantry's callback.
     let tank = sim
         .construct_object_limbo_at_height(

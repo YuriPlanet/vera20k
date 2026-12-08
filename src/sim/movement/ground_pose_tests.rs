@@ -238,7 +238,7 @@ fn tick_with_rules(
     frame: u32,
     rules: Option<&RuleSet>,
 ) {
-    *sim.map.resolved_terrain = Some(terrain.clone());
+    sim.map.resolved_terrain = Some(terrain.clone());
     install_fixture_path_grid(&mut sim.map.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
@@ -311,14 +311,14 @@ fn moving_ramp_snapshot_continues_residual_bridge_crossing_through_paid_points()
 
         // Native load resets Scenario RNG. Keep the original at that same
         // canonical point, while retaining the independent process streams.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "moving-ramp-residual", 0);
         let mut restored = GameSnapshot::load(&bytes)
             .expect("moving ramp snapshot")
             .sim;
         // The original and restored controls run as independent test processes.
-        *restored.main_rng = (*sim.main_rng).clone();
-        *restored.mapgen_rng = (*sim.mapgen_rng).clone();
+        restored.main_rng = sim.main_rng.clone();
+        restored.mapgen_rng = sim.mapgen_rng.clone();
         restored
             .restore_after_snapshot_load()
             .expect("moving ramp identities and occupation");
@@ -339,7 +339,9 @@ fn moving_ramp_snapshot_continues_residual_bridge_crossing_through_paid_points()
                 .count_on_layer(3, 2, MovementLayer::Bridge),
             1
         );
-        let restored_terrain = (*restored.map.resolved_terrain)
+        let restored_terrain = restored
+            .map
+            .resolved_terrain
             .clone()
             .expect("restored terrain cache");
 

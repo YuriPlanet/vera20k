@@ -49,7 +49,7 @@ fn fixture() -> (Simulation, RuleSet) {
     );
     // The accepted head (10,9) was the route's last cell, so Foot+5E0 holds
     // no word beyond it: the committed head alone models the route.
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     // Drive ProcessMovement4B3673..368D stores the frame anchor and
     // duration. Active TrackProcess4B0F20 does not mutate that timer.
     entity
@@ -62,7 +62,7 @@ fn fixture() -> (Simulation, RuleSet) {
         .mover_facts_mut_for_test(1)
         .unwrap()
         .set_drive_accelerates_for_test(false);
-    *sim.substrate.occupancy =
+    sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     spatial_threat_after_unlimbo(
@@ -228,10 +228,10 @@ fn accepted_chain_runs_sensor_callback_and_consumes_more_paid_points_in_same_obj
             })
             .collect(),
     );
-    *sim.map.path_grid = Some(std::sync::Arc::new(
+    sim.map.path_grid = Some(std::sync::Arc::new(
         crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain),
     ));
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.resolved_terrain = Some(terrain);
     // The fixture inserts its unit already placed, so no Unlimbo stamped it.
     add_unit_sensors_at_current(
         &sim.substrate.occupancy,
