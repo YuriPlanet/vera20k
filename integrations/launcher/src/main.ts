@@ -111,6 +111,7 @@ import {
   computeLiveHudModel,
   formatElapsedMmSs,
   formatQmSearchWindowLabel,
+  selectQuickMatchLocalMaps,
   wrapPoolIndex,
   type FeaturedPoolSeed,
   type QuickMatchPoolItem,
@@ -4838,13 +4839,19 @@ function applyResolvedQuickMatchSetup(): void {
   rm.localMapProbeModeId = null;
 
   // Deterministic 2P map pick (`seed % count`, docs/en/lobby-protocol.md)
-  const local2p = state.localMaps.filter((m) => m.maxPlayers === 2);
+  const local2p = selectQuickMatchLocalMaps({
+    localMaps: state.localMaps,
+    hdPreviews: state.hdPreviews,
+    cardPreviews: state.mapCardPreviews,
+  });
   if (local2p.length > 0) {
     const picked = local2p[pickQuickMatchMapIndex(paired.seed, local2p.length)];
     rm.localMapPath = picked.path;
     rm.localMapProbe = null;
     r.mapId = guessFeaturedMapId(picked.name || picked.filename);
   } else {
+    rm.localMapPath = null;
+    rm.localMapProbe = null;
     const featured2p = Object.values(MAPS).filter((m) => m.capacity === 2 || m.spawns.length === 2);
     if (featured2p.length > 0) {
       const picked = featured2p[pickQuickMatchMapIndex(paired.seed, featured2p.length)];
@@ -12479,7 +12486,10 @@ function renderQuickMatch(stage: HTMLElement): void {
   qmShowcaseHdUnsub = subscribeHdPreview((donePath) => {
     if (state.subTab !== 'quickmatch') return;
     const pool = getQuickMatchShowcasePool();
-    if (pool.items.some((it) => it.localEntry?.path === donePath)) {
+    const isCandidateLocal2p = state.localMaps.some(
+      (m) => m.path === donePath && m.maxPlayers === 2
+    );
+    if (isCandidateLocal2p || pool.items.some((it) => it.localEntry?.path === donePath)) {
       patchQmPoolShowcaseDom();
     }
   });

@@ -68,6 +68,7 @@ pub struct LocalMapEntry {
     pub size_bytes: u64,
     pub modified_epoch_ms: u64,
     pub source: String,
+    pub quick_match_eligible: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -147,21 +148,75 @@ fn normalize_theater(raw: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MapMetaSection {
+    Other,
+    Basic,
+    Map,
+    Waypoints,
+    RandomMap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedMapIniMeta {
+    pub name: String,
+    pub theater: String,
+    pub max_players: u32,
+    pub quick_match_eligible: bool,
+}
+
+const MAX_MAP_META_LINES: usize = 500_000;
+const MAX_MAP_META_BYTES: u64 = 16 * 1024 * 1024;
+const DEFAULT_UNKNOWN_PLAYER_CAPACITY: u32 = 8;
+
+fn parse_ini_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" => Some(true),
+        "no" | "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn is_battle_quick_match_mode(game_modes: &[String]) -> bool {
+    if game_modes.is_empty() {
+        return true;
+    }
+    game_modes.iter().any(|mode| {
+        matches!(
+            mode.as_str(),
+            "standard"
+                | "battle"
+                | "ra2 ladder"
+                | "ra2 ladder maps"
+                | "tournament"
+                | "duel"
+                | "freeforall"
+        )
+    })
+}
+
 /// Fast INI metadata parser for RA2/YR `.map`/`.mpr`/`.yrm` files.
-pub fn parse_map_ini_meta<R: Read>(reader: R, fallback_name: &str) -> (String, String, u32) {
-    let mut buf_reader = BufReader::new(reader);
-    let mut section = String::new();
+///
+/// Scans the full file up to bounded byte/line limits (skipping bulky
+/// non-metadata sections like `[IsoMapPack5]` and `[PreviewPack]` at the byte
+/// level) so maps whose `[Basic]`, `[Map]`, `[Waypoints]`, or `[RandomMap]`
+/// sections appear thousands of lines into the file — or repeat — still report
+/// their true name, theater, player capacity, and 1v1 Quick Match eligibility.
+pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> ParsedMapIniMeta {
+    let mut buf_reader = BufReader::new(reader.take(MAX_MAP_META_BYTES));
+    let mut section = MapMetaSection::Other;
     let mut name: Option<String> = None;
     let mut theater = String::new();
-    let mut max_players: Option<u32> = None;
-    let mut waypoint_starts: u32 = 0;
-
-    let mut seen_basic = false;
-    let mut seen_map = false;
-    let mut seen_waypoints = false;
+    let mut max_player: Option<u32> = None;
+    let mut max_players_ext: Option<u32> = None;
+    let mut random_map_players: Option<u32> = None;
+    let mut start_wp_mask: u8 = 0;
+    let mut multiplayer_only: Option<bool> = None;
+    let mut has_singleplayer_owner = false;
+    let mut game_modes: Vec<String> = Vec::new();
 
     let mut line_buf = Vec::new();
-    for _ in 0..3000 {
+    for _ in 0..MAX_MAP_META_LINES {
         line_buf.clear();
         let Ok(n) = buf_reader.read_until(b'\n', &mut line_buf) else {
             break;
@@ -169,56 +224,101 @@ pub fn parse_map_ini_meta<R: Read>(reader: R, fallback_name: &str) -> (String, S
         if n == 0 {
             break;
         }
+        // Fast-skip non-metadata sections (e.g. [IsoMapPack5], [OverlayPack], [PreviewPack])
+        // without UTF-8 decoding or key/value splitting unless the line starts a new `[Section]`.
+        if section == MapMetaSection::Other {
+            let mut slice = line_buf.as_slice();
+            if let Some(stripped) = slice.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+                slice = stripped;
+            }
+            let first_non_ws = slice.iter().copied().find(|b| !b.is_ascii_whitespace());
+            if first_non_ws != Some(b'[') {
+                continue;
+            }
+        }
         let line = String::from_utf8_lossy(&line_buf);
-        let trimmed = line.trim();
+        let trimmed = line.trim_start_matches('\u{feff}').trim();
         if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
             continue;
         }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            let sec = trimmed[1..trimmed.len() - 1].trim().to_ascii_lowercase();
-            if section == "basic" {
-                seen_basic = true;
-            } else if section == "map" {
-                seen_map = true;
-            } else if section == "waypoints" {
-                seen_waypoints = true;
+        if trimmed.starts_with('[') {
+            let header = trimmed.split(';').next().unwrap_or("").trim();
+            if header.ends_with(']') && header.len() >= 2 {
+                let sec = header[1..header.len() - 1].trim();
+                section = if sec.eq_ignore_ascii_case("basic") {
+                    MapMetaSection::Basic
+                } else if sec.eq_ignore_ascii_case("map") {
+                    MapMetaSection::Map
+                } else if sec.eq_ignore_ascii_case("waypoints") {
+                    MapMetaSection::Waypoints
+                } else if sec.eq_ignore_ascii_case("randommap") {
+                    MapMetaSection::RandomMap
+                } else {
+                    MapMetaSection::Other
+                };
+                continue;
             }
-            if seen_basic && seen_map && (max_players.is_some() || seen_waypoints) {
-                break;
-            }
-            section = sec;
-            continue;
         }
         let Some((k, v)) = trimmed.split_once('=') else {
             continue;
         };
         let key = k.trim();
         let val = v.split(';').next().unwrap_or("").trim();
-        match section.as_str() {
-            "basic" => {
+        match section {
+            MapMetaSection::Basic => {
                 if key.eq_ignore_ascii_case("Name") && !val.is_empty() {
                     name = Some(val.to_string());
                 } else if key.eq_ignore_ascii_case("MaxPlayer") {
                     if let Ok(p) = val.parse::<u32>() {
-                        if p >= 2 {
-                            max_players = Some(p.min(120));
+                        if p >= 1 {
+                            max_player = Some(p.min(120));
                         }
                     }
+                } else if key.eq_ignore_ascii_case("MaxPlayers") {
+                    if let Ok(p) = val.parse::<u32>() {
+                        if p >= 1 {
+                            max_players_ext = Some(p.min(120));
+                        }
+                    }
+                } else if key.eq_ignore_ascii_case("MultiplayerOnly") {
+                    if let Some(b) = parse_ini_bool(val) {
+                        multiplayer_only = Some(b);
+                    }
+                } else if key.eq_ignore_ascii_case("Player") {
+                    has_singleplayer_owner = !val.is_empty();
+                } else if key.eq_ignore_ascii_case("GameMode") {
+                    game_modes = val
+                        .split(',')
+                        .map(|tok| tok.trim().to_ascii_lowercase())
+                        .filter(|tok| !tok.is_empty())
+                        .collect();
                 }
             }
-            "map" => {
+            MapMetaSection::Map => {
                 if key.eq_ignore_ascii_case("Theater") && !val.is_empty() {
                     theater = normalize_theater(val);
                 }
             }
-            "waypoints" => {
-                if let Ok(wp_idx) = key.parse::<u32>() {
-                    if wp_idx < 8 {
-                        waypoint_starts += 1;
+            MapMetaSection::Waypoints => {
+                if key.len() == 1 && matches!(key.as_bytes()[0], b'0'..=b'7') {
+                    if let Ok(cell) = val.parse::<i32>() {
+                        if cell != 0 && cell != -1 {
+                            let wp_idx = key.as_bytes()[0] - b'0';
+                            start_wp_mask |= 1u8 << wp_idx;
+                        }
                     }
                 }
             }
-            _ => {}
+            MapMetaSection::RandomMap => {
+                if key.eq_ignore_ascii_case("NumPlayers") {
+                    if let Ok(p) = val.parse::<u32>() {
+                        if p >= 1 {
+                            random_map_players = Some(p.min(120));
+                        }
+                    }
+                }
+            }
+            MapMetaSection::Other => {}
         }
     }
 
@@ -228,11 +328,33 @@ pub fn parse_map_ini_meta<R: Read>(reader: R, fallback_name: &str) -> (String, S
     } else {
         theater
     };
-    let final_players = max_players
-        .or_else(|| (waypoint_starts >= 2).then_some(waypoint_starts))
-        .unwrap_or(2);
+    let declared_players = max_players_ext.into_iter().chain(max_player).max();
+    let waypoint_starts = start_wp_mask.count_ones();
+    let final_players = match (declared_players, waypoint_starts) {
+        (Some(declared), wp) if wp >= 2 => declared.max(wp),
+        (Some(declared), _) => declared,
+        (None, wp) if wp >= 1 => wp,
+        (None, 0) => random_map_players.unwrap_or(DEFAULT_UNKNOWN_PLAYER_CAPACITY),
+        _ => DEFAULT_UNKNOWN_PLAYER_CAPACITY,
+    };
 
-    (final_name, final_theater, final_players)
+    let is_singleplayer = (has_singleplayer_owner && multiplayer_only != Some(true))
+        || (multiplayer_only == Some(false) && game_modes.is_empty());
+    let quick_match_eligible =
+        final_players == 2 && !is_singleplayer && is_battle_quick_match_mode(&game_modes);
+
+    ParsedMapIniMeta {
+        name: final_name,
+        theater: final_theater,
+        max_players: final_players,
+        quick_match_eligible,
+    }
+}
+
+#[cfg(test)]
+pub fn parse_map_ini_meta<R: Read>(reader: R, fallback_name: &str) -> (String, String, u32) {
+    let parsed = parse_map_ini_meta_full(reader, fallback_name);
+    (parsed.name, parsed.theater, parsed.max_players)
 }
 
 fn clean_fallback_name(filename: &str) -> String {
@@ -301,19 +423,26 @@ pub fn scan_local_maps_in_targets(scan_targets: Vec<(PathBuf, &'static str)>) ->
                 continue;
             };
             let fallback = clean_fallback_name(filename);
-            let (name, theater, max_players) = match File::open(&path) {
-                Ok(f) => parse_map_ini_meta(f, &fallback),
-                Err(_) => (fallback, "Temperate".to_string(), 2),
+            let parsed = match File::open(&path) {
+                Ok(f) => parse_map_ini_meta_full(f, &fallback),
+                Err(_) => ParsedMapIniMeta {
+                    name: fallback,
+                    theater: "Temperate".to_string(),
+                    max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
+                    quick_match_eligible: false,
+                },
             };
+            let source_allows_qm = source != "generated" && source != "network-maps";
             maps.push(LocalMapEntry {
-                name,
+                name: parsed.name,
                 filename: filename.to_string(),
                 path: path.to_string_lossy().to_string(),
-                theater,
-                max_players,
+                theater: parsed.theater,
+                max_players: parsed.max_players,
                 size_bytes: meta.len(),
                 modified_epoch_ms: modified_ms(&meta),
                 source: source.to_string(),
+                quick_match_eligible: source_allows_qm && parsed.quick_match_eligible,
             });
         }
     }
@@ -1356,18 +1485,24 @@ fn import_map_files_into_dir(
             .and_then(|s| s.to_str())
             .unwrap_or(orig_name)
             .to_string();
-        let (name, theater, max_players) = File::open(&dest)
-            .map(|f| parse_map_ini_meta(f, &fname))
-            .unwrap_or_else(|_| (clean_fallback_name(&fname), "Temperate".to_string(), 2));
+        let parsed = File::open(&dest)
+            .map(|f| parse_map_ini_meta_full(f, &fname))
+            .unwrap_or_else(|_| ParsedMapIniMeta {
+                name: clean_fallback_name(&fname),
+                theater: "Temperate".to_string(),
+                max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
+                quick_match_eligible: false,
+            });
         imported.push(LocalMapEntry {
-            name,
+            name: parsed.name,
             filename: fname,
             path: dest.to_string_lossy().to_string(),
-            theater,
-            max_players,
+            theater: parsed.theater,
+            max_players: parsed.max_players,
             size_bytes: meta.len(),
             modified_epoch_ms: modified_ms(&meta),
             source: "vera-maps".to_string(),
+            quick_match_eligible: parsed.quick_match_eligible,
         });
     }
     if imported.is_empty() {
@@ -1477,6 +1612,136 @@ Theater=URBAN
         assert_eq!(name, "Four Corners");
         assert_eq!(theater, "Urban");
         assert_eq!(players, 4);
+    }
+
+    #[test]
+    fn parses_large_map_ini_when_basic_and_waypoints_appear_past_line_3000() {
+        let mut sample = String::from("[PreviewPack]\n");
+        for i in 1..=12_000 {
+            sample.push_str(&format!("{i}=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"));
+        }
+        sample.push_str(
+            "\
+[Basic]
+Name=(Kecodon)(Evilneon)(rm0)(MCP) shitpostXL
+MaxPlayer=5
+Official=no
+
+[Map]
+Theater=TEMPERATE
+
+[Waypoints]
+0=195048
+1=78241
+2=207068
+3=247100
+4=229088
+9=235072
+",
+        );
+        let (name, theater, players) = parse_map_ini_meta(sample.as_bytes(), "fallback");
+        assert_eq!(name, "(Kecodon)(Evilneon)(rm0)(MCP) shitpostXL");
+        assert_eq!(theater, "Temperate");
+        assert_eq!(players, 5);
+    }
+
+    #[test]
+    fn parses_map_ini_uses_higher_of_declared_maxplayer_and_authored_start_waypoints() {
+        let sample = "\
+[Basic]
+Name=Five Spawns Lying As 2P
+MaxPlayer=2
+
+[Map]
+Theater=DESERT
+
+[Waypoints]
+0=1001
+1=2002
+2=3003
+3=4004
+4=5005
+5=-1
+";
+        let (name, theater, players) = parse_map_ini_meta(sample.as_bytes(), "fallback");
+        assert_eq!(name, "Five Spawns Lying As 2P");
+        assert_eq!(theater, "Desert");
+        assert_eq!(players, 5);
+    }
+
+    #[test]
+    fn excludes_singleplayer_coop_and_empty_corrupt_maps_from_quick_match() {
+        // 1. Campaign/single-player fixture with 2 low waypoints (like zdepth.map / SOV01UMD.MAP)
+        let campaign = "\
+[Basic]
+Name=ZDepth Occlusion Fixture
+Player=Americans
+MultiplayerOnly=no
+
+[Map]
+Theater=TEMPERATE
+
+[Waypoints]
+0=1001
+1=2002
+";
+        let c_meta = parse_map_ini_meta_full(campaign.as_bytes(), "zdepth");
+        assert_eq!(c_meta.max_players, 2);
+        assert!(!c_meta.quick_match_eligible);
+
+        // 2. Single-player MaxPlayer=1 / 1 waypoint
+        let sp = "[Basic]\nName=Solo\nMaxPlayer=1\n[Waypoints]\n0=1001\n";
+        let sp_meta = parse_map_ini_meta_full(sp.as_bytes(), "solo");
+        assert_eq!(sp_meta.max_players, 1);
+        assert!(!sp_meta.quick_match_eligible);
+
+        // 3. 2P Co-op-only map
+        let coop = "[Basic]\nName=Co-op Mission\nMaxPlayer=2\nGameMode=cooperative\n[Waypoints]\n0=1001\n1=2002\n";
+        let coop_meta = parse_map_ini_meta_full(coop.as_bytes(), "coop");
+        assert_eq!(coop_meta.max_players, 2);
+        assert!(!coop_meta.quick_match_eligible);
+
+        // 4. Empty / corrupt map falls back to 8 (not 2) and is not QM-eligible
+        let empty_meta = parse_map_ini_meta_full(&b""[..], "broken");
+        assert_eq!(empty_meta.max_players, 8);
+        assert!(!empty_meta.quick_match_eligible);
+
+        // 5. Genuine 2P Battle/Ladder map IS QM-eligible
+        let duel = "\u{feff}[Basic] ; header comment\nName=[2] Ancient Dune\nMaxPlayer=2\nGameMode=Battle,RA2 Ladder Maps\n[Map]\nTheater=DESERT\n[Waypoints] ; starts\n0=1001 ; p1\n1=2002\n00=9999\n2=0\n3=abc\n";
+        let duel_meta = parse_map_ini_meta_full(duel.as_bytes(), "fallback");
+        assert_eq!(duel_meta.name, "[2] Ancient Dune");
+        assert_eq!(duel_meta.theater, "Desert");
+        assert_eq!(duel_meta.max_players, 2);
+        assert!(duel_meta.quick_match_eligible);
+
+        // 6. FinalAlert2 2P ladder maps that emit MultiplayerOnly=no alongside explicit Battle GameMode (and no Player=) remain QM-eligible,
+        // while MultiplayerOnly=no with no GameMode is still excluded.
+        let fa2_duel = "[Basic]\nName=[2] Morningtide\nMaxPlayer=2\nGameMode=Battle,RA2 Ladder Maps\nMultiplayerOnly=no\n[Waypoints]\n0=1001\n1=2002\n";
+        let fa2_meta = parse_map_ini_meta_full(fa2_duel.as_bytes(), "morningtide");
+        assert_eq!(fa2_meta.max_players, 2);
+        assert!(fa2_meta.quick_match_eligible);
+
+        let no_mode_sp = "[Basic]\nName=Mission Stub\nMaxPlayer=2\nMultiplayerOnly=no\n[Waypoints]\n0=1001\n1=2002\n";
+        let no_mode_meta = parse_map_ini_meta_full(no_mode_sp.as_bytes(), "stub");
+        assert_eq!(no_mode_meta.max_players, 2);
+        assert!(!no_mode_meta.quick_match_eligible);
+    }
+
+    #[test]
+    fn handles_randommap_after_empty_waypoints_duplicate_sections_and_maxplayers_order() {
+        // [RandomMap] after empty [Waypoints] must not be skipped
+        let rmg = "[Basic]\nName=Generated 6P\n[Map]\nTheater=SNOW\n[Waypoints]\n98=1234\n[RandomMap]\nNumPlayers=6\n";
+        assert_eq!(parse_map_ini_meta(rmg.as_bytes(), "rmg").2, 6);
+
+        // MaxPlayers=21 before MaxPlayer=8 must NOT downgrade to 8
+        let ext_first = "[Basic]\nName=High Ice\nMaxPlayers=21\nMaxPlayer=8\n[Map]\nTheater=SNOW\n";
+        let ext_second = "[Basic]\nName=High Ice\nMaxPlayer=8\nMaxPlayers=21\n[Map]\nTheater=SNOW\n";
+        assert_eq!(parse_map_ini_meta(ext_first.as_bytes(), "hi").2, 21);
+        assert_eq!(parse_map_ini_meta(ext_second.as_bytes(), "hi").2, 21);
+
+        // Duplicate [Basic] override section still gets read
+        let dup = "[Basic]\nName=First\n[Map]\nTheater=URBAN\n[Waypoints]\n0=1001\n1=2002\n[Basic]\nMaxPlayer=4\n";
+        assert_eq!(parse_map_ini_meta(dup.as_bytes(), "dup").2, 4);
     }
 
     #[test]

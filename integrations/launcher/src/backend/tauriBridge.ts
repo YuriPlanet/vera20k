@@ -332,6 +332,7 @@ export interface LocalMapEntry {
   sizeBytes: number;
   modifiedEpochMs: number;
   source: 'generated' | 'vera-maps' | 'network-maps' | 'retail-loose' | 'custom' | string;
+  quickMatchEligible?: boolean;
 }
 
 export interface LocalMapCatalog {
