@@ -62,7 +62,7 @@ and executes the saved command before it accepts the fixture.
 | `main-2fa56e65b.sav` | `2fa56e65b` (Phobos Mission.Move team scripts, PR #5813) | `skirmish` |
 | `main-ccccbcf1d.sav` | `ccccbcf1d3` (Upgrade Crate Limit, PR #5876) | `skirmish` |
 | `main-26715e34e.sav` | `26715e34ea` (Extra Upgrade Crates, PR #5884) | `skirmish` |
-| `main-ac65815a7.sav` | `ac65815a7` (Phobos AttachEffect runtime switch) | `skirmish` |
+| `main-af4a76488.sav` | `af4a76488` (Phobos AttachEffect runtime switch) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
