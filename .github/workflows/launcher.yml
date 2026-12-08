@@ -1,11 +1,11 @@
 name: Desktop Launcher
 
-# Runs frontend + Rust tests on pull requests touching `launcher/`, and lets
-# maintainers build cross-platform desktop installers via workflow_dispatch.
+# Runs frontend + Rust tests on pull requests touching `integrations/launcher/`,
+# and lets maintainers build cross-platform desktop installers via workflow_dispatch.
 on:
   pull_request:
     paths:
-      - 'launcher/**'
+      - 'integrations/launcher/**'
       - '.github/workflows/launcher.yml'
   workflow_dispatch:
     inputs:
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 25
     defaults:
       run:
-        working-directory: launcher
+        working-directory: integrations/launcher
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -37,13 +37,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: launcher/package-lock.json
+          cache-dependency-path: integrations/launcher/package-lock.json
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: 'launcher/src-tauri -> target'
+          workspaces: 'integrations/launcher/src-tauri -> target'
       - name: Install Linux Tauri dependencies
         run: |
           sudo apt-get update
@@ -55,7 +55,7 @@ jobs:
       - name: Run frontend unit tests
         run: npm test
       - name: Run Rust unit tests
-        working-directory: launcher/src-tauri
+        working-directory: integrations/launcher/src-tauri
         run: cargo test --locked
 
   bundle:
@@ -71,7 +71,7 @@ jobs:
         platform: [windows-latest, macos-latest, ubuntu-22.04]
     defaults:
       run:
-        working-directory: launcher
+        working-directory: integrations/launcher
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -80,13 +80,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: launcher/package-lock.json
+          cache-dependency-path: integrations/launcher/package-lock.json
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: 'launcher/src-tauri -> target'
+          workspaces: 'integrations/launcher/src-tauri -> target'
       - name: Install Linux Tauri dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -97,7 +97,7 @@ jobs:
       - name: Run frontend unit tests
         run: npm test
       - name: Run Rust unit tests
-        working-directory: launcher/src-tauri
+        working-directory: integrations/launcher/src-tauri
         run: cargo test --locked
       - name: Build Tauri bundle
         # tauri.conf.json's beforeBuildCommand runs `npm run build` automatically.
@@ -107,10 +107,10 @@ jobs:
         with:
           name: vera20k-desktop-launcher-${{ matrix.platform }}
           path: |
-            launcher/src-tauri/target/release/bundle/nsis/*.exe
-            launcher/src-tauri/target/release/bundle/msi/*.msi
-            launcher/src-tauri/target/release/bundle/dmg/*.dmg
-            launcher/src-tauri/target/release/bundle/appimage/*.AppImage
-            launcher/src-tauri/target/release/bundle/deb/*.deb
-            launcher/src-tauri/target/release/bundle/rpm/*.rpm
+            integrations/launcher/src-tauri/target/release/bundle/nsis/*.exe
+            integrations/launcher/src-tauri/target/release/bundle/msi/*.msi
+            integrations/launcher/src-tauri/target/release/bundle/dmg/*.dmg
+            integrations/launcher/src-tauri/target/release/bundle/appimage/*.AppImage
+            integrations/launcher/src-tauri/target/release/bundle/deb/*.deb
+            integrations/launcher/src-tauri/target/release/bundle/rpm/*.rpm
           if-no-files-found: error

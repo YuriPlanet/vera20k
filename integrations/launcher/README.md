@@ -2,7 +2,7 @@
 
 Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Alert 2 — Yuri's Revenge*), built with **Tauri v2 (Rust)** + **Vite / TypeScript / Tailwind CSS** + a real-time **8K WebGL2 spinning Planet Earth** backdrop.
 
-> **Architecture & Boundary:** This launcher lives under `launcher/` as a standalone Tauri v2 desktop application with its own Cargo workspace (`launcher/src-tauri`). It communicates with the `vera20k` game binary strictly over process CLI contracts (`--version`, `--probe`, `--generate-map`, `-SPAWN` with `spawn.ini`) and VERA20k Online Lobby Protocol v4. No retail game assets are included. See [../LEGAL.md](../LEGAL.md) for license and VERA20K branding terms and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party media and library notices.
+> **Architecture & Boundary:** This launcher lives under `integrations/launcher/` as a standalone Tauri v2 desktop application with its own Cargo workspace (`integrations/launcher/src-tauri`). It communicates with the `vera20k` game binary strictly over process CLI contracts (`--version`, `--probe`, `--generate-map`, `-SPAWN` with `spawn.ini`) and VERA20k Online Lobby Protocol v4. No retail game assets are included. See [../../LEGAL.md](../../LEGAL.md) for license and VERA20K branding terms and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party media and library notices.
 
 ## Features
 
@@ -27,7 +27,7 @@ Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Ale
 ### Run locally
 
 ```bash
-cd launcher
+cd integrations/launcher
 npm install
 npm run tauri dev
 ```
@@ -35,17 +35,17 @@ npm run tauri dev
 ### Run tests
 
 ```bash
-cd launcher
+cd integrations/launcher
 npm run test:all
 ```
 
 ### Build native installer
 
 ```bash
-cd launcher
+cd integrations/launcher
 npm run tauri build
 ```
 
-- **Windows:** produces `.msi` and NSIS `.exe` installers under `launcher/src-tauri/target/release/bundle/`
-- **macOS:** produces `.app` and `.dmg` under `launcher/src-tauri/target/release/bundle/`
-- **Linux:** produces `.AppImage`, `.deb`, and `.rpm` under `launcher/src-tauri/target/release/bundle/`
+- **Windows:** produces `.msi` and NSIS `.exe` installers under `integrations/launcher/src-tauri/target/release/bundle/`
+- **macOS:** produces `.app` and `.dmg` under `integrations/launcher/src-tauri/target/release/bundle/`
+- **Linux:** produces `.AppImage`, `.deb`, and `.rpm` under `integrations/launcher/src-tauri/target/release/bundle/`
