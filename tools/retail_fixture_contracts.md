@@ -37,7 +37,7 @@ tests. Each reuses its consumer's fixture constructor or production reader:
 | Authored miner sections, HARV/CMIN fields, ore/gem values, capacities, unload cadence, refinery and terrain fields | `sim::miner::outbound_drive_tests::outbound_contract_matches_selected_retail_hills_battle` |
 | Full mode roster and override fields | `skirmish_modes::tests::stock_contract_modes_match_selected_retail_roster_and_overrides` |
 | Every neutral-tech name and footprint cell | `map::rmg::tech_catalog::tests::stock_contract_catalog_matches_selected_retail_startup` |
-| Stock buildings, factories, rocking fields, warhead flags and C4 fields | `rules::retail_sources::tests::stock_hills_battle_fields_match_retail_contracts` |
+| Stock buildings, factories, rocking fields, warhead flags and C4 fields | `rules_in_core::retail_sources_tests::stock_hills_battle_fields_match_retail_contracts` |
 | Production temperate loading and RMG tile-ID handoff | `map::theater::theater_tests::selected_retail_temperate_rmg_roles_reach_tile_ids` |
 
 The miner and stock Rules checks use Hills/Battle through the retained startup

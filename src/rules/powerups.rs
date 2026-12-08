@@ -146,7 +146,7 @@ impl PowerupTable {
 
     /// RulesClass::ReadPowerups673E80 reads against the AnimType registry at
     /// this physical pass. Unknown names store -1; missing tokens retain.
-    pub(crate) fn apply_pass(
+    pub fn apply_pass(
         &mut self,
         ini: &IniFile,
         mut find_animation: impl FnMut(&str) -> Option<usize>,

@@ -123,15 +123,16 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   ช่อง Command &amp; Conquer Vietnam นำเสนอ VERA20K<br>
-  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ปะทะ AI ระดับ Brutal 29 ฝ่ายบน Arctic Circle 30</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ปะทะ AI ระดับ Brutal 29 ฝ่ายบน Arctic Circle 30</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a>&nbsp;·
   <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  ช่อง HaoJun Yang นำเสนอ VERA20K<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 ใน VERA20K 0.41</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  ช่อง HaoJun0823 นำเสนอ VERA20K<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 ใน VERA20K 0.41</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">คู่มือการดาวน์โหลดและติดตั้ง พร้อมคำถามที่พบบ่อย</a><br clear="all">
 </p>
 
 ## เครื่องมือแก้ไขแผนที่

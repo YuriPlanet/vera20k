@@ -216,9 +216,6 @@ pub struct GameEntity {
     /// constructor remains zero and only the Ares EMP producer writes it.
     #[serde(default)]
     emp: Sparse<emp::EmpState>,
-    /// One native Techno stage clock. Class receivers mutate through this
-    /// owner; animation, miner and buildup components carry no competing copy.
-    stage: crate::sim::stage::StageClass,
     /// World position in isometric cell coordinates + cached screen position.
     pub position: Position,
     /// The body heading, `TechnoClass+0x388` (PrimaryFacing), and its only
@@ -368,15 +365,17 @@ pub struct GameEntity {
         deserialize_with = "legacy_manager_cache::deserialize"
     )]
     miner: Option<Box<Miner>>,
-    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`),
-    /// a read/save cache of the record `ObjectSubstrate::slave_managers`
-    /// owns. A current save omits it; conversion reads an old save's value.
+    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
+    /// `ObjectSubstrate::slave_managers` owns every record; this zero-sized
+    /// slot exists only to read an old save's value into the store.
     #[serde(
+        rename = "slave_manager",
         default,
-        skip_serializing_if = "legacy_manager_cache::absent",
-        deserialize_with = "legacy_manager_cache::deserialize"
+        skip_serializing_if = "legacy_slave_wire::absent",
+        serialize_with = "legacy_slave_wire::serialize",
+        deserialize_with = "legacy_slave_wire::deserialize"
     )]
-    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    legacy_slave_wire: legacy_slave_wire::Slot,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object. A current save omits the entity cache; conversion reads an
@@ -696,21 +695,19 @@ pub struct Seldom {
     /// 4C9DED retains its owner's Cost_Of quote; Grand_Opening446AF2 consumes
     /// it independently of remaining debt and later House discounts (gamemd).
     production_start_price: i32,
-    /// Phobos AttachEffect instances, owned by `sim::attach_effect`.
-    #[cfg(feature = "phobos")]
+    /// Phobos AttachEffect instances and their derived stat fold, owned by
+    /// `sim::attach_effect`, kept out of line in one sparse allocation until
+    /// an object carries an effect. Saves serialize only the instance list.
     #[serde(default)]
-    phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
-    /// Derived from those instances each AI frame; never hashed.
-    #[cfg(feature = "phobos")]
-    #[serde(default)]
-    phobos_stat_multipliers: crate::sim::attach_effect::PhobosStatMultipliers,
+    phobos_attach_effects: Sparse<PhobosAttachEffectState>,
     /// Derived stats and counts rebuilt by the Wasm modifier store; `None`
     /// without modifiers. Not saved or hashed.
     #[serde(skip)]
     pub(crate) module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Phobos ShieldClass state: shield points and their recovery timers.
+    /// Boxed: few objects have a shield, and a box saves as its contents.
     #[serde(default)]
-    pub(super) shield: Option<crate::sim::shield::ShieldState>,
+    pub(super) shield: Option<Box<crate::sim::shield::ShieldState>>,
     /// Phobos `TechnoExt::AutoDeathTimer` (`Ext/Techno/Body.h:43`), a
     /// `CDTimerClass` whose constructor leaves StartTime -1 / TimeLeft 0.
     /// `sim::auto_death` starts it with `AutoDeath.AfterDelay=`;
@@ -724,7 +721,7 @@ pub struct Seldom {
     /// `CheckDeathConditions`, which kills on it first
     /// (`Ext/Techno/Body.Update.cpp:159-163`).
     #[serde(default)]
-    pub(crate) should_be_dead: bool,
+    pub(crate) should_be_dead: crate::sim::auto_death::ShouldBeDead,
     /// Phobos `TechnoExt::PassengerDeletionTimer` (`Ext/Techno/Body.h:40`),
     /// started by `TechnoExt::EatPassengers` (`Ext/Techno/Body.Update.cpp:261`)
     /// and stopped by `FootExt::UpdateTypeData` when the new type configures no
@@ -737,7 +734,7 @@ pub struct Seldom {
     /// (`Ext/Foot/Body.cpp:952`). The AutoDeath owner-change hook reads it
     /// (`Ext/House/Hooks.cpp:225`).
     #[serde(default)]
-    pub(crate) phobos_revert_on_exit_latch: bool,
+    pub(crate) phobos_revert_on_exit_latch: crate::sim::auto_death::RevertOnExitLatch,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement
@@ -795,11 +792,12 @@ pub struct Seldom {
     /// [`TypeFacts`]: crate::sim::world::TypeFacts
     pub type_facts: crate::sim::world::TypeFacts,
     /// The armor and firepower crate multipliers (`Techno+0x158`, `+0x160`),
-    /// a [`CrateMultipliers`] that the crate arms own.
+    /// a [`CrateMultipliers`] that the crate arms own, kept out of line until
+    /// an object first takes a crate.
     ///
     /// [`CrateMultipliers`]: crate::sim::crates::CrateMultipliers
     #[serde(default)]
-    pub(crate) crate_multipliers: crate::sim::crates::CrateMultipliers,
+    pub(crate) crate_multipliers: Sparse<crate::sim::crates::CrateMultipliers>,
     /// The type facts the house counts and the score test (`DontScore=` and
     /// the rest), a [`TrackingFacts`](crate::sim::house_tracking::TrackingFacts)
     /// that construction stamps.
@@ -1235,6 +1233,18 @@ pub(crate) struct AresPart {
     pub(crate) factory_plant_multiplier: Option<crate::util::native_x87::NativeF64Bits>,
 }
 
+impl AresPart {
+    /// Whether this entity has neither active Ares attachments nor a pending
+    /// self-attachment whose type declares one.
+    #[inline]
+    pub(crate) fn attach_effects_idle(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> bool {
+        self.attach_effects.is_idle(object)
+    }
+}
+
 impl crate::util::sparse::SparseDefault for AresPart {
     fn sparse_default() -> &'static Self {
         static DEFAULT: std::sync::LazyLock<AresPart> = std::sync::LazyLock::new(AresPart::default);
@@ -1276,13 +1286,26 @@ pub(crate) fn take_legacy_bombs() -> std::collections::BTreeMap<u64, crate::sim:
 /// Clear any old-layout bomb records before a new snapshot decode.
 pub(crate) fn clear_legacy_bomb_decode() {
     legacy_bomb_wire::clear_decoded();
+    legacy_bomb_wire::clear_seeded();
+}
+
+/// Old layout slave managers decoded off the entity records, keyed by master.
+pub(crate) fn take_legacy_slave_managers()
+-> std::collections::BTreeMap<u64, crate::sim::slave_manager::SlaveManager> {
+    legacy_slave_wire::take_decoded()
+}
+
+/// Clear any old-layout slave-manager records before a new snapshot decode.
+pub(crate) fn clear_legacy_slave_manager_decode() {
+    legacy_slave_wire::clear_decoded();
+    legacy_slave_wire::clear_seeded();
 }
 
 impl GameEntity {
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
     pub fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.seldom.shield.as_ref()
+        self.seldom.shield.as_deref()
     }
 
     /// Phobos `TechnoExt::AutoDeathTimer`; an unstarted clock reads as
@@ -1303,22 +1326,6 @@ impl GameEntity {
         &mut self.seldom.passenger_deletion_timer
     }
 
-    pub(crate) const fn should_be_dead(&self) -> bool {
-        self.seldom.should_be_dead
-    }
-
-    pub(crate) fn set_should_be_dead(&mut self, value: bool) {
-        self.seldom.should_be_dead = value;
-    }
-
-    pub(crate) fn phobos_revert_on_exit_latch(&self) -> bool {
-        self.seldom.phobos_revert_on_exit_latch
-    }
-
-    pub(crate) fn set_phobos_revert_on_exit_latch(&mut self, value: bool) {
-        self.seldom.phobos_revert_on_exit_latch = value;
-    }
-
     /// Infantry+6D9: building survivor identity, not Type.Nominal.
     /// Added_To_Game502C3C skips its active counter; UI-name51F2C0 uses
     /// TXT_TECHNICIAN. The flag persists across placement and capture.
@@ -1333,6 +1340,7 @@ impl GameEntity {
     }
 
     /// TechnoClass::IsWarpedOut at 0x0070C5B0 reads the shared +270 byte.
+    #[inline]
     pub fn is_warped_out(&self) -> bool {
         self.being_warped_out.unwrap_or(false)
     }
@@ -1639,7 +1647,7 @@ impl GameEntity {
     }
 
     /// Whether [`Self::reload_techno_ammo`] reloads a round at `now`.
-    fn techno_ammo_reloads(
+    pub(crate) fn techno_ammo_reloads(
         &self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
@@ -1830,37 +1838,17 @@ impl GameEntity {
         self.seldom.radar_combat_flash.start_frame().max(0) as u32
     }
 
-    pub fn native_stage(&self) -> &crate::sim::stage::StageClass {
-        &self.stage
-    }
-
     /// Read native Doing and shared +F8 for SHP drawing, including actions
     /// absent from the generic sequence vocabulary. Presentation never advances
     /// this clock or owns a writable copy of its progress. Doing-1 is retained;
     /// the frame-selector caller owns its native default-action selection.
     /// Serves the Infantry draw-frame selector `0x00518D80`: Doing `+0x6C4`, and
     /// the Stage value `+0xF8` it takes modulo the count (`0x00518E08..0x00518E21`).
-    pub fn infantry_sprite_pose(&self) -> Option<(i32, i32)> {
+    pub fn infantry_sprite_pose(&self, stage: crate::sim::stage::StageClass) -> Option<(i32, i32)> {
         if !crate::sim::movement::infantry_action::doing_owns_sequence(self) {
             return None;
         }
-        Some((self.mission_leaf.as_infantry()?.doing(), self.stage.value()))
-    }
-
-    /// Advance the common clock at this class's native scheduling point.
-    pub(crate) fn tick_native_stage(&mut self, now: i32) -> bool {
-        self.stage.advance(now)
-    }
-
-    /// Ask the processor to start loading the mission counter and, with
-    /// `stage`, the stage clock: what a planned steady count writes
-    /// (`EntityStore::warm_steady_count_at`). Sim-scale, results unchanged.
-    #[inline]
-    pub(crate) fn warm_counters(&self, stage: bool) {
-        crate::util::prefetch::prefetch(&self.mission);
-        if stage {
-            crate::util::prefetch::prefetch(&self.stage);
-        }
+        Some((self.mission_leaf.as_infantry()?.doing(), stage.value()))
     }
 
     /// Ask the processor to start loading what a planned move most often
@@ -1877,26 +1865,6 @@ impl GameEntity {
         prefetch(&self.position);
         prefetch(&self.body_facing);
         prefetch(self.navigation.path_runtime());
-    }
-
-    /// Start a class action/control without altering independent FC/110 state.
-    pub(crate) fn restart_native_stage(&mut self, value: i32, now: i32, rate: i32) {
-        self.stage.restart(value, now, rate);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_native_stage_value(&mut self, value: i32) {
-        self.stage.set_value(value);
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn set_native_stage_value(&mut self, value: i32) {
-        self.stage.set_value(value);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_native_stage_fixture(&mut self, stage: crate::sim::stage::StageClass) {
-        self.stage = stage;
     }
 
     pub fn building_upgrades(&self) -> &crate::sim::building_upgrades::BuildingUpgrades {
@@ -2053,8 +2021,14 @@ impl GameEntity {
     /// (vt+0x544, Foot `0x004D3710`) takes 1.0 when GetHeight (vt+0x1C8) is
     /// the type's FlightLevel (vt+0xBC), else 0 (`0x0041444E..0x0041448A`).
     /// Native comparison: tools/spatial_oracle/aircraft_unlimbo_height.json.
-    pub(crate) fn finish_aircraft_unlimbo(&mut self, height: i32, flight_level: i32, now: i32) {
-        self.stage.restart(0, now, 1);
+    pub(crate) fn finish_aircraft_unlimbo(
+        &mut self,
+        stage: &mut crate::sim::stage::StageClass,
+        height: i32,
+        flight_level: i32,
+        now: i32,
+    ) {
+        stage.restart(0, now, 1);
         let fraction = if height == flight_level {
             crate::util::fixed_math::SIM_ONE
         } else {
@@ -2199,39 +2173,14 @@ impl GameEntity {
         legacy_bomb_wire::seed(self.stable_id, bomb);
     }
 
-    /// The slave manager owned by this master, if any.
-    pub fn slave_manager(&self) -> Option<&crate::sim::slave_manager::SlaveManager> {
-        self.slave_manager.as_deref()
-    }
-
+    /// Fixtures install an old-layout slave manager into the same compatibility
+    /// map; the historical writer and the converter read it back.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn slave_manager_mut_for_test(
-        &mut self,
-    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
-        let _ = self.note_names();
-        self.slave_manager.as_deref_mut()
-    }
-
-    /// The save/read cache a player load re-anchors before the world table
-    /// rebuilds from it.
-    pub(crate) fn slave_manager_mut(
-        &mut self,
-    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
-        let _ = self.note_names();
-        self.slave_manager.as_deref_mut()
-    }
-
-    pub(crate) fn install_slave_manager(
-        &mut self,
-        manager: Box<crate::sim::slave_manager::SlaveManager>,
+    pub(crate) fn seed_legacy_slave_for_test(
+        &self,
+        manager: crate::sim::slave_manager::SlaveManager,
     ) {
-        let _ = self.note_names();
-        self.slave_manager = Some(manager);
-    }
-
-    pub(crate) fn clear_slave_manager(&mut self) {
-        let _ = self.note_names();
-        self.slave_manager = None;
+        legacy_slave_wire::seed(self.stable_id, manager);
     }
 
     /// The reversible mind-control manager owned by this controller, if any.
@@ -2719,7 +2668,6 @@ impl GameEntity {
         Self {
             stable_id,
             emp: Default::default(),
-            stage: crate::sim::stage::StageClass::constructed(construction_frame as i32),
             position: Position::new(rx, ry, z, None, init_sub_x, init_sub_y),
             // The Unlimbo direction; the class constructor supplies the rate.
             body_facing: crate::sim::movement::FacingClass::new(u16::from(facing) << 8, 0),
@@ -2756,7 +2704,7 @@ impl GameEntity {
             on_bridge: Default::default(),
             animation: None,
             miner: None,
-            slave_manager: None,
+            legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: None,
             stealth_ability: StealthAbility::default(),
             low_bridge_tube_state: None,
@@ -2798,10 +2746,7 @@ impl GameEntity {
                 useless: false,
                 production_start_price: 0,
                 ares: Sparse::default(),
-                #[cfg(feature = "phobos")]
-                phobos_attach_effects: Default::default(),
-                #[cfg(feature = "phobos")]
-                phobos_stat_multipliers: Default::default(),
+                phobos_attach_effects: Sparse::default(),
                 module_modifiers: None,
                 techno_ctor_random_word,
                 object_group: -1,
@@ -2813,7 +2758,7 @@ impl GameEntity {
                 is_unit_follower: false,
                 initial_owner: owner,
                 type_facts: crate::sim::world::TypeFacts::new(category),
-                crate_multipliers: Default::default(),
+                crate_multipliers: Sparse::default(),
                 sight: crate::sim::vision::SightFacts::new(vision_range),
                 sight_refresh_timers: crate::sim::vision::SightRefreshTimers::at_construction(
                     construction_frame,
@@ -2884,9 +2829,9 @@ impl GameEntity {
                 web: Default::default(),
                 shield: None,
                 auto_death_timer: Default::default(),
-                should_be_dead: false,
+                should_be_dead: Default::default(),
                 passenger_deletion_timer: Default::default(),
-                phobos_revert_on_exit_latch: false,
+                phobos_revert_on_exit_latch: Default::default(),
             }),
         }
     }
@@ -3634,19 +3579,78 @@ mod mission_shadow_tests {
     }
 }
 
-#[cfg(feature = "phobos")]
+/// Phobos AttachEffect instances and their derived stat fold, kept out of line
+/// in one sparse allocation (`Seldom::phobos_attach_effects`). Saves serialize
+/// and deserialize transparently as [`crate::sim::attach_effect::AttachEffectList`];
+/// the derived `stats` fold starts at default and is rebuilt on load.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct PhobosAttachEffectState {
+    list: crate::sim::attach_effect::AttachEffectList,
+    stats: crate::sim::attach_effect::PhobosStatMultipliers,
+}
+
+impl crate::util::sparse::SparseDefault for PhobosAttachEffectState {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: PhobosAttachEffectState = PhobosAttachEffectState {
+            list: crate::sim::attach_effect::AttachEffectList::empty(),
+            stats: crate::sim::attach_effect::PhobosStatMultipliers::DEFAULT,
+        };
+        &DEFAULT
+    }
+}
+
+impl serde::Serialize for PhobosAttachEffectState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.list.serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PhobosAttachEffectState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let list = crate::sim::attach_effect::AttachEffectList::deserialize(deserializer)?;
+        Ok(Self {
+            list,
+            stats: crate::sim::attach_effect::PhobosStatMultipliers::default(),
+        })
+    }
+}
+
 impl GameEntity {
     /// Phobos AttachEffect instances, in attach order. Presentation reads the
     /// list for animation draw offsets and tint; only `sim::attach_effect`
     /// writes it.
     pub fn phobos_attach_effects(&self) -> &crate::sim::attach_effect::AttachEffectList {
-        &self.seldom.phobos_attach_effects
+        &self.seldom.phobos_attach_effects.list
     }
 
     pub(crate) fn phobos_attach_effects_mut(
         &mut self,
     ) -> &mut crate::sim::attach_effect::AttachEffectList {
-        &mut self.seldom.phobos_attach_effects
+        &mut self.seldom.phobos_attach_effects.list
+    }
+
+    /// Take the instance list for an in-place pass without allocating when the
+    /// entity carries no effects.
+    pub(crate) fn take_phobos_attach_effects(
+        &mut self,
+    ) -> crate::sim::attach_effect::AttachEffectList {
+        if !self.seldom.phobos_attach_effects.is_stored() {
+            return crate::sim::attach_effect::AttachEffectList::default();
+        }
+        std::mem::take(&mut self.seldom.phobos_attach_effects.list)
+    }
+
+    /// Put the instance list back after a pass, releasing the sparse allocation
+    /// when no effects remain.
+    pub(crate) fn set_phobos_attach_effects(
+        &mut self,
+        list: crate::sim::attach_effect::AttachEffectList,
+    ) {
+        if list.is_empty() {
+            self.seldom.phobos_attach_effects = Sparse::default();
+        } else {
+            self.seldom.phobos_attach_effects.list = list;
+        }
     }
 
     /// The stat fold `sim::attach_effect` recomputes from the instance list
@@ -3654,104 +3658,82 @@ impl GameEntity {
     pub(crate) fn phobos_stat_multipliers(
         &self,
     ) -> &crate::sim::attach_effect::PhobosStatMultipliers {
-        &self.seldom.phobos_stat_multipliers
+        &self.seldom.phobos_attach_effects.stats
     }
 
     /// `TechnoExt::RecalculateStatMultipliers` (Body.Update.cpp:1124): refolds
-    /// the stat cache from this entity's own instance list, which each
+    /// the stat cache in place from this entity's own instance list, which each
     /// `sim::attach_effect` pass calls once it puts the list back.
     pub(crate) fn recalculate_phobos_stat_multipliers(
         &mut self,
         effects: &[crate::rules::attach_effect::AttachEffectType],
     ) {
-        self.seldom.phobos_stat_multipliers =
-            self.seldom.phobos_attach_effects.stat_multipliers(effects);
+        if self.seldom.phobos_attach_effects.list.is_empty() {
+            self.seldom.phobos_attach_effects = Sparse::default();
+        } else {
+            let stats = self
+                .seldom
+                .phobos_attach_effects
+                .list
+                .stat_multipliers(effects);
+            self.seldom.phobos_attach_effects.stats = stats;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn phobos_attach_effects_is_stored(&self) -> bool {
+        self.seldom.phobos_attach_effects.is_stored()
     }
 
     /// A live effect drives future frames, so it joins the state hash; an
     /// entity with none contributes nothing.
     pub(crate) fn hash_phobos_attach_effects<H: std::hash::Hasher>(&self, hasher: &mut H) {
         use std::hash::Hash;
-        if !self.seldom.phobos_attach_effects.is_empty() {
+        if !self.seldom.phobos_attach_effects.list.is_empty() {
             b"phobos-attach-effects-v1".hash(hasher);
-            self.seldom.phobos_attach_effects.hash(hasher);
+            self.seldom.phobos_attach_effects.list.hash(hasher);
         }
     }
 }
 
-/// The derived AttachEffect stat factors, identity when the feature is off so
-/// shared code paths need no feature gates.
+/// The derived AttachEffect stat factors. They default to identity when the
+/// game's Phobos switch is off, so shared code paths need no feature gates.
 impl GameEntity {
-    /// The cached AttachEffect speed factor; identity without the feature.
+    /// The cached AttachEffect speed factor; identity with the switch off.
     pub(crate) fn phobos_speed_multiplier(&self) -> f64 {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.speed
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            1.0
-        }
+        self.seldom.phobos_attach_effects.stats.speed
     }
 
     /// The cached AttachEffect armor factor for the unrestricted effects.
     pub(crate) fn phobos_armor_multiplier(&self) -> f64 {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.armor
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            1.0
-        }
+        self.seldom.phobos_attach_effects.stats.armor
     }
 
-    /// The cached AttachEffect ROF factor; identity without the feature.
+    /// The cached AttachEffect ROF factor; identity with the switch off.
     pub(crate) fn phobos_rof_multiplier(&self) -> f64 {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.rof
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            1.0
-        }
+        self.seldom.phobos_attach_effects.stats.rof
     }
 
-    /// `Cloakable` from the active AttachEffects; false without the feature.
+    /// `Cloakable` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_cloakable(&self) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.cloakable
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
+        self.seldom.phobos_attach_effects.stats.cloakable
     }
 
-    /// `ForceDecloak` from the active AttachEffects; false without the feature.
+    /// `ForceDecloak` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_force_decloak(&self) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.force_decloak
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
+        self.seldom.phobos_attach_effects.stats.force_decloak
     }
 
-    /// `Unkillable` from the active AttachEffects; false without the feature.
+    /// `Unkillable` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_unkillable(&self) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.unkillable
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
+        self.seldom.phobos_attach_effects.stats.unkillable
+    }
+
+    /// `DisableWeapons` from the active AttachEffects; false with the switch
+    /// off. Phobos `TechnoClass_GetFireError_DisableWeapons` (`0x6FC0C5`)
+    /// answers Rearm while this is set.
+    pub(crate) fn phobos_disable_weapons(&self) -> bool {
+        self.seldom.phobos_attach_effects.stats.disable_weapons
     }
 }
 
@@ -3760,10 +3742,14 @@ impl GameEntity {
 /// Decoding sets the entity id from the preceding `stable_id`, so the
 /// zero-sized wire slot can hand the record to the snapshot's store owner.
 mod legacy_bomb_wire;
+mod legacy_slave_wire;
 
-/// The six manager records are read/save caches of world-owned stores now.
+/// The five manager records that still have an entity read/save cache
+/// (miner, capture, spawn, cloak and bomb) belong to world-owned stores now.
 /// A current save omits them and restores them from `manager_stores`; an old
 /// save still carries them, so the historical codec reads and writes them.
+/// The slave manager dropped its cache in #5486 and uses
+/// [`legacy_slave_wire`].
 mod legacy_manager_cache {
     use std::marker::PhantomData;
 

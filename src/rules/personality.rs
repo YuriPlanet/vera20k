@@ -9,7 +9,7 @@
 //! A personality is data only. It records which AI triggers it suppresses, how
 //! much the remaining ones weigh against each other, and — separately — which
 //! short feedback clips it may show. Reading it changes nothing; the skirmish
-//! house projection ([`crate::sim::house_state::HouseState`]) and the AI team
+//! house projection (`crate::sim::house_state::HouseState`) and the AI team
 //! selector apply it, and an empty catalog leaves every path at its native
 //! value.
 //!

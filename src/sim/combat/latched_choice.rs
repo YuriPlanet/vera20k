@@ -16,7 +16,7 @@ use super::TargetKind;
 /// lookup the ladder may make, reads a real cell or none. A cell or a Terrain
 /// object needs no lookup. Debug builds check the choice this lets
 /// [`super::admit_attacker_fire`] skip.
-pub(super) fn selection_is_quiet(
+pub(in crate::sim::combat) fn selection_is_quiet(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -66,6 +66,12 @@ pub(super) fn count_latched_skips<R>(skip: bool, work: impl FnOnce() -> R) -> (R
         .replace(enclosing)
         .map_or_else(LatchedChoices::default, |(_, met)| met);
     (result, met)
+}
+
+/// Test builds: whether [`count_latched_skips`] is active on this thread.
+#[cfg(test)]
+pub(in crate::sim::combat) fn is_counting_for_test() -> bool {
+    LATCHED_SKIPS.get().is_some()
 }
 
 /// Whether a latched infantryman skips a choice on a frame neither slot

@@ -203,6 +203,13 @@ impl OverlayGrid {
         }
     }
 
+    /// Monotonic counter bumped on every write to `self.cells`. Never
+    /// serialized or hashed.
+    #[inline]
+    pub(crate) fn cell_writes(&self) -> u64 {
+        self.cells.writes()
+    }
+
     /// Borrow the exact live CellClass identity/state pair for one load-time
     /// Recalc. Runtime-only owner metadata is deliberately excluded.
     pub(crate) fn finalized_map_cell(&self, rx: u16, ry: u16) -> Option<FinalizedOverlayCell> {
@@ -757,24 +764,6 @@ impl OverlayGrid {
         self.cells[idx].overlay_data = 0;
         self.removed_render_cells.push((rx, ry));
         true
-    }
-
-    /// CellLoad483BE0 clears literal179/242, independently of Rules crate-image
-    /// pointers or lobby options. Loading emits no runtime dirty/recalc receipt.
-    pub(crate) fn reset_crate_fields_after_user_load(
-        &mut self,
-        cells: impl Iterator<Item = (u16, u16)>,
-    ) {
-        for (rx, ry) in cells {
-            let Some(index) = index_of(self.width, self.height, rx, ry) else {
-                continue;
-            };
-            let cell = &mut self.cells[index];
-            if matches!(cell.overlay_id, Some(179 | 242)) {
-                cell.overlay_id = None;
-                cell.overlay_data = 0;
-            }
-        }
     }
 
     /// Drain the coordinates whose overlay identity was erased without a

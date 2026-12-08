@@ -57,7 +57,7 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
                 input["mode"].as_u64().unwrap() != 0,
             ),
         );
-        *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+        sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
             base: 16,
             off_fc: if input["rim"].as_bool().unwrap() {
                 0
@@ -151,9 +151,9 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
         } else {
             sim.substrate.raw_cell_occupation.mark_ground(11, 10, bits);
         }
-        *sim.scenario_rng = SimRng::new(31);
-        *sim.main_rng = SimRng::new(37);
-        *sim.mapgen_rng = SimRng::new(41);
+        sim.scenario_rng = SimRng::new(31);
+        sim.main_rng = SimRng::new(37);
+        sim.mapgen_rng = SimRng::new(41);
         let cell = sim
             .map
             .resolved_terrain
@@ -170,7 +170,7 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
                     sim.object_placement_scope_depth(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &sim.substrate.entities,
+                    &sim.substrate.entities, &sim.substrate.slave_managers,
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.session,
@@ -293,7 +293,7 @@ fn a_tethered_enter_mover_may_take_its_warped_out_navcom() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
@@ -342,7 +342,7 @@ fn an_engineer_patrolling_to_a_tree_cell_is_not_refused_by_the_tree() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,

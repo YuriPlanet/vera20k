@@ -238,6 +238,12 @@ pub struct App {
     /// (`input::touch`). A synthetic `CursorMoved` must not pass for the OS
     /// pointer, which is what clears the touch-parked cursor.
     dispatching_touch: bool,
+    /// Set in the browser while `window_event` processes a `CursorMoved`
+    /// already synthesized from locked `DeviceEvent::MouseMotion` or replayed
+    /// from `held_window_events`, so `browser_cursor_position` does not
+    /// overwrite its recorded position with a later `locked_position`.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    replaying_cursor_moved: bool,
     #[cfg(target_os = "android")]
     android_pointer: input::android_mouse::PointerTracker,
     /// docs/en/sim-thread.md: window events that came while a tick was on the
@@ -302,6 +308,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            replaying_cursor_moved: false,
             #[cfg(target_os = "android")]
             android_pointer: Default::default(),
             held_window_events: Vec::new(),
@@ -330,6 +338,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            replaying_cursor_moved: false,
             #[cfg(target_os = "android")]
             android_pointer: Default::default(),
             held_window_events: Vec::new(),
@@ -360,6 +370,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            replaying_cursor_moved: false,
             #[cfg(target_os = "android")]
             android_pointer: Default::default(),
             held_window_events: Vec::new(),
@@ -390,6 +402,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            replaying_cursor_moved: false,
             #[cfg(target_os = "android")]
             android_pointer: Default::default(),
             held_window_events: Vec::new(),

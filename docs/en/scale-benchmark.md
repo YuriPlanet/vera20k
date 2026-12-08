@@ -92,20 +92,28 @@ Measured on an Apple M4 Mac mini (4 performance and 6 efficiency cores, 16 GB).
 
 The baseline is the engine before the work this benchmark was made for
 (2026-11-24, `main` at c8f724622 with the benchmark itself). Three runs of each
-figure; the table gives their median and, in brackets, the runs.
+figure; the table gives their median and, in brackets, the runs. Now is the
+engine on 2026-12-07, `main` at dada7747d0, measured the same way.
 
-| Figure | Baseline | Goal |
-|---|---|---|
-| Mean tick, every CPU thread | 85.5 ms (87.0, 85.3, 85.5) | 15 ms |
-| 99th-percentile tick, every CPU thread | 138.6 ms (138.6, 138.9, 137.0) | 69.3 ms |
-| Mean tick, four threads | 88.3 ms (88.1, 88.3, 90.1) | 44.1 ms |
-| Client frame | 15.8 ms (15.7, 15.8, 15.9) | 7.9 ms |
+| Figure | Baseline | Now | Goal |
+|---|---|---|---|
+| Mean tick, every CPU thread | 85.5 ms (87.0, 85.3, 85.5) | 42.2 ms (42.2, 42.6, 41.9) | 15 ms |
+| 99th-percentile tick, every CPU thread | 138.6 ms (138.6, 138.9, 137.0) | 59.3 ms (59.3, 61.6, 58.4) | 69.3 ms |
+| Mean tick, four threads | 88.3 ms (88.1, 88.3, 90.1) | 47.6 ms (47.2, 47.6, 47.7) | 44.1 ms |
+| Client frame | 15.8 ms (15.7, 15.8, 15.9) | 8.2 ms (7.0, 9.0, 8.2) | 7.9 ms |
 
-The median tick was 84.2 ms and the largest 222 ms; the four-thread runs' 99th
+At the baseline, the median tick was 84.2 ms and the largest 222 ms; the four-thread runs' 99th
 percentiles were 142, 153 and 164 ms. The client frame was 5.3 ms for a drawn
 picture and 10.5 ms for the match service of a simulation frame. The process
 used 2.2 cores with every thread in the pool and 1.6 with four: the tick was
 one thread's work. Every run ended in state hash `2b60126ee960919b`.
+
+Now, the median tick was 41.4 ms and the largest 137 ms; the four-thread
+runs' 99th percentiles were 62.3, 63.2 and 67.1 ms. The client frame was
+5.8 ms for a drawn picture and 2.4 ms for the match service, but its runs
+differ by 29%, more than the benchmark's 5%, so that figure is not settled.
+The process used 3.8 cores with every thread in the pool and 2.6 with four.
+Every run ended in state hash `09bb18bf5b3b0c09`.
 
 `target/scale/runs.jsonl` keeps every timed run a checkout makes.
 

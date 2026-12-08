@@ -19,7 +19,7 @@ pub struct NativeF32Bits(u32);
 
 impl NativeF32Bits {
     pub const POSITIVE_ZERO: Self = Self(0x0000_0000);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub const NEGATIVE_ZERO: Self = Self(0x8000_0000);
     pub const ONE: Self = Self(0x3f80_0000);
 
@@ -42,7 +42,7 @@ pub struct NativeF64Bits(u64);
 
 impl NativeF64Bits {
     pub const POSITIVE_ZERO: Self = Self(0x0000_0000_0000_0000);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub const NEGATIVE_ZERO: Self = Self(0x8000_0000_0000_0000);
     pub const HALF: Self = Self(0x3fe0_0000_0000_0000);
     pub const ONE: Self = Self(0x3ff0_0000_0000_0000);
@@ -257,13 +257,36 @@ impl X87Chop53 {
             return Ok(X87Value::zero(lhs.sign ^ rhs.sign));
         }
 
-        let quotient = ((lhs.significand as u128) << 64) / rhs.significand as u128;
-        let top = 127 - quotient.leading_zeros();
-        let shift = top - 52;
+        // Both significands are normalized 53-bit integers in `[2^52, 2^53)`,
+        // so `lhs / rhs` lies in `(0.5, 2.0)` and the chopped 53-bit quotient
+        // is `floor((a << shift) / b)` with `shift = 52` when `a >= b`, else `53`.
+        // Hardware `f64` division gives an estimate within 0.5 ULP; scaling by
+        // an exact power of two adds no rounding error, and the exact `u128`
+        // product invariant `q * b <= num < (q + 1) * b` guarantees bit-exact,
+        // platform-independent results without software `__udivti3`.
+        let a = lhs.significand;
+        let b = rhs.significand;
+        let (num_shift, exp_adj, scale) = if a >= b {
+            (52u32, 0i32, (1u64 << 52) as f64)
+        } else {
+            (53u32, -1i32, (1u64 << 53) as f64)
+        };
+        let num = u128::from(a) << num_shift;
+        let den = u128::from(b);
+        let mut q = (((a as f64) / (b as f64)) * scale) as u64;
+        let mut prod = u128::from(q) * den;
+        while prod > num {
+            q -= 1;
+            prod -= den;
+        }
+        while num - prod >= den {
+            q += 1;
+            prod += den;
+        }
         Ok(X87Value {
             sign: lhs.sign ^ rhs.sign,
-            exponent: lhs.exponent - rhs.exponent + (top as i32 - 64),
-            significand: (quotient >> shift) as u64,
+            exponent: lhs.exponent - rhs.exponent + exp_adj,
+            significand: q,
         })
     }
 
@@ -456,7 +479,7 @@ impl X87Chop53 {
 /// gives the same result. A sum past binary32's range stores the largest
 /// finite value, as the masked store does. Debug builds check every result
 /// against [`X87Chop53`].
-pub(crate) fn chop_sum_f32(lhs: f32, rhs: f32) -> f32 {
+pub fn chop_sum_f32(lhs: f32, rhs: f32) -> f32 {
     debug_assert!(lhs >= 0.0 && rhs >= 0.0 && lhs.is_finite() && rhs.is_finite());
     let sum = f64::from(lhs) + f64::from(rhs);
     let nearest = sum as f32;
@@ -494,7 +517,8 @@ pub fn sqrt_approx_f32(value: X87Value) -> Result<NativeF32Bits, NativeX87Error>
 /// the significand, the top 14 bits of that index the mantissa table, and the
 /// exponent is halved arithmetically. Callers answer a zero input themselves.
 /// The random-map generator calls it under its own float model too.
-pub(crate) fn sqrt_approx_bits(bits: u32) -> u32 {
+#[inline]
+pub fn sqrt_approx_bits(bits: u32) -> u32 {
     let mut mantissa = bits & 0x007f_ffff;
     let unbiased = ((bits >> 23) & 0xff) as i32 - 127;
     if unbiased & 1 != 0 {
@@ -512,7 +536,7 @@ pub(crate) fn sqrt_approx_bits(bits: u32) -> u32 {
 /// square root. Not shipping it also keeps the retail bytes out of this repo.
 /// `map::rmg::sqrt_table` checks all 16,384 entries against the player's own
 /// `gamemd.exe` (`#[ignore]`d, it needs `RA2_DIR`).
-pub(crate) fn sqrt_approx_table_entry(index: u32) -> u32 {
+pub fn sqrt_approx_table_entry(index: u32) -> u32 {
     let significand = if index < 8192 {
         // Even exponent: the significand lies in [1, 2).
         1.0 + f64::from(index) / 8192.0
@@ -532,6 +556,7 @@ const SQRT_TABLE_LEN: usize = 16_384;
 ///
 /// The source of truth is [`sqrt_approx_table_entry`]; the entries are pure
 /// arithmetic, so the table never changes and needs no invalidation.
+#[inline]
 fn sqrt_approx_table() -> &'static [u32] {
     static TABLE: crate::util::sync::OnceLock<Box<[u32]>> = crate::util::sync::OnceLock::new();
     TABLE.get_or_init(|| {
@@ -551,7 +576,8 @@ fn sqrt_approx_table() -> &'static [u32] {
 /// is exact in binary64, so the store keeps its top 24 bits and drops the rest,
 /// and the table index reads none of the dropped bits: the same root comes out
 /// of the integer alone. The sign is ignored, as the native helper ignores it.
-pub(crate) fn sqrt_approx_square_bits(squares: i32) -> u32 {
+#[inline]
+pub fn sqrt_approx_square_bits(squares: i32) -> u32 {
     let bits = X87Chop53::store_positive_u32_as_f32_bits(squares.unsigned_abs());
     if bits == 0 {
         return NativeF32Bits::POSITIVE_ZERO.bits();
@@ -618,8 +644,43 @@ fn adjust_for_z_standard_evaluated(world_z: i32) -> i32 {
 /// approximation's ~3e-5 relative error can move that tie by one lepton.
 /// Substituting an exact integer square root silently changes which object wins
 /// those comparisons.
+#[inline]
 pub fn distance_3d_leptons(lhs: [i32; 3], rhs: [i32; 3]) -> i32 {
-    sqrt_approx_length([0, 1, 2].map(|axis| lhs[axis].wrapping_sub(rhs[axis])))
+    let dx = lhs[0].wrapping_sub(rhs[0]);
+    let dy = lhs[1].wrapping_sub(rhs[1]);
+    let dz = lhs[2].wrapping_sub(rhs[2]);
+    let ax = dx.unsigned_abs();
+    let ay = dy.unsigned_abs();
+    let az = dz.unsigned_abs();
+    // When every delta is below 2^25, each square is below 2^50 and their sum
+    // is below 3 * 2^50 < 2^53, so x87 PC53 computes `(dx^2 + dy^2) + dz^2`
+    // without rounding any bit. Chopping that exact integer to f32 keeps its
+    // top 24 bits, and the positive normal Sqrt_Approx root truncates cleanly
+    // via `as i32`.
+    if (ax | ay | az) < (1u32 << 25) {
+        let sum = u64::from(ax) * u64::from(ax)
+            + u64::from(ay) * u64::from(ay)
+            + u64::from(az) * u64::from(az);
+        let result = if sum == 0 {
+            0
+        } else {
+            let top = 63 - sum.leading_zeros();
+            let mantissa = if top >= 23 {
+                (sum >> (top - 23)) as u32
+            } else {
+                (sum as u32) << (23 - top)
+            };
+            let f32_bits = ((top + 127) << 23) | (mantissa & 0x007f_ffff);
+            f32::from_bits(sqrt_approx_bits(f32_bits)) as i32
+        };
+        debug_assert_eq!(
+            result,
+            sqrt_approx_length([dx, dy, dz]),
+            "fast distance_3d_leptons mismatch for deltas [{dx}, {dy}, {dz}]"
+        );
+        return result;
+    }
+    sqrt_approx_length([dx, dy, dz])
 }
 
 /// The x87 length native distances take: each component `FILD`ed, squared and
@@ -649,6 +710,7 @@ pub fn sqrt_approx_length(components: impl IntoIterator<Item = i32>) -> i32 {
 /// (`0x0045ECA0(0)`, `0x0045EC90`). Native execution:
 /// `tools/team_recruit_oracle.py`'s `distance` rows, replayed in
 /// `sim::team_script_vm::recruit_oracle_tests`.
+#[inline]
 pub fn object_distance(
     from: [i32; 3],
     to: [i32; 3],
@@ -662,6 +724,7 @@ pub fn object_distance(
 /// planar distance through [`distance_3d_leptons`] with Z zeroed, less the
 /// target building's foundation as in [`object_distance`]. The foundation
 /// height query (`0x0045ECA0`) receives false, so a Bib never adds to it.
+#[inline]
 pub fn object_planar_distance(
     from: [i32; 2],
     to: [i32; 2],
@@ -673,6 +736,7 @@ pub fn object_planar_distance(
 
 /// `(Width + Height) * 64` off a distance whose target is a building of that
 /// foundation, not below 0.
+#[inline]
 fn less_target_foundation(distance: i32, building_foundation: Option<(i32, i32)>) -> i32 {
     match building_foundation {
         Some((width, height)) => distance.wrapping_sub((width + height) * 64).max(0),
@@ -966,6 +1030,132 @@ mod tests {
                 *entry,
                 sqrt_approx_table_entry(index as u32),
                 "entry {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn chop53_div_matches_reference_u128_division() {
+        let reference = |lhs: X87Value, rhs: X87Value| -> X87Value {
+            let quotient = ((lhs.significand as u128) << 64) / rhs.significand as u128;
+            let top = 127 - quotient.leading_zeros();
+            let shift = top - 52;
+            X87Value {
+                sign: lhs.sign ^ rhs.sign,
+                exponent: lhs.exponent - rhs.exponent + (top as i32 - 64),
+                significand: (quotient >> shift) as u64,
+            }
+        };
+        let min = 1u64 << 52;
+        let max = (1u64 << 53) - 1;
+        let edges = [
+            min,
+            min + 1,
+            min + 2,
+            min + (1 << 51),
+            min + (1 << 51) - 1,
+            min + (1 << 51) + 1,
+            max - 2,
+            max - 1,
+            max,
+        ];
+        for &a in &edges {
+            for &b in &edges {
+                let lhs = X87Value {
+                    sign: false,
+                    exponent: 5,
+                    significand: a,
+                };
+                let rhs = X87Value {
+                    sign: true,
+                    exponent: -3,
+                    significand: b,
+                };
+                assert_eq!(
+                    X87Chop53::div(lhs, rhs).unwrap(),
+                    reference(lhs, rhs),
+                    "a={a:#x} b={b:#x}"
+                );
+            }
+        }
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..10_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let a = min | (state & (min - 1));
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let b = min | (state & (min - 1));
+            let lhs = X87Value {
+                sign: (state & 1) != 0,
+                exponent: ((state >> 1) & 0x7f) as i32 - 64,
+                significand: a,
+            };
+            let rhs = X87Value {
+                sign: (state & 2) != 0,
+                exponent: ((state >> 8) & 0x7f) as i32 - 64,
+                significand: b,
+            };
+            assert_eq!(
+                X87Chop53::div(lhs, rhs).unwrap(),
+                reference(lhs, rhs),
+                "a={a:#x} b={b:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn fast_distance_3d_leptons_matches_x87_sqrt_approx_length() {
+        let edges = [
+            0,
+            1,
+            -1,
+            128,
+            -128,
+            256,
+            -256,
+            4095,
+            4096,
+            65_536,
+            (1 << 24) - 1,
+            1 << 24,
+            (1 << 25) - 1,
+            1 << 25,
+            -(1 << 25) + 1,
+            -(1 << 25),
+            i32::MAX / 2,
+            i32::MIN / 2,
+        ];
+        for &dx in &edges {
+            for &dy in &[0, 1, -1, 256, (1 << 25) - 1, 1 << 25] {
+                for &dz in &[0, 104, -416, (1 << 25) - 1] {
+                    let rhs = [0, 0, 0];
+                    let lhs = [dx, dy, dz];
+                    assert_eq!(
+                        distance_3d_leptons(lhs, rhs),
+                        sqrt_approx_length(lhs),
+                        "deltas={lhs:?}"
+                    );
+                }
+            }
+        }
+        let mut state = 0x517c_c1b7_2722_0a95_u64;
+        for _ in 0..5_000 {
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state as i32) >> 7
+            };
+            let a = [next(), next(), next()];
+            let b = [next(), next(), next()];
+            let deltas = [0, 1, 2].map(|i| a[i].wrapping_sub(b[i]));
+            assert_eq!(
+                distance_3d_leptons(a, b),
+                sqrt_approx_length(deltas),
+                "a={a:?} b={b:?}"
             );
         }
     }

@@ -45,7 +45,7 @@ fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
             .entities
             .estimated_health_mut_for_test(1)
             .unwrap() = EstimatedHealth::from_raw(-100);
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
         set_logic_order_for_test(
             &mut sim.substrate,
             &mut sim.terrain_objects,
@@ -126,7 +126,7 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
             .entities
             .estimated_health_mut_for_test(1)
             .unwrap() = EstimatedHealth::from_raw(-100);
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
         set_logic_order_for_test(
             &mut sim.substrate,
             &mut sim.terrain_objects,
@@ -177,8 +177,8 @@ fn save_restore_preserves_negative_reservations_and_ai_continuation() {
         vec![id],
     );
     sim.add_entity_occupancy(id);
-    *sim.interner = crate::sim::intern::test_interner();
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.interner = crate::sim::intern::test_interner();
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     sim.session.set_binary_frame_for_test(3);
     let bytes = GameSnapshot::save(&sim, 0, 0, "estimated health", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -222,7 +222,7 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
     entity.set_category_for_test(EntityCategory::Infantry);
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.health.set_for_test(10);
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     sim.substrate.entities.insert(entity);
     *sim.substrate
         .entities

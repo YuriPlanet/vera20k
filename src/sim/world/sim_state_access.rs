@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use crate::map::houses::HouseAllianceMap;
 use crate::map::resolved_terrain::RealCellBridgeFlags0x1180;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::map::resolved_terrain::SavedCellLandValues;
 use crate::map::resolved_terrain::SharedCellDummy;
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::ruleset::RuleSet;
@@ -155,10 +154,10 @@ pub(crate) fn retain_process_state_for_load(
         SnapshotProcessState::Live(live) => {
             if !retain_continuation {
                 session.record_random_seed(live.session.seed());
-                *mapgen_rng = (*live.mapgen_rng).clone();
+                *mapgen_rng = live.mapgen_rng.clone();
                 raw_occupation.retain_process_dummy_from(&live.substrate.raw_cell_occupation);
             }
-            *main_rng = (*live.main_rng).clone();
+            *main_rng = live.main_rng.clone();
             bind_shared_cell_dummy(
                 resolved_terrain,
                 shared_cell_dummy,
@@ -495,34 +494,6 @@ pub(crate) fn crate_slot_updates<'w>(
 }
 
 impl Simulation {
-    pub(in crate::sim) fn reset_crates_after_user_load(
-        &mut self,
-        saved_land: &SavedCellLandValues,
-    ) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
-        reset_crates_after_user_load(
-            &mut self.map.overlay_grid,
-            &mut self.map.crate_authority,
-            saved_land,
-        )
-    }
-}
-
-pub(in crate::sim) fn reset_crates_after_user_load(
-    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
-    crate_authority: &mut crate::sim::crates::CrateAuthority,
-    saved_land: &SavedCellLandValues,
-) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
-    let overlays = overlay_grid.as_mut().ok_or(
-        crate::sim::snapshot::SnapshotRestoreError::MissingMapAuthorityComponent {
-            component: "OverlayGrid",
-        },
-    )?;
-    crate_authority.reset_coordinates_after_user_load();
-    overlays.reset_crate_fields_after_user_load(saved_land.allocated_cells());
-    Ok(())
-}
-
-impl Simulation {
     pub fn smudge_grid(&self) -> Option<&crate::sim::smudge_grid::SmudgeGrid> {
         self.map.smudge_grid.as_ref()
     }
@@ -532,11 +503,11 @@ impl Simulation {
     }
 
     pub fn playfield_bounds(&self) -> Option<crate::sim::cell_rect::PlayfieldBounds> {
-        *self.playfield_bounds
+        self.playfield_bounds
     }
 
     pub fn playfield_size_height(&self) -> Option<i32> {
-        *self.playfield_size_height
+        self.playfield_size_height
     }
 
     /// Advances on every frame step and every debug-trainer write. Between
@@ -545,7 +516,7 @@ impl Simulation {
     /// production, power or superweapon state; a presentation cache of values
     /// derived from those holds while this and the rules serial are unchanged.
     pub fn revision(&self) -> u64 {
-        *self.revision
+        self.revision
     }
 
     /// Mark a write that a presentation cache keyed on [`Self::revision`]
@@ -563,7 +534,7 @@ pub(crate) fn note_revision(revision: &mut u64) {
 
 impl Simulation {
     pub fn playfield_revision(&self) -> u64 {
-        *self.playfield_revision
+        self.playfield_revision
     }
 
     pub fn bridge_explosions(&self) -> &[InternedId] {
@@ -657,7 +628,7 @@ pub(crate) fn record_authored_tiberium_value_total(
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn authored_tiberium_value_total(&self) -> Option<i32> {
-        *self.authored_tiberium_value_total
+        self.authored_tiberium_value_total
     }
 
     /// A mission or production step placed new objects this frame; the frame
@@ -689,11 +660,11 @@ pub(crate) fn custom_sound_objects(
 
 impl Simulation {
     pub fn input_delay_ticks(&self) -> u64 {
-        *self.input_delay_ticks
+        self.input_delay_ticks
     }
 
     pub fn quit_requested(&self) -> bool {
-        *self.quit_requested
+        self.quit_requested
     }
 
     pub fn base_reservations(&self) -> &crate::sim::cell_rect::CellReservationGrid {
@@ -1351,6 +1322,24 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn substrate_mut_for_test(&mut self) -> &mut ObjectSubstrate {
         substrate_mut_for_test(&mut self.substrate)
+    }
+
+    /// The world-owned slave manager of `master`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_manager_record_for_test(
+        &self,
+        master: u64,
+    ) -> Option<&crate::sim::slave_manager::SlaveManager> {
+        self.substrate.slave_managers.get(master)
+    }
+
+    /// The world-owned slave manager of `master`, for an inconsistency fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_manager_record_mut_for_test(
+        &mut self,
+        master: u64,
+    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
+        self.substrate.slave_managers.get_mut(master)
     }
 }
 

@@ -16,7 +16,7 @@
 use crate::util::native_x87::NativeF64Bits;
 
 /// Number of state words.
-pub(crate) const STATE_WORDS: usize = 250;
+pub const STATE_WORDS: usize = 250;
 
 /// The `double` at `0x007E3570` that scales a `RandomRanged(0, 0x7ffffffe)`
 /// draw onto `[0, 1]`: probability gates ([`unit_draw_threshold`]: the damage
@@ -27,8 +27,7 @@ pub(crate) const STATE_WORDS: usize = 250;
 /// `1.0 / 2147483646.0`, the reciprocal of the draw's own inclusive top, NOT
 /// `2^-31`. The two differ by `2^-30` relative, which is a real bias in a
 /// deterministic gate, so this is carried as bits and never recomputed.
-pub(crate) const RANDOM_RANGED_UNIT_SCALE: NativeF64Bits =
-    NativeF64Bits::from_bits(0x3e00_0000_0040_0000);
+pub const RANDOM_RANGED_UNIT_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0x3e00_0000_0040_0000);
 
 /// [`RANDOM_RANGED_UNIT_SCALE`] as the exact rational
 /// `UNIT_SCALE_NUMERATOR · 2^UNIT_SCALE_EXPONENT`, i.e. `(2^30 + 1)·2^-61`.
@@ -49,7 +48,7 @@ const UNIT_DRAW_COUNT: u32 = 0x7fff_ffff;
 /// no host rounding. `band <= 0` admits no draw. `band >= 1` admits all, and so
 /// does NaN: `TEST AH,1` reads the C0 an unordered compare sets.
 /// Native execution: the `gates` of `tools/unit_draw_oracle.json`.
-pub(crate) const fn unit_draw_threshold(band: f64) -> u32 {
+pub const fn unit_draw_threshold(band: f64) -> u32 {
     if band.is_nan() || band >= 1.0 {
         return UNIT_DRAW_COUNT;
     }
@@ -97,7 +96,7 @@ pub(crate) const fn unit_draw_threshold(band: f64) -> u32 {
 ///
 /// Returns that duration and the stored upper bound.
 /// Native execution: the `crate_timer` rows of `tools/unit_draw_oracle.json`.
-pub(crate) fn minutes_timer_frames(minutes: NativeF64Bits, draw: u32) -> (i32, NativeF64Bits) {
+pub fn minutes_timer_frames(minutes: NativeF64Bits, draw: u32) -> (i32, NativeF64Bits) {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
     let minutes = X87::load_f64(minutes);
     let upper = X87::store_f64_masked_chop(X87::mul(minutes, X87::load_i32(1800)));
@@ -118,8 +117,8 @@ pub(crate) fn minutes_timer_frames(minutes: NativeF64Bits, draw: u32) -> (i32, N
 
 /// The executed native gates of `tools/unit_draw_oracle.json` named `gate`:
 /// `(band, draw, passed)`.
-#[cfg(test)]
-pub(crate) fn native_gate_rows(gate: &str) -> Vec<(f64, u32, bool)> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn native_gate_rows(gate: &str) -> Vec<(f64, u32, bool)> {
     let rows: Vec<_> = crate::test_fixture::json("tools/unit_draw_oracle.json")["gates"]
         .as_array()
         .expect("native gate rows")
@@ -139,7 +138,7 @@ pub(crate) fn native_gate_rows(gate: &str) -> Vec<(f64, u32, bool)> {
     rows
 }
 /// Distance between the two cursors; also the second cursor's start.
-pub(crate) const LAG: usize = 0x67;
+pub const LAG: usize = 0x67;
 
 /// Seed-hash table mixed into each round's input.
 const SEED_TABLE_1: [u32; 4] = [0xBAA9_6887, 0x1E17_D32C, 0x03BC_DC3C, 0x0F33_D1B2];
@@ -151,7 +150,7 @@ const SEED_TABLE_2: [u32; 4] = [0x4B0F_3B58, 0xE874_F0C3, 0x6955_C5A6, 0x55A7_CA
 /// The state words for `seed`. Word `i` starts from `i` and takes four hash
 /// rounds; each round folds in the previous round's input, the first the
 /// seed.
-pub(crate) fn seeded_words(seed: u32) -> [u32; STATE_WORDS] {
+pub fn seeded_words(seed: u32) -> [u32; STATE_WORDS] {
     let mut words = [0; STATE_WORDS];
     for (index, word) in words.iter_mut().enumerate() {
         let mut previous = seed;
@@ -177,7 +176,7 @@ pub(crate) fn seeded_words(seed: u32) -> [u32; STATE_WORDS] {
 /// One raw draw: XOR the lagged pair into the word at `lead`, return it, then
 /// advance both cursors with wraparound.
 #[inline]
-pub(crate) fn draw(words: &mut [u32], lead: &mut usize, lagged: &mut usize) -> u32 {
+pub fn draw(words: &mut [u32], lead: &mut usize, lagged: &mut usize) -> u32 {
     let value = words[*lead] ^ words[*lagged];
     words[*lead] = value;
     *lead += 1;
@@ -189,6 +188,52 @@ pub(crate) fn draw(words: &mut [u32], lead: &mut usize, lagged: &mut usize) -> u
         *lagged = 0;
     }
     value
+}
+
+/// A generator's state in the original Random2Class form: the disabled byte
+/// as a word, both cursors, then the words, little-endian, as hex.
+#[cfg(any(test, feature = "test-support"))]
+pub fn native_state_hex(disabled: u8, index_a: i32, index_b: i32, words: &[u32]) -> String {
+    let mut bytes = Vec::with_capacity(12 + 4 * words.len());
+    bytes.extend_from_slice(&u32::from(disabled).to_le_bytes());
+    bytes.extend_from_slice(&index_a.to_le_bytes());
+    bytes.extend_from_slice(&index_b.to_le_bytes());
+    for word in words {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A plain native stream for tests below the simulation: seeded, drawn and
+/// encoded as the simulation's `SimRng` is between turns, so the map's tests
+/// replay the main stream without the simulation.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub struct TestStream {
+    words: [u32; STATE_WORDS],
+    lead: usize,
+    lagged: usize,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TestStream {
+    /// `SimRng::new(seed)`'s stream.
+    pub fn new(seed: u64) -> Self {
+        Self {
+            words: seeded_words(seed as u32),
+            lead: 0,
+            lagged: LAG,
+        }
+    }
+
+    pub fn next_u32(&mut self) -> u32 {
+        draw(&mut self.words, &mut self.lead, &mut self.lagged)
+    }
+
+    /// [`native_state_hex`] of this stream, which is never disabled.
+    pub fn native_state_hex(&self) -> String {
+        native_state_hex(0, self.lead as i32, self.lagged as i32, &self.words)
+    }
 }
 
 #[cfg(all(test, tests_util))]

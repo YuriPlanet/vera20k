@@ -97,7 +97,7 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                 marked.sim.object_placement_scope_depth(),
                 &marked.sim.substrate.occupancy,
                 &marked.sim.substrate.raw_cell_occupation,
-                &marked.sim.substrate.entities,
+                &marked.sim.substrate.entities, &marked.sim.substrate.slave_managers,
                 &marked.sim.interner,
                 &marked.sim.terrain_objects,
                 &marked.sim.session,
@@ -291,7 +291,7 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
     // Native supplies an admitted peer plus its original Drive constructor,
     // excluding complete Unit construction. Bind the actual pre-Process RNG
     // after Rust constructs that same prepared occupant; no spawn-RNG claim.
-    *scene.sim.scenario_rng =
+    scene.sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(native["rng_before"]["scenario"].as_str().unwrap());
     assert!(
         scene
@@ -310,7 +310,7 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
         scene.sim.object_placement_scope_depth(),
         &scene.sim.substrate.occupancy,
         &scene.sim.substrate.raw_cell_occupation,
-        &scene.sim.substrate.entities,
+        &scene.sim.substrate.entities, &scene.sim.substrate.slave_managers,
         &scene.sim.interner,
         &scene.sim.terrain_objects,
         &scene.sim.session,

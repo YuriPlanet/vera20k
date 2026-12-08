@@ -62,7 +62,7 @@ fn rules() -> RuleSet {
 /// The flat arena with an overlay grid, which the batch needs.
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4D3920);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .expect("arena grid");
@@ -148,7 +148,7 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -364,7 +364,7 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -538,14 +538,16 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
         WaitingRequest::RetryRecursion,
         WaitingRequest::StraightReentry { allow_retry: true },
     ] {
-        assert_eq!(answer(&sim, tank, request), None, "{request:?}");
-        assert!(!register(&mut sim, tank, request), "{request:?}");
+        assert_eq!(answer(&sim, tank, request), Some(request), "{request:?}");
+        assert!(register(&mut sim, tank, request), "{request:?}");
+        let pending = &sim.path_batch.as_ref().unwrap().pending;
+        assert_eq!(pending.last(), Some(&(tank, request)));
     }
     for (id, request, registered) in [
         (tank, CODE2, URGENT),
         (tank, WaitingRequest::NoQueue, WaitingRequest::NoQueue),
         (infantry, CODE2, CODE2),
-        // A save of a build whose recursions waited left this one out.
+        // A left-out recursion stays a recursion when re-registered as NoQueue.
         (
             infantry,
             WaitingRequest::NoQueue,
@@ -553,9 +555,7 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
         ),
     ] {
         assert_eq!(answer(&sim, id, request), Some(registered), "{request:?}");
-        if !registered.is_recursion() {
-            assert_eq!(answer(&sim, id, registered), Some(registered), "again");
-        }
+        assert_eq!(answer(&sim, id, registered), Some(registered), "again");
         assert!(register(&mut sim, id, request));
         let pending = &sim.path_batch.as_ref().unwrap().pending;
         assert_eq!(pending.last(), Some(&(id, registered)));
@@ -657,26 +657,32 @@ fn refused_turn(rules: &RuleSet, saved: Option<WaitingRequest>) -> (Simulation, 
     (sim, tank)
 }
 
-/// A Drive retry recursion searches in its own call, as native's does, so a
-/// tank whose first step is refused finds its way round in the same frame:
-/// the refusal retries (0x4B3BF6..0x4B3C21, then the 0x4B4541 tail, which
-/// expires the timer), the retry's Process_Movement(0, 0) makes the no-queue
-/// request (0x4B4552), whose search sees the enemy, and the tank turns toward
-/// the new route's first step (0x4B3408..0x4B3458). Its next Process starts
-/// along that route.
+/// A Drive retry recursion registers in the path batch instead of running
+/// synchronous inline A*, then resumes next frame with the retry spent and
+/// routes round the enemy.
 #[test]
-fn a_drive_retry_recursion_searches_in_its_own_call() {
+fn a_drive_retry_recursion_batches_and_routes_next_frame() {
     let rules = rules();
     let (mut sim, tank) = refused_first_step(&rules, None);
     let steps = search_steps();
     process_drive(&mut sim, &rules, tank);
 
     let batch = sim.path_batch.as_ref().unwrap();
-    assert!(batch.pending.is_empty(), "the recursion does not wait");
+    assert_eq!(
+        batch.pending,
+        [(tank, WaitingRequest::RetryRecursion)],
+        "the recursion waits in the batch"
+    );
     assert_eq!(batch.used, [1, 0], "only the first request took an answer");
-    assert!(
-        search_steps() > steps,
-        "the recursion searches in its own call"
+    assert_eq!(search_steps(), steps, "no inline serial A* in Process");
+
+    sim.answer_batched_work(&rules, None);
+    let steps_after = search_steps();
+    process_drive(&mut sim, &rules, tank);
+    assert_eq!(
+        search_steps(),
+        steps_after,
+        "resumed request takes batched answer without inline A*"
     );
     let frame = sim.session.binary_frame();
     let foot = sim.substrate.entities.get(tank).unwrap();
@@ -702,22 +708,31 @@ fn a_drive_retry_recursion_searches_in_its_own_call() {
 }
 
 /// Drive's second-stage code-4/5 re-entry, Process_Movement(1, 1) once it
-/// cleared the path (0x4B41B3..0x4B41F7), searches in its own call, as
-/// native's does, and the new route's first track runs straight
-/// (0x4B3F7D..0x4B3F93) instead of turning into the same refusal.
+/// cleared the path (0x4B41B3..0x4B41F7), registers as StraightReentry in the
+/// path batch and resumes next frame running straight (0x4B3F7D..0x4B3F93).
 #[test]
-fn a_drive_reentry_runs_the_new_route_straight_in_its_own_call() {
+fn a_drive_reentry_batches_and_runs_straight_next_frame() {
     let rules = rules();
     let (mut sim, tank) = refused_turn(&rules, None);
     let steps = search_steps();
     process_drive(&mut sim, &rules, tank);
 
     let batch = sim.path_batch.as_ref().unwrap();
-    assert!(batch.pending.is_empty(), "the re-entry does not wait");
+    assert_eq!(
+        batch.pending,
+        [(tank, WaitingRequest::StraightReentry { allow_retry: true })],
+        "the re-entry waits in the batch"
+    );
     assert_eq!(batch.used, [1, 0], "only the first request took an answer");
-    assert!(
-        search_steps() > steps,
-        "the re-entry searches in its own call"
+    assert_eq!(search_steps(), steps, "no inline serial A* in Process");
+
+    sim.answer_batched_work(&rules, None);
+    let steps_after = search_steps();
+    process_drive(&mut sim, &rules, tank);
+    assert_eq!(
+        search_steps(),
+        steps_after,
+        "resumed re-entry takes batched answer without inline A*"
     );
     let foot = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(
@@ -729,11 +744,10 @@ fn a_drive_reentry_runs_the_new_route_straight_in_its_own_call() {
 }
 
 /// Walk's admission retry, Process(0) (0x75B716, 0x75BABB, 0x75BC04),
-/// searches in its own call, as native's does, so an unarmed infantryman
-/// whose answered route runs into an enemy that cannot move finds his way
-/// round in the same frame.
+/// registers as RetryRecursion in the path batch and routes round the enemy on
+/// the next frame without running inline serial A*.
 #[test]
-fn a_walk_retry_recursion_searches_in_its_own_call() {
+fn a_walk_retry_recursion_batches_and_routes_next_frame() {
     let rules = rules();
     let (mut sim, _) = arena(&rules);
     let infantry = spawn(&mut sim, &rules, "E1", (10, 14));
@@ -751,15 +765,21 @@ fn a_walk_retry_recursion_searches_in_its_own_call() {
     process_walk(&mut sim, &rules, infantry);
 
     let batch = sim.path_batch.as_ref().unwrap();
-    assert!(
-        batch.pending.is_empty(),
-        "the recursion does not wait: {:?}",
-        batch.pending
+    assert_eq!(
+        batch.pending,
+        [(infantry, WaitingRequest::RetryRecursion)],
+        "the recursion waits in the batch"
     );
     assert_eq!(batch.used, [1, 0], "only the first request took an answer");
-    assert!(
-        search_steps() > steps,
-        "the recursion searches in its own call"
+    assert_eq!(search_steps(), steps, "no inline serial A* in Process");
+
+    sim.answer_batched_work(&rules, None);
+    let steps_after = search_steps();
+    process_walk(&mut sim, &rules, infantry);
+    assert_eq!(
+        search_steps(),
+        steps_after,
+        "resumed Walk retry takes batched answer without inline A*"
     );
     let foot = sim.substrate.entities.get(infantry).unwrap();
     let route = foot.navigation.path_replay().directions();
@@ -945,7 +965,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             sim.object_placement_scope_depth(),
                             &sim.substrate.occupancy,
                             &sim.substrate.raw_cell_occupation,
-                            &sim.substrate.entities,
+                            &sim.substrate.entities, &sim.substrate.slave_managers,
                             &sim.interner,
                             &sim.terrain_objects,
                             &sim.session,

@@ -166,7 +166,7 @@ impl ZoneField {
     /// cells take a non-clear class, `ground` cells the reference zone and
     /// every other cell a second zone.
     #[cfg(test)]
-    pub(crate) fn declared(
+    pub fn declared(
         stride: usize,
         typed: impl Fn(i32, i32) -> bool,
         ground: impl Fn(i32, i32) -> bool,

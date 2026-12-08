@@ -49,7 +49,7 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
         command.clone()
     ));
     assert!(
@@ -84,7 +84,7 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
     );
     let pending = take_due_commands(&loaded.session, &mut loaded.pending_commands);
     assert_eq!(pending, [command]);
-    let rng_before = (*loaded.scenario_rng).clone();
+    let rng_before = loaded.scenario_rng.clone();
     let checksum_before = compute_retail_multiplayer_checksum(
         &loaded.substrate.logic,
         &loaded.substrate.display,
@@ -103,7 +103,7 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
     )
     .unwrap()
     .value;
-    *loaded.scenario_rng = rng_before;
+    loaded.scenario_rng = rng_before;
     let hash_before = loaded.state_hash();
     assert_eq!(
         loaded.apply_due_frame_ingress_commands(&pending, &rules, 1, &mut FrameEffects::default()),
@@ -178,7 +178,7 @@ fn network_group_assignment_leaves_the_shared_group_to_every_peer() {
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
         command
     ));
     let pending = take_due_commands(&sim.session, &mut sim.pending_commands);

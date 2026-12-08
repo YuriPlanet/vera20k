@@ -139,15 +139,16 @@ Pagos a los colaboradores:
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   VERA20K aparece en Command &amp; Conquer Vietnam.<br>
-  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 contra 29 IA en dificultad brutal en Arctic Circle 30</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 contra 29 IA en dificultad brutal en Arctic Circle 30</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a>&nbsp;·
   <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  VERA20K aparece en HaoJun Yang.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 en VERA20K 0.41</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  VERA20K aparece en HaoJun0823.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 en VERA20K 0.41</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">Guía de descarga e instalación y preguntas frecuentes</a><br clear="all">
 </p>
 
 ## Editores de mapas

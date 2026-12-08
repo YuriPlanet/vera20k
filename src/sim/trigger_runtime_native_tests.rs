@@ -1229,7 +1229,7 @@ fn fresh_line_marker_writer_and_arrival_consumers_match_original_sparse_cells() 
             })
             .collect();
         assert_eq!(json!(flags), case["line_flags"], "{case}");
-        *sim.map.resolved_terrain = Some(terrain);
+        sim.map.resolved_terrain = Some(terrain);
         compared_markers += 1;
         if case["input"]["mutation"] != "none" {
             continue;
@@ -2039,8 +2039,10 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         .seldom
         .type_facts
         .set_foundation_for_test(object.foundation.clone().into());
-    entity.begin_building_body(BuildingBodyMode::Idle, 0);
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .begin_building_body(1, BuildingBodyMode::Idle, 0);
     sim.add_entity_occupancy(1);
     crate::sim::world::Simulation::sample_building_health_for_house_update(
         &mut sim.substrate,
@@ -2081,15 +2083,14 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
     sim.trigger_runtime.definitions = definitions;
     // Import the original post-constructor boundary. Damage crossing yellow
     // must retain the shared smoke owner's one Scenario selection draw.
-    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(integer(
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(integer(
         &native["reactor_native_unique_id"],
     ) as u32));
     let rng_before = &native["rng_state_before"];
-    *sim.main_rng = SimRng::from_native_state_hex_for_test(rng_before["main"].as_str().unwrap());
-    *sim.scenario_rng =
+    sim.main_rng = SimRng::from_native_state_hex_for_test(rng_before["main"].as_str().unwrap());
+    sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(rng_before["scenario"].as_str().unwrap());
-    *sim.mapgen_rng =
-        SimRng::from_native_state_hex_for_test(rng_before["mapgen"].as_str().unwrap());
+    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(rng_before["mapgen"].as_str().unwrap());
     let (returned, visits) = crate::sim::combat::receiver_fixture::trace_area_visits(|| {
         sim.apply_live_trigger_action(
             &action,
@@ -2343,9 +2344,9 @@ fn native_trigger_reveal_action_matches_original_controls() {
         );
         sim.session.install_waypoints(&waypoints);
         sim.trigger_runtime.definitions = definitions;
-        *sim.scenario_rng = SimRng::new(31);
-        *sim.main_rng = SimRng::new(31);
-        *sim.mapgen_rng = SimRng::new(31);
+        sim.scenario_rng = SimRng::new(31);
+        sim.main_rng = SimRng::new(31);
+        sim.mapgen_rng = SimRng::new(31);
         let hashes = |sim: &Simulation| {
             json!({
                 "scenario": native_rng_hash(&sim.scenario_rng.native_state_hex()),
@@ -2477,7 +2478,7 @@ fn native_trigger_reveal_action_matches_original_controls() {
             &config,
         );
         let mut probe = Simulation::with_seed(31);
-        *probe.fog = FogState::new(128, 128);
+        probe.fog = FogState::new(128, 128);
         probe.session.set_current_house_for_test(Some(player));
         probe.install_resolved_terrain_for_new_map(
             sim.map.resolved_terrain.as_ref().unwrap().clone(),
@@ -2757,7 +2758,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
     let mut sim = Simulation::with_seed(31);
     sim.trigger_runtime.definitions = supplied_definitions(input);
     sim.trigger_runtime.definitions_prepared = true;
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         64,
         64,
         crate::map::resolved_terrain::test_clear_cell,
@@ -2813,7 +2814,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         ares,
     )
     .unwrap();
-    let owner = (*sim.trigger_runtime).clone();
+    let owner = sim.trigger_runtime.clone();
     let corruptions: [(&str, fn(&mut Simulation)); 9] = [
         ("definition link", |sim| {
             sim.trigger_runtime.definitions.trigger_types[0].linked = Some(usize::MAX)
@@ -2851,7 +2852,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         }),
     ];
     for (name, corrupt) in corruptions {
-        *sim.trigger_runtime = owner.clone();
+        sim.trigger_runtime = owner.clone();
         corrupt(&mut sim);
         assert!(
             validate_restored_trigger_runtime(
@@ -2876,7 +2877,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
             "{name}"
         );
     }
-    *sim.trigger_runtime = owner;
+    sim.trigger_runtime = owner;
     crate::sim::world::Simulation::mark_live_tag_for_delete(
         &mut sim.substrate,
         &mut sim.trigger_runtime,
@@ -3029,7 +3030,7 @@ fn physical_team_tag_references_match_original_retention_and_long_id_controls() 
                 assert_eq!(sim.trigger_runtime.tag(tag).unwrap().refs, 0);
             }
             let bytes = save_codec::serialize(&sim.trigger_runtime).unwrap();
-            *sim.trigger_runtime = save_codec::deserialize(&bytes).unwrap();
+            sim.trigger_runtime = save_codec::deserialize(&bytes).unwrap();
             attach_team_trigger_tag(
                 &sim.interner,
                 &sim.session,
@@ -3204,11 +3205,10 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
         // Import the native mutation boundary after genuine constructors;
         // concrete constructor RNG is separately covered by reinforcement rows.
         let rng_before = &control["member_rng_before"];
-        *sim.scenario_rng =
+        sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(rng_before["scenario"].as_str().unwrap());
-        *sim.main_rng =
-            SimRng::from_native_state_hex_for_test(rng_before["main"].as_str().unwrap());
-        *sim.mapgen_rng =
+        sim.main_rng = SimRng::from_native_state_hex_for_test(rng_before["main"].as_str().unwrap());
+        sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(rng_before["mapgen"].as_str().unwrap());
         let (added, add_draws) = crate::sim::rng::trace_draws(|| {
             sim.with_object_placement_scope(|sim| {
@@ -3216,7 +3216,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
                     sim.playfield_bounds(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &mut sim.substrate.entities,
+                    &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                     &mut sim.substrate.call_follow_ups,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
@@ -3241,9 +3241,9 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
         });
         assert_eq!(i32::from(added), integer(&control["added_al"]), "{input}");
         let after_add = state(&sim);
-        *sim.trigger_runtime =
+        sim.trigger_runtime =
             save_codec::deserialize(&save_codec::serialize(&sim.trigger_runtime).unwrap()).unwrap();
-        *sim.team_script_vm = save_codec::deserialize::<TeamScriptVm>(
+        sim.team_script_vm = save_codec::deserialize::<TeamScriptVm>(
             &save_codec::serialize(&sim.team_script_vm).unwrap(),
         )
         .unwrap();
@@ -3488,14 +3488,14 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
             );
         }
         let mut sim = Simulation::with_seed(31);
-        *sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+        sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
             row["rng_before"]["scenario"].as_str().unwrap(),
         );
         sim.session.set_binary_frame_for_test(0);
         // The original comparison supplies sparse initialized Cells and
         // minimal House/Country bindings. Full terrain and House construction
         // RNG are explicitly outside this native prefix's coverage.
-        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+        sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
             160,
             128,
             crate::map::resolved_terrain::test_clear_cell,
@@ -4040,17 +4040,16 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
             // Newer controls supply all three process/scenario priors. In
             // particular, their native MapGen Seed(31) differs from a fresh
             // fixed-map Simulation's process default Seed(0).
-            *sim.scenario_rng =
+            sim.scenario_rng =
                 SimRng::from_native_state_hex_for_test(states["scenario"].as_str().unwrap());
-            *sim.main_rng =
-                SimRng::from_native_state_hex_for_test(states["main"].as_str().unwrap());
-            *sim.mapgen_rng =
+            sim.main_rng = SimRng::from_native_state_hex_for_test(states["main"].as_str().unwrap());
+            sim.mapgen_rng =
                 SimRng::from_native_state_hex_for_test(states["mapgen"].as_str().unwrap());
         }
         // The original small-world fixture supplies initialized CellClass
         // allocations at(50,60)/(51,60). This is a storage prerequisite,
         // not a claim about the production retail terrain-construction pass.
-        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+        sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
             64,
             64,
             crate::map::resolved_terrain::test_clear_cell,
@@ -4380,9 +4379,9 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                     .unwrap();
             let (mut restored, restored_queue): (TriggerRuntime, DeferredDeleteQueue) =
                 save_codec::deserialize(&bytes).unwrap();
-            assert_eq!(restored, *sim.trigger_runtime, "{name}/{step} saved owner");
+            assert_eq!(restored, sim.trigger_runtime, "{name}/{step} saved owner");
             assert_eq!(
-                restored_queue, *sim.substrate.pending_delete,
+                restored_queue, sim.substrate.pending_delete,
                 "{name}/{step} saved queue"
             );
             restored_queue.assert_consistent_for_test();
@@ -4403,8 +4402,8 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
             restored.action_trace = std::mem::take(&mut sim.trigger_runtime.action_trace);
             restored.dispatch_trace = std::mem::take(&mut sim.trigger_runtime.dispatch_trace);
             restored.freed_trace = std::mem::take(&mut sim.trigger_runtime.freed_trace);
-            *sim.trigger_runtime = restored;
-            *sim.substrate.pending_delete = restored_queue;
+            sim.trigger_runtime = restored;
+            sim.substrate.pending_delete = restored_queue;
             if row.get("object_tag_raw_history").is_some() {
                 // Original destruction keeps Tag+2C after the last object
                 // is gone. Preserve it across restore without retaining a

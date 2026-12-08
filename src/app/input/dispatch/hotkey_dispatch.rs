@@ -291,6 +291,39 @@ fn handle_hotkey_pressed_inner(
                 crate::app::input::diplomacy::DiplomacyRequest::Hotkey,
             );
         }
+        HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward) => {
+            if state.settings.effective_six_tabs() {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let mut sounds = UiSounds::default();
+                let index = unit_tab_cycle_index(&state.match_state, &state.settings, true);
+                select_sidebar_tab_command(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    index,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
+        }
         HotkeyResolution::Fallback(
             HotkeyFallback::ArrowLeft
             | HotkeyFallback::ArrowUp
@@ -328,6 +361,45 @@ fn handle_hotkey_pressed_inner(
     );
 }
 
+/// The tab index the unit-tab key (R) selects. With the experimental six
+/// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
+/// Naval (5) after the current one, `back` (Shift) going the other way, or
+/// the first enabled one from any other tab. Otherwise the unit tab, 3.
+fn unit_tab_cycle_index(
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+    back: bool,
+) -> i32 {
+    const CYCLE: [(SidebarTab, i32); 3] = [
+        (SidebarTab::Vehicle, 3),
+        (SidebarTab::Aircraft, 4),
+        (SidebarTab::Naval, 5),
+    ];
+    if !settings.effective_six_tabs() {
+        return 3;
+    }
+    let projection = &match_state.match_presentation.sidebar_projection.model;
+    let enabled = |tab: SidebarTab| projection.six_tab_has_entries(tab);
+    let current = match_state.match_presentation.active_sidebar_tab;
+    let Some(at) = CYCLE.iter().position(|&(tab, _)| tab == current) else {
+        return CYCLE
+            .iter()
+            .find(|&&(tab, _)| enabled(tab))
+            .map_or(3, |&(_, index)| index);
+    };
+    (1..CYCLE.len())
+        .map(|step| {
+            let i = if back {
+                (at + CYCLE.len() - step) % CYCLE.len()
+            } else {
+                (at + step) % CYCLE.len()
+            };
+            CYCLE[i]
+        })
+        .find(|&(tab, _)| enabled(tab))
+        .map_or(CYCLE[at].1, |(_, index)| index)
+}
+
 /// One `Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute`
 /// (535D90/535E50/535F10/535FA0).
 ///
@@ -353,13 +425,29 @@ fn select_sidebar_tab_command(
     if crate::app::input::campaign_input::is_locked(match_state) {
         return;
     }
-    let Some(tab) = match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .selectable_tab(index)
-    else {
-        return;
+    // The experimental six tabs: 3, 4 and 5 are Vehicles, Aircraft and Naval.
+    let tab = if settings.effective_six_tabs() && matches!(index, 3..=5) {
+        let target = match index {
+            3 => SidebarTab::Vehicle,
+            4 => SidebarTab::Aircraft,
+            5 => SidebarTab::Naval,
+            _ => return,
+        };
+        let projection = &match_state.match_presentation.sidebar_projection.model;
+        if !projection.six_tab_has_entries(target) {
+            return;
+        }
+        target
+    } else {
+        let Some(tab) = match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .selectable_tab(index)
+        else {
+            return;
+        };
+        tab
     };
     match_state.match_presentation.active_sidebar_tab = tab;
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
@@ -679,7 +767,28 @@ fn dispatch_retail_hotkey(
             settings,
             2,
         ),
-        HotkeyCommand::UnitTab => select_sidebar_tab_command(
+        // With the experimental six tabs R cycles Vehicles, Aircraft and
+        // Naval (Shift+R backwards via `HotkeyFallback::UnitTabBackward`);
+        // with four it is the unit tab.
+        HotkeyCommand::UnitTab => {
+            let index = unit_tab_cycle_index(match_state, settings, false);
+            select_sidebar_tab_command(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &mut sounds,
+                settings,
+                index,
+            )
+        }
+        // The experimental six tabs' Aircraft and Naval tabs: VERA commands
+        // without a default key.
+        HotkeyCommand::AircraftTab => select_sidebar_tab_command(
             platform,
             renderer,
             diag,
@@ -690,7 +799,20 @@ fn dispatch_retail_hotkey(
             strings,
             &mut sounds,
             settings,
-            3,
+            4,
+        ),
+        HotkeyCommand::NavalTab => select_sidebar_tab_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+            5,
         ),
         // TypeSelect owns both edges in `handle_type_select_key_edge`.
         HotkeyCommand::TypeSelect => {}

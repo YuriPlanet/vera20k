@@ -278,7 +278,7 @@ pub fn draw_in_rect_scaled(
     )
 }
 
-pub(crate) fn draw_in_rect_weighted(
+pub fn draw_in_rect_weighted(
     font: &BitFont,
     text: &str,
     rect: TextRect,
@@ -327,7 +327,7 @@ pub fn draw_in_rect_path_a_scaled(
     )
 }
 
-pub(crate) fn draw_in_rect_path_a_weighted(
+pub fn draw_in_rect_path_a_weighted(
     font: &BitFont,
     text: &str,
     rect: TextRect,

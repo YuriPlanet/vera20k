@@ -836,7 +836,7 @@ fn advance_trigger_frame(
     {
         // Supply native Cell storage for camera actions. Unset valid waypoints
         // retain the original(0,0) cell; no diagnostic waypoint shadow is used.
-        *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+        sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
     }
     sim.advance_triggers(
         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
@@ -1125,7 +1125,7 @@ fn parsed_event_records_match_native_list_and_production_predicates() {
                 &mut sim.trigger_runtime,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
             );
-            *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+            sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
             sim.trigger_runtime.globals_set.insert(7);
             sim.trigger_runtime.locals_set.insert(9);
             let result = sim
@@ -1217,7 +1217,7 @@ fn parsed_variable_actions_match_native_reader_dispatch_and_restore() {
             );
         }
         assert_eq!(
-            *original.trigger_runtime, *restored.trigger_runtime,
+            original.trigger_runtime, restored.trigger_runtime,
             "{}",
             row.raw
         );
@@ -1251,7 +1251,7 @@ fn parsed_map_trigger_flags_gate_production_frames_and_survive_restore() {
     );
     let mut original = Simulation::new();
     install_map_triggers(&mut original, &map);
-    *original.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+    original.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
     // Classify before saving.
     classify_map_triggers(
         &original.interner,
@@ -1278,7 +1278,7 @@ fn parsed_map_trigger_flags_gate_production_frames_and_survive_restore() {
     for sim in [&mut original, &mut restored] {
         // Terrain is a resource-derived authority restored separately from
         // GameSnapshot. Supply the same canonical fixture to both candidates.
-        *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+        sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
         let frame = sim
             .advance_app_frame(
                 &[],
@@ -1303,7 +1303,7 @@ fn parsed_map_trigger_flags_gate_production_frames_and_survive_restore() {
             ]
         );
     }
-    assert_eq!(*original.trigger_runtime, *restored.trigger_runtime);
+    assert_eq!(original.trigger_runtime, restored.trigger_runtime);
 }
 
 const ACTION40_GROWN: [i32; 4] = [2, 2, 76, 48];
@@ -1371,7 +1371,7 @@ fn master_frame_save_load_continues_trigger_projectile_and_delete_state() {
 
     // Native in-scenario load restarts Scenario RNG from Seed0. Continue both
     // branches from that cursor while testing unrelated trigger/lifecycle state.
-    *original.scenario_rng = crate::sim::rng::SimRng::new(0);
+    original.scenario_rng = crate::sim::rng::SimRng::new(0);
     let hash_before_save = original.state_hash();
     let bytes = GameSnapshot::save(&original, 0, 0, "test_map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("snapshot loads").sim;

@@ -88,7 +88,7 @@ impl Simulation {
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
         )
     }
 }
@@ -180,7 +180,7 @@ impl Simulation {
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
             command,
         )
     }
@@ -235,7 +235,7 @@ impl Simulation {
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
             commands,
         )
     }
@@ -735,7 +735,7 @@ impl Simulation {
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
         )
     }
 }
@@ -802,7 +802,7 @@ impl Simulation {
             &self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
             command,
         )
     }
@@ -859,7 +859,7 @@ impl Simulation {
             &self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
             commands,
         )
     }
@@ -1443,7 +1443,7 @@ impl Simulation {
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
         )
     }
 }
@@ -1581,7 +1581,7 @@ impl Simulation {
     ) -> Vec<CommandEnvelope> {
         #[cfg(feature = "debug-tools")]
         self.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Replay);
-        *self.replaying_recorded_commands = true;
+        self.replaying_recorded_commands = true;
         self.frame_command_admissions.clear();
         let commands: Vec<_> = commands.into_iter().collect();
         for recorded in &commands {
@@ -1869,6 +1869,7 @@ fn group_destination_candidate_facts(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -1913,7 +1914,7 @@ fn group_destination_candidate_facts(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1960,6 +1961,7 @@ pub(super) fn adjust_staged_megamission_destinations(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -2114,7 +2116,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                         object_placement_scope_depth,
                         occupancy,
                         raw_occupation,
-                        entities,
+                        entities, slave_managers,
                         interner,
                         terrain_objects,
                         session,
@@ -2139,7 +2141,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                 object_placement_scope_depth,
                 occupancy,
                 raw_occupation,
-                entities,
+                entities, slave_managers,
                 interner,
                 terrain_objects,
                 session,
@@ -2178,6 +2180,7 @@ fn keep_jumpjets_off_promised_cells(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -2241,7 +2244,7 @@ fn keep_jumpjets_off_promised_cells(
                     object_placement_scope_depth,
                     occupancy,
                     raw_occupation,
-                    entities,
+                    entities, slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -2382,7 +2385,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
+                &self.substrate.entities, &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -2473,8 +2476,8 @@ impl Simulation {
                 DoListInsertion::Back,
             );
         }
-        let mut list = std::mem::take(&mut *self.pending_commands);
-        *self.dispatch_reserved_slots = list.native_occupancy();
+        let mut list = std::mem::take(&mut self.pending_commands);
+        self.dispatch_reserved_slots = list.native_occupancy();
         // One scan per command sender, in sender order. A sender is its
         // House's index, as in gamemd's House scan, unless players share
         // Houses (VERA): each of them then gets its own scan of that House.
@@ -2522,10 +2525,10 @@ impl Simulation {
         let result = list.dispatch(clock, &houses, mode, &mut host);
         let spawned = host.spawned;
         let executed = host.executed;
-        *self.dispatch_reserved_slots = Default::default();
-        let mut newly_admitted = std::mem::take(&mut *self.pending_commands);
+        self.dispatch_reserved_slots = Default::default();
+        let mut newly_admitted = std::mem::take(&mut self.pending_commands);
         list.append_retained(&mut newly_admitted);
-        *self.pending_commands = list;
+        self.pending_commands = list;
         result
             .map(|summary| (summary.executed, spawned))
             .map_err(|cause| (cause, executed, spawned))
@@ -2669,7 +2672,7 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
             self.sim.object_placement_scope_depth(),
             &self.sim.substrate.occupancy,
             &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities,
+            &self.sim.substrate.entities, &self.sim.substrate.slave_managers,
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.session,

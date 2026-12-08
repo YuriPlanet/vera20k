@@ -22,7 +22,7 @@ struct WeaponSlotGeometry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct WeaponOffsets {
+pub struct WeaponOffsets {
     // TechnoType710AF0, clears7116E6..71173A: both WeaponStruct arrays.
     base: [WeaponSlotGeometry; WEAPON_SLOT_COUNT],
     elite: [WeaponSlotGeometry; WEAPON_SLOT_COUNT],
@@ -65,7 +65,7 @@ impl WeaponOffsets {
     /// TechnoType::ReadINI715B10..716005, using its retained Image+1F8.
     /// A numbered slot beyond this pass's WeaponCount is left untouched;
     /// every reached elite geometry read defaults to the updated base.
-    pub(crate) fn read_pass(&mut self, art: &IniSection, turret_count: i32, weapon_count: i32) {
+    pub fn read_pass(&mut self, art: &IniSection, turret_count: i32, weapon_count: i32) {
         if turret_count > 0 {
             let count = usize::try_from(weapon_count).unwrap_or(0);
             let count = if crate::rules::ares_switch::ares_way() {
@@ -252,7 +252,7 @@ impl WeaponOffsets {
 
     /// GetFLH6F3B28's already-qualified base/elite WeaponStruct coordinate.
     /// Count governs reads, not the lifetime or runtime lookup of a slot.
-    pub(crate) fn weapon(&self, index: i32, elite: bool) -> Flh {
+    pub fn weapon(&self, index: i32, elite: bool) -> Flh {
         let Some(slot) = usize::try_from(index).ok() else {
             return Flh::default();
         };
@@ -282,7 +282,7 @@ impl WeaponOffsets {
         super::kratos_crawling_flh::read(art, &mut self.crawling, &mut self.elite_crawling);
     }
 
-    pub(crate) fn kratos_crawling(&self) -> super::kratos_crawling_flh::CrawlingFlh<'_> {
+    pub fn kratos_crawling(&self) -> super::kratos_crawling_flh::CrawlingFlh<'_> {
         super::kratos_crawling_flh::CrawlingFlh {
             base: &self.crawling,
             elite: &self.elite_crawling,
@@ -310,7 +310,7 @@ impl WeaponOffsets {
 
     /// GetFLH6F3AF5..6F3B21: ports beyond the five stored coordinates are
     /// zero, unless Phobos supplied the sixth `AlternateFLH5` port.
-    pub(crate) fn alternate(&self, port: usize) -> Flh {
+    pub fn alternate(&self, port: usize) -> Flh {
         if port < self.alternate.len() {
             self.alternate[port].into()
         } else if port == 5 {
@@ -321,17 +321,17 @@ impl WeaponOffsets {
     }
 
     /// The Phobos sixth port, when ART supplied it.
-    pub(crate) fn alternate5(&self) -> Option<Flh> {
+    pub fn alternate5(&self) -> Option<Flh> {
         self.alternate5.map(Flh::from)
     }
 
     /// Phobos UnitType `ExtraTurretCount=`.
-    pub(crate) fn extra_turret_count(&self) -> i32 {
+    pub fn extra_turret_count(&self) -> i32 {
         self.extra_turret_count
     }
 
     /// Phobos UnitType `ExtraTurretOffsetN=`.
-    pub(crate) fn extra_turret_offset(&self, index: usize) -> Option<Flh> {
+    pub fn extra_turret_offset(&self, index: usize) -> Option<Flh> {
         self.extra_turret_offsets
             .binary_search_by_key(&index, |&(slot, _)| slot)
             .ok()
@@ -339,22 +339,22 @@ impl WeaponOffsets {
     }
 
     /// The numbered offsets actually read, for the simulation config digest.
-    pub(crate) fn extra_turret_offsets(&self) -> &[(usize, [i32; 3])] {
+    pub fn extra_turret_offsets(&self) -> &[(usize, [i32; 3])] {
         &self.extra_turret_offsets
     }
 
     /// Phobos UnitType `BurstPerTurret=`.
-    pub(crate) fn burst_per_turret(&self) -> i32 {
+    pub fn burst_per_turret(&self) -> i32 {
         self.burst_per_turret
     }
 
     /// ART `AlternateFLH.OnTurret=`; `None` asks the `[General]` fallback.
-    pub(crate) fn alternate_flh_on_turret(&self) -> Option<bool> {
+    pub fn alternate_flh_on_turret(&self) -> Option<bool> {
         self.alternate_flh_on_turret
     }
 
     /// ART `AlternateFLH.ApplyVehicle=`; `None` asks the `[General]` fallback.
-    pub(crate) fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
+    pub fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
         self.alternate_flh_apply_vehicle
     }
 }

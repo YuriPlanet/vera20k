@@ -230,6 +230,7 @@ pub(crate) fn walk_find_sub_cell_dest(
     let grid = path_grid_snapshot(path_grid_slot);
     let selection = select_step_head_at(
         &mut substrate.entities,
+        &substrate.slave_managers,
         id,
         &substrate.occupancy,
         &mut substrate.raw_cell_occupation,
@@ -477,7 +478,8 @@ mod tests {
         master.set_type_ref_for_test(interner.intern("MASTER"));
         let slav = interner.intern("SLAV");
         // An existing manager that does not hold the slave refuses it.
-        master.install_slave_manager(Box::new(SlaveManager::new(slav, [None; 0], 0, 0, 0)));
+        let mut slave_managers = crate::sim::slave_manager::SlaveManagerStore::default();
+        slave_managers.install_record_for_test(1, SlaveManager::new(slav, [None; 0], 0, 0, 0));
         entities.insert(master);
         let mut slave = GameEntity::test_default(2, "SLAV", "Owner", 3, 4);
         slave.set_owner_for_test(owner);
@@ -523,6 +525,7 @@ mod tests {
         let rng_before = rng.logical_state();
         assert!(!prepare_step_head(
             &mut entities,
+            &slave_managers,
             2,
             &occupancy,
             &mut raw,
@@ -537,12 +540,10 @@ mod tests {
             4,
             "failed selection restores the cleared current slot"
         );
-        entities
-            .get_mut(1)
-            .unwrap()
-            .install_slave_manager(Box::new(SlaveManager::new(slav, [Some(2)], 0, 0, 0)));
+        slave_managers.install_record_for_test(1, SlaveManager::new(slav, [Some(2)], 0, 0, 0));
         assert!(prepare_step_head(
             &mut entities,
+            &slave_managers,
             2,
             &occupancy,
             &mut raw,
@@ -834,10 +835,12 @@ mod tests {
             );
             let mut entities = EntityStore::new();
             entities.insert(entity);
+            let slave_managers = crate::sim::slave_manager::SlaveManagerStore::default();
             let mut rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(31));
             assert_native_rng(&rng, row["rng_before"].as_str().unwrap());
             assert!(prepare_step_head(
                 &mut entities,
+                &slave_managers,
                 1,
                 &OccupancyGrid::default(),
                 &mut raw,
@@ -1023,6 +1026,7 @@ mod tests {
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn prepare_step_head(
     entities: &mut crate::sim::entity_store::EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     id: u64,
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     raw: &mut RawCellOccupationGrid,
@@ -1058,7 +1062,8 @@ pub(super) fn prepare_step_head(
         z: current.z,
     };
     prepare_step_head_at(
-        entities, id, occupancy, raw, terrain, grid, rules, interner, rng, input,
+        entities, slave_managers, id, occupancy, raw, terrain, grid, rules, interner, rng,
+        input,
     )
 }
 
@@ -1083,6 +1088,7 @@ pub(super) enum StepHead {
 /// [`crate::sim::world::Simulation::walk_find_sub_cell_dest`].
 pub(super) fn select_step_head_at(
     entities: &mut crate::sim::entity_store::EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     id: u64,
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     raw: &mut RawCellOccupationGrid,
@@ -1160,6 +1166,7 @@ pub(super) fn select_step_head_at(
     if let Some(terrain) = terrain {
         let query = crate::sim::slave_deposit::SlaveDepositQuery {
             entities,
+            slave_managers,
             occupancy,
             terrain,
             rules,
@@ -1275,6 +1282,7 @@ pub(super) fn commit_walk_head(
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn prepare_step_head_at(
     entities: &mut crate::sim::entity_store::EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     id: u64,
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     raw: &mut RawCellOccupationGrid,
@@ -1287,6 +1295,7 @@ pub(super) fn prepare_step_head_at(
 ) -> bool {
     match select_step_head_at(
         entities,
+        slave_managers,
         id,
         occupancy,
         raw,

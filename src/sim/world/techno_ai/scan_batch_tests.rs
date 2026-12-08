@@ -414,3 +414,139 @@ fn nested_side_by_side_hunt_scans_do_not_depend_on_the_thread_count() {
     assert!(used > 0, "the hunters' scans take batched answers");
     assert_eq!(batched_frames(rules, 48, 4, 10, companies), (one, used));
 }
+
+/// A `GuardRange=` unit whose mask-1 batched scan picked an enemy beyond weapon
+/// range (within guard range) reuses its batched scan while neither the scanner
+/// nor the pick has moved, and falls back to live scan if the pick moves.
+#[test]
+fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Warheads]\n0=AP\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Weapons]\n0=Gun\n\
+         [Gun]\nDamage=25\nROF=30\nRange=4\nProjectile=Shell\nSpeed=100\nWarhead=AP\n\
+         [Shell]\nInviso=yes\n\
+         [VehicleTypes]\n0=GUARD\n\
+         [GUARD]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSight=10\nGuardRange=9\n\
+         Primary=Gun\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .expect("guard rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 627);
+    sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session.game_options_mut_for_test().short_game = false;
+    sim.session.set_binary_frame_for_test(100);
+    let scanner = sim
+        .spawn_object("GUARD", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    // 7 cells away: beyond weapon Range=4, inside GuardRange=9.
+    let enemy = sim
+        .spawn_object("GUARD", "Russians", 17, 10, 0, &rules)
+        .unwrap();
+    on_mission(&mut sim, scanner, MissionType::Guard);
+    on_mission(&mut sim, enemy, MissionType::Sleep);
+    batch_target_scans(&mut sim.scan_batch);
+    let scan_coord = {
+        let e = sim.substrate.entities.get(scanner).unwrap();
+        let c = crate::sim::movement::ground_pose::position_world_coord(&e.position);
+        Some([c.x, c.y, c.z])
+    };
+    let run_direct = |sim: &mut Simulation| {
+        answer_batched_direct_scans(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.display,
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.bombs,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            &mut sim.scan_batch,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &[scanner],
+            ScanMission::Guard,
+            &rules,
+            None,
+        );
+    };
+    run_direct(&mut sim);
+    let taken = take_batched_scan(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        ScanCall::Direct,
+        &rules,
+        scanner,
+        ScanMission::Guard,
+        scan_coord,
+    );
+    assert_eq!(
+        taken.and_then(|o| o.object()),
+        Some(enemy),
+        "unmoved GuardRange pick beyond weapon range must reuse batched direct scan"
+    );
+
+    // If the pick moves after the batch, `check_range` re-engages and rejects
+    // the stale out-of-weapon-range pick so the caller rescans live.
+    run_direct(&mut sim);
+    sim.substrate
+        .entities
+        .get_mut(enemy)
+        .unwrap()
+        .position
+        .set_rx_for_test(18);
+    let rejected = take_batched_scan(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        ScanCall::Direct,
+        &rules,
+        scanner,
+        ScanMission::Guard,
+        scan_coord,
+    );
+    assert!(
+        rejected.is_none(),
+        "moved GuardRange pick beyond weapon range must reject stale answer"
+    );
+}

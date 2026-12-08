@@ -84,7 +84,7 @@ V3, CMisl and DMisl owners with incoming draw keys 0 and 7.
 
 ```sh
 python -m tools.rocket_oracle.draw_matrix --check
-cargo test -p vera20k --lib render::vxl_raster::tests::rocket_draw_matrix_matches_native
+cargo test -p vera20k-render --lib render::vxl_raster::tests::rocket_draw_matrix_matches_native
 ```
 
 The Rust test compares the production pose matrix and its camera product bit

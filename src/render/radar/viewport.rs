@@ -13,7 +13,7 @@ use super::geometry::{NativeRadarSurfaceGeometry, RADAR_APERTURE_HEIGHT, RADAR_A
 use super::helpers::MINIMAP_DEPTH;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct NativeRadarRect {
+pub struct NativeRadarRect {
     pub x: i32,
     pub y: i32,
     pub w: i32,
@@ -22,7 +22,7 @@ pub(super) struct NativeRadarRect {
 
 /// Generated-primary placement inside one screen-space 140x108 aperture.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct NativeRadarScreenGeometry {
+pub struct NativeRadarScreenGeometry {
     surface: NativeRadarSurfaceGeometry,
     aperture: [f32; 4],
 }
@@ -113,7 +113,7 @@ impl NativeRadarScreenGeometry {
 /// `RadarClass::Update @ 0x00656F5E..0x00657117` camera-window rectangle in
 /// generated-primary coordinates. The x origin-minus-one fix lives in
 /// `cell_to_surface_pixel`; sizes preserve the native x87 operation order.
-pub(super) fn native_viewport_rect(
+pub fn native_viewport_rect(
     surface: NativeRadarSurfaceGeometry,
     center_cell: (u16, u16),
     tactical_width: i32,
@@ -235,7 +235,7 @@ fn native_previous_border_visits(rect: NativeRadarRect) -> Vec<(i32, i32)> {
     visits
 }
 
-pub(super) fn native_viewport_outline_instances(
+pub fn native_viewport_outline_instances(
     camera: (f32, f32),
     screen: NativeRadarScreenGeometry,
     rect: NativeRadarRect,
@@ -251,7 +251,7 @@ pub(super) fn native_viewport_outline_instances(
 /// generated_h + 2)` after the camera-window outline. Keeping this stateless
 /// means an ordinary redraw, a force-reset, and an action-40 surface rebuild
 /// all consume the currently installed generated-primary dimensions.
-pub(super) fn native_content_boundary_outline_instances(
+pub fn native_content_boundary_outline_instances(
     camera: (f32, f32),
     screen: NativeRadarScreenGeometry,
     surface: NativeRadarSurfaceGeometry,

@@ -42,6 +42,32 @@ artifact is `libvera20k_android.so`. GameActivity carries no
 `android.app.lib_name` metadata, so `VeraActivity`'s companion loads that library
 itself, and `MapPictureService` loads `libvera20k_mappic.so` the same way.
 
+## Official release APKs
+
+From v0.4.8, [download the Android ARM64 APK](https://vera20k.org/download/android)
+for 64-bit ARM phones and tablets. The GitHub release carries the same
+`vera20k-<version>-android-arm64.apk`. Open it to install VERA20K, then
+choose **Import Game Files** and select your retail game folder. To update an
+official installation, open the newer APK on the same device. Android checks
+the signing certificate and keeps the app's files and settings.
+
+The Release workflow uses the shipping native libraries and Gradle's release
+build. The maintainer approves signing in the `android-signing` environment
+on `main`. To build a signed APK for device testing without publishing a release,
+run `gh workflow run android-release.yml --ref main` and download the
+`android-arm64` artifact after signing.
+Dev builds and stable releases use the same signing key and package ID
+(`org.vera20k`). Promotion publishes the exact APK tested in the dev build.
+
+Before promoting a candidate, use an ARM64 device to check a fresh install,
+a game-file import and a match. Then install the candidate over an older
+official build containing imported files and a saved game. For v0.4.8, use
+two successively built, release-signed dev APKs. With the older one installed,
+run `adb install -r <candidate.apk>`, check the version in App info, and
+launch VERA20K. Confirm the game finds the imported files and loads the save.
+Use a spare device if your existing debug installation contains data you
+want to keep.
+
 ## Building
 
 For a test build, run **Android ARM64 APK** in GitHub Actions and download
@@ -87,8 +113,8 @@ cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs b
 android\gradlew.bat -p android :app:assembleDebug
 ```
 
-`For iteration build `--profile fast` and `:app:assembleDebug`; the recipe above
-(shipping plus a symbol strip) is for releases. Remove
+For faster local iteration, use `--profile fast` with `:app:assembleDebug`.
+The recipe above gives the debug APK shipping-optimized native libraries. Remove
 `android/app/build/outputs/apk` and `android/app/build/intermediates/merged_native_libs`
 when a rebuild must repackage the native library: Gradle otherwise keeps the
 previous `.so`. A `cargo check` that prints `Finished` in under a second means
@@ -550,10 +576,9 @@ page index, shared with the SHP pages) are not exhausted.
 
 ## What is still open
 
-1. **Release validation.** The recipe uses `--profile shipping` and strips
-   symbols, but the contributor's earlier device results were from a debug APK.
-   Rebuild the current code, inspect ELF/APK alignment and signing, and repeat
-   device testing before treating it as a release.
+1. **Release validation.** The earlier device results below used a debug APK.
+   Test each signed release candidate on a device as described under
+   [Official release APKs](#official-release-apks).
 2. **Live import progress.** The dialog shows the copy's step and the folder it
    landed in, and the copy refuses a folder without `ra2md.mix`/`ra2.mix` before
    touching anything (a ZIP once it is unpacked, before publishing), but the
@@ -888,8 +913,8 @@ without changing the selection. Open **Teams**: hold a team number to assign
 the current selection, then tap to recall it.
 
 **Orders** offers attack move, force fire and the other keyboard orders;
-hold attack move or force fire to leave it armed. Tap **Base** or **Alert**
-to centre the map. The touch controls step aside for the in-game menu, and
+hold attack move or force fire to leave it armed. Tap the **Base** or **Alert**
+icons to centre the map. The touch controls step aside for the in-game menu, and
 mouse and stylus still keep their existing battlefield input.
 
 On wide screens (`smallestScreenWidthDp >= 600`, re-evaluated across foldables
@@ -898,8 +923,8 @@ left (`DockLayout.kt`): holding it for 250 ms drags the dock anchored at the
 grip's centre, and releasing in the upper or lower half snaps it below the top
 row or back to the bottom right (persisted in `SharedPreferences`), moving the
 production drawer below a top-docked row. Phones keep the bottom dock and hide
-the grip; observer and replay modes hide it as well, and aiming, menus or
-cancelled gestures abort a drag. On API 31+, `TouchHud.kt` also queries
+the grip; observer, replay and live-watching modes hide it as well, and aiming,
+menus or cancelled gestures abort a drag. On API 31+, `TouchHud.kt` also queries
 `WindowInsets.getRoundedCorner` alongside `displayCutout`: wide screens clear
 all four corners, while phones keep vertical insets to the cutout alone so
 corner radii do not eat drawer rows. After layout, the overlay reports its
@@ -911,6 +936,83 @@ drawer, above a bottom dock, or in the safe area's bottom right below a
 top-docked row; overlays that do not report rects (such as the browser touch
 HUD) fall back to a 52 dp bottom inset, and compact timer folding limits stay
 the same across platforms.
+
+The top bar, category dock and **Base**/**Alert** controls use 44 dp Material
+Symbols vector drawables, while the Build drawer's production tabs use 44 dp
+RA2-style filled vector drawables (`ic_hud_*.xml`), all tinted with the active
+faction palette while keeping localized accessibility labels
+(`contentDescription` and `tooltipText`). Credits and power sit in separate icon blocks (`ic_hud_money`
+for Allied, `ic_hud_ruble` for Soviet and Yuri, with locale-formatted credits;
+`ic_hud_power` with `out / drain`, switching to the warning colour when low),
+and **Repair** and **Sell** sit on the dock beside the category toggles. During
+replay playback and live watching (`"replay"` / `"watching"`), **Chat**, the dock and
+drawer are hidden, the top-right **Menu** icon
+switches to **Close** (`ic_hud_close`), and only `Menu`, `CloseInfo`, `Pan`, `Base`, `Event`
+and layout rect reports pass the command filter; tapping **Close** queues a
+`LeaveRequest` (`Replay` or `Watching`) in `app::mobile_hud` for `frame.rs` to
+return to Replays (`ReturnToReplays`) or exit live watching
+(`keep_running_for_exit`).
+
+When a structure, defence or online superweapon is ready to place or fire,
+`app::mobile_hud` publishes `"factoryReady"` and `"superReady"`, and
+`TouchHud.kt` blinks the corresponding control between `PanelColor` and
+`ActiveColor` on a fixed 1.33 s cycle (665 ms lit, 665 ms idle, driven by
+`SystemClock.uptimeMillis()` independent of simulation speed). With its drawer closed, the Build (`ic_hud_factory`) or Powers
+(`ic_hud_powers`) dock key blinks; with Build open, a ready Structures or
+Defences row blinks its own background box, or the inactive tab holding it
+blinks; with Powers open, each ready superweapon row blinks.
+
+| Area | Drawable | Function |
+|---|---|---|
+| Top bar | `ic_hud_money.xml` | Allied credits readout (locale-formatted integer). |
+| Top bar | `ic_hud_ruble.xml` | Soviet and Yuri credits readout (locale-formatted integer). |
+| Top bar | `ic_hud_power.xml` | Power readout (`out / drain`, warning colour when low; hidden without power data). |
+| Top bar | `ic_hud_chat.xml` | Opens the in-match chat dialog (hidden during replay playback and live watching). |
+| Top bar | `ic_hud_menu.xml` | Opens the in-game pause menu during normal play (`{"c":"menu"}`). |
+| Top bar | `ic_hud_close.xml` | Replaces `ic_hud_menu.xml` during replay playback and live watching to exit to Replays or leave watching. |
+| Map tools | `ic_hud_base.xml` | Centres the camera on your base (`{"c":"base"}`). |
+| Map tools | `ic_hud_alert.xml` | Centres the camera on the most recent radar alert (`{"c":"event"}`); shown only while the alert exists. |
+| Category dock | `ic_hud_repair.xml` | Toggles building repair mode (`{"c":"repair"}`, highlighted while active). |
+| Category dock | `ic_hud_sell.xml` | Toggles building sell mode (`{"c":"sell"}`, highlighted while active). |
+| Category dock | `ic_hud_factory.xml` | Toggles the **Build** production drawer; blinks while closed if a structure or defence is ready. |
+| Category dock | `ic_hud_orders.xml` | Toggles the **Orders** drawer (attack move, force fire, unit orders, repair/sell and building actions). |
+| Category dock | `ic_hud_teams.xml` | Toggles the **Teams** drawer (hold to assign teams 1–5, tap to recall). |
+| Category dock | `ic_hud_units.xml` | Toggles the **Units** drawer (selected-unit breakdown, select combatants by class, deselect). |
+| Category dock | `ic_hud_powers.xml` | Toggles the **Powers** (superweapons) drawer when available; blinks while closed if a superweapon is ready. |
+| Build tabs | `ic_hud_structures.xml` | Selects the Structures production tab (`tab: 0`); blinks when inactive with a ready structure. |
+| Build tabs | `ic_hud_defences.xml` | Selects the Defences production tab (`tab: 1`); blinks when inactive with a ready defence. |
+| Build tabs | `ic_hud_infantry.xml` | Selects the Infantry production tab (`tab: 2`). |
+| Build tabs | `ic_hud_vehicles.xml` | Selects the Vehicles production tab (`tab: 3`; includes Aircraft & Naval in 4-tab mode, Vehicles only in 6-tab mode). |
+| Build tabs | `ic_hud_aircraft.xml` | Selects the Aircraft production tab (`tab: 4`, shown when 6-tab mode is active). |
+| Build tabs | `ic_hud_naval.xml` | Selects the Naval production tab (`tab: 5`, shown when 6-tab mode is active). |
+
+`DrawerWidth.kt` (`drawerWidthPx`) sizes the drawer from the widest row title
+or detail seen so far in the match, bounded by a minimum of 184 dp in 4-tab
+mode (four 44 dp icon tabs plus padding) or 272 dp in experimental 6-tab mode
+(`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`, which switches the
+Build drawer live between 4 and 6 tabs) and a 240 dp soft cap scaled by
+`fontScale` and clamped to the safe width. Under the same Experimental page,
+**Compact non-build drawers (6-tab)** (`[VERA] TouchHudCompactDrawers=`, on by
+default) keeps the Orders, Teams, Units and Powers drawers on the 4-tab width
+rules (`184 dp` min / `240 dp` soft cap with separate monotonic measurement) so
+non-production panels do not reserve extra width for 6 tabs; unticking it keeps
+every drawer at the 6-tab width. The width grows monotonically so paging or
+unlocking items never makes the drawer jump narrower, and resets on match start,
+configuration change, tab-count/compact change or language change; long row
+titles wrap up to two lines with balanced breaks and normal hyphenation instead
+of widening past the soft cap. All 49 touch HUD strings (`touch_hud.xml`)
+ship in 13 locales (`en`, `zh-CN`, `zh-TW`,
+`de`, `es`, `pt-BR`, `ru`, `ko`, `sv`, `tr`, `ar`, `th`, `vi`). Because the
+engine's language can differ from the system locale and change at runtime,
+`app::mobile_hud` publishes `"lang"` (`i18n::selected_language()`), and
+`TouchHud.kt` builds a localized `Context` (`createConfigurationContext`) to
+refresh `layoutDirection` (RTL for Arabic), every label, icon description,
+camera stick label, chat dialog string, credit format and drawer width without
+a restart. On Android, picking a language in Launcher Options also persists the
+options profile immediately (`persist_options_profile`) while shell titles,
+cached Options labels, language choices and in-game Game Speed/Sound captions
+refresh live (with Back/Escape closing an open Launcher Options dropdown
+first).
 
 Residuals:
 
@@ -945,5 +1047,5 @@ built-in HUD is installed as before; nothing of it changed.
 ## TODO
 
 Save/Map files import/export, the rest of the touch UI (the shell pages are still
-pointer-sized for a mouse), audio focus, LAN locks, CI, and the soft-keyboard
+pointer-sized for a mouse), audio focus, LAN locks, and the soft-keyboard
 insets that would lift a page above the keyboard.

@@ -924,7 +924,7 @@ pub fn sell_stage_zero(
         //44AA3D..44AA9F: only a different archived Cell with LandType5
         //and a SlaveManager enters the building arm. Blank goals stay literal.
         let recall = sim.entities().get(id).is_some_and(|building| {
-            if building.slave_manager().is_none() {
+            if sim.substrate.slave_managers.get(id).is_none() {
                 return false;
             }
             let Some(crate::sim::combat::TargetKind::Cell(x, y)) = building.archive_target() else {
@@ -1137,7 +1137,7 @@ pub(crate) fn sell_stage_one(
         spawned
     };
     let now = sim.session.binary_frame() as i32;
-    if let Some(building) = sim.substrate.entities.get_mut(id) {
+    if let Some((building, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
         let mut status = building.mission.handler_state();
         if building.building_down() {
             // Ares 3.0 BuildingClass_Mi_Selling_Crew (1005C530, hook
@@ -1146,7 +1146,7 @@ pub(crate) fn sell_stage_one(
             if rules.ares_form() {
                 building.building.no_survivor.mark();
             }
-            building.begin_building_pack_up_stage_two(&mut status, now);
+            building.begin_building_pack_up_stage_two(stage, &mut status, now);
         }
         building.mission.set_handler_state(status);
     }

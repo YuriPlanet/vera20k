@@ -71,7 +71,7 @@ impl RulesCompatibility {
         }
     }
 
-    pub(crate) fn matches_build(self) -> bool {
+    pub fn matches_build(self) -> bool {
         self == Self::default()
     }
 

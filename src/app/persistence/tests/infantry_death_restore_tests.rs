@@ -172,13 +172,10 @@ fn infantry_prepared_load_preserves_death_sequence_progress_and_cleanup_visit() 
         // DoAction starts the native one-frame countdown at frame0.
         // Its frame0 Logic visit holds; frame1 performs the first step.
         saved.advance_tick(&[], Some(&rules), None, None, 100);
-        assert_eq!(
-            saved.entities().get(victim).unwrap().native_stage().value(),
-            0
-        );
+        assert_eq!(saved.entities().stage(victim).unwrap().value(), 0);
         saved.advance_tick(&[], Some(&rules), None, None, 100);
         let corpse = saved.entities().get(victim).unwrap();
-        assert_eq!(corpse.native_stage().value(), 1);
+        assert_eq!(saved.entities().stage(victim).unwrap().value(), 1);
         let doing = corpse.mission_leaf.as_infantry().unwrap().doing();
         // Native in-scenario load restarts Scenario RNG at zero. Compare the
         // death's continuation from that same cursor rather than hide reset.
@@ -196,7 +193,7 @@ fn infantry_prepared_load_preserves_death_sequence_progress_and_cleanup_visit() 
         .simulation;
         let corpse = restored.entities().get(victim).unwrap();
         assert_eq!(corpse.mission_leaf.as_infantry().unwrap().doing(), doing);
-        assert_eq!(corpse.native_stage().value(), 1);
+        assert_eq!(restored.entities().stage(victim).unwrap().value(), 1);
         assert_eq!(corpse.health.current(), 0);
         assert!(!corpse.death.is_dying() && corpse.lifecycle.object_alive());
         for visit in 1..=2 {

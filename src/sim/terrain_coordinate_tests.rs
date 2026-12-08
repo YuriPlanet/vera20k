@@ -53,7 +53,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         (4, 4),
     ]);
     sim.install_resolved_terrain_for_new_map(grid.clone());
-    *sim.map.overlay_grid = Some(OverlayGrid::from_overlay_entries(
+    sim.map.overlay_grid = Some(OverlayGrid::from_overlay_entries(
         &[OverlayEntry {
             rx: 0,
             ry: 0,
@@ -63,7 +63,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         8,
         8,
     ));
-    *sim.native_unique_ids =
+    sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
     let dummy = sim
         .map

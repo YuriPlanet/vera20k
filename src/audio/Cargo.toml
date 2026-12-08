@@ -1,0 +1,56 @@
+[package]
+name = "vera20k-audio"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's sound effects, music and voices, played through rodio"
+publish = false
+# The manifest sits in `src/audio/` and the library root declares the
+# `audio` module, so rustc names every file `src/audio/...` and every test
+# `audio::...`, as when this was a module of the client. The build script
+# emits the test group cfgs (tools/README.md, "Test groups").
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+audio = ["audio"]
+
+[features]
+# Browser builds: one AudioContext fed from rodio's mixer (`audio::web_output`).
+wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
+# The replay-to-video renderer's audio capture; the client forwards its own
+# feature of the same name.
+video = []
+# Test helpers other crates' tests use; their dev-dependencies enable it.
+test-support = ["vera20k-core/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-audio = []
+
+[dependencies]
+vera20k-core = { path = ".." }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+# Playback only: the engine decodes its own audio and hands rodio PCM buffers,
+# so rodio's decoders (symphonia), dither and microphone recording stay off.
+rodio = { version = "0.22", default-features = false, features = ["playback"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["AudioContext", "BaseAudioContext"] }
+
+[dev-dependencies]
+# The features the workspace's test build enables on core, so this crate's own
+# test run shares that build of it.
+vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+
+[lints]
+workspace = true

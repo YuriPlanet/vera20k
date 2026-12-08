@@ -211,19 +211,47 @@ impl Simulation {
         let uses_voxel = ge.is_voxel();
         // Phobos attaches the type's AttachEffect.AttachTypes at creation,
         // before the object can be observed or act. The list mutably borrows
-        // the entity, so the gate's target facts are read first.
-        #[cfg(feature = "phobos")]
+        // the entity, so the gate's target facts are read first. The owner
+        // country's list attaches in the same step, as
+        // `TechnoExt::InitializeAttachEffects` does.
+        let mut attached = 0;
         if let Some(obj) = obj {
+            let mut initial = crate::sim::attach_effect::AttachEffectList::default();
             let invulnerability = ge.invulnerability.clone();
-            crate::sim::attach_effect::attach_initial_effects(
-                ge.phobos_attach_effects_mut(),
+            let frame = session.binary_frame();
+            let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
+                firepower: 1.0,
+                armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),
+            };
+            attached = crate::sim::attach_effect::attach_initial_effects(
+                &mut initial,
                 category.into(),
                 invulnerability.as_ref(),
                 obj,
                 rules,
-                session.binary_frame(),
+                frame,
                 None,
+                &[],
+                incoming,
             );
+            if let Some(country) = houses.get(&ge.owner()).and_then(|house| house.country()) {
+                let country = interner.resolve(country).to_owned();
+                attached += crate::sim::attach_effect::attach_country_effects(
+                    &mut initial,
+                    category.into(),
+                    invulnerability.as_ref(),
+                    obj,
+                    rules,
+                    frame,
+                    &country,
+                    &[],
+                    incoming,
+                );
+            }
+            ge.set_phobos_attach_effects(initial);
+        }
+        if attached > 0 {
+            ge.recalculate_phobos_stat_multipliers(rules.attach_effect_types().types());
         }
         // InitManagers6F3F40 classifies the owner after construction; it does
         // not manufacture either discovery-history byte. The launch-owned
@@ -259,11 +287,11 @@ impl Simulation {
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
-            ge.seldom.shield = Some(crate::sim::shield::ShieldState::new(
+            ge.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
                 name.to_owned(),
                 ty.initial_strength(),
                 ty.strength(),
-            ));
+            )));
         }
         // The class constructor's one `+0x388` rate write (`Set_ROT`): `ROT=`
         // for a unit (`0x00735579`), an aircraft (`0x00413FE7`) and a building
@@ -352,7 +380,10 @@ impl Simulation {
                 ge.bind_building_sell_rate(rules.buildup_sell_rate(&obj.id));
             }
             if matches!(origin, ComponentOrigin::Authored { .. }) {
-                ge.initialize_building_idle_body(session.binary_frame() as i32);
+                let now = session.binary_frame() as i32;
+                let mut stage = crate::sim::stage::StageClass::constructed(now);
+                ge.initialize_building_idle_body(&mut stage, now);
+                debug_assert_eq!(stage, crate::sim::stage::StageClass::constructed(now));
             }
         }
         ge.seldom

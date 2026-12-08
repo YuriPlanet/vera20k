@@ -6,6 +6,10 @@
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
+pub(crate) use crate::render::web_host::pool::{
+    cross_origin_isolated, note_worker_panic, pool_started, raise_worker_panic,
+};
+
 /// A tick's stack, as on the desktop simulation thread and the browser's main
 /// thread (`tools/wasm/build.py`'s `-zstack-size`). A worker otherwise gets
 /// wasm-bindgen's 2 MiB, and a Wasm stack that overflows writes over the heap.
@@ -33,10 +37,6 @@ extern "C" {
 
 type Body = Box<dyn FnOnce() + Send>;
 
-/// The first panic or trap that ended a worker, for the main thread to
-/// raise. Filling it never waits, as the main thread may fill it too.
-static WORKER_PANIC: crate::util::sync::OnceLock<String> = crate::util::sync::OnceLock::new();
-
 /// Whether this page can run the worker: shared memory needs cross-origin
 /// isolation, and a tick's parallel work needs the pool `initThreadPool`
 /// started ([`pool_started`]). Asked once, during a scenario, so after the
@@ -60,30 +60,6 @@ pub(crate) fn available() -> bool {
             pool
         })
     })
-}
-
-fn cross_origin_isolated() -> bool {
-    js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("crossOriginIsolated"))
-        .ok()
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false)
-}
-
-/// Whether the pool `initThreadPool` starts runs on Web Workers, so this
-/// thread can hand it work and go on. Without that pool rayon runs its work
-/// on the thread that first asked for it, this one, which would wait for it
-/// in vain. Ask only after the host has awaited `initThreadPool`:
-/// `current_num_threads` builds the global pool if the host did not, and
-/// rayon-core then makes this thread its only worker.
-pub(crate) fn pool_started() -> bool {
-    cross_origin_isolated()
-        && rayon::current_num_threads() > 0
-        && rayon::current_thread_index().is_none()
-}
-
-/// The first panic or trap noted on a worker ([`note_worker_panic`]).
-pub(crate) fn worker_panic() -> Option<&'static str> {
-    WORKER_PANIC.get().map(String::as_str)
 }
 
 /// Run `body` on a new worker. It may start late or not at all; `body`
@@ -120,19 +96,4 @@ pub fn wbg_vera20k_simulation_worker(work: usize) {
     // SAFETY: `spawn` leaked this box for this one call.
     let body = unsafe { Box::from_raw(work as *mut Body) };
     body();
-}
-
-/// From the panic hook on a worker, or the worker's script after a trap.
-/// Wasm panics abort, so a worker that stops never sends its tick back; its
-/// message waits here instead.
-pub(crate) fn note_worker_panic(error: &str) {
-    let _ = WORKER_PANIC.set(error.to_owned());
-}
-
-/// Panic on this thread, as the hook reports to the host, if a worker has:
-/// the simulation worker, or a pool worker running part of its tick.
-pub(crate) fn raise_worker_panic() {
-    if let Some(error) = WORKER_PANIC.get() {
-        panic!("The simulation stopped on a worker: {error}");
-    }
 }

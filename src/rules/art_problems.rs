@@ -59,7 +59,7 @@ pub fn take() -> Vec<String> {
 }
 
 /// The lines reported since [`begin`], left in the list.
-#[cfg(test)]
-pub(crate) fn lines() -> Vec<String> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn lines() -> Vec<String> {
     problems().lines.clone()
 }

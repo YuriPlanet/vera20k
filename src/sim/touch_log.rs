@@ -181,6 +181,24 @@ impl<const N: usize> TouchLogs<N> {
         }
     }
 
+    /// [`Self::note_kind_at`] for a single reader, when the caller guarantees
+    /// no other reader's derived state changes (for example pure movement or
+    /// facing commits that never write any pointer-expiry id).
+    pub(crate) fn note_reader_kind_at(
+        &mut self,
+        reader: usize,
+        id: u64,
+        slot: usize,
+        broad: bool,
+        stored: usize,
+    ) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.hand_outs += 1;
+        }
+        self.logs[reader].note_at(id, slot, broad, stored);
+    }
+
     /// Whether reader `reader`'s log leaves out broad ids from now on. Only
     /// a reader whose product reads no broad object may narrow its log, and
     /// it must widen it before deriving from one again: the ids noted while

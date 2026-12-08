@@ -6,7 +6,7 @@ use super::*;
 
 /// A runtime tile stamp's TMP metadata and tileset permissions.
 #[derive(Debug, Clone)]
-pub(super) struct DynamicTilePrototype {
+pub struct DynamicTilePrototype {
     pub(super) metadata: TileMetadata,
     pub(super) accepts_smudge: bool,
     pub(super) allows_tiberium: bool,
@@ -30,14 +30,14 @@ pub(super) struct DestroyableCliffCatalog {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DestroyableCliffFamily {
+pub enum DestroyableCliffFamily {
     A,
     B,
 }
 
 /// The destroyable-cliff IsoTile a cell belongs to
 /// ([`ResolvedTerrainGrid::destroyable_cliff_tile`]).
-pub(crate) struct DestroyableCliffTile<'a> {
+pub struct DestroyableCliffTile<'a> {
     /// The tile's top-left cell: the cell less its subtile's column and row.
     pub origin: (i16, i16),
     pub width: u8,
@@ -48,7 +48,7 @@ pub(crate) struct DestroyableCliffTile<'a> {
 impl DestroyableCliffTile<'_> {
     /// Whether the tile's TMP has an image for this subtile (a nonzero
     /// offset in its table).
-    pub(crate) fn has_image(&self, column: u8, row: u8) -> bool {
+    pub fn has_image(&self, column: u8, row: u8) -> bool {
         self.entries
             .get(usize::from(row) * usize::from(self.width) + usize::from(column))
             .is_some_and(Option::is_some)
@@ -56,7 +56,7 @@ impl DestroyableCliffTile<'_> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct DestroyableCliffMutation {
+pub struct DestroyableCliffMutation {
     #[cfg(any(test, feature = "test-support"))]
     pub family: DestroyableCliffFamily,
     #[cfg(any(test, feature = "test-support"))]
@@ -64,10 +64,15 @@ pub(crate) struct DestroyableCliffMutation {
     pub original_footprint: Vec<(u16, u16)>,
     pub animation_cells: Vec<(i16, i16)>,
     pub changed_cells: Vec<(u16, u16)>,
+    /// Cells whose `zone_type` / `level` were actually recalculated during the
+    /// collapse (replacement stamps and cliff-back reclassifications), excluding
+    /// LAT-only cardinal neighbors whose cleared post-load `zone_type` was not
+    /// recomputed.
+    pub recalculated_cells: Vec<(u16, u16)>,
 }
 
 impl ResolvedTerrainGrid {
-    pub(crate) fn is_destroyable_cliff(&self, rx: u16, ry: u16) -> bool {
+    pub fn is_destroyable_cliff(&self, rx: u16, ry: u16) -> bool {
         let Some(catalog) = self.destroyable_cliff_catalog.as_ref() else {
             return false;
         };
@@ -81,11 +86,7 @@ impl ResolvedTerrainGrid {
     /// 0x00586FC0` reads it: the cell's IsoTile (`+0x38`), whose subtile
     /// (`+0x11A`) splits into column and row by the tile's width
     /// (`0x0058705A..0x00587095`). None off a destroyable cliff.
-    pub(crate) fn destroyable_cliff_tile(
-        &self,
-        rx: u16,
-        ry: u16,
-    ) -> Option<DestroyableCliffTile<'_>> {
+    pub fn destroyable_cliff_tile(&self, rx: u16, ry: u16) -> Option<DestroyableCliffTile<'_>> {
         let catalog = self.destroyable_cliff_catalog.as_ref()?;
         let cell = self.cell(rx, ry)?;
         let template = match cell.final_tile_index {
@@ -110,7 +111,7 @@ impl ResolvedTerrainGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_install_destroyable_cliff_catalog(&mut self, destroyable_start: u16) {
+    pub fn test_install_destroyable_cliff_catalog(&mut self, destroyable_start: u16) {
         fn prototype(template_height: u8, slope_type: u8) -> DynamicTilePrototype {
             DynamicTilePrototype {
                 metadata: TileMetadata {
@@ -173,7 +174,7 @@ impl ResolvedTerrainGrid {
     /// gamemd-derived: `MapClass::CollapseDestroyableCliff @ 0x00581140`
     /// terrain half. The world owner surrounds this with zones, detach/dirty,
     /// and AnimClass construction so all non-grid authorities remain ordered.
-    pub(crate) fn collapse_destroyable_cliff_terrain(
+    pub fn collapse_destroyable_cliff_terrain(
         &mut self,
         rx: u16,
         ry: u16,
@@ -252,6 +253,7 @@ impl ResolvedTerrainGrid {
             DestroyableCliffFamily::B => [(3, origin), (2, (origin.0, origin.1.wrapping_add(3)))],
         };
         let mut changed_cells = Vec::new();
+        let mut recalculated_cells = Vec::new();
         for (template_index, anchor) in stamps {
             let template = &catalog.replacements[template_index];
             for y in 0..template.height {
@@ -303,6 +305,9 @@ impl ResolvedTerrainGrid {
                     if !changed_cells.contains(&(x, y)) {
                         changed_cells.push((x, y));
                     }
+                    if !recalculated_cells.contains(&(x, y)) {
+                        recalculated_cells.push((x, y));
+                    }
                 }
             }
         }
@@ -317,7 +322,11 @@ impl ResolvedTerrainGrid {
         if let Some(rock) = cliff_back_rock {
             for &(x, y) in &original_footprint {
                 let index = self.index(x, y).expect("validated real cell");
-                self.reclass_cell_behind_cliff(index, rock);
+                if self.reclass_cell_behind_cliff(index, rock)
+                    && !recalculated_cells.contains(&(x, y))
+                {
+                    recalculated_cells.push((x, y));
+                }
             }
         }
 
@@ -342,6 +351,7 @@ impl ResolvedTerrainGrid {
             original_footprint,
             animation_cells,
             changed_cells,
+            recalculated_cells,
         })
     }
 
@@ -418,7 +428,7 @@ impl ResolvedTerrainGrid {
     /// CellClass lookup used by the collapse animation producer. Invalid
     /// signed coordinates resolve through the one shared dummy; the caller
     /// still retains the signed coordinate for the world X/Y calculation.
-    pub(crate) fn collapse_animation_level(&self, x: i16, y: i16) -> i8 {
+    pub fn collapse_animation_level(&self, x: i16, y: i16) -> i8 {
         let cell = u16::try_from(x)
             .ok()
             .zip(u16::try_from(y).ok())

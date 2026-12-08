@@ -197,7 +197,7 @@ impl CenteredShapeStrip {
     /// Cell47EC90 active ordinary draw -> CC_Draw_Shape4AED70. Its native
     /// flags20600 pick the plain53-row Convert's RLE row4960A0: opaque stores
     /// without A/Z interaction. Source: placement_render native execution.
-    pub(crate) fn building_placement_instance(
+    pub fn building_placement_instance(
         &self,
         draw: PlacementCellDraw,
         alpha: f32,
@@ -221,7 +221,7 @@ impl CenteredShapeStrip {
     /// art"): every interface strip loads here, so `NAME.png` beside the SHP,
     /// in the same lookup, is drawn in its place when it fits, sized by
     /// `sizes` (`render::interface_picture`); it needs no SHP.
-    pub(crate) fn from_assets_on_device(
+    pub fn from_assets_on_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
@@ -270,7 +270,7 @@ impl CenteredShapeStrip {
 
     /// [`Self::from_assets_on_device`] for a parsed SHP and an already
     /// built palette, such as a House's ColorScheme Convert.
-    pub(crate) fn from_shp_on_device(
+    pub fn from_shp_on_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
@@ -350,7 +350,7 @@ impl CenteredShapeStrip {
     /// with empty game pixels between them so no level's filtering crosses
     /// from one to the next. The Phobos placement preview and the interface
     /// pictures call it.
-    pub(crate) fn from_picture_on_device(
+    pub fn from_picture_on_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
@@ -513,7 +513,7 @@ impl SelectionOverlay {
     }
 
     /// The same resource construction for windowed rendering and GPU checks.
-    pub(crate) fn new_on_device(
+    pub fn new_on_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
@@ -687,7 +687,7 @@ impl SelectionOverlay {
     /// and keeps the pointer; TechnoClass_DrawExtras_IvanBombImage
     /// (10056CC0, hook 0x6F523C) draws it through BOMBCURS's MOUSEPAL convert.
     /// The match loader calls it when the Rules were read the Ares way.
-    pub(crate) fn load_ares_bomb_images(
+    pub fn load_ares_bomb_images(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -724,10 +724,7 @@ impl SelectionOverlay {
     /// `names`: the last that loaded (its index, for [`Self::bomb_strip`]),
     /// else BOMBCURS.SHP (None). Runs in every game: the caller passes no
     /// names unless the Rules were read the Ares way.
-    pub(crate) fn bomb_image(
-        &self,
-        names: &[String],
-    ) -> Option<(Option<usize>, &CenteredShapeStrip)> {
+    pub fn bomb_image(&self, names: &[String]) -> Option<(Option<usize>, &CenteredShapeStrip)> {
         let image = names
             .iter()
             .rev()
@@ -737,7 +734,7 @@ impl SelectionOverlay {
 
     /// The strip a bomb clock was cut from: an `IvanBomb.Image`
     /// ([`Self::bomb_image`]'s index), else BOMBCURS.SHP.
-    pub(crate) fn bomb_strip(&self, image: Option<usize>) -> Option<&CenteredShapeStrip> {
+    pub fn bomb_strip(&self, image: Option<usize>) -> Option<&CenteredShapeStrip> {
         match image {
             Some(index) => self.ares_bomb_images.strips.get(index),
             None => self.bomb_clock(),
@@ -746,7 +743,7 @@ impl SelectionOverlay {
 
     /// Load each `[DigitalDisplayTypes]` entry's `Shape=`/`Palette=` once per
     /// match, matching `DigitalDisplayTypeClass`'s retained `SHPStruct*`.
-    pub(crate) fn load_digital_display_shapes(
+    pub fn load_digital_display_shapes(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -804,7 +801,7 @@ impl SelectionOverlay {
     }
 
     /// One catalog entry's custom SHP, when loaded.
-    pub(crate) fn digital_shape(&self, index: usize) -> Option<&CenteredShapeStrip> {
+    pub fn digital_shape(&self, index: usize) -> Option<&CenteredShapeStrip> {
         self.digital_shapes.get(index)?.as_ref()
     }
 
@@ -812,7 +809,7 @@ impl SelectionOverlay {
     /// Ares and Phobos load each `Promotable<SHPStruct*>` through the SHP
     /// reader, draw it with `PALETTE.PAL` (Ares 1004E1FD's 0x87F6C4) and
     /// retain the pointer for the match.
-    pub(crate) fn load_insignia_shapes(
+    pub fn load_insignia_shapes(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -861,12 +858,12 @@ impl SelectionOverlay {
     }
 
     /// One custom insignia SHP by normalized file name, when loaded.
-    pub(crate) fn insignia_shape(&self, name: &str) -> Option<&CenteredShapeStrip> {
+    pub fn insignia_shape(&self, name: &str) -> Option<&CenteredShapeStrip> {
         self.insignia_shapes.get(name)
     }
 
     /// The Crazy Ivan bomb clock art (BOMBCURS.SHP), when the assets have it.
-    pub(crate) fn talk_bubble(&self) -> Option<&CenteredShapeStrip> {
+    pub fn talk_bubble(&self) -> Option<&CenteredShapeStrip> {
         self.talk_bubble.as_ref()
     }
 

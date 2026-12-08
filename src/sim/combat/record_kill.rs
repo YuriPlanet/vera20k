@@ -674,6 +674,18 @@ impl crate::sim::world::Simulation {
         mut context: crate::sim::world::UninitContext<'_>,
     ) {
         let rules = context.rules();
+        if let KillSource::Techno(Some(killer)) = source {
+            // Phobos `TechnoExt::ObjectKilledBy`: a spawned child or missile
+            // credits its SpawnOwner when that owner belongs to the team.
+            let credited = self
+                .substrate
+                .entities
+                .get(killer)
+                .and_then(|entity| entity.seldom.spawn_owner_id.owner())
+                .unwrap_or(killer);
+            self.team_script_vm
+                .record_phobos_team_target_kill(credited, victim_id);
+        }
         if matches!(source, KillSource::Techno(_))
             && self
                 .substrate

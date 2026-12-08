@@ -227,7 +227,7 @@ fn gsi_04_06_simulation_detects_class_only_change_with_identical_pathgrid() {
     let terrain = terrain_from_zone_classes(1, 1, &[zone_class::GROUND], &[0]);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.resolved_terrain = Some(terrain);
     rebuild_zone_grid(
         sim.playfield_bounds(),
         &mut sim.map.zone_grid,

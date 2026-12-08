@@ -174,7 +174,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
+                &self.substrate.entities, &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -218,7 +218,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
+                &self.substrate.entities, &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -270,7 +270,7 @@ impl Simulation {
             || (!object_placement_scope_active(self.object_placement_scope.depth())
                 && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                     (i32::from(rx), i32::from(ry)),
-                    *self.playfield_bounds,
+                    self.playfield_bounds,
                     self.map.resolved_terrain.as_ref(),
                 ))
         {
@@ -490,7 +490,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
+                &self.substrate.entities, &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,

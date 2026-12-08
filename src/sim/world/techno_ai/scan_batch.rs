@@ -28,6 +28,11 @@
 //! object, such as the deploy shim's in-place rescan (`0x0051F330`) with the
 //! slot's mask and coordinate, scans live.
 //!
+//! Phase 1's plan (`world::parallel_ai`) reads whether a steady object's
+//! passive block answer picked nothing ([`turn_scan_finds_nothing`]). Its
+//! commit then takes the answer at the object's turn, as the block would
+//! (`target_scan::PassiveScanWorld::take`).
+//!
 //! The team step batches one direct call: a patrolling team's leader
 //! (`TeamClass::Script_Patrol_To_Waypoint`, `0x006ECDDF..0x006ECE06`) scans
 //! with mask 1 around a copy of its Location when its team's scan is due.
@@ -203,6 +208,10 @@ pub(in crate::sim::world) struct BatchedScan {
     /// The pick's owner, and whether the scanner's house allied it, when the
     /// scan ran.
     pick_house: Option<(InternedId, bool)>,
+    /// The pick's world coordinate `[x, y, z]` when the scan ran, so an
+    /// unmoved `GuardRange=` pick beyond weapon range is not falsely rejected
+    /// by `FireError::Range`.
+    pick_coord: Option<[i32; 3]>,
 }
 
 /// What Greatest_Threat reads of its own object that can change between the
@@ -364,8 +373,23 @@ impl PassScans<'_> {
     ) -> Option<ScanAnswer> {
         // Only the Logic list's objects take a turn.
         let id = *logic.as_slice().get(index)?;
-        let (slot, entity, quiet) = entities.get_in_hot_slot_and_quiet(id)?;
+        let slot = entities.slot_of(id)?;
+        if entities
+            .sleeps_until_at(slot)
+            .is_some_and(|(wake_at, _)| self.now < wake_at)
+        {
+            return None;
+        }
         let passive_scan = entities.passive_scan_at(slot);
+        if !matches!(
+            entities.category_at(slot),
+            EntityCategory::Unit | EntityCategory::Infantry
+        ) && !passive_scan.timer().due(self.now)
+        {
+            return None;
+        }
+        let entity = entities.get_slot(slot)?;
+        let quiet = entities.is_quiet_at(slot);
         if !scan_may_be_due(entity, passive_scan, self.now) {
             return None;
         }
@@ -492,6 +516,10 @@ impl PassScans<'_> {
                 path_grid,
                 terrain,
                 overlays,
+                // Batched masks never include PhobosAttack or PhobosMove;
+                // those masks take the live path so they can read the bridge
+                // records and their own candidate rules.
+                None,
                 power_states,
                 rules,
                 overlay_registry,
@@ -499,15 +527,21 @@ impl PassScans<'_> {
                 mask,
                 scan_coord,
             );
-            let pick_house = outcome
+            let (pick_house, pick_coord) = outcome
                 .object()
                 .and_then(|pick| entities.get(pick))
                 .map(|pick| {
+                    let c =
+                        crate::sim::movement::ground_pose::position_world_coord(&pick.position);
                     (
-                        pick.owner(),
-                        scanner_allies(interner, alliances, entity, pick.owner()),
+                        Some((
+                            pick.owner(),
+                            scanner_allies(interner, alliances, entity, pick.owner()),
+                        )),
+                        Some([c.x, c.y, c.z]),
                     )
-                });
+                })
+                .unwrap_or((None, None));
             Some(BatchedScan {
                 call,
                 mask,
@@ -533,6 +567,7 @@ impl PassScans<'_> {
                 ),
                 outcome,
                 pick_house,
+                pick_coord,
             })
         });
         // A wall Cell pick (the ring walk's fallback, `0x006F8C10`) is
@@ -851,11 +886,12 @@ fn scanner_allies(
 /// still stands as it did, and its pick, if any, is unreleased, has the
 /// owner and the standing with the scanner's house it had, and
 /// GetFireError (vt+0x3C0 for SelectWeapon's weapon) refuses it neither
-/// ILLEGAL nor CANT. Only a mask-1 scan (the slot's and a patrolling
-/// leader's) asks it with range and is refused RANGE too: the slot's next
-/// drop step (`0x007098B9..0x00709912`) would drop the pick, and without
-/// `GuardRange=` a mask-1 scan picks only in range; a `GuardRange=` type's
-/// pick beyond it is refused and scanned live. A scan takes it once.
+/// ILLEGAL nor CANT. A mask-1 scan (the slot's and a patrolling leader's)
+/// also checks RANGE when the scanner has no `GuardRange=`, since without
+/// `GuardRange=` a mask-1 scan picks only in weapon range; a `GuardRange=`
+/// type's pick may lawfully lie beyond weapon range, so it stays valid while
+/// the picked object's coordinate is unchanged (the slot's next drop step
+/// `0x007098B9..0x00709912` handles approaching it). A scan takes it once.
 pub(super) fn take_batched_scan(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -927,16 +963,30 @@ pub(super) fn take_batched_scan(
             break 'holds false;
         }
         if let Some(pick) = answer.outcome.object() {
-            let pick_house = entities.get(pick).map(|pick| {
+            let pick_state = entities.get(pick).map(|pick| {
+                let c = crate::sim::movement::ground_pose::position_world_coord(&pick.position);
                 (
-                    pick.owner(),
-                    scanner_allies(interner, alliances, scanner, pick.owner()),
+                    (
+                        pick.owner(),
+                        scanner_allies(interner, alliances, scanner, pick.owner()),
+                    ),
+                    [c.x, c.y, c.z],
                 )
             });
-            if pick_house != answer.pick_house {
+            let Some((pick_house, pick_coord)) = pick_state else {
+                break 'holds false;
+            };
+            if Some(pick_house) != answer.pick_house {
                 break 'holds false;
             }
-            let check_range = mask == ScanMission::Guard;
+            // A `GuardRange=` type's mask-1 scan admits targets by guard range
+            // (which often exceeds weapon range). When neither the scanner
+            // (`ScannerKey` matches) nor the pick moved, the distance is
+            // identical to when the batched scan ran, so skip `FireError::Range`
+            // rejection while still verifying `Illegal`/`Cant`.
+            let has_guard_range = obj.guard_range.is_some_and(|range| range.to_bits() > 0);
+            let pick_moved = Some(pick_coord) != answer.pick_coord;
+            let check_range = mask == ScanMission::Guard && (!has_guard_range || pick_moved);
             let refused = match selected_weapon_fire_error(
                 occupancy,
                 entities,
@@ -976,6 +1026,30 @@ pub(super) fn take_batched_scan(
         }
     }
     outcome
+}
+
+/// Whether this pass answered `id`'s turn scan by `mask` around `scan_coord`
+/// (`None`: its own coordinate) and the answer picked nothing. The answer
+/// stays for the scan to take ([`take_batched_scan`]), which checks that the
+/// scanner still stands as it did.
+pub(super) fn turn_scan_finds_nothing(
+    scan_batch: Option<&ScanBatch>,
+    id: u64,
+    mask: ScanMission,
+    scan_coord: Option<[i32; 3]>,
+) -> bool {
+    let Some(batch) = scan_batch else {
+        return false;
+    };
+    batch
+        .answers
+        .binary_search_by_key(&id, |&(scanner, _)| scanner)
+        .ok()
+        .and_then(|index| batch.answers[index].1.as_ref())
+        .is_some_and(|answer| {
+            (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
+                && answer.outcome.target().is_none()
+        })
 }
 
 /// Answers scans took.

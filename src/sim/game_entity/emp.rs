@@ -2161,7 +2161,7 @@ mod receiver {
                     assert_eq!(
                         [
                             victim.mission.dispatch_timer().start_frame(),
-                            victim.mission.ai_counter() as i32,
+                            sim.entities().mission_ai_counter(target).unwrap() as i32,
                             victim.mission.dispatch_timer().delay()
                         ],
                         [
@@ -2387,7 +2387,7 @@ mod receiver {
                 assert_eq!(
                     [
                         mission.dispatch_timer().start_frame(),
-                        mission.ai_counter() as i32,
+                        sim.substrate.entities.mission_ai_counter(target).unwrap() as i32,
                         mission.dispatch_timer().delay()
                     ],
                     [

@@ -332,7 +332,7 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
         assert!(sim.sound_events.iter().any(|event| matches!(event,
             SimSoundEvent::ObjectSoundReleased { owner } if *owner == *id)));
     }
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let hash = sim.state_hash();
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "building-expiry", 0);
     sim = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -974,7 +974,9 @@ fn anim_store_saves_as_before_and_notes_every_hand_out() {
     )
     .unwrap();
     let store = &mut sim.substrate.anims;
-    let former = Former(&store.anims);
+    let as_btree: BTreeMap<AnimId, AnimObject> =
+        store.iter().map(|(&id, a)| (id, a.clone())).collect();
+    let former = Former(&as_btree);
     assert_eq!(
         crate::util::save_codec::serialize(&*store).unwrap(),
         crate::util::save_codec::serialize(&former).unwrap()
@@ -1190,7 +1192,7 @@ fn bouncer_launch_int_min_axes_match_the_original() {
         let mut sim = Simulation::with_seed(0);
         // The recorded seed describes native setup, not this constrained
         // boundary. Import every logical RNG field without reseeding it.
-        *sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+        sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
             row["rng_before"].as_str().unwrap(),
         );
         let type_id = sim.interner.intern(name);
@@ -1464,7 +1466,7 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
     assert!(sim.substrate.pending_delete.is_empty());
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // AnimStore/scheduler persistence on that same post-load cursor.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
     let expected_order = sim.live_object_order_snapshot();
     let bytes = crate::util::save_codec::serialize(&sim).expect("serialize sim with AnimStore");

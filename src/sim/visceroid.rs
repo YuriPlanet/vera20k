@@ -82,6 +82,7 @@ pub(crate) fn unit_update_visceroid(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -112,13 +113,11 @@ pub(crate) fn unit_update_visceroid(
     }
     let small = object.small_visceroid;
     let now = session.binary_frame() as i32;
-    let value = entity.native_stage().value();
+    let value = entities.stage(id).map_or(0, |stage| stage.value());
     if value >= 90 {
         if value % 5 == 4 {
             let value = rng.next_range_i32_inclusive(0, 2) * 30;
-            if let Some(entity) = entities.get_mut(id) {
-                entity.restart_native_stage(value, now, 1);
-            }
+            entities.restart_native_stage(id, value, now, 1);
         }
         return;
     }
@@ -127,10 +126,10 @@ pub(crate) fn unit_update_visceroid(
     } else {
         value
     };
-    let Some(entity) = entities.get_mut(id) else {
+    let Some((entity, stage)) = entities.get_mut_with_stage(id) else {
         return;
     };
-    entity.restart_native_stage(value, now, 1);
+    stage.restart(value, now, 1);
     if crate::sim::movement::motion_query::is_moving(entity) != Some(false) {
         return;
     }
@@ -205,6 +204,7 @@ pub(crate) fn unit_update_visceroid(
         occupancy,
         raw_occupation,
         &*entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -272,6 +272,7 @@ fn wander_cell_admits(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -309,7 +310,7 @@ fn wander_cell_admits(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,

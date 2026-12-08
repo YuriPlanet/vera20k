@@ -290,7 +290,7 @@ impl Simulation {
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
             id,
             rules,
         )
@@ -567,11 +567,11 @@ mod tests {
             actor.position.set_sub_y_for_test(SimFixed::from_num(64));
             actor.set_archive_target(Some(TargetKind::Cell(6, 5)));
             sim.substrate.entities.insert(actor);
-            *sim.map.resolved_terrain = Some(terrain);
-            *sim.map.zone_grid = Some(zones.into());
-            *sim.substrate.raw_cell_occupation = raw;
-            *sim.playfield_bounds = Some(bounds());
-            *sim.playfield_size_height = Some(8);
+            sim.map.resolved_terrain = Some(terrain);
+            sim.map.zone_grid = Some(zones.into());
+            sim.substrate.raw_cell_occupation = raw;
+            sim.playfield_bounds = Some(bounds());
+            sim.playfield_size_height = Some(8);
             sim.session.set_binary_frame_for_test(100);
             let rng = sim.scenario_rng.state();
             let prepared = factory_rally_cell_input(

@@ -288,3 +288,25 @@ fn the_heuristic_root_matches_the_x87_stored_root() {
         );
     }
 }
+
+#[test]
+fn path_grid_tracks_structural_bridge_count_across_updates() {
+    let mut grid = PathGrid::new(5, 5);
+    assert!(!grid.has_structural_bridges());
+
+    let idx = 2 * 5 + 2;
+    let mut bridge_cell = *grid.cell(2, 2).unwrap();
+    bridge_cell.bridge_structural = true;
+    grid.store_cell(idx, bridge_cell);
+    assert!(grid.has_structural_bridges());
+
+    // Overwriting a structural bridge cell with another structural bridge cell
+    // keeps the count balanced.
+    grid.store_cell(idx, bridge_cell);
+    assert!(grid.has_structural_bridges());
+
+    // Clearing the last structural bridge cell restores the flat fast path.
+    bridge_cell.bridge_structural = false;
+    grid.store_cell(idx, bridge_cell);
+    assert!(!grid.has_structural_bridges());
+}

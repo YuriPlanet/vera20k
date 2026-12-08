@@ -18,20 +18,20 @@ use crate::util::native_string::wcs_starts_with_ignore_case;
 
 /// The localized command words the parser compares against.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolChatCommands {
+pub struct WolChatCommands {
     /// `TXT_PAGE_COMMAND`, compared case-insensitively (`007DDE80`).
-    pub(crate) page: Vec<u16>,
+    pub page: Vec<u16>,
     /// `TXT_REPLY_COMMAND`, compared case-insensitively to accept the line.
-    pub(crate) reply: Vec<u16>,
+    pub reply: Vec<u16>,
     /// `TXT_REPLY_COMMAND_SHORT`, compared case-sensitively (`007CB4CC`).
-    pub(crate) reply_short: Vec<u16>,
+    pub reply_short: Vec<u16>,
     /// `TXT_ONLINE_COMMAND`, compared case-sensitively.
-    pub(crate) online: Vec<u16>,
+    pub online: Vec<u16>,
 }
 
 /// What one submitted chat line asks the service and the chat log for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolChatLine {
+pub enum WolChatLine {
     /// `0077E1D0`: send to the channel (or the selected users).
     Say(Vec<u16>),
     /// `0078A6B0` with a valid name and text: page `name`.
@@ -69,16 +69,16 @@ fn take_word(rest: &[u16], limit: usize) -> (&[u16], &[u16]) {
 /// them after page/reply and before locate). Retail `ra2md.csf` carries
 /// neither label, so both hold the string table's missing-label text.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolChatFilterCommands {
+pub struct WolChatFilterCommands {
     /// `TXT_BUDDY_FILTER`, a case-insensitive prefix (`007DDE80`).
-    pub(crate) buddy: Vec<u16>,
+    pub buddy: Vec<u16>,
     /// `TXT_CLAN_FILTER`, a case-insensitive prefix.
-    pub(crate) clan: Vec<u16>,
+    pub clan: Vec<u16>,
 }
 
 /// One lobby filter toggle: `[0xB76AF0]` (buddy) or `[0xB73AD0]` (clan).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WolChatFilter {
+pub enum WolChatFilter {
     Buddy,
     Clan,
 }
@@ -86,7 +86,7 @@ pub(crate) enum WolChatFilter {
 impl WolChatFilter {
     /// The `L"%s"` line the toggle echoes in [`EMOTE_COLOR`]; the buddy
     /// "off" label is misspelt in the executable.
-    pub(crate) fn notice(self, on: bool) -> &'static str {
+    pub fn notice(self, on: bool) -> &'static str {
         match (self, on) {
             (Self::Buddy, true) => "TXT_BUDDY_FILTER_ON",
             (Self::Buddy, false) => "TXT_BUDDY_FITER_OFF",
@@ -98,14 +98,14 @@ impl WolChatFilter {
 
 /// What a lobby `0x113` chat line asks for: a shared command or a filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolLobbyChatLine {
+pub enum WolLobbyChatLine {
     Line(WolChatLine),
     Filter(WolChatFilter),
 }
 
 /// The lobby's order: page (`0078A6B0`), reply (`0078A8F0`), the two filter
 /// words, then locate (`0078A470`) and the plain send.
-pub(crate) fn parse_lobby(
+pub fn parse_lobby(
     line: &[u16],
     commands: &WolChatCommands,
     filters: &WolChatFilterCommands,
@@ -127,11 +127,7 @@ pub(crate) fn parse_lobby(
 
 /// Classify one submitted line. `last_pager_known` is whether `00B77E30`
 /// holds a name; an empty line never reaches this parser.
-pub(crate) fn parse(
-    line: &[u16],
-    commands: &WolChatCommands,
-    last_pager_known: bool,
-) -> WolChatLine {
+pub fn parse(line: &[u16], commands: &WolChatCommands, last_pager_known: bool) -> WolChatLine {
     parse_page_or_reply(line, commands, last_pager_known)
         .unwrap_or_else(|| parse_locate_or_say(line, commands))
 }
@@ -204,7 +200,7 @@ fn parse_locate_or_say(line: &[u16], commands: &WolChatCommands) -> WolChatLine 
 }
 
 /// `005EDD00`'s `TrimRight(L"\n\r")` (`00831D9C`), whose result WOL sends.
-pub(crate) fn trim_line_end(text: &[u16]) -> &[u16] {
+pub fn trim_line_end(text: &[u16]) -> &[u16] {
     let end = text
         .iter()
         .rposition(|unit| !matches!(*unit, 0x0A | 0x0D))
@@ -214,20 +210,20 @@ pub(crate) fn trim_line_end(text: &[u16]) -> &[u16] {
 
 /// Chat-log colors of the C2 echo lines (BGR-ordered native values).
 /// `SAY_COLOR` is `[0x7EEF44]`, also the LAN lobbies' and BC6's echo.
-pub(crate) const SAY_COLOR: u32 = 0x40FFFF;
-pub(crate) const PRIVATE_COLOR: u32 = 0xFF8080;
-pub(crate) const EMOTE_COLOR: u32 = 0x3050FF;
-pub(crate) const PRIVATE_EMOTE_COLOR: u32 = 0xFF00FF;
+pub const SAY_COLOR: u32 = 0x40FFFF;
+pub const PRIVATE_COLOR: u32 = 0xFF8080;
+pub const EMOTE_COLOR: u32 = 0x3050FF;
+pub const PRIVATE_EMOTE_COLOR: u32 = 0xFF00FF;
 
 /// `"[%hs] %s"` at `0084B94C`.
-pub(crate) fn say_echo(nickname: &str, text: &[u16]) -> Vec<u16> {
+pub fn say_echo(nickname: &str, text: &[u16]) -> Vec<u16> {
     let mut line: Vec<u16> = format!("[{nickname}] ").encode_utf16().collect();
     line.extend_from_slice(text);
     line
 }
 
 /// `"[%hs > %s] %s"` at `0084B9B0`, for pages and replies.
-pub(crate) fn page_echo(nickname: &str, target: &[u16], text: &[u16]) -> Vec<u16> {
+pub fn page_echo(nickname: &str, target: &[u16], text: &[u16]) -> Vec<u16> {
     let mut line: Vec<u16> = format!("[{nickname} > ").encode_utf16().collect();
     line.extend_from_slice(target);
     line.extend("] ".encode_utf16());
@@ -236,7 +232,7 @@ pub(crate) fn page_echo(nickname: &str, target: &[u16], text: &[u16]) -> Vec<u16
 }
 
 /// `"%hs %s"` at `0084B224`, the emote echo.
-pub(crate) fn emote_echo(nickname: &str, text: &[u16]) -> Vec<u16> {
+pub fn emote_echo(nickname: &str, text: &[u16]) -> Vec<u16> {
     let mut line: Vec<u16> = format!("{nickname} ").encode_utf16().collect();
     line.extend_from_slice(text);
     line
@@ -244,32 +240,32 @@ pub(crate) fn emote_echo(nickname: &str, text: &[u16]) -> Vec<u16> {
 
 /// The chat sink's (`CChatEventSink`, vtable `0x007F76B4`) colors of
 /// received lines (table `0x007EEF28`, BGR-ordered like the echoes).
-pub(crate) const PUBLIC_COLOR: u32 = 0xF0F0;
-pub(crate) const OPERATOR_COLOR: u32 = 0xFFFF00;
+pub const PUBLIC_COLOR: u32 = 0xF0F0;
+pub const OPERATOR_COLOR: u32 = 0xFFFF00;
 /// The page sink's white (`[0x007EEF40]`).
-pub(crate) const PAGE_COLOR: u32 = 0xFF_FFFF;
+pub const PAGE_COLOR: u32 = 0xFF_FFFF;
 /// VERA: the lobby's line that a player's game differs from the host's
 /// (another version, build or rules), red, as the CnCNet client shows its
 /// modified-files warning. Not native.
-pub(crate) const WARNING_COLOR: u32 = 0x40_40FF;
+pub const WARNING_COLOR: u32 = 0x40_40FF;
 
 /// The sender record a sink receives (`User*`): flags `+0x00`, name
 /// `+0x24`, clan `+0x2E`.
-pub(crate) struct WolSender<'a> {
-    pub(crate) operator: bool,
-    pub(crate) name: &'a str,
-    pub(crate) clan: &'a str,
+pub struct WolSender<'a> {
+    pub operator: bool,
+    pub name: &'a str,
+    pub clan: &'a str,
 }
 
 /// The `[WOnline]` display filters the sinks read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WolDisplayFilters {
+pub struct WolDisplayFilters {
     /// `DisplayLatin` `[0xB779C0]` and `DisplayAsian` `[0xB779DC]`.
-    pub(crate) latin: bool,
-    pub(crate) asian: bool,
+    pub latin: bool,
+    pub asian: bool,
     /// `DisplayBuddies` `[0xB76AF0]` and `DisplayClan` `[0xB73AD0]`.
-    pub(crate) buddies: bool,
-    pub(crate) clan: bool,
+    pub buddies: bool,
+    pub clan: bool,
 }
 
 impl WolDisplayFilters {
@@ -277,7 +273,7 @@ impl WolDisplayFilters {
     /// language, buddy and clan boxes, so a filter saved earlier could hide
     /// chat with no way to undo it: they read all four as showing every line.
     /// The retail pages read them as saved.
-    pub(crate) fn new(preferences: &WolPreferences, modern: bool) -> Self {
+    pub fn new(preferences: &WolPreferences, modern: bool) -> Self {
         Self {
             latin: preferences.display_latin != 0 || modern,
             asian: preferences.display_asian != 0 || modern,
@@ -291,7 +287,7 @@ impl WolDisplayFilters {
 /// out-of-line copy is `0x0077D2E0`): an operator, or a running setup
 /// C2/C9, always passes; otherwise Latin-1 text (`0x007B7D90`: every unit
 /// below 0x100) needs DisplayLatin and any other text DisplayAsian.
-pub(crate) fn language_gate(
+pub fn language_gate(
     sender: &WolSender,
     setup_open: bool,
     text: &[u16],
@@ -312,7 +308,7 @@ pub(crate) fn language_gate(
 /// equals the local user's (`strcmpi`; two empty clans are equal) or, with
 /// DisplayBuddies, when its name equals a buddy's byte for byte. Without a
 /// local record in the channel's users (`0xB77908`) everything passes.
-pub(crate) fn buddy_clan_gate(
+pub fn buddy_clan_gate(
     sender: &WolSender,
     local_clan: Option<&str>,
     buddies: &[String],
@@ -339,7 +335,7 @@ pub(crate) fn buddy_clan_gate(
 /// operator yellow), public and private actions `"%hs %s"` (`0x0084B224`)
 /// in the echo colors (`0x007A8DA0`, `0x007A8FC0`, `0x007AB170`,
 /// `0x007AAFB0` and their UTF-16 forms).
-pub(crate) fn received_line(
+pub fn received_line(
     sender: &WolSender,
     text: &[u16],
     private: bool,
@@ -374,7 +370,7 @@ pub(crate) fn received_line(
 /// `HH:MM `: when the service sent it (`sent_at`, Unix seconds), else `now`.
 /// Not native: `0x113` lines carry no time. Blank rows stay blank, and a
 /// local time the platform cannot give adds nothing.
-pub(crate) fn timed_line(text: Vec<u16>, sent_at: Option<u64>, now: u64) -> Vec<u16> {
+pub fn timed_line(text: Vec<u16>, sent_at: Option<u64>, now: u64) -> Vec<u16> {
     if text.iter().all(|unit| matches!(unit, 0 | 9 | 10 | 13 | 32)) {
         return text;
     }

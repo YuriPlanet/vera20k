@@ -93,7 +93,7 @@ fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch
             lead["native_trigger"]["events"][0]["kind"]
         );
         assert_eq!(events[0].condition.kind, 48);
-        let before = (*sim.trigger_runtime).clone();
+        let before = sim.trigger_runtime.clone();
         let (_, draws) = crate::sim::rng::trace_draws(|| {
             sim.with_object_placement_scope(|sim| {
                 assert!(sim.discover_techno(id, owner, UninitContext::new(&rules)));
@@ -103,7 +103,7 @@ fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch
         });
         assert!(draws.is_empty());
         assert_eq!(sim.trigger_runtime.dispatch_trace, [(tag, 4)]);
-        assert_eq!(*sim.trigger_runtime, before);
+        assert_eq!(sim.trigger_runtime, before);
         assert!(sim.drain_trigger_effects().is_empty());
         assert!(!sim.discover_techno(id, player, UninitContext::new(&rules)));
         assert_eq!(sim.trigger_runtime.dispatch_trace, [(tag, 4)]);

@@ -117,7 +117,7 @@ mod tests {
                 })
             })
             .collect();
-        *sim.map.resolved_terrain =
+        sim.map.resolved_terrain =
             Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(8, 8, cells));
         sim
     }
@@ -554,7 +554,7 @@ mod tests {
                 })
             })
             .collect();
-        *sim.map.resolved_terrain =
+        sim.map.resolved_terrain =
             Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(8, 8, cells));
         let mut create = |name, x, marked| {
             let id = sim

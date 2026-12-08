@@ -124,7 +124,7 @@ impl RuleSet {
 
     /// Test-only: play this game in RA2 Mode, or not, as a load would decide.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_ra2_for_test(&mut self, ra2: bool) {
+    pub fn set_ra2_for_test(&mut self, ra2: bool) {
         self.apply_ra2(ra2);
     }
 
@@ -938,7 +938,7 @@ impl RuleSet {
     }
 
     /// Set the ordered list and its per-building membership together.
-    pub(in crate::rules) fn set_build_const_types(&mut self, ids: &[String]) {
+    pub fn set_build_const_types(&mut self, ids: &[String]) {
         self.build_const_types = self.ids_with_objects(ids, ObjectCategory::Building);
         for object in &mut self.object_list {
             object.build_const_eligible = false;
@@ -1599,7 +1599,6 @@ impl RuleSet {
                 crate::rules::digital_display::DigitalDisplayGlobals::from_ini(ini),
             )
         };
-        #[cfg(feature = "phobos")]
         let (attach_effect_types, attach_effect_globals) = {
             let attach_effect_types = processed.attach_effect_types().cloned().unwrap_or_default();
             log::info!(
@@ -2000,6 +1999,26 @@ impl RuleSet {
             &parse_registry(ini, "AIPersonalities"),
         );
 
+        // Phobos `RulesExt::Read` (`Ext/Rules/Body.cpp`): `[AITargetTypes]`
+        // keys in INI order, each a comma-separated type-name list. A value
+        // with no names contributes an empty list and admits no target.
+        let ai_target_types = ini
+            .section("AITargetTypes")
+            .map(|section| {
+                section
+                    .raw_entries()
+                    .map(|(_, value)| {
+                        value
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let mut rules = RuleSet {
             object_list,
             object_index,
@@ -2045,6 +2064,7 @@ impl RuleSet {
             side_extensions: country_side_registry.side_extensions,
             side_indices: country_side_registry.side_indices,
             country_sides: country_side_registry.country_sides,
+            ai_target_types,
             color_schemes,
             enemy_team_palette,
             house_color_ramps,
@@ -2132,7 +2152,6 @@ impl RuleSet {
             #[cfg(feature = "phobos")]
             phobos_draw_globals,
             shield_globals,
-            #[cfg(feature = "phobos")]
             crit_globals: crate::rules::phobos_crit::CritGlobals::from_ini(ini),
             #[cfg(feature = "phobos")]
             invulnerability_globals:
@@ -2142,9 +2161,7 @@ impl RuleSet {
                 crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals::from_ini(ini),
             digital_display_types,
             digital_display_globals,
-            #[cfg(feature = "phobos")]
             attach_effect_types,
-            #[cfg(feature = "phobos")]
             attach_effect_globals,
             #[cfg(feature = "phobos")]
             placement_preview_globals,
@@ -2238,7 +2255,7 @@ fn parse_registry(ini: &IniFile, section_name: &str) -> Vec<String> {
 }
 
 struct ProjectedCountrySideRegistry {
-    rules: HashMap<String, CountryRules>,
+    pub rules: HashMap<String, CountryRules>,
     country_ids: Vec<String>,
     country_indices: LookupMap<String, CountryIdx>,
     country_name_indices: LookupMap<String, CountryIdx>,

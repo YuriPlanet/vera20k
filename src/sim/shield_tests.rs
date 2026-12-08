@@ -33,11 +33,11 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(true);
     let shield = rules.shield_type("TestShield").expect("fixture type");
-    entity.seldom.shield = Some(ShieldState::new(
+    entity.seldom.shield = Some(Box::new(ShieldState::new(
         "TestShield".to_owned(),
         shield.initial_strength(),
         shield.strength(),
-    ));
+    )));
     sim.substrate.entities.insert(entity);
     (sim, 1)
 }

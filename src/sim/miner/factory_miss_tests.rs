@@ -39,7 +39,7 @@ fn factory_scene(profile: AiProfile, ore: bool) -> Option<Scene> {
         house.set_difficulty_for_test(HouseDifficulty::Normal);
         house.play_ai_profile(profile, &rules, 0, 100);
     }
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
     // The human house keeps a building, so the match does not end.
     spawn(&mut sim, &rules, "GAPOWR", "Americans", 34, 34);
     // Two refineries, so `HarvestersPerRefinery=` admits another harvester

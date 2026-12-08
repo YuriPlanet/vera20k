@@ -3018,8 +3018,8 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
     let terrain = ResolvedTerrainGrid::from_cells(w, h, cells);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
-    *sim.map.resolved_terrain = Some(terrain);
-    *sim.map.zone_grid = Some(zones.into());
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.zone_grid = Some(zones.into());
 
     let owner = sim.interner.get("Americans").unwrap();
     {
@@ -3503,11 +3503,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
         -1,
         UninitContext::new(&rules),
     );
-    sim.substrate
-        .entities
-        .get_mut(tank_mc)
-        .unwrap()
-        .set_owner_for_test(owner);
+    sim.substrate.entities.change_owner(tank_mc, owner);
     sim.session.set_binary_frame_for_test(530);
     remember_once(&mut sim);
     {
@@ -3522,11 +3518,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
         );
     }
     // Revert to enemy, then actually kill it -> credits +700 exactly once.
-    sim.substrate
-        .entities
-        .get_mut(tank_mc)
-        .unwrap()
-        .set_owner_for_test(enemy);
+    sim.substrate.entities.change_owner(tank_mc, enemy);
     sim.session.set_binary_frame_for_test(560);
     remember_once(&mut sim);
     sim.record_the_kill_by_warhead(

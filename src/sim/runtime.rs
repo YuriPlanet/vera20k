@@ -638,7 +638,7 @@ mod tests {
         let mut sim = Simulation::from_descriptor(&descriptor);
         // Isolate the actual map-read reservation/constructor continuation;
         // the normal app launch capture covers selected Rules/House prefixes.
-        *sim.native_unique_ids =
+        sim.native_unique_ids =
             Some(build_noncampaign_fresh_id_prefix(0, 0, 0, 0, 0, 0, 40, 40).into_cursor());
         crate::sim::native_identity::construct_native_map_tubes(
             &mut sim.native_unique_ids,
@@ -1135,7 +1135,7 @@ where
     // Keep this same grid and its Cell+122 history through post-map
     // finalization. Compatibility fixtures may have no overlays.
     if let Some(grid) = overlay_grid {
-        *sim.map.overlay_grid = Some(grid);
+        sim.map.overlay_grid = Some(grid);
     }
     // Wire the cliff/slope coefficients from [General] into the live World config;
     // it otherwise holds compiled vanilla defaults and never sees a modded INI.
@@ -1580,7 +1580,7 @@ where
 
     let final_terrain = terrain.clone();
     sim.install_resolved_terrain_for_new_map(terrain);
-    *sim.map.overlay_grid = Some(overlay_grid);
+    sim.map.overlay_grid = Some(overlay_grid);
     install_bridge_runtime(&mut sim.map.bridge_state, bridge_state);
     Ok(final_terrain)
 }
@@ -1734,7 +1734,7 @@ pub fn finalize_constructed_scenario(
     log::info!("auto play: v89_map_prior_loaded ore_cells={} buildings={} passive={}",
         intel.ore.len(),intel.buildings.len(),
         intel.buildings.iter().filter(|b|b.initially_passive).count());
-    *sim.initial_map_intel=Some(std::sync::Arc::new(intel));
+    sim.initial_map_intel=Some(std::sync::Arc::new(intel));
     // The caller submits one immutable initialization command; Simulation owns
     // every match-affecting write and Scenario RNG draw in the post-map tail.
     let campaign_map = sim.session.campaign_mission_counter().map(|_| map_data);
@@ -1779,14 +1779,14 @@ fn finalization_keeps_populated_neighbor_counts() {
     let rules = SimResources::empty().rules;
     let roster = crate::map::houses::parse_house_roster(&map.ini, &[], Some(&rules));
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
         8,
         8,
         (0..8)
             .flat_map(|y| (0..8).map(move |x| test_flat_cell(x, y)))
             .collect(),
     ));
-    *sim.map.overlay_grid = Some(OverlayGrid::new(8, 8));
+    sim.map.overlay_grid = Some(OverlayGrid::new(8, 8));
     sim.map
         .overlay_grid
         .as_mut()

@@ -29,7 +29,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::AudioContext;
 
-#[wasm_bindgen(module = "/src/audio/web_output.js")]
+#[wasm_bindgen(module = "/web_output.js")]
 extern "C" {
     #[wasm_bindgen(js_name = startAudioOutput)]
     fn start_audio_output(
@@ -63,7 +63,7 @@ thread_local! {
 /// Silence the page-owned output when the application exits, keeping it for
 /// the next launch: a closed context cannot run again, and a later one could
 /// start without a user gesture only because this page already had one.
-pub(crate) fn pause() {
+pub fn pause() {
     OUTPUT.with(|slot| {
         if let Some(output) = slot.borrow_mut().as_mut() {
             output.stopped = true;
@@ -74,7 +74,7 @@ pub(crate) fn pause() {
 
 /// Stop the page-owned output for good, including queued blocks.
 /// Reached from the panic hook, which may interrupt a borrow of the output.
-pub(crate) fn shutdown() {
+pub fn shutdown() {
     OUTPUT.with(|slot| {
         if let Some(output) = slot
             .try_borrow_mut()

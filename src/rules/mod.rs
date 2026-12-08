@@ -121,7 +121,7 @@
 
 pub mod aircraft_trailer;
 pub mod airstrike;
-pub(crate) mod threat_coefficients;
+pub mod threat_coefficients;
 pub mod airstrike_targets;
 pub mod attach_effect;
 pub mod building_select_bracket;
@@ -150,7 +150,6 @@ pub mod phobos_fly_wobble;
 pub mod phobos_pause_menu;
 #[cfg(feature = "phobos")]
 pub mod phobos_placement_preview;
-#[cfg(feature = "phobos")]
 pub mod phobos_crit;
 #[cfg(feature = "phobos")]
 pub mod phobos_power_plant_enhancer;
@@ -170,38 +169,39 @@ pub mod phobos_shields;
 /// decided from the game's data (`[General] Phobos=`), the launch setting
 /// (`[VERA] Phobos=`) and its keys by [`phobos_switch`]; the pieces still behind
 /// the feature and the launch and network identity are what this marks now.
-/// Every piece's PR moves its sites to the switch and deletes its feature
+/// AttachEffect and critical hits moved to the switch and are compiled by every
+/// build; every remaining piece's PR moves its sites and deletes its feature
 /// (issue #5361).
 pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
 /// False in every build: `verax` is no Cargo feature, so VERA20K's own
 /// extension code still behind `cfg(feature = "verax")` is compiled by no build.
 pub const VERAX_ENABLED: bool = cfg!(feature = "verax");
 pub mod ares_switch;
-pub(crate) mod ares_prerequisites;
+pub mod ares_prerequisites;
 pub(crate) mod ares_armor;
-pub(crate) mod ares_emp;
+pub mod ares_emp;
 pub(crate) mod ares_abilities;
 pub(crate) mod ares_country_paradrop;
 pub(crate) mod ares_country_presentation;
 pub(crate) mod ares_side_extension;
-pub(crate) mod ares_warhead;
+pub mod ares_warhead;
 pub mod ares_weapon;
 pub(crate) mod ares_spotlight;
-pub(crate) mod ares_driver;
+pub mod ares_driver;
 pub(crate) mod ares_crew;
 pub(crate) mod ares_bounty;
 pub(crate) mod ares_infiltration;
-pub(crate) mod ares_building_type;
+pub mod ares_building_type;
 pub(crate) mod ares_bullet_type;
-pub(crate) mod ares_firestorm;
-pub(crate) mod ares_prism_forwarding;
+pub mod ares_firestorm;
+pub mod ares_prism_forwarding;
 pub mod ares_cloak_power;
 pub mod ares_mouse_cursor;
 pub mod ares_ui_settings;
-pub(crate) mod ares_veterancy;
-pub(crate) mod ares_production;
-pub(crate) mod ares_techno_type;
-pub(crate) mod ares_tiberium;
+pub mod ares_veterancy;
+pub mod ares_production;
+pub mod ares_techno_type;
+pub mod ares_tiberium;
 pub mod armor;
 pub mod alpha_image_assets;
 pub mod country_loading;
@@ -228,8 +228,6 @@ pub mod building_rubble;
 pub mod building_upgrade;
 pub mod buildup_asset_catalog;
 pub mod campaign_loading;
-#[cfg(all(test, tests_rules_a_n))]
-mod campaign_start_tests;
 pub mod campaigns;
 pub mod color_add;
 pub mod color_scheme;
@@ -260,11 +258,7 @@ pub mod jumpjet_params;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_crawling_flh_tests;
 #[cfg(all(test, tests_rules_a_n))]
-mod kratos_switch_tests;
-#[cfg(all(test, tests_rules_a_n))]
 mod npatch_side_features_tests;
-#[cfg(all(test, tests_rules_a_n))]
-mod npatch_switch_tests;
 pub mod locomotor_type;
 pub mod mind_control_rules;
 pub mod missile_spawn;
@@ -284,14 +278,12 @@ pub mod prerequisite;
 pub mod process_owner;
 pub mod projectile_type;
 pub mod radar_event_config;
-#[cfg(all(test, tests_rules_o_z))]
-mod radial_indicator_tests;
 pub mod recoil;
 pub mod secret_lab;
 pub mod retail_sources;
 pub mod room_inis;
 pub mod rule_policy;
-pub(crate) mod rules_type_references;
+pub mod rules_type_references;
 pub mod ruleset;
 pub mod shp_vehicle_sequence;
 pub mod skirmish_colors;
@@ -307,7 +299,7 @@ pub mod team_ai_ini;
 pub mod terrain_asset_catalog;
 pub mod terrain_object_type;
 pub mod terrain_rules;
-pub(crate) mod theater;
+pub mod theater;
 pub mod tiberium_type;
 /// What every type is for, derived from the rules' own weapon and warhead data.
 ///
@@ -328,11 +320,7 @@ pub mod area_guard_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod deploy_voice_tests;
 #[cfg(all(test, tests_rules_a_n))]
-mod disk_laser_tests;
-#[cfg(all(test, tests_rules_a_n))]
 mod ini_token_readers_tests;
-#[cfg(all(test, any(tests_rules_a_n, tests_rules_o_z)))]
-mod mirage_disguise_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod move_sound_tests;
 #[cfg(all(test, tests_rules_o_z))]

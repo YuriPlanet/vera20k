@@ -16,27 +16,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write;
 
-impl CameoStrips {
-    /// These older strip-only fixtures supply admitted object identities;
-    /// they deliberately do not exercise Building/House admission.
-    pub(crate) fn reconcile_fixture(
-        &mut self,
-        candidates: &[Cameo],
-        rows: usize,
-        recheck: bool,
-        ares: bool,
-    ) -> super::cameo_order::CameoReconcile {
-        let additions: Vec<_> = candidates
-            .iter()
-            .filter_map(|item| match item.id {
-                CameoId::Object(id) if item.available => Some(id),
-                _ => None,
-            })
-            .collect();
-        self.reconcile(candidates, rows, recheck, &additions, ares)
-    }
-}
-
 fn corpus() -> &'static Value {
     let corpus = crate::test_fixture::json("tools/sidebar_oracle/cameo_order.json");
     assert_eq!(corpus["schema"], 1);
@@ -779,4 +758,25 @@ fn a_lit_empty_record_survives_save_and_load() {
     loaded.restore_flash(deadlines, redraw_until);
     loaded.set_frame(1001);
     assert!(loaded.empty_slot_flash_darkened(SidebarTab::Vehicle, 1));
+}
+
+#[test]
+fn six_tab_toggle_off_clears_extra_pending_scroll_and_shrink_clamps_extra_row() {
+    let mut strips = CameoStrips::default();
+    strips.set_six_tab_unit_counts(Some([2, 10, 8]));
+    assert!(strips.queue_scroll(SidebarTab::Aircraft, true, 2, 3));
+    assert!(strips.has_pending_scroll());
+    strips.step_pending_scroll(2);
+    strips.step_pending_scroll(2);
+    assert_eq!(strips.scroll_row(SidebarTab::Aircraft), 2);
+    assert!(strips.has_pending_scroll());
+
+    // Shrinking Aircraft count to 2 (1 row at 2 columns) clamps extra_scroll_rows.
+    strips.set_six_tab_unit_counts(Some([2, 2, 8]));
+    assert_eq!(strips.scroll_row(SidebarTab::Aircraft), 0);
+
+    // Turning 6-tab mode off clears remaining extra pending scroll so
+    // has_pending_scroll does not stay stuck true.
+    strips.set_six_tab_unit_counts(None);
+    assert!(!strips.has_pending_scroll());
 }

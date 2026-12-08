@@ -366,8 +366,11 @@ fn assert_infantry_pose(
 ) {
     let actor = sim.substrate.entities.get(id).unwrap();
     assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), doing);
-    assert_eq!(actor.native_stage().value(), stage);
-    assert_eq!(actor.infantry_sprite_pose(), Some((doing, stage)));
+    assert_eq!(sim.substrate.entities.stage(id).unwrap().value(), stage);
+    assert_eq!(
+        sim.substrate.entities.infantry_sprite_pose(id),
+        Some((doing, stage))
+    );
     assert_eq!(
         crate::rules::infantry_sequence::action_kind(doing),
         Some(kind)
@@ -459,14 +462,16 @@ fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
             .body_frame_counter_mut_for_test(id)
             .unwrap()
             .set_for_test(17);
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        assert!(actor.is_voxel());
-        actor.animation = Some(Animation {
-            sequence,
-            frame_index: 3,
-            elapsed_frames: 2,
-            finished: false,
-        });
+        assert!(sim.substrate.entities.get(id).unwrap().is_voxel());
+        sim.substrate.entities.set_animation_for_test(
+            id,
+            Some(Animation {
+                sequence,
+                frame_index: 3,
+                elapsed_frames: 2,
+                finished: false,
+            }),
+        );
         for now in [0, 4, 100] {
             assert!(
                 tick_animations(

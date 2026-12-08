@@ -286,7 +286,16 @@ pub(super) fn register_logic_object(
     if !kind.joins_logic() {
         return false;
     }
-    if substrate.logic.try_push(stable_id, kind).is_err() {
+    let entity_slot = if kind == ObjectKind::Entity {
+        substrate.entities.slot_of(stable_id)
+    } else {
+        None
+    };
+    if substrate
+        .logic
+        .try_push_with_slot(stable_id, kind, entity_slot)
+        .is_err()
+    {
         return false;
     }
     #[cfg(any(test, feature = "test-support"))]

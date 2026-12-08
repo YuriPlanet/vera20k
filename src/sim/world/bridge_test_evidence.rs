@@ -152,7 +152,7 @@ pub(super) fn restored_retail(
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
         pristine.clone(),
-        *live.terrain_speed_config,
+        live.terrain_speed_config,
         &resources.rules,
     );
     restored
@@ -786,7 +786,7 @@ fn repair_ordinary_bridge(
         &runtime.simulation.local_commands,
         &runtime.simulation.dispatch_reserved_slots,
         &mut runtime.simulation.frame_command_admissions,
-        *runtime.simulation.replaying_recorded_commands,
+        runtime.simulation.replaying_recorded_commands,
         orders,
     );
     let mut consumed = false;

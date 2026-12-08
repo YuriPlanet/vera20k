@@ -64,7 +64,7 @@ pub const DIGESTED_LANGRULE_CONTROL: &str = concat!(
 
 /// Physical ARTMD [TRST]/[TerroristSequence] inputs for fatal receiver
 /// fixtures. These are reader inputs; native death goldens remain separate.
-pub(crate) const TRST_ART_EXCERPT: &str = "\
+pub const TRST_ART_EXCERPT: &str = "\
 [TRST]
 Sequence=TerroristSequence
 Crawls=no
@@ -96,7 +96,7 @@ Panic=8,6,6
 pub(crate) const REQUIRE_RETAIL_INI_ENV: &str = "VERA20K_REQUIRE_RETAIL_INI";
 
 /// Archive-backed tests have a separate requirement from extracted INI tests.
-pub(crate) const REQUIRE_RETAIL_ASSETS_ENV: &str = "VERA20K_REQUIRE_RETAIL_ASSETS";
+pub const REQUIRE_RETAIL_ASSETS_ENV: &str = "VERA20K_REQUIRE_RETAIL_ASSETS";
 
 /// One mechanical export of the original registered UnitReady consumers.
 /// The factory oracle owns selection and verifies this export against its
@@ -109,7 +109,7 @@ pub fn factory_unit_ready_native() -> &'static serde_json::Value {
     fixture
 }
 
-fn required(value: Option<&OsStr>) -> bool {
+pub fn required(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| !value.is_empty() && value != "0")
 }
 
@@ -117,13 +117,13 @@ fn retail_ini_path(name: &str) -> PathBuf {
     crate::test_fixture::checkout_root().join("ini").join(name)
 }
 
-pub(crate) fn require_retail_ini() -> bool {
+pub fn require_retail_ini() -> bool {
     required(std::env::var_os(REQUIRE_RETAIL_INI_ENV).as_deref())
 }
 
 /// The bytes of `ini/<name>`, or `None` after printing a `SKIPPED` line when
 /// the file is absent and [`REQUIRE_RETAIL_INI_ENV`] is not set.
-pub(crate) fn retail_ini_bytes(name: &str) -> Option<Vec<u8>> {
+pub fn retail_ini_bytes(name: &str) -> Option<Vec<u8>> {
     let path = retail_ini_path(name);
     match std::fs::read(&path) {
         Ok(bytes) => Some(bytes),
@@ -161,7 +161,7 @@ pub fn retail_rules_and_art() -> Option<(IniFile, IniFile)> {
 
 /// [`retail_rules_and_art`] read by one unlayered pass
 /// ([`RuleSet::from_ini_with_fixed_art_for_test`]), without the scenario
-/// layers of [`retail_battle_rules`]. Built once per test process; each caller
+/// layers of the engine's `retail_battle_rules`. Built once per test process; each caller
 /// gets its own copy.
 ///
 /// [`RuleSet::from_ini_with_fixed_art_for_test`]: crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test
@@ -252,7 +252,8 @@ pub fn retail_assets() -> Option<(PathBuf, AssetManager)> {
             open_retail_assets(root.as_deref(), required).unwrap_or_else(|error| panic!("{error}"));
         // The client's audio tests all wait for the audio index, and hashing
         // its bag is slow in unoptimized builds: start it as the archives
-        // open. This crate's own tests never read it.
+        // open. Only the client's tests read it; the engine's tests, which
+        // also build this crate without cfg(test), start the load too.
         if cfg!(not(test)) && opened.is_some() {
             std::thread::spawn(retail_audio_index);
         }
@@ -308,33 +309,10 @@ pub fn retail_audio_definitions() -> Option<&'static crate::rules::audio_sources
         .as_ref()
 }
 
-/// [`retail_assets`] as a Battle launch holds it: after the shell archives
-/// register and the app's Choose Map scan registers the loose YRO scenario
-/// archives. The scan parses every listed map, so it runs once per test
-/// process; each caller gets its own copy.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn retail_scenario_assets() -> Option<(PathBuf, AssetManager)> {
-    let root = std::env::var_os("RA2_DIR");
-    let required = required(std::env::var_os(REQUIRE_RETAIL_ASSETS_ENV).as_deref());
-    once_per_process(("after the Choose Map scan", root, required), || {
-        let (root, mut assets) = retail_assets()?;
-        assets
-            .register_neutral_archives()
-            .expect("register retail shell archives");
-        crate::map::scenario_sources::list_skirmish_scenario_records_with_assets(
-            &root,
-            &mut assets,
-            None,
-        )
-        .expect("register retail scenario archives");
-        Some((root, assets))
-    })
-}
-
 /// One file's bytes from that same archive stack (for example a campaign map
 /// in MAPSMD03.MIX), or `None` when [`retail_assets`] skips. An opened install
 /// that lacks the file fails.
-pub(crate) fn retail_archive_bytes(name: &str) -> Option<Vec<u8>> {
+pub fn retail_archive_bytes(name: &str) -> Option<Vec<u8>> {
     let (_, assets) = retail_assets()?;
     let bytes = assets
         .get_ref(name)
@@ -347,7 +325,7 @@ pub(crate) fn retail_archive_bytes(name: &str) -> Option<Vec<u8>> {
 /// `(*fixture.processed_rules).clone()` to change it.
 #[derive(Clone)]
 pub struct RetailBattleRules {
-    pub(crate) authored_rules: std::sync::Arc<IniFile>,
+    pub authored_rules: std::sync::Arc<IniFile>,
     pub fixed_art: std::sync::Arc<IniFile>,
     pub processed_rules: std::sync::Arc<IniFile>,
     pub rules: crate::rules::ruleset::RuleSet,
@@ -356,7 +334,7 @@ pub struct RetailBattleRules {
 impl RetailBattleRules {
     /// This copy with its own rule-set identity, for a test that takes it
     /// from a cache.
-    pub(crate) fn with_fresh_serial(self) -> Self {
+    pub fn with_fresh_serial(self) -> Self {
         Self {
             rules: self.rules.with_fresh_serial(),
             ..self
@@ -440,128 +418,13 @@ pub fn retail_rules_owner(
     sources.into_owner(sounds, eva).expect("cold startup")
 }
 
-/// Bounded stock Hills/Battle fixture through the app's source-selection order.
-/// No claims about campaign, TMCJ4F, LANGRULE Digest or other maps/modes.
-// Keep the fixture's upward map calls explicitly test-gated: the source-level
-// dependency guard scans leaf files without inheriting rules/mod.rs's gate.
-#[cfg(any(test, feature = "test-support"))]
-pub fn retail_battle_rules() -> Option<RetailBattleRules> {
-    retail_battle_rules_for_map("Hills.mmx")
-}
-
-/// The same physical retail startup/mode/map source owner for a requested
-/// stock Battle map. Rules and the fixed ART snapshot keep their production
-/// selection and reader order; this does not load the app's asset bindings.
-#[cfg(any(test, feature = "test-support"))]
-pub fn retail_battle_rules_for_map(map_name: &str) -> Option<RetailBattleRules> {
-    retail_mode_rules_for_map(1, map_name)
-}
-
-/// A named retail Battle map with explicit scenario input, through the same
-/// startup/mode/map owner. Used by native reader and drawing comparisons whose
-/// scenario introduces a later admitted type section.
-#[cfg(any(test, feature = "test-support"))]
-pub fn retail_battle_rules_for_map_with_patch(
-    map_name: &str,
-    patch: &IniFile,
-) -> Option<RetailBattleRules> {
-    retail_mode_rules_for_map_impl(1, map_name, Some(patch))
-}
-
-/// An explicit authored override merged into Hills' map before the existing
-/// production pass. Keep startup, mode and map chronology intact: reparsing
-/// a projected merged INI loses the startup AudioVisual defaults/postpass.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn retail_battle_rules_with_map_patch(patch: &IniFile) -> Option<RetailBattleRules> {
-    retail_mode_rules_for_map_impl(1, "Hills.mmx", Some(patch))
-}
-
-/// [`retail_battle_rules_for_map`] for another retail skirmish mode, by its
-/// roster id.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn retail_mode_rules_for_map(mode_id: i32, map_name: &str) -> Option<RetailBattleRules> {
-    retail_mode_rules_for_map_impl(mode_id, map_name, None)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn retail_mode_rules_for_map_impl(
-    mode_id: i32,
-    map_name: &str,
-    patch: Option<&IniFile>,
-) -> Option<RetailBattleRules> {
-    // Patched loads are not kept: callers patch different keys, so a copy
-    // would only hold memory. Tests that share one patch keep it themselves.
-    if let Some(patch) = patch {
-        return load_retail_mode_rules_for_map(mode_id, map_name, Some(patch));
-    }
-    once_per_process((mode_id, map_name.to_owned()), || {
-        load_retail_mode_rules_for_map(mode_id, map_name, None)
-    })
-    .map(RetailBattleRules::with_fresh_serial)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn load_retail_mode_rules_for_map(
-    mode_id: i32,
-    map_name: &str,
-    patch: Option<&IniFile>,
-) -> Option<RetailBattleRules> {
-    use crate::rules::retail_sources::select_ini;
-
-    // The owner selects its startup sources before the shell and Choose Map
-    // archives register. It reads its own copy of the archives, so its cold
-    // start and the Choose Map scan run side by side.
-    let (owner, scenario) = std::thread::scope(|scope| {
-        let scenario = scope.spawn(retail_scenario_assets);
-        let owner = retail_assets().map(|(_, assets)| retail_rules_owner(&assets));
-        let scenario = scenario.join();
-        (
-            owner,
-            scenario.unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-        )
-    });
-    let mut owner = owner?;
-    let authored_rules = owner.selected_rules_root().clone();
-    let (root, mut assets) = scenario?;
-    let modes = crate::skirmish_modes::skirmish_modes_from_assets(&assets)
-        .expect("load retail mode roster");
-    let mode = crate::skirmish_modes::mode_by_id(&modes, mode_id).expect("stock skirmish mode");
-    let mut map =
-        crate::map::source::load_map_by_name_or_path_with_assets(&root, map_name, &assets)
-            .expect("load requested retail Battle fixture");
-    if let Some(patch) = patch {
-        map.map.ini.merge(patch);
-    }
-    crate::map::theater::load_theater(&mut assets, &map.map.header.theater)
-        .expect("load fixture theater before mode selection");
-    let mode = select_ini(&assets, &mode.override_file).expect("select Battle override");
-    eprintln!("retail mode {:?}; map {:?}", mode.source, map.source);
-    let (mut rules, processed_rules, fixed_art, _) = owner
-        .load_scenario(
-            crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(&mode.ini)),
-            &map.map.ini,
-        )
-        .expect("process noncampaign retail Battle Rules")
-        .into_parts();
-    let art = art_registry(&fixed_art);
-    rules.install_art_data(art);
-    Some(RetailBattleRules {
-        authored_rules: std::sync::Arc::new(authored_rules),
-        fixed_art: std::sync::Arc::new(fixed_art),
-        processed_rules: std::sync::Arc::new(processed_rules),
-        rules,
-    })
-}
-
-// The same explicit boundary covers the map-owned temporary-directory helper.
-#[cfg(any(test, feature = "test-support"))]
 #[test]
 fn archive_gate_requires_only_explicit_inputs_without_environment_mutation() {
     assert!(open_retail_assets(None, false).unwrap().is_none());
     assert!(open_retail_assets(None, true).is_err());
     for mandatory in [false, true] {
         assert!(open_retail_assets(Some(OsStr::new("")), mandatory).is_err());
-        let directory = crate::map::source::test_support::TestDirectory::new("retail-gate");
+        let directory = crate::test_fixture::TestDirectory::new("retail-gate");
         assert!(open_retail_assets(Some(directory.path().as_os_str()), mandatory).is_err());
         assert!(
             open_retail_assets(Some(directory.path().join("absent").as_os_str()), mandatory)

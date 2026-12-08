@@ -352,14 +352,7 @@ pub struct SimRngLogicalState {
 impl SimRngLogicalState {
     /// Encode coherent boundary evidence in the original Random2Class form.
     pub fn native_state_hex(&self) -> String {
-        let mut bytes = Vec::with_capacity(0x3f4);
-        bytes.extend_from_slice(&u32::from(self.disabled).to_le_bytes());
-        bytes.extend_from_slice(&self.index_a.to_le_bytes());
-        bytes.extend_from_slice(&self.index_b.to_le_bytes());
-        for word in &self.words {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        native_random::native_state_hex(self.disabled, self.index_a, self.index_b, &self.words)
     }
 }
 

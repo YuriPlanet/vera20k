@@ -2,13 +2,15 @@
 //! and hit animations, the unkillable clamp, weapon requirements, reflect,
 //! revenge and death weapons, and attaching or removing effects from warheads.
 
-use crate::rules::attach_effect::{AttachEffectType, ExpireWeaponCondition};
+use crate::rules::attach_effect::{
+    AttachEffectAttachInfo, AttachEffectType, ExpireWeaponCondition,
+};
 use crate::rules::phobos_shields::AffectedHouse;
 use crate::sim::world::Simulation;
 
 use super::{
     AttachEffectList, AttachEffectParams, AttachEffectWeaponShot, AttachPolicy, AttachSource,
-    affects_house, can_attach_effect, paired, scale_i32,
+    affects_house, attach_effect_duration_factors, can_attach_effect, paired, scale_i32,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -39,7 +41,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
 
-#[cfg(feature = "phobos")]
 /// Phobos `TechnoExt::CalculateArmorMultipliers` at the receiver hook
 /// (`0x00701966`, `hitAnim = true`): the cached unrestricted product, then
 /// one `RandomDouble` per active restricted effect with the chance, house
@@ -81,6 +82,9 @@ pub(crate) fn attach_effect_armor_multiplier(
     source_house: Option<crate::sim::intern::InternedId>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> f64 {
+    if !rules.phobos() {
+        return 1.0;
+    }
     let Some(target) = substrate.entities.get(target_id) else {
         return 1.0;
     };
@@ -176,10 +180,12 @@ pub(crate) fn attach_effect_armor_multiplier(
         // animation (`TechnoHooks.cpp:573..579`).
         if effect.armor_multiplier_delay > 0
             && let Some(instance) = substrate.entities.get_mut(target_id).and_then(|target| {
-                target
-                    .phobos_attach_effects_mut()
-                    .instances
-                    .get_mut(instance_index)
+                (!target.phobos_attach_effects().is_empty()).then(|| {
+                    target
+                        .phobos_attach_effects_mut()
+                        .instances
+                        .get_mut(instance_index)
+                })?
             })
         {
             instance
@@ -221,7 +227,6 @@ pub(crate) fn attach_effect_armor_multiplier(
     multiplier
 }
 
-#[cfg(feature = "phobos")]
 /// Phobos' `Unkillable` arm of the ReceiveDamage wrapper:
 /// `MapClass::GetTotalDamage(input, WH, target armor, distance)` reaching
 /// the target's health leaves `Health` and `EstimatedHealth` at 1 and the
@@ -238,6 +243,9 @@ pub(crate) fn apply_unkillable_clamp(
     input: i32,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
     let Some(target) = entities.get(target_id) else {
         return false;
     };
@@ -289,7 +297,6 @@ pub(crate) fn apply_unkillable_clamp(
     true
 }
 
-#[cfg(feature = "phobos")]
 /// `AnimExt::CreateRandomAnim`'s creation arm: one anim at the target's
 /// coordinates, owned by the target and attached to it.
 fn spawn_attach_effect_hit_anim(
@@ -358,7 +365,6 @@ fn spawn_attach_effect_hit_anim(
     }
 }
 
-#[cfg(feature = "phobos")]
 /// `WeaponTypeExt::HasRequiredAttachedEffects` (`src/Ext/WeaponType/Body.cpp:11`):
 /// a weapon carrying no AE list always allows the shot. Otherwise the
 /// effects of the target (or, with `AttachEffect.CheckOnFirer`, of the
@@ -374,6 +380,9 @@ pub(crate) fn weapon_attach_effects_allow(
     firer: Option<&crate::sim::game_entity::GameEntity>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> bool {
+    if !rules.phobos() {
+        return true;
+    }
     if !weapon.has_attach_effect_gates() {
         return true;
     }
@@ -499,7 +508,6 @@ pub(crate) fn weapon_attach_effects_allow(
     true
 }
 
-#[cfg(feature = "phobos")]
 /// One `WeaponTypeExt::DetonateAt`-style shot carried by an effect: a
 /// bullet of the weapon, created at the target and detonated there.
 pub(super) fn attach_effect_weapon_detonation(
@@ -539,7 +547,6 @@ pub(super) fn attach_effect_weapon_detonation(
     })
 }
 
-#[cfg(feature = "phobos")]
 /// `WarheadTypeExt::DetonateAt` (`src/Ext/WarheadType/Body.cpp:107`): a
 /// bullet with no weapon type, carrying `warhead` and `damage`.
 fn attach_effect_warhead_detonation(
@@ -581,7 +588,6 @@ fn attach_effect_warhead_detonation(
     ))
 }
 
-#[cfg(feature = "phobos")]
 impl Simulation {
     /// Detonate the given shots through the ordinary bullet receiver chain.
     pub(crate) fn commit_attach_effect_detonations(
@@ -630,13 +636,13 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        if damage <= 0 || *self.reflected_warhead == Some(warhead_ref) {
+        if !rules.phobos() || damage <= 0 || self.reflected_warhead == Some(warhead_ref) {
             return;
         }
         let Some(warhead) = self.interner.warhead_type(warhead_ref, rules) else {
             return;
         };
-        let info = &warhead.attach_effect;
+        let rules_info = &warhead.attach_effect;
         // Without a source object the native hook has nothing to hit. The
         // list stays borrowed while the walk below draws from the scenario
         // stream, a field of its own.
@@ -662,9 +668,9 @@ impl Simulation {
         }) else {
             return;
         };
-        let suppress = info.suppress_reflect_damage;
-        let suppress_by_type = !info.suppress_reflect_damage_types.is_empty();
-        let suppress_by_group = !info.suppress_reflect_damage_groups.is_empty();
+        let suppress = rules_info.suppress_reflect_damage;
+        let suppress_by_type = !rules_info.suppress_reflect_damage_types.is_empty();
+        let suppress_by_group = !rules_info.suppress_reflect_damage_groups.is_empty();
         // `(!suppress || suppressByType || suppressByGroup)` gates the loop,
         // so a bare `SuppressReflectDamage` suppresses every effect before any
         // chance draw.
@@ -703,7 +709,7 @@ impl Simulation {
             }
             if suppress {
                 if suppress_by_type
-                    && info
+                    && rules_info
                         .suppress_reflect_damage_types
                         .iter()
                         .any(|name| name.eq_ignore_ascii_case(&effect.name))
@@ -712,7 +718,8 @@ impl Simulation {
                 }
                 if suppress_by_group
                     && effect.groups.iter().any(|group| {
-                        info.suppress_reflect_damage_groups
+                        rules_info
+                            .suppress_reflect_damage_groups
                             .iter()
                             .any(|suppressed| suppressed.eq_ignore_ascii_case(group))
                     })
@@ -789,9 +796,9 @@ impl Simulation {
         }
 
         for (detonate, reflected, invoker, house, warhead_name, instance_index, delay) in actions {
-            let previous = self
-                .reflected_warhead
-                .replace(self.interner.intern(warhead_name));
+            let interned = self.interner.intern(warhead_name);
+            let previous = self.reflected_warhead;
+            self.reflected_warhead = Some(interned);
             if detonate {
                 if let Some((detonation, _)) = attach_effect_warhead_detonation(
                     &self.substrate.entities,
@@ -834,15 +841,17 @@ impl Simulation {
                         .entities
                         .get_mut(target_id)
                         .and_then(|target| {
-                            target
-                                .phobos_attach_effects_mut()
-                                .instances
-                                .get_mut(instance_index)
+                            (!target.phobos_attach_effects().is_empty()).then(|| {
+                                target
+                                    .phobos_attach_effects_mut()
+                                    .instances
+                                    .get_mut(instance_index)
+                            })?
                         })
             {
                 instance.reflect_damage_timer.start(frame, delay);
             }
-            *self.reflected_warhead = previous;
+            self.reflected_warhead = previous;
         }
     }
 
@@ -858,6 +867,9 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(victim) = self.substrate.entities.get(victim_id) else {
             return;
         };
@@ -916,6 +928,9 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(victim) = self.substrate.entities.get(dead_id) else {
             return;
         };
@@ -967,7 +982,6 @@ impl Simulation {
     }
 }
 
-#[cfg(feature = "phobos")]
 /// `AttachEffectClass::RemoveAllOfType` (`AttachEffectClass.cpp:1131`): the
 /// list-position bounded removal pass. A cumulative type below
 /// `min_count` is kept entirely; at most `max_count` instances are
@@ -1084,7 +1098,6 @@ fn remove_attach_effect_type(
     shots
 }
 
-#[cfg(feature = "phobos")]
 impl Simulation {
     /// Phobos `WarheadTypeExt::ApplyAttachEffects` (`src/Ext/WarheadType/Detonate.cpp:726`),
     /// reached per target before its damage: attach every `AttachTypes` entry,
@@ -1102,167 +1115,320 @@ impl Simulation {
         effects: &mut crate::sim::world::FrameEffects<'_>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(warhead) = self.interner.warhead_type(warhead_ref, rules) else {
             return;
         };
-        let info = &warhead.attach_effect;
-        if info.is_empty() {
-            return;
-        }
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return;
-        };
-        let target_owner = target.owner();
-        // `CreateAndAttach` gating reads the live target; snapshot the pair
-        // before the attach list mutably borrows the entity.
-        let target_category = target.category();
-        let target_invulnerability = target.invulnerability;
-        let target_type_ref = target.type_ref();
-        let Some(target_type) = self.interner.object_type(target_type_ref, rules) else {
-            return;
-        };
-        let catalog = rules.attach_effect_types();
-        let table = catalog.types();
-        let policy = AttachPolicy {
-            replace_longer_duration: info
-                .replace_longer_duration
-                .unwrap_or_else(|| rules.attach_effect_globals().replace_longer_duration),
-            cumulative_source_max_count: info.cumulative_source_max_count,
-            cumulative_refresh_all: info.cumulative_refresh_all,
-            cumulative_refresh_all_on_attach: info.cumulative_refresh_all_on_attach,
-            cumulative_refresh_same_source_only: info.cumulative_refresh_same_source_only,
-        };
-        let source = Some(AttachSource {
-            invoker,
-            source: Some(u64::from(warhead_ref.index())),
-            invoker_house: source_house,
-        });
-        let Some(target) = self.substrate.entities.get_mut(target_id) else {
-            return;
-        };
-        let mut list = std::mem::take(target.phobos_attach_effects_mut());
-        let frame = self.session.binary_frame();
-        for (index, name) in info.attach_types.iter().enumerate() {
-            let Some(type_index) = catalog.index_of(name) else {
-                continue;
-            };
-            let effect = &table[type_index];
-            if !can_attach_effect(
-                target_category.into(),
-                target_invulnerability.as_ref(),
-                target_type,
-                effect,
-                frame,
-            ) {
-                continue;
-            }
-            let params = AttachEffectParams {
-                // `GetAttachParams(index, false)`: the warhead carries the
-                // duration override but no delay lists, and its delay is -1.
-                duration_override: paired(&info.duration_overrides, index, 0),
-                delay: -1,
-                initial_delay: 0,
-                recreation_delay: -1,
-            };
-            list.attach(type_index, params, effect, policy, source);
-        }
-        let mut shots = Vec::new();
-        for (position, name) in info.remove_types.iter().enumerate() {
-            let Some(type_index) = catalog.index_of(name) else {
-                continue;
-            };
-            let min_count = paired(&info.cumulative_remove_min_counts, position, -1);
-            let max_count = paired(&info.cumulative_remove_max_counts, position, -1);
-            shots.extend(remove_attach_effect_type(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.building_upgrade_art_names,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.expiry_listeners,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &self.power_states,
-                &mut self.alpha_shapes,
-                &mut list,
-                type_index,
-                min_count,
-                max_count,
-                target_id,
-                target_owner,
-                table,
-                rules,
-            ));
-        }
-        let group_types =
-            AttachEffectList::types_with_groups(table.len(), &info.remove_groups, table);
-        for (position, type_index) in group_types.into_iter().enumerate() {
-            let min_count = paired(&info.cumulative_remove_min_counts, position, -1);
-            let max_count = paired(&info.cumulative_remove_max_counts, position, -1);
-            shots.extend(remove_attach_effect_type(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.building_upgrade_art_names,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.expiry_listeners,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &self.power_states,
-                &mut self.alpha_shapes,
-                &mut list,
-                type_index,
-                min_count,
-                max_count,
-                target_id,
-                target_owner,
-                table,
-                rules,
-            ));
-        }
-        if let Some(target) = self.substrate.entities.get_mut(target_id) {
-            *target.phobos_attach_effects_mut() = list;
-            target.recalculate_phobos_stat_multipliers(table);
-        }
-        let detonations: Vec<_> = shots
-            .iter()
-            .filter_map(|shot| {
-                attach_effect_weapon_detonation(
-                    &self.substrate.entities,
-                    &mut self.interner,
-                    self.map.resolved_terrain.as_ref(),
-                    shot,
-                    target_id,
-                    rules,
-                )
-            })
-            .collect();
+        // `Attach` passes `hasDelay = false`: `InitialDelays` still apply.
+        let info = &warhead.attach_effect.info;
+        let detonations = apply_attach_effect_info(
+            target_id,
+            info,
+            AttachSource {
+                invoker,
+                source: Some(u64::from(warhead_ref.index())),
+                invoker_house: source_house,
+            },
+            rules,
+            &mut super::AttachEffectAnimOwners {
+                object_placement_scope_depth: self.object_placement_scope_depth(),
+                substrate: &mut self.substrate,
+                interner: &mut self.interner,
+                building_upgrade_art_names: &self.building_upgrade_art_names,
+                terrain_objects: &mut self.terrain_objects,
+                ore_growth_config: &self.ore_growth_config,
+                ore_growth_state: &mut self.ore_growth_state,
+                houses: &self.houses,
+                session: &self.session,
+                rng: &mut self.scenario_rng,
+                native_unique_ids: &mut self.native_unique_ids,
+                fog: &mut self.fog,
+                lifecycle_test_events: &mut self.lifecycle_test_events,
+                sounds: &mut self.sound_events,
+                projectiles: &mut self.projectiles,
+                waves: &mut self.waves,
+                expiry_listeners: &mut self.expiry_listeners,
+                resolved_terrain: &mut self.map.resolved_terrain,
+                shared_cell_dummy: &self.map.shared_cell_dummy,
+                overlay_grid: &mut self.map.overlay_grid,
+                smudge_grid_slot: &mut self.map.smudge_grid,
+                dirty_cells: &mut self.dirty_cells,
+                power_states: &self.power_states,
+                alpha_shapes: &mut self.alpha_shapes,
+            },
+        );
         self.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
     }
+}
+
+/// Phobos `WeaponTypeExt::AttachEffects` at the firing hook
+/// (`Hooks.Firing.cpp:761`): a hit weapon applies its own attach/remove
+/// list to the target. The caller owns the target gate and source warhead;
+/// `weapon` is the fired weapon, so its list and duration overrides are
+/// read exactly once per shot.
+pub(crate) fn apply_weapon_attach_effects(
+    target_id: u64,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    invoker: Option<u64>,
+    source_house: Option<crate::sim::intern::InternedId>,
+    warhead_ref: Option<crate::sim::intern::InternedId>,
+    rules: &crate::rules::ruleset::RuleSet,
+    owners: &mut super::AttachEffectAnimOwners<'_>,
+) -> Vec<crate::sim::projectile::ProjectileDetonation> {
+    if !rules.phobos() || weapon.attach_effect.is_empty() {
+        return Vec::new();
+    }
+    apply_attach_effect_info(
+        target_id,
+        &weapon.attach_effect,
+        AttachSource {
+            invoker,
+            source: warhead_ref.map(|r#ref| u64::from(r#ref.index())),
+            invoker_house: source_house,
+        },
+        rules,
+        owners,
+    )
+}
+
+fn apply_attach_effect_info(
+    target_id: u64,
+    info: &AttachEffectAttachInfo,
+    source: AttachSource,
+    rules: &crate::rules::ruleset::RuleSet,
+    owners: &mut super::AttachEffectAnimOwners<'_>,
+) -> Vec<crate::sim::projectile::ProjectileDetonation> {
+    if info.is_empty() {
+        return Vec::new();
+    }
+    let Some(target) = owners.substrate.entities.get(target_id) else {
+        return Vec::new();
+    };
+    let target_owner = target.owner();
+    // `CreateAndAttach` gating reads the live target; snapshot the pair
+    // before the attach list mutably borrows the entity.
+    let target_category = target.category();
+    let target_invulnerability = target.invulnerability;
+    let target_type_ref = target.type_ref();
+    let Some(target_type) = owners.interner.object_type(target_type_ref, rules) else {
+        return Vec::new();
+    };
+    let catalog = rules.attach_effect_types();
+    let table = catalog.types();
+    let policy = AttachPolicy {
+        replace_longer_duration: info
+            .replace_longer_duration
+            .unwrap_or_else(|| rules.attach_effect_globals().replace_longer_duration),
+        cumulative_source_max_count: info.cumulative_source_max_count,
+        cumulative_refresh_all: info.cumulative_refresh_all,
+        cumulative_refresh_all_on_attach: info.cumulative_refresh_all_on_attach,
+        cumulative_refresh_same_source_only: info.cumulative_refresh_same_source_only,
+    };
+    let source = Some(source);
+    let existing_factors: Vec<_> = owners
+        .substrate
+        .entities
+        .get(target_id)
+        .map(|target| {
+            target
+                .phobos_attach_effects()
+                .instances()
+                .iter()
+                .map(|instance| {
+                    attach_effect_duration_factors(
+                        &owners.substrate.entities,
+                        &owners.interner,
+                        &owners.houses,
+                        target_id,
+                        instance.source.and_then(|held| held.invoker),
+                        rules,
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let incoming_factors = attach_effect_duration_factors(
+        &owners.substrate.entities,
+        &owners.interner,
+        &owners.houses,
+        target_id,
+        source.and_then(|held| held.invoker),
+        rules,
+    );
+    let Some(target) = owners.substrate.entities.get_mut(target_id) else {
+        return Vec::new();
+    };
+    let mut list = target.take_phobos_attach_effects();
+    let frame = owners.session.binary_frame();
+    let mut reset_anims = Vec::new();
+    let mut duration_factors = existing_factors;
+    for (index, name) in info.attach_types.iter().enumerate() {
+        let Some(type_index) = catalog.index_of(name) else {
+            continue;
+        };
+        let effect = &table[type_index];
+        if !can_attach_effect(
+            target_category.into(),
+            target_invulnerability.as_ref(),
+            target_type,
+            effect,
+            frame,
+        ) {
+            continue;
+        }
+        let params = AttachEffectParams {
+            // `GetAttachParams(index, false)`: the warhead carries the
+            // duration override but no delay lists, and its delay is -1.
+            duration_override: paired(&info.duration_overrides, index, 0),
+            delay: -1,
+            initial_delay: paired(&info.initial_delays, index, 0),
+            recreation_delay: -1,
+        };
+        let outcome = list.attach(
+            type_index,
+            params,
+            effect,
+            policy,
+            source,
+            &duration_factors,
+            incoming_factors,
+        );
+        if outcome.attached_index().is_some() {
+            duration_factors.push(incoming_factors);
+        }
+        if effect.animation_reset_on_reapply {
+            for &refreshed in outcome.refreshed_indices() {
+                if let Some(anim) = list.instances[refreshed].anim.take() {
+                    reset_anims.push(anim);
+                }
+            }
+        }
+    }
+    for anim in reset_anims {
+        destroy_anim_with_context(
+            owners.object_placement_scope_depth,
+            owners.substrate,
+            owners.interner,
+            owners.building_upgrade_art_names,
+            owners.terrain_objects,
+            owners.ore_growth_config,
+            owners.ore_growth_state,
+            owners.session,
+            owners.rng,
+            owners.native_unique_ids,
+            owners.fog,
+            owners.lifecycle_test_events,
+            owners.sounds,
+            owners.projectiles,
+            owners.waves,
+            owners.expiry_listeners,
+            owners.resolved_terrain,
+            owners.shared_cell_dummy,
+            owners.overlay_grid,
+            owners.smudge_grid_slot,
+            owners.dirty_cells,
+            owners.power_states,
+            owners.alpha_shapes,
+            anim,
+            rules,
+        );
+    }
+    let mut shots = Vec::new();
+    for (position, name) in info.remove_types.iter().enumerate() {
+        let Some(type_index) = catalog.index_of(name) else {
+            continue;
+        };
+        let min_count = paired(&info.cumulative_remove_min_counts, position, -1);
+        let max_count = paired(&info.cumulative_remove_max_counts, position, -1);
+        shots.extend(remove_attach_effect_type(
+            owners.object_placement_scope_depth,
+            &mut owners.substrate,
+            &mut owners.interner,
+            &owners.building_upgrade_art_names,
+            &mut owners.terrain_objects,
+            &owners.ore_growth_config,
+            &mut owners.ore_growth_state,
+            &owners.session,
+            &mut owners.rng,
+            &mut owners.native_unique_ids,
+            &mut owners.fog,
+            &mut owners.lifecycle_test_events,
+            &mut owners.sounds,
+            &mut owners.projectiles,
+            &mut owners.waves,
+            &mut owners.expiry_listeners,
+            &mut owners.resolved_terrain,
+            &owners.shared_cell_dummy,
+            &mut owners.overlay_grid,
+            &mut owners.smudge_grid_slot,
+            &mut owners.dirty_cells,
+            &owners.power_states,
+            &mut owners.alpha_shapes,
+            &mut list,
+            type_index,
+            min_count,
+            max_count,
+            target_id,
+            target_owner,
+            table,
+            rules,
+        ));
+    }
+    let group_types = AttachEffectList::types_with_groups(table.len(), &info.remove_groups, table);
+    for (position, type_index) in group_types.into_iter().enumerate() {
+        let min_count = paired(&info.cumulative_remove_min_counts, position, -1);
+        let max_count = paired(&info.cumulative_remove_max_counts, position, -1);
+        shots.extend(remove_attach_effect_type(
+            owners.object_placement_scope_depth,
+            &mut owners.substrate,
+            &mut owners.interner,
+            &owners.building_upgrade_art_names,
+            &mut owners.terrain_objects,
+            &owners.ore_growth_config,
+            &mut owners.ore_growth_state,
+            &owners.session,
+            &mut owners.rng,
+            &mut owners.native_unique_ids,
+            &mut owners.fog,
+            &mut owners.lifecycle_test_events,
+            &mut owners.sounds,
+            &mut owners.projectiles,
+            &mut owners.waves,
+            &mut owners.expiry_listeners,
+            &mut owners.resolved_terrain,
+            &owners.shared_cell_dummy,
+            &mut owners.overlay_grid,
+            &mut owners.smudge_grid_slot,
+            &mut owners.dirty_cells,
+            &owners.power_states,
+            &mut owners.alpha_shapes,
+            &mut list,
+            type_index,
+            min_count,
+            max_count,
+            target_id,
+            target_owner,
+            table,
+            rules,
+        ));
+    }
+    if let Some(target) = owners.substrate.entities.get_mut(target_id) {
+        target.set_phobos_attach_effects(list);
+        target.recalculate_phobos_stat_multipliers(table);
+    }
+    shots
+        .iter()
+        .filter_map(|shot| {
+            attach_effect_weapon_detonation(
+                &owners.substrate.entities,
+                &mut owners.interner,
+                owners.resolved_terrain.as_ref(),
+                shot,
+                target_id,
+                rules,
+            )
+        })
+        .collect()
 }

@@ -1,3 +1,9 @@
+---
+layout: default
+title: "AI mass team phase"
+lang: en
+---
+
 # Team checks are phased per house, and a hundred houses wait forever
 
 A VERA option, off by default. With it off, computer players restart their team
@@ -26,8 +32,9 @@ do not all restart their team check on the same frame: with the retail
 first check is at 2,175 frames, house 7's at 3,225.
 
 That is fine for eight seats. It is not fine for a mass-skirmish map. VERA20k
-plays the logic tick at 15 frames per second (`util::fixed_math`), so a hundred
-and nineteen computer houses mean:
+counts team timers in native logic frames, 15 per second
+(`RA2_LOGIC_FRAMES_PER_SECOND`), so a map with 120 computer houses (indexes
+0–119) means:
 
 | House index | First team check, Brutal |
 | --- | --- |
@@ -36,8 +43,8 @@ and nineteen computer houses mean:
 | 80 | 16,000 frames, about 18 minutes |
 | 119 | 22,825 frames, about 25 minutes |
 
-Nothing else about the house is delayed. Buildings keep coming, because
-`HouseClass::Update` grants `production` from `CurrentIQ` every frame
+Nothing else about the house is delayed. Buildings keep coming because the
+update's AI-activation step sets the production latch from `CurrentIQ`
 (`update_ai_activation`), while combat units come from teams, which only the
 team check creates. A team made of the last seats therefore builds a base and
 never attacks for the first twenty minutes or more — which reads as "the other teams

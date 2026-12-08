@@ -32,7 +32,7 @@ impl HighBridgeRimTiles {
     /// `0x00545C2E`, default -1) straight into signed globals. Their values
     /// are BridgeSet-relative tile identities, not TileSet indices; `base` is
     /// the published BridgeSet tile base. `load_theater` is the one reader.
-    pub(crate) fn read(base: i32, general: Option<&crate::rules::ini_parser::IniSection>) -> Self {
+    pub fn read(base: i32, general: Option<&crate::rules::ini_parser::IniSection>) -> Self {
         let value = |key| general.map_or(-1, |section| section.read_int(key, -1));
         Self {
             base,
@@ -61,7 +61,7 @@ impl HighBridgeRimTiles {
 
     /// Direction of the edge search dispatched by 576770. Preserve the native
     /// first-match order, including aliased theater keys.
-    pub(crate) fn start_direction(self, tile: i32, subtile: u8) -> Option<u8> {
+    pub fn start_direction(self, tile: i32, subtile: u8) -> Option<u8> {
         let relative = self.relative(tile);
         if (subtile == 8 && self.top_left.contains(&relative))
             || (subtile == 5 && self.middle_matches(relative, 0))
@@ -78,7 +78,7 @@ impl HighBridgeRimTiles {
 
     /// `MapClass::IsBridgeRampTile` 0x005746C0: the tile the CABHUT death
     /// fallback walks to from the bridge anchor (0x00574415, 0x00575031).
-    pub(crate) fn is_ramp(self, tile: i32, subtile: u8) -> bool {
+    pub fn is_ramp(self, tile: i32, subtile: u8) -> bool {
         let relative = self.relative(tile);
         (subtile == 12 && self.top_right.contains(&relative))
             || (subtile == 4 && self.middle_matches(relative, 0))
@@ -89,7 +89,7 @@ impl HighBridgeRimTiles {
     /// The end test of 576200's edge search, and the whole body of
     /// `MapClass::IsLowBridgeEndpointTile` 0x00574600, which the CABHUT
     /// death fallback calls (0x00574544, 0x00575160).
-    pub(crate) fn is_end(self, tile: i32, subtile: u8, direction: u8) -> bool {
+    pub fn is_end(self, tile: i32, subtile: u8, direction: u8) -> bool {
         let relative = self.relative(tile);
         match direction {
             2 => {

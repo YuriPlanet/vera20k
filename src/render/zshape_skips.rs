@@ -23,13 +23,13 @@ use crate::render::sprite_atlas::{ShpSpriteEntry, ShpSpriteKey, SpriteAtlas};
 
 /// Rows a slot holds, the table's width: a body taller than this keeps no
 /// overshoot below them. Retail building frames are a few hundred rows.
-pub(crate) const SKIP_TABLE_ROWS: u32 = 1024;
+pub const SKIP_TABLE_ROWS: u32 = 1024;
 /// Slots, the table's height: the bodies one picture can cut at its left
 /// edge; any more keep no overshoot.
-pub(crate) const SKIP_TABLE_SLOTS: u32 = 32;
+pub const SKIP_TABLE_SLOTS: u32 = 32;
 
 #[derive(Default)]
-pub(crate) struct ZShapeSkips {
+pub struct ZShapeSkips {
     /// The palette indices of each body frame the left edge has cut, decoded
     /// once per atlas ([`Self::forget_frames`]); None for a frame the atlas
     /// cannot give or whose size disagrees with its entry.
@@ -43,7 +43,7 @@ impl ZShapeSkips {
     /// `key` with `skip` source columns left of the view
     /// (`native_z::zshape_lead_skip`), or 0 when none of its rows trails or
     /// the table is full.
-    pub(crate) fn slot(
+    pub fn slot(
         &mut self,
         atlas: &SpriteAtlas,
         key: &ShpSpriteKey,
@@ -80,13 +80,13 @@ impl ZShapeSkips {
 
     /// Write this picture's slots and start the next picture's. Called once
     /// the picture's bodies are built, before its command buffers go.
-    pub(crate) fn upload(&mut self, batch: &BatchRenderer, queue: &wgpu::Queue) {
+    pub fn upload(&mut self, batch: &BatchRenderer, queue: &wgpu::Queue) {
         batch.write_zshape_skips(queue, &self.rows);
         self.rows.clear();
     }
 
     /// Forget the decoded frames: the atlas they came from is replaced.
-    pub(crate) fn forget_frames(&mut self) {
+    pub fn forget_frames(&mut self) {
         self.decoded.clear();
     }
 }

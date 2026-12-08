@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Replay to video"
+lang: en
+---
+
 # Replay to video
 
 `--replay-video` renders one authored replay through the ordinary game renderer
@@ -39,7 +45,7 @@ The encoder receives tight BGRA8 frames from the same GPU readback path the
 shell captures use, and encodes H.264 with `yuv420p` and `-movflags +faststart`.
 Every frame carries a watermark above the game's bottom command bar:
 `VERA20K v<version> | https://github.com/YuriPlanet/vera20k` on the first line
-and the `--replay` file's name on the second. It is drawn by ffmpeg's `drawtext` filter using the
+and `replay: <file name>` on the second. It is drawn by ffmpeg's `drawtext` filter using the
 fonts the engine already bundles — Noto Sans, or Noto Sans CJK when the file
 name is not ASCII. The font and text are staged in a private temporary folder
 that is removed when encoding ends; a name containing quotes or colons cannot
@@ -64,10 +70,11 @@ end. If neither output device existed at startup the run stays silent.
 The chosen `ffmpeg` must also support AAC encoding and raw `f32le` input.
 
 For a complete replay, the run checks the recorded state hashes through the
-production `ReplayPlayback` cursor before the last frame is written and logs the
-number of checkpoints, final tick and final state hash. A mismatch ends the run
-rather than silently producing a video of a different match. A `--max-ticks`
-preview stops before the recorded endpoint and therefore has no endpoint check.
+production `ReplayPlayback` cursor after the final frame is read back and
+before the encoder is closed, then logs the number of checkpoints, final tick
+and final state hash. A mismatch ends the run rather than silently producing a
+video of a different match. A `--max-ticks` preview stops before the recorded
+endpoint and therefore has no endpoint check.
 
 ## Checks
 

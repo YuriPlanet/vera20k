@@ -13,7 +13,7 @@ const SURVIVOR_PILOTS_LIMIT: i32 = 256;
 /// TypeExt constructor1003C72E..1003C76E: all survivor counts/chances -1,
 /// side-specific pilot pointers empty, Crew.TechnicianChance unset.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CrewTypeRules {
+pub struct CrewTypeRules {
     pilots: i32,
     pilot_chances: [i32; 3],
     passenger_chances: [i32; 3],
@@ -38,11 +38,7 @@ impl Default for CrewTypeRules {
 impl CrewTypeRules {
     ///1003DFDA..1003E016,1003E01B..1003E070,1003EC7C..1003EC8A.
     /// Pointer resolution is Find-only and belongs to the Process registry.
-    pub(crate) fn read_pass(
-        &mut self,
-        section: &IniSection,
-        side_pilots: &[Option<Option<String>>],
-    ) {
+    pub fn read_pass(&mut self, section: &IniSection, side_pilots: &[Option<Option<String>>]) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.pilots = section
             .read_ares_int("Survivor.Pilots", self.pilots)
@@ -62,7 +58,7 @@ impl CrewTypeRules {
     }
 
     /// Ares GetCrewCount1004C870; negative leaves the original6F3950 result.
-    pub(crate) fn pilot_count(&self, native_default: i32) -> i32 {
+    pub fn pilot_count(&self, native_default: i32) -> i32 {
         if self.pilots >= 0 {
             self.pilots
         } else {
@@ -70,21 +66,21 @@ impl CrewTypeRules {
         }
     }
 
-    pub(crate) fn pilot_chances(&self) -> [i32; 3] {
+    pub fn pilot_chances(&self) -> [i32; 3] {
         self.pilot_chances
     }
-    pub(crate) fn passenger_chances(&self) -> [i32; 3] {
+    pub fn passenger_chances(&self) -> [i32; 3] {
         self.passenger_chances
     }
-    pub(crate) fn pilot_for_side(&self, side: i32) -> Option<&str> {
+    pub fn pilot_for_side(&self, side: i32) -> Option<&str> {
         self.side_pilots
             .get(usize::try_from(side).ok()?)?
             .as_deref()
     }
-    pub(crate) fn technician_chance(&self) -> Option<i32> {
+    pub fn technician_chance(&self) -> Option<i32> {
         self.technician_chance
     }
-    pub(crate) fn engineer_chance(&self) -> Option<i32> {
+    pub fn engineer_chance(&self) -> Option<i32> {
         self.engineer_chance
     }
 }

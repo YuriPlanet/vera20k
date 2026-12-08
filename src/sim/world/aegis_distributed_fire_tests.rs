@@ -46,6 +46,7 @@ fn eligible_air_target(sim: &Simulation, rules: &RuleSet, aegis: u64) -> Option<
             active_wave_links: &sim.active_wave_links,
             teams: &sim.team_script_vm,
             houses: &sim.houses,
+            bridge_state: sim.map.bridge_state.as_ref(),
             zone_grid: sim.map.zone_grid.as_ref(),
             path_grid: sim.map.path_grid.as_deref(),
             terrain: sim.map.resolved_terrain.as_ref(),
@@ -83,7 +84,7 @@ impl GuardScene {
         let mut sim = crate::sim::arena_fixture::rival_water_arena(&rules, 1284, 64);
         // The arena supplies terrain/navigation; establish this visibility
         // domain before Unlimbo can create source and border viewer planes.
-        *sim.fog = crate::sim::vision::FogState::new(64, 64);
+        sim.fog = crate::sim::vision::FogState::new(64, 64);
         sim.session
             .set_current_house_for_test(Some(sim.interner.intern("Americans")));
         let aegis = sim
@@ -928,6 +929,7 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
             active_wave_links: &sim.active_wave_links,
             teams: &sim.team_script_vm,
             houses: &sim.houses,
+            bridge_state: sim.map.bridge_state.as_ref(),
             zone_grid: sim.map.zone_grid.as_ref(),
             path_grid: sim.map.path_grid.as_deref(),
             terrain: sim.map.resolved_terrain.as_ref(),

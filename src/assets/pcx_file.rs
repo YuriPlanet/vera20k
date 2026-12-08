@@ -39,7 +39,7 @@ impl PcxFile {
     /// Network previews may contain their encoded scan and optional VGA
     /// palette, but no ignored stream suffix or oversized final RLE run.
     /// Local/retail asset decoding retains its existing permissive behavior.
-    pub(crate) fn from_transfer_bytes(data: &[u8]) -> Result<Self, AssetError> {
+    pub fn from_transfer_bytes(data: &[u8]) -> Result<Self, AssetError> {
         Self::from_bytes_with_policy(data, true, None)
     }
 

@@ -10,7 +10,7 @@
 /// once when its writer adds only ids it does not hold. Two sets of the same
 /// ids can keep them in different places, so it has no equality.
 #[derive(Debug, Clone)]
-pub(crate) struct SmallIds<const N: usize> {
+pub struct SmallIds<const N: usize> {
     inline: [u64; N],
     /// How many of `inline` are held.
     len: u8,
@@ -31,7 +31,7 @@ impl<const N: usize> Default for SmallIds<N> {
 
 impl<const N: usize> SmallIds<N> {
     /// Add `id`, which the set must not hold.
-    pub(crate) fn add(&mut self, id: u64) {
+    pub fn add(&mut self, id: u64) {
         debug_assert!(!self.contains(id), "id {id} is held already");
         match self.inline.get_mut(usize::from(self.len)) {
             Some(place) => {
@@ -43,7 +43,7 @@ impl<const N: usize> SmallIds<N> {
     }
 
     /// Take `id` out, answering whether the set held it.
-    pub(crate) fn remove(&mut self, id: u64) -> bool {
+    pub fn remove(&mut self, id: u64) -> bool {
         let len = usize::from(self.len);
         if let Some(place) = self.inline[..len].iter().position(|&held| held == id) {
             // The list's last id fills the place, so the list is the first
@@ -66,17 +66,17 @@ impl<const N: usize> SmallIds<N> {
         }
     }
 
-    pub(crate) fn contains(&self, id: u64) -> bool {
+    pub fn contains(&self, id: u64) -> bool {
         self.iter().any(|held| held == id)
     }
 
     /// The list holds ids only while every place in line does.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
     /// The ids held, in no particular order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = u64> + '_ {
         self.inline[..usize::from(self.len)]
             .iter()
             .chain(&self.more)

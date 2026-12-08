@@ -64,7 +64,20 @@ fn advance_integer_coordinate(origin: i32, speed: i32, coefficient: u32) -> i32 
         -mantissa
     };
     let numerator = (i128::from(origin) << shift) + signed * i128::from(speed);
-    i32::try_from(numerator / (1_i128 << shift)).expect("facing step world coordinate exceeds i32")
+    // Exact truncating division by `2^shift` without software `__divti3`:
+    // for `shift < 127`, adding `(2^shift - 1)` when negative moves strictly
+    // toward zero (never overflowing) before arithmetic right shift.
+    let quotient = if shift < 127 {
+        let bias = if numerator < 0 {
+            (1_i128 << shift) - 1
+        } else {
+            0
+        };
+        (numerator + bias) >> shift
+    } else {
+        numerator / (1_i128 << shift)
+    };
+    i32::try_from(quotient).expect("facing step world coordinate exceeds i32")
 }
 
 /// Walk75C067..75C0CB and Fly4CDA84..4CDAE5 use this same full-direction math.
@@ -350,5 +363,39 @@ mod tests {
         assert!((turned.x - 25.0).abs() < 0.5, "x={}", turned.x);
         assert!((turned.y + 190.0).abs() < 0.5, "y={}", turned.y);
         assert_eq!(turned.z, 120.0, "Z is carried through untouched");
+    }
+
+    #[test]
+    fn advance_integer_coordinate_shift_matches_i128_division_across_table() {
+        let table = TrigTable::embedded();
+        for index in (0..10241).step_by(37) {
+            let coeff = table.entry(index).to_bits();
+            for coeff_signed in [coeff, coeff ^ 0x8000_0000] {
+                for origin in [-50_000, -1, 0, 1, 16_512, 50_000] {
+                    for speed in [-256, -7, 0, 1, 12, 256, 4096] {
+                        let fast = advance_integer_coordinate(origin, speed, coeff_signed);
+                        let reference = if coeff_signed & 0x7FFF_FFFF == 0 || speed == 0 {
+                            origin
+                        } else {
+                            let exponent = ((coeff_signed >> 23) & 0xFF) as i32;
+                            let shift = (150 - exponent) as u32;
+                            let mantissa = i128::from((coeff_signed & 0x7F_FFFF) | 0x80_0000);
+                            let signed = if coeff_signed >> 31 == 0 {
+                                mantissa
+                            } else {
+                                -mantissa
+                            };
+                            let numerator =
+                                (i128::from(origin) << shift) + signed * i128::from(speed);
+                            i32::try_from(numerator / (1_i128 << shift)).unwrap()
+                        };
+                        assert_eq!(
+                            fast, reference,
+                            "index={index} coeff={coeff_signed:#x} origin={origin} speed={speed}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

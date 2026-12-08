@@ -93,7 +93,7 @@ fn tube_at(sim: &mut Simulation, at: (i16, i16)) {
         path_steps: Vec::new(),
         source: TubeSource::ExplicitMap,
     };
-    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         33,
         33,
         cells,
@@ -117,6 +117,7 @@ fn step_to(
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
         &sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -139,6 +140,7 @@ fn step_to(
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
         &sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -157,8 +159,8 @@ fn step_to(
     .unwrap();
     let target = cell(sim, target);
     (
-        plain_entry(&batched.live, &batched.mover, target, args),
-        full_foot_entry(&world.live, &world.mover, target, args),
+        plain_entry(&batched.live, &batched.mover, target, args, false),
+        full_foot_entry(&world.live, &world.mover, target, args, false),
     )
 }
 
@@ -336,7 +338,7 @@ fn a_boundary_a_restricted_unit_or_an_unknown_speed_takes_the_full_body() {
         .find(|&target| {
             !crate::sim::cell_rect::retained_cell_is_in_playfield(
                 cell(&sim, target),
-                *sim.playfield_bounds,
+                sim.playfield_bounds,
                 &query,
             )
         })
@@ -353,4 +355,58 @@ fn a_boundary_a_restricted_unit_or_an_unknown_speed_takes_the_full_body() {
     let (plain, full) = step(&sim, &rules, ODD, east(&sim, 0));
     assert_eq!(plain, None);
     assert!(full.is_err(), "{full:?}");
+}
+
+/// Verified-backstep (`backstep_verified = true`) matches the un-shortcutted
+/// full body on both interior-to-interior and interior-to-border steps, and
+/// `plain_entry` answers without populating `EntryFacts::cells`.
+#[test]
+fn verified_backstep_matches_unverified_full_body_without_filling_cell_facts() {
+    let (sim, rules) = fixture();
+    let facts = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
+    let ctx = foot_entry_receiver(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        ENGINEER,
+        &rules,
+        Some(&facts),
+    )
+    .unwrap();
+    let target = cell(&sim, TARGET);
+    let args = east(&sim, 0);
+    let verified_plain = plain_entry(&ctx.live, &ctx.mover, target, args, true);
+    let verified_full = full_foot_entry(&ctx.live, &ctx.mover, target, args, true);
+    let unverified_full = full_foot_entry(&ctx.live, &ctx.mover, target, args, false);
+    assert_eq!(verified_plain, Some(0));
+    assert_eq!(verified_full, Ok(0));
+    assert_eq!(unverified_full, Ok(0));
+
+    // Also verify interior-to-border step parity when `backstep_verified = true`.
+    let border_from = (1, 15);
+    let border_target = (0, 15);
+    let border_args = InfantryEntryArgs {
+        direction: 6, // West
+        previous_cell: Some(cell(&sim, border_from)),
+        ..east(&sim, 0)
+    };
+    let border_cell = cell(&sim, border_target);
+    assert_eq!(
+        full_foot_entry(&ctx.live, &ctx.mover, border_cell, border_args, true),
+        full_foot_entry(&ctx.live, &ctx.mover, border_cell, border_args, false),
+    );
 }

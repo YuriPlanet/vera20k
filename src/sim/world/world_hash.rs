@@ -138,6 +138,7 @@ impl Simulation {
                     Self::hash_entities(
                         &entity_digests(
                             &self.substrate.entities,
+                            &self.substrate.slave_managers,
                             &self.bombs,
                             &self.session,
                             &entities,
@@ -166,7 +167,7 @@ impl Simulation {
             (
                 "navigation_history",
                 digest(|h| {
-                    if let Some(zones) = &*self.map.zone_grid {
+                    if let Some(zones) = &self.map.zone_grid {
                         zones.fold_navigation_history(h);
                     }
                 }),
@@ -231,7 +232,7 @@ impl Simulation {
                     hash_playfield_authority(
                         self.playfield_bounds(),
                         self.playfield_size_height(),
-                        *self.playfield_revision,
+                        self.playfield_revision,
                         h,
                     )
                 }),
@@ -266,7 +267,7 @@ impl Simulation {
             (
                 "burrowing",
                 digest(|h| {
-                    if let Some(terrain) = &*self.map.resolved_terrain {
+                    if let Some(terrain) = &self.map.resolved_terrain {
                         terrain.hash_burrowing_permissions(h);
                     }
                 }),
@@ -364,16 +365,33 @@ impl Simulation {
     fn fold_state(&self, hasher: &mut impl Hasher) {
         let mut fog_digests = Vec::new();
         parallel::alongside(
-            || fog_digests = self.fog_digests(),
-            || self.fold_before_fog(hasher),
+            || {
+                #[cfg(feature = "unit-ai-split")]
+                let _g = crate::sim::world::hash_profile::Guard::new(
+                    crate::sim::world::hash_profile::FOG_DIGESTS,
+                );
+                fog_digests = self.fog_digests();
+            },
+            || {
+                #[cfg(feature = "unit-ai-split")]
+                let _g = crate::sim::world::hash_profile::Guard::new(
+                    crate::sim::world::hash_profile::BEFORE_FOG,
+                );
+                self.fold_before_fog(hasher)
+            },
         );
         let entities: Vec<_> = self.substrate.entities.values().collect();
         let mut entity_digests = Vec::new();
         let mut cells_or_entities_retain_dummy = false;
         parallel::alongside(
             || {
+                #[cfg(feature = "unit-ai-split")]
+                let _g = crate::sim::world::hash_profile::Guard::new(
+                    crate::sim::world::hash_profile::ENTITY_DIGESTS,
+                );
                 entity_digests = self::entity_digests(
                     &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.bombs,
                     &self.session,
                     &entities,
@@ -383,6 +401,10 @@ impl Simulation {
                         || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
             },
             || {
+                #[cfg(feature = "unit-ai-split")]
+                let _g = crate::sim::world::hash_profile::Guard::new(
+                    crate::sim::world::hash_profile::FOG_THROUGH_PROJECTILES,
+                );
                 fold_fog_through_projectiles(
                     &self.interner,
                     &self.fog,
@@ -501,12 +523,12 @@ impl Simulation {
             .hash_state(self.session.binary_frame() as i32, hasher);
         if !self.auto_death_objects.is_empty() {
             b"phobos-auto-death-objects-v1".hash(hasher);
-            self.auto_death_objects.hash(hasher);
+            self.auto_death_objects.ids().hash(hasher);
         }
         hash_playfield_authority(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            *self.playfield_revision,
+            self.playfield_revision,
             hasher,
         );
 
@@ -528,7 +550,7 @@ impl Simulation {
         }
         self.load_objects.hash_state(hasher);
         // Path searches waiting for the next frame's batch.
-        if let Some(batch) = &*self.path_batch {
+        if let Some(batch) = &self.path_batch {
             b"path-batch-v2".hash(hasher);
             batch.hash(hasher);
         }
@@ -539,7 +561,7 @@ impl Simulation {
             b"scan-batch-v1".hash(hasher);
         }
         // Whether turns draw from their own streams (`turn_streams`).
-        if *self.turn_streams {
+        if self.turn_streams {
             b"turn-streams-v1".hash(hasher);
         }
 
@@ -1134,6 +1156,11 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
             score.hash(hasher);
         }
         house.enemy_house().hash(hasher);
+        if let Some(mode) = house.force_only_target_house_enemy_mode() {
+            b"house-phobos-force-only-target-enemy-v1".hash(hasher);
+            mode.hash(hasher);
+            house.force_only_target_house_enemy().hash(hasher);
+        }
         house.hash_scouted_houses(hasher);
 
         if let Some((rx, ry)) = house.base_center() {
@@ -1511,6 +1538,7 @@ fn hash_super_weapons(
 /// spread over threads in large worlds.
 fn entity_digests(
     entity_store: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     session: &ScenarioSession,
     entities: &[&GameEntity],
@@ -1552,7 +1580,7 @@ fn entity_digests(
         &entities,
         entities.len() >= 4096,
         |&(entity, hot, owed), hasher| {
-            hash_entity_owed(entity, hot, bombs, frame, owed, hasher);
+            hash_entity_owed(entity, hot, slave_managers, bombs, frame, owed, hasher);
             if network {
                 entity.seldom.discovery.hash_network(hasher);
             }

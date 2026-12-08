@@ -228,6 +228,24 @@ def _path_attr_owners(
     return owners
 
 
+def _followers(root: Path, crates: dict[str, group_tests.Crate]) -> list[tuple[str, str, tuple[str, ...]]]:
+    """(package, group, leader packages) from `[package.metadata.test-groups-follow]`:
+    a group holding tests of another crate's code (the rules' tests that need the
+    engine, in core's `rules-in-core`) runs whenever a group of that crate does."""
+    found = []
+    try:
+        listed = group_tests.manifests(root)
+    except (OSError, ValueError, KeyError):
+        return found
+    for package, (_, _, data) in listed.items():
+        if package not in crates:
+            continue
+        follows = data.get('package', {}).get('metadata', {}).get('test-groups-follow', {})
+        for group, leaders in follows.items():
+            found.append((package, group, tuple(leaders)))
+    return found
+
+
 def _crate_and_groups(
     rel_path: str,
     crates: dict[str, group_tests.Crate],
@@ -340,6 +358,9 @@ def plan_for_files(
     found: dict[str, set[str]] = {package: set() for package in crates}
     for rel in paths:
         for package, group in _crate_and_groups(rel, crates, path_owners):
+            found[package].add(group)
+    for package, group, leaders in _followers(root, crates):
+        if any(found.get(leader) for leader in leaders):
             found[package].add(group)
 
     crate_runs: list[CrateRun] = []

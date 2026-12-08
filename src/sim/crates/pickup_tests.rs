@@ -382,7 +382,7 @@ fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
     let terrain_speed = sim.terrain_speed_config().clone();
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     let current = sim.intern("Americans");
     let collector = sim.intern("Russians");
     for (id, name) in [(current, "Americans"), (collector, "Russians")] {
@@ -574,7 +574,7 @@ fn cloak_crate_ability_survives_save_load_and_does_not_edit_the_type() {
     );
     // Match the snapshot loader's native Seed0 reset; no RNG comparison is
     // part of this persistence regression.
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "cloak-crate", 0);
     let restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -843,7 +843,7 @@ fn arena() -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
     .unwrap();
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.game_options_mut_for_test().crates = false;
@@ -1298,7 +1298,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         );
         let mut sim = Simulation::with_seed(input["placement_seed"].as_u64().unwrap());
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+        sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         let size = &input["geometry"]["size"];
         let local = &input["geometry"]["raw_local_size"];
         // This is the corpus's supplied geometry, not a full Pack5 map load.
@@ -1372,9 +1372,9 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             input["pickup_cell"][1].as_i64().unwrap() as i16,
         );
         let placement_seed = input["placement_seed"].as_u64().unwrap();
-        *sim.scenario_rng = SimRng::new(placement_seed);
-        *sim.main_rng = SimRng::new(placement_seed);
-        *sim.mapgen_rng = SimRng::new(placement_seed);
+        sim.scenario_rng = SimRng::new(placement_seed);
+        sim.main_rng = SimRng::new(placement_seed);
+        sim.mapgen_rng = SimRng::new(placement_seed);
         assert!(crate::sim::crates::tests::place_crate(
             &mut sim,
             &rules,
@@ -1432,9 +1432,9 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             row["id_cursor_before"]
         );
         let seed = input["seed"].as_u64().unwrap();
-        *sim.scenario_rng = SimRng::new(seed);
-        *sim.main_rng = SimRng::new(seed);
-        *sim.mapgen_rng = SimRng::new(seed);
+        sim.scenario_rng = SimRng::new(seed);
+        sim.main_rng = SimRng::new(seed);
+        sim.mapgen_rng = SimRng::new(seed);
         let rng = |sim: &Simulation| {
             json!({"scenario": sim.scenario_rng.native_state_hex(),
             "main": sim.main_rng.native_state_hex(), "mapgen": sim.mapgen_rng.native_state_hex()})
@@ -1748,7 +1748,7 @@ fn tiberium_crate_with_the_drawn_type_one_clamps_to_type_zero_and_places_anyway(
             probe.next_range_i32_inclusive(0, 1) == 1
         })
         .expect("a seed whose first draw is 1");
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
     let receiver = sim.map.resolved_terrain.as_ref().map(|terrain| {
         crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(CELL)
     });
@@ -2097,4 +2097,72 @@ fn ares_random_crate_money_bounds_the_top_up() {
     let base = NativeF64Bits::from_bits(2000.0_f64.to_bits());
     assert_eq!(effects::money_crate_amount(&mut rng, &rules, 0, base), 2000);
     assert_eq!(rng.next_u32(), before.clone().next_u32(), "no draw");
+}
+
+/// VERA's Extra Upgrade Crates: with the option on, the Gas slot is the HP
+/// crate. It raises the actor's armor by its step, announces as the Armor
+/// crate, and shows the Armor crate's anim, as retail gives the
+/// Gas slot none of its own here; a second one at the limit pays money.
+#[test]
+fn an_hp_crate_upgrades_and_looks_like_the_armor_crate() {
+    let (mut sim, _, registry, owner, actor) = multiplayer_fixture(POWERUP_GAS as u8);
+    sim.session.game_options_mut_for_test().extra_upgrade_crates = true;
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_player_control_for_test(true);
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n[AircraftTypes]\n[VehicleTypes]\n[BuildingTypes]\n\
+         [E1]\nStrength=100\nTrainable=yes\nPrimary=M1Carbine\n\
+         [Animations]\n0=ARMOR\n1=MONEY\n\
+         [CrateRules]\nCrateImg=SILVER\nWoodCrateImg=WOOD\nWaterCrateImg=WATER\nCrateRadius=3.0\n\
+         [Powerups]\nArmor=10,ARMOR,yes,1.5\nMoney=20,MONEY,yes,2000\nGas=0,<none>,yes,100\n",
+    );
+    let art = IniFile::from_str("[ARMOR]\nStart=0\n[MONEY]\nStart=0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut art_registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+    art_registry.bind_anim_frame_count_for_test("ARMOR", 2);
+    art_registry.bind_anim_frame_count_for_test("MONEY", 2);
+    rules.install_art_fixture(art_registry);
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    let entity = sim.substrate.entities.get(actor).unwrap();
+    assert_eq!(entity.armor_multiplier().bits(), 1.5_f64.to_bits());
+    assert_eq!(
+        entity
+            .seldom
+            .crate_multipliers
+            .level(effects::UpgradeKind::Hp),
+        1
+    );
+    assert_eq!(eva_events(&sim), vec![(owner, "EVA_UnitArmorUpgraded")]);
+    let briefs = anim_briefs(&sim);
+    assert_eq!(briefs.len(), 1);
+    assert_eq!(briefs[0].0, "ARMOR");
+
+    // Without an Upgrade Crate Limit the actor takes one HP crate.
+    place_registered_crate(&mut sim, &registry, CELL, POWERUP_GAS as u8);
+    let credits = sim.houses[&owner].economy().credits();
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let entity = sim.substrate.entities.get(actor).unwrap();
+    assert_eq!(entity.armor_multiplier().bits(), 1.5_f64.to_bits());
+    assert!(
+        sim.houses[&owner].economy().credits() > credits,
+        "Money fallback"
+    );
 }

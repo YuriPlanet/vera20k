@@ -789,7 +789,11 @@ pub struct ActiveWaveLinks(BTreeMap<u64, u64>);
 impl ActiveWaveLinks {
     /// The existing Techno+324 link, including its native dying/deferred
     /// interval. Readers must not reconstruct it from the Wave registry.
+    #[inline]
     pub fn wave_of(&self, owner_id: u64) -> Option<u64> {
+        if self.0.is_empty() {
+            return None;
+        }
         self.0.get(&owner_id).copied()
     }
 

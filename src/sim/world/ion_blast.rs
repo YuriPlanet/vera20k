@@ -42,7 +42,6 @@ use crate::sim::rocking::ion_blast;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::trigger_camera::trigger_waypoint_ground_coord;
-use crate::util::forked::Forked;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
@@ -113,12 +112,12 @@ pub(super) fn save<S: serde::Serializer>(
 }
 pub(super) fn load<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Forked<IonBlasts>, D::Error> {
+) -> Result<IonBlasts, D::Error> {
     // A file supplies the same pending damage that save writes. A visual
     // ripple can return only from the live world's RetainedDominatorRipples.
     let mut blasts = Vec::<IonBlast>::deserialize(deserializer)?;
     blasts.retain(|blast| !blast.skip_forces);
-    Ok(Forked::new(IonBlasts(blasts)))
+    Ok(IonBlasts(blasts))
 }
 
 impl Simulation {

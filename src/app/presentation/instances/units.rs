@@ -624,6 +624,41 @@ impl VehicleGeometry {
         ground[0] += self.shadow_offset[0];
         ground[1] += self.shadow_offset[1];
     }
+
+    /// Where a smoothed body is drawn ([`Self::xyz`]), which its light
+    /// reads ([`voxel_body_light`]); `None` for an unsmoothed body.
+    fn drawn_point(&self) -> Option<crate::sim::components::DriveCoord> {
+        self.sample.map(|_| {
+            let [x, y, z] = self.xyz;
+            crate::sim::components::DriveCoord { x, y, z }
+        })
+    }
+}
+
+/// The tint and palette light a voxel body is drawn with. A Unit or Aircraft
+/// draw reads its light at its Location: the intensity of that Location's
+/// cell (Unit DrawIt takes the cell through vt+0x1B8 at `0x0073CF26` and
+/// reads it at `0x0073D06C` or `0x0073D0B4`) plus the arms of
+/// [`crate::app::presentation::lighting::body_extra_light_at`]. A smoothed
+/// body reads both at `drawn`, where it is drawn
+/// ([`VehicleGeometry::drawn_point`]), and a carried one where its Carryall
+/// is drawn; an unsmoothed one at `own_cell`, the cell it stands in.
+fn voxel_body_light(
+    grid: &lighting::CellLightGrid,
+    entity: &ObjectRecord,
+    own_cell: (u16, u16),
+    drawn: Option<crate::sim::components::DriveCoord>,
+    rules: &crate::rules::ruleset::RuleSet,
+    sim: &crate::sim::world::Simulation,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
+    let cell = crate::app::presentation::lighting::body_light_cell(own_cell, drawn);
+    let extra_light =
+        crate::app::presentation::lighting::body_extra_light_at(entity, drawn, rules, sim, cells);
+    (
+        vxl_body_tint(grid, cell, entity.category(), extra_light),
+        crate::app::presentation::lighting::body_palette_light(grid, cell, extra_light),
+    )
 }
 
 /// Depth key for one voxel body, from the screen row it was drawn at.
@@ -959,22 +994,19 @@ pub(crate) fn unit_visitor<'a>(
                     unit_shadow_slope(cells.as_ref(), entity.on_bridge(), geometry.xyz);
                 let interp_z = pos.z();
                 let draw_state = draw_decision.state;
-                let extra_light = crate::app::presentation::lighting::body_extra_light(
+                // A carried cargo has its Carryall's Location (AircraftClass::
+                // AI, SetLocation vt+0x1B4 at `0x004151AA`), so it is lit
+                // where its Carryall is drawn.
+                let light_at =
+                    carried.map_or_else(|| geometry.drawn_point(), |carried| carried.light_at);
+                let (tint, palette_light) = voxel_body_light(
+                    match_state.match_presentation.lighting.grid(),
                     entity,
+                    (pos.rx(), pos.ry()),
+                    light_at,
                     &runtime.resources.rules,
                     sim,
                     cells.as_ref(),
-                );
-                let tint = vxl_body_tint(
-                    match_state.match_presentation.lighting.grid(),
-                    (pos.rx(), pos.ry()),
-                    entity.category(),
-                    extra_light,
-                );
-                let palette_light = crate::app::presentation::lighting::body_palette_light(
-                    match_state.match_presentation.lighting.grid(),
-                    (pos.rx(), pos.ry()),
-                    extra_light,
                 );
                 // UnitClass::DrawVoxelBody's curtain arm (`0x0073BF9C..0x0073BFB8`):
                 // the intensity of the hull, turret and barrel composite, whose blit
@@ -1540,6 +1572,7 @@ pub(crate) fn unit_visitor<'a>(
                             + geometry.committed_body_offset_y,
                     ],
                     band,
+                    light_at,
                 })
             };
             pieces.clear();
@@ -1555,6 +1588,7 @@ pub(crate) fn unit_visitor<'a>(
                 let carried = CarriedDraw {
                     point: drawn.body_point,
                     band: drawn.band,
+                    light_at: drawn.light_at,
                 };
                 if draw(cargo, Some(carried), &mut cargo_pieces).is_none() {
                     cargo_pieces.clear();
@@ -1564,6 +1598,7 @@ pub(crate) fn unit_visitor<'a>(
                         shp(
                             super::shp::ShpDraw::Carried {
                                 carrier: drawn.body_point,
+                                light_at: drawn.light_at,
                                 pieces: &mut cargo_pieces,
                             },
                             cargo,
@@ -1679,11 +1714,12 @@ pub(crate) fn carried_admission(
 }
 
 /// Where a Carryall draws its cargo ([`unit_visitor`]): its own body point
-/// and Display band.
+/// and Display band, and the point it is lit at.
 #[derive(Debug, Clone, Copy)]
 struct CarriedDraw {
     point: [f32; 2],
     band: EntityDrawBand,
+    light_at: Option<crate::sim::components::DriveCoord>,
 }
 
 /// What one object's draw leaves for its Display member's tail and for the
@@ -1695,6 +1731,9 @@ struct DrawnBody {
     body_point: [f32; 2],
     committed_body_point: [f32; 2],
     band: EntityDrawBand,
+    /// The point its light was read at ([`voxel_body_light`]); `None` at
+    /// its own points.
+    light_at: Option<crate::sim::components::DriveCoord>,
 }
 
 /// What a voxel model's draw reads by the model's name, asked once per draw

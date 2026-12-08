@@ -150,9 +150,7 @@ fn starting_country_native_qualifier_sentinels_reach_shared_consumers() {
                 .unwrap();
             sim.substrate
                 .entities
-                .get_mut(factory)
-                .unwrap()
-                .finish_building_construction_for_test();
+                .finish_building_construction_for_test(factory);
         }
         assert_eq!(
             crate::sim::production::can_build(
@@ -461,7 +459,7 @@ fn network_vision_perspective(
     sim.session.install_network_timing(10);
     initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    *sim.fog = crate::sim::vision::FogState::new(32, 32);
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
     let actors = [
         sim.spawn_object("MTNK", "Host", 8, 8, 0, &rules).unwrap(),
         sim.spawn_object("MTNK", "Guest", 24, 24, 0, &rules)
@@ -1305,6 +1303,110 @@ fn scenario_prefix_declared_thirty_starts_preserves_two_player_start29() {
     );
 }
 
+/// VERA shared control: Cooperative partners on one start leave the other
+/// human start spot free. On a map whose start waypoints skip 4, Gather
+/// still gives each AI a start past the human spots, so none takes the free
+/// spot (1).
+#[test]
+fn cooperative_partners_on_one_start_leave_the_other_human_spot_free() {
+    let mut source = String::from(
+        "[Basic]\n[Header]\nNumCoopHumanStartSpots=2\n\
+         [Map]\nSize=0,0,64,64\nLocalSize=0,0,64,64\n[Waypoints]\n",
+    );
+    for index in [0, 1, 2, 3, 5, 6] {
+        source.push_str(&format!("{index}={}\n", 20020 + index * 3003));
+    }
+    source.push_str("[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n");
+    let map = MapFile::from_bytes(source.as_bytes()).unwrap();
+    let mut session = one_player_battle_launch("COOP.MAP").session().clone();
+    session.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(3).unwrap();
+    session.humans[0].slot.start_position = LaunchStartPosition::Position(0);
+    let mut partner = session.humans[0].clone();
+    partner.name = "Partner".into();
+    partner.raw_slot_index = Some(1);
+    partner.slot.color_index = 1;
+    session.humans.push(partner);
+    session.opponents = (2..6)
+        .map(|row| crate::skirmish_launch::SkirmishAiSlot {
+            raw_slot_index: row,
+            country: LaunchCountry::Russia,
+            country_random: false,
+            color_index: row,
+            color_random: false,
+            start_position: LaunchStartPosition::Auto,
+            team: LaunchTeam::None,
+            difficulty: crate::skirmish_launch::AiDifficulty::Easy,
+        })
+        .collect();
+    session.ai_player_count = 4;
+
+    let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    let plan =
+        prepare_stock_offline_scenario_prefix_plan(&launch, &map, &map.waypoints, 17).unwrap();
+    assert_eq!(plan.final_gathered_starts().len(), 6);
+    let starts: Vec<_> = plan
+        .assignment()
+        .placements
+        .iter()
+        .map(|(_, start)| *start)
+        .collect();
+    assert_eq!(starts.len(), 5, "one shared House and four AI");
+    assert!(starts.contains(&map.waypoints[&0]));
+    assert!(!starts.contains(&map.waypoints[&1]));
+}
+
+/// VERA shared control: in Cooperative, partners who share a House on start
+/// 1 also take the free human spot 0, so `<Player @A>` names their House as
+/// `<Player @B>` does; spot 2 is no human's and names none. Outside
+/// Cooperative the free start names none.
+#[test]
+fn cooperative_shared_house_takes_the_free_human_spot() {
+    let mut session = one_player_battle_launch("COOP.MAP").session().clone();
+    session.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(3).unwrap();
+    session.humans[0].slot.start_position = LaunchStartPosition::Position(1);
+    let mut partner = session.humans[0].clone();
+    partner.name = "Partner".into();
+    partner.raw_slot_index = Some(1);
+    partner.slot.color_index = 1;
+    session.humans.push(partner);
+    let slots = normalized_launch_slots(&session);
+    assert_eq!(slots.len(), 1, "one shared House");
+    let assignment = NativeStartAssignment {
+        placements: vec![(
+            0,
+            Waypoint {
+                index: 1,
+                rx: 30,
+                ry: 30,
+            },
+        )],
+        start_table: vec![None, Some(0), None, None],
+    };
+    let table = |human_spots| {
+        let mut sim = Simulation::new();
+        launch_houses::project_pre_fill_start_assignment(
+            &mut sim.interner,
+            &mut sim.session,
+            &mut sim.houses,
+            &slots,
+            &assignment,
+            human_spots,
+        );
+        let owner = sim.interner.get(&slots[0].owner_name).unwrap();
+        let table: Vec<_> = sim
+            .session
+            .start_slot_houses()
+            .clone()
+            .into_iter()
+            .collect();
+        (table, owner)
+    };
+    let (cooperative, owner) = table(Some(2));
+    assert_eq!(cooperative, [(0, owner), (1, owner)]);
+    let (battle, owner) = table(None);
+    assert_eq!(battle, [(1, owner)]);
+}
+
 #[test]
 fn map_houses_take_a_ui_name_key_or_keep_the_type_name() {
     use crate::sim::house_state::HouseUiName;
@@ -1396,7 +1498,7 @@ fn staged_simulation_owns_fill_and_generated_replay_without_reconstruction() {
     let owner = ScenarioBootstrapRng::new(seed);
     let mut sim = owner.into_simulation(&descriptor(seed));
     // This isolated RNG fixture omits the full native Rules prefix.
-    *sim.native_unique_ids =
+    sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
     sim.session.set_binary_frame_for_test(77);
     let retained_handle = sim.substrate.allocate_stable_id();

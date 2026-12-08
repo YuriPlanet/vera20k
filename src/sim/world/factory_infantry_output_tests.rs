@@ -367,7 +367,7 @@ fn ground_command_fixture(
             value[2].as_i64().unwrap().try_into().unwrap(),
         )
     };
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(
         actor.locomotor.as_ref().unwrap().active_kind(),
         if unit {
@@ -432,7 +432,7 @@ fn ground_command_fixture(
     if let Some(context) = context {
         actor.berserk.set_active_for_test(context["berserk"] != 0);
     }
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
+    *stage = StageClass::from_native_fixture(
         state["stage_words"][0].as_i64().unwrap() as i32,
         state["stage_words"][1].as_u64().unwrap() as u8,
         timer(&state["sequence_timer"]),
@@ -440,7 +440,7 @@ fn ground_command_fixture(
         // The shared Stage constructor6F2B5E retains +110=1. The original
         // initialized GI and these input histories contain no increment write.
         1,
-    ));
+    );
     actor
         .navigation
         .set_nav_com_for_test(ground_command_nav_target(state));
@@ -650,10 +650,10 @@ fn ground_command_fixture(
                 sim.map.path_grid.as_deref().unwrap(),
                 sim.map.resolved_terrain.as_ref().unwrap(),
                 &[],
-                *sim.playfield_bounds,
+                sim.playfield_bounds,
             )
             .expect("the existing load owner binds the supplied flat map");
-        *sim.map.zone_grid = Some(zones.into());
+        sim.map.zone_grid = Some(zones.into());
         let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         for cell in map["cells"].as_array().unwrap() {
             let (rx, ry) = fixture_cell(&cell["xy"]);
@@ -682,11 +682,11 @@ fn ground_command_fixture(
             }
         }
     }
-    *sim.main_rng =
+    sim.main_rng =
         SimRng::from_native_state_hex_for_test(ground_command_rng_hex(row, state, "main"));
-    *sim.mapgen_rng =
+    sim.mapgen_rng =
         SimRng::from_native_state_hex_for_test(ground_command_rng_hex(row, state, "mapgen"));
-    *sim.scenario_rng =
+    sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(ground_command_rng_hex(row, state, "scenario"));
     Some((sim, rules, registry, id))
 }
@@ -924,7 +924,7 @@ fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &
         json!([state["mission_timer"][0], state["mission_timer"][2]]),
         "{context}: mission timer"
     );
-    let stage = actor.native_stage();
+    let stage = sim.substrate.entities.stage(actor.stable_id()).unwrap();
     assert_eq!(
         stage.value(),
         state["stage_words"][0].as_i64().unwrap() as i32,
@@ -1243,7 +1243,7 @@ fn initialized_gi_move_clears_original_archive_before_destination() {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -1320,7 +1320,7 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
@@ -1392,7 +1392,7 @@ fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -1544,16 +1544,16 @@ pub(super) fn install_ground(
     let local = observed_map.map_or([0, 0, 16, 16], |map| {
         std::array::from_fn(|index| map["local_size"][index].as_i64().unwrap() as i32)
     });
-    *sim.playfield_bounds = Some(
+    sim.playfield_bounds = Some(
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
             size.0, local[0], local[1], local[2], local[3],
         ),
     );
-    *sim.playfield_size_height = Some(size.1);
+    sim.playfield_size_height = Some(size.1);
     sim.session.set_map_width_for_test(side);
     sim.session.set_map_height_for_test(side);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(side, side));
-    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    sim.map.overlay_grid = Some(OverlayGrid::new(side, side));
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         &terrain,
         true,
         rules.bridge_rules.strength,
@@ -1607,8 +1607,8 @@ fn local_state(sim: &Simulation, id: u64) -> Value {
         "walk_destination": walk.walk_destination().map(|c| [c.x, c.y, c.z]),
         "nav_target": entity.navigation.nav_com(),
         "archive_target": entity.archive_target(),
-        "stage": entity.native_stage().value(),
-        "stage_rate": entity.native_stage().rate(),
+        "stage": sim.substrate.entities.stage(id).unwrap().value(),
+        "stage_rate": sim.substrate.entities.stage(id).unwrap().rate(),
     })
 }
 
@@ -1765,7 +1765,7 @@ fn joined_two_paid_gi(route: OutputRoute) {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             command
         ));
         sim.advance_tick(&[], Some(&rules), None, Some(&registry), TICK_MS);

@@ -54,8 +54,10 @@ takes its Ares form, in every build, when Ares plays in the game
   as wide as the stock emblem. A campaign's `HoverSound=` replaces the sound its ID
   starts with (`CampaignDefinition::hover_sound`, `src/rules/campaigns.rs`). Ares
   reads uimd.ini once at startup; VERA reads it each time the menu opens, so a mod
-  switched in the front end brings its own. Under `-ra2` the menu keeps Red Alert
-  2's three emblems.
+  switched in the front end brings its own. As Ares hooks every INI load, uimd.ini's
+  `[#include]` files are read too, for these keys and for `[AdvancedCommandBar]`
+  (`select_uimd`, `src/rules/retail_sources.rs`). Under `-ra2` the menu keeps Red
+  Alert 2's three emblems.
 
 - **Campaign list from uimd.ini** (`Options_LoadFromINI` 0x5FACDF,
   `CampaignClass_LoadFromINI` 0x46CD56, `Dialog_Show_UpdateControls` 0x6226EE,

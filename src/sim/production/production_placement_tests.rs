@@ -115,16 +115,20 @@ fn ready_and_place(
 
 fn set_ticks_until_completion(sim: &mut Simulation, stable_id: u64, ticks: u16) {
     let now = sim.session.binary_frame() as i32;
-    let building = sim
+    let (building, stage) = sim
         .substrate
         .entities
-        .get_mut(stable_id)
+        .get_mut_with_stage(stable_id)
         .expect("placed building should have BuildingUp");
     assert!(
         building.building_up(),
         "placed building should have BuildingUp"
     );
-    building.install_building_up(BuildingUp::completing_in_ticks(i32::from(ticks), now), now);
+    building.install_building_up(
+        stage,
+        BuildingUp::completing_in_ticks(i32::from(ticks), now),
+        now,
+    );
 }
 
 fn block_building_foundation(
@@ -260,7 +264,7 @@ fn install_refinery_test_terrain_on(
     }));
     sim.set_playfield_size_height_for_test(Some(64));
     let terrain = resolved_clear_grid_with_override(64, 64, override_cell);
-    *sim.map.zone_grid = Some(
+    sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_terrain(
             &PathGrid::from_resolved_terrain(&terrain),
             &terrain,
@@ -270,7 +274,7 @@ fn install_refinery_test_terrain_on(
         )
         .into(),
     );
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.resolved_terrain = Some(terrain);
 }
 
 fn build_off_ally_rules() -> RuleSet {
@@ -675,7 +679,7 @@ fn wall_preview_hides_the_connecting_line_when_the_origin_is_blocked() {
     let wall = registry.id_for_name("GAWALL").unwrap();
     let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(64, 64);
     overlays.place_owned_wall(6, 10, wall, 0, owner);
-    *sim.map.overlay_grid = Some(overlays);
+    sim.map.overlay_grid = Some(overlays);
 
     // Both cursor positions face the same wall across clear ground. The yard
     // occupies (10, 10), one cell east of the valid placement.
@@ -757,7 +761,7 @@ fn shrouded_placement_markers_require_proximity_and_a_resolved_to_tile() {
         ready_building(&mut sim, &rules, "Americans", type_id);
         let viewer = sim.interner.get("Americans").unwrap();
         sim.session.set_current_house_for_test(Some(viewer));
-        *sim.fog = crate::sim::vision::FogState::new(64, 64);
+        sim.fog = crate::sim::vision::FogState::new(64, 64);
         sim.fog.ensure_viewer(viewer);
         let query = crate::map::resolved_terrain::NativeCellQuery::isolated(
             sim.resolved_terrain().unwrap(),

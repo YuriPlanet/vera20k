@@ -10,7 +10,6 @@ use super::world_receiver::{
 use super::world_receiver::{commit_projectile_detonations_inline, radiation_enabled};
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::gattling::unit_fire_update_tail;
@@ -412,7 +411,11 @@ fn admit_attacker_fire<'r>(
                     .infantry
                     .as_ref()
                     .is_some_and(|infantry| infantry.is_prone());
-                let stage = firer.native_stage().value();
+                let stage = world
+                    .substrate
+                    .entities
+                    .stage(snap.stable_id)
+                    .map_or(0, |s| s.value());
                 stage != infantry_fire_frame(obj, sequences, 0, prone)
                     && stage != infantry_fire_frame(obj, sequences, 1, prone)
             }
@@ -455,14 +458,15 @@ fn admit_attacker_fire<'r>(
             .get(snap.stable_id)
             .is_some_and(|entity| entity.mission_leaf.foot_firing_sequence_latch() != 0);
     if firing_at_entry {
-        let entity = world.substrate.entities.get(snap.stable_id)?;
+        let (slot, entity) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
         let prone = entity
             .infantry
             .as_ref()
             .is_some_and(|infantry| infantry.is_prone());
         //5206DE skips the first GetFireError.5209AF asks the second only
         // at exact equality, including signed/out-of-range retained stages.
-        if entity.native_stage().value() != infantry_fire_frame(obj, sequences, weapon_index, prone)
+        if world.substrate.entities.stage_at(slot).value()
+            != infantry_fire_frame(obj, sequences, weapon_index, prone)
         {
             return None;
         }
@@ -800,9 +804,7 @@ fn admit_attacker_fire<'r>(
             world
                 .substrate
                 .entities
-                .get_mut(snap.stable_id)
-                .unwrap()
-                .set_native_stage_value(0);
+                .set_native_stage_value(snap.stable_id, 0);
         } else {
             let answer = infantry_do_action(
                 world.playfield_bounds(),
@@ -876,12 +878,13 @@ fn admit_attacker_fire<'r>(
                 log::debug!("infantry {} firing Stop_Driver: {cause}", snap.stable_id);
             }
         }
-        let actor = world.substrate.entities.get(snap.stable_id)?;
+        let (slot, actor) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
         let prone = actor
             .infantry
             .as_ref()
             .is_some_and(|infantry| infantry.is_prone());
-        if actor.native_stage().value() != infantry_fire_frame(obj, sequences, weapon_index, prone)
+        if world.substrate.entities.stage_at(slot).value()
+            != infantry_fire_frame(obj, sequences, weapon_index, prone)
         {
             return None;
         }
@@ -1559,6 +1562,10 @@ fn fireat_launch_aim(
 /// A passenger of an `OpenTopped=` transport (retail: `[BFRT]`) fires with
 /// `+0x82` set (`PerCellProcess 0x0051A45E`/`0x0073A75D` ->
 /// `SetInOpenTransport 0x00710470`), which takes the open-topped stage.
+///
+/// With VERA's Extra Upgrade Crates (`occupant_crates`), a garrison shot
+/// also carries the firing occupant's Firepower crate; gamemd reads the
+/// building's alone.
 fn fire_damage_stages(
     entities: &EntityStore,
     houses: &Houses,
@@ -1566,15 +1573,36 @@ fn fire_damage_stages(
     snap: &AttackerSnapshot,
     obj: &ObjectType,
     is_garrison: bool,
+    occupant_crates: bool,
 ) -> damage::attacker::FireDamageStages {
-    firepower_stages(
-        entities.get(snap.stable_id),
+    let firer = entities.get(snap.stable_id);
+    let mut stages = firepower_stages(
+        firer,
         houses,
         rules,
         Some(obj),
         self::veterancy::rank_from_u16(snap.veterancy),
         is_garrison,
-    )
+    );
+    if occupant_crates
+        && is_garrison
+        && let Some(occupant) = firer
+            .and_then(|building| {
+                super::combat_weapon::occupant_id_at(
+                    building,
+                    obj,
+                    snap.garrison.map(|crew| crew.fire_index),
+                )
+            })
+            .and_then(|id| entities.get(id))
+        && occupant.seldom.crate_multipliers.crate_firepower()
+            != crate::util::native_x87::NativeF64Bits::ONE
+    {
+        let value = f64::from_bits(stages.unit_firepower.bits())
+            * f64::from_bits(occupant.seldom.crate_multipliers.crate_firepower().bits());
+        stages.unit_firepower = crate::util::native_x87::NativeF64Bits::from_bits(value.to_bits());
+    }
+    stages
 }
 
 /// The firepower stages shared by FireAt's damage build and Phobos'
@@ -1635,7 +1663,7 @@ fn fireat_damage(
     weapon: &crate::rules::weapon_type::WeaponType,
     is_garrison: bool,
 ) -> i32 {
-    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison);
+    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison, false);
     damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &stages)
 }
 
@@ -1892,12 +1920,36 @@ fn fireat_get_rof(
     rof_weapon: Option<&WeaponType>,
     next_index: i32,
 ) -> i32 {
+    fireat_get_rof_for_occupant(
+        scenario_rng,
+        substrate,
+        houses,
+        rules,
+        snap,
+        obj,
+        rof_weapon,
+        next_index,
+        None,
+    )
+}
+
+fn fireat_get_rof_for_occupant(
+    scenario_rng: &mut SimRng,
+    substrate: &ObjectSubstrate,
+    houses: &Houses,
+    rules: &RuleSet,
+    snap: &AttackerSnapshot,
+    obj: &ObjectType,
+    rof_weapon: Option<&WeaponType>,
+    next_index: i32,
+    rof_occupant: Option<i32>,
+) -> i32 {
     let live = substrate
         .entities
         .get(snap.stable_id)
         .map(|firer| firer.live_particles())
         .unwrap_or_default();
-    snapshot_get_rof(
+    snapshot_get_rof_for_occupant(
         scenario_rng,
         substrate,
         houses,
@@ -1907,6 +1959,7 @@ fn fireat_get_rof(
         rof_weapon,
         live,
         next_index,
+        rof_occupant,
     )
 }
 
@@ -1925,6 +1978,32 @@ pub(crate) fn snapshot_get_rof(
     rof_weapon: Option<&WeaponType>,
     live: super::rof::LiveParticles,
     burst_index: i32,
+) -> i32 {
+    snapshot_get_rof_for_occupant(
+        scenario_rng,
+        substrate,
+        houses,
+        rules,
+        snap,
+        obj,
+        rof_weapon,
+        live,
+        burst_index,
+        None,
+    )
+}
+
+fn snapshot_get_rof_for_occupant(
+    scenario_rng: &mut SimRng,
+    substrate: &ObjectSubstrate,
+    houses: &Houses,
+    rules: &RuleSet,
+    snap: &AttackerSnapshot,
+    obj: &ObjectType,
+    rof_weapon: Option<&WeaponType>,
+    live: super::rof::LiveParticles,
+    burst_index: i32,
+    rof_occupant: Option<i32>,
 ) -> i32 {
     let firer = substrate.entities.get(snap.stable_id);
     super::rof::get_rof(
@@ -1946,7 +2025,15 @@ pub(crate) fn snapshot_get_rof(
                     house.rof_bias()
                 }),
             // With the Wasm module `ROFMultiplier` modifiers composed on.
-            ae_rof: firer.map_or(1.0, |entity| entity.effect_rof_multiplier()),
+            // VERA's Extra Upgrade Crates: times the Rate of Fire crates'
+            // factor, exactly 1.0 without one; an occupied building fires
+            // through its occupant, whose crates count.
+            ae_rof: firer.map_or(1.0, |entity| {
+                let upgraded = super::combat_weapon::occupant_id_at(entity, obj, rof_occupant)
+                    .and_then(|id| substrate.entities.get(id))
+                    .unwrap_or(entity);
+                entity.effect_rof_multiplier() * upgraded.seldom.crate_multipliers.rof_factor()
+            }),
             // None describes the unpatched kernel, so a game without Ares
             // keeps the stock building-ammo shortcut and no FMUL.
             attached_rof: rules.ares().then(|| {
@@ -2098,8 +2185,50 @@ pub(super) fn emit_admitted_fire(
     // Phobos TechnoClass_FireAt_BeforeTruelyFire (0x6FDDC0): an admitted shot
     // counts towards DiscardOn.Firing.Count, including the branches below
     // that launch no bullet.
-    #[cfg(feature = "phobos")]
     record_phobos_attach_firing(&mut world.substrate.entities, snap.stable_id, rules);
+    // Phobos `TechnoClass_FireAt_BeforeTruelyFire` (`Hooks.Firing.cpp:761`):
+    // the fired weapon's own AttachEffects list reaches the shot's target
+    // after the firing-count hook and before the limpet/suicide branches.
+    if let TargetKind::Entity(target) = snap.target
+        && !weapon.attach_effect.is_empty()
+    {
+        let warhead_ref = world.interner.intern(&selected.warhead.id);
+        let detonations = crate::sim::attach_effect::apply_weapon_attach_effects(
+            target,
+            weapon,
+            Some(snap.stable_id),
+            Some(snap.owner),
+            Some(warhead_ref),
+            rules,
+            &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+                object_placement_scope_depth: world.object_placement_scope_depth(),
+                substrate: &mut world.substrate,
+                interner: &mut world.interner,
+                building_upgrade_art_names: &world.building_upgrade_art_names,
+                terrain_objects: &mut world.terrain_objects,
+                ore_growth_config: &world.ore_growth_config,
+                ore_growth_state: &mut world.ore_growth_state,
+                houses: &world.houses,
+                session: &world.session,
+                rng: &mut world.scenario_rng,
+                native_unique_ids: &mut world.native_unique_ids,
+                fog: &mut world.fog,
+                lifecycle_test_events: &mut world.lifecycle_test_events,
+                sounds: &mut world.sound_events,
+                projectiles: &mut world.projectiles,
+                waves: &mut world.waves,
+                expiry_listeners: &mut world.expiry_listeners,
+                resolved_terrain: &mut world.map.resolved_terrain,
+                shared_cell_dummy: &world.map.shared_cell_dummy,
+                overlay_grid: &mut world.map.overlay_grid,
+                smudge_grid_slot: &mut world.map.smudge_grid,
+                dirty_cells: &mut world.dirty_cells,
+                power_states: &world.power_states,
+                alpha_shapes: &mut world.alpha_shapes,
+            },
+        );
+        world.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
+    }
     // Firestorm 2.0 `TechnoClass::Fire_At @ 0x006301A0` takes a Tiberian Sun
     // limpet shot (`LimpetFactor=`) before any other work, returning NULL
     // (`sim::limpet`). gamemd has no such arm; it is here, past FireAt's
@@ -2355,6 +2484,7 @@ pub(super) fn emit_admitted_fire(
         snap,
         obj,
         is_garrison,
+        world.session.extra_upgrade_crates(),
     );
     let base_damage =
         damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &damage_stages);
@@ -2388,12 +2518,12 @@ pub(super) fn emit_admitted_fire(
     // Executable lifecycle controls: tools/spatial_oracle/disk_laser.md.
     if weapon.disk_laser {
         let disk_id = world.construct_disk_laser();
-        let rof_weapon = world
+        let rof_record = world
             .substrate
             .entities
             .get(snap.stable_id)
             .and_then(|firer| {
-                combat_weapon::get_weapon(
+                combat_weapon::get_weapon_record(
                     firer,
                     obj,
                     selected.index,
@@ -2402,7 +2532,11 @@ pub(super) fn emit_admitted_fire(
                     &world.interner,
                 )
             });
-        let rof = fireat_get_rof(
+        let rof_weapon = rof_record.as_ref().and_then(|record| record.weapon(rules));
+        let rof_occupant = rof_record
+            .as_ref()
+            .and_then(|record| record.air_garrison.map(|crew| crew.fire_index));
+        let rof = fireat_get_rof_for_occupant(
             &mut world.scenario_rng,
             &world.substrate,
             &world.houses,
@@ -2411,6 +2545,7 @@ pub(super) fn emit_admitted_fire(
             obj,
             rof_weapon,
             burst.next_index(),
+            rof_occupant,
         );
         if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
             entity.rearm_after_fire(binary_frame as i32, rof);
@@ -3066,12 +3201,12 @@ pub(super) fn emit_admitted_fire(
     // `0x006FCFCA`), after the advance above. Preserve a missing weapon:
     // `0x006FCFD2..0x006FCFDD` returns 1 without an RNG draw, rather than
     // reusing the weapon just fired (native `techno_rearm.json` null arm).
-    let rof_weapon = world
+    let rof_record = world
         .substrate
         .entities
         .get(snap.stable_id)
         .and_then(|firer| {
-            combat_weapon::get_weapon(
+            combat_weapon::get_weapon_record(
                 firer,
                 obj,
                 selected.index,
@@ -3080,10 +3215,14 @@ pub(super) fn emit_admitted_fire(
                 &world.interner,
             )
         });
+    let rof_weapon = rof_record.as_ref().and_then(|record| record.weapon(rules));
+    let rof_occupant = rof_record
+        .as_ref()
+        .and_then(|record| record.air_garrison.map(|crew| crew.fire_index));
 
     let next_index = burst.next_index();
     // `CALL [EDX+0x318]` at `0x006FF289`.
-    let rof = fireat_get_rof(
+    let rof = fireat_get_rof_for_occupant(
         &mut world.scenario_rng,
         &world.substrate,
         &world.houses,
@@ -3092,6 +3231,7 @@ pub(super) fn emit_admitted_fire(
         obj,
         rof_weapon,
         next_index,
+        rof_occupant,
     );
 
     // `0x006FF274..0x006FF2CB`, all on the firer: the burst step around GetROF,
@@ -4457,7 +4597,7 @@ mod fire_once_tests;
 mod latched_choice_tests;
 
 #[path = "latched_choice.rs"]
-mod latched_choice;
+pub(super) mod latched_choice;
 #[cfg(test)]
 use latched_choice::{LatchedChoices, count_latched_skips};
 use latched_choice::{selection_is_quiet, skips_latched_choice};

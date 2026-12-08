@@ -130,3 +130,12 @@ tools/vendor-eval/
 /.vera-*-original-source.zip
 
 !/docs/lightning-storm-concurrency.md
+
+# --- Desktop Launcher (integrations/launcher/) ---
+/integrations/launcher/node_modules/
+/integrations/launcher/dist/
+/integrations/launcher/dist-ssr/
+/integrations/launcher/*.local
+/integrations/launcher/src-tauri/gen/
+!/integrations/launcher/public/assets/*.png
+!/integrations/launcher/src-tauri/icons/*.png

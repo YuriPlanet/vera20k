@@ -28,7 +28,7 @@ has another nonempty key. This avoids treating an artificial cached empty entry
 as physical INI input; the harness does not execute lexical loading itself.
 
 The production regression
-`rules::terrain_object_type::tests::bridge_tree_strength_reader_matches_original_constructor_and_fallback`
+`rules_in_core::terrain_object_type_tests::bridge_tree_strength_reader_matches_original_constructor_and_fallback`
 uses the physical `IniFile` parser and `RuleSet` reader for the 68 successful
 fresh rows, then reads retail `RULESMD.INI` and selects the matching native
 TREE01 input. This is fresh-type initialization coverage, not full reader

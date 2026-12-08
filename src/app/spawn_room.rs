@@ -17,6 +17,7 @@ use serde::Deserialize;
 
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::process_assets::ProcessAssets;
+use crate::map::source::OfficialRulesetCache;
 use crate::rules::room_inis::OfficialRuleset;
 use crate::skirmish_launch::SkirmishLaunchSession;
 

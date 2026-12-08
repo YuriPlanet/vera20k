@@ -898,3 +898,164 @@ fn a_reported_relay_failure_stays_with_its_session() {
         Some("history_expired")
     );
 }
+
+#[test]
+fn dropped_renewal_ready_retries_confirm_fast_without_stalling_active_hop() {
+    use crate::net::udp::{
+        RelayTicket,
+        test_support::{SecretKey, derive_packet_key},
+    };
+    use vera20k_relay_protocol::envelope::{CONFIRM, Direction, HELLO, READY, peek};
+
+    let (mut worlds, rules, _, boundaries, mut relay) = sequenced_pair();
+    let std::net::SocketAddr::V4(relay_address) = relay.socket.local_addr().unwrap() else {
+        unreachable!()
+    };
+    let client0 = boundaries[0].live.borrow().primary_addr().unwrap();
+    let mut old_session = 0u32;
+    let mut now_ms = 16_000u64;
+    for _ in 0..200 {
+        now_ms += 16;
+        service_pair(&mut worlds, &boundaries, now_ms);
+        let datagrams = relay.received();
+        for (from, bytes) in &datagrams {
+            if *from == client0
+                && let Ok(header) = peek(Direction::Up, bytes)
+                && header.session != 0
+            {
+                old_session = header.session;
+            }
+        }
+        relay.answer(now_ms, datagrams, |_| true);
+        for (world, boundary) in worlds.iter_mut().zip(&boundaries) {
+            production_frame(world, &rules, boundary);
+        }
+        if worlds.iter().all(|w| w.session().binary_frame() >= 6) {
+            break;
+        }
+    }
+    assert!(
+        old_session != 0 && worlds.iter().all(|w| w.session().binary_frame() >= 6),
+        "pair should reach active frames before renewal"
+    );
+
+    let key = SecretKey::new([21; 32]);
+    let renewed = RelayTicket {
+        room: [17; 16],
+        player: [1; 16],
+        source: 0,
+        generation: 1,
+        expires: 400,
+        nonce: [99; 16],
+    }
+    .sign(&key)
+    .unwrap();
+    boundaries[0]
+        .live
+        .borrow_mut()
+        .renew_relay(
+            relay_address,
+            &renewed,
+            *derive_packet_key(&key, &renewed).expose_for_https(),
+            [19; 32],
+        )
+        .unwrap();
+
+    let frame_at_renewal = worlds[0].session().binary_frame();
+    let mut hellos = 0u32;
+    let mut confirm_times = Vec::new();
+    let mut dropped_first_ready = false;
+    let mut renewed_session = None;
+    let mut promoted_on_wire = false;
+    let mut frame_during_dropped_ready = frame_at_renewal;
+
+    for _ in 0..80 {
+        now_ms += 16;
+        service_pair(&mut worlds, &boundaries, now_ms);
+        let datagrams = relay.received();
+        let unix = 100 + (now_ms - 16_000) / 1000;
+        relay.server.advance_clock(now_ms, unix);
+        let mut replies = Vec::new();
+        for (from, bytes) in datagrams {
+            if from == client0
+                && let Ok(header) = peek(Direction::Up, &bytes)
+            {
+                if header.kind == HELLO {
+                    hellos += 1;
+                } else if header.kind == CONFIRM {
+                    confirm_times.push(now_ms);
+                } else if renewed_session == Some(header.session) {
+                    promoted_on_wire = true;
+                }
+            }
+            let out = relay
+                .server
+                .process_at(from, &bytes, unix, now_ms)
+                .unwrap_or_else(|err| {
+                    panic!("relay rejected packet during make-before-break renewal: {err:?}")
+                });
+            replies.extend(out);
+        }
+        replies.extend(relay.server.drain_ordering_push(now_ms, unix));
+        for reply in replies {
+            let is_c0_ready = reply.endpoint == client0
+                && peek(Direction::Down, &reply.bytes).is_ok_and(|header| {
+                    if header.kind == READY && header.session != old_session {
+                        if let Some(prev) = renewed_session {
+                            assert_eq!(
+                                prev, header.session,
+                                "retried CONFIRM must reuse the pending renewal session"
+                            );
+                        } else {
+                            renewed_session = Some(header.session);
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                });
+            if is_c0_ready && !dropped_first_ready {
+                dropped_first_ready = true;
+                continue;
+            }
+            relay.socket.send_to(&reply.bytes, reply.endpoint).unwrap();
+        }
+        settle_loopback();
+        for (world, boundary) in worlds.iter_mut().zip(&boundaries) {
+            production_frame(world, &rules, boundary);
+        }
+        if dropped_first_ready && !promoted_on_wire {
+            frame_during_dropped_ready =
+                frame_during_dropped_ready.max(worlds[0].session().binary_frame());
+        }
+        if promoted_on_wire && worlds[0].session().binary_frame() >= frame_at_renewal + 8 {
+            break;
+        }
+    }
+
+    assert!(dropped_first_ready, "first renewal READY must be exercised");
+    assert_eq!(
+        hellos, 1,
+        "retried renewal must reuse its cached cookie without resending HELLO"
+    );
+    assert_eq!(
+        confirm_times.len(),
+        2,
+        "expected initial CONFIRM plus one fast retry after dropped READY"
+    );
+    let retry_delay_ms = confirm_times[1] - confirm_times[0];
+    // CONFIRM #1 may be sent during `production_frame` at the end of the prior
+    // 16 ms step and observed on the next pass, so the observed delta is 192..208 ms.
+    assert!(
+        (180..300).contains(&retry_delay_ms),
+        "expected ~200 ms CONFIRM retry (got {retry_delay_ms} ms)"
+    );
+    assert!(
+        frame_during_dropped_ready > frame_at_renewal,
+        "old hop must keep advancing frames while renewal READY is lost"
+    );
+    assert!(
+        promoted_on_wire,
+        "client 0 must promote to the renewed session once retried READY arrives"
+    );
+}

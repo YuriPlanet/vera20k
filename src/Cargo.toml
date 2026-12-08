@@ -3,7 +3,7 @@ name = "vera20k-core"
 version = "0.4.8"
 edition = "2024"
 license.workspace = true
-description = "VERA20k's GPU-free engine: assets, rules, map, simulation, lockstep and the headless scenario"
+description = "VERA20k's GPU-free engine: the simulation, lockstep and the headless scenario, re-exporting its lower crates"
 publish = false
 # This manifest sits in `src/` so rustc names every file `src/...`, as it did
 # before the workspace split (backtraces, saved RNG traces and panic locations
@@ -32,6 +32,11 @@ path = "bin/sim-bench.rs"
 name = "autoplay-match"
 path = "bin/autoplay-match.rs"
 
+# Headless skirmish control over JSON Lines (play_cli/README.md).
+[[bin]]
+name = "vera20k-play"
+path = "bin/vera20k-play.rs"
+
 # The saved-game layout id the browser build compiles in (tools/wasm/build.py).
 [[bin]]
 name = "snapshot-layout"
@@ -46,15 +51,11 @@ required-features = ["test-support"]
 # Test groups: the module path prefixes each one owns; the longest prefix
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
-assets = ["assets"]
-map = ["map"]
+map-in-core = ["map_in_core"]
 net = ["net"]
-rules-a-n = [
-    "rules::a", "rules::b", "rules::c", "rules::d", "rules::e", "rules::f", "rules::g",
-    "rules::h", "rules::i", "rules::j", "rules::k", "rules::l", "rules::m", "rules::n",
-]
-rules-o-z = ["rules"]
-scenario = ["headless_scenario", "skirmish_", "rng_continuation", "test_fixture"]
+play-cli = ["play_cli"]
+rules-in-core = ["rules_in_core", "retail_battle_fixture"]
+scenario = ["headless_scenario", "skirmish_launch"]
 sim-a-b = ["sim::a", "sim::b"]
 sim-c-g = ["sim::c", "sim::d", "sim::e", "sim::f", "sim::g"]
 sim-combat-a-c = ["sim::combat::a", "sim::combat::b", "sim::combat::c"]
@@ -78,14 +79,21 @@ sim-world-c-o = [
 sim-world-p-s = ["sim::world::p", "sim::world::q", "sim::world::r", "sim::world::s"]
 sim-world-t-z = ["sim::world"]
 sim-world-techno = ["sim::world::techno"]
-util = ["util"]
+
+
+# The rules' and the maps' tests that need the engine live here
+# (`rules_in_core`, `map_in_core`), so the fast PR gate runs them whenever it
+# runs a group of that crate.
+[package.metadata.test-groups-follow]
+map-in-core = ["vera20k-map"]
+rules-in-core = ["vera20k-rules"]
 
 [features]
 # Forwarded by the client only for an explicitly requested browser build.
-wasm = ["dep:web-time", "dep:getrandom", "dep:js-sys"]
-wasm-net = ["wasm", "dep:wasm-bindgen"]
+wasm = ["vera20k-util/wasm", "vera20k-assets/wasm", "vera20k-rules/wasm", "vera20k-map/wasm", "dep:web-time", "dep:getrandom", "dep:js-sys"]
+wasm-net = ["wasm", "vera20k-util/wasm-net", "vera20k-map/wasm-net", "dep:wasm-bindgen"]
 wasm-lan = ["wasm-net"]
-wasm-threads = ["wasm", "dep:rayon", "dep:wasm_sync"]
+wasm-threads = ["wasm", "vera20k-util/wasm-threads", "dep:rayon", "dep:wasm_sync"]
 # Ares and NPatch need no feature: they switch on from a game's data in every
 # build (`rules::ares_switch`, `rules::npatch_switch`), as does the ported part
 # of Phobos (`rules::phobos_switch`). `phobos` and `verax` are not features:
@@ -94,21 +102,22 @@ wasm-threads = ["wasm", "dep:rayon", "dep:wasm_sync"]
 # The client's Ctrl+Shift dev chord reaches simulation and utility hooks.
 dev-overlays = []
 # Read-only snapshots and opt-in frame timing for the browser dashboard.
-telemetry = []
+telemetry = ["vera20k-util/telemetry"]
+# Per-phase splits of the AI visit, state hash and per-cell arrival, read by sim-bench.
+unit-ai-split = ["telemetry"]
 # Offline trainer state and diagnostic event hooks, absent from normal builds.
 debug-tools = ["telemetry"]
 # Test fixtures and helpers that client tests share; the client enables it
 # through its dev-dependency.
-test-support = []
+test-support = ["vera20k-util/test-support", "vera20k-assets/test-support", "vera20k-rules/test-support", "vera20k-map/test-support"]
 # A focused test build (tools/README.md, "Test groups"): with `test-focus` only
 # the test groups whose `tests-*` feature is on compile. Without it every test
 # compiles, so a plain `cargo test` is always the full suite.
 test-focus = []
-tests-assets = []
-tests-map = []
+tests-map-in-core = []
 tests-net = []
-tests-rules-a-n = []
-tests-rules-o-z = []
+tests-play-cli = []
+tests-rules-in-core = []
 tests-scenario = []
 tests-sim-a-b = []
 tests-sim-c-g = []
@@ -127,9 +136,14 @@ tests-sim-world-c-o = []
 tests-sim-world-p-s = []
 tests-sim-world-t-z = []
 tests-sim-world-techno = []
-tests-util = []
 
 [dependencies]
+# Shared utilities, the asset readers, the rules and the maps, split from this
+# crate; re-exported as `util`, `assets`, `rules` and `map`.
+vera20k-util = { path = "util" }
+vera20k-assets = { path = "assets" }
+vera20k-rules = { path = "rules" }
+vera20k-map = { path = "map" }
 # Shared authenticated datagram codec used by the standalone relay.
 vera20k-relay-protocol = { path = "../services/relay-protocol" }
 # Wasm extension modules (docs/en/rfcs/0001-wasm-extension-modules.md).
@@ -139,9 +153,9 @@ glam = { workspace = true }
 # Native floating-point mechanisms document their numeric contract at their owner.
 fixed = { version = "1", features = ["serde"] }
 # musl's libm in plain Rust: the same transcendental results on every target, for
-# the few native atan/ln calls whose results reach shared state (the random map
-# generator). Host C libraries differ in the last bit between platforms, and
-# glibc picks its variant by CPU.
+# the few native transcendental calls whose results reach shared state (the
+# simulation's particles and anims). Host C libraries differ in the last bit
+# between platforms, and glibc picks its variant by CPU.
 libm = "0.2.16"
 
 # --- Serialization ---
@@ -153,26 +167,8 @@ serde_json = { workspace = true }
 # compressed saves too.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
-# --- Binary parsing ---
-# RA2's binary asset formats (.mix, .shp, .vxl, .pal, .tmp, .hva) are parsed by
-# hand-written readers in `assets/` — no parser library, no RA2-specific crates.
-# memmap2 maps disk MIX archives instead of reading them into memory.
-
-# --- Picture art ---
-# VERA's experimental `Picture=` art (docs/en/picture-model-art.md) reads PNG and
-# APNG headers in the core crate: their frame counts reach the simulation as an
-# SHP header's do. `png` is already in the lock via `image`.
-png = "0.18"
-
-# --- Opus audio overrides ---
-# `<name>.opus` files that replace retail sounds and music (docs/en/opus-audio.md).
-# Pure Rust with Ogg demuxing built in, no dependencies; the choice is argued in
-# src/assets/opus_file.rs.
-opus-pure = "0.2.5"
-# The same facts and frames from a WebP picture (still or animated), which an
-# art pack ships to be small. Pure Rust with no threads or files, so the
-# browser build decodes it too. Read only when a `.webp` file is used.
-image-webp = "0.2.4"
+# The asset formats' readers and their decoders (PNG, WebP, Opus, AV1, MIX
+# mapping) are vera20k-assets' dependencies (src/assets/Cargo.toml).
 
 # --- Error handling ---
 thiserror = { workspace = true }
@@ -185,36 +181,12 @@ log = { workspace = true }
 # The persistent worker pool behind `sim::parallel::map`; its threads keep their
 # thread-local search scratch between frames. Already in the lock via `image`.
 
-# --- Crypto (for MIX archive header decryption) ---
-# RA2 .mix files encrypt their file index with Blowfish (`assets::blowfish`).
-# The key is RSA-encrypted.
-# Big integer arithmetic — RSA modular exponentiation to extract the Blowfish key.
-# Simpler than the full `rsa` crate since RA2 uses raw/textbook RSA (no PKCS padding).
-num-bigint = "0.4"
-
 # --- Unix saved-list timestamps ---
 # Local time and the user's locale (src/util/native_file_time.rs). The
 # lockfile already carries libc 0.2.
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-memmap2 = "0.9.12"
 rayon = "1.11"
-# Desktop mod packages accept ZIPs with Stored and DEFLATE entries.
 tempfile = "=3.27.0"
-zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-# AV1 video of `<name>.webm` movie replacements (docs/en/webm-movies.md); the
-# choice is argued in src/assets/av1_decode.rs. Pure Rust without `asm`, so no
-# C toolchain or NASM is needed. `libc` names its EAGAIN code.
-# Google's libwebp (vendored C, NEON on ARM) decodes the frames of an art
-# pack's WebP pictures: about twice as fast as `image-webp` on the lossy
-# building animations a match loads at start, which would otherwise make
-# that load slower than the same pack as PNG. `image-webp` still reads the
-# headers, and decodes on wasm targets (the browser build, and the WASI
-# sim-bench, which needs no C toolchain). Wasm builds play Bink only.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8"] }
-libc = "0.2"
-libwebp-sys = "0.9.6"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = { version = "1", optional = true }
@@ -238,6 +210,11 @@ libc = "0.2"
 # crates' build profile the same. tools/tests/test_cargo_run.py checks the
 # features still match.
 [dev-dependencies]
+# The split crates' test fixtures and test-only helpers for this crate's tests.
+vera20k-util = { path = "util", features = ["test-support"] }
+vera20k-assets = { path = "assets", features = ["test-support"] }
+vera20k-rules = { path = "rules", features = ["test-support"] }
+vera20k-map = { path = "map", features = ["test-support"] }
 # Native binary64 test values must survive their JSON decimal transport exactly.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 bytemuck = { version = "1", default-features = false, features = ["derive", "extern_crate_alloc", "min_const_generics"] }

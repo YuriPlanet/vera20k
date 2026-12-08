@@ -193,6 +193,11 @@ impl MultiplayerSetupSnapshot {
                         "NoHarvesterAutoAttack",
                         yes_no(session.no_harvester_auto_attack).to_string(),
                     ),
+                    ("UpgradeCrateLimit", session.upgrade_crate_limit.to_string()),
+                    (
+                        "ExtraUpgradeCrates",
+                        yes_no(session.extra_upgrade_crates).to_string(),
+                    ),
                 ]
                 .map(|(key, value)| (key.to_string(), value)),
             );
@@ -201,7 +206,7 @@ impl MultiplayerSetupSnapshot {
     }
 
     /// Apply this snapshot to raw `VERA.INI` bytes without rewriting any
-    /// unrelated byte. All seventeen keys, and Skirmish's six VERA keys
+    /// unrelated byte. All seventeen keys, and Skirmish's eight VERA keys
     /// after them, are composed into one output buffer.
     pub fn update_ini_bytes(&self, content: &[u8]) -> Vec<u8> {
         let updates = self.ini_updates();
@@ -254,6 +259,13 @@ pub fn read_setup_snapshot(
         // VERA's own option beside them.
         session.no_harvester_auto_attack =
             section.read_bool("NoHarvesterAutoAttack", session.no_harvester_auto_attack);
+        session.upgrade_crate_limit = crate::sim::game_options::admitted_upgrade_crate_limit(
+            section
+                .read_int("UpgradeCrateLimit", i32::from(session.upgrade_crate_limit))
+                .into(),
+        );
+        session.extra_upgrade_crates =
+            section.read_bool("ExtraUpgradeCrates", session.extra_upgrade_crates);
     }
     Ok(snapshot)
 }
@@ -428,7 +440,7 @@ BuildOffAlly=yes\r\nMCVRepacks=yes\r\nCratesAppear=yes\r\nSlot01=6,8,1\r\n\
 Slot02=1,-2,-2\r\nSlot03=1,-2,-2\r\nSlot04=1,-2,-2\r\n\
 Slot05=1,-2,-2\r\nSlot06=1,-2,-2\r\nSlot07=1,-2,-2\r\n\
 TechLevel=10\r\nBases=yes\r\nFogOfWar=no\r\nMultiEngineer=no\r\nHarvesterTruce=no\r\n\
-NoHarvesterAutoAttack=no\r\n";
+NoHarvesterAutoAttack=no\r\nUpgradeCrateLimit=0\r\nExtraUpgradeCrates=no\r\n";
         assert_eq!(output, expected);
     }
 

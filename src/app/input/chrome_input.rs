@@ -32,8 +32,8 @@
 //! layout's buttons (each added at the head, so the last first), the timer
 //! dock, the sidebar's ten buttons (the tabs, Repair, Sell, the scroll
 //! pair, Diplomacy, Options, whatever the layout's order of its parts), the
-//! battlefield, the radar, the cameos, the command bar (its commands in
-//! order, the thumb last).
+//! radar, the cameos, the command bar (its commands in order, the thumb
+//! last), and the battlefield's full-frame catch-all last of all.
 //!
 //! The nodes take their rects from the sidebar view, the frame and the
 //! layout before each pointer edge. A change of places also updates hover
@@ -140,7 +140,7 @@ pub(crate) struct ChromeNodes {
     /// button or tab part is its button below, any other a panel its
     /// pictures go in.
     sidebar_parts: [NodeId; 19],
-    pub(crate) tabs: [NodeId; 4],
+    pub(crate) tabs: [NodeId; 6],
     pub(crate) repair: NodeId,
     pub(crate) sell: NodeId,
     pub(crate) scroll_down: NodeId,
@@ -304,7 +304,7 @@ const PRESS_ORDER: [SidebarPart; 10] = [
 /// The sidebar's group: a node per part, named by it, the buttons first in
 /// [`PRESS_ORDER`], the panels after (they take no pointer). The paint
 /// draws them in the layout's order, each by itself.
-fn build_sidebar(gui: &mut Gui, root: NodeId) -> Result<[NodeId; 19], Refused> {
+fn build_sidebar(gui: &mut Gui, root: NodeId) -> Result<([NodeId; 19], [NodeId; 2]), Refused> {
     let sidebar = gui.create(NodeKind::Panel, Some(root))?;
     let mut parts = [sidebar; 19];
     let panels = SidebarPart::STOCK_ORDER
@@ -318,7 +318,11 @@ fn build_sidebar(gui: &mut Gui, root: NodeId) -> Result<[NodeId; 19], Refused> {
         gui.set(node, Prop::Name, Value::Text(part.name().to_owned()))?;
         parts[part as usize] = node;
     }
-    Ok(parts)
+    // Experimental 6-tab mode adds Aircraft (+4) and Naval (+5) tab buttons.
+    // They stay disabled (`Prop::Enabled == false`) in stock 4-tab mode.
+    let tab_aircraft = button(gui, sidebar, ID_TAB_BASE + 4, LEFT)?;
+    let tab_naval = button(gui, sidebar, ID_TAB_BASE + 5, LEFT)?;
+    Ok((parts, [tab_aircraft, tab_naval]))
 }
 
 /// Which build of the chrome is the newest: each is other nodes.
@@ -333,17 +337,27 @@ fn build(gui: &mut Gui) -> Result<ChromeNodes, Refused> {
     let sw_group = gui.create(NodeKind::Panel, Some(root))?;
     let layout_group = gui.create(NodeKind::Panel, Some(root))?;
     let timer_dock = button(gui, root, ID_TIMER_DOCK, LEFT)?;
-    let sidebar_parts = build_sidebar(gui, root)?;
+    let (sidebar_parts, extra_tabs) = build_sidebar(gui, root)?;
     let part = |part: SidebarPart| sidebar_parts[part as usize];
-    let tabs = SidebarPart::TABS.map(part);
+    let stock_tabs = SidebarPart::TABS.map(part);
+    let tabs = [
+        stock_tabs[0],
+        stock_tabs[1],
+        stock_tabs[2],
+        stock_tabs[3],
+        extra_tabs[0],
+        extra_tabs[1],
+    ];
     let top = [part(SidebarPart::Diplomacy), part(SidebarPart::Options)];
-    let tactical = catcher(gui, root)?;
     let minimap = catcher(gui, root)?;
     let cameo_group = gui.create(NodeKind::Panel, Some(root))?;
     let bar = gui.create(NodeKind::Panel, Some(root))?;
     gui.set(bar, Prop::Name, Value::Text("CommandBar".to_owned()))?;
     let bar_base = gui.create(NodeKind::Panel, Some(bar))?;
     let command_bar = command_bar::build(gui, bar)?;
+    // The full-frame tactical catcher is the fallback: create it after every
+    // chrome node so a floating layout's minimap or bar wins an overlap.
+    let tactical = catcher(gui, root)?;
     Ok(ChromeNodes {
         layer,
         serial: BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
@@ -424,8 +438,8 @@ fn rect_px(frame: sidebar::SidebarFrame, r: sidebar::Rect) -> Rect {
 /// Every rect the chrome takes, read from the match before the nodes are
 /// written.
 struct Places {
-    /// The four tabs: rect and disabled.
-    tabs: [Option<(Rect, bool)>; 4],
+    /// Up to six tabs (four stock, plus Aircraft and Naval in 6-tab mode): rect and disabled.
+    tabs: [Option<(Rect, bool)>; 6],
     repair: Rect,
     sell: Rect,
     scroll_down: (Rect, bool),
@@ -534,24 +548,30 @@ fn places(
         &match_state.match_presentation,
         settings,
     );
-    // Minimap region rect = the live minimap screen rect; off when the radar
-    // is offline or the minimap is absent (the gate `is_cursor_over_minimap`
-    // uses, `presentation::sidebar_render`).
-    let minimap = minimap_available(&match_state.match_presentation).then(|| {
-        rect_px(
-            frame,
-            crate::app::presentation::sidebar_render::active_minimap_content_screen_rect(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                rules,
-                settings,
-            ),
-        )
-    });
+    // Minimap region rect = the radar's map gadget (`0x00B04A10`), online or
+    // offline, including letterbox bars: `minimap_mouse` gates actions on
+    // `is_cursor_over_minimap`, and keeping the full aperture on this catcher
+    // prevents clicks on a floating HUD's offline radar or border from leaking
+    // through to the full-frame tactical catcher underneath.
+    let minimap = match_state
+        .match_presentation
+        .sidebar_layout_spec
+        .shows(SidebarPart::Radar)
+        .then(|| {
+            rect_px(
+                frame,
+                crate::app::presentation::sidebar_render::active_minimap_screen_rect(
+                    platform,
+                    renderer,
+                    frontend,
+                    match_state,
+                    rules,
+                    settings,
+                ),
+            )
+        });
     Places {
-        tabs: [tab(0), tab(1), tab(2), tab(3)],
+        tabs: [tab(0), tab(1), tab(2), tab(3), tab(4), tab(5)],
         repair: rect_px(frame, view.repair_button.rect),
         sell: rect_px(frame, view.sell_button.rect),
         scroll_down: (
@@ -586,11 +606,6 @@ fn places(
             settings,
         ),
     }
-}
-
-fn minimap_available(presentation: &MatchPresentationState) -> bool {
-    crate::app::presentation::sidebar_render::minimap_shown(presentation)
-        && presentation.minimap.is_some()
 }
 
 /// The timer dock's arrow: the dock keeps its areas in the pixels of the
@@ -730,7 +745,9 @@ fn sync_key(
             &match_state.match_presentation.sidebar_layout_spec,
         ),
         command_bar_closed: presentation.sidebar_gadget_state.command_bar_closed,
-        minimap: minimap_available(&match_state.match_presentation),
+        minimap: presentation
+            .sidebar_layout_spec
+            .shows(SidebarPart::Radar),
         timer: timer_rect(
             platform,
             renderer,
@@ -932,17 +949,23 @@ fn write_layout_buttons(
     let part = |index: usize| {
         parts
             .get(index)
-            .map_or(("", NodeKind::Button), |(name, kind)| (name.as_str(), *kind))
+            .map_or(("", NodeKind::Button), |(name, kind)| {
+                (name.as_str(), *kind)
+            })
     };
-    let stale = nodes.layout_buttons.iter().enumerate().any(|(index, &node)| {
-        let (name, kind) = part(index);
-        let named = match gui.get(node, Prop::Name) {
-            Ok(Some(Value::Text(own))) => own == name,
-            Ok(_) => name.is_empty(),
-            Err(_) => false,
-        };
-        index < parts.len() && (gui.tree().kind(node) != Ok(kind) || !named)
-    });
+    let stale = nodes
+        .layout_buttons
+        .iter()
+        .enumerate()
+        .any(|(index, &node)| {
+            let (name, kind) = part(index);
+            let named = match gui.get(node, Prop::Name) {
+                Ok(Some(Value::Text(own))) => own == name,
+                Ok(_) => name.is_empty(),
+                Err(_) => false,
+            };
+            index < parts.len() && (gui.tree().kind(node) != Ok(kind) || !named)
+        });
     if nodes.layout_buttons.len() < rects.len() || stale {
         for node in nodes.layout_buttons.drain(..) {
             let _ = gui.remove(node);
@@ -1074,8 +1097,16 @@ pub(crate) fn mouse_button(
         None
     };
     let event = match pressed {
-        true => InputEvent::PointerDown { x, y, button: gui_button },
-        false => InputEvent::PointerUp { x, y, button: gui_button },
+        true => InputEvent::PointerDown {
+            x,
+            y,
+            button: gui_button,
+        },
+        false => InputEvent::PointerUp {
+            x,
+            y,
+            button: gui_button,
+        },
     };
     let Some((result, events, hovered, held)) =
         route(&mut state.match_state.match_presentation, event)
@@ -1101,7 +1132,11 @@ pub(crate) fn mouse_button(
     let routed = classify(&state.match_state.match_presentation, result);
     if let Some((arrow, down)) = replay_arrow {
         if routed == ChromeRoute::Consumed {
-            state.match_state.input.tactical_mouse.record_viewer_button(button, pressed);
+            state
+                .match_state
+                .input
+                .tactical_mouse
+                .record_viewer_button(button, pressed);
         }
         if fired.is_some_and(|(node, _)| node == arrow) {
             scroll_sidebar(
@@ -1444,8 +1479,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 right,
             );
         }
-        _ if (ID_TAB_BASE..ID_TAB_BASE + 4).contains(&id) => {
-            let tab = SidebarTab::all()[(id - ID_TAB_BASE) as usize];
+        _ if (ID_TAB_BASE..ID_TAB_BASE + 6).contains(&id) => {
+            let tab = SidebarTab::all_six()[(id - ID_TAB_BASE) as usize];
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -2107,6 +2142,22 @@ mod tests {
             }
         }
         assert!(overlaps > 0, "the Soviet tabs overlap on the GDI table");
+    }
+
+    #[test]
+    fn the_full_frame_tactical_catcher_does_not_shadow_the_minimap() {
+        let (mut gui, nodes) = test_layer();
+        place(&mut gui, nodes.tactical, Some(r(0, 0, 800, 600)), true);
+        place(&mut gui, nodes.minimap, Some(r(20, 20, 160, 120)), true);
+        let (press, _) = edge(&mut gui, 60, 60, GuiButton::Left, true);
+        assert_eq!(press.passthrough, Some(nodes.minimap));
+        let (release, _) = edge(&mut gui, 60, 60, GuiButton::Left, false);
+        assert_eq!(release.passthrough, Some(nodes.minimap));
+        // Dragging off the minimap keeps its release on the minimap catcher.
+        let (drag_press, _) = edge(&mut gui, 60, 60, GuiButton::Left, true);
+        assert_eq!(drag_press.passthrough, Some(nodes.minimap));
+        let (drag_release, _) = edge(&mut gui, 400, 300, GuiButton::Left, false);
+        assert_eq!(drag_release.passthrough, Some(nodes.minimap));
     }
 
     #[test]

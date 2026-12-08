@@ -198,6 +198,7 @@ pub(crate) use house_sight::reveal_sight_to_current_house;
 pub(crate) use house_sight::sight_height_grid;
 pub(super) use house_sight::update_initial_house_sight;
 use house_sight::walk_map_sight;
+pub(crate) use object_sight::read_sight_reveal_config;
 pub(crate) use object_sight::refresh_object_sight;
 pub(crate) use object_sight::refresh_object_sight_border;
 use object_sight::refresh_object_sight_border_on;
@@ -761,11 +762,11 @@ impl Simulation {
                 );
             }
             let cursor = order.cursor_after(rank);
-            *self.map.native_allocated_cell_cursor = Some(cursor);
+            self.map.native_allocated_cell_cursor = Some(cursor);
             let mark = self.fog.edge_cells_listed(viewer, refresh);
             notify(self, change, &mut context);
             notified = Some(rank);
-            if *self.map.native_allocated_cell_cursor != Some(cursor) {
+            if self.map.native_allocated_cell_cursor != Some(cursor) {
                 // A nested walk moved the shared cursor: the complete walk
                 // goes on from there, and the cells it may skip wait for
                 // the next update.
@@ -805,7 +806,7 @@ impl Simulation {
                 context,
             );
         }
-        *self.map.native_allocated_cell_cursor = Some(order.end());
+        self.map.native_allocated_cell_cursor = Some(order.end());
     }
 }
 

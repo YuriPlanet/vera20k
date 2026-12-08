@@ -77,7 +77,7 @@ pub struct ParticleType {
     pub image: String,
     /// Inherited `ObjectTypeClass::ReadINI @ 0x005F92D0` AlphaImage buffer
     /// (`+0x213`, `char[25]`), separate from the particle's main Image.
-    pub(crate) alpha_image: String,
+    pub alpha_image: String,
     /// Native `StartFrame=` (`ParticleTypeClass+0x2EC`): the constructor at
     /// `ParticleTypeClass::Constructor @ 0x00644BE0` starts it at zero;
     /// `ParticleTypeClass::ReadINI @ 0x00644F50` passes its current value
@@ -165,7 +165,7 @@ pub struct ParticleType {
     /// 0; LoadFromINIFile 100291A0, hook 0x645405), in cells: above zero a Gas
     /// particle damages every object within it (`particles::gas`). Read in
     /// every Rules mode; only Ares' gas damage consumes it.
-    pub(crate) ares_damage_range: NativeF64Bits,
+    pub ares_damage_range: NativeF64Bits,
 }
 
 /// Fields whose reader resets on each admitted ParticleType ReadINI body,
@@ -193,7 +193,7 @@ impl Default for ParticleReadState {
 }
 
 impl ParticleReadState {
-    pub(super) fn apply_pass(&mut self, section: &IniSection) {
+    pub fn apply_pass(&mut self, section: &IniSection) {
         // ParticleTypeClass::ReadINI @ 0x00644F50: fresh ColorList temporary
         // 644F7A..644FE1; signed EndStateAI default at6452DC; strcmpi table
         // 6453BA..6453FF stores -1 for absent/unrecognized BehavesLike.
@@ -210,7 +210,7 @@ impl ParticleReadState {
 }
 
 impl ParticleType {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_ini_section(name: &str, section: &IniSection) -> Self {
         let mut read = ParticleReadState::default();
         read.apply_pass(section);

@@ -2076,6 +2076,7 @@ pub struct FactoryRestoreError {
 /// spawn/slave links against the loaded store, their source of truth.
 pub(crate) fn validate_restored_factory_state(
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     production: &ProductionState,
     rules: &RuleSet,
@@ -2224,8 +2225,8 @@ pub(crate) fn validate_restored_factory_state(
                 .filter_map(|slot| slot.spawn())
                 .any(|id| roots.contains(&id))
         });
-        let slave_alias = entity
-            .slave_manager()
+        let slave_alias = slave_managers
+            .get(parent)
             .is_some_and(|manager| manager.slaves().any(|id| roots.contains(&id)));
         if spawn_alias || slave_alias {
             return Err(fail(owner, "factory root aliases a held constructor child"));

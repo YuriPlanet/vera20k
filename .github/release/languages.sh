@@ -4,7 +4,7 @@
 # windows-signing-check.yml):
 #   languages.sh <package folder>
 # English and Noto Sans are compiled into the program, which those workflows
-# build with VERA20K_LANGUAGE_FOLDER (build.rs), as are the letters the game
+# build with VERA20K_LANGUAGE_FOLDER (src/i18n_build.rs), as are the letters the game
 # draws before it reads any of this: vera20k.<tag>.letters and Unifont's table.
 # Each installer puts the folder this makes where the game looks for it
 # (packaged_language_dir in src/i18n/mod.rs).

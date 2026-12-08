@@ -1,18 +1,18 @@
 use super::*;
 use serde_json::{Value, json};
 
-pub(crate) fn native() -> &'static Value {
+pub fn native() -> &'static Value {
     crate::test_fixture::json("tools/procedural_drawing_oracle/radial_indicator.json")
 }
 
-pub(crate) fn integer(value: &Value) -> i32 {
+pub fn integer(value: &Value) -> i32 {
     value.as_i64().unwrap() as i32
 }
-pub(crate) fn point<const N: usize>(value: &Value) -> [i32; N] {
+pub fn point<const N: usize>(value: &Value) -> [i32; N] {
     std::array::from_fn(|i| integer(&value[i]))
 }
 
-pub(crate) fn draws(row: &Value) -> Vec<RadialIndicatorDraw> {
+pub fn draws(row: &Value) -> Vec<RadialIndicatorDraw> {
     let camera: [i32; 2] = point(&row["input"]["camera"]);
     let clip: [i32; 4] = point(&row["input"]["clip"]);
     row["radials"]

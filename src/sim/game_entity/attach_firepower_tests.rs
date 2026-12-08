@@ -121,6 +121,7 @@ fn firepower_crate(sim: &mut Simulation, rules: &RuleSet, firer: u64) -> bool {
         1,
         NativeF64Bits::from_bits(0x3ff3_3333_3333_3333),
         crate::sim::crates::Multiplier::Firepower,
+        None,
     )
     .is_empty()
 }
@@ -157,7 +158,9 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                 &rules,
                 dummy,
                 crate::rules::terrain_rules::LandType::Clear.as_index(),
-                crate::rules::powerups::POWERUP_FIREPOWER
+                crate::rules::powerups::POWERUP_FIREPOWER,
+                None,
+                false,
             ),
             crate::rules::powerups::POWERUP_FIREPOWER
         );
@@ -266,6 +269,8 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                         firer,
                         crate::rules::terrain_rules::LandType::Clear.as_index(),
                         crate::rules::powerups::POWERUP_FIREPOWER,
+                        None,
+                        false,
                     );
                     assert_eq!(
                         slot == crate::rules::powerups::POWERUP_FIREPOWER,

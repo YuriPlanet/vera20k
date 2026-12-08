@@ -449,11 +449,17 @@ const MIN_DISTINCT_DECK_CELLS: usize = 6;
 // only, in an Ares game alone: the stock value above is unchanged, and the
 // tripwires below stayed green in both games.
 // Previous Ares: 0x83AC_A9D6_3E40_9C5D.
+// Phobos radiation site state (hash composition only; #5764):
+// `hash_radiation` folds the site allocator's `next_site_id` after the
+// cells, in both games. No site exists here, so it adds one zero word. A
+// temporary control omitting only that fold gave the previous values in
+// both games, with every tripwire above green. Control removed.
+// Previous: 0x0D31_C373_DA29_2EB6, Ares 0xA06F_A011_54C1_FA40.
 fn bridge_harness_final_hash(ares: bool) -> u64 {
     if ares {
-        0xA06F_A011_54C1_FA40
+        0xEE33_C786_8C32_77EA
     } else {
-        0x0D31_C373_DA29_2EB6
+        0x0B89_5F77_D605_0FD2
     }
 }
 
@@ -650,19 +656,19 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 /// Spawn order fixes stable ids: 1 = the crossing tank, 2 = a far-away Soviet
 /// rifleman that exists only so neither house is defeated at once.
 fn seed_bridge_scenario(sim: &mut Simulation, rules: &RuleSet) {
-    *sim.map.resolved_terrain = Some(bridge_resolved_terrain(&bridge_grid(), rules));
+    sim.map.resolved_terrain = Some(bridge_resolved_terrain(&bridge_grid(), rules));
     // Storage dimensions are independent of the isometric Map Size diamond.
     // This narrow synthetic playfield retains the original route and distant
     // actor while supplying the mandatory mode-one constructor input.
-    *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds::from_raw_local_size(
+    sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds::from_raw_local_size(
         16,
         64,
         [2, 2, 12, 56],
     ));
     // A Drive Process searches: the bridge records, zones and Map Size a map
     // load installs.
-    *sim.playfield_size_height = Some(64);
-    *sim.map.bridge_state = Some(
+    sim.playfield_size_height = Some(64);
+    sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
             sim.map.resolved_terrain.as_ref().unwrap(),
             true,
@@ -696,7 +702,7 @@ fn seed_bridge_scenario(sim: &mut Simulation, rules: &RuleSet) {
         assert!(
             crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(rx), i32::from(ry)),
-                *sim.playfield_bounds,
+                sim.playfield_bounds,
                 sim.map.resolved_terrain.as_ref(),
             ),
             "fixture actor/route cell ({rx},{ry}) must be in the native playfield"

@@ -51,6 +51,11 @@ impl RadarJamState {
         !self.registered_jammers.is_empty()
     }
 
+    /// Whether this entity currently holds an active jammer record.
+    pub(crate) fn has_active_jammer(&self) -> bool {
+        self.jammer.is_some()
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         self.jammer.is_none() && self.registered_jammers.is_empty()
     }

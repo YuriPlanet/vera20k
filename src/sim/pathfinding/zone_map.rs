@@ -179,6 +179,8 @@ pub struct ZoneGrid {
     maps: BTreeMap<MovementZone, ZoneMap>,
     /// The gamemd-style route-selection hierarchy shared by all rows.
     hierarchy: ZoneHierarchy,
+    /// Monotonic counter bumped whenever `hierarchy` is replaced or rebuilt.
+    hierarchy_replaces: u64,
     /// Derived digest of this owner's retained navigation history. Mutable
     /// entry points invalidate it before returning any writable borrow.
     navigation_history_hash: crate::util::sync::OnceLock<u64>,
@@ -279,6 +281,7 @@ impl<'de> serde::Deserialize<'de> for ZoneGrid {
         Ok(Self {
             maps,
             hierarchy: ZoneHierarchy::new(empty(), empty(), empty()),
+            hierarchy_replaces: 1,
             navigation_history_hash: crate::util::sync::OnceLock::new(),
             pending_native_load: true,
             base_topology: base,
@@ -359,6 +362,7 @@ impl ZoneGrid {
                 )
             },
         );
+        self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
         self.bridge_records = records.to_vec();
         self.pending_native_load = false;
         Ok(())
@@ -507,6 +511,69 @@ impl ZoneGrid {
         )
     }
 
+    /// Rebuild base connectivity, movement-zone rows, and hierarchy from this
+    /// grid's retained `Map+0x68` movement classes and levels (`0x0056C510` /
+    /// `0x00581F50`) instead of re-reading `terrain`'s `Cell+0x4C` zone bytes.
+    ///
+    /// Used after a user save load where `restore_user_loaded_land` cleared
+    /// `Cell+0x4C` to `zone_class::GROUND` on every untouched cell (mirroring
+    /// `CellClass::Load @ 0x00483A12`), while later cell recalculations update
+    /// individual entries via [`Self::refresh_base_cell_attributes_at`].
+    pub(crate) fn rebuild_from_retained_classes_with_native_map_context(
+        &self,
+        path_grid: &PathGrid,
+        terrain: &ResolvedTerrainGrid,
+        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        native_bridge_source_size: Option<(i32, i32)>,
+        bounds: Option<crate::map::playfield::PlayfieldBounds>,
+    ) -> Self {
+        let source_size = native_bridge_source_size.or(self.native_bridge_source_size);
+        let base_topology = zone_build::rebuild_base_zone_topology(
+            self.base_topology.movement_classes.clone(),
+            self.base_topology.levels.clone(),
+            terrain.terrain_deformation(),
+            bridge_records,
+            self.width,
+            self.height,
+            source_size,
+        );
+        let hierarchy = zone_build::hierarchy::build_zone_hierarchy_with_query(
+            &base_topology,
+            Some(terrain),
+            bridge_records,
+            self.width,
+            self.height,
+            &mut |x, y| {
+                crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                    (x, y),
+                    bounds,
+                    Some(terrain),
+                )
+            },
+        );
+        let maps = Self::project_movement_rows(
+            &base_topology,
+            path_grid,
+            terrain,
+            bridge_records,
+            self.width,
+            self.height,
+        );
+        ZoneGrid {
+            maps,
+            hierarchy,
+            hierarchy_replaces: self.hierarchy_replaces.wrapping_add(1),
+            navigation_history_hash: crate::util::sync::OnceLock::new(),
+            pending_native_load: false,
+            base_topology,
+            bridge_records: bridge_records.to_vec(),
+            native_bridge_source_size: source_size,
+            rebuilt_unchanged: None,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
     fn build_with_hierarchy_query(
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
@@ -552,6 +619,7 @@ impl ZoneGrid {
         ZoneGrid {
             maps,
             hierarchy,
+            hierarchy_replaces: 1,
             navigation_history_hash: crate::util::sync::OnceLock::new(),
             pending_native_load: false,
             base_topology,
@@ -848,6 +916,21 @@ impl ZoneGrid {
         self.maps.contains_key(&mz).then_some(&self.hierarchy)
     }
 
+    /// Current `(replace_count, in_place_generation)` tag of the shared
+    /// route-selection hierarchy.
+    #[inline]
+    pub(crate) fn hierarchy_generation(&self) -> (u64, u64) {
+        (self.hierarchy_replaces, self.hierarchy.generation())
+    }
+
+    /// Carry the hierarchy-replace generation forward from an overwritten grid
+    /// so pass-level precheck caches always observe a new generation.
+    #[inline]
+    pub(crate) fn advance_hierarchy_replaces_from(&mut self, previous: Option<&ZoneGrid>) {
+        self.hierarchy_replaces =
+            previous.map_or(1, |zones| zones.hierarchy_replaces.wrapping_add(1));
+    }
+
     pub(crate) fn bridge_records(&self) -> &[crate::sim::bridge_state::BridgeEndpointRecord] {
         &self.bridge_records
     }
@@ -1100,6 +1183,7 @@ impl ZoneGrid {
     pub(crate) fn replace_hierarchy(&mut self, hierarchy: ZoneHierarchy) {
         self.invalidate_navigation_history();
         self.hierarchy = hierarchy;
+        self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
     }
 
     /// Rebuild the products owned by the base connectivity pass while retaining
@@ -1161,6 +1245,7 @@ impl ZoneGrid {
     pub(crate) fn set_hierarchy(&mut self, hierarchy: ZoneHierarchy) {
         self.invalidate_navigation_history();
         self.hierarchy = hierarchy;
+        self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
     }
 
     /// O(1) reachability check: can a unit with this movement zone reach `to`

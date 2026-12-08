@@ -1552,7 +1552,7 @@ mod tests {
         entity.body_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
         entity.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
         world.substrate.entities.insert(entity);
-        *world.interner = crate::sim::intern::test_interner();
+        world.interner = crate::sim::intern::test_interner();
         let pivot = |world: &Simulation| {
             turret_pivot_coordinate(
                 &world.substrate.entities,
@@ -1976,7 +1976,7 @@ mod tests {
             .get_mut(RIDER_ID)
             .unwrap()
             .set_passenger_role_for_test(PassengerRole::boarded_for_test(INNER_ID, true));
-        *world.interner = crate::sim::intern::test_interner();
+        world.interner = crate::sim::intern::test_interner();
         let rider = world.substrate.entities.get(RIDER_ID).unwrap();
         let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
         let snap = FireSource::of_entity(rider);
@@ -2058,7 +2058,7 @@ mod tests {
                 .unwrap()
                 .set_passenger_role_for_test(PassengerRole::boarded_for_test(CARRIER_ID, true));
         }
-        *world.interner = crate::sim::intern::test_interner();
+        world.interner = crate::sim::intern::test_interner();
         (world, rider_ids[rider_slot])
     }
 

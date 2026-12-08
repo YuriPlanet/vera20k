@@ -77,7 +77,7 @@ impl AirstrikeTargets {
 
     /// Read the name list. `None` when a token is empty or unknown, which
     /// leaves the retained default in place like the reader's failed parse.
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         let mut parsed = Self::NONE;
         for part in raw.split(',') {
             let token = part.trim();

@@ -329,10 +329,29 @@ class TestPrFastPlan(unittest.TestCase):
     def test_real_repo_path_included_test_files_resolve_to_declaring_group(self):
         plan = pr_fast_plan.plan_for_files(
             REPO_ROOT,
-            ['src/rules/infantry_pip_tests.rs', 'src/app/input/ground_command_native_tests.rs'],
+            ['src/rules/infantry_speed_type_tests.rs', 'src/app/input/ground_command_native_tests.rs'],
         )
-        self.assertEqual([run.groups for run in plan.crate_runs], [('rules-o-z',)])
+        self.assertEqual(
+            {run.package: run.groups for run in plan.crate_runs},
+            {'vera20k-rules': ('rules-o-z',), 'vera20k-core': ('rules-in-core',)},
+        )
         self.assertEqual(plan.client_groups, ('app-input-a-c',))
+
+    def test_real_repo_rules_change_also_runs_the_rules_tests_that_need_the_engine(self):
+        plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])
+        self.assertEqual(
+            {run.package: run.groups for run in plan.crate_runs},
+            {'vera20k-rules': ('rules-o-z',), 'vera20k-core': ('rules-in-core',)},
+        )
+
+    def test_real_repo_map_change_also_runs_the_map_tests_that_need_the_engine(self):
+        for path in ('src/map/rmg/options.rs', 'src/skirmish_modes.rs', 'src/rng_continuation.rs'):
+            with self.subTest(path=path):
+                plan = pr_fast_plan.plan_for_files(REPO_ROOT, [path])
+                self.assertEqual(
+                    {run.package: run.groups for run in plan.crate_runs},
+                    {'vera20k-map': ('map',), 'vera20k-core': ('map-in-core',)},
+                )
 
 
 if __name__ == '__main__':

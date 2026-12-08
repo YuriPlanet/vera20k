@@ -164,7 +164,7 @@ impl Simulation {
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
-            *self.replaying_recorded_commands,
+            self.replaying_recorded_commands,
         )
     }
 }
@@ -325,7 +325,7 @@ impl<'a> NetworkCommandQueues<'a> {
             &mut *self.pending_commands,
             &mut *self.local_commands,
             self.dispatch_reserved_slots,
-            &mut *self.frame_command_admissions,
+            &mut self.frame_command_admissions,
             self.replaying_recorded_commands,
             crate::sim::command::CommandEnvelope::synchronized(record, self.session.tick()),
         )
@@ -425,7 +425,7 @@ impl<'a> NetworkCommandQueues<'a> {
                 &mut *self.pending_commands,
                 &*self.local_commands,
                 self.dispatch_reserved_slots,
-                &mut *self.frame_command_admissions,
+                &mut self.frame_command_admissions,
                 QueuedCommand::Native {
                     record: mirror.clone(),
                     diagnostic_issue_tick,
@@ -492,7 +492,7 @@ impl<'a> NetworkCommandQueues<'a> {
             &mut *self.pending_commands,
             &*self.local_commands,
             self.dispatch_reserved_slots,
-            &mut *self.frame_command_admissions,
+            &mut self.frame_command_admissions,
             record,
         )
     }
@@ -544,7 +544,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             CommandEnvelope::new(
                 local,
                 41,
@@ -564,7 +564,7 @@ mod tests {
                 &mut sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
             );
             let records = queues
                 .local_records()
@@ -590,7 +590,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
         );
         // Sim-scale deviation: native ARCHIVE appends keep a prefix of the
         // producers; VERA refuses a batch its queue cannot hold whole.
@@ -617,7 +617,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             std::iter::repeat_n(stop, free)
         ));
         assert!(!crate::sim::world::command_schedule::issue_local_command(
@@ -628,7 +628,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             CommandEnvelope::new(
                 local,
                 41,
@@ -676,7 +676,7 @@ mod tests {
                 &mut sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 CommandEnvelope::synchronized(record.clone(), 9)
             ));
         }
@@ -690,7 +690,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
         );
         assert_eq!(
             queues.local_records().unwrap(),
@@ -740,7 +740,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             CommandEnvelope::synchronized(record.clone(), 9),
         );
         let bad = GameSpeedRecord {
@@ -758,7 +758,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
         );
         assert_eq!(
             queues.commit_local_mirrors(&[bad]),
@@ -786,7 +786,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
         );
         let capacity = crate::sim::command_queue::SINGLE_PLAYER_DOLIST_CAPACITY;
         for _ in 0..capacity {
@@ -818,7 +818,7 @@ mod tests {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
         );
         assert!(queues.admit_received(record.clone()));
         assert_eq!(queues.synchronized_len(), 0);

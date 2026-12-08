@@ -53,7 +53,7 @@ mod control_groups;
 mod dev_tools;
 mod hotkey_dispatch;
 mod selection;
-mod sidebar;
+pub(crate) mod sidebar;
 mod unit_orders;
 
 // Sibling input modules the parts reach as `super::<module>`.
@@ -78,16 +78,16 @@ pub(crate) use dev_tools::{
     cycle_terrain_cost_speed_type, request_debug_frame_step, toggle_debug_overlay,
     toggle_debug_pause,
 };
-#[cfg(any(
-    target_os = "android",
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
 use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
 pub(crate) use hotkey_dispatch::{
     dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
     place_ready_building_for_tab, run_window_command,
 };
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
 pub(crate) use selection::{
     CommittedSelection, KeyModifiers, is_alt_held, is_ctrl_held, is_shift_held,
     queue_selection_snapshot_command, reconcile_selection_order_after_sim, selected_in_order,
@@ -1831,10 +1831,57 @@ pub(crate) fn minimap_mouse(
     if crate::app::input::campaign_input::is_locked(match_state) {
         return;
     }
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if button == MouseButton::Left
+        && !btn_state.is_pressed()
+        && match_state.input.minimap_press_button() == Some(MouseButton::Left)
+        && match_state.input.take_minimap_drag()
+    {
+        match_state.input.cancel_minimap_press();
+        return;
+    }
     let right_click_orders = settings.right_click_orders();
     match (button, btn_state.is_pressed()) {
         (MouseButton::Left, true)
             if right_click_orders && match_state.input.minimap_press_active() => {}
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        (MouseButton::Left, true)
+            if crate::touch_hud::active()
+                && match_state.input.cursor_from_touch
+                && match_state.input.touch_mapper.drag_active() =>
+        {
+            if crate::app::input::radar::begin_order_press(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                settings,
+                MouseButton::Left,
+            ) {
+                // The finger already passed the touch drag threshold: pan the
+                // camera immediately and finish on release without issuing a
+                // minimap order (also when RightClickOrders is enabled or a
+                // second finger interrupts the drag).
+                match_state.input.note_minimap_drag();
+                crate::app::input::radar::centre_view_at_cursor(
+                    platform,
+                    renderer,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+            }
+        }
         (MouseButton::Left, true)
             if left_click_can_issue_orders(&match_state.input, settings)
                 || match_state.input.targeting_mode.is_some()
@@ -2125,9 +2172,34 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // Client module nodes follow the pointer (`Hover`) before the game does.
     crate::app::ui_modules::pointer_moved(state);
     // Minimap: gamemd re-centers only on press edges and ignores held motion
-    // (decompile 0x006539D0: `param_1 & 0x22` early-out). While a minimap press
-    // is held we do NOT follow the cursor — but still swallow the move so it
-    // doesn't begin a unit selection-drag.
+    // (decompile 0x006539D0: `param_1 & 0x22` early-out). The touch HUD is the
+    // exception: a finger held on its small radar follows the finger, and the
+    // release only finishes that pan instead of issuing a minimap order.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if state.match_state.input.minimap_press_button() == Some(MouseButton::Left)
+        && crate::touch_hud::active()
+        && state.match_state.input.cursor_from_touch
+        && !crate::app::input::campaign_input::is_locked(&state.match_state)
+    {
+        state.match_state.input.note_minimap_drag();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        crate::app::input::radar::centre_view_at_cursor(
+            &state.platform,
+            &mut state.renderer,
+            &state.frontend,
+            &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
+            &state.settings,
+        );
+        return;
+    }
     if state.match_state.input.minimap_press_active() {
         return;
     }
@@ -2240,6 +2312,203 @@ mod wheel_tests {
         assert_eq!(wheel_notch(0.0), None);
         assert_eq!(wheel_notch(-0.0), None);
         assert_eq!(wheel_notch(-1.0), Some(WheelAction::SidebarDown));
+    }
+
+    #[test]
+    fn hovered_unit_cameo_matches_mobile_units_only() {
+        use super::sidebar::hovered_unit_cameo;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::object_type::ObjectCategory;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::intern::StringInterner;
+        use crate::sim::production::{BuildOption, ProductionCategory};
+        use crate::ui::sidebar::cameo_order::CameoStrips;
+        use crate::ui::sidebar::{
+            ObserverEntry, SidebarChromeLayoutSpec, SidebarFrame, SidebarTab,
+            build_sidebar_view_with_spec, gadget_flash::SidebarGadgetState,
+        };
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=GAPOWR\n1=GAPILL\n\
+             [InfantryTypes]\n0=E1\n\
+             [VehicleTypes]\n0=MTNK\n1=DEST\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [GAPOWR]\nCost=800\nBuildCat=Power\n\
+             [GAPILL]\nCost=500\nBuildCat=Combat\n\
+             [E1]\nCost=200\n\
+             [MTNK]\nCost=700\n\
+             [DEST]\nCost=1000\nNaval=yes\n\
+             [ORCA]\nCost=1200\n",
+        ))
+        .expect("parse minimal rules");
+
+        let mut interner = StringInterner::new();
+        let make_option = |interner: &mut StringInterner,
+                           type_id: &str,
+                           object_category: ObjectCategory,
+                           queue_category: ProductionCategory,
+                           at_build_limit: bool| {
+            BuildOption {
+                type_id: interner.intern(type_id),
+                cost: 100,
+                object_category,
+                queue_category,
+                enabled: true,
+                at_build_limit,
+                reason: None,
+            }
+        };
+
+        let unit_options = [
+            make_option(
+                &mut interner,
+                "E1",
+                ObjectCategory::Infantry,
+                ProductionCategory::Infantry,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "MTNK",
+                ObjectCategory::Vehicle,
+                ProductionCategory::Vehicle,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "DEST",
+                ObjectCategory::Vehicle,
+                ProductionCategory::Ship,
+                true,
+            ),
+            make_option(
+                &mut interner,
+                "ORCA",
+                ObjectCategory::Aircraft,
+                ProductionCategory::Aircraft,
+                false,
+            ),
+        ];
+        let structure_options = [
+            make_option(
+                &mut interner,
+                "GAPOWR",
+                ObjectCategory::Building,
+                ProductionCategory::Building,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "GAPILL",
+                ObjectCategory::Building,
+                ProductionCategory::Defense,
+                false,
+            ),
+        ];
+        let gadget = SidebarGadgetState::default();
+        let make_view = |tab: SidebarTab, options: &[BuildOption]| {
+            let cameos = CameoStrips::layout_fixture(options, &[], &[]);
+            build_sidebar_view_with_spec(
+                SidebarChromeLayoutSpec::stock(),
+                SidebarFrame::native(1024, 768),
+                tab,
+                5000,
+                100,
+                0,
+                None,
+                &[],
+                options,
+                &[],
+                None,
+                Some(&interner),
+                &[],
+                &gadget,
+                None,
+                None,
+                None,
+                None,
+                [None; 2],
+                &cameos,
+            )
+        };
+        for (tab, expected_id, expected_cat, expected_limit) in [
+            (
+                SidebarTab::Infantry,
+                "E1",
+                ProductionCategory::Infantry,
+                false,
+            ),
+            (
+                SidebarTab::Vehicle,
+                "MTNK",
+                ProductionCategory::Vehicle,
+                false,
+            ),
+            (SidebarTab::Vehicle, "DEST", ProductionCategory::Ship, true),
+            (
+                SidebarTab::Vehicle,
+                "ORCA",
+                ProductionCategory::Aircraft,
+                false,
+            ),
+        ] {
+            let mut view = make_view(tab, &unit_options);
+            let item = view
+                .items
+                .iter_mut()
+                .find(|item| item.type_id == expected_id)
+                .expect("unit cameo visible");
+            item.at_build_limit = expected_limit;
+            let cx = item.rect.x + item.rect.w * 0.5;
+            let cy = item.rect.y + item.rect.h * 0.5;
+
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                Some((expected_id.to_string(), expected_cat, expected_limit)),
+                "mobile cameo {expected_id} should match"
+            );
+            // Outside cameo rect falls back to strip scrolling.
+            assert_eq!(hovered_unit_cameo(&view, &rules, 0.0, 0.0), None);
+
+            // Observer strip suppresses cameo wheel queuing.
+            view.observer = Some(vec![ObserverEntry {
+                origin: [0.0, 0.0],
+                side: 0,
+                country: 0,
+                name: "Obs".to_string(),
+                rgb: [255, 255, 255],
+                lines: Vec::new(),
+            }]);
+            assert_eq!(hovered_unit_cameo(&view, &rules, cx, cy), None);
+        }
+
+        // Building, Defense, and Superweapon cameos return None so strip scrolling still works.
+        for (tab, type_id) in [
+            (SidebarTab::Building, "GAPOWR"),
+            (SidebarTab::Defense, "GAPILL"),
+        ] {
+            let mut view = make_view(tab, &structure_options);
+            let idx = view
+                .items
+                .iter()
+                .position(|item| item.type_id == type_id)
+                .expect("structure cameo visible");
+            let rect = view.items[idx].rect;
+            let cx = rect.x + rect.w * 0.5;
+            let cy = rect.y + rect.h * 0.5;
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                None,
+                "structure cameo {type_id} should keep strip scrolling"
+            );
+
+            view.items[idx].is_superweapon = true;
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                None,
+                "superweapon cameo should keep strip scrolling"
+            );
+        }
     }
 }
 

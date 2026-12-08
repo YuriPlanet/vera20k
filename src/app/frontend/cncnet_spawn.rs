@@ -909,6 +909,19 @@ fn skirmish(
         harvester_truce: boolean(settings, "HarvesterTruce", false)?,
         // VERA's own room option, which no spawner writes.
         no_harvester_auto_attack: false,
+        // VERA's Upgrade Crate Limit, for a client that offers it; absent,
+        // gamemd's own.
+        upgrade_crate_limit: crate::sim::game_options::admitted_upgrade_crate_limit(
+            ranged(
+                settings,
+                "UpgradeCrateLimit",
+                0,
+                0,
+                i32::from(crate::sim::game_options::UPGRADE_CRATE_LIMIT_MAX),
+            )?
+            .into(),
+        ),
+        extra_upgrade_crates: boolean(settings, "ExtraUpgradeCrates", false)?,
         ally_change_allowed: boolean(settings, "AlliesAllowed", false)?,
         bans: Default::default(),
         teams: None,
@@ -934,8 +947,19 @@ fn skirmish(
     // The lobby's start admission (docs/en/lobby-protocol.md): at least two
     // participants play; spectators may watch AI play too. Each spectator
     // takes an observer House (`ScenarioSession::observer_houses`).
+    // Cooperative's partners count even on one House, as at a VERA room's
+    // Start Game.
+    let players = if session.mode.class.uses_cooperative_setup() {
+        session
+            .humans
+            .iter()
+            .filter(|human| !human.is_observer())
+            .count()
+    } else {
+        houses.len()
+    };
     ensure!(
-        !multiplayer || houses.len() + ai_count >= 2,
+        !multiplayer || players + ai_count >= 2,
         "a multiplayer launch needs at least two playing participants"
     );
     // Up to eight houses keep distinct colours. Past eight the launcher

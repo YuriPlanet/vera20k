@@ -263,7 +263,7 @@ impl BuildupAssetCatalog {
 
     /// Install one control directly (test fixtures without assets).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn insert_for_test(&mut self, type_id: &str, control: [i32; 3]) {
+    pub fn insert_for_test(&mut self, type_id: &str, control: [i32; 3]) {
         self.controls.insert(type_id.to_ascii_uppercase(), control);
     }
 

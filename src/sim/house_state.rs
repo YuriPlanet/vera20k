@@ -1031,8 +1031,22 @@ pub struct HouseState {
     /// incremental rounding/clamping and diplomacy history.
     #[serde(default)]
     spatial_threat: crate::sim::house_threat::HouseSpatialThreat,
+    /// Transient monotonic counter bumped on every `spatial_threat` mutation
+    /// so pass-scoped `ThreatPrecheckMemo` caches invalidate automatically.
+    /// Never saved or hashed.
+    #[serde(skip)]
+    spatial_threat_generation: u64,
     #[serde(default)]
     super_weapon_targets: HouseSuperWeaponTargets,
+    /// Phobos `HouseExt::ForceOnlyTargetHouseEnemyMode`: `None` is native
+    /// `-1` (disabled), `Some(0..=2)` forces false/true/random for Phobos'
+    /// attack actions. Appended after the legacy save fields so old saves
+    /// default both values.
+    #[serde(default)]
+    force_only_target_house_enemy_mode: Option<i32>,
+    /// The resolved boolean of the mode above; mode 2 stores its draw.
+    #[serde(default)]
+    force_only_target_house_enemy: bool,
 }
 
 /// The super weapon targeting state a House keeps: where its nuclear missile flies
@@ -1154,6 +1168,31 @@ impl HouseState {
     /// The enemy is forgotten (defeated, or now an ally).
     pub(crate) fn forget_enemy(&mut self) {
         self.enemy_house = None;
+    }
+
+    /// Phobos `HouseExt::SetForceOnlyTargetHouseEnemy`: invalid modes disable
+    /// the force; mode 2 stores the caller's random draw.
+    pub(crate) fn set_force_only_target_house_enemy(
+        &mut self,
+        mode: Option<i32>,
+        random_value: bool,
+    ) {
+        let mode = mode.filter(|mode| (0..=2).contains(mode));
+        self.force_only_target_house_enemy_mode = mode;
+        self.force_only_target_house_enemy = match mode {
+            Some(0) => false,
+            Some(1) => true,
+            Some(2) => random_value,
+            _ => false,
+        };
+    }
+
+    pub const fn force_only_target_house_enemy_mode(&self) -> Option<i32> {
+        self.force_only_target_house_enemy_mode
+    }
+
+    pub const fn force_only_target_house_enemy(&self) -> bool {
+        self.force_only_target_house_enemy
     }
 
     /// UpdateAngerNodes' node update: `delta` joins the peer's grudge,
@@ -2863,6 +2902,7 @@ impl HouseState {
 
     pub(crate) fn configure_spatial_threat_grid(&mut self, grid: crate::map::cell_index::CellGrid) {
         self.spatial_threat.configure(grid);
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
 
     pub(crate) fn spatial_threat_values(&self) -> &[i32] {
@@ -2878,19 +2918,24 @@ impl HouseState {
         self.spatial_threat.at_padded_index(index)
     }
 
+    /// Monotonic counter bumped on every `spatial_threat` mutation on this
+    /// House (transient, never saved or hashed).
+    #[inline]
+    pub(crate) fn spatial_threat_generation(&self) -> u64 {
+        self.spatial_threat_generation
+    }
+
     /// `ares` is the caller's `rules.ares_form()`, for the index the writers
-    /// take (`HouseSpatialThreat::caller_index`).
-    pub(crate) fn adjust_spatial_threat(
-        &mut self,
-        cell: (i16, i16),
-        delta: i32,
-        ares: bool,
-    ) -> Result<(), String> {
-        self.spatial_threat.adjust(cell, delta, ares)
+    /// take (`HouseSpatialThreat::caller_index`). An off-grid kernel is
+    /// skipped ([`crate::sim::house_threat::HouseSpatialThreat`]'s `adjust`).
+    pub(crate) fn adjust_spatial_threat(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
+        self.spatial_threat.adjust(cell, delta, ares);
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
 
     pub(crate) fn clear_spatial_threat(&mut self) {
         self.spatial_threat.clear();
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
     /// The HouseType this House was made from (HouseClass `+0x34`): its
     /// `Country=`, else its own name, which a map House shares with its type.
@@ -3371,6 +3416,8 @@ impl HouseState {
             grudge_scores: BTreeMap::new(),
             scouted_houses: BTreeSet::new(),
             enemy_house: None,
+            force_only_target_house_enemy_mode: None,
+            force_only_target_house_enemy: false,
             waypoint_edge: 0,
             stats: MatchStatistics::default(),
             building_capture_notified: false,
@@ -3399,6 +3446,7 @@ impl HouseState {
             repair_start_latch: false,
             repair_latch_timer: CdTimer::started(0, 0),
             spatial_threat: Default::default(),
+            spatial_threat_generation: 0,
             super_weapon_targets: HouseSuperWeaponTargets::default(),
         }
     }

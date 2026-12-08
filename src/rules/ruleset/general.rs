@@ -588,7 +588,7 @@ pub struct GeneralRules {
     /// `PermaDisguise=` object of each side starts wearing its side's entry
     /// (`TechnoClass::Init_Managers`, `0x006F423F..0x006F4271`). Stock E1,
     /// E2 and INIT.
-    pub(crate) infantry_disguises: [Option<String>; 3],
+    pub infantry_disguises: [Option<String>; 3],
     /// General SecretInfantry/SecretUnits/SecretBuildings, retained native identities.
     pub(super) secret_lab_choices: [Vec<String>; 3],
     /// `[General] InfantryBlinkDisguiseTime=` reveal duration in frames.
@@ -623,7 +623,7 @@ pub struct GeneralRules {
     /// Ares RulesExt+38/+3C nullable `[AudioVisual] DecloakSound=`
     /// (NullableIdx<Voc>1000E9D0 in LoadAfterTypeData1002A800), bound by the
     /// fixed-catalog sound binder. Unset falls back to `cloak_sound`.
-    pub(crate) ares_decloak_sound: Option<Option<String>>,
+    pub ares_decloak_sound: Option<Option<String>>,
     /// `[AudioVisual] LeaveBioReactorSound=` is RulesClass+0x274, read by
     /// `RulesClass::ReadAudioVisual @ 0x006691E0` and played by the successful
     /// InfantryAbsorb arm of `BuildingClass::Mission_Unload @ 0x0044D880`.
@@ -1125,7 +1125,7 @@ pub struct GeneralRules {
     /// Voc binding; constructor666009 starts at -1.
     pub building_slam: Option<String>,
     /// RA2 `[AudioVisual] BuildingDrop`, played at a locally owned deploying vehicle.
-    pub(crate) building_drop: Option<String>,
+    pub building_drop: Option<String>,
     /// Sidebar tab click sound from [AudioVisual] GUITabSound (retail
     /// `MenuTab`; `Rules+0x190`, read at `0x00669402..0x0066942C`).
     /// `SidebarClass::Action 0x006A7780` plays it (`VocClass::PlayAt
@@ -1386,6 +1386,13 @@ pub struct GeneralRules {
     /// destroyed. Setting `CollapseIsolatedFences=no` runs gamemd's path
     /// unchanged. Read in every build, outside `phobos_read` and `ares_way`.
     pub collapse_isolated_fences: bool,
+    /// VERA improvement: `[General] CollapseDetachedBridges=` (default true).
+    /// Destroying an ordinary low/high bridge section also collapses any
+    /// standing same-axis body run left detached between destroyed sections
+    /// without a shore ramp or bank. Setting `CollapseDetachedBridges=no` runs
+    /// gamemd's `57BAA0`/`57CCF0` path unchanged. Read in every build, outside
+    /// `phobos_read` and `ares_way`.
+    pub collapse_detached_bridges: bool,
     /// VERA improvement: `[General] PauseUncapturedTechAnims=` (default true).
     /// Unengineered `NeedsEngineer=` buildings (such as neutral Oil Derricks)
     /// pause their powered active animations (`anim_power_policy`) at opening
@@ -1979,26 +1986,26 @@ const U_REPAIR_RATE_MINUTES: f64 = 0.016;
 
 /// RulesClass665650, stores667371/66737B/667385 at+14F8/+14FC/+1500.
 /// Original gamemd; ReadGeneral670C13..670C6C keeps prior values.
-pub(crate) const DEFAULT_SURVIVOR_DIVISORS: [i32; 3] = [200, 100, 300];
+pub const DEFAULT_SURVIVOR_DIVISORS: [i32; 3] = [200, 100, 300];
 /// RulesClass665D92 initializes retained General.MaximumCheerRate (+580).
-pub(crate) const DEFAULT_MAXIMUM_CHEER_RATE: i32 = 1;
+pub const DEFAULT_MAXIMUM_CHEER_RATE: i32 = 1;
 /// Phobos `RulesExt`'s `MissingCameo` constructor value: the stock
 /// `XXICON.SHP` a type with no cameo art falls back to.
 #[cfg(feature = "phobos")]
 pub(crate) const DEFAULT_MISSING_CAMEO: &str = "XXICON.SHP";
 /// RulesClass665650's literal AmbientChangeRate (0.2) and AmbientChangeStep
 /// (0.1) doubles, before the AudioVisual authored reads.
-pub(crate) const DEFAULT_AMBIENT_CHANGE_RATE: NativeF64Bits =
+pub const DEFAULT_AMBIENT_CHANGE_RATE: NativeF64Bits =
     NativeF64Bits::from_bits(0x3fc9_9999_9999_999a);
-pub(crate) const DEFAULT_AMBIENT_CHANGE_STEP: NativeF64Bits =
+pub const DEFAULT_AMBIENT_CHANGE_STEP: NativeF64Bits =
     NativeF64Bits::from_bits(0x3fb9_9999_9999_999a);
 
-pub(crate) const fn default_fog_rate() -> NativeF64Bits {
+pub const fn default_fog_rate() -> NativeF64Bits {
     // RulesClass constructor66740C/667416, before any authored f32 read.
     NativeF64Bits::from_bits(0x3fa9_9999_9999_999a)
 }
 
-pub(crate) const fn default_shroud_rate() -> NativeF64Bits {
+pub const fn default_shroud_rate() -> NativeF64Bits {
     // RulesClass constructor6673FC/667402, independent of retail tuning.
     NativeF64Bits::from_bits(0x4010_0000_0000_0000)
 }
@@ -2352,6 +2359,7 @@ impl Default for GeneralRules {
             maximum_queued_objects: 5,
             building_production_queue: false,
             collapse_isolated_fences: true,
+            collapse_detached_bridges: true,
             pause_uncaptured_tech_anims: true,
             stop_sold_gattling_sound: true,
             alternate_single_burst_unit_sides: true,
@@ -2529,7 +2537,7 @@ const VETERAN_CAP_DEFAULT: f64 = 2.0;
 /// whether the rate is nonzero (`0x0055B351..0x0055B362`), the interval
 /// `ftol(rate * 900)` (`0x0055B3D8..0x0055B3E4`) and the step
 /// `ftol(step * 100)` (`0x0055B447..0x0055B453`).
-pub(crate) fn ambient_change_terms(rate: f64, step: f64) -> (bool, i32, i32) {
+pub fn ambient_change_terms(rate: f64, step: f64) -> (bool, i32, i32) {
     use crate::util::native_x87::{MaskedX87Chop53 as X, MaskedX87Ordering, NativeF64Bits};
     let rate = X::load_f64(NativeF64Bits::from_bits(rate.to_bits()));
     let step = X::load_f64(NativeF64Bits::from_bits(step.to_bits()));
@@ -2558,7 +2566,7 @@ pub(crate) fn ambient_change_terms(rate: f64, step: f64) -> (bool, i32, i32) {
 /// call at `0x0052BAD1`), so rules that never set the key keep the byte of the
 /// scenario played before. VERA starts every scenario at 0. No retail rules
 /// omit the key.
-pub(crate) fn read_cliff_back_impassability(general: Option<&IniSection>) -> u8 {
+pub fn read_cliff_back_impassability(general: Option<&IniSection>) -> u8 {
     general.map_or(0, |general| general.read_int("CliffBackImpassability", 0)) as u8
 }
 
@@ -2567,7 +2575,7 @@ impl GeneralRules {
         self.allow_shrouded_subterannean_moves
     }
 
-    pub(crate) fn threat_coefficient_defaults(
+    pub fn threat_coefficient_defaults(
         &self,
     ) -> crate::rules::threat_coefficients::ThreatCoefficients {
         self.threat_coefficient_defaults
@@ -2667,11 +2675,11 @@ impl GeneralRules {
         self.maximum_cheer_rate
     }
 
-    pub(crate) fn ai_hate_delays(&self) -> &[i32] {
+    pub fn ai_hate_delays(&self) -> &[i32] {
         &self.ai_hate_delays
     }
 
-    pub(crate) fn cheer_sound(&self) -> Option<&str> {
+    pub fn cheer_sound(&self) -> Option<&str> {
         self.cheer_sound.as_deref()
     }
 
@@ -2701,7 +2709,7 @@ impl GeneralRules {
 
     /// Script16's FLD/FMUL900/ftol at6ECD46..6ECD57. Reuse the common,
     /// deterministic rules-minute converter rather than host float math.
-    pub(crate) fn patrol_scan_frames(&self) -> i32 {
+    pub fn patrol_scan_frames(&self) -> i32 {
         native_minutes_to_frames(f64::from_bits(self.patrol_scan_minutes.bits()))
     }
 
@@ -2713,7 +2721,7 @@ impl GeneralRules {
     }
 
     /// `[AudioVisual] GateUp` (`up`) or `GateDown`.
-    pub(crate) fn gate_sound(&self, up: bool) -> Option<&str> {
+    pub fn gate_sound(&self, up: bool) -> Option<&str> {
         self.gate_sounds[usize::from(up)].as_deref()
     }
 
@@ -2724,7 +2732,7 @@ impl GeneralRules {
             .and_then(Option::as_deref)
     }
 
-    pub(super) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let defaults = Self::default();
         // Separate ReadJumpjetControls674467..67447E, no General gate.
         let display_cruise_height = ini
@@ -3490,6 +3498,7 @@ impl GeneralRules {
             maximum_queued_objects: general.read_int("MaximumQueuedObjects", 5),
             building_production_queue: general.read_bool("BuildingProductionQueue", false),
             collapse_isolated_fences: general.read_bool("CollapseIsolatedFences", true),
+            collapse_detached_bridges: general.read_bool("CollapseDetachedBridges", true),
             pause_uncaptured_tech_anims: general.read_bool("PauseUncapturedTechAnims", true),
             stop_sold_gattling_sound: general.read_bool("StopSoldGattlingSound", true),
             alternate_single_burst_unit_sides: general

@@ -32,6 +32,7 @@ mod anim_translucency_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]
 mod bridge_shadow_gpu_tests;
 mod build_instances;
+mod building_anim_depth;
 #[cfg(all(test, tests_app_presentation_render))]
 mod building_bracket_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]

@@ -205,7 +205,11 @@ Each crate's test modules belong to groups. A group is a `tests-<group>` feature
 and, under `[package.metadata.test-groups]` in the crate's Cargo.toml
 (`src/Cargo.toml` for the engine), the module path prefixes it owns; the longest
 prefix that starts a module's path owns it. The tools find the crates from the
-workspace: every member whose manifest has that table, the client last. A test module is declared
+workspace: every member whose manifest has that table, the client last. A group
+listed under `[package.metadata.test-groups-follow]` holds tests of another crate's
+code (core's `rules-in-core` and `map-in-core`, the rules' and maps' tests that need
+the engine), and the fast PR gate runs it whenever it runs a group of that crate. A
+test module is declared
 `#[cfg(all(test, tests_<group>))]`. The crate's build script
 (`src/test_group_cfgs.rs`) switches every group on, so `cargo test`, a
 `--workspace` run, the Test workflow and the Release test job compile and run

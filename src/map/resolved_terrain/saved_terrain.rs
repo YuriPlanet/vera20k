@@ -47,21 +47,6 @@ pub struct SavedCellLandValues {
     cells: Vec<Option<u8>>,
 }
 
-impl SavedCellLandValues {
-    pub(crate) fn allocated_cells(&self) -> impl Iterator<Item = (u16, u16)> + '_ {
-        self.cells
-            .iter()
-            .enumerate()
-            .filter(|(_, cell)| cell.is_some())
-            .map(|(index, _)| {
-                (
-                    (index % usize::from(self.width)) as u16,
-                    (index / usize::from(self.width)) as u16,
-                )
-            })
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum SavedTerrainError {
     #[error("saved terrain has no captured live Cell Land values")]
@@ -185,7 +170,7 @@ impl SavedTerrainTemplate {
         (self.width, self.height)
     }
 
-    pub(crate) fn tube(&self, id: TubeId) -> Option<&TubeFact> {
+    pub fn tube(&self, id: TubeId) -> Option<&TubeFact> {
         self.tube_facts.get(id.as_usize())
     }
 
@@ -290,7 +275,7 @@ impl SavedTerrainTemplate {
     /// Restore values before the simulation reapplies dynamic Cell bodies.
     /// The caller supplies its detached Resize dummy. No IDs, RNG, native
     /// constructors, or resident selector decisions occur at this boundary.
-    pub(crate) fn restore_values(
+    pub fn restore_values(
         self,
         shared_cell_dummy: SharedCellDummy,
     ) -> Result<ResolvedTerrainGrid, SavedTerrainError> {
@@ -306,6 +291,8 @@ impl SavedTerrainTemplate {
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy,
             mutation_epoch: 0,
+            track_recalc_clean: super::TrackRecalcClean::default(),
+            zone_types_cleared_by_user_load: false,
             native_allocated: self.native_allocated.map(Into::into),
             radar_color_valid: self.radar_color_valid.into(),
             damaged_radar_metadata: damaged_radar_metadata.into(),
@@ -368,7 +355,7 @@ impl ResolvedTerrainGrid {
     /// Final Cell value publication for user file loads, after ordinary cache
     /// reconstruction. CellLoad483A12 clears+4C, and483BE0 erases crate fields
     /// without Recalc. Map+68's saved classes/IDs/rows remain a separate owner.
-    pub(crate) fn restore_user_loaded_land(
+    pub fn restore_user_loaded_land(
         &mut self,
         saved: &SavedCellLandValues,
     ) -> Result<(), SavedTerrainError> {
@@ -403,7 +390,17 @@ impl ResolvedTerrainGrid {
                 || cell.overlay_blocks;
             cell.zone_type = zone_class::GROUND;
         }
+        self.cells.refresh_hot();
+        self.zone_types_cleared_by_user_load = true;
         Ok(())
+    }
+
+    /// Whether [`Self::restore_user_loaded_land`] cleared `Cell+0x4C`
+    /// (`zone_type`) to `zone_class::GROUND`, leaving `ZoneGrid`'s retained
+    /// `Map+0x68` movement classes as the authoritative owner for untouched
+    /// cells.
+    pub fn zone_types_cleared_by_user_load(&self) -> bool {
+        self.zone_types_cleared_by_user_load
     }
 
     /// Derived asset/catalog binding shared by fresh construction and saved
@@ -463,6 +460,7 @@ impl ResolvedTerrainGrid {
             self.deformation_catalog = None;
             self.ice_catalog = None;
             self.bridge_recalc_catalog = None;
+            self.track_recalc_clean.clear();
             return;
         }
         self.native_tmp_draw_heights = load_native_tmp_draw_heights(theater, assets).into();
@@ -483,6 +481,7 @@ impl ResolvedTerrainGrid {
             }
             _ => None,
         };
+        self.track_recalc_clean.clear();
     }
 
     /// Rebind a successfully adopted candidate to the retained process table.

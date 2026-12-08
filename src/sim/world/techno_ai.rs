@@ -45,8 +45,8 @@ use common_body::techno_common_steps;
 use common_body::unit_techno_bracket;
 pub(super) use common_body::{
     allied_target_drops, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
-    house_heal_frame, house_heals, illegal_target_drop_frame, off_mission_clear_drops, stage_step,
-    target_reach_acts,
+    house_heal_frame, house_heals, illegal_target_drop_frame, illegal_target_drops,
+    off_mission_clear_drops, stage_step, target_reach_acts,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
@@ -55,6 +55,8 @@ mod target_scan;
 pub(crate) use mission_handlers::dispatch_foot_mission;
 pub(crate) use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
+pub(in crate::sim::world) use mission_handlers::SteadyHandler;
+pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub(crate) use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
@@ -64,6 +66,9 @@ pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
 pub(crate) use target_scan::scan as retaliate_and_scan;
+pub(super) use target_scan::{
+    PassiveScanWorld, commit_empty_passive_scan, passive_scan_finds_nothing,
+};
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
 use target_scan::{can_acquire_target, passive_acquire_step};
@@ -914,20 +919,30 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        let mut outcome = ObjectAiOutcome::visited();
-        let kind = classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            id,
+        #[cfg(feature = "unit-ai-split")]
+        let _visit_guard = crate::sim::world::unit_ai_profile::Guard::new(
+            crate::sim::world::unit_ai_profile::VISIT,
         );
+        let mut outcome = ObjectAiOutcome::visited();
+        let kind = {
+            #[cfg(feature = "unit-ai-split")]
+            let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
+                crate::sim::world::unit_ai_profile::CLASSIFY,
+            );
+            classify_object(
+                &self.substrate.logic,
+                &self.substrate.entities,
+                &self.substrate.anims,
+                &self.substrate.voxel_anims,
+                &self.substrate.spotlights,
+                &self.substrate.particle_systems,
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+                id,
+            )
+        };
         // These kinds' whole turn is this dispatch.
         let _area = {
             use crate::sim::frame_profile::{area, phase};
@@ -1449,27 +1464,62 @@ fn techno_ai_shell(
     // `TechnoClass_AI @ 0x6F9E50+0x5 -> TechnoExt::OnEarlyUpdate ->
     // ApplyMindControlRangeLimit`, after the leaf's own steps and before the
     // common Techno body's estimated-health recover.
+    // Its shield, passenger and death steps below act only on an object with
+    // a shield, a type that deletes passengers or a type with AutoDeath. One
+    // read says which, as each step's own read would: the shield update
+    // changes no type, and the death step's answer is read again after a
+    // passenger deletion, which can.
+    let (shielded, deletes_passengers, mut auto_dies) =
+        sim.substrate
+            .entities
+            .get(id)
+            .map_or((false, false, false), |entity| {
+                let object = sim.interner.object_type(entity.type_ref(), rules);
+                (
+                    entity.shield().is_some(),
+                    object.is_some_and(|object| object.phobos_passenger_deletion().is_some()),
+                    object.is_some_and(|object| object.phobos_auto_death().behavior.is_some()),
+                )
+            });
     // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
     // death returns. A thawed object can reach it with an erase head.
-    crate::sim::shield::tick(
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.power_states,
-        sim.session.binary_frame(),
-        id,
-        rules,
-    );
+    if shielded {
+        crate::sim::shield::tick(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
+    }
     // Phobos `TechnoExt::OnEarlyUpdate -> EatPassengers`
     // (`Ext/Techno/Body.Update.cpp:261`), after the shield update and before
-    // the mind-control range limit.
-    crate::sim::passenger_deletion::eat_passengers(sim, rules, id, &mut ctx.effects);
+    // the mind-control range limit. A deletion's notes apply at once, where
+    // native's call ends.
+    if deletes_passengers {
+        sim.eat_passengers(rules, id, &mut ctx.effects);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        // A deletion's kill raises the module FatalDamage event, whose
+        // trigger can convert this transport to or from an AutoDeath type.
+        auto_dies = sim.substrate.entities.get(id).is_some_and(|entity| {
+            sim.interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.phobos_auto_death().behavior.is_some())
+        });
+    }
     #[cfg(feature = "phobos")]
     sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
     // Phobos `TechnoExt::OnEarlyUpdate` (`Ext/Techno/Body.Update.cpp:26-29`):
     // `CheckDeathConditions` runs after the mind-control range limit; a true
-    // answer aborts the visit before `ApplyInterceptor`.
-    if sim.check_auto_death(id, rules, &mut ctx.effects) {
-        return;
+    // answer aborts the visit before `ApplyInterceptor`, once its `KillSelf`
+    // notes have applied.
+    if auto_dies {
+        let died = sim.check_auto_death(id, rules);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        if died {
+            return;
+        }
     }
     // Techno6F9F6E..9F precedes veterancy promotion, missions and acquisition for every
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf

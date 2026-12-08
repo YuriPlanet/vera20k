@@ -10,26 +10,26 @@ use crate::rules::object_image::ImageTheater;
 pub const VERA_THEATER_KEYS: &[&str] = &["PictureFileName"];
 
 /// Static definition for a theater.
-pub(crate) struct TheaterDef {
+pub struct TheaterDef {
     /// Theater control-file name. `Read_Theater_TileSets_INI` (`0x00545150`)
     /// appends the INI suffix to it (`IniRoots::theater_ini`).
-    pub(crate) control_name: &'static str,
+    pub control_name: &'static str,
     /// The radar's terrain brightness, `+0x58` of the TheaterType records at
     /// `0x007E1B78 + index*0x70` that `CellClass::GetRadarColor` reads: 0.8
     /// for Snow and 1.0 for every other theater.
     radar_brightness: f32,
     /// File extension for TMP files (e.g., "tem" for temperate).
-    pub(crate) extension: &'static str,
+    pub extension: &'static str,
     /// Exact isometric, unit, and theater/ore palette filenames.
-    pub(crate) iso_palette_name: &'static str,
-    pub(crate) unit_palette_name: &'static str,
-    pub(crate) theater_palette_name: &'static str,
+    pub iso_palette_name: &'static str,
+    pub unit_palette_name: &'static str,
+    pub theater_palette_name: &'static str,
     /// Theater-specific MIX archives in retail construction order.
-    pub(crate) mix_archives: &'static [&'static str],
+    pub mix_archives: &'static [&'static str],
 }
 
 /// All active Yuri's Revenge theater definitions.
-pub(crate) const THEATER_DEFS: &[(&str, TheaterDef)] = &[
+pub const THEATER_DEFS: &[(&str, TheaterDef)] = &[
     (
         "TEMPERATE",
         TheaterDef {
@@ -132,7 +132,7 @@ pub fn theater_radar_brightness(name: &str) -> f32 {
 /// Look up the theater definition for a theater name (e.g., "TEMPERATE"):
 /// the definition of the theater `FindTheater @ 0x0048DBE0`
 /// ([`ImageTheater::from_name`]) finds for it, `None` when it finds none.
-pub(crate) fn theater_def(name: &str) -> Option<&'static TheaterDef> {
+pub fn theater_def(name: &str) -> Option<&'static TheaterDef> {
     let theater = ImageTheater::from_name(name);
     THEATER_DEFS
         .iter()
@@ -144,7 +144,7 @@ pub(crate) fn theater_def(name: &str) -> Option<&'static TheaterDef> {
 /// selected INI roots name (`IniRoots::theater_ini`), else the stock
 /// `%sMD.INI` name. VERA: falling back keeps a game folder that loaded the
 /// stock INI before a suffix was selected loading.
-pub(crate) fn theater_ini_name(asset_manager: &AssetManager, control_name: &str) -> String {
+pub fn theater_ini_name(asset_manager: &AssetManager, control_name: &str) -> String {
     let selected = asset_manager.ini_roots().theater_ini(control_name);
     if asset_manager.installed_file(&selected).is_some() {
         return selected;

@@ -86,7 +86,7 @@ impl PlacementPreviewGlobals {
         }
     }
 
-    pub(crate) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         let section = ini.section_or_empty("AudioVisual");
         Self {
             enabled: section.read_bool("PlacementPreview", false),

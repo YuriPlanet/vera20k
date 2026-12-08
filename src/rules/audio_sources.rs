@@ -97,10 +97,10 @@ impl AudioDefinitions {
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {
     use super::*;
-    use crate::map::source::test_support::TestDirectory;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::process_owner::NativeRulesProcessOwner;
     use crate::rules::sound_ini::EvaSide;
+    use crate::test_fixture::TestDirectory;
     use crate::util::sha256::sha256_hex;
 
     #[test]

@@ -89,8 +89,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     (
         "sim/combat/parallel_fire.rs",
         1,
-        "detached: Phase 3 post-movement firing/facing/action/sleep evaluation wraps \
-         every task in `detached_stamps` and defers any task that stamped",
+        "detached: fused Phase 2 post-movement cadence/sound and Phase 3 firing/facing/\
+         action/sleep evaluation wraps every task in `detached`/`detached_stamps` and \
+         defers any task that stamped",
     ),
     (
         "sim/entity_store.rs",
@@ -112,10 +113,16 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     ("sim/mod.rs", 1, "declares the `parallel` module"),
     (
+        "sim/movement/foot_approach.rs",
+        1,
+        "detached: parallel `ApproachBatch` ring-search precompute wraps every task \
+         in `detached_stamps` and drops any task that stamped",
+    ),
+    (
         "sim/movement/parallel_pass.rs",
-        2,
+        1,
         "detached: movement compute wraps every task in `detached_stamps` and defers \
-         any task that stamped; post-movement cadence/sound evaluation runs inside `detached`",
+         any task that stamped",
     ),
     (
         "sim/movement/path_batch.rs",
@@ -126,7 +133,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/parallel.rs",
-        13,
+        16,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
     (
@@ -168,6 +175,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: a VERA commander's witness walk and the sight \
          index a pass's deaths share read each object's owner, life, limbo, \
          its type's Sight and its position",
+    ),
+    (
+        "sim/vera_commander/view.rs",
+        1,
+        "never looks a cell up: the parallel non-owner visibility scan reads \
+         each entity's owner, position, profile, fog, and alliances without \
+         calling `NativeCellQuery`",
     ),
     (
         "sim/vision/planes.rs",
@@ -406,6 +420,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded bombs before play",
     ),
     (
+        "sim/game_entity/legacy_slave_wire.rs",
+        6,
+        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded managers before play",
+    ),
+    (
         "sim/intern.rs",
         2,
         "a process-unique serial per interner, never hashed or saved",
@@ -450,10 +469,27 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
+        6,
+        "a path batch's generation-stamped lock-free facts table, each entry kept once \
+         and read by every worker; reset in O(1) each batch, never saved or hashed",
+    ),
+    (
+        "sim/world/hash_profile.rs",
+        6,
+        "the opt-in `unit-ai-split` benchmark counters for `fold_state`, read only by \
+         `sim-bench`; wall time that no simulation state reads",
+    ),
+    (
+        "sim/world/per_cell_profile.rs",
         10,
-        "a path batch's facts table, each entry kept once and read by every worker, \
-         with its kept-entry marks and their words' marks; emptied each batch, never \
-         saved or hashed",
+        "the opt-in `unit-ai-split` benchmark counters for `per_cell_process`, read \
+         only by `sim-bench`; wall time and call counts that no simulation state reads",
+    ),
+    (
+        "sim/world/unit_ai_profile.rs",
+        6,
+        "the opt-in `unit-ai-split` benchmark counters for per-object AI visits, read \
+         only by `sim-bench`; wall time that no simulation state reads",
     ),
 ];
 
@@ -524,11 +560,6 @@ const DEREF_TYPES: &[(&str, &str, &str)] = &[
         "HumanPlayerClients",
         "sim/world/shroud_refresh.rs",
         "no client, one or a shared list, read as one slice of clients",
-    ),
-    (
-        "Forked",
-        "util/forked.rs",
-        "a copy-on-write world field: `deref_mut` notes the write and gives a fork its own copy",
     ),
     (
         "ModFolder",

@@ -1,0 +1,350 @@
+//! The tests of `rules::weapon_type` that run against the engine (moved from
+//! its inline `tests` module, which the rules crate cannot build).
+
+use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::IniSection;
+use crate::rules::weapon_type::*;
+
+fn laser_corpus() -> &'static serde_json::Value {
+    crate::test_fixture::json("tools/rules_oracle/weapon_laser.json")
+}
+
+fn laser_state(weapon: &WeaponType) -> serde_json::Value {
+    serde_json::json!({
+        "is_laser": weapon.is_laser,
+        "is_house_color": weapon.is_house_color,
+        "is_big_laser": weapon.is_big_laser,
+        "duration": weapon.laser_duration,
+        "inner": weapon.laser_inner_color,
+        "outer": weapon.laser_outer_color,
+        "spread": weapon.laser_outer_spread,
+    })
+}
+
+fn cached_laser_sections(sections: &serde_json::Value) -> IniFile {
+    let mut ini = IniFile::empty();
+    for (name, keys) in sections.as_object().unwrap() {
+        let mut section = IniSection::new(name.clone());
+        for (key, value) in keys.as_object().unwrap() {
+            section.set(key, value.as_str().unwrap());
+        }
+        ini.replace_first_section(section);
+    }
+    ini
+}
+
+#[test]
+fn laser_constructor_and_signed_duration_match_original_reader() {
+    let native = laser_corpus();
+    let controls = &native["controls"];
+    let defaults = WeaponType::from_ini_section("LaserProbe", IniSection::empty());
+    assert_eq!(laser_state(&defaults), controls["constructor"]);
+    let rows = controls["duration_controls"].as_array().unwrap();
+    assert_eq!(rows.len(), 24);
+    for row in rows {
+        let ini = cached_laser_sections(&row["sections"]);
+        let weapon = WeaponType::from_ini_section("LaserProbe", ini.section("LaserProbe").unwrap());
+        assert_eq!(laser_state(&weapon), row["state"], "{}", row["raw"]);
+    }
+}
+
+#[test]
+fn retained_laser_fields_participate_in_configuration_identity() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+
+    let common = RulesLayerStack::new(IniFile::from_str(
+        "[LaserProbe]\nIsLaser=junk\nIsHouseColor=junk\nIsBigLaser=junk\n",
+    ));
+    let mut identities = Vec::new();
+    for initial in ["yes", "no"] {
+        let first = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[BuildingTypes]\n0=Tower\n[Tower]\nPrimary=LaserProbe\n\
+             [LaserProbe]\nIsLaser={initial}\nIsHouseColor={initial}\nIsBigLaser={initial}\n",
+        )))
+        .process()
+        .unwrap();
+        let (_, trace) = first.into_ini_and_native_type_construction_trace();
+        let processed = common
+            .process_with_fixed_art_and_registry_state(
+                &IniFile::empty(),
+                trace.into_registry_state_discarding_events(),
+            )
+            .unwrap();
+        let rules = RuleSet::from_processed_rules(&processed).unwrap();
+        assert_eq!(
+            rules.weapon("LaserProbe").unwrap().is_laser,
+            initial == "yes"
+        );
+        identities.push((rules.source_ini_hash(), rules.simulation_config_hash()));
+    }
+    assert_eq!(
+        identities[0].0, identities[1].0,
+        "same current rules source"
+    );
+    assert_ne!(
+        identities[0].1, identities[1].1,
+        "different retained laser admission"
+    );
+}
+
+/// Phobos `WeaponTypeExt` AttachEffect gates: the constructor's empty
+/// lists and false switches, then every key through the production reader.
+#[test]
+fn attach_effect_gate_keys_read_with_their_defaults() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=Plain\nSecondary=Gated\n\
+         [Plain]\nDamage=1\n\
+         [Gated]\nDamage=1\nAttachEffect.RequiredTypes=AE1,AE2\n\
+         AttachEffect.DisallowedTypes=AE3\n\
+         AttachEffect.RequiredGroups=tag\nAttachEffect.DisallowedGroups=bad\n\
+         AttachEffect.RequiredMinCounts=2,3\nAttachEffect.RequiredMaxCounts=4\n\
+         AttachEffect.DisallowedMinCounts=1\nAttachEffect.DisallowedMaxCounts=5,6\n\
+         AttachEffect.CheckOnFirer=yes\nAttachEffect.IgnoreFromSameSource=yes\n\
+         AttachEffect.Required.Any=yes\nAttachEffect.Required.Houses=enemies\n\
+         AttachEffect.Disallowed.Any=no\nAttachEffect.Disallowed.Houses=allies\n\
+         AttachEffect.SameSourceOnly=yes\n\
+         AttachEffect.AttachTypes=A1,A2\nAttachEffect.RemoveTypes=R1\n\
+         AttachEffect.RemoveGroups=tagged\n\
+         AttachEffect.DurationOverrides=5\nAttachEffect.InitialDelays=6\n\
+         AttachEffect.CumulativeSourceMaxCount=3\n\
+         AttachEffect.CumulativeRefreshAll=yes\n\
+         AttachEffect.CumulativeRefreshAll.OnAttach=yes\n\
+         AttachEffect.CumulativeRefreshSameSourceOnly=no\n\
+         AttachEffect.ReplaceLongerDuration=yes\n\
+         AttachEffect.CumulativeRemoveMinCounts=1\n\
+         AttachEffect.CumulativeRemoveMaxCounts=2\n\
+         [AttachEffectTypes]\n0=AE1\n1=AE2\n2=AE3\n\
+         [AE1]\n[AE2]\n[AE3]\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[Gated]\nAttachEffect.RequiredGroups=other\n"),
+    );
+    let rules = RuleSet::from_rules_layers(&layers).unwrap();
+    let plain = rules.weapon("Plain").unwrap();
+    assert!(!plain.has_attach_effect_gates());
+    assert!(plain.attach_effect_required_types.is_empty());
+    assert!(plain.attach_effect_disallowed_types.is_empty());
+    assert!(plain.attach_effect_required_groups.is_empty());
+    assert!(plain.attach_effect_disallowed_groups.is_empty());
+    assert!(plain.attach_effect_required_min_counts.is_empty());
+    assert!(plain.attach_effect_required_max_counts.is_empty());
+    assert!(plain.attach_effect_disallowed_min_counts.is_empty());
+    assert!(plain.attach_effect_disallowed_max_counts.is_empty());
+    assert!(!plain.attach_effect_check_on_firer);
+    assert!(!plain.attach_effect_ignore_from_same_source);
+    // `AEAttachInfoTypeClass`'s `requireAll = !Any` defaults.
+    assert!(!plain.attach_effect_required_any);
+    assert!(plain.attach_effect_disallowed_any);
+    assert_eq!(
+        plain.attach_effect_required_houses,
+        crate::rules::phobos_shields::AffectedHouse::ALL
+    );
+    assert_eq!(
+        plain.attach_effect_disallowed_houses,
+        crate::rules::phobos_shields::AffectedHouse::ALL
+    );
+    assert!(!plain.attach_effect_same_source_only);
+    assert!(plain.attach_effect.is_empty());
+    assert_eq!(plain.attach_effect.cumulative_source_max_count, -1);
+    assert!(!plain.attach_effect.cumulative_refresh_all);
+    assert!(!plain.attach_effect.cumulative_refresh_all_on_attach);
+    assert!(plain.attach_effect.cumulative_refresh_same_source_only);
+    assert_eq!(plain.attach_effect.replace_longer_duration, None);
+
+    let gated = rules.weapon("Gated").unwrap();
+    assert!(gated.has_attach_effect_gates());
+    assert_eq!(gated.attach_effect_required_types, vec!["AE1", "AE2"]);
+    assert_eq!(gated.attach_effect_disallowed_types, vec!["AE3"]);
+    assert_eq!(
+        gated.attach_effect_required_groups,
+        vec!["other"],
+        "the later pass replaces the list"
+    );
+    assert_eq!(gated.attach_effect_disallowed_groups, vec!["bad"]);
+    assert_eq!(gated.attach_effect_required_min_counts, vec![2, 3]);
+    assert_eq!(gated.attach_effect_required_max_counts, vec![4]);
+    assert_eq!(gated.attach_effect_disallowed_min_counts, vec![1]);
+    assert_eq!(gated.attach_effect_disallowed_max_counts, vec![5, 6]);
+    assert!(gated.attach_effect_check_on_firer);
+    assert!(gated.attach_effect_ignore_from_same_source);
+    assert!(gated.attach_effect_required_any);
+    assert!(!gated.attach_effect_disallowed_any);
+    assert!(
+        gated
+            .attach_effect_required_houses
+            .contains(crate::rules::phobos_shields::AffectedHouse::ENEMIES)
+    );
+    assert!(
+        gated
+            .attach_effect_disallowed_houses
+            .contains(crate::rules::phobos_shields::AffectedHouse::ALLIES)
+    );
+    assert!(gated.attach_effect_same_source_only);
+    assert_eq!(gated.attach_effect.attach_types, vec!["A1", "A2"]);
+    assert_eq!(gated.attach_effect.remove_types, vec!["R1"]);
+    assert_eq!(gated.attach_effect.remove_groups, vec!["tagged"]);
+    assert_eq!(gated.attach_effect.duration_overrides, vec![5]);
+    assert_eq!(gated.attach_effect.initial_delays, vec![6]);
+    assert_eq!(gated.attach_effect.cumulative_source_max_count, 3);
+    assert!(gated.attach_effect.cumulative_refresh_all);
+    assert!(gated.attach_effect.cumulative_refresh_all_on_attach);
+    assert!(!gated.attach_effect.cumulative_refresh_same_source_only);
+    assert_eq!(gated.attach_effect.replace_longer_duration, Some(true));
+    assert_eq!(gated.attach_effect.cumulative_remove_min_counts, vec![1]);
+    assert_eq!(gated.attach_effect.cumulative_remove_max_counts, vec![2]);
+}
+
+#[test]
+fn test_parse_weapon() {
+    // Damage, Speed, Range, Projectile and Warhead come from the ordered
+    // Rules owner. A nonzero ROT keeps the ballistic postpass off
+    // ReadSpeed's value.
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nPrimary=105mm\n\
+         [105mm]\nDamage=65\nROF=50\nRange=5.75\nSpeed=40\n\
+         Projectile=InvisibleLow\nWarhead=AP\n\
+         [InvisibleLow]\nROT=1\n",
+    ))
+    .unwrap();
+    let weapon = rules.weapon("105mm").unwrap();
+
+    assert_eq!(weapon.id, "105mm");
+    assert_eq!(weapon.damage, 65);
+    assert_eq!(weapon.range_leptons, 1472, "5.75 cells * 256");
+    assert_eq!(weapon.rof, 50);
+    assert_eq!(weapon.speed, 102);
+    assert_eq!(weapon.projectile, Some("InvisibleLow".to_string()));
+    assert_eq!(weapon.warhead, Some("AP".to_string()));
+}
+
+#[test]
+fn test_weapon_defaults() {
+    let ini: IniFile = IniFile::from_str("[Empty]\nFixtureOnly=1\n");
+    let section: &IniSection = ini.section("Empty").unwrap();
+    let weapon: WeaponType = WeaponType::from_ini_section("Empty", section);
+
+    assert_eq!(weapon.damage, 0);
+    assert_eq!(weapon.range_leptons, 0);
+    assert_eq!(weapon.rof, 0);
+    assert_eq!(weapon.projectile, None);
+    assert_eq!(weapon.warhead, None);
+    // New fields should all default correctly
+    assert_eq!(weapon.ambient_damage, 0);
+    assert_eq!(weapon.laser_duration, 10);
+    assert_eq!(weapon.rad_level, 0);
+    assert!(!weapon.is_sonic);
+    assert!(!weapon.is_laser);
+    assert!(!weapon.is_electric_bolt);
+    assert!(!weapon.distributed_weapon_fire);
+    assert!(!weapon.disguise_fire_only);
+    assert!(weapon.anim.is_empty());
+    assert_eq!(weapon.laser_inner_color, [0, 0, 0]);
+    assert!(weapon.decloak_to_fire, "native omitted-key default is yes");
+}
+
+#[test]
+fn assault_anim_keeps_current_on_empty_and_uses_the_native_factory() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=KEEP_MISSING\n1=KEEP_EMPTY\n2=CLEAR\n3=CREATE\n\
+         [KEEP_MISSING]\nPrimary=KeepMissing\n[KEEP_EMPTY]\nPrimary=KeepEmpty\n\
+         [CLEAR]\nPrimary=Clear\n[CREATE]\nPrimary=Create\n\
+         [KeepMissing]\nDamage=1\nAssaultAnim=UCFLASH\n\
+         [KeepEmpty]\nDamage=1\nAssaultAnim=UCFLASH\n\
+         [Clear]\nDamage=1\nAssaultAnim=UCFLASH\n\
+         [Create]\nDamage=1\nAssaultAnim=UCFLASH\n",
+    ));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str(
+            "[KEEP_MISSING]\nSecondary=KeepMissing\n\
+             [KeepMissing]\nDamage=1\n\
+             [KeepEmpty]\nAssaultAnim=\n\
+             [Clear]\nAssaultAnim=none\n\
+             [Create]\nAssaultAnim=LateAnim\n",
+        ),
+    );
+    let processed = layers.process().unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+
+    assert_eq!(
+        rules.weapon("KeepMissing").unwrap().assault_anim.as_deref(),
+        Some("UCFLASH"),
+        "a later missing key retains the current animation"
+    );
+    assert_eq!(
+        rules.weapon("KeepEmpty").unwrap().assault_anim.as_deref(),
+        Some("UCFLASH"),
+        "an empty ReadString result retains the current animation"
+    );
+    assert_eq!(rules.weapon("Clear").unwrap().assault_anim, None);
+    assert_eq!(
+        rules.weapon("Create").unwrap().assault_anim.as_deref(),
+        Some("LateAnim"),
+        "the native factory allocates an unknown nonempty name"
+    );
+}
+
+#[test]
+fn weapon_fire_flags_keep_read_bool_defaults_across_rules_passes() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=Probe\nSecondary=Defaults\n\
+         [Probe]\nDistributedWeaponFire=yes\nDisguiseFireOnly=yes\n\
+         [Defaults]\nDamage=1\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[Probe]\nDistributedWeaponFire=on\nDisguiseFireOnly=no\n"),
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[Probe]\nDisguiseFireOnly=on\n"),
+    );
+
+    let rules = RuleSet::from_rules_layers(&layers).unwrap();
+    let probe = rules.weapon("Probe").unwrap();
+    assert!(
+        probe.distributed_weapon_fire,
+        "invalid 'on' keeps the current true value"
+    );
+    assert!(
+        !probe.disguise_fire_only,
+        "valid no followed by invalid 'on' keeps the current false value"
+    );
+    let defaults = rules.weapon("Defaults").unwrap();
+    assert!(!defaults.distributed_weapon_fire);
+    assert!(!defaults.disguise_fire_only);
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn weapon_fire_flags_retail_battle_defaults_and_map_overrides() {
+    let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    for id in ["105mm", "MirageGun", "MirageGunE"] {
+        let weapon = stock.rules.weapon(id).expect("stock WeaponType");
+        assert!(!weapon.distributed_weapon_fire, "{id}");
+        assert!(!weapon.disguise_fire_only, "{id}");
+    }
+
+    let patch = IniFile::from_str("[105mm]\nDistributedWeaponFire=yes\nDisguiseFireOnly=yes\n");
+    let Some(patched) =
+        crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
+    else {
+        return;
+    };
+    let weapon = patched.rules.weapon("105mm").unwrap();
+    assert!(weapon.distributed_weapon_fire);
+    assert!(weapon.disguise_fire_only);
+}

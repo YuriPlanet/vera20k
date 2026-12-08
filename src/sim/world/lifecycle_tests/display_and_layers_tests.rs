@@ -19,7 +19,7 @@ use crate::sim::world::sim_state_access::retain_process_state_for_load;
 #[test]
 fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(1, 1, Vec::new()));
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(1, 1, Vec::new()));
     sim.map
         .resolved_terrain
         .as_ref()
@@ -157,7 +157,7 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
 
         let map_terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
         // In-scenario load reconstructs Scenario RNG from Seed0.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly terrain landing", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         retain_process_state_for_load(
@@ -169,7 +169,7 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
             &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
-        *restored.map.resolved_terrain = Some(map_terrain);
+        restored.map.resolved_terrain = Some(map_terrain);
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash());
         let mut landed = false;
@@ -371,7 +371,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
         let mut sim = Simulation::new();
         // Native Scenario Load reseeds Random(0). These display operations
         // consume no Scenario draws, so the complete saved hash can match.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         for (index, actor) in actors.iter().enumerate() {
             let id = sim.substrate.allocate_stable_id();
             assert_eq!(id, index as u64 + 1);

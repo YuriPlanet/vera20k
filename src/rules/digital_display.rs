@@ -338,7 +338,7 @@ impl DigitalDisplayTypeCatalog {
         &self.types
     }
 
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
 
@@ -356,7 +356,7 @@ impl DigitalDisplayTypeCatalog {
 
     /// Read one reached Rules pass: the pass's `[DigitalDisplayTypes]` list
     /// appends entries, then every retained entry re-reads its own section.
-    pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
+    pub fn apply_pass(&mut self, pass: &IniFile) {
         crate::rules::phobos_switch::phobos_read(|| {
             if let Some(list) = pass.section("DigitalDisplayTypes") {
                 // Phobos Enumerable::LoadFromINIList reads each physical key
@@ -499,7 +499,7 @@ impl DigitalDisplayGlobals {
     /// `RulesExt::LoadFromINIFile` follows `[AudioVisual]`; the four lists are
     /// `ValueableVector<DigitalDisplayTypeClass*>` and the disguise default is
     /// `Valueable<bool>`.
-    pub(crate) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         crate::rules::phobos_switch::phobos_read(|| {
             let section = ini.section_or_empty("AudioVisual");
             // Phobos `Parser<T>::Parse` skips leading spaces after each comma.

@@ -32,7 +32,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::particle_rng;
 use crate::sim::world::unlimbo_particle_alpha_shape;
-use crate::util::forked::Forked;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
@@ -970,10 +969,9 @@ struct PresentedSystems {
     /// The unique id (AbstractClass+10) the next one takes: a particle's
     /// state-AI cadence reads its parity (`system_ai::state_advance_due`).
     next_unique_id: i32,
-    /// The stream their draws take in place of Scenario's, held as Scenario's
-    /// is, so the Smoke AI, which takes its stream for writing only on the
-    /// frames it draws, takes either ([`ParticleSystemStore::system_and_rng_mut`]).
-    rng: Forked<SimRng>,
+    /// The stream their draws take in place of Scenario's
+    /// ([`ParticleSystemStore::system_and_rng_mut`]).
+    rng: SimRng,
     /// The damage smoke each owner has, by owner: the presentation's side of
     /// `TechnoClass+0x310` (`crate::sim::particles::spawn::maintain_damage_smoke_after_receive`).
     /// Like that slot, which the smoke's own Limbo clears, it names the smoke
@@ -999,7 +997,7 @@ impl Default for PresentedSystems {
             systems: BTreeMap::new(),
             next_id: PRESENTED_ID_BASE,
             next_unique_id: 1,
-            rng: Forked::new(SimRng::new(PRESENTED_RNG_SEED)),
+            rng: SimRng::new(PRESENTED_RNG_SEED),
             damage_smoke: BTreeMap::new(),
             damage_smoke_owners: BTreeMap::new(),
             names: BTreeSet::new(),
@@ -1738,7 +1736,7 @@ mod tests {
             sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
-        *sim.scenario_rng = crate::sim::rng::SimRng::with_next_draws_for_test(&[0, 0, 0x8000_0000]);
+        sim.scenario_rng = crate::sim::rng::SimRng::with_next_draws_for_test(&[0, 0, 0x8000_0000]);
         sim.session.set_binary_frame_for_test(0);
 
         let _ = gas::tick_particle(

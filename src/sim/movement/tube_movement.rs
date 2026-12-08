@@ -721,7 +721,7 @@ fn infantry_tube_exit_admission(
         object_placement_scope_depth,
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
-        &substrate.entities,
+        &substrate.entities, &substrate.slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1434,7 +1434,7 @@ mod tests {
             target: spot,
         });
         sim.substrate.entities.insert(entity);
-        *sim.map.resolved_terrain = Some(terrain);
+        sim.map.resolved_terrain = Some(terrain);
         (sim, rules)
     }
 
@@ -1691,7 +1691,7 @@ mod tests {
         locomotor.store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(rx, 0, 0)));
         locomotor.store_track_valid(TrackFamily::Drive, true);
         sim.substrate.entities.insert(vehicle);
-        *sim.map.resolved_terrain = Some(terrain);
+        sim.map.resolved_terrain = Some(terrain);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         sim.add_entity_occupancy(1);
         assert!(

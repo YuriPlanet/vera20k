@@ -4820,7 +4820,7 @@ mod vision_tests {
         let intel=InitialMapIntel::from_loaded_map(&sim,&rules,&map);
         assert!(intel.buildings.is_empty());
         let known_ore=intel.ore.clone();
-        *sim.initial_map_intel=Some(std::sync::Arc::new(intel));
+        sim.initial_map_intel=Some(std::sync::Arc::new(intel));
         sim.spawn_object("CAOILD","Russians",20,20,255,&rules).unwrap();
         let owner=sim.intern("Americans");
         let obs=Observation::new(&sim,owner);

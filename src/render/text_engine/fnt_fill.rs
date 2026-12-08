@@ -131,7 +131,7 @@ const VIETNAMESE_BASELINE: i32 = 13;
 
 /// GAME.FNT-style glyphs for the characters `fnt` lacks: `fnt.bitmap_rows`
 /// tall like its own, with the baseline above row `baseline_row`.
-pub(crate) fn glyphs(fnt: &FntFile, baseline_row: u32) -> Vec<(u16, FntGlyph)> {
+pub fn glyphs(fnt: &FntFile, baseline_row: u32) -> Vec<(u16, FntGlyph)> {
     let rows = fnt.bitmap_rows as usize;
     let mut glyphs: Vec<(u16, FntGlyph)> = LOOKALIKES
         .iter()

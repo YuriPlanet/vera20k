@@ -79,16 +79,16 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             commands
         ));
-        let terrain = (*sim.map.resolved_terrain).clone();
-        let path = (*sim.map.path_grid).clone();
+        let terrain = sim.map.resolved_terrain.clone();
+        let path = sim.map.path_grid.clone();
         let saved = crate::util::save_codec::serialize(&sim).unwrap();
         sim = crate::util::save_codec::deserialize(&saved).unwrap();
         // Map-derived caches are rebuilt by the production save loader.
-        *sim.map.resolved_terrain = terrain;
-        *sim.map.path_grid = path;
+        sim.map.resolved_terrain = terrain;
+        sim.map.path_grid = path;
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         // This test covers delivery, not the formation algorithm: ask its
         // production owner for the destinations the entire batch should get.
@@ -97,7 +97,7 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
@@ -137,7 +137,7 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
         );
         let (executed, _) = sim.apply_due_commands(&[], &rules, 0, &mut Default::default());
         assert_eq!(executed, actors.len());
@@ -176,7 +176,7 @@ fn native_speed_projection_uses_the_record_frame_instead_of_diagnostic_tick() {
             &sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             CommandEnvelope::synchronized(record.clone(), diagnostic_tick),
         );
         let diagnostic = pending_command_snapshot(
@@ -310,7 +310,7 @@ fn future_native_admission_is_recorded_once_and_replays_at_its_raw_frame() {
             live.session.game_options().game_speed,
             replay.session.game_options().game_speed
         );
-        assert_eq!(*live.pending_commands, *replay.pending_commands);
+        assert_eq!(live.pending_commands, replay.pending_commands);
     }
 }
 
@@ -473,7 +473,7 @@ fn replay_keeps_future_local_work_on_the_admitted_scheduler() {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             future.clone()
         ));
         (sim, future)

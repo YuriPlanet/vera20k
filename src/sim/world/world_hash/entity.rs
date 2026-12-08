@@ -97,6 +97,7 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 pub(super) fn hash_entity_owed(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
     owed_visits: u32,
@@ -219,7 +220,7 @@ pub(super) fn hash_entity_owed(
     // One retained native+F8/+FC/+100/+108/+10C/+110 clock, shared
     // by Infantry, harvest/unload and Building animation receivers.
     b"techno-stage-v264".hash(hasher);
-    entity.native_stage().hash(hasher);
+    hot.stage().hash(hasher);
     entity.native_crush_immunity().hash(hasher);
     b"building-body-v277".hash(hasher);
     entity.hash_building_body(hasher);
@@ -253,7 +254,7 @@ pub(super) fn hash_entity_owed(
         b"phobos-auto-death-timer-v1".hash(hasher);
         entity.auto_death_timer().hash(hasher);
     }
-    if entity.should_be_dead() {
+    if entity.seldom.should_be_dead.is_set() {
         b"phobos-should-be-dead-v1".hash(hasher);
         true.hash(hasher);
     }
@@ -276,7 +277,7 @@ pub(super) fn hash_entity_owed(
         latches.hash(hasher);
     }
     entity.native_unique_id().hash(hasher);
-    if let Some(manager) = entity.slave_manager() {
+    if let Some(manager) = slave_managers.get(entity.stable_id()) {
         b"slave-manager-v209".hash(hasher);
         manager.hash(hasher);
     }
@@ -483,7 +484,6 @@ pub(super) fn hash_entity_owed(
         entity.seldom.ares.ares_self_heal_combat.hash(hasher);
     }
     entity.hash_attach_effects(hasher);
-    #[cfg(feature = "phobos")]
     entity.hash_phobos_attach_effects(hasher);
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
@@ -579,6 +579,12 @@ pub(super) fn hash_entity_owed(
     if entity.firepower_multiplier() != entity.seldom.crate_multipliers.crate_firepower() {
         b"attached-firepower-v1".hash(hasher);
         entity.firepower_multiplier().bits().hash(hasher);
+    }
+    // VERA's Upgrade Crate Limit counts, folded only once one is taken.
+    if entity.seldom.crate_multipliers.has_levels() {
+        b"upgrade-crate-levels-v1".hash(hasher);
+        entity.seldom.crate_multipliers.levels().hash(hasher);
+        entity.seldom.crate_multipliers.extra_levels().hash(hasher);
     }
     entity.berserk.hash(hasher);
     entity

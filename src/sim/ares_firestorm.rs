@@ -76,7 +76,7 @@ use crate::sim::world::native_cell_content;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::object_coords_cell;
 use crate::sim::world::publish_recalculated_cells;
-use crate::sim::world::rebuild_dynamic_navigation;
+use crate::sim::world::rebuild_dynamic_navigation_full;
 use crate::sim::world::{CallFollowUp, Teardown};
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -407,7 +407,14 @@ pub(crate) fn ares_firestorm_update_pathfinding(
         crate::sim::pathfinding::zone_incremental::recalculate_zone_batch(&mut batch, &cells)
     {
         log::warn!("firestorm zone batch fell back to a rebuild: {error}");
-        let _ = rebuild_dynamic_navigation(
+        if let (Some(zones), Some(terrain)) = (zone_grid_slot.as_mut(), resolved_terrain.as_ref()) {
+            for &(rx, ry) in &cells {
+                if let (Ok(rx), Ok(ry)) = (u16::try_from(rx), u16::try_from(ry)) {
+                    let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
+                }
+            }
+        }
+        let _ = rebuild_dynamic_navigation_full(
             playfield_bounds,
             entities,
             interner,
@@ -1051,6 +1058,38 @@ fn ares_immolate_bullet(
 /// left for the world caller ([`CallFollowUp::ImmolateVictim`]). A
 /// bridge the burn changes reaches the frame's end through the damage
 /// commit's navigation request.
+/// Read-only check whether [`ares_foot_firestorm`] would act on Foot `id`
+/// during its AI visit. Returns `false` in O(1) when no house has an active
+/// Firestorm.
+pub(crate) fn ares_foot_firestorm_could_apply(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    ares_firestorm: &crate::sim::ares_firestorm::FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !ares_firestorm.any_active() || !ares_firestorm_burns(entities, interner, id, rules) {
+        return false;
+    }
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if !entity.is_object_alive() {
+        return false;
+    }
+    let Some(wall) = ares_cell_building(
+        occupancy,
+        resolved_terrain,
+        i32::from(entity.position.rx()),
+        i32::from(entity.position.ry()),
+    ) else {
+        return false;
+    };
+    ares_is_active_firestorm_wall(entities, interner, ares_firestorm, wall, None, rules)
+}
+
 pub(crate) fn ares_foot_firestorm(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,

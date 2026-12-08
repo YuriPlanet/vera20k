@@ -393,7 +393,6 @@ pub struct WarheadType {
     /// stock keys; a build without the capability carries only the defaults.
     pub shield: crate::rules::phobos_shields::ShieldWarheadRules,
     /// Phobos `WarheadTypeExt`'s `Crit.*` block, read in `LoadFromINI` order.
-    #[cfg(feature = "phobos")]
     pub crit: crate::rules::phobos_crit::CritRules,
     /// Phobos `WarheadTypeExt::Jumpjet*`: overrides for an `IsLocomotor=`
     /// warhead whose installed locomotor is Jumpjet.
@@ -406,21 +405,16 @@ pub struct WarheadType {
     pub mind_control_anim: Option<String>,
     /// Phobos AttachEffect attach/remove lists and the reflected-damage
     /// suppressor this warhead carries.
-    #[cfg(feature = "phobos")]
     pub attach_effect: WarheadAttachEffectRules,
     /// Phobos `WarheadTypeExt::AffectsGround`/`AffectsAir` (`Body.cpp:413..414`,
     /// `Valueable<bool>` default true): `CanAffectTarget`'s air/ground split.
-    #[cfg(feature = "phobos")]
     pub affects_ground: bool,
-    #[cfg(feature = "phobos")]
     pub affects_air: bool,
     /// Phobos `EffectsRequireVerses` (`Body.cpp:501`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
-    #[cfg(feature = "phobos")]
     pub effects_require_verses: bool,
     /// Phobos `ApplyPerTargetEffectsOnDetonate` (`Body.cpp:442`,
     /// `Nullable<bool>`); `None` inherits `[CombatDamage]`.
-    #[cfg(feature = "phobos")]
     pub apply_per_target_effects_on_detonate: Option<bool>,
     /// Phobos animation-list enhancement settings (`AnimList.*`,
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
@@ -461,7 +455,7 @@ impl WarheadWeb {
     /// current value as default, then, only when the value it now holds is
     /// true (`0x0066F10B`), the three numbers with theirs. `None` stands for
     /// the constructor's values, so a game without webs keeps no state.
-    pub(crate) fn read_pass(current: Option<Self>, section: &IniSection) -> Option<Self> {
+    pub fn read_pass(current: Option<Self>, section: &IniSection) -> Option<Self> {
         let mut web = current.unwrap_or(Self::CONSTRUCTED);
         web.webby = section.read_bool("Webby", web.webby);
         if web.webby {
@@ -485,28 +479,11 @@ impl WarheadType {
 /// detonation applies to every target it reaches, the attach parameters its
 /// `Attach` call passes (`hasDelay = false`, so the delay lists never apply),
 /// and the reflect suppressor.
-#[cfg(feature = "phobos")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WarheadAttachEffectRules {
-    /// `AttachEffect.AttachTypes`.
-    pub attach_types: Vec<String>,
-    /// `AttachEffect.DurationOverrides`, paired with `attach_types`.
-    pub duration_overrides: Vec<i32>,
-    /// `AttachEffect.CumulativeSourceMaxCount`; negative means no cap.
-    pub cumulative_source_max_count: i32,
-    pub cumulative_refresh_all: bool,
-    pub cumulative_refresh_all_on_attach: bool,
-    pub cumulative_refresh_same_source_only: bool,
-    /// `AttachEffect.ReplaceLongerDuration`; `None` inherits `[General]`.
-    pub replace_longer_duration: Option<bool>,
-    /// `AttachEffect.RemoveTypes`.
-    pub remove_types: Vec<String>,
-    /// `AttachEffect.RemoveGroups`.
-    pub remove_groups: Vec<String>,
-    /// `AttachEffect.CumulativeRemoveMinCounts`, paired by list position.
-    pub cumulative_remove_min_counts: Vec<i32>,
-    /// `AttachEffect.CumulativeRemoveMaxCounts`, paired by list position.
-    pub cumulative_remove_max_counts: Vec<i32>,
+    /// The shared `AEAttachInfoTypeClass` keys; `Attach` passes
+    /// `hasDelay = false`.
+    pub info: crate::rules::attach_effect::AttachEffectAttachInfo,
     /// `SuppressReflectDamage`: the warhead turns reflection off. With
     /// `.Types`/`.Groups` listed it suppresses only those effects; alone it
     /// suppresses every effect's reflection.
@@ -515,22 +492,11 @@ pub struct WarheadAttachEffectRules {
     pub suppress_reflect_damage_groups: Vec<String>,
 }
 
-#[cfg(feature = "phobos")]
 impl Default for WarheadAttachEffectRules {
     /// `AEAttachInfoTypeClass`'s constructor defaults.
     fn default() -> Self {
         Self {
-            attach_types: Vec::new(),
-            duration_overrides: Vec::new(),
-            cumulative_source_max_count: -1,
-            cumulative_refresh_all: false,
-            cumulative_refresh_all_on_attach: false,
-            cumulative_refresh_same_source_only: true,
-            replace_longer_duration: None,
-            remove_types: Vec::new(),
-            remove_groups: Vec::new(),
-            cumulative_remove_min_counts: Vec::new(),
-            cumulative_remove_max_counts: Vec::new(),
+            info: crate::rules::attach_effect::AttachEffectAttachInfo::default(),
             suppress_reflect_damage: false,
             suppress_reflect_damage_types: Vec::new(),
             suppress_reflect_damage_groups: Vec::new(),
@@ -538,48 +504,28 @@ impl Default for WarheadAttachEffectRules {
     }
 }
 
-#[cfg(feature = "phobos")]
 impl WarheadAttachEffectRules {
     fn from_section(section: &IniSection) -> Self {
-        let list = |key: &str| {
-            section
-                .read_list(key, 0x800)
-                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
-                .unwrap_or_default()
-        };
+        // Every key below belongs to Phobos AttachEffect, so a warhead that
+        // carries one turns the runtime switch on.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
         Self {
-            attach_types: list("AttachEffect.AttachTypes"),
-            duration_overrides: section
-                .read_int_list("AttachEffect.DurationOverrides")
-                .unwrap_or_default(),
-            cumulative_source_max_count: section
-                .read_int("AttachEffect.CumulativeSourceMaxCount", -1),
-            cumulative_refresh_all: section.read_bool("AttachEffect.CumulativeRefreshAll", false),
-            cumulative_refresh_all_on_attach: section
-                .read_bool("AttachEffect.CumulativeRefreshAll.OnAttach", false),
-            cumulative_refresh_same_source_only: section
-                .read_bool("AttachEffect.CumulativeRefreshSameSourceOnly", true),
-            replace_longer_duration: section
-                .read_phobos_nullable_bool("AttachEffect.ReplaceLongerDuration", None),
-            remove_types: list("AttachEffect.RemoveTypes"),
-            remove_groups: list("AttachEffect.RemoveGroups"),
-            cumulative_remove_min_counts: section
-                .read_int_list("AttachEffect.CumulativeRemoveMinCounts")
-                .unwrap_or_default(),
-            cumulative_remove_max_counts: section
-                .read_int_list("AttachEffect.CumulativeRemoveMaxCounts")
-                .unwrap_or_default(),
+            info: crate::rules::attach_effect::AttachEffectAttachInfo::from_section(section),
             suppress_reflect_damage: section.read_bool("SuppressReflectDamage", false),
-            suppress_reflect_damage_types: list("SuppressReflectDamage.Types"),
-            suppress_reflect_damage_groups: list("SuppressReflectDamage.Groups"),
+            suppress_reflect_damage_types: section
+                .read_list("SuppressReflectDamage.Types", 0x800)
+                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+                .unwrap_or_default(),
+            suppress_reflect_damage_groups: section
+                .read_list("SuppressReflectDamage.Groups", 0x800)
+                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+                .unwrap_or_default(),
         }
     }
 
     /// The detonation applies nothing to its targets.
     pub fn is_empty(&self) -> bool {
-        self.attach_types.is_empty()
-            && self.remove_types.is_empty()
-            && self.remove_groups.is_empty()
+        self.info.is_empty()
     }
 }
 
@@ -591,14 +537,11 @@ impl WarheadType {
     }
 
     /// Store `debris_types` resolved against the current `[VoxelAnims]`.
-    pub(crate) fn project_resolved_debris(
-        &mut self,
-        debris: crate::rules::ruleset::ResolvedDebris,
-    ) {
+    pub fn project_resolved_debris(&mut self, debris: crate::rules::ruleset::ResolvedDebris) {
         self.resolved_debris = debris;
     }
 
-    pub(crate) fn ares_rules(&self) -> Option<&crate::rules::ares_warhead::AresWarheadRules> {
+    pub fn ares_rules(&self) -> Option<&crate::rules::ares_warhead::AresWarheadRules> {
         self.ares.as_ref()
     }
     pub(crate) fn ares_rules_mut(
@@ -607,7 +550,7 @@ impl WarheadType {
         self.ares.as_mut()
     }
     /// The Ares 3.0 damage-modifier group of this warhead's WarheadTypeExt.
-    pub(crate) fn ares_combat(&self) -> Option<&crate::rules::ares_warhead::WarheadCombatRules> {
+    pub fn ares_combat(&self) -> Option<&crate::rules::ares_warhead::WarheadCombatRules> {
         self.ares.as_ref().map(|ares| ares.combat())
     }
     pub(crate) fn bind_ares_rules(
@@ -619,7 +562,7 @@ impl WarheadType {
 
     /// `InfDeath=`'s constructor value (`0x0075CF14`, the zeroed EBX of
     /// `0x0075CED0`): what a warhead whose sections name no `InfDeath=` keeps.
-    pub(crate) const DEFAULT_INF_DEATH: i32 = 0;
+    pub const DEFAULT_INF_DEATH: i32 = 0;
 
     /// A warhead read the Ares way holds the retained Ares verses; a stock
     /// read leaves them `None` and uses the original WH+A0 array.
@@ -804,19 +747,20 @@ impl WarheadType {
                 section.read_phobos_nullable_bool("DecloakDamagedTargets", None)
             }),
             shield: crate::rules::phobos_shields::ShieldWarheadRules::from_section(section),
-            #[cfg(feature = "phobos")]
             crit: crate::rules::phobos_crit::CritRules::from_section(section),
-            #[cfg(feature = "phobos")]
             attach_effect: WarheadAttachEffectRules::from_section(section),
-            #[cfg(feature = "phobos")]
-            affects_ground: section.read_bool("AffectsGround", true),
-            #[cfg(feature = "phobos")]
-            affects_air: section.read_bool("AffectsAir", true),
-            #[cfg(feature = "phobos")]
-            effects_require_verses: section.read_bool("EffectsRequireVerses", true),
-            #[cfg(feature = "phobos")]
-            apply_per_target_effects_on_detonate: section
-                .read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None),
+            affects_ground: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsGround", true)
+            }),
+            affects_air: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsAir", true)
+            }),
+            effects_require_verses: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("EffectsRequireVerses", true)
+            }),
+            apply_per_target_effects_on_detonate: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None)
+            }),
             #[cfg(feature = "phobos")]
             phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules::from_section(
                 section,
@@ -923,7 +867,6 @@ mod tests {
     /// Phobos `AEAttachInfoTypeClass` and `SuppressReflectDamage` on a
     /// warhead, through the production Rules reader, plus the `ReflectDamage`
     /// warhead the AttachEffect catalog alone names.
-    #[cfg(feature = "phobos")]
     #[test]
     fn attach_effect_lists_and_reflect_suppressor_read_through_rules() {
         use crate::rules::ruleset::RuleSet;
@@ -936,6 +879,7 @@ mod tests {
              AttachEffect.AttachTypes=AE1,AE2\nAttachEffect.RemoveTypes=AE3\n\
              AttachEffect.RemoveGroups=tag\n\
              AttachEffect.DurationOverrides=40,60\n\
+             AttachEffect.InitialDelays=7,8\n\
              AttachEffect.CumulativeSourceMaxCount=2\n\
              AttachEffect.CumulativeRefreshAll=yes\n\
              AttachEffect.CumulativeRefreshAll.OnAttach=yes\n\
@@ -951,18 +895,30 @@ mod tests {
         ))
         .expect("rules");
         let warhead = rules.warhead("HIT").expect("warhead");
-        assert_eq!(warhead.attach_effect.attach_types, vec!["AE1", "AE2"]);
-        assert_eq!(warhead.attach_effect.duration_overrides, vec![40, 60]);
-        assert_eq!(warhead.attach_effect.cumulative_source_max_count, 2);
-        assert!(warhead.attach_effect.cumulative_refresh_all);
-        assert!(warhead.attach_effect.cumulative_refresh_all_on_attach);
-        assert!(!warhead.attach_effect.cumulative_refresh_same_source_only);
-        assert_eq!(warhead.attach_effect.replace_longer_duration, Some(true));
-        assert_eq!(warhead.attach_effect.remove_types, vec!["AE3"]);
-        assert_eq!(warhead.attach_effect.remove_groups, vec!["tag"]);
-        assert_eq!(warhead.attach_effect.cumulative_remove_min_counts, vec![2]);
+        assert_eq!(warhead.attach_effect.info.attach_types, vec!["AE1", "AE2"]);
+        assert_eq!(warhead.attach_effect.info.duration_overrides, vec![40, 60]);
+        assert_eq!(warhead.attach_effect.info.initial_delays, vec![7, 8]);
+        assert_eq!(warhead.attach_effect.info.cumulative_source_max_count, 2);
+        assert!(warhead.attach_effect.info.cumulative_refresh_all);
+        assert!(warhead.attach_effect.info.cumulative_refresh_all_on_attach);
+        assert!(
+            !warhead
+                .attach_effect
+                .info
+                .cumulative_refresh_same_source_only
+        );
         assert_eq!(
-            warhead.attach_effect.cumulative_remove_max_counts,
+            warhead.attach_effect.info.replace_longer_duration,
+            Some(true)
+        );
+        assert_eq!(warhead.attach_effect.info.remove_types, vec!["AE3"]);
+        assert_eq!(warhead.attach_effect.info.remove_groups, vec!["tag"]);
+        assert_eq!(
+            warhead.attach_effect.info.cumulative_remove_min_counts,
+            vec![2]
+        );
+        assert_eq!(
+            warhead.attach_effect.info.cumulative_remove_max_counts,
             vec![3, 4]
         );
         assert!(warhead.attach_effect.suppress_reflect_damage);
@@ -979,12 +935,13 @@ mod tests {
         let plain = rules.warhead("PLAIN").expect("plain warhead");
         assert!(plain.attach_effect.is_empty());
         // `AEAttachInfoTypeClass`'s constructor defaults.
-        assert_eq!(plain.attach_effect.cumulative_source_max_count, -1);
-        assert!(!plain.attach_effect.cumulative_refresh_all);
-        assert!(!plain.attach_effect.cumulative_refresh_all_on_attach);
-        assert!(plain.attach_effect.cumulative_refresh_same_source_only);
-        assert_eq!(plain.attach_effect.replace_longer_duration, None);
-        assert!(plain.attach_effect.duration_overrides.is_empty());
+        assert_eq!(plain.attach_effect.info.cumulative_source_max_count, -1);
+        assert!(!plain.attach_effect.info.cumulative_refresh_all);
+        assert!(!plain.attach_effect.info.cumulative_refresh_all_on_attach);
+        assert!(plain.attach_effect.info.cumulative_refresh_same_source_only);
+        assert_eq!(plain.attach_effect.info.replace_longer_duration, None);
+        assert!(plain.attach_effect.info.duration_overrides.is_empty());
+        assert!(plain.attach_effect.info.initial_delays.is_empty());
         assert!(!plain.attach_effect.suppress_reflect_damage);
         assert!(plain.attach_effect.suppress_reflect_damage_types.is_empty());
         assert!(

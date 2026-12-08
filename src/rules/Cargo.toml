@@ -1,0 +1,65 @@
+[package]
+name = "vera20k-rules"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's game rules: the retail INI files, their layers and the types they define"
+publish = false
+# The manifest sits in `src/rules/` and the library root declares the `rules`
+# module, so rustc names every file `src/rules/...` and every test
+# `rules::...`, as when this was a module of the engine. The build script
+# emits the test group cfgs (tools/README.md, "Test groups").
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+rules-a-n = [
+    "rules::a", "rules::b", "rules::c", "rules::d", "rules::e", "rules::f", "rules::g",
+    "rules::h", "rules::i", "rules::j", "rules::k", "rules::l", "rules::m", "rules::n",
+]
+rules-o-z = ["rules", "test_fixture"]
+
+[features]
+# Browser builds: the asset readers hand out owned archive bytes there.
+wasm = ["vera20k-util/wasm", "vera20k-assets/wasm"]
+# Test fixtures and helpers the engine's and the client's tests share; their
+# dev-dependencies enable it.
+test-support = ["vera20k-util/test-support", "vera20k-assets/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-rules-a-n = []
+tests-rules-o-z = []
+
+[dependencies]
+vera20k-util = { path = "../util" }
+vera20k-assets = { path = "../assets" }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+# Recorded room INIs are stored zlib-compressed (`rules::room_inis::recorded`).
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# Ares' chopped decimal reader compares exact decimal magnitudes
+# (`rules::ini_value`).
+num-bigint = "0.4"
+
+[dev-dependencies]
+# The features the workspace's test build enables on the layers below, so
+# this crate's own test run shares that build of them.
+vera20k-util = { path = "../util", features = ["test-support"] }
+vera20k-assets = { path = "../assets", features = ["test-support"] }
+# Native binary64 test values must survive their JSON decimal transport exactly.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

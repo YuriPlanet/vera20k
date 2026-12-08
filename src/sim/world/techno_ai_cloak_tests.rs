@@ -27,7 +27,7 @@ fn spawned_sub() -> (Simulation, RuleSet, u64) {
     let mut sim = Simulation::with_seed(0xC10A_C001);
     sim.fog.set_width_for_test(64);
     sim.fog.set_height_for_test(64);
-    *sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
+    sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
         64, 2, 2, 56, 52,
     ));
     let bounds = sim.playfield_bounds.unwrap();
@@ -457,7 +457,6 @@ fn the_sensors_neighbour_pick_is_nearest_to_the_cell_origin_not_lowest_id() {
 /// into the two cloak decisions (`Hooks.Cloak.cpp`): the effect can install
 /// the runtime for a type without `Cloakable=`, and a forced decloak vetoes
 /// the ready check while requesting the decloak.
-#[cfg(feature = "phobos")]
 #[test]
 fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -474,7 +473,7 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
     let mut sim = Simulation::with_seed(0xC10A_C0DE);
     sim.fog.set_width_for_test(64);
     sim.fog.set_height_for_test(64);
-    *sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
+    sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
         64, 2, 2, 56, 52,
     ));
     let bounds = sim.playfield_bounds.unwrap();

@@ -409,11 +409,11 @@ pub(crate) fn skirmish_labels(
         // the settings Game Options keeps.
         buttons: [
             ("GUI:StartGame", "Start Game"),
+            ("VERA:ChooseMap", ""),
             (
                 crate::ui::skirmish_shell::game_options::GAME_OPTIONS_LABEL,
                 "Game Options",
             ),
-            ("VERA:ChooseMap", ""),
             ("VERA:Setups", ""),
             ("VERA:SwitchLayout", ""),
             ("GUI:Back", "Back"),

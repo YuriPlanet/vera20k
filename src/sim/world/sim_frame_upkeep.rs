@@ -522,7 +522,7 @@ impl Simulation {
             PackUpFrame::Waiting => false,
         };
         if spawned {
-            *self.mission_spawned_entities = true;
+            self.mission_spawned_entities = true;
         }
     }
 }
@@ -573,13 +573,28 @@ pub(crate) fn spawn_wakes_for_frame(
     if !session.binary_frame().is_multiple_of(10) && !session.binary_frame().is_multiple_of(8) {
         return;
     }
+    let Some(terrain) = resolved_terrain.as_ref() else {
+        return;
+    };
     let binary_frame = session.binary_frame();
-    let terrain = resolved_terrain.as_ref();
     let rules_context = crate::sim::movement::SpeedRules::new(rules, &*interner, houses);
+    let water_land = crate::rules::terrain_rules::LandType::Water.as_index();
     let wake_positions: Vec<crate::sim::anim_class::AnimWorldCoord> = substrate
         .entities
-        .values()
+        .values_filtered(|category| {
+            matches!(category, EntityCategory::Unit | EntityCategory::Infantry)
+        })
         .filter_map(|entity| {
+            // Check cell water and bridge before loading ObjectType or
+            // evaluating locomotor speed: 99%+ of ground units are on land.
+            if entity.on_bridge()
+                || entity.sinking.is_active()
+                || terrain
+                    .cell(entity.position.rx(), entity.position.ry())
+                    .is_none_or(|cell| cell.land_type != water_land)
+            {
+                return None;
+            }
             // Unit AI 7363A4 and Infantry AI 51BAB8 took TubeMovement
             // in place of their locomotor, even on the exit turn.
             if tube_turns.contains(&entity.stable_id()) {
@@ -588,7 +603,7 @@ pub(crate) fn spawn_wakes_for_frame(
             let underwater = interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.underwater);
-            wake_anchor_for(entity, rules_context, underwater, terrain, binary_frame)
+            wake_anchor_for(entity, rules_context, underwater, Some(terrain), binary_frame)
         })
         .collect();
     if wake_positions.is_empty() {

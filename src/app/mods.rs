@@ -43,12 +43,12 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::assets::asset_manager::MediaArchiveMode;
+use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
 use crate::ui::shell::controller::DialogController;
 use crate::util::ares_launch::AresSetting;
 use crate::util::config::PathsConfig;
 use crate::util::file_system;
 use crate::util::ini_roots::IniRootConfig;
-use crate::util::mod_definition::{ModDefinition, ResourceConfig};
 use crate::util::mod_package::ModFolder;
 use crate::util::time::{Duration, Instant};
 
