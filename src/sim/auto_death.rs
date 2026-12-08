@@ -139,6 +139,12 @@ impl RevertOnExitLatch {
     pub(crate) const fn is_held(self) -> bool {
         self.held
     }
+
+    /// A fixture for the two consumers of the transport-exit revert.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const fn held_for_test() -> Self {
+        Self { held: true }
+    }
 }
 
 impl Simulation {
@@ -742,9 +748,9 @@ pub(crate) fn register_auto_death(
 /// (`Ext/Techno/Hooks.Transport.cpp:115-117`), which [`RevertOnExitLatch`]
 /// keeps clear.
 ///
-/// RESIDUAL: the AttachEffect `DiscardOn.OwnerChange.
-/// IgnoreRevertOnExit` chain also reads the latch and still sees
-/// `false` there.
+/// RESIDUAL: nothing in VERA writes the latch (`Passengers.SyncOwner_RevertOnExit`
+/// has no producer), so both this function and the AttachEffect discard
+/// hook see `false` in a stock match.
 pub(crate) fn check_auto_death_owner_change(
     entities: &mut EntityStore,
     interner: &StringInterner,

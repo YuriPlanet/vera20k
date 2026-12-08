@@ -14,7 +14,8 @@ instance lifecycle or weapon trigger, and plays as `gamemd.exe` does.
 
 [EXAMPLEBUFF]                       ; AttachEffectType
 Duration=0                          ; game frames; negative = indefinite
-Duration.ApplyFirepowerMult=no      ; retained; override refresh is not folded
+Duration.ApplyFirepowerMult=no      ; invoker firepower folds into the refreshed duration
+Duration.ApplyArmorMultOnTarget=no  ; target armor divides the refreshed duration
 Cumulative=no                       ; same-type instances stack
 Cumulative.MaxCount=0               ; 0 = uncapped
 Powered=no                          ; an unpowered carrier pauses the effect
@@ -25,7 +26,10 @@ PenetratesIronCurtain=no
 AllowTransfer=                      ; retained; no transfer site consumes it
 AllowTransfer.Convert=              ; retained; no transfer site consumes it
 Animation=                          ; AnimType shown on the carrier
-Animation.ResetOnReapply=no         ; retained; no consumer yet
+Animation.ResetOnReapply=no         ; refresh kills and recreates the AnimClass
+Animation.TemporalAction=none       ; none/hides/temporal/paused/pausedtemporal
+CumulativeAnimations=               ; per layer count, in attach order
+CumulativeAnimations.RestartOnChange=yes ; no changes type in place
 Animation.UseInvokerAsOwner=no
 Animation.HideIfAttachedWith=       ; hide while these AttachEffectTypes are held
 Tint.Color=255,0,0                  ; 0..255 per channel
@@ -207,12 +211,20 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
   LaserTrail catalog or trail owner yet, so no trail is drawn.
 - `AllowTransfer` is retained (`Nullable<bool>`, `AllowTransfer.Convert`
   alongside) but no transfer site consumes it yet.
-- `Duration.ApplyFirepowerMult` and `Duration.ApplyArmorMultOnTarget` are
-  retained but not yet folded: an override refresh still uses the raw
-  duration. `Animation.ResetOnReapply`, `Animation.TemporalAction`,
-  `CumulativeAnimations.RestartOnChange` and
-  `DiscardOn.OwnerChange.IgnoreRevertOnExit` are also retained without a
-  consumer yet.
+- `Duration.ApplyFirepowerMult` and `Duration.ApplyArmorMultOnTarget` fold
+  the invoking Techno's current firepower and the target's current armor into
+  `RefreshDuration`, including an override duration. A refreshed animation
+  follows `Animation.ResetOnReapply`; a warped target applies
+  `Animation.TemporalAction` in its temporal pass; and a cumulative list
+  whose `CumulativeAnimations.RestartOnChange=no` changes the existing
+  AnimClass's type in place while keeping the percentage through `End`.
+  `DiscardOn.OwnerChange.IgnoreRevertOnExit` reads the transport-exit revert
+  latch, but nothing in VERA20K currently sets `Passengers.SyncOwner_RevertOnExit`,
+  so that arm stays dormant until the producer lands.
+- The duration factors are the entity's base armor plus attached armor, and
+  the shared firepower multiplier. The house, veteran and warhead armor
+  stages and the bunker and per-type open-topped firepower arms are not part
+  of those two values yet.
 - The per-target pass runs only in the ordinary-damage arm of bullet
   detonation and `DamageArea`; a warhead on a special arm (Ivan bomb, mind
   control, temporal, locomotor, ...) skips its per-target effects and

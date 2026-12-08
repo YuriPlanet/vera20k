@@ -30,6 +30,8 @@ fn attach_with(
         effect,
         AttachPolicy::default(),
         None,
+        &[],
+        AttachEffectDurationFactors::default(),
     )
 }
 
@@ -95,7 +97,7 @@ fn the_list_round_trips_through_serde() {
     let effect = cumulative_effect(4, 2);
     let mut list = AttachEffectList::default();
     attach_with(&mut list, &effect, 0);
-    list.tick_all(std::slice::from_ref(&effect), |_, _, _| false);
+    list.tick_all(std::slice::from_ref(&effect), &[], |_, _, _| false);
     let json = serde_json::to_string(&list).expect("serialize");
     let back: AttachEffectList = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(back, list);
@@ -106,6 +108,34 @@ fn the_list_round_trips_through_serde() {
 fn arena_scene(text: &str, seed: u64) -> (Simulation, crate::rules::ruleset::RuleSet) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(text);
     let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules parse");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, seed);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    (sim, rules)
+}
+
+/// A scene with fixed animation art, for effect animations and cumulative
+/// lists whose frame counts the runtime must see.
+fn art_scene(
+    text: &str,
+    art_text: &str,
+    frames: &[(&str, i32)],
+    seed: u64,
+) -> (Simulation, crate::rules::ruleset::RuleSet) {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    let ini = crate::sim::arena_fixture::clear_ground_ini(text);
+    let art = IniFile::from_str(art_text);
+    let processed = crate::rules::native_processing::RulesLayerStack::new(ini)
+        .process_with_fixed_art(&art)
+        .expect("rules process");
+    let mut rules =
+        crate::rules::ruleset::RuleSet::from_processed_rules(&processed).expect("rules");
+    let mut registry = ArtRegistry::from_ini(&art);
+    for &(name, count) in frames {
+        registry.bind_anim_frame_count_for_test(name, count);
+    }
+    rules.install_art_data(registry);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, seed);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
@@ -463,6 +493,8 @@ fn reset_arms_the_recreation_delay() {
             ..AttachEffectParams::default()
         },
         &effect,
+        AttachEffectDurationFactors::default(),
+        None,
     );
     assert!(instance.reset_if_recreatable());
     assert_eq!(instance.remaining(), 0);
@@ -596,6 +628,8 @@ fn the_runtime_switch_keeps_stock_games_free_of_effects() {
             &rules,
             0,
             None,
+            &[],
+            AttachEffectDurationFactors::default(),
         ),
         0
     );
@@ -610,6 +644,8 @@ fn the_runtime_switch_keeps_stock_games_free_of_effects() {
             &rules,
             0,
             None,
+            &[],
+            AttachEffectDurationFactors::default(),
         ),
         1
     );
@@ -807,15 +843,39 @@ fn a_weapon_hit_attaches_its_own_effect_list() {
         .get(attacker)
         .expect("attacker")
         .owner();
-    sim.apply_weapon_attach_effects(
+    let _ = crate::sim::attach_effect::apply_weapon_attach_effects(
         victim,
         weapon,
         Some(attacker),
         Some(owner),
         Some(warhead_ref),
         &rules,
-        &mut crate::sim::world::FrameEffects::empty(),
-        None,
+        &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+            object_placement_scope_depth: sim.object_placement_scope_depth(),
+            substrate: &mut sim.substrate,
+            interner: &mut sim.interner,
+            building_upgrade_art_names: &sim.building_upgrade_art_names,
+            terrain_objects: &mut sim.terrain_objects,
+            ore_growth_config: &sim.ore_growth_config,
+            ore_growth_state: &mut sim.ore_growth_state,
+            houses: &sim.houses,
+            session: &sim.session,
+            rng: &mut sim.scenario_rng,
+            native_unique_ids: &mut sim.native_unique_ids,
+            fog: &mut sim.fog,
+            lifecycle_test_events: &mut sim.lifecycle_test_events,
+            sounds: &mut sim.sound_events,
+            projectiles: &mut sim.projectiles,
+            waves: &mut sim.waves,
+            expiry_listeners: &mut sim.expiry_listeners,
+            resolved_terrain: &mut sim.map.resolved_terrain,
+            shared_cell_dummy: &sim.map.shared_cell_dummy,
+            overlay_grid: &mut sim.map.overlay_grid,
+            smudge_grid_slot: &mut sim.map.smudge_grid,
+            dirty_cells: &mut sim.dirty_cells,
+            power_states: &sim.power_states,
+            alpha_shapes: &mut sim.alpha_shapes,
+        },
     );
 
     let instances = sim
@@ -1001,4 +1061,410 @@ fn nonempty_list_roundtrips_through_the_save_codec() {
     let bytes = crate::util::save_codec::serialize(&list).expect("serialize");
     let back: AttachEffectList = crate::util::save_codec::deserialize(&bytes).expect("deserialize");
     assert_eq!(back, list);
+}
+
+/// `Duration.ApplyFirepowerMult` and `Duration.ApplyArmorMultOnTarget` fold
+/// the invoker's firepower and the target's armor into the duration at
+/// attach time (`AttachEffectClass.cpp:528..555`), and only for a positive
+/// duration.
+#[test]
+fn duration_multipliers_apply_only_to_positive_durations() {
+    let mut scaled = effect(100);
+    scaled.duration_apply_firepower_mult = true;
+    scaled.duration_apply_armor_mult_on_target = true;
+    let mut list = AttachEffectList::default();
+    let outcome = list.attach(
+        0,
+        AttachEffectParams {
+            duration_override: 80,
+            delay: -1,
+            ..AttachEffectParams::default()
+        },
+        &scaled,
+        AttachPolicy::default(),
+        Some(AttachSource {
+            invoker: Some(1),
+            ..AttachSource::default()
+        }),
+        &[],
+        AttachEffectDurationFactors {
+            firepower: 2.0,
+            armor: 4.0,
+        },
+    );
+    assert!(matches!(outcome, AttachOutcome::Attached { index: 0, .. }));
+    assert_eq!(list.instances()[0].remaining(), 40, "80 * 2 / 4");
+
+    let plain = effect(100);
+    let mut list = AttachEffectList::default();
+    list.attach(
+        0,
+        AttachEffectParams {
+            delay: -1,
+            ..AttachEffectParams::default()
+        },
+        &plain,
+        AttachPolicy::default(),
+        None,
+        &[],
+        AttachEffectDurationFactors {
+            firepower: 2.0,
+            armor: 4.0,
+        },
+    );
+    assert_eq!(
+        list.instances()[0].remaining(),
+        100,
+        "without the two keys the duration is unchanged"
+    );
+
+    let zero = effect(0);
+    let mut list = AttachEffectList::default();
+    list.attach(
+        0,
+        AttachEffectParams {
+            delay: -1,
+            ..AttachEffectParams::default()
+        },
+        &zero,
+        AttachPolicy::default(),
+        None,
+        &[],
+        AttachEffectDurationFactors {
+            firepower: 2.0,
+            armor: 4.0,
+        },
+    );
+    assert_eq!(
+        list.instances()[0].remaining(),
+        0,
+        "a zero duration is not scaled"
+    );
+}
+
+/// `Animation.TemporalAction` is applied by the warped target's pass after
+/// the shield's temporal arm (`TemporalClass_AI` -> `AI_Temporal`), and a
+/// normal AI visit clears the pause.
+#[test]
+fn temporal_action_pauses_the_effect_animation() {
+    let (mut sim, rules) = art_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [Warheads]\n0=HIT\n\
+         [HIT]\nAttachEffect.AttachTypes=GLOW\n\
+         [AttachEffectTypes]\n0=GLOW\n\
+         [GLOW]\nDuration=100\nAnimation=PULSE\n\
+         Animation.TemporalAction=Temporal\n",
+        "[PULSE]\nRate=900\nEnd=4\n",
+        &[("PULSE", 4)],
+        45,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let warhead = sim.interner.intern("HIT");
+    sim.apply_warhead_attach_effects(
+        target,
+        warhead,
+        None,
+        None,
+        &rules,
+        &mut crate::sim::world::FrameEffects::empty(),
+        None,
+    );
+    sim.update_phobos_attach_effects(target, &rules);
+    let anim = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .phobos_attach_effects()
+        .instances()[0]
+        .anim()
+        .expect("the effect animation");
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(1));
+    crate::sim::attach_effect::update_phobos_attach_effects_temporal(
+        target,
+        &rules,
+        &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+            object_placement_scope_depth: sim.object_placement_scope_depth(),
+            substrate: &mut sim.substrate,
+            interner: &mut sim.interner,
+            building_upgrade_art_names: &sim.building_upgrade_art_names,
+            terrain_objects: &mut sim.terrain_objects,
+            ore_growth_config: &sim.ore_growth_config,
+            ore_growth_state: &mut sim.ore_growth_state,
+            houses: &sim.houses,
+            session: &sim.session,
+            rng: &mut sim.scenario_rng,
+            native_unique_ids: &mut sim.native_unique_ids,
+            fog: &mut sim.fog,
+            lifecycle_test_events: &mut sim.lifecycle_test_events,
+            sounds: &mut sim.sound_events,
+            projectiles: &mut sim.projectiles,
+            waves: &mut sim.waves,
+            expiry_listeners: &mut sim.expiry_listeners,
+            resolved_terrain: &mut sim.map.resolved_terrain,
+            shared_cell_dummy: &sim.map.shared_cell_dummy,
+            overlay_grid: &mut sim.map.overlay_grid,
+            smudge_grid_slot: &mut sim.map.smudge_grid,
+            dirty_cells: &mut sim.dirty_cells,
+            power_states: &sim.power_states,
+            alpha_shapes: &mut sim.alpha_shapes,
+        },
+    );
+    let runtime = sim.substrate.anims.get(anim).unwrap().runtime().clone();
+    assert!(runtime.temporal_paused, "Temporal freezes Anim+11A");
+    assert!(
+        !runtime.paused,
+        "Temporal alone does not set the pause byte"
+    );
+
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_temporal_for_test(crate::sim::temporal::TemporalState::default());
+    sim.update_phobos_attach_effects(target, &rules);
+    assert!(
+        !sim.substrate
+            .anims
+            .get(anim)
+            .unwrap()
+            .runtime()
+            .temporal_paused,
+        "the next normal AI visit clears the temporal freeze"
+    );
+}
+
+/// `CumulativeAnimations.RestartOnChange=no` keeps one anim and swaps its type
+/// through `ChangeAnimType(restart=false)`, preserving the frame percentage.
+#[test]
+fn cumulative_restart_off_changes_the_animation_in_place() {
+    let (mut sim, rules) = art_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [Warheads]\n0=HIT\n\
+         [HIT]\nAttachEffect.AttachTypes=STACK\n\
+         [AttachEffectTypes]\n0=STACK\n\
+         [STACK]\nDuration=100\nCumulative=yes\nCumulative.MaxCount=2\n\
+         CumulativeAnimations=ONE,TWO\nCumulativeAnimations.RestartOnChange=no\n",
+        "[ONE]\nRate=900\nEnd=10\n[TWO]\nRate=900\nEnd=20\n",
+        &[("ONE", 10), ("TWO", 20)],
+        46,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let warhead = sim.interner.intern("HIT");
+    let attach = |sim: &mut Simulation| {
+        sim.apply_warhead_attach_effects(
+            target,
+            warhead,
+            None,
+            None,
+            &rules,
+            &mut crate::sim::world::FrameEffects::empty(),
+            None,
+        );
+    };
+    attach(&mut sim);
+    sim.update_phobos_attach_effects(target, &rules);
+    assert_eq!(
+        rules.attach_effect_types().types()[0].cumulative_animation(2),
+        Some("TWO"),
+        "the catalog reads the cumulative list"
+    );
+    assert!(
+        rules.art().anim_runtime_config("TWO").is_some(),
+        "fixed art registers the second cumulative type"
+    );
+    assert_eq!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .phobos_attach_effects()
+            .instances()
+            .len(),
+        1,
+        "the first layer is attached"
+    );
+    let first = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .phobos_attach_effects()
+        .instances()[0]
+        .anim()
+        .expect("the first cumulative animation");
+    sim.substrate.anims.get_mut(first).unwrap().jump_to_frame(5);
+
+    attach(&mut sim);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .phobos_attach_effects_mut()
+        .instances[1]
+        .remaining = 10;
+    sim.update_phobos_attach_effects(target, &rules);
+    let second = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .phobos_attach_effects()
+        .instances()[0]
+        .anim()
+        .expect("the changed cumulative animation");
+    assert_eq!(second, first, "in-place type change keeps the AnimClass");
+    let live = sim.substrate.anims.get(first).unwrap();
+    assert_eq!(
+        sim.interner.resolve(live.type_id()),
+        "TWO",
+        "the second layer selects the second cumulative animation"
+    );
+    assert_eq!(live.runtime().current_frame, 10, "5 of 10 becomes 10 of 20");
+}
+
+/// `Animation.ResetOnReapply` kills the old animation on the refresh and the
+/// next AI visit creates a fresh one.
+#[test]
+fn reset_on_reapply_recreates_the_animation() {
+    let (mut sim, rules) = art_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [Warheads]\n0=HIT\n\
+         [HIT]\nAttachEffect.AttachTypes=GLOW\n\
+         [AttachEffectTypes]\n0=GLOW\n\
+         [GLOW]\nDuration=100\nAnimation=PULSE\nAnimation.ResetOnReapply=yes\n",
+        "[PULSE]\nRate=900\nEnd=4\n",
+        &[("PULSE", 4)],
+        47,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let warhead = sim.interner.intern("HIT");
+    let attach = |sim: &mut Simulation| {
+        sim.apply_warhead_attach_effects(
+            target,
+            warhead,
+            None,
+            None,
+            &rules,
+            &mut crate::sim::world::FrameEffects::empty(),
+            None,
+        );
+    };
+    attach(&mut sim);
+    sim.update_phobos_attach_effects(target, &rules);
+    let first = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .phobos_attach_effects()
+        .instances()[0]
+        .anim()
+        .expect("the first effect animation");
+
+    attach(&mut sim);
+    let anim_after_refresh = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .phobos_attach_effects()
+        .instances()[0]
+        .anim();
+    assert!(
+        anim_after_refresh.is_none(),
+        "RefreshDuration kills the old animation"
+    );
+    sim.update_phobos_attach_effects(target, &rules);
+    let second = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .phobos_attach_effects()
+        .instances()[0]
+        .anim()
+        .expect("the recreated effect animation");
+    assert_ne!(second, first, "the fresh AnimClass is a new instance");
+}
+
+/// `DiscardOn.OwnerChange.IgnoreRevertOnExit` skips a discard that an
+/// in-progress transport-exit revert caused; otherwise the direction rules
+/// flag the effect.
+#[test]
+fn owner_change_ignore_revert_reads_the_exit_latch() {
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TARGET\n1=OTHER\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [OTHER]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [Warheads]\n0=HIT\n\
+         [HIT]\nAttachEffect.AttachTypes=STICKY\n\
+         [AttachEffectTypes]\n0=STICKY\n\
+         [STICKY]\nDuration=100\nDiscardOn=ownerchange\n\
+         DiscardOn.OwnerChange.HumanToComputer=yes\n\
+         DiscardOn.OwnerChange.IgnoreRevertOnExit=yes\n",
+        48,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let other = spawn(&mut sim, &rules, "OTHER", "Russians", 24, 20);
+    let warhead = sim.interner.intern("HIT");
+    sim.apply_warhead_attach_effects(
+        target,
+        warhead,
+        None,
+        None,
+        &rules,
+        &mut crate::sim::world::FrameEffects::empty(),
+        None,
+    );
+    let old_owner = sim.substrate.entities.get(target).unwrap().owner();
+    let new_owner = sim.substrate.entities.get(other).unwrap().owner();
+    let discarded = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .phobos_attach_effects()
+            .instances()[0]
+            .should_be_discarded
+    };
+    phobos_attach_effects_on_owner_change(
+        &mut sim.substrate.entities,
+        &sim.session,
+        &mut sim.interner,
+        &sim.houses,
+        target,
+        old_owner,
+        new_owner,
+        &rules,
+    );
+    assert!(discarded(&sim), "human to computer discards by default");
+
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .phobos_attach_effects_mut()
+        .instances[0]
+        .should_be_discarded = false;
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .phobos_revert_on_exit_latch = crate::sim::auto_death::RevertOnExitLatch::held_for_test();
+    phobos_attach_effects_on_owner_change(
+        &mut sim.substrate.entities,
+        &sim.session,
+        &mut sim.interner,
+        &sim.houses,
+        target,
+        old_owner,
+        new_owner,
+        &rules,
+    );
+    assert!(
+        !discarded(&sim),
+        "IgnoreRevertOnExit keeps the effect through an exit revert"
+    );
 }

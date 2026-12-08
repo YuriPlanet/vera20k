@@ -218,6 +218,10 @@ impl Simulation {
         if let Some(obj) = obj {
             let invulnerability = ge.invulnerability.clone();
             let frame = session.binary_frame();
+            let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
+                firepower: 1.0,
+                armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),
+            };
             attached = crate::sim::attach_effect::attach_initial_effects(
                 ge.phobos_attach_effects_mut(),
                 category.into(),
@@ -226,6 +230,8 @@ impl Simulation {
                 rules,
                 frame,
                 None,
+                &[],
+                incoming,
             );
             if let Some(country) = houses.get(&ge.owner()).and_then(|house| house.country()) {
                 let country = interner.resolve(country).to_owned();
@@ -237,6 +243,8 @@ impl Simulation {
                     rules,
                     frame,
                     &country,
+                    &[],
+                    incoming,
                 );
             }
         }

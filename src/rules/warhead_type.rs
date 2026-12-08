@@ -492,14 +492,6 @@ pub struct WarheadAttachEffectRules {
     pub suppress_reflect_damage_groups: Vec<String>,
 }
 
-impl std::ops::Deref for WarheadAttachEffectRules {
-    type Target = crate::rules::attach_effect::AttachEffectAttachInfo;
-
-    fn deref(&self) -> &Self::Target {
-        &self.info
-    }
-}
-
 impl Default for WarheadAttachEffectRules {
     /// `AEAttachInfoTypeClass`'s constructor defaults.
     fn default() -> Self {
@@ -903,19 +895,30 @@ mod tests {
         ))
         .expect("rules");
         let warhead = rules.warhead("HIT").expect("warhead");
-        assert_eq!(warhead.attach_effect.attach_types, vec!["AE1", "AE2"]);
-        assert_eq!(warhead.attach_effect.duration_overrides, vec![40, 60]);
-        assert_eq!(warhead.attach_effect.initial_delays, vec![7, 8]);
-        assert_eq!(warhead.attach_effect.cumulative_source_max_count, 2);
-        assert!(warhead.attach_effect.cumulative_refresh_all);
-        assert!(warhead.attach_effect.cumulative_refresh_all_on_attach);
-        assert!(!warhead.attach_effect.cumulative_refresh_same_source_only);
-        assert_eq!(warhead.attach_effect.replace_longer_duration, Some(true));
-        assert_eq!(warhead.attach_effect.remove_types, vec!["AE3"]);
-        assert_eq!(warhead.attach_effect.remove_groups, vec!["tag"]);
-        assert_eq!(warhead.attach_effect.cumulative_remove_min_counts, vec![2]);
+        assert_eq!(warhead.attach_effect.info.attach_types, vec!["AE1", "AE2"]);
+        assert_eq!(warhead.attach_effect.info.duration_overrides, vec![40, 60]);
+        assert_eq!(warhead.attach_effect.info.initial_delays, vec![7, 8]);
+        assert_eq!(warhead.attach_effect.info.cumulative_source_max_count, 2);
+        assert!(warhead.attach_effect.info.cumulative_refresh_all);
+        assert!(warhead.attach_effect.info.cumulative_refresh_all_on_attach);
+        assert!(
+            !warhead
+                .attach_effect
+                .info
+                .cumulative_refresh_same_source_only
+        );
         assert_eq!(
-            warhead.attach_effect.cumulative_remove_max_counts,
+            warhead.attach_effect.info.replace_longer_duration,
+            Some(true)
+        );
+        assert_eq!(warhead.attach_effect.info.remove_types, vec!["AE3"]);
+        assert_eq!(warhead.attach_effect.info.remove_groups, vec!["tag"]);
+        assert_eq!(
+            warhead.attach_effect.info.cumulative_remove_min_counts,
+            vec![2]
+        );
+        assert_eq!(
+            warhead.attach_effect.info.cumulative_remove_max_counts,
             vec![3, 4]
         );
         assert!(warhead.attach_effect.suppress_reflect_damage);
@@ -932,13 +935,13 @@ mod tests {
         let plain = rules.warhead("PLAIN").expect("plain warhead");
         assert!(plain.attach_effect.is_empty());
         // `AEAttachInfoTypeClass`'s constructor defaults.
-        assert_eq!(plain.attach_effect.cumulative_source_max_count, -1);
-        assert!(!plain.attach_effect.cumulative_refresh_all);
-        assert!(!plain.attach_effect.cumulative_refresh_all_on_attach);
-        assert!(plain.attach_effect.cumulative_refresh_same_source_only);
-        assert_eq!(plain.attach_effect.replace_longer_duration, None);
-        assert!(plain.attach_effect.duration_overrides.is_empty());
-        assert!(plain.attach_effect.initial_delays.is_empty());
+        assert_eq!(plain.attach_effect.info.cumulative_source_max_count, -1);
+        assert!(!plain.attach_effect.info.cumulative_refresh_all);
+        assert!(!plain.attach_effect.info.cumulative_refresh_all_on_attach);
+        assert!(plain.attach_effect.info.cumulative_refresh_same_source_only);
+        assert_eq!(plain.attach_effect.info.replace_longer_duration, None);
+        assert!(plain.attach_effect.info.duration_overrides.is_empty());
+        assert!(plain.attach_effect.info.initial_delays.is_empty());
         assert!(!plain.attach_effect.suppress_reflect_damage);
         assert!(plain.attach_effect.suppress_reflect_damage_types.is_empty());
         assert!(

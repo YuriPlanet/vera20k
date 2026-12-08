@@ -16,7 +16,8 @@ Dieses Merkmal ist in jedem Build enthalten. Es registriert `[AttachEffectTypes]
 
 [EXAMPLEBUFF]                       ; AttachEffectType
 Duration=0                          ; game frames; negative = indefinite
-Duration.ApplyFirepowerMult=no      ; retained; override refresh is not folded
+Duration.ApplyFirepowerMult=no      ; invoker firepower folds into the refreshed duration
+Duration.ApplyArmorMultOnTarget=no  ; target armor divides the refreshed duration
 Cumulative=no                       ; same-type instances stack
 Cumulative.MaxCount=0               ; 0 = uncapped
 Powered=no                          ; an unpowered carrier pauses the effect
@@ -27,7 +28,10 @@ PenetratesIronCurtain=no
 AllowTransfer=                      ; retained; no transfer site consumes it
 AllowTransfer.Convert=              ; retained; no transfer site consumes it
 Animation=                          ; AnimType shown on the carrier
-Animation.ResetOnReapply=no         ; retained; no consumer yet
+Animation.ResetOnReapply=no         ; refresh kills and recreates the AnimClass
+Animation.TemporalAction=none       ; none/hides/temporal/paused/pausedtemporal
+CumulativeAnimations=               ; per layer count, in attach order
+CumulativeAnimations.RestartOnChange=yes ; no changes type in place
 Animation.UseInvokerAsOwner=no
 Animation.HideIfAttachedWith=       ; hide while these AttachEffectTypes are held
 Tint.Color=255,0,0                  ; 0..255 per channel
@@ -185,5 +189,6 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 
 - `LaserTrail.Type` wird als Rohschlüsseltext beibehalten: VERA20K hat noch keinen LaserTrail-Katalog oder Trail-Besitzer, daher wird kein Trail gezeichnet.
 - `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.
-- `Duration.ApplyFirepowerMult` und `Duration.ApplyArmorMultOnTarget` werden beibehalten, aber noch nicht gefaltet: Eine Override-Aktualisierung verwendet weiterhin die rohe Dauer. `Animation.ResetOnReapply`, `Animation.TemporalAction`, `CumulativeAnimations.RestartOnChange` und `DiscardOn.OwnerChange.IgnoreRevertOnExit` werden ebenfalls beibehalten, haben aber noch keinen Verbraucher.
+- `Duration.ApplyFirepowerMult` und `Duration.ApplyArmorMultOnTarget` falten die aktuelle Feuerkraft des Aufrufers und die aktuelle Panzerung des Ziels in `RefreshDuration`, auch bei einer Override-Dauer. Eine aktualisierte Animation folgt `Animation.ResetOnReapply`; ein temporal eingefrorenes Ziel wendet `Animation.TemporalAction` in seinem Temporal-Durchlauf an; und eine kumulative Liste mit `CumulativeAnimations.RestartOnChange=no` ändert den Typ der vorhandenen AnimClass an Ort und Stelle und behält den Prozentwert durch `End`. `DiscardOn.OwnerChange.IgnoreRevertOnExit` liest das Transport-Exit-Revert-Latch, aber VERA20K setzt `Passengers.SyncOwner_RevertOnExit` derzeit nirgends, sodass dieser Zweig bis zum Producer ruht.
+- Die Dauerfaktoren sind die Basispanzerung der Einheit plus angehängte Panzerung und der gemeinsame Feuerkraft-Multiplikator. Die Haus-, Veteranen- und Sprengkopf-Panzerungsstufen sowie die Bunker- und typbezogenen Open-Topped-Feuerkraftzweige fehlen in diesen beiden Werten noch.
 - Der Pro-Ziel-Pass läuft nur im normalen Schadensarm der Kugeldetonation und `DamageArea`; ein Sprengkopf an einem Spezialarm (Ivan-Bombe, Gedankenkontrolle, Zeit-, Bewegungs-, ...) überspringt seine zielbezogenen Effekte und Präfixzüge.

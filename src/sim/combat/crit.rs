@@ -720,9 +720,11 @@ fn crit_effects(
 }
 
 /// `TechnoExt::GetCurrentFirepowerMultiplier`: `Techno+0x158`-adjacent
-/// `FirepowerMultiplier`, the house bias, the FIREPOWER rank stage and an
-/// occupiable building's `OccupyDamageMultiplier=`.
-fn current_firepower_multiplier(
+/// `FirepowerMultiplier`, the house bias, the AttachEffect firepower product,
+/// the FIREPOWER rank stage, an occupiable building's
+/// `OccupyDamageMultiplier=` and an open-topped passenger's global
+/// `OpenToppedDamageMultiplier=`.
+pub(crate) fn current_firepower_multiplier(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,
@@ -735,6 +737,10 @@ fn current_firepower_multiplier(
     multiplier *= houses
         .get(&entity.owner())
         .map_or(1.0, |house| f64_bits(house.firepower_bias()));
+    multiplier *= entity.phobos_stat_multipliers().firepower;
+    if entity.passenger_role().in_open_transport() {
+        multiplier *= f64::from(rules.garrison_rules.open_topped_damage_multiplier);
+    }
     if let Some(object) = interner.object_type(entity.type_ref(), rules) {
         if has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Firepower) {
             multiplier *= rules.general.veteran_combat;

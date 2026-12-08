@@ -22,12 +22,55 @@ mod stats;
 mod update;
 
 pub(crate) use combat::apply_unkillable_clamp;
+pub(crate) use combat::apply_weapon_attach_effects;
 pub(crate) use combat::attach_effect_armor_multiplier;
 pub(crate) use combat::weapon_attach_effects_allow;
 pub(crate) use stats::PhobosStatMultipliers;
 pub(crate) use update::phobos_attach_effects_on_owner_change;
 pub(crate) use update::record_phobos_attach_damage;
 pub(crate) use update::record_phobos_attach_firing;
+pub(crate) use update::{AttachEffectAnimOwners, update_phobos_attach_effects_temporal};
+
+/// The two live multipliers `RefreshDuration` folds into a duration
+/// (`AttachEffectClass.cpp:528..555`): the invoker's
+/// `GetCurrentFirepowerMultiplier` and the target's
+/// `GetCurrentArmorMultiplier`. `1.0` is the no-source/no-effect case.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AttachEffectDurationFactors {
+    pub firepower: f64,
+    pub armor: f64,
+}
+
+impl Default for AttachEffectDurationFactors {
+    fn default() -> Self {
+        Self {
+            firepower: 1.0,
+            armor: 1.0,
+        }
+    }
+}
+
+/// The duration factors of one instance from its own invoker and the target.
+/// The invoker is absent for a self-owned effect, as `Invoker` is null there.
+pub(crate) fn attach_effect_duration_factors(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
+    target_id: u64,
+    invoker: Option<u64>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> AttachEffectDurationFactors {
+    let armor = entities.get(target_id).map_or(1.0, |target| {
+        let base = f64::from_bits(target.armor_multiplier().bits());
+        base * target.phobos_armor_multiplier()
+    });
+    let firepower = invoker
+        .and_then(|id| entities.get(id))
+        .map_or(1.0, |entity| {
+            crate::sim::combat::crit::current_firepower_multiplier(interner, houses, rules, entity)
+        });
+    AttachEffectDurationFactors { firepower, armor }
+}
 
 /// `AttachEffectClass`'s constructor arguments, as the attach sites supply
 /// them (`AEAttachParams`).
@@ -95,7 +138,13 @@ pub struct AttachEffectInstance {
 impl AttachEffectInstance {
     /// `AttachEffectClass`'s constructor: the duration starts at the override
     /// when present, otherwise the type's, and nothing is active yet.
-    pub fn new(type_index: usize, params: AttachEffectParams, effect: &AttachEffectType) -> Self {
+    pub(crate) fn new(
+        type_index: usize,
+        params: AttachEffectParams,
+        effect: &AttachEffectType,
+        factors: AttachEffectDurationFactors,
+        source: Option<AttachSource>,
+    ) -> Self {
         let mut instance = Self {
             type_index,
             remaining: 0,
@@ -106,7 +155,7 @@ impl AttachEffectInstance {
             current_delay: 0,
             should_refresh: false,
             has_initialized: false,
-            source: None,
+            source,
             is_online: true,
             anim: None,
             should_be_discarded: false,
@@ -116,7 +165,7 @@ impl AttachEffectInstance {
             armor_multiplier_timer: crate::sim::timer::CdTimer::default(),
             reflect_damage_timer: crate::sim::timer::CdTimer::default(),
         };
-        instance.refresh(effect);
+        instance.refresh(effect, factors);
         instance
     }
 
@@ -180,22 +229,24 @@ impl AttachEffectInstance {
     }
 
     /// `RefreshDuration` (`AttachEffectClass.cpp:528..555`): the override wins
-    /// over the type's `Duration`. RESIDUAL: `Duration.ApplyFirepowerMult`
-    /// (the invoker's current firepower) and `Duration.ApplyArmorMultOnTarget`
-    /// (`GetCurrentArmorMultiplier` against the invoker house) are read but
-    /// not applied, because the instance has no world access here; an effect
-    /// that sets either keeps its unscaled duration.
-    fn refresh(&mut self, effect: &AttachEffectType) {
-        self.remaining = if self.duration_override != 0 {
+    /// over the type's `Duration`; a positive duration then takes the
+    /// invoker's firepower and the target's armor factors.
+    fn refresh(&mut self, effect: &AttachEffectType, factors: AttachEffectDurationFactors) {
+        let mut duration = if self.duration_override != 0 {
             self.duration_override
         } else {
             effect.duration
         };
-    }
-
-    /// `RefreshDuration` for a caller that already folded the duration
-    /// multipliers into `duration`.
-    pub fn refresh_with(&mut self, duration: i32) {
+        if duration > 0 {
+            if effect.duration_apply_firepower_mult
+                && self.source.and_then(|source| source.invoker).is_some()
+            {
+                duration = scale_i32(duration, factors.firepower);
+            }
+            if effect.duration_apply_armor_mult_on_target {
+                duration = divide_i32(duration, factors.armor);
+            }
+        }
         self.remaining = duration.max(0);
     }
 
@@ -277,10 +328,16 @@ impl AttachEffectInstance {
 
     /// One `AI()` frame. `discarded` is `ShouldBeDiscardedNow()`: a pending
     /// delay or refresh does not advance while the effect is being discarded.
-    pub fn tick(&mut self, effect: &AttachEffectType, discarded: bool) {
+    /// Returns whether `RefreshDuration` ran this frame.
+    pub(crate) fn tick(
+        &mut self,
+        effect: &AttachEffectType,
+        discarded: bool,
+        factors: AttachEffectDurationFactors,
+    ) -> bool {
         if self.initial_delay > 0 {
             self.initial_delay -= 1;
-            return;
+            return false;
         }
         if !self.has_initialized {
             self.has_initialized = true;
@@ -292,24 +349,24 @@ impl AttachEffectInstance {
                     self.should_refresh = true;
                 }
             }
-            return;
+            return false;
         }
         if self.should_refresh {
             if !discarded {
-                self.refresh(effect);
+                self.refresh(effect, factors);
                 self.should_refresh = false;
             }
-            return;
+            return !discarded;
         }
         if self.remaining > 0 {
             self.remaining -= 1;
         }
         if self.remaining != 0 {
-            return;
+            return false;
         }
         // `Duration` reached zero: a negative delay leaves the effect ended.
         if self.delay < 0 {
-            return;
+            return false;
         }
         self.current_delay = self.delay;
         if self.delay > 0 || discarded {
@@ -318,8 +375,10 @@ impl AttachEffectInstance {
             if self.delay == 0 {
                 self.should_refresh = true;
             }
+            false
         } else {
-            self.refresh(effect);
+            self.refresh(effect, factors);
+            true
         }
     }
 }
@@ -499,13 +558,29 @@ impl Default for AttachPolicy {
 }
 
 /// What one attach attempt did, mirroring `CreateAndAttach` returning a new
-/// instance or refreshing an existing one and returning null.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// instance or refreshing existing ones and returning null.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachOutcome {
-    /// Appended at this index.
-    Attached(usize),
-    /// An existing instance absorbed the attach; nothing was added.
-    Refreshed,
+    /// Appended at this index, after these existing instances took a refresh.
+    Attached { index: usize, refreshed: Vec<usize> },
+    /// Existing instances absorbed the attach; nothing was added.
+    Refreshed { indices: Vec<usize> },
+}
+
+impl AttachOutcome {
+    pub fn attached_index(&self) -> Option<usize> {
+        match self {
+            Self::Attached { index, .. } => Some(*index),
+            Self::Refreshed { .. } => None,
+        }
+    }
+
+    pub fn refreshed_indices(&self) -> &[usize] {
+        match self {
+            Self::Attached { refreshed, .. } => refreshed,
+            Self::Refreshed { indices } => indices,
+        }
+    }
 }
 
 /// One techno's live effects, in attach order.
@@ -527,13 +602,15 @@ impl AttachEffectList {
     /// the one existing instance, and a capped cumulative type refreshes the
     /// shortest match (or every match under `CumulativeRefreshAll`) instead of
     /// appending.
-    pub fn attach(
+    pub(crate) fn attach(
         &mut self,
         type_index: usize,
         params: AttachEffectParams,
         effect: &AttachEffectType,
         policy: AttachPolicy,
         source: Option<AttachSource>,
+        factors: &[AttachEffectDurationFactors],
+        incoming: AttachEffectDurationFactors,
     ) -> AttachOutcome {
         let duration = if params.duration_override != 0 {
             params.duration_override
@@ -544,6 +621,7 @@ impl AttachEffectList {
         let mut current_source_count = 0i32;
         let mut shortest: Option<usize> = None;
         let mut matches: Vec<usize> = Vec::new();
+        let mut refreshed_on_attach: Vec<usize> = Vec::new();
 
         for index in 0..self.instances.len() {
             let instance = &self.instances[index];
@@ -552,10 +630,13 @@ impl AttachEffectList {
             }
             current_type_count += 1;
             if !effect.cumulative {
+                let mut refreshed = Vec::new();
                 if policy.replace_longer_duration || duration >= instance.remaining {
-                    self.instances[index].refresh_with(duration);
+                    self.instances[index]
+                        .refresh(effect, factors.get(index).copied().unwrap_or_default());
+                    refreshed.push(index);
                 }
-                return AttachOutcome::Refreshed;
+                return AttachOutcome::Refreshed { indices: refreshed };
             }
             // `IsFromSource(pInvoker, pSource)`: the retained house is no
             // part of the match.
@@ -580,30 +661,39 @@ impl AttachEffectList {
             let source_capped = policy.cumulative_source_max_count >= 0
                 && current_source_count >= policy.cumulative_source_max_count;
             if type_capped || source_capped {
+                let mut refreshed = Vec::new();
                 if policy.cumulative_refresh_all {
-                    for index in matches {
-                        self.instances[index].refresh_with(duration);
+                    for index in matches.clone() {
+                        self.instances[index]
+                            .refresh(effect, factors.get(index).copied().unwrap_or_default());
+                        refreshed.push(index);
                     }
                 } else if let Some(index) = shortest
                     && (policy.replace_longer_duration
                         || duration >= self.instances[index].remaining)
                 {
-                    self.instances[index].refresh_with(duration);
+                    self.instances[index]
+                        .refresh(effect, factors.get(index).copied().unwrap_or_default());
+                    refreshed.push(index);
                 }
-                return AttachOutcome::Refreshed;
+                return AttachOutcome::Refreshed { indices: refreshed };
             } else if policy.cumulative_refresh_all && policy.cumulative_refresh_all_on_attach {
                 // `CumulativeRefreshAll.OnAttach` refreshes under the cap and
                 // still appends the new instance.
-                for index in matches {
-                    self.instances[index].refresh_with(duration);
+                for &index in &matches {
+                    self.instances[index]
+                        .refresh(effect, factors.get(index).copied().unwrap_or_default());
+                    refreshed_on_attach.push(index);
                 }
             }
         }
 
-        let mut instance = AttachEffectInstance::new(type_index, params, effect);
-        instance.source = source;
+        let instance = AttachEffectInstance::new(type_index, params, effect, incoming, source);
         self.instances.push(instance);
-        AttachOutcome::Attached(self.instances.len() - 1)
+        AttachOutcome::Attached {
+            index: self.instances.len() - 1,
+            refreshed: refreshed_on_attach,
+        }
     }
 
     /// `OnlineCheck` against one owner state, for every instance.
@@ -617,20 +707,31 @@ impl AttachEffectList {
         }
     }
 
-    /// One frame for every instance, in attach order.
-    pub fn tick_all(
+    /// One frame for every instance, in attach order. Returns the indices
+    /// whose `RefreshDuration` ran so their animation can follow
+    /// `Animation.ResetOnReapply`.
+    pub(crate) fn tick_all(
         &mut self,
         effects: &[AttachEffectType],
+        factors: &[AttachEffectDurationFactors],
         mut discarded: impl FnMut(usize, &AttachEffectInstance, &AttachEffectType) -> bool,
-    ) {
+    ) -> Vec<usize> {
+        let mut refreshed = Vec::new();
         for index in 0..self.instances.len() {
             let type_index = self.instances[index].type_index;
             let Some(effect) = effects.get(type_index) else {
                 continue;
             };
             let discarded = discarded(index, &self.instances[index], effect);
-            self.instances[index].tick(effect, discarded);
+            if self.instances[index].tick(
+                effect,
+                discarded,
+                factors.get(index).copied().unwrap_or_default(),
+            ) {
+                refreshed.push(index);
+            }
         }
+        refreshed
     }
 }
 
@@ -691,7 +792,7 @@ pub fn can_attach_effect(
 /// attachment came from outside (a warhead or weapon); a type's own list has
 /// none. Each entry passes [`can_attach_effect`] first, as `CreateAndAttach`
 /// does for every attach site.
-pub fn attach_initial_effects(
+pub(crate) fn attach_initial_effects(
     list: &mut AttachEffectList,
     category: crate::rules::object_type::ObjectCategory,
     invulnerability: Option<&crate::sim::superweapon::invulnerability::InvulnerabilityState>,
@@ -699,6 +800,8 @@ pub fn attach_initial_effects(
     rules: &crate::rules::ruleset::RuleSet,
     frame: u32,
     source: Option<AttachSource>,
+    existing_factors: &[AttachEffectDurationFactors],
+    incoming: AttachEffectDurationFactors,
 ) -> usize {
     attach_named_effects(
         list,
@@ -713,13 +816,15 @@ pub fn attach_initial_effects(
         rules,
         frame,
         source,
+        existing_factors,
+        incoming,
     )
 }
 
 /// The owner country's `AttachEffect.AttachTypes` list, attached to a created
 /// techno as the type's own list is: a self-owned effect with no warhead
 /// source (`TechnoExt::InitializeAttachEffects`, `Body.Internal.cpp:157`).
-pub fn attach_country_effects(
+pub(crate) fn attach_country_effects(
     list: &mut AttachEffectList,
     category: crate::rules::object_type::ObjectCategory,
     invulnerability: Option<&crate::sim::superweapon::invulnerability::InvulnerabilityState>,
@@ -727,6 +832,8 @@ pub fn attach_country_effects(
     rules: &crate::rules::ruleset::RuleSet,
     frame: u32,
     country: &str,
+    existing_factors: &[AttachEffectDurationFactors],
+    incoming: AttachEffectDurationFactors,
 ) -> usize {
     attach_named_effects(
         list,
@@ -741,6 +848,8 @@ pub fn attach_country_effects(
         rules,
         frame,
         None,
+        existing_factors,
+        incoming,
     )
 }
 
@@ -758,6 +867,8 @@ fn attach_named_effects(
     rules: &crate::rules::ruleset::RuleSet,
     frame: u32,
     source: Option<AttachSource>,
+    existing_factors: &[AttachEffectDurationFactors],
+    incoming: AttachEffectDurationFactors,
 ) -> usize {
     if !rules.phobos() || names.is_empty() {
         return 0;
@@ -768,6 +879,7 @@ fn attach_named_effects(
     };
     let catalog = rules.attach_effect_types();
     let mut attached = 0;
+    let mut factors = existing_factors.to_vec();
     for (index, name) in names.iter().enumerate() {
         let Some(type_index) = catalog.index_of(name) else {
             continue;
@@ -782,9 +894,12 @@ fn attach_named_effects(
             initial_delay: paired(initial_delays, index, 0),
             recreation_delay: paired(recreation_delays, index, -1),
         };
-        if let AttachOutcome::Attached(_) = list.attach(type_index, params, effect, policy, source)
-        {
+        let outcome = list.attach(
+            type_index, params, effect, policy, source, &factors, incoming,
+        );
+        if outcome.attached_index().is_some() {
             attached += 1;
+            factors.push(incoming);
         }
     }
     attached
