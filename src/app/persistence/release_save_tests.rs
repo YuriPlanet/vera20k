@@ -512,8 +512,7 @@ fn check_released_transit() {
         assert_eq!((unit.position.rx(), unit.position.ry()), (2, 0));
         let exit = sim.occupancy().get(2, 0).expect("APC occupies the exit");
         assert_eq!(
-            exit.occupants
-                .iter()
+            exit.iter()
                 .filter(|object| object.entity_id == 1)
                 .count(),
             1,

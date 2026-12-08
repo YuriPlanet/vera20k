@@ -209,6 +209,32 @@ impl EntryFacts {
         )
     }
 
+    /// Borrow real cell `index`'s kept [`CellFacts`] without copying on cache
+    /// hit, falling back to an owned copy only when another search claimed the
+    /// slot concurrently before its store landed.
+    #[inline]
+    pub(super) fn cell_ref<'a>(
+        &'a self,
+        index: usize,
+        read: impl Fn() -> CellFacts,
+    ) -> CellFactsRef<'a> {
+        if let Some(facts) = self.cells[index].get() {
+            debug_assert!(
+                !crate::sim::touch_log::live_read_check_enabled() || *facts == read(),
+                "real cell {index} changed during a path search"
+            );
+            return CellFactsRef::Ref(facts);
+        }
+        let facts = read();
+        if self.cells_claimed.claim(index) {
+            let _ = self.cells[index].set(facts);
+            if let Some(stored) = self.cells[index].get() {
+                return CellFactsRef::Ref(stored);
+            }
+        }
+        CellFactsRef::Owned(facts)
+    }
+
     /// Real cell `index`'s [`PlainCell`], kept from this batch's first ask.
     /// Searches asking at once may each read it and store the same bits:
     /// every read sees the one unchanged world.
@@ -232,6 +258,7 @@ impl EntryFacts {
 
     /// The facts of the entity in `slot`, kept from this batch's first ask
     /// ([`Self::keep`]).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn blocker(&self, slot: usize, read: impl Fn() -> BlockerFacts) -> BlockerFacts {
         Self::keep(
             &self.blockers[slot],
@@ -246,6 +273,28 @@ impl EntryFacts {
                 facts
             },
         )
+    }
+
+    /// Like [`Self::blocker`], returning `Option` so the caller avoids even
+    /// loading the cold `GameEntity` record on a cached hit.
+    #[inline]
+    pub(super) fn blocker_or_init(
+        &self,
+        slot: usize,
+        read: impl Fn() -> Option<BlockerFacts>,
+    ) -> Option<BlockerFacts> {
+        if let Some(&facts) = self.blockers[slot].get() {
+            debug_assert!(
+                !crate::sim::touch_log::live_read_check_enabled() || read() == Some(facts),
+                "the entity in slot {slot} changed during a path search"
+            );
+            return Some(facts);
+        }
+        let facts = read()?;
+        if self.blockers_claimed.claim(slot) {
+            let _ = self.blockers[slot].set(facts);
+        }
+        Some(facts)
     }
 
     /// Whether the code-2 chain from real cell `index`'s `layer` list jams
@@ -313,6 +362,23 @@ impl EntryFacts {
             let _ = kept.set(facts);
         }
         see(&facts)
+    }
+}
+
+/// Borrowed or owned [`CellFacts`] returned by [`EntryFacts::cell_ref`].
+#[derive(Clone, Copy)]
+pub(super) enum CellFactsRef<'a> {
+    Ref(&'a CellFacts),
+    Owned(CellFacts),
+}
+
+impl CellFactsRef<'_> {
+    #[inline]
+    pub(super) fn get(&self) -> &CellFacts {
+        match self {
+            Self::Ref(facts) => facts,
+            Self::Owned(facts) => facts,
+        }
     }
 }
 

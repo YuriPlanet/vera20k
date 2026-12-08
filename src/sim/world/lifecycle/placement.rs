@@ -275,7 +275,8 @@ pub(crate) fn mark_building_cell_put(
         return;
     };
     let (rx, ry) = put.cells[index];
-    occupancy.add(rx, ry, stable_id, layer, None, put.insertion);
+    let slot = entities.slot_of(stable_id);
+    occupancy.add_with_slot(rx, ry, stable_id, slot, layer, None, put.insertion);
     discover_by_player(
         entities,
         call_follow_ups,
@@ -1216,11 +1217,13 @@ pub(crate) fn drop_as_bomb(
             context.registry(),
         );
     } else {
+        let slot = substrate.entities.slot_of(stable_id);
         for &(rx, ry) in &cells {
-            substrate.occupancy.add(
+            substrate.occupancy.add_with_slot(
                 rx,
                 ry,
                 stable_id,
+                slot,
                 MovementLayer::Ground,
                 sub_cell,
                 insertion,

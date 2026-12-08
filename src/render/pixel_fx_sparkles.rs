@@ -291,7 +291,7 @@ fn gate_cell(
     }
 
     if let Some(occ) = input.occupancy.get(rx, ry)
-        && !occ.occupants.is_empty()
+        && !occ.is_empty()
     {
         return None; // L18
     }

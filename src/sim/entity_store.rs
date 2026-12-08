@@ -1145,6 +1145,67 @@ impl EntityStore {
         self.slot_entry(stable_id)
     }
 
+    /// Resolve `stable_id`'s live generational [`EntitySlot`], accepting an
+    /// optional cached slot hint when its generation still matches so hot grid
+    /// walks avoid hashing `stable_id`.
+    #[inline]
+    pub(crate) fn resolve_slot(
+        &self,
+        hint: Option<EntitySlot>,
+        stable_id: u64,
+    ) -> Option<EntitySlot> {
+        self.check_attached();
+        if let Some(slot) = hint
+            && self.slot_matches(slot)
+        {
+            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+            return Some(slot);
+        }
+        self.slot_entry(stable_id)
+    }
+
+    /// Look up `stable_id`'s owner using a generational slot hint when valid,
+    /// avoiding id-index hashing and cold entity loads on hot grid scans.
+    #[inline]
+    pub(crate) fn owner_with_slot_hint(
+        &self,
+        hint: Option<EntitySlot>,
+        stable_id: u64,
+    ) -> Option<InternedId> {
+        self.check_attached();
+        if let Some(slot) = hint
+            && self.slot_matches(slot)
+        {
+            let idx = slot.index();
+            debug_assert_eq!(self.cols.ids[idx], stable_id);
+            let owner = self.cols.owners[idx];
+            debug_assert!(
+                !crate::sim::touch_log::live_read_check_enabled()
+                    || self.cols.entities[idx].as_deref().map(GameEntity::owner) == Some(owner),
+                "the owner column disagrees with entity {stable_id}"
+            );
+            return Some(owner);
+        }
+        self.owner_of(stable_id)
+    }
+
+    /// Look up `stable_id`'s slot and cold entity using a generational slot
+    /// hint when valid.
+    #[inline]
+    pub(crate) fn get_with_slot_hint(
+        &self,
+        hint: Option<EntitySlot>,
+        stable_id: u64,
+    ) -> Option<(EntitySlot, &GameEntity)> {
+        if let Some(slot) = hint
+            && let Some(entity) = self.get_slot(slot)
+        {
+            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+            return Some((slot, entity));
+        }
+        self.get_in_hot_slot(stable_id)
+    }
+
     /// Whether `slot` still refers to the same live entity.
     #[cfg(test)]
     #[inline]

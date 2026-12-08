@@ -263,7 +263,7 @@ pub(crate) fn live_cell_rejects_tiberium(
     let Some(occupancy) = context.occupancy.get(cell.0, cell.1) else {
         return false;
     };
-    for occupant in &occupancy.occupants {
+    for occupant in occupancy.iter() {
         let Some(entity) = context.entities.get(occupant.entity_id) else {
             continue;
         };

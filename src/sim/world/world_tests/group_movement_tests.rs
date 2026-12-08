@@ -96,8 +96,7 @@ fn stacking_cell_state(sim: &Simulation, rx: u16, ry: u16) -> String {
         .occupancy
         .get(rx, ry)
         .map(|o| {
-            o.occupants
-                .iter()
+            o.iter()
                 .map(|c| (c.entity_id, c.layer, c.sub_cell, c.is_building))
                 .collect()
         })
