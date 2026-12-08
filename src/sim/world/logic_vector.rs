@@ -10,6 +10,7 @@
 //! lookup hasher, the live-read check switch and the world's [`ObjectKind`].
 
 use super::substrate::ObjectKind;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::util::lookup_hash::LookupMap;
 
 /// `ObjectClass+0x98`, IsInLogic: the object is in LogicClass's active vector.
@@ -66,6 +67,19 @@ struct SlotIndex {
     /// Each slot's append number, beside `order`. An append takes the next
     /// number and a removal keeps the others', so the column ascends.
     appended: Vec<u64>,
+    /// VERA-only cached generational [`EntitySlot`] beside `order` (`None` for
+    /// non-entities or unresolved entries), kept in lockstep with `order` on
+    /// push/remove and refreshed when `EntityStore::slot_layout_version` moves.
+    /// Never saved or hashed.
+    entity_slots: Vec<Option<EntitySlot>>,
+    /// VERA-only cached [`ObjectKind`] beside `order`, so refreshes skip
+    /// probing `EntityStore` for known Bullets/Anims/Waves. Never saved/hashed.
+    kinds: Vec<Option<ObjectKind>>,
+    /// Last `EntityStore::slot_layout_version` `entity_slots` was synced to.
+    synced_layout: u64,
+    /// True when any entry may lack a resolved `EntitySlot` (e.g. after load
+    /// or `try_push` without a slot).
+    has_unresolved_slots: bool,
     /// Each stored id's first slot.
     first: LookupMap<u64, FirstSlot>,
     /// Slots whose id an earlier slot holds. Registration is gated on the
@@ -109,7 +123,19 @@ impl LogicVector {
     /// `LayerClass__Insert @ 0x005519B0` with a zero sort argument, which
     /// appends the new element at the current tail after capacity succeeds.
     /// `kind` is the store that holds `id`, kept for [`Self::kind_of`].
+    #[cfg(test)]
     pub(crate) fn try_push(&mut self, id: u64, kind: ObjectKind) -> Result<(), LogicInsertError> {
+        self.try_push_with_slot(id, kind, None)
+    }
+
+    /// Fallible tail-append carrying the entity's current generational slot so
+    /// pass walks resolve the entity in O(1) without hashing `id`.
+    pub(crate) fn try_push_with_slot(
+        &mut self,
+        id: u64,
+        kind: ObjectKind,
+        slot: Option<EntitySlot>,
+    ) -> Result<(), LogicInsertError> {
         #[cfg(any(test, feature = "test-support"))]
         if std::mem::take(&mut self.fail_next_insert) {
             return Err(LogicInsertError::ForcedTestFailure);
@@ -118,9 +144,11 @@ impl LogicVector {
         let capacity = |_| LogicInsertError::Capacity;
         self.order.try_reserve(1).map_err(capacity)?;
         self.slots.appended.try_reserve(1).map_err(capacity)?;
+        self.slots.entity_slots.try_reserve(1).map_err(capacity)?;
+        self.slots.kinds.try_reserve(1).map_err(capacity)?;
         self.slots.first.try_reserve(1).map_err(capacity)?;
         self.order.push(id);
-        self.slots.append(id, Some(kind));
+        self.slots.append(id, Some(kind), slot);
         Ok(())
     }
 
@@ -152,6 +180,8 @@ impl LogicVector {
         );
         self.order.remove(index);
         self.slots.appended.remove(index);
+        self.slots.entity_slots.remove(index);
+        self.slots.kinds.remove(index);
         self.slots.removals = self.slots.removals.wrapping_add(1);
         if self.slots.repeats > 0
             && let Some(offset) = self.order[index..].iter().position(|&other| other == id)
@@ -172,14 +202,54 @@ impl LogicVector {
     fn from_order(order: Vec<u64>) -> Self {
         let mut slots = SlotIndex::default();
         for &id in &order {
-            slots.append(id, None);
+            slots.append(id, None, None);
         }
+        slots.synced_layout = u64::MAX;
+        slots.has_unresolved_slots = !order.is_empty();
         Self {
             order,
             slots,
             #[cfg(any(test, feature = "test-support"))]
             fail_next_insert: false,
         }
+    }
+
+    /// Ensure the parallel `entity_slots` column matches `entities`'s current
+    /// layout version. O(1) no-op on ticks without compaction or unresolved
+    /// entries.
+    pub(crate) fn sync_entity_slots(&mut self, entities: &EntityStore) {
+        let version = entities.slot_layout_version();
+        if self.slots.synced_layout == version && !self.slots.has_unresolved_slots {
+            return;
+        }
+        let refresh_all = self.slots.synced_layout != version;
+        for ((&id, slot_cell), kind_cell) in self
+            .order
+            .iter()
+            .zip(self.slots.entity_slots.iter_mut())
+            .zip(self.slots.kinds.iter_mut())
+        {
+            if matches!(*kind_cell, Some(k) if k != ObjectKind::Entity) {
+                *slot_cell = None;
+                continue;
+            }
+            if !refresh_all && slot_cell.is_some() {
+                continue;
+            }
+            let resolved = entities.slot_of(id);
+            *slot_cell = resolved;
+            if resolved.is_some() {
+                *kind_cell = Some(ObjectKind::Entity);
+            }
+        }
+        self.slots.synced_layout = version;
+        self.slots.has_unresolved_slots = false;
+    }
+
+    /// Cached generational `EntitySlot`s parallel to [`Self::as_slice`].
+    #[inline]
+    pub(crate) fn entity_slots(&self) -> &[Option<EntitySlot>] {
+        &self.slots.entity_slots
     }
 
     /// The kind `id`'s registration named, if `id` is in the order and that
@@ -195,6 +265,12 @@ impl LogicVector {
     pub(crate) fn note_kind(&mut self, id: u64, kind: ObjectKind) {
         if let Some(first) = self.slots.first.get_mut(&id) {
             first.kind = Some(kind);
+            if let Ok(index) = self.slots.appended.binary_search(&first.number) {
+                self.slots.kinds[index] = Some(kind);
+                if kind != ObjectKind::Entity {
+                    self.slots.entity_slots[index] = None;
+                }
+            }
         }
     }
 
@@ -273,8 +349,13 @@ impl<'de> serde::Deserialize<'de> for LogicVector {
 
 impl SlotIndex {
     /// Number a slot appended for `id`.
-    fn append(&mut self, id: u64, kind: Option<ObjectKind>) {
+    fn append(&mut self, id: u64, kind: Option<ObjectKind>, entity_slot: Option<EntitySlot>) {
         self.appended.push(self.next);
+        self.entity_slots.push(entity_slot);
+        self.kinds.push(kind);
+        if entity_slot.is_none() && matches!(kind, None | Some(ObjectKind::Entity)) {
+            self.has_unresolved_slots = true;
+        }
         match self.first.entry(id) {
             std::collections::hash_map::Entry::Vacant(first) => {
                 first.insert(FirstSlot {
@@ -342,5 +423,49 @@ mod tests {
         loaded.try_push(7, ObjectKind::Entity).unwrap();
         assert!(loaded.remove_first(7));
         assert_eq!(loaded.snapshot(), [2, 7]);
+    }
+
+    #[test]
+    fn entity_slots_stay_in_lockstep_across_push_remove_load_and_compaction() {
+        let mut store = EntityStore::new();
+        let mut v = LogicVector::new();
+        for id in 1..=100u64 {
+            let entity = crate::sim::game_entity::GameEntity::test_default(
+                id,
+                "MTNK",
+                "Americans",
+                10,
+                10,
+            );
+            store.insert(entity);
+            let slot = store.slot_of(id);
+            v.try_push_with_slot(id, ObjectKind::Entity, slot).unwrap();
+        }
+        v.try_push_with_slot(999, ObjectKind::Projectile, None)
+            .unwrap();
+        v.sync_entity_slots(&store);
+        assert_eq!(v.entity_slots().len(), v.len());
+        assert_eq!(v.entity_slots()[0], store.slot_of(1));
+        assert_eq!(v.entity_slots()[100], None);
+
+        // Remove 65 entities to trigger EntityStore compaction and verify
+        // sync_entity_slots refreshes shifted generational slots.
+        let version_before = store.slot_layout_version();
+        for id in 1..=65u64 {
+            assert!(v.remove_first(id));
+            assert!(store.remove(id).is_some());
+        }
+        assert_ne!(store.slot_layout_version(), version_before);
+        v.sync_entity_slots(&store);
+        for (&id, &slot) in v.as_slice().iter().zip(v.entity_slots().iter()) {
+            assert_eq!(slot, store.slot_of(id), "slot mismatch for id {id}");
+        }
+
+        // Loaded vector resolves slots on first sync.
+        let mut loaded: LogicVector = serde_json::from_str("[66, 999, 100]").unwrap();
+        loaded.sync_entity_slots(&store);
+        assert_eq!(loaded.entity_slots()[0], store.slot_of(66));
+        assert_eq!(loaded.entity_slots()[1], None);
+        assert_eq!(loaded.entity_slots()[2], store.slot_of(100));
     }
 }

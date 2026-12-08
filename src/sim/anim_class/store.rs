@@ -2,7 +2,6 @@
 //! counts and local-anim queue, and the effect-anim presentation choice.
 
 use crate::sim::world::Simulation;
-use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,12 +9,13 @@ use super::follow_ups::AnimFollowUp;
 use super::{AnimId, AnimObject, AnimRemap};
 use crate::sim::intern::InternedId;
 use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::util::dense_id_map::DenseIdMap;
 use crate::util::lookup_hash::LookupMap;
 
 /// Animation objects by id. Every `&mut AnimObject` goes through the store,
 /// which notes it in a touch log for each [`AnimTouchReader`].
 pub struct AnimStore {
-    pub(super) anims: BTreeMap<AnimId, AnimObject>,
+    anims: DenseIdMap<AnimObject>,
     /// VERA-only: how many stored anims name each owner at `+0xCC`
     /// (`owner_entity`), so [`Self::another_owned_by`] answers the Anim
     /// array scans without walking it. The anims' owners are the truth:
@@ -39,7 +39,7 @@ pub struct AnimStore {
     /// Anim array's readers ([`Self::iter`], [`Self::len`], [`Self::key_at`],
     /// [`Self::values_mut`]), comparison, saves and the world hash leave them
     /// out. They have no owner: the owner writers refuse them.
-    local: BTreeMap<AnimId, AnimObject>,
+    local: DenseIdMap<AnimObject>,
     /// The id the next local anim takes.
     next_local: AnimId,
     /// Local anims Destroy has retired, which the end-of-frame drain removes
@@ -278,7 +278,7 @@ impl AnimStore {
         true
     }
 
-    fn from_anims(anims: BTreeMap<AnimId, AnimObject>) -> Self {
+    fn from_anims(anims: DenseIdMap<AnimObject>) -> Self {
         let mut owner_counts = LookupMap::default();
         for anim in anims.values() {
             count_owner(&mut owner_counts, anim.owner_entity);
@@ -288,7 +288,7 @@ impl AnimStore {
             owner_counts,
             touched: TouchLogs::everything(),
             looks: TouchLogs::everything(),
-            local: BTreeMap::new(),
+            local: DenseIdMap::new(),
             next_local: LOCAL_ANIM_ID_BASE,
             local_deletes: Vec::new(),
             follow_ups: Vec::new(),
@@ -326,10 +326,8 @@ impl AnimStore {
         end: AnimId,
         ids: &mut [AnimId],
     ) -> usize {
-        let from = after.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
-        let stretch = self.local.range((from, std::ops::Bound::Excluded(end)));
         let mut count = 0;
-        for (slot, (&id, _)) in ids.iter_mut().zip(stretch) {
+        for (slot, id) in ids.iter_mut().zip(self.local.range_keys_after(after, end)) {
             *slot = id;
             count += 1;
         }
@@ -417,7 +415,7 @@ impl AnimStore {
     }
 
     pub(crate) fn key_at(&self, index: usize) -> Option<AnimId> {
-        self.anims.keys().nth(index).copied()
+        self.anims.nth_key(index)
     }
 
     /// Take `reader`'s touch log, leaving it empty.
@@ -438,7 +436,7 @@ impl AnimStore {
 
 impl Default for AnimStore {
     fn default() -> Self {
-        Self::from_anims(BTreeMap::new())
+        Self::from_anims(DenseIdMap::new())
     }
 }
 
@@ -484,7 +482,7 @@ impl<'de> Deserialize<'de> for AnimStore {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(rename = "AnimStore")]
-        struct Saved(BTreeMap<AnimId, AnimObject>);
+        struct Saved(DenseIdMap<AnimObject>);
         let Saved(anims) = Saved::deserialize(deserializer)?;
         Ok(Self::from_anims(anims))
     }

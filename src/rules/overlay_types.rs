@@ -540,6 +540,7 @@ impl OverlayTypeRegistry {
     }
 
     /// Look up the rendering flags for an overlay ID.
+    #[inline]
     pub fn flags(&self, overlay_id: u8) -> Option<&OverlayTypeFlags> {
         self.flags.get(overlay_id as usize)
     }

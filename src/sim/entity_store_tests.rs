@@ -982,3 +982,70 @@ fn non_expiry_slot_mutations_notify_blocker_plane_without_flooding_expiry_listen
         Touched::Ids(vec![10])
     );
 }
+
+#[test]
+fn in_place_replacement_across_categories_updates_all_registries_and_layout_version() {
+    let mut store = EntityStore::new();
+    let v0 = store.slot_layout_version();
+    store.insert(GameEntity::test_default_of_category(
+        10,
+        "GAPOWR",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Structure,
+    ));
+    assert_eq!(store.building_registry_len(), 1);
+    assert_eq!(store.foot_registry_len(), 0);
+    assert_eq!(store.infantry_registry_len(), 0);
+    assert_eq!(store.techno_registry_len(), 1);
+
+    // Replace Structure -> Infantry in place.
+    let v1 = store.slot_layout_version();
+    store.insert(GameEntity::test_default_of_category(
+        10,
+        "E1",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Infantry,
+    ));
+    assert!(store.slot_layout_version() > v1);
+    assert_eq!(store.building_registry_len(), 0);
+    assert_eq!(store.foot_registry_len(), 1);
+    assert_eq!(store.infantry_registry_len(), 1);
+    assert_eq!(store.techno_registry_len(), 1);
+
+    // Replace Infantry -> Unit in place.
+    let v2 = store.slot_layout_version();
+    store.insert(GameEntity::test_default_of_category(
+        10,
+        "MTNK",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Unit,
+    ));
+    assert!(store.slot_layout_version() > v2);
+    assert_eq!(store.building_registry_len(), 0);
+    assert_eq!(store.foot_registry_len(), 1);
+    assert_eq!(store.infantry_registry_len(), 0);
+    assert_eq!(store.techno_registry_len(), 1);
+
+    // Replace Unit -> Structure in place.
+    let v3 = store.slot_layout_version();
+    store.insert(GameEntity::test_default_of_category(
+        10,
+        "GAPOWR",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Structure,
+    ));
+    assert!(store.slot_layout_version() > v3);
+    assert!(v3 > v0);
+    assert_eq!(store.building_registry_len(), 1);
+    assert_eq!(store.foot_registry_len(), 0);
+    assert_eq!(store.infantry_registry_len(), 0);
+    assert_eq!(store.techno_registry_len(), 1);
+}

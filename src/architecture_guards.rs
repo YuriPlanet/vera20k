@@ -3348,6 +3348,21 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("util/synced.rs", "get_mut", SHARED),
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
+        (
+            "util/dense_id_map.rs",
+            "get_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
+        (
+            "util/dense_id_map.rs",
+            "iter_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
+        (
+            "util/dense_id_map.rs",
+            "values_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
         ("util/sparse.rs", "deref_mut", SPARSE),
         (
             "util/sync.rs",

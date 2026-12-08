@@ -49,6 +49,9 @@ pub struct TerrainCells {
     cells: ChunkedVec<ResolvedTerrainCell>,
     /// Dense 8-byte hot column kept in sync with `cells` outside active shadows.
     hot: Vec<HotTerrainCell>,
+    /// True iff `shadow.is_none() && !hot_all_dirty && hot_dirty_indices.is_empty()`.
+    /// Lets `hot_cell` dispatch to a single branch + indexed load in hot loops.
+    hot_fast_valid: bool,
     /// True when whole-grid mutable access or >16 single-cell mutable accesses
     /// outside a shadow may have diverged `cells` from `hot` until `refresh_hot`.
     hot_all_dirty: bool,
@@ -64,6 +67,7 @@ impl Default for TerrainCells {
         Self {
             cells: ChunkedVec::new(),
             hot: Vec::new(),
+            hot_fast_valid: true,
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
             shadow: None,
@@ -77,6 +81,7 @@ impl TerrainCells {
         Self {
             cells: cells.into(),
             hot,
+            hot_fast_valid: true,
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
             shadow: None,
@@ -85,6 +90,7 @@ impl TerrainCells {
 
     #[inline]
     fn mark_hot_dirty(&mut self, index: usize) {
+        self.hot_fast_valid = false;
         if self.hot_all_dirty {
             return;
         }
@@ -100,12 +106,7 @@ impl TerrainCells {
     /// the cold cell only when shadowed or pending `refresh_hot`.
     #[inline]
     pub(super) fn hot_cell(&self, index: usize) -> HotTerrainCell {
-        if let Some((shadowed, cell)) = &self.shadow
-            && *shadowed == index
-        {
-            return HotTerrainCell::of(cell);
-        }
-        if !self.hot_all_dirty && self.hot_dirty_indices.is_empty() {
+        if self.hot_fast_valid {
             let entry = self.hot[index];
             debug_assert_eq!(
                 entry,
@@ -113,6 +114,17 @@ impl TerrainCells {
                 "hot terrain column out of sync at index {index}"
             );
             return entry;
+        }
+        self.hot_cell_slow(index)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn hot_cell_slow(&self, index: usize) -> HotTerrainCell {
+        if let Some((shadowed, cell)) = &self.shadow
+            && *shadowed == index
+        {
+            return HotTerrainCell::of(cell);
         }
         if self.hot_all_dirty || self.hot_dirty_indices.contains(&index) {
             return HotTerrainCell::of(&self.cells[index]);
@@ -157,12 +169,15 @@ impl TerrainCells {
                 }
             }
         }
+        self.hot_fast_valid = self.shadow.is_none();
     }
 
+    #[inline]
     pub(super) fn len(&self) -> usize {
         self.cells.len()
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
@@ -171,6 +186,7 @@ impl TerrainCells {
         self.cells.writes()
     }
 
+    #[inline]
     pub(super) fn get(&self, index: usize) -> Option<&ResolvedTerrainCell> {
         match &self.shadow {
             Some((shadowed, cell)) if *shadowed == index => Some(cell),
@@ -196,6 +212,7 @@ impl TerrainCells {
     /// A write still copies only the chunk it lands in.
     pub(super) fn all_mut(&mut self) -> &mut ChunkedVec<ResolvedTerrainCell> {
         debug_assert!(self.shadow.is_none(), "whole-grid write inside a recalc");
+        self.hot_fast_valid = false;
         self.hot_all_dirty = true;
         self.hot_dirty_indices.clear();
         &mut self.cells
@@ -213,6 +230,9 @@ impl TerrainCells {
     pub(super) fn begin_shadow(&mut self, index: usize) {
         debug_assert!(self.shadow.is_none(), "nested cell recalc");
         self.shadow = self.cells.get(index).cloned().map(|cell| (index, cell));
+        if self.shadow.is_some() {
+            self.hot_fast_valid = false;
+        }
     }
 
     /// The shadowed cell `index` as the recalc found it, which the stored
@@ -245,6 +265,7 @@ impl TerrainCells {
                 }
             }
         }
+        self.hot_fast_valid = !self.hot_all_dirty && self.hot_dirty_indices.is_empty();
     }
 
     /// Bring `mirror`, the presentation copy, up to these cells.
@@ -257,15 +278,14 @@ impl TerrainCells {
         self.cells.sync_into_ranges(&mut mirror.cells, |range| {
             if range.start == 0 && range.end == src_hot.len() {
                 dst_hot.clone_from(src_hot);
+            } else if dst_hot.len() != src_hot.len() {
+                dst_hot.clone_from(src_hot);
             } else {
-                if dst_hot.len() != src_hot.len() {
-                    dst_hot.clone_from(src_hot);
-                } else {
-                    dst_hot[range.clone()].copy_from_slice(&src_hot[range]);
-                }
+                dst_hot[range.clone()].copy_from_slice(&src_hot[range]);
             }
         });
         mirror.shadow = None;
+        mirror.hot_fast_valid = true;
     }
 }
 
@@ -367,12 +387,14 @@ impl PartialEq for TerrainCells {
 impl Index<usize> for TerrainCells {
     type Output = ResolvedTerrainCell;
 
+    #[inline]
     fn index(&self, index: usize) -> &ResolvedTerrainCell {
         self.get(index).expect("terrain cell index in range")
     }
 }
 
 impl IndexMut<usize> for TerrainCells {
+    #[inline]
     fn index_mut(&mut self, index: usize) -> &mut ResolvedTerrainCell {
         self.get_mut(index).expect("terrain cell index in range")
     }
@@ -537,5 +559,23 @@ mod tests {
         assert_eq!(mirror.hot_cell(1).level, 0);
         assert_eq!(mirror.hot_cell(500).level, 0);
         assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
+
+        // Shadow edge cases: out-of-bounds begin_shadow, direct edit to another
+        // cell while shadowed, and refresh_hot called mid-shadow.
+        live.begin_shadow(9999);
+        live[20].level = 6;
+        assert_eq!(live.hot_cell(20).level, 6);
+        live.end_shadow();
+        assert_eq!(live.hot_cell(20).level, 6);
+
+        live.begin_shadow(25);
+        live[25].level = 8;
+        live[26].level = 5;
+        live.refresh_hot();
+        assert_eq!(live.hot_cell(25).level, 8);
+        assert_eq!(live.hot_cell(26).level, 5);
+        live.end_shadow();
+        assert_eq!(live.hot_cell(25).level, 8);
+        assert_eq!(live.hot_cell(26).level, 5);
     }
 }

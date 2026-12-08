@@ -219,6 +219,7 @@ impl<T: Clone> ChunkedVec<T> {
         self.writes
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.len
     }
@@ -227,6 +228,7 @@ impl<T: Clone> ChunkedVec<T> {
         self.len == 0
     }
 
+    #[inline]
     pub fn get(&self, index: usize) -> Option<&T> {
         (index < self.len).then(|| &self.chunks[index / CHUNK][index % CHUNK])
     }
@@ -386,6 +388,7 @@ impl<T: Clone> Clone for ChunkedVec<T> {
 impl<T: Clone> Index<usize> for ChunkedVec<T> {
     type Output = T;
 
+    #[inline]
     fn index(&self, index: usize) -> &T {
         self.get(index).expect("chunked index in range")
     }

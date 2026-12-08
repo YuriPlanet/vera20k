@@ -1793,7 +1793,12 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 &self.map.shared_cell_dummy,
             );
+            self.substrate
+                .logic
+                .sync_entity_slots(&self.substrate.entities);
             let initial_logic: Vec<u64> = self.substrate.logic.as_slice().to_vec();
+            let initial_slots: Vec<Option<crate::sim::entity_store::EntitySlot>> =
+                self.substrate.logic.entity_slots().to_vec();
             let initial_appended_mark = self.substrate.logic.append_watermark();
             let mut appended_mark = initial_appended_mark;
             let logic_removals_before = self.substrate.logic.removals();
@@ -1840,10 +1845,14 @@ impl Simulation {
                     rules,
                     dummy: &dummy,
                 };
-                super::parallel_ai::compute_pre_move_batch(&pre_view, &initial_logic)
+                super::parallel_ai::compute_pre_move_batch_with_slots(
+                    &pre_view,
+                    &initial_logic,
+                    &initial_slots,
+                )
             };
-            let mut non_entities: Vec<u64> = Vec::new();
-            let mut deferred_phase1: Vec<usize> = Vec::new();
+            let mut non_entities: Vec<u64> = Vec::with_capacity(initial_logic.len() / 16);
+            let mut deferred_phase1: Vec<usize> = Vec::with_capacity(initial_logic.len() / 8);
             for (idx, (&stable_id, &plan)) in initial_logic.iter().zip(pre_plans.iter()).enumerate()
             {
                 match plan {
@@ -1889,7 +1898,8 @@ impl Simulation {
                 &initial_logic,
                 &deferred_phase1,
             );
-            let mut candidates: Vec<movement::parallel_pass::MoveCandidate> = Vec::new();
+            let mut candidates: Vec<movement::parallel_pass::MoveCandidate> =
+                Vec::with_capacity(initial_logic.len());
             #[cfg(feature = "debug-tools")]
             let mut debug_before_list: Vec<
                 Option<crate::sim::debug_event_log::DebugObservation>,
@@ -1920,7 +1930,9 @@ impl Simulation {
                             // the record of the deferred turn a few on, as
                             // `next_live_object` does.
                             if let Some(&ahead) = deferred_phase1.get(deferred_turn + WARM_AHEAD) {
-                                self.substrate.entities.warm(initial_logic[ahead]);
+                                self.substrate
+                                    .entities
+                                    .warm_with_slot_hint(initial_slots[ahead], initial_logic[ahead]);
                             }
                             deferred_turn += 1;
                             if self.substrate.logic.removals() != logic_removals_before
