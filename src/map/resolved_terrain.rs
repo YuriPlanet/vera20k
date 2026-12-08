@@ -1644,7 +1644,7 @@ impl ResolvedTerrainGrid {
     #[inline]
     pub(crate) fn ground_fields_at(&self, rx: u16, ry: u16) -> Option<(u8, u8)> {
         let index = self.index(rx, ry)?;
-        let hot = self.cells.hot_cell(index);
+        let hot = self.cells.get_hot(index)?;
         Some((hot.level, hot.slope_type))
     }
 

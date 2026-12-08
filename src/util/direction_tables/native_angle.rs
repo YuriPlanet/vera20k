@@ -133,7 +133,7 @@ fn native_atan2_f32_x87(y: NativeF32Bits, x: NativeF32Bits) -> X87Value {
 pub fn native_atan2_f32(y: NativeF32Bits, x: NativeF32Bits) -> X87Value {
     let yf = f32::from_bits(y.bits());
     let xf = f32::from_bits(x.bits());
-    if xf == 0.0 {
+    if xf == 0.0 && yf.is_finite() {
         let result = if yf == 0.0 {
             load_f32(NativeF32Bits::POSITIVE_ZERO)
         } else if yf > 0.0 {
@@ -195,7 +195,7 @@ pub fn native_atan_from_table(value: X87Value) -> X87Value {
 fn facing16_from_f32_pair(y: NativeF32Bits, x: NativeF32Bits) -> u16 {
     let yf = f32::from_bits(y.bits());
     let xf = f32::from_bits(x.bits());
-    if xf == 0.0 {
+    if xf == 0.0 && yf.is_finite() {
         let word = if yf == 0.0 {
             0x3fff
         } else if yf > 0.0 {
@@ -206,7 +206,7 @@ fn facing16_from_f32_pair(y: NativeF32Bits, x: NativeF32Bits) -> u16 {
         debug_assert_eq!(word, facing16_from_angle(native_atan2_f32_x87(y, x)));
         return word;
     }
-    if yf == 0.0 {
+    if yf == 0.0 && xf.is_finite() {
         let word = if xf < 0.0 { 0xc001 } else { 0x3fff };
         debug_assert_eq!(word, facing16_from_angle(native_atan2_f32_x87(y, x)));
         return word;
@@ -548,5 +548,50 @@ mod tests {
                 "rand delta=({dx},{dy})"
             );
         }
+        // Subnormals and ratios right on the table saturation / 2e9 boundaries.
+        let step = f32::from_bits(ATAN_STEP.bits());
+        let extreme_pairs: [(f32, f32); 9] = [
+            (f32::from_bits(1), 1.0),
+            (-f32::from_bits(1), 1.0),
+            (f32::from_bits(3), f32::from_bits(1)),
+            (f32::MIN_POSITIVE, f32::MIN_POSITIVE),
+            (4096.9995 * step, 1.0),
+            (4097.0005 * step, 1.0),
+            (4096.0 * step, 1.0),
+            (2_000_000_000.0 * step, 1.0),
+            (3_000_000_000.0 * step, 1.0),
+        ];
+        for (y, x) in extreme_pairs {
+            let yb = NativeF32Bits::from_bits(y.to_bits());
+            let xb = NativeF32Bits::from_bits(x.to_bits());
+            assert_eq!(
+                native_atan2_f32(yb, xb),
+                native_atan2_f32_x87(yb, xb),
+                "extreme atan2({y:e}, {x:e})"
+            );
+            assert_eq!(
+                facing16_from_f32_pair(yb, xb),
+                facing16_from_angle(native_atan2_f32_x87(yb, xb)),
+                "extreme facing16({y:e}, {x:e})"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn atan2_f32_rejects_non_finite_y_when_x_is_zero() {
+        let _ = native_atan2_f32(
+            NativeF32Bits::from_bits(f32::NAN.to_bits()),
+            NativeF32Bits::POSITIVE_ZERO,
+        );
+    }
+
+    #[test]
+    #[should_panic]
+    fn atan2_f32_rejects_infinite_y_when_x_is_zero() {
+        let _ = native_atan2_f32(
+            NativeF32Bits::from_bits(f32::INFINITY.to_bits()),
+            NativeF32Bits::POSITIVE_ZERO,
+        );
     }
 }

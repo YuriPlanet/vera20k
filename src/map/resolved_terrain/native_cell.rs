@@ -1549,4 +1549,15 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn ground_fields_at_returns_none_beyond_short_sparse_cells_len() {
+        let mut cell = crate::map::resolved_terrain::test_flat_cell(0, 0);
+        cell.level = 3;
+        cell.slope_type = 2;
+        let sparse = ResolvedTerrainGrid::from_cells(4, 4, vec![cell]);
+        assert_eq!(sparse.ground_fields_at(0, 0), Some((3, 2)));
+        assert_eq!(sparse.ground_fields_at(1, 0), None);
+        assert_eq!(sparse.ground_fields_at(3, 3), None);
+    }
 }

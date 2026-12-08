@@ -55,9 +55,6 @@ pub(super) struct TerrainCells {
     /// Single-cell indices handed out mutably outside a shadow and not yet
     /// mirrored into `hot`.
     hot_dirty_indices: Vec<usize>,
-    /// `cells.writes()` value last mirrored into `hot`, so `sync_into` avoids
-    /// copying `hot` on frames with zero terrain writes.
-    hot_synced_writes: u64,
     /// The recalc's private copy of one cell, by index.
     shadow: Option<(usize, ResolvedTerrainCell)>,
 }
@@ -69,7 +66,6 @@ impl Default for TerrainCells {
             hot: Vec::new(),
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
-            hot_synced_writes: 0,
             shadow: None,
         }
     }
@@ -83,7 +79,6 @@ impl TerrainCells {
             hot,
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
-            hot_synced_writes: 0,
             shadow: None,
         }
     }
@@ -129,6 +124,13 @@ impl TerrainCells {
             "hot terrain column out of sync at index {index}"
         );
         entry
+    }
+
+    /// Checked 8-byte hot projection of real cell `index`, returning `None`
+    /// when `index >= self.cells.len()` (e.g. sparse/partial test grids).
+    #[inline]
+    pub(super) fn get_hot(&self, index: usize) -> Option<HotTerrainCell> {
+        (index < self.cells.len()).then(|| self.hot_cell(index))
     }
 
     /// Re-mirror any cells mutated directly outside a shadow into `hot`.
@@ -249,18 +251,20 @@ impl TerrainCells {
     pub(super) fn sync_into(&mut self, mirror: &mut Self) {
         debug_assert!(self.shadow.is_none(), "a sync inside a recalc");
         self.refresh_hot();
-        let writes = self.cells.writes();
-        self.cells.sync_into(&mut mirror.cells);
-        if mirror.hot_all_dirty || !mirror.hot_dirty_indices.is_empty() {
-            if mirror.hot_synced_writes != writes || mirror.hot.len() != self.hot.len() {
-                mirror.hot_all_dirty = true;
+        mirror.refresh_hot();
+        let src_hot = &self.hot;
+        let dst_hot = &mut mirror.hot;
+        self.cells.sync_into_ranges(&mut mirror.cells, |range| {
+            if range.start == 0 && range.end == src_hot.len() {
+                dst_hot.clone_from(src_hot);
+            } else {
+                if dst_hot.len() != src_hot.len() {
+                    dst_hot.clone_from(src_hot);
+                } else {
+                    dst_hot[range.clone()].copy_from_slice(&src_hot[range]);
+                }
             }
-            mirror.refresh_hot();
-            mirror.hot_synced_writes = writes;
-        } else if mirror.hot_synced_writes != writes || mirror.hot.len() != self.hot.len() {
-            mirror.hot.clone_from(&self.hot);
-            mirror.hot_synced_writes = writes;
-        }
+        });
         mirror.shadow = None;
     }
 }
@@ -505,7 +509,8 @@ mod tests {
         }
 
         // Presentation mirror sync preserves un-synced direct edits on mirror
-        // without leaving mirror's hot column stale.
+        // across both 0-write syncs and subsequent incremental chunk syncs,
+        // while replacing mirror's hot column completely on a new/cloned source.
         let mut mirror = TerrainCells::default();
         live.sync_into(&mut mirror);
         assert_eq!(mirror.hot_cell(15), live.hot_cell(15));
@@ -513,6 +518,24 @@ mod tests {
         assert_eq!(mirror.hot_cell(500).level, 11);
         live.sync_into(&mut mirror);
         assert_eq!(mirror.hot_cell(500).level, 11);
+        assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
+        // Subsequent live edit in chunk 0 copies only chunk 0 into mirror.hot.
+        live[1].level = 2;
+        live.sync_into(&mut mirror);
+        assert_eq!(mirror.hot_cell(1).level, 2);
+        assert_eq!(mirror.hot_cell(500).level, 11);
+        assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
+        // Brand-new source with same cell count and writes == 0 replaces mirror.hot.
+        let mut replacement = cells();
+        replacement.begin_shadow(5);
+        replacement[5].level = 9;
+        replacement.end_shadow();
+        let mut cloned = replacement.clone();
+        assert_eq!(cloned.writes(), 0);
+        cloned.sync_into(&mut mirror);
+        assert_eq!(mirror.hot_cell(5).level, 9);
+        assert_eq!(mirror.hot_cell(1).level, 0);
+        assert_eq!(mirror.hot_cell(500).level, 0);
         assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
     }
 }
