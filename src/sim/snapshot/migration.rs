@@ -2310,8 +2310,8 @@ mod tests {
     }
 
     /// The Upgrade Crate Limit writer lacks only the later upgrade options:
-    /// the options and the objects' extra counts and progress, which convert
-    /// off and empty.
+    /// the option and the objects' extra counts, which convert off and
+    /// empty.
     #[test]
     fn the_previous_upgrade_crate_limit_writer_lacks_only_the_later_upgrade_options() {
         let previous = previous_layout(UPGRADE_CRATE_LIMIT).unwrap();

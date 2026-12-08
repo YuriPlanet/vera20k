@@ -974,8 +974,8 @@ pub(crate) fn pickup_crate(
             // random pickup reaches them (a map's stored selection or a mod
             // can). Invulnerability (13), IonStorm (15) and Pod (18) have no
             // native effect arm either. VERA's Extra Upgrade Crates take
-            // four of them: they announce and sound as the Armor (HP,
-            // Healing) or Firepower (Range, Rate of Fire) arm.
+            // four of them: they announce, sound and animate as the Armor
+            // (HP, Healing) or Firepower (Range, Rate of Fire) arm.
             slot if extra_upgrade_kind(sim.session.extra_upgrade_crates(), slot).is_some() => {
                 let kind = extra_upgrade_kind(true, slot).expect("an extra upgrade slot");
                 let owners = effects::apply_extra_crate(
@@ -987,12 +987,15 @@ pub(crate) fn pickup_crate(
                     kind,
                     sim.session.upgrade_crate_limit().unwrap_or(1),
                 );
-                let eva = match kind {
+                // Retail gives the residual slots no anim (`<none>`): show
+                // the arm's they borrow the line of.
+                let (eva, borrowed) = match kind {
                     effects::UpgradeKind::Hp | effects::UpgradeKind::Healing => {
-                        "EVA_UnitArmorUpgraded"
+                        ("EVA_UnitArmorUpgraded", POWERUP_ARMOR)
                     }
-                    _ => "EVA_UnitFirePowerUpgraded",
+                    _ => ("EVA_UnitFirePowerUpgraded", POWERUP_FIREPOWER),
                 };
+                anim_slot = borrowed;
                 announce_upgrade(&mut sim.sound_events, &owners, eva);
                 play_crate_sound(
                     &mut sim.sound_events,
