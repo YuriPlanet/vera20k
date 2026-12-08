@@ -580,10 +580,8 @@ fn phobos_inrange_hunts_a_ship_its_gun_reaches_from_the_shore() {
 /// (6); a naval-capable leader still sees it through a sensor.
 #[test]
 fn phobos_attack_naval_targeting_skips_a_cloaked_submarine() {
-    fn pick(patch: &str) -> Option<u64> {
-        let Some(phobos) = phobos_rules_with_patch(patch) else {
-            return None;
-        };
+    fn pick(patch: &str) -> Option<Option<u64>> {
+        let phobos = phobos_rules_with_patch(patch)?;
         let rules = &phobos.rules;
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 48);
         crate::sim::arena_fixture::flood(
@@ -610,54 +608,57 @@ fn phobos_attack_naval_targeting_skips_a_cloaked_submarine() {
             entity.cloak_mut_for_test().unwrap().set_state_for_test(2);
         }
         sim.fog.increment_sensor_at(owner, 26, 24);
-        greatest_threat_represented(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &sim.bombs,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.power_states,
-            rules,
-            None,
-            hunter,
-            ScanMission::PhobosAttack {
-                target: Some(PhobosTargetType::Naval),
-                list: None,
-                only_target_house_enemy: None,
-                order: ThreatOrder::Greatest,
-                agent_mode: false,
-            },
-            None,
+        Some(
+            greatest_threat_represented(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.bombs,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                None,
+                hunter,
+                ScanMission::PhobosAttack {
+                    target: Some(PhobosTargetType::Naval),
+                    list: None,
+                    only_target_house_enemy: None,
+                    order: ThreatOrder::Greatest,
+                    agent_mode: false,
+                },
+                None,
+            )
+            .and_then(crate::sim::combat::TargetKind::object_id),
         )
-        .and_then(crate::sim::combat::TargetKind::object_id)
     }
 
     let base = "[HTNK]\nTargetZoneScanType=any\n";
-    assert_eq!(
-        pick(&format!("{base}NavalTargeting=0\n")),
-        None,
-        "Underwater_Never skips the cloaked submarine"
-    );
-    assert_eq!(
-        pick(&format!("{base}NavalTargeting=6\n")),
-        None,
-        "Naval_None skips the cloaked submarine"
-    );
+    let Some(never) = pick(&format!("{base}NavalTargeting=0\n")) else {
+        return;
+    };
+    let Some(none) = pick(&format!("{base}NavalTargeting=6\n")) else {
+        return;
+    };
+    let Some(all) = pick(&format!("{base}NavalTargeting=5\n")) else {
+        return;
+    };
+    assert_eq!(never, None, "Underwater_Never skips the cloaked submarine");
+    assert_eq!(none, None, "Naval_None skips the cloaked submarine");
     assert!(
-        pick(&format!("{base}NavalTargeting=5\n")).is_some(),
+        all.is_some(),
         "Naval_All sees the cloaked submarine through the sensor"
     );
 }

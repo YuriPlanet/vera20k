@@ -66,7 +66,14 @@ jobs:
         if: inputs.release
         env:
           VERSION_CODE: ${{ inputs.version_code }}
-        run: ./android/gradlew -p android "-PveraVersionCode=$VERSION_CODE" :vera-activity:testReleaseUnitTest :app:testReleaseUnitTest
+        run: |
+          # Keep Gradle and Kotlin out of background daemons: org.gradle.jvmargs
+          # grants up to 4 GiB, and leaving both JVMs resident starves the
+          # shipping fat-LTO link below on 16 GiB hosted runners.
+          ./android/gradlew -p android --no-daemon \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            "-PveraVersionCode=$VERSION_CODE" \
+            :vera-activity:testReleaseUnitTest :app:testReleaseUnitTest
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -104,7 +111,8 @@ jobs:
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
-          ./android/gradlew -p android :app:assembleDebug
+          ./android/gradlew -p android --no-daemon \
+            -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           build_tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
           "$build_tools/apksigner" verify "$apk"
@@ -145,7 +153,9 @@ jobs:
           cp LICENSES/KratosPP.txt "$assets/LICENSES/"
           sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/$STAMP/g" -e "s/@COMMIT@/${GITHUB_SHA:0:7}/g" \
             .github/release/README.txt.in > "$assets/README.txt"
-          ./android/gradlew -p android "-PveraVersionCode=$VERSION_CODE" :app:assembleRelease
+          ./android/gradlew -p android --no-daemon \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            "-PveraVersionCode=$VERSION_CODE" :app:assembleRelease
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
           python3 .github/release/android/apk.py check-unsigned "$apk" --version "$version" --version-code "$VERSION_CODE"
           unzip -tq "$apk" assets/LICENSE-GPL assets/LEGAL.md assets/THIRD_PARTY_LICENSES.html \
