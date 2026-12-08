@@ -304,9 +304,14 @@ struct SleepCell {
     /// them, asleep or awake.
     marks: u8,
     /// The last pass ([`EntityStore::begin_pass`]) that wrote the slot's
-    /// entity or this cell, but for a shot's debit of the estimated health
-    /// ([`EntityStore::debit_estimated_health`]). Not part of the mark:
-    /// waking keeps it.
+    /// entity or this cell, except for pure counter/estimate/stage/wake writes
+    /// ([`EntityStore::debit_estimated_health`],
+    /// [`EntityStore::apply_estimated_health_recover_at_slot`],
+    /// [`EntityStore::owe_visit`], [`EntityStore::count_mission_ai_visit`],
+    /// [`EntityStore::count_visit_and_tick_stage_at_slot`],
+    /// [`EntityStore::tick_non_building_stage_if_due`],
+    /// [`EntityStore::wake_for_counted_infantry_at_slot`]). Not part of the
+    /// mark: waking keeps it.
     written: u16,
 }
 
@@ -2479,7 +2484,7 @@ impl EntityStore {
 
     /// Advance `stable_id`'s `StageClass` clock only when `advances(now)` holds
     /// and it is not a Structure, preserving `stage_step` wake semantics
-    /// without touching the cold `GameEntity`.
+    /// without touching the cold `GameEntity` or stamping `written`.
     #[inline]
     pub(crate) fn tick_non_building_stage_if_due(&mut self, stable_id: u64, now: i32) {
         let Some(slot) = self.slot(stable_id) else {
@@ -2491,7 +2496,7 @@ impl EntityStore {
         {
             return;
         }
-        self.cols.sleep[idx].wake_marks_only(self.pass);
+        self.cols.sleep[idx].wake_marks_keep_written();
         self.cols.hot.stage_mut(idx).advance(now);
     }
 
@@ -2928,14 +2933,12 @@ impl EntityStore {
     #[cfg(test)]
     #[inline]
     pub(crate) fn tick_native_stage_at_slot(&mut self, slot: EntitySlot, stable_id: u64, now: i32) {
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.cols.sleep[idx].wake_marks_keep_written();
-            self.cols.hot.stage_mut(idx).advance(now);
+        let Some(actual) = self.resolve_slot(Some(slot), stable_id) else {
             return;
-        }
-        let _ = self.tick_native_stage(stable_id, now);
+        };
+        let idx = actual.index();
+        self.cols.sleep[idx].wake_marks_keep_written();
+        self.cols.hot.stage_mut(idx).advance(now);
     }
 
     /// Counts one AI visit in `SleepCell::owed`, then, at `stage_now`,
@@ -2951,20 +2954,15 @@ impl EntityStore {
         stable_id: u64,
         stage_now: Option<i32>,
     ) {
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            let cell = &mut self.cols.sleep[idx];
-            cell.owed = cell.owed.wrapping_add(1);
-            if let Some(now) = stage_now {
-                cell.wake_marks_keep_written();
-                self.cols.hot.stage_mut(idx).advance(now);
-            }
+        let Some(actual) = self.resolve_slot(Some(slot), stable_id) else {
             return;
-        }
-        self.count_mission_ai_visit(stable_id);
+        };
+        let idx = actual.index();
+        let cell = &mut self.cols.sleep[idx];
+        cell.owed = cell.owed.wrapping_add(1);
         if let Some(now) = stage_now {
-            let _ = self.tick_native_stage(stable_id, now);
+            cell.wake_marks_keep_written();
+            self.cols.hot.stage_mut(idx).advance(now);
         }
     }
 

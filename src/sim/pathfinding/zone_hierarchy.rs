@@ -747,9 +747,11 @@ fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
 /// Its two eleven-edge/five-flag routes have equal rational cost, but the
 /// different spill histories choose different paths than integer1000 scaling.
 /// The selected hierarchy corridor therefore requires these deterministic
-/// binary32 stores; when `flag == 0 && threat == 0` and both addends are
-/// exact non-negative values below `2^24`, `chop_sum_f32` reproduces the
-/// exact chopped binary32 spill directly, and all other cases use `X87Chop53`.
+/// binary32 stores; when `flag == 0` and the non-negative operands satisfy the
+/// exact-sum preconditions (`base + threat < 2^24`, `0 <= cost < 2^24`, and
+/// either `threat == 0` or `cost == 0.0 || cost >= 1.0`), `chop_sum_f32`
+/// reproduces the exact chopped binary32 spill directly, and all other cases
+/// use `X87Chop53`.
 #[inline]
 fn precheck_edge_cost(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> NativeF32Bits {
     let cost_f32 = f32::from_bits(cost.bits());
@@ -1013,6 +1015,22 @@ pub(crate) fn zone_precheck_flat_memoized(
     )
 }
 
+/// Native `ZoneHierarchy` active-threat threshold (`0.00001`).
+const ACTIVE_THREAT_THRESHOLD: NativeF64Bits = NativeF64Bits::from_bits(0x3ee4_f8b5_88e3_68f1);
+
+/// Whether `coefficient` exceeds [`ACTIVE_THREAT_THRESHOLD`]. Only active
+/// threat coefficients use [`ThreatPrecheckMemo`]; zero or below-threshold
+/// coefficients use `ZoneHierarchy::memo` directly.
+#[inline]
+pub(crate) fn is_active_threat_coefficient(coefficient: NativeF64Bits) -> bool {
+    X87Chop53::load_f64(coefficient).is_ok_and(|value| {
+        X87Chop53::compare(
+            value,
+            X87Chop53::load_f64(ACTIVE_THREAT_THRESHOLD).expect("native threshold"),
+        ) == crate::util::native_x87::X87Ordering::Greater
+    })
+}
+
 fn zone_precheck(
     hierarchy: &ZoneHierarchy,
     start_level0: ZoneId,
@@ -1030,8 +1048,7 @@ fn zone_precheck(
     let active_threat = coefficient.filter(|coefficient| {
         X87Chop53::compare(
             *coefficient,
-            X87Chop53::load_f64(NativeF64Bits::from_bits(0x3ee4_f8b5_88e3_68f1))
-                .expect("native threshold"),
+            X87Chop53::load_f64(ACTIVE_THREAT_THRESHOLD).expect("native threshold"),
         ) == crate::util::native_x87::X87Ordering::Greater
     });
     let Some(start_zones) = hierarchy.ancestors_from_level0(start_level0) else {
@@ -1566,6 +1583,14 @@ mod tests {
             (16_777_215.0f32.to_bits(), 1, 1 << 24, 0),
             (10.0f32.to_bits(), 1, -3, 0),
             ((-1.5f32).to_bits(), 3, 0, 0),
+            // Subnormal costs (threat == 0 hits fast path; threat > 0 falls back),
+            // i32::MAX overflow guard, and 1.0+eps at int_add == 2^24 - 1.
+            (1u32, 1, 0, 0),
+            (0x007f_ffffu32, 1, 0, 0),
+            (1u32, 1, 5, 0),
+            (0x007f_ffffu32, 1, 5, 0),
+            (10.0f32.to_bits(), 1, i32::MAX, 0),
+            ((1.0f32 + f32::EPSILON).to_bits(), 0, (1 << 24) - 1, 0),
         ];
         for (cost_bits, base, threat, flag) in cases {
             let cost = NativeF32Bits::from_bits(cost_bits);
@@ -1587,5 +1612,126 @@ mod tests {
                 "cost={cost_bits:#x} base={base} threat={threat} flag={flag}"
             );
         }
+    }
+
+    #[test]
+    fn threat_precheck_memo_active_threshold_reuse_and_exclusions() {
+        assert!(!is_active_threat_coefficient(NativeF64Bits::POSITIVE_ZERO));
+        assert!(!is_active_threat_coefficient(ACTIVE_THREAT_THRESHOLD));
+        assert!(is_active_threat_coefficient(NativeF64Bits::from_bits(
+            ACTIVE_THREAT_THRESHOLD.bits() + 1
+        )));
+        assert!(!is_active_threat_coefficient(NativeF64Bits::from_bits(
+            (-1.0f64).to_bits()
+        )));
+        assert!(!is_active_threat_coefficient(NativeF64Bits::from_bits(
+            f64::NAN.to_bits()
+        )));
+        assert!(!is_active_threat_coefficient(NativeF64Bits::from_bits(
+            f64::INFINITY.to_bits()
+        )));
+
+        let mut hierarchy = fixture_hierarchy();
+        for level in hierarchy.levels_mut().iter_mut() {
+            for rec in level.records.iter_mut().flatten() {
+                if rec.zone_id != ZONE_INVALID {
+                    rec.native_threat_index = Some(rec.zone_id as i32);
+                }
+            }
+        }
+        hierarchy.levels_mut()[0].push_edge(3, ZoneEdgeRecord::new(5, 0));
+        hierarchy.levels_mut()[0].push_edge(5, ZoneEdgeRecord::new(3, 0));
+        let lookup = |zone: i32| Ok(if zone == 3 { 500 } else { 0 });
+        let active = || ZonePrecheckThreat {
+            coefficient: NativeF64Bits::ONE,
+            padded_lookup: &lookup,
+        };
+        let inactive = || ZonePrecheckThreat {
+            coefficient: NativeF64Bits::POSITIVE_ZERO,
+            padded_lookup: &lookup,
+        };
+
+        // Inactive threat uses `hierarchy.memo` and leaves `ThreatPrecheckMemo` empty.
+        let memo = ThreatPrecheckMemo::default();
+        let unmemoized_inactive = zone_precheck_flat(
+            &hierarchy,
+            1,
+            6,
+            MovementZone::Normal,
+            &ZonePrecheckExclusions::default(),
+            Some(inactive()),
+        )
+        .unwrap();
+        let memoized_inactive = zone_precheck_flat_with_memo(
+            &hierarchy,
+            1,
+            6,
+            MovementZone::Normal,
+            &ZonePrecheckExclusions::default(),
+            Some(inactive()),
+            Some(&memo),
+        )
+        .unwrap();
+        assert_eq!(memoized_inactive, unmemoized_inactive);
+        assert_eq!(memo.answers.len(), 0);
+
+        // Active threat populates `ThreatPrecheckMemo` and reuses answers across calls.
+        let unmemoized_active = zone_precheck_flat(
+            &hierarchy,
+            1,
+            6,
+            MovementZone::Normal,
+            &ZonePrecheckExclusions::default(),
+            Some(active()),
+        )
+        .unwrap();
+        let first_active = zone_precheck_flat_with_memo(
+            &hierarchy,
+            1,
+            6,
+            MovementZone::Normal,
+            &ZonePrecheckExclusions::default(),
+            Some(active()),
+            Some(&memo),
+        )
+        .unwrap();
+        let second_active = zone_precheck_flat_with_memo(
+            &hierarchy,
+            1,
+            6,
+            MovementZone::Normal,
+            &ZonePrecheckExclusions::default(),
+            Some(active()),
+            Some(&memo),
+        )
+        .unwrap();
+        assert_eq!(first_active, unmemoized_active);
+        assert_eq!(second_active, unmemoized_active);
+        assert!(memo.answers.len() > 0);
+
+        // Non-empty exclusions bypass the memo and reflect the excluded edge.
+        let mut exclusions = ZonePrecheckExclusions::default();
+        exclusions.insert(0, 3, 5);
+        let excluded_expected = zone_precheck_flat(
+            &hierarchy,
+            1,
+            6,
+            MovementZone::Normal,
+            &exclusions,
+            Some(active()),
+        )
+        .unwrap();
+        let excluded_with_memo = zone_precheck_flat_with_memo(
+            &hierarchy,
+            1,
+            6,
+            MovementZone::Normal,
+            &exclusions,
+            Some(active()),
+            Some(&memo),
+        )
+        .unwrap();
+        assert_eq!(excluded_with_memo, excluded_expected);
+        assert_ne!(excluded_with_memo, first_active);
     }
 }

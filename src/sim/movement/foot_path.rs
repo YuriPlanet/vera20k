@@ -1067,19 +1067,23 @@ impl Simulation {
                     let playfield_bounds = self.playfield_bounds();
                     let placement_depth = self.object_placement_scope_depth();
                     let threat_memo = self.map.zone_grid.as_ref().and_then(|zones| {
+                        let coeff = foot_path_threat_coefficient(
+                            &self.substrate.entities,
+                            &self.team_script_vm,
+                            id,
+                        );
+                        if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+                            coeff,
+                        ) {
+                            return None;
+                        }
                         let actor = self.substrate.entities.get(id)?;
                         let owner = actor.owner();
                         let threat_gen = self
                             .houses
                             .get(&owner)
                             .map_or(0, |h| h.spatial_threat_generation());
-                        let coeff_bits = foot_path_threat_coefficient(
-                            &self.substrate.entities,
-                            &self.team_script_vm,
-                            id,
-                        )
-                        .bits();
-                        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff_bits);
+                        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
                         Some(
                             self.approach_threat_memos
                                 .memo_for(zones.hierarchy_generation(), key),

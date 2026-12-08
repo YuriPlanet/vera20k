@@ -492,7 +492,7 @@ fn node_costs(
     edge: f32,
     cell: (u16, u16),
     goal: (u16, u16),
-    sqrt_table: &[u32],
+    sqrt_table: &[u32; 16_384],
 ) -> (f32, f32) {
     let g = chop_sum_f32(edge, parent_g);
     (g, chop_sum_f32(heuristic_in(cell, goal, sqrt_table), g))
@@ -2356,7 +2356,7 @@ struct AStarNode {
 /// [`sqrt_approx_square_bits`](crate::util::native_x87::sqrt_approx_square_bits)
 /// skips the x87 load and store the helper used to pay for every node.
 #[inline]
-fn heuristic_in(cell: (u16, u16), goal: (u16, u16), sqrt_table: &[u32]) -> f32 {
+fn heuristic_in(cell: (u16, u16), goal: (u16, u16), sqrt_table: &[u32; 16_384]) -> f32 {
     let dx = i32::from(cell.0 as i16) - i32::from(goal.0 as i16);
     let dy = i32::from(cell.1 as i16) - i32::from(goal.1 as i16);
     let squares = dy.wrapping_mul(dy).wrapping_add(dx.wrapping_mul(dx));

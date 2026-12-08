@@ -273,7 +273,7 @@ impl EntryFacts {
 
     /// Like [`Self::blocker`], returning a borrowed [`BlockerFactsRef`] so
     /// cached hits never load the cold `GameEntity` record or copy the
-    /// 64-byte [`BlockerFacts`] struct.
+    /// 28-byte [`BlockerFacts`] struct.
     #[inline]
     pub(super) fn blocker_ref<'a>(
         &'a self,
@@ -1204,6 +1204,132 @@ mod tests {
         }
         assert!(std::mem::size_of::<GenSlot<CellFacts>>() <= 64);
         assert!(std::mem::size_of::<GenSlot<BlockerFacts>>() <= 32);
+    }
+
+    #[test]
+    fn cell_facts_preserves_zero_interned_ids_and_overlay_zero() {
+        let (mut sim, _rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules("");
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let rx = 15u16;
+        let ry = 15u16;
+        let idx = terrain.native_fixed_cell_index(rx as i16, ry as i16).unwrap();
+        let zero_id = InternedId::from_index(0);
+        sim.substrate.raw_cell_occupation.write_occupant(
+            crate::sim::occupancy::RawCellKey::Real(rx, ry),
+            MovementLayer::Ground,
+            0x04,
+            Some(zero_id),
+            true,
+        );
+        sim.substrate.raw_cell_occupation.write_occupant(
+            crate::sim::occupancy::RawCellKey::Real(rx, ry),
+            MovementLayer::Bridge,
+            0x08,
+            Some(zero_id),
+            true,
+        );
+        let mut overlays = OverlayGrid::new(terrain.width(), terrain.height());
+        overlays.place_overlay(rx, ry, 0, 7);
+        overlays.set_wall_owner(rx, ry, zero_id);
+        let facts = CellFacts::of(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.terrain_objects,
+            Some(terrain),
+            Some(&overlays),
+            idx,
+        );
+        assert_eq!(facts.ground(), (0x04, Some(zero_id)));
+        assert_eq!(facts.deck(), (0x08, Some(zero_id)));
+        let ov = facts.overlay();
+        assert_eq!(ov.overlay_id, Some(0));
+        assert_eq!(ov.overlay_data, 7);
+        assert_eq!(ov.wall_owner, Some(zero_id));
+    }
+
+    #[test]
+    fn blocker_facts_packed_flags_match_live_blocker() {
+        use crate::rules::locomotor_type::LocomotorKind;
+        use crate::sim::components::NavTargetRef;
+        use crate::sim::movement::locomotor::LocomotorState;
+        use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
+        use crate::sim::timer::CdTimer;
+
+        let check_parity =
+            |entity: &GameEntity, mover_facts: crate::sim::world::MoverFacts, foot_occ: bool, frame: u32| {
+                let kept_facts = BlockerFacts::of(entity, mover_facts, foot_occ, frame);
+                let kept = Blocker::Kept(BlockerFactsRef::Owned(kept_facts));
+                let live = Blocker::Live(entity, mover_facts, foot_occ, frame);
+                assert_eq!(kept.category(), live.category());
+                assert_eq!(kept.invulnerable(), live.invulnerable());
+                assert_eq!(kept.owner(), live.owner());
+                assert_eq!(kept.type_ref(), live.type_ref());
+                assert_eq!(kept.crush(), live.crush());
+                assert_eq!(kept.position(), live.position());
+                assert_eq!(kept.rx(), live.rx());
+                assert_eq!(kept.facing(), live.facing());
+                assert_eq!(kept.moving(), live.moving());
+                assert_eq!(kept.nav_com(), live.nav_com());
+                assert_eq!(kept.rotating(), live.rotating());
+                assert_eq!(kept.warped_out(), live.warped_out());
+                assert_eq!(kept.fully_cloaked(), live.fully_cloaked());
+                assert_eq!(kept.disguised(), live.disguised());
+                assert_eq!(kept.open_gate(), live.open_gate());
+                assert_eq!(kept.bunker_occupied(), live.bunker_occupied());
+                assert_eq!(kept.foot_occupation(), live.foot_occupation());
+                assert_eq!(kept.occupant_slot_a4(), live.occupant_slot_a4());
+            };
+
+        let ini = crate::rules::ini_parser::IniFile::from_str(
+            "[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nCrushable=yes\nOmniCrushResistant=yes\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("rules");
+        let omni_resistant_facts =
+            crate::sim::world::MoverFacts::stamp(rules.object("E1").unwrap());
+
+        // 1. Stationary unit with no locomotor (`moving == None`).
+        let base = GameEntity::test_default(1, "MTNK", "Americans", 10, 12);
+        check_parity(&base, crate::sim::world::MoverFacts::default(), false, 100);
+        assert_eq!(BlockerFacts::of(&base, Default::default(), false, 100).moving(), None);
+
+        // 2. Stationary walk locomotor (`moving == Some(false)`), rotated, nav_com, invulnerable,
+        //    foot_occupation, omni_crush_resistant.
+        let mut rich = GameEntity::test_default(2, "E1", "Russians", 14, 15);
+        rich.set_category_for_test(EntityCategory::Infantry);
+        rich.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
+        rich.navigation
+            .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 16, ry: 15 }));
+        rich.body_facing.set_rot(10);
+        rich.body_facing.set(0x4000, 100);
+        rich.invulnerability = Some(InvulnerabilityState::new(
+            CdTimer::started(50, 200),
+            InvulnKind::IronCurtain,
+        ));
+        check_parity(&rich, omni_resistant_facts, true, 100);
+        let rich_facts = BlockerFacts::of(&rich, omni_resistant_facts, true, 100);
+        assert_eq!(rich_facts.moving(), Some(false));
+        assert!(rich_facts.flag(BlockerFacts::FLAG_NAV_COM));
+        assert!(rich_facts.flag(BlockerFacts::FLAG_ROTATING));
+        assert!(rich_facts.flag(BlockerFacts::FLAG_IRON_CURTAINED));
+        assert!(rich_facts.flag(BlockerFacts::FLAG_OMNI_CRUSH_RESISTANT));
+        assert!(rich_facts.flag(BlockerFacts::FLAG_FOOT_OCCUPATION));
+
+        // 3. Actively moving walk unit (`moving == Some(true)`).
+        let mut mover = GameEntity::test_default(3, "E1", "Americans", 12, 12);
+        let mut walk = LocomotorState::for_test_kind(LocomotorKind::Walk);
+        walk.set_walk_destination(Some(DriveCoord {
+            x: 4096,
+            y: 4096,
+            z: 0,
+        }));
+        walk.begin_walk_motion();
+        mover.locomotor = Some(walk);
+        check_parity(&mover, crate::sim::world::MoverFacts::default(), false, 10);
+        assert_eq!(
+            BlockerFacts::of(&mover, Default::default(), false, 10).moving(),
+            Some(true)
+        );
     }
 
     fn blocker(id: u64, rx: u16) -> BlockerFacts {

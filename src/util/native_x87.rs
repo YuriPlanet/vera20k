@@ -534,10 +534,11 @@ pub fn sqrt_approx_bits(bits: u32) -> u32 {
     sqrt_approx_bits_in(bits, sqrt_approx_table())
 }
 
-/// [`sqrt_approx_bits`] using a caller-hoisted [`sqrt_approx_table_ref`] slice
-/// to avoid repeating the `OnceLock` check inside tight loops such as A*.
+/// [`sqrt_approx_bits`] using a caller-hoisted [`sqrt_approx_table_ref`] array
+/// to avoid repeating the `OnceLock` check and bounds check inside tight loops
+/// such as A*.
 #[inline]
-pub fn sqrt_approx_bits_in(bits: u32, table: &[u32]) -> u32 {
+pub fn sqrt_approx_bits_in(bits: u32, table: &[u32; SQRT_TABLE_LEN]) -> u32 {
     let mut mantissa = bits & 0x007f_ffff;
     let unbiased = ((bits >> 23) & 0xff) as i32 - 127;
     if unbiased & 1 != 0 {
@@ -550,7 +551,7 @@ pub fn sqrt_approx_bits_in(bits: u32, table: &[u32]) -> u32 {
 /// Borrow the initialized 16,384-entry `Sqrt_Approx` mantissa table once before
 /// a tight loop so repeated roots skip the `OnceLock` load.
 #[inline]
-pub fn sqrt_approx_table_ref() -> &'static [u32] {
+pub fn sqrt_approx_table_ref() -> &'static [u32; SQRT_TABLE_LEN] {
     sqrt_approx_table()
 }
 
@@ -582,13 +583,16 @@ const SQRT_TABLE_LEN: usize = 16_384;
 /// The source of truth is [`sqrt_approx_table_entry`]; the entries are pure
 /// arithmetic, so the table never changes and needs no invalidation.
 #[inline]
-fn sqrt_approx_table() -> &'static [u32] {
-    static TABLE: crate::util::sync::OnceLock<Box<[u32]>> = crate::util::sync::OnceLock::new();
+fn sqrt_approx_table() -> &'static [u32; SQRT_TABLE_LEN] {
+    static TABLE: crate::util::sync::OnceLock<Box<[u32; SQRT_TABLE_LEN]>> =
+        crate::util::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         (0..SQRT_TABLE_LEN as u32)
             .map(sqrt_approx_table_entry)
             .collect::<Vec<u32>>()
-            .into()
+            .into_boxed_slice()
+            .try_into()
+            .expect("exact sqrt table length")
     })
 }
 
@@ -606,9 +610,9 @@ pub fn sqrt_approx_square_bits(squares: i32) -> u32 {
     sqrt_approx_square_bits_in(squares, sqrt_approx_table())
 }
 
-/// [`sqrt_approx_square_bits`] with a hoisted [`sqrt_approx_table_ref`] slice.
+/// [`sqrt_approx_square_bits`] with a hoisted [`sqrt_approx_table_ref`] array.
 #[inline]
-pub fn sqrt_approx_square_bits_in(squares: i32, table: &[u32]) -> u32 {
+pub fn sqrt_approx_square_bits_in(squares: i32, table: &[u32; SQRT_TABLE_LEN]) -> u32 {
     let bits = X87Chop53::store_positive_u32_as_f32_bits(squares.unsigned_abs());
     if bits == 0 {
         return NativeF32Bits::POSITIVE_ZERO.bits();

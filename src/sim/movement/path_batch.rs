@@ -1391,10 +1391,11 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             true,
         );
-        // Pre-insert pass-scoped threat-weighted zone precheck memos for all
-        // `(owner, threat_gen, movement_zone, threat_coeff)` tuples present in
-        // this batch so parallel path searches share coarse corridor results
-        // (and subsequent `ApproachBatch` calls reuse the same warmed memos).
+        // Pre-insert pass-scoped threat-weighted zone precheck memos for active
+        // threat `(owner, threat_gen, movement_zone, threat_coeff)` tuples
+        // present in this batch so parallel path searches share coarse corridor
+        // results (and subsequent `ApproachBatch` calls reuse the same warmed
+        // memos). Zero/below-threshold movers use `ZoneHierarchy::memo` directly.
         if let Some(zones) = self.map.zone_grid.as_ref() {
             let hierarchy_gen = zones.hierarchy_generation();
             let mut memo_keys = Vec::new();
@@ -1402,6 +1403,12 @@ impl Simulation {
                 let Some(actor) = self.substrate.entities.get(id) else {
                     continue;
                 };
+                let coeff = actor
+                    .navigation
+                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id));
+                if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+                    continue;
+                }
                 let owner = actor.owner();
                 let threat_gen = self
                     .houses
@@ -1411,11 +1418,7 @@ impl Simulation {
                     .locomotor
                     .as_ref()
                     .map_or(MovementZone::Normal, |l| l.movement_zone());
-                let coeff_bits = actor
-                    .navigation
-                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id))
-                    .bits();
-                let key = (owner, threat_gen, mz, coeff_bits);
+                let key = (owner, threat_gen, mz, coeff.bits());
                 if !memo_keys.contains(&key) {
                     memo_keys.push(key);
                 }
@@ -1696,13 +1699,16 @@ fn batched_search(
     };
     let keep_searching = keep_searching.filter(|_| redirected_at.is_none());
     let threat_memo = zone_grid.and_then(|zones| {
+        let coeff = foot_path_threat_coefficient(entities, teams, id);
+        if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+            return None;
+        }
         let actor = entities.get(id)?;
         let owner = actor.owner();
         let threat_gen = houses
             .get(&owner)
             .map_or(0, |h| h.spatial_threat_generation());
-        let coeff_bits = foot_path_threat_coefficient(entities, teams, id).bits();
-        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff_bits);
+        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
         threat_memos.get_prepared(zones.hierarchy_generation(), &key)
     });
     let (found, read_own_cell) = foot_core_search(

@@ -2553,8 +2553,11 @@ mod tests {
             "watcher targeting lower-ID pure steady Foot must commit purely instead of falling back"
         );
 
-        // Counting a sleeping target via `owe_visit_at_slot` must likewise
-        // leave `written_this_pass` false.
+        // Counting a sleeping target via `owe_visit_at_slot`, waking a counted
+        // infantryman via `wake_for_counted_infantry_at_slot`, stale-slot
+        // `count_visit_and_tick_stage_at_slot`, and serial
+        // `tick_non_building_stage_if_due` must all leave `written_this_pass`
+        // false so lower-ID pure counters/wakes never cause false fallbacks.
         sim.substrate.entities.sleep_until(target_id, 50, 0);
         sim.substrate.entities.begin_pass();
         sim.substrate
@@ -2563,6 +2566,37 @@ mod tests {
         assert!(
             !sim.substrate.entities.written_this_pass(target_id),
             "owe_visit_at_slot must not mark sleeping target written"
+        );
+        assert!(
+            sim.substrate
+                .entities
+                .wake_for_counted_infantry_at_slot(target_slot, target_id, 10)
+                .is_some()
+        );
+        assert!(
+            !sim.substrate.entities.written_this_pass(target_id),
+            "wake_for_counted_infantry_at_slot must not mark target written"
+        );
+        // Stale slot hint (retired entity's slot) falls back by ID without stamping `written`.
+        let tmp_id = sim
+            .spawn_object("MTNK", "Russians", 10, 10, 0, &rules)
+            .expect("spawn temp");
+        let stale_slot = sim.substrate.entities.slot_of(tmp_id).unwrap();
+        let _ = sim.substrate.entities.remove(tmp_id);
+        sim.substrate.entities.begin_pass();
+        sim.substrate
+            .entities
+            .count_visit_and_tick_stage_at_slot(stale_slot, target_id, Some(20));
+        assert!(
+            !sim.substrate.entities.written_this_pass(target_id),
+            "stale-slot count_visit_and_tick_stage_at_slot must not mark target written"
+        );
+        sim.substrate
+            .entities
+            .tick_non_building_stage_if_due(target_id, 30);
+        assert!(
+            !sim.substrate.entities.written_this_pass(target_id),
+            "tick_non_building_stage_if_due must not mark target written"
         );
     }
 }
