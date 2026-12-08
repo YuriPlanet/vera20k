@@ -68,6 +68,12 @@
       <main id="main-stage" class="flex-1 min-h-0 flex flex-col justify-start lg:justify-center overflow-y-auto lg:overflow-hidden px-4 sm:px-6 lg:px-10 xl:px-12 pt-3 pb-14 max-w-[1680px] w-full mx-auto"></main>
     </div>
 
+    <!-- Orbit View Floating Controls (only visible while admiring spinning Earth) -->
+    <div id="orbit-view-actions" aria-hidden="true" class="floating-glass rounded-[4px] px-2 py-1.5 flex items-center gap-2 border border-[#52a0f2]/40">
+      <button id="orbit-credits-btn" type="button" class="btn-amber h-8 px-3.5 rounded-[3px] text-xs font-bold uppercase cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"></button>
+      <button id="orbit-show-ui-btn" type="button" class="btn-steel h-8 px-3 rounded-[3px] text-xs font-semibold uppercase cursor-pointer whitespace-nowrap"></button>
+    </div>
+
     <!-- PERSISTENT BOTTOM SOCIAL & CHAT BAR -->
     <footer class="fixed bottom-0 inset-x-0 z-30 h-11 px-4 flex items-center justify-between gap-3 pointer-events-none">
       <div class="pointer-events-auto flex items-center gap-2 min-w-0">

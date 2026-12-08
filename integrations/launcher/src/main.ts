@@ -116,6 +116,10 @@ import {
   type QuickMatchPoolItem,
 } from './features/liveHudAndQm';
 import {
+  createCreditsRollController,
+  renderWatchLiveCreditsShowcaseHtml,
+} from './features/creditsRoll';
+import {
   buildDropOverlayModel,
   classifyDroppedPaths,
   extractHtml5DragNames,
@@ -2324,8 +2328,72 @@ const menuMusicController = new MenuMusicController({
   onStateChange: () => {
     renderMenuMusicButton();
     syncOpenSettingsMenuMusicUi();
+    creditsRollController.syncMusicDisplay();
   },
 });
+
+const creditsRollController = createCreditsRollController({
+  getLang: () => state.lang,
+  getMusicState: () => {
+    const vol = clampMenuMusicVolume(state.engine.menuMusicVolume);
+    const enabled = state.engine.menuMusicEnabled && vol > 0;
+    const track = menuMusicController.getTrack();
+    const tracks = menuMusicController.getTracks();
+    return {
+      enabled,
+      awaitingGesture: menuMusicController.isAwaitingGesture(),
+      trackTitle: track.title,
+      trackArtist: track.artist || '',
+      trackIndex: menuMusicController.getTrackIndex(),
+      trackCount: tracks.length,
+    };
+  },
+  onToggleMusic: () => {
+    toggleMenuMusicMute();
+  },
+  onNextTrack: () => {
+    skipMenuMusicTrack();
+  },
+  onEnsureMusicPlaying: () => {
+    if (
+      state.engine.menuMusicEnabled &&
+      clampMenuMusicVolume(state.engine.menuMusicVolume) > 0 &&
+      menuMusicController.isAwaitingGesture()
+    ) {
+      menuMusicController.unlockFromUserGesture();
+    }
+  },
+  onClose: () => {
+    syncOrbitViewActionsVisibility();
+  },
+});
+
+function syncOrbitViewActionsVisibility(): void {
+  const el = document.getElementById('orbit-view-actions');
+  if (!el) return;
+  const visible = state.planetView && !creditsRollController.isOpen();
+  el.setAttribute('aria-hidden', String(!visible));
+}
+
+function syncCreditsRollExternalPause(): void {
+  const hidden = typeof document !== 'undefined' && Boolean(document.hidden);
+  creditsRollController.setPausedExternal(hidden);
+}
+
+function openCreditsRoll(): void {
+  closeLangMenu();
+  closeModal();
+  toggleChatDrawer(false);
+  togglePlayersDrawer(false);
+  syncCreditsRollExternalPause();
+  creditsRollController.open();
+  syncOrbitViewActionsVisibility();
+}
+
+function closeCreditsRoll(): void {
+  creditsRollController.close();
+  syncOrbitViewActionsVisibility();
+}
 
 function syncOpenSettingsMenuMusicUi(): void {
   if (typeof document === 'undefined') return;
@@ -2421,6 +2489,7 @@ function syncMenuMusicState(fromUserGesture = false): void {
   );
   renderMenuMusicButton();
   syncOpenSettingsMenuMusicUi();
+  creditsRollController.syncMusicDisplay();
 }
 
 function setMenuMusicExtraTracks(enabled: boolean): void {
@@ -9454,6 +9523,7 @@ function togglePlanetView(): void {
     btn.classList.toggle('drawer-toggle-active', state.planetView);
   }
   renderLiveActivityHud();
+  syncOrbitViewActionsVisibility();
 }
 
 let langMenuCleanup: (() => void) | null = null;
@@ -9477,6 +9547,7 @@ function setUiLang(lang: UiLang): void {
   document.documentElement.lang = state.lang;
   void persistConfig();
   renderAll();
+  creditsRollController.refreshLocale();
   if (
     isTauriRuntime() &&
     state.engine.veraBin &&
@@ -9909,6 +9980,21 @@ function renderChrome(): void {
     pvBtn.setAttribute('aria-pressed', String(state.planetView));
     pvBtn.classList.toggle('drawer-toggle-active', state.planetView);
   }
+  const orbitCreditsBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
+  if (orbitCreditsBtn) {
+    orbitCreditsBtn.innerHTML = `<span aria-hidden="true">▶</span><span>${esc(
+      L('Roll Credits', '播放制作人员名单', 'Abspann starten', 'เล่นเครดิต', 'Chạy Danh Sách Đóng Góp')
+    )}</span>`;
+    orbitCreditsBtn.onclick = () => openCreditsRoll();
+  }
+  const orbitShowUiBtn = document.getElementById('orbit-show-ui-btn') as HTMLButtonElement | null;
+  if (orbitShowUiBtn) {
+    orbitShowUiBtn.textContent = t.showUi;
+    orbitShowUiBtn.onclick = () => {
+      if (state.planetView) togglePlanetView();
+    };
+  }
+  syncOrbitViewActionsVisibility();
 
   const topTabs = [
     { id: 'campaign', label: t.nav.campaign },
@@ -12463,48 +12549,55 @@ function renderWatchLive(stage: HTMLElement): void {
     `
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-      ${
-        isLiveOnline()
-          ? `<div class="flex items-center gap-2">
-              ${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
-              <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>
-            </div>`
-          : ''
-      }
+      <div class="flex items-center gap-2">
+        <button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
+          <span aria-hidden="true">▶</span>
+          <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
+        </button>
+        ${
+          isLiveOnline()
+            ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
+               <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+            : ''
+        }
+      </div>
     </div>
     ${
       liveRooms.length === 0
-        ? `<div class="floating-glass rounded-[4px] flex-1 min-h-[300px] lg:max-h-[820px] p-8 flex flex-col items-center justify-center text-center gap-4">
-            <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
-            <p class="text-xs text-[#92b8e2] max-w-md">
-              ${esc(
-                !state.online.connected && isLiveOnline()
-                  ? L(
-                      'Sign in with a VERA Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
-                      '请先登录 VERA Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
-                      'Melde dich mit einem VERA Online-Konto an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
-                    ,
-                      'ลงชื่อเข้าใช้บัญชี VERA Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
-                      'Đăng nhập tài khoản VERA Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
-                    )
-                  : L(
-                      'Whenever a watchable multiplayer match is running on VERA Online, it will appear here with one-click VERA20k relay spectating.',
-                      '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
-                      'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA Online läuft, erscheint es hier zum direkten Zuschauen.'
-                    ,
-                      'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
-                      'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
-                    )
-              )}
-            </p>
-            <div class="flex items-center gap-2">
-              ${
-                !state.online.connected && isLiveOnline()
-                  ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
-                     <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
-                  : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
-              }
+        ? `<div class="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
+            <div class="floating-glass rounded-[4px] p-6 sm:p-7 flex flex-col items-center justify-center text-center gap-3.5">
+              <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
+              <p class="text-xs text-[#92b8e2] max-w-md">
+                ${esc(
+                  !state.online.connected && isLiveOnline()
+                    ? L(
+                        'Sign in with a VERA Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
+                        '请先登录 VERA Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
+                        'Melde dich mit einem VERA Online-Konto an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
+                      ,
+                        'ลงชื่อเข้าใช้บัญชี VERA Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
+                        'Đăng nhập tài khoản VERA Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
+                      )
+                    : L(
+                        'Whenever a watchable multiplayer match is running on VERA Online, it will appear here with one-click VERA20k relay spectating.',
+                        '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
+                        'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA Online läuft, erscheint es hier zum direkten Zuschauen.'
+                      ,
+                        'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
+                        'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
+                      )
+                )}
+              </p>
+              <div class="flex items-center gap-2">
+                ${
+                  !state.online.connected && isLiveOnline()
+                    ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
+                       <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
+                    : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                }
+              </div>
             </div>
+            ${renderWatchLiveCreditsShowcaseHtml(state.lang)}
           </div>`
         : `<div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 overflow-y-auto flex-1 min-h-0 lg:max-h-[860px] pr-1 content-start">
             ${liveRooms
@@ -12623,6 +12716,11 @@ function renderWatchLive(stage: HTMLElement): void {
   wirePreviewFallbackImages(stage);
   document.getElementById('watch-refresh-btn')?.addEventListener('click', doRefresh);
   document.getElementById('watch-empty-refresh')?.addEventListener('click', doRefresh);
+  document.getElementById('watch-header-credits-btn')?.addEventListener('click', () => openCreditsRoll());
+  document.getElementById('watch-open-credits-btn')?.addEventListener('click', () => openCreditsRoll());
+  document.getElementById('watch-open-replays-btn')?.addEventListener('click', () => {
+    setTopSection('replays', 'replays');
+  });
 }
 
 function renderLeaderboard(stage: HTMLElement): void {
@@ -17455,6 +17553,9 @@ function createModalSession(): {
 
 function openModal(html: string): HTMLElement {
   closeLangMenu();
+  if (creditsRollController.isOpen()) {
+    closeCreditsRoll();
+  }
   activeModalCleanup?.();
   activeModalCleanup = null;
   modalGeneration += 1;
@@ -19802,6 +19903,9 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
           showToast(String(err), 'warning');
         }
       },
+      onOpenCredits: () => {
+        openCreditsRoll();
+      },
       onAfterSave: () => {
         if (!state.engine.ra2Dir) {
           state.engine.ra2Valid = false;
@@ -20092,6 +20196,17 @@ function openCommandPalette(): void {
       label: L('Toggle Orbit View', '切换轨道视角', 'Orbit-Ansicht umschalten', 'สลับมุมมองวงโคจร', 'Bật / tắt góc nhìn quỹ đạo'),
       hint: L('Visual', '视图', 'Ansicht', 'มุมมอง', 'Hiển thị'),
       fn: () => { closeModal(); togglePlanetView(); },
+    },
+    {
+      label: L(
+        'Watch VERA20K Orbital Credits Roll',
+        '观看 VERA20K 轨道制作人员滚动名单',
+        'VERA20K Orbitalen Abspann ansehen',
+        'ชมเครดิตผู้พัฒนา VERA20K เหนือวงโคจร',
+        'Xem Danh Sách Đóng Góp Quỹ Đạo VERA20K'
+      ),
+      hint: L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'),
+      fn: () => { openCreditsRoll(); },
     },
     {
       label: L(
@@ -20559,6 +20674,7 @@ function wireStaticListeners(): void {
     if (e.key === 'Escape') {
       hideFileDropOverlay();
       closeLangMenu();
+      closeCreditsRoll();
       closeModal();
       toggleChatDrawer(false);
       togglePlayersDrawer(false);
@@ -20585,6 +20701,7 @@ function wireStaticListeners(): void {
     document.addEventListener('visibilitychange', () => {
       earthCtrl?.setPaused('doc-hidden', document.hidden);
       menuMusicController.setPaused('doc-hidden', document.hidden);
+      syncCreditsRollExternalPause();
       if (document.hidden) {
         launcherWindowFocused = false;
         hideFileDropOverlay();
@@ -20762,6 +20879,9 @@ async function boot(): Promise<void> {
 
   if (!isTauriRuntime()) {
     syncMenuMusicState();
+    if (urlView === 'credits') {
+      openCreditsRoll();
+    }
     return;
   }
 
@@ -20769,6 +20889,9 @@ async function boot(): Promise<void> {
   await onEngineStarted((runningState) => {
     state.engine.running = runningState;
     state.engine.handoffPhase = 'starting';
+    if (creditsRollController.isOpen()) {
+      closeCreditsRoll();
+    }
     syncEarthBackdropState();
     syncMenuMusicState();
     renderAll();
@@ -20911,6 +21034,13 @@ async function boot(): Promise<void> {
     syncMenuMusicState();
   }
 
+  if (urlView === 'credits') {
+    openCreditsRoll();
+  } else if (creditsRollController.isOpen()) {
+    creditsRollController.refreshLocale();
+    creditsRollController.syncMusicDisplay();
+  }
+
   const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
   if (det) {
     if (!state.engine.veraBin && det.veraBin) state.engine.veraBin = det.veraBin;
@@ -21039,6 +21169,9 @@ export const __test = {
   toggleRoomJoinQueue,
   toggleQuickMatch,
   togglePlanetView,
+  creditsRollController,
+  openCreditsRoll,
+  closeCreditsRoll,
   stopQuickMatchSearchTimer,
   cleanupQuickMatchObservers,
   renderLiveActivityHud,
