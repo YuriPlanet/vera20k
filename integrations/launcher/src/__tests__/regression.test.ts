@@ -260,12 +260,14 @@ function sampleProbe(): ProbeResult {
 }
 
 let app: (typeof import('../main'))['__test'];
+let initialModuleLang = '';
 
 beforeAll(async () => {
   (window as unknown as { __VERA_DISABLE_AUTOBOOT__?: boolean }).__VERA_DISABLE_AUTOBOOT__ = true;
   mountFreshDom();
   const mod = await import('../main');
   app = mod.__test;
+  initialModuleLang = app.state.lang;
 });
 
 beforeEach(() => {
@@ -5515,26 +5517,29 @@ describe('Frontend regression suite', () => {
     expect(topNavText).toContain('SAMMLUNG');
     expect(topNavText).toContain('REPLAYS');
 
-    // Clicking top-bar language button opens popover with EN / DE / 中文, moves focus inside, and supports ArrowDown/ArrowUp/Escape/Tab/outside-click/toggle
+    // Default startup language is Simplified Chinese (zh-CN)
+    expect(initialModuleLang).toBe('zh-CN');
+
+    // Clicking top-bar language button opens popover with 中文 / EN / DE / ไทย / VI, moves focus inside, and supports ArrowDown/ArrowUp/Escape/Tab/outside-click/toggle
     langBtn.click();
     const popover = document.getElementById('lang-menu-popover');
     expect(popover).not.toBeNull();
     expect(langBtn.getAttribute('aria-expanded')).toBe('true');
     const menuItems = Array.from(popover!.querySelectorAll<HTMLButtonElement>('[data-lang-choice]'));
-    expect(menuItems.map((b) => b.dataset.langChoice)).toEqual(['en', 'de', 'zh-CN', 'th', 'vi']);
+    expect(menuItems.map((b) => b.dataset.langChoice)).toEqual(['zh-CN', 'en', 'de', 'th', 'vi']);
+    expect(popover!.querySelector('[data-lang-choice="zh-CN"] [data-flag-icon="cn"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="en"] [data-flag-icon="us"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="de"] [data-flag-icon="de"]')).not.toBeNull();
-    expect(popover!.querySelector('[data-lang-choice="zh-CN"] [data-flag-icon="cn"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="th"] [data-flag-icon="th"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="vi"] [data-flag-icon="vn"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="de"]')?.getAttribute('aria-checked')).toBe('true');
-    expect(document.activeElement).toBe(menuItems[1]);
-
-    // ArrowDown moves focus from 'de' -> 'zh-CN', ArrowUp moves back -> 'de'
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     expect(document.activeElement).toBe(menuItems[2]);
+
+    // ArrowDown moves focus from 'de' -> 'th', ArrowUp moves back -> 'de'
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(menuItems[3]);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    expect(document.activeElement).toBe(menuItems[1]);
+    expect(document.activeElement).toBe(menuItems[2]);
 
     // Escape closes popover and returns focus to button
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -5601,12 +5606,9 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('lang-menu-popover')).toBeNull();
     expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ uiLang: 'en' }));
 
-    // toggleUiLang() cycles en -> de -> zh-CN -> th -> vi -> en
+    // toggleUiLang() cycles zh-CN -> en -> de -> th -> vi -> zh-CN (starting from en here -> de -> th -> vi -> zh-CN -> en)
     app.toggleUiLang();
     expect(app.state.lang).toBe('de');
-    app.toggleUiLang();
-    expect(app.state.lang).toBe('zh-CN');
-    expect(document.documentElement.lang).toBe('zh-CN');
     app.toggleUiLang();
     expect(app.state.lang).toBe('th');
     expect(document.documentElement.lang).toBe('th');
@@ -5618,13 +5620,18 @@ describe('Frontend regression suite', () => {
     expect(langBtn.querySelector('[data-flag-icon="vn"]')).not.toBeNull();
     expect(document.getElementById('primary-nav')!.textContent).toContain('GIAO TRANH');
     app.toggleUiLang();
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(langBtn.querySelector('[data-flag-icon="cn"]')).not.toBeNull();
+    app.toggleUiLang();
     expect(app.state.lang).toBe('en');
 
-    // Settings -> Launcher tab displays 5 segmented language buttons and switches to Thai -> Vietnamese -> German
+    // Settings -> Launcher tab displays 5 segmented language buttons in zh-CN, en, de, th, vi order and switches cleanly
     mocks.saveConfig.mockClear();
     app.openAccountModal('launcher');
     const settingsLangBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-ui-lang]'));
-    expect(settingsLangBtns.map((b) => b.dataset.uiLang)).toEqual(['en', 'de', 'zh-CN', 'th', 'vi']);
+    expect(settingsLangBtns.map((b) => b.dataset.uiLang)).toEqual(['zh-CN', 'en', 'de', 'th', 'vi']);
+    expect(document.querySelector('[data-ui-lang="zh-CN"] [data-flag-icon="cn"]')).not.toBeNull();
     expect(document.querySelector('[data-ui-lang="en"] [data-flag-icon="us"]')).not.toBeNull();
     expect(document.querySelector('[data-ui-lang="de"] [data-flag-icon="de"]')).not.toBeNull();
     expect(document.querySelector('[data-ui-lang="th"] [data-flag-icon="th"]')).not.toBeNull();
@@ -5649,15 +5656,32 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('chat-close-btn')?.getAttribute('aria-label')).toBe('Chat schließen');
     expect(document.getElementById('chat-resize-handle')?.getAttribute('title')).toBe('Ziehen zum Ändern der Größe');
 
-    // Command Palette renders German commands & direct language choices
+    // Command Palette renders German commands & direct language choices in zh-CN -> en -> de -> th -> vi order
     app.openCommandPalette();
     const cmdText = document.getElementById('modal-root')!.textContent || '';
     expect(cmdText).toContain('Mehrspieler-Lobby erstellen');
     expect(cmdText).toContain('Kommandantenprofil & Rangabzeichen');
-    expect(cmdText).toContain('Sprache: Deutsch (DE / German)');
-    expect(cmdText).toContain('ภาษา: ไทย (TH / Thai)');
-    expect(cmdText).toContain('Ngôn ngữ: Tiếng Việt (VI / Vietnamese)');
+    expect(cmdText).toContain('Sprache durchschalten (中文 / EN / DE / ไทย / VI)');
+    const cmdLabels = Array.from(document.querySelectorAll('#modal-root [data-cmd-pos]')).map(
+      (el) => el.textContent || ''
+    );
+    const zhIdx = cmdLabels.findIndex((t) => t.includes('语言：简体中文 (Chinese)'));
+    const enIdx = cmdLabels.findIndex((t) => t.includes('Language: English (EN)'));
+    const deIdx = cmdLabels.findIndex((t) => t.includes('Sprache: Deutsch (DE / German)'));
+    const thIdx = cmdLabels.findIndex((t) => t.includes('ภาษา: ไทย (TH / Thai)'));
+    const viIdx = cmdLabels.findIndex((t) => t.includes('Ngôn ngữ: Tiếng Việt (VI / Vietnamese)'));
+    expect(zhIdx).toBeGreaterThan(-1);
+    expect(enIdx).toBeGreaterThan(zhIdx);
+    expect(deIdx).toBeGreaterThan(enIdx);
+    expect(thIdx).toBeGreaterThan(deIdx);
+    expect(viIdx).toBeGreaterThan(thIdx);
     app.closeModal();
+
+    // Unrecognized language falls back to DEFAULT_UI_LANG ('zh-CN')
+    app.setUiLang('xx-INVALID' as never);
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+    app.setUiLang('de');
 
     // Updates Center renders German headings
     app.openUpdatesCenter();
@@ -5842,6 +5866,75 @@ describe('Frontend regression suite', () => {
     // Restore clean English default state
     app.setUiLang('en');
     app.closeLangMenu();
+    mocks.isTauriRuntime.mockReturnValue(false);
+  });
+
+  it('defaults to Simplified Chinese on cold boot and preserves saved uiLang preferences', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+
+    const coldBoot = async (cfg: Parameters<typeof mocks.loadConfig.mockResolvedValueOnce>[0]) => {
+      mountFreshDom();
+      app.state.lang = 'zh-CN';
+      document.documentElement.lang = 'zh-CN';
+      mocks.loadConfig.mockResolvedValueOnce(cfg);
+      await app.boot();
+      await flushAsync();
+    };
+
+    // Cold boot without persisted config stays in Simplified Chinese
+    await coldBoot(null);
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(document.querySelector('#lang-toggle-btn [data-flag-icon="cn"]')).not.toBeNull();
+    expect(document.getElementById('primary-nav')!.textContent).toContain('战役');
+    expect(document.getElementById('primary-nav')!.textContent).toContain('遭遇战');
+
+    // Empty uiLang in persisted config keeps zh-CN default
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: '',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+
+    // Unsupported uiLang in persisted config also keeps zh-CN default
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: 'fr',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+
+    // Existing saved English preference overrides the zh-CN default on boot
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: 'en',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.querySelector('#lang-toggle-btn [data-flag-icon="us"]')).not.toBeNull();
+
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
