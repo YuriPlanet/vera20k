@@ -531,6 +531,24 @@ impl App {
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
             crate::app::mobile_hud::tick(state);
+            #[cfg(target_os = "android")]
+            if let Some(request) = crate::app::mobile_hud::take_leave_request() {
+                match request {
+                    crate::app::mobile_hud::LeaveRequest::Replay => {
+                        if state.frontend.replays.playing() {
+                            Self::apply_step(
+                                state,
+                                crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                            );
+                        }
+                    }
+                    crate::app::mobile_hud::LeaveRequest::Watching => {
+                        if let Some(live) = state.match_state.live_network.as_mut() {
+                            live.keep_running_for_exit();
+                        }
+                    }
+                }
+            }
             crate::app::match_runtime::sim_tick::pump_audio_service(
                 &state.platform,
                 &state.renderer,
@@ -569,6 +587,27 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         crate::app::mobile_hud::tick(state);
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        if let Some(request) = crate::app::mobile_hud::take_leave_request() {
+            match request {
+                crate::app::mobile_hud::LeaveRequest::Replay => {
+                    if state.frontend.replays.playing() {
+                        Self::apply_step(
+                            state,
+                            crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                        );
+                    }
+                }
+                crate::app::mobile_hud::LeaveRequest::Watching => {
+                    if let Some(live) = state.match_state.live_network.as_mut() {
+                        live.keep_running_for_exit();
+                    }
+                }
+            }
+        }
         // Resume receipts must release only the relay clock hold even while
         // focus or a local modal prevents another simulation transaction.
         state

@@ -268,6 +268,13 @@ struct AimRadarTouch {
     can_pan: bool,
 }
 
+/// A leave request the HUD raises; the frame loop owns what it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeaveRequest {
+    Replay,
+    Watching,
+}
+
 /// The overlay's own input state: none of it is the match's.
 #[derive(Default)]
 struct Hud {
@@ -277,6 +284,8 @@ struct Hud {
     /// tap on the same type within [`DOUBLE_TAP_MS`] pairs with.
     last_tap: Option<(f64, String)>,
     lock: Option<OrderLock>,
+    /// A replay/watching exit waiting for the frame loop to apply.
+    leave: Option<LeaveRequest>,
     /// A building or a superweapon was being aimed at the last tick.
     aiming: bool,
     /// The touch that began on the radar during aiming and still owns its
@@ -293,6 +302,15 @@ const DOUBLE_TAP_MS: f64 = 350.0;
 thread_local! {
     static PUBLISHED: std::cell::RefCell<Published> = std::cell::RefCell::default();
     static HUD: std::cell::RefCell<Hud> = std::cell::RefCell::default();
+}
+
+fn request_leave(request: LeaveRequest) {
+    hud(|hud| hud.leave = Some(request));
+}
+
+/// Take the HUD's pending replay/watching exit request, if any.
+pub(crate) fn take_leave_request() -> Option<LeaveRequest> {
+    hud(|hud| hud.leave.take())
 }
 
 fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
@@ -552,15 +570,10 @@ fn apply(state: &mut AppState, command: Command) {
         Command::Menu => {
             if state.match_state.match_diagnostics.is_replay_playback() {
                 if state.frontend.replays.playing() {
-                    crate::app::App::apply_step(
-                        state,
-                        crate::app::shell_main_menu::ClientStep::ReturnToReplays,
-                    );
+                    request_leave(LeaveRequest::Replay);
                 }
             } else if crate::app::match_runtime::watching::active(&state.match_state) {
-                if let Some(live) = state.match_state.live_network.as_mut() {
-                    live.keep_running_for_exit();
-                }
+                request_leave(LeaveRequest::Watching);
             } else {
                 dispatch_hud_hotkey(state, HotkeyCommand::Options);
             }
@@ -1616,12 +1629,12 @@ fn snapshot(state: &mut AppState) -> Value {
             view.tabs
                 .iter()
                 .map(|tab| {
-                json!({
-                    "active": tab.active,
-                    "disabled": tab.disabled,
-                    "flash": tab.frame_index >= 3,
+                    json!({
+                        "active": tab.active,
+                        "disabled": tab.disabled,
+                        "flash": tab.frame_index >= 3,
+                    })
                 })
-            })
                 .collect(),
         );
     }
