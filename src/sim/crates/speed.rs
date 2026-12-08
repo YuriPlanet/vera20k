@@ -58,14 +58,19 @@ pub(crate) fn apply_speed_crate(
             // VERA's Upgrade Crate Limit: below `limit` Speed crates, one
             // more stacks ([`super::effects::speed_level_ratio`]).
             Some(limit) => {
-                let multipliers = &mut entity.seldom.crate_multipliers;
-                let level = multipliers.level(super::effects::UpgradeKind::Speed);
+                let level = entity
+                    .seldom
+                    .crate_multipliers
+                    .level(super::effects::UpgradeKind::Speed);
                 // A stack at its cap takes no more crates.
                 level < limit && super::effects::speed_crate_changes(multiplier, level) && {
                     entity
                         .foot_speed
                         .stack_speed_crate(super::effects::speed_level_ratio(multiplier, level));
-                    multipliers.bump(super::effects::UpgradeKind::Speed);
+                    entity
+                        .seldom
+                        .crate_multipliers
+                        .bump(super::effects::UpgradeKind::Speed);
                     true
                 }
             }
