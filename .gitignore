@@ -117,3 +117,12 @@ tools/vendor-eval/
 /android/**/build/
 /android/vera-activity/src/main/jniLibs/
 /android/app/src/main/jniLibs/
+
+# --- Desktop Launcher (integrations/launcher/) ---
+/integrations/launcher/node_modules/
+/integrations/launcher/dist/
+/integrations/launcher/dist-ssr/
+/integrations/launcher/*.local
+/integrations/launcher/src-tauri/gen/
+!/integrations/launcher/public/assets/*.png
+!/integrations/launcher/src-tauri/icons/*.png

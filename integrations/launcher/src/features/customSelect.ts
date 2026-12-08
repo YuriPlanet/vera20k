@@ -1,0 +1,413 @@
+// Global dark orbital-glass dropdown portal for every native <select>.
+// Keeps native <select> DOM elements, values, and onchange listeners 100% intact
+// while replacing the jarring OS light-grey popup sheet on macOS/Windows/Linux.
+
+import { isFlagCode, renderFlagSvg } from './flags';
+
+interface SelectEntry {
+  kind: 'group' | 'option';
+  label: string;
+  value?: string;
+  flag?: string;
+  disabled?: boolean;
+  selected?: boolean;
+  optionEl?: HTMLOptionElement;
+}
+
+let installed = false;
+let menuEl: HTMLDivElement | null = null;
+let activeSelect: HTMLSelectElement | null = null;
+let activeOptionButtons: HTMLButtonElement[] = [];
+let activeOptionEntries: SelectEntry[] = [];
+let highlightedIdx = -1;
+let typeaheadBuf = '';
+let typeaheadTimer: number | null = null;
+
+function esc(s: string): string {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function ensureMenuEl(): HTMLDivElement {
+  if (menuEl && menuEl.isConnected) return menuEl;
+  const el = document.createElement('div');
+  el.id = 'vera-select-menu';
+  el.className = 'vera-select-menu hidden';
+  el.setAttribute('role', 'listbox');
+  el.addEventListener('mousedown', (e) => {
+    // Keep focus stable and prevent outside-mousedown from closing before click commits.
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  document.body.appendChild(el);
+  menuEl = el;
+  return el;
+}
+
+export function closeCustomSelectMenu(): void {
+  if (activeSelect) {
+    activeSelect.removeAttribute('data-dropdown-open');
+    activeSelect = null;
+  }
+  activeOptionButtons = [];
+  activeOptionEntries = [];
+  highlightedIdx = -1;
+  typeaheadBuf = '';
+  if (typeaheadTimer !== null) {
+    window.clearTimeout(typeaheadTimer);
+    typeaheadTimer = null;
+  }
+  if (menuEl) {
+    menuEl.classList.add('hidden');
+    menuEl.innerHTML = '';
+  }
+}
+
+export function closeCustomSelectMenuIfDetached(): void {
+  if (activeSelect && !activeSelect.isConnected) {
+    closeCustomSelectMenu();
+  }
+}
+
+function collectEntries(select: HTMLSelectElement): { entries: SelectEntry[]; hasSelectableSelected: boolean } {
+  const entries: SelectEntry[] = [];
+  let hasSelectableSelected = false;
+
+  const pushOption = (opt: HTMLOptionElement) => {
+    // Hide empty-value disabled title placeholders (e.g. "Setup" / "Seats" action menus)
+    if (opt.disabled && opt.value === '') return;
+    if (opt.selected && !opt.disabled) hasSelectableSelected = true;
+    entries.push({
+      kind: 'option',
+      label: opt.textContent || opt.label || opt.value,
+      value: opt.value,
+      flag: opt.dataset.flag || undefined,
+      disabled: opt.disabled,
+      selected: opt.selected,
+      optionEl: opt,
+    });
+  };
+
+  for (const child of Array.from(select.children)) {
+    if (child.tagName === 'OPTGROUP') {
+      const grp = child as HTMLOptGroupElement;
+      if (grp.label) {
+        entries.push({ kind: 'group', label: grp.label });
+      }
+      for (const opt of Array.from(grp.children)) {
+        if (opt.tagName === 'OPTION') pushOption(opt as HTMLOptionElement);
+      }
+    } else if (child.tagName === 'OPTION') {
+      pushOption(child as HTMLOptionElement);
+    }
+  }
+
+  return { entries, hasSelectableSelected };
+}
+
+function setHighlight(nextIdx: number, scrollIntoView = true): void {
+  if (!activeOptionButtons.length) return;
+  highlightedIdx = nextIdx;
+  activeOptionButtons.forEach((btn, idx) => {
+    btn.classList.toggle('is-highlighted', idx === highlightedIdx);
+  });
+  const activeBtn = activeOptionButtons[highlightedIdx];
+  if (scrollIntoView && activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+    activeBtn.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function moveHighlight(delta: number): void {
+  const len = activeOptionButtons.length;
+  if (!len) return;
+  let idx = highlightedIdx;
+  for (let tries = 0; tries < len; tries++) {
+    idx = (idx + delta + len) % len;
+    if (!activeOptionEntries[idx]?.disabled) {
+      setHighlight(idx, true);
+      return;
+    }
+  }
+}
+
+function commitIndex(idx: number): void {
+  const sel = activeSelect;
+  const entry = activeOptionEntries[idx];
+  if (!sel || !entry || entry.disabled || entry.value === undefined) {
+    closeCustomSelectMenu();
+    return;
+  }
+  const prevValue = sel.value;
+  sel.value = entry.value;
+  if (entry.optionEl) entry.optionEl.selected = true;
+  closeCustomSelectMenu();
+  if (sel.value !== prevValue) {
+    sel.dispatchEvent(new Event('input', { bubbles: true }));
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+function positionMenu(select: HTMLSelectElement, el: HTMLDivElement): void {
+  const rect = select.getBoundingClientRect();
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  const gap = 4;
+  const pad = 8;
+
+  const isInline = select.classList.contains('inline-select');
+  const minW = Math.min(vw - pad * 2, Math.max(Math.ceil(rect.width), isInline ? 112 : Math.ceil(rect.width)));
+  el.style.minWidth = `${minW}px`;
+  el.style.maxWidth = `${Math.min(280, vw - pad * 2)}px`;
+  const maxCap = Math.max(120, Math.min(360, Number(select.dataset.dropdownMaxHeight) || 280));
+  el.style.left = '0px';
+  el.style.top = '0px';
+  el.style.maxHeight = `${maxCap}px`;
+  el.classList.remove('hidden', 'open-up');
+
+  const menuRect = el.getBoundingClientRect();
+  const menuW = Math.max(minW, Math.ceil(menuRect.width));
+  const naturalH = Math.ceil(menuRect.height);
+
+  const spaceBelow = vh - rect.bottom - gap - pad;
+  const spaceAbove = rect.top - gap - pad;
+  const flipUp = spaceBelow < Math.min(naturalH, 168) && spaceAbove > spaceBelow;
+
+  const maxH = Math.max(96, Math.min(maxCap, flipUp ? spaceAbove : spaceBelow));
+  el.style.maxHeight = `${maxH}px`;
+  const finalH = Math.min(naturalH, maxH);
+
+  let left = rect.left;
+  if (left + menuW > vw - pad) {
+    left = rect.right - menuW;
+  }
+  left = Math.max(pad, Math.min(vw - menuW - pad, left));
+
+  const top = flipUp
+    ? Math.max(pad, rect.top - finalH - gap)
+    : Math.min(vh - finalH - pad, rect.bottom + gap);
+
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(top)}px`;
+  el.classList.toggle('open-up', flipUp);
+}
+
+function isEnhanceableSelect(select: HTMLSelectElement): boolean {
+  const size = Number(select.size || select.getAttribute('size') || 0);
+  return !select.disabled && !select.multiple && size <= 1;
+}
+
+export function openCustomSelectMenu(select: HTMLSelectElement): void {
+  if (!isEnhanceableSelect(select)) return;
+  const { entries, hasSelectableSelected } = collectEntries(select);
+  const optionEntries = entries.filter((e) => e.kind === 'option');
+  if (!optionEntries.length) return;
+
+  if (activeSelect && activeSelect !== select) {
+    activeSelect.removeAttribute('data-dropdown-open');
+  }
+  activeSelect = select;
+  select.setAttribute('data-dropdown-open', 'true');
+
+  const el = ensureMenuEl();
+  const isMono = select.classList.contains('font-mono');
+  el.classList.toggle('font-mono', isMono);
+
+  let optIdx = 0;
+  let initialHighlight = -1;
+  activeOptionEntries = [];
+  const hasAnyFlag = optionEntries.some((e) => isFlagCode(e.flag));
+
+  const html = entries
+    .map((entry) => {
+      if (entry.kind === 'group') {
+        return `<div class="vera-select-group">${esc(entry.label)}</div>`;
+      }
+      const myIdx = optIdx++;
+      activeOptionEntries.push(entry);
+      if (entry.selected && !entry.disabled) initialHighlight = myIdx;
+      const checkCol = hasSelectableSelected
+        ? `<span class="vera-select-check" aria-hidden="true">${
+            entry.selected
+              ? `<svg class="w-3 h-3" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`
+              : ''
+          }</span>`
+        : '';
+      const flagHtml = hasAnyFlag
+        ? isFlagCode(entry.flag)
+          ? renderFlagSvg(entry.flag, { width: 18, height: 12 })
+          : '<span class="inline-block w-[18px] shrink-0" aria-hidden="true"></span>'
+        : '';
+      return `<button type="button" role="option" data-select-opt-idx="${myIdx}" aria-selected="${entry.selected ? 'true' : 'false'}" ${
+        entry.disabled ? 'disabled' : ''
+      } class="vera-select-item ${entry.selected ? 'is-selected' : ''} ${entry.disabled ? 'is-disabled' : ''}">${checkCol}${flagHtml}<span class="truncate">${esc(entry.label)}</span></button>`;
+    })
+    .join('');
+
+  el.innerHTML = html;
+  activeOptionButtons = Array.from(el.querySelectorAll<HTMLButtonElement>('[data-select-opt-idx]'));
+
+  activeOptionButtons.forEach((btn, idx) => {
+    btn.addEventListener('mouseenter', () => {
+      if (!activeOptionEntries[idx]?.disabled) setHighlight(idx, false);
+    });
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      commitIndex(idx);
+    });
+  });
+
+  positionMenu(select, el);
+
+  if (initialHighlight < 0) {
+    initialHighlight = activeOptionEntries.findIndex((e) => !e.disabled);
+  }
+  if (initialHighlight >= 0) {
+    setHighlight(initialHighlight, true);
+  }
+}
+
+export function installCustomSelects(): void {
+  if (installed) return;
+  installed = true;
+
+  document.addEventListener(
+    'mousedown',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      if (menuEl && target && menuEl.contains(target)) return;
+
+      const select = target?.closest?.('select') as HTMLSelectElement | null;
+      if (select && e.button === 0 && isEnhanceableSelect(select)) {
+        e.preventDefault();
+        if (activeSelect === select) {
+          closeCustomSelectMenu();
+        } else {
+          openCustomSelectMenu(select);
+          select.focus({ preventScroll: true });
+        }
+        return;
+      }
+
+      if (activeSelect) {
+        closeCustomSelectMenu();
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (activeSelect) {
+        if (!activeSelect.isConnected) {
+          closeCustomSelectMenu();
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          const prev = activeSelect;
+          closeCustomSelectMenu();
+          prev.focus({ preventScroll: true });
+          return;
+        }
+        if (e.key === 'Tab') {
+          closeCustomSelectMenu();
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          e.stopPropagation();
+          moveHighlight(1);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          e.stopPropagation();
+          moveHighlight(-1);
+          return;
+        }
+        if (e.key === 'Home') {
+          e.preventDefault();
+          e.stopPropagation();
+          const first = activeOptionEntries.findIndex((opt) => !opt.disabled);
+          if (first >= 0) setHighlight(first, true);
+          return;
+        }
+        if (e.key === 'End') {
+          e.preventDefault();
+          e.stopPropagation();
+          for (let i = activeOptionEntries.length - 1; i >= 0; i--) {
+            if (!activeOptionEntries[i].disabled) {
+              setHighlight(i, true);
+              break;
+            }
+          }
+          return;
+        }
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (highlightedIdx >= 0) commitIndex(highlightedIdx);
+          else closeCustomSelectMenu();
+          return;
+        }
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          typeaheadBuf = (typeaheadBuf + e.key).toLowerCase();
+          if (typeaheadTimer !== null) window.clearTimeout(typeaheadTimer);
+          typeaheadTimer = window.setTimeout(() => {
+            typeaheadBuf = '';
+            typeaheadTimer = null;
+          }, 500);
+          const matchIdx = activeOptionEntries.findIndex(
+            (opt) => !opt.disabled && opt.label.trim().toLowerCase().startsWith(typeaheadBuf)
+          );
+          if (matchIdx >= 0) {
+            e.preventDefault();
+            setHighlight(matchIdx, true);
+          }
+          return;
+        }
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target.tagName === 'SELECT' &&
+        (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown' || e.key === 'ArrowUp')
+      ) {
+        const select = target as HTMLSelectElement;
+        if (isEnhanceableSelect(select)) {
+          e.preventDefault();
+          e.stopPropagation();
+          openCustomSelectMenu(select);
+        }
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    'scroll',
+    (e) => {
+      if (!activeSelect) return;
+      const target = e.target as Node | null;
+      if (menuEl && target && (target === menuEl || menuEl.contains(target))) return;
+      closeCustomSelectMenu();
+    },
+    true
+  );
+
+  window.addEventListener('resize', () => {
+    if (activeSelect) closeCustomSelectMenu();
+  });
+
+  window.addEventListener('blur', () => {
+    if (activeSelect) closeCustomSelectMenu();
+  });
+}

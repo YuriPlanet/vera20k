@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/assets/vera_icon.png" />
+    <title>VERA 20 000 LAUNCHER</title>
+  </head>
+  <body class="select-none text-sm">
+    <!-- Full-Bleed Real-Time 8K Spinning Planet Earth (with instant fallback) -->
+    <div id="earth-backdrop"></div>
+    <canvas id="earth-canvas"></canvas>
+    <div id="earth-glow"></div>
+    <div id="orbital-scrim"></div>
+
+    <!-- Main Desktop App Container -->
+    <div class="relative z-10 h-screen w-full flex flex-col overflow-hidden">
+      <!-- PRIMARY TOP NAVIGATION BAR -->
+      <header class="top-bar h-16 shrink-0 px-3 xl:px-4 flex items-center justify-between gap-2 xl:gap-3">
+        <div class="flex items-stretch h-full min-w-0">
+          <button id="brand-home-btn" class="flex items-center gap-2 pr-4 xl:pr-5 pl-1.5 xl:pl-2 mr-1 border-r border-[#54a0f2]/20 cursor-pointer shrink-0 group">
+            <img src="/assets/title_logo.png" alt="VERA20K" class="h-[1.875rem] w-auto object-contain group-hover:brightness-115 transition" />
+          </button>
+          <nav id="primary-nav" class="flex items-stretch overflow-x-auto overflow-y-hidden no-scrollbar"></nav>
+        </div>
+
+        <div class="flex items-center gap-1.5 xl:gap-2.5 shrink-0 py-1.5">
+          <button id="planet-view-btn" class="h-9 w-9 xl:h-10 xl:w-10 rounded-[2px] btn-steel flex items-center justify-center cursor-pointer" title="Orbit View" aria-label="Orbit View" aria-pressed="false">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+          </button>
+
+          <button id="menu-music-btn" class="h-9 w-9 xl:h-10 xl:w-10 rounded-[2px] btn-steel flex items-center justify-center cursor-pointer transition" title="Menu Music: On" aria-label="Toggle Menu Music"></button>
+
+          <button id="audio-cues-btn" class="h-9 w-9 xl:h-10 xl:w-10 rounded-[2px] btn-steel flex items-center justify-center cursor-pointer transition" title="Lobby Audio Cues: On" aria-label="Toggle Lobby Audio Cues"></button>
+
+          <button id="lang-toggle-btn" class="lang-flag-btn relative h-9 w-[3.375rem] xl:h-10 xl:w-[3.75rem] p-0 rounded-[2px] btn-steel overflow-hidden cursor-pointer inline-flex items-center justify-center shrink-0" title="Language (EN / DE / 中文 / ไทย / VI)" aria-label="Language: EN" aria-haspopup="menu" aria-expanded="false">EN</button>
+
+          <button id="update-badge-btn" class="hidden items-center gap-1.5 h-9 xl:h-10 px-2.5 xl:px-3 rounded-[2px] border border-[#f59e0b]/60 bg-[#3a2508]/80 hover:border-[#fbbf24] text-[0.8125rem] font-mono text-[#fcd34d] whitespace-nowrap shrink-0 cursor-pointer transition"></button>
+
+          <button id="cmd-palette-btn" class="hidden xl:flex items-center gap-2 h-10 px-3.5 rounded-[2px] sc-input text-[0.8125rem] text-[#92b8e2] hover:text-white cursor-pointer">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <span class="font-mono text-[#b2d4f8]">⌘K</span>
+          </button>
+
+          <button id="top-auth-btn" class="hidden h-9 xl:h-10 px-2.5 xl:px-4 rounded-[2px] btn-amber text-[0.8125rem] font-bold uppercase whitespace-nowrap shrink-0 cursor-pointer stable-label-btn"></button>
+
+          <button id="settings-top-btn" class="h-9 w-9 xl:h-10 xl:w-10 rounded-[2px] btn-steel flex items-center justify-center text-[#9ec4ea] hover:text-white cursor-pointer transition" title="Settings & Engine" aria-label="Settings & Engine">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+          </button>
+
+          <button id="account-top-btn" class="relative group cursor-pointer flex items-center gap-2.5 pl-1" title="Commander Profile">
+            <div class="hidden xl:flex flex-col items-end leading-tight">
+              <div class="flex items-center gap-1.5">
+                <span id="top-player-badge" class="inline-flex items-center shrink-0"></span>
+                <span id="top-player-name" class="text-sm font-semibold text-white tracking-wide group-hover:text-[#9bd4ff] transition-colors">Commander</span>
+              </div>
+              <span id="top-player-rank-sub" class="text-[11px] text-[#7ca8d8] font-medium"></span>
+            </div>
+            <div class="portrait-frame w-11 h-11 rounded-[3px] relative overflow-hidden">
+              <img id="account-top-avatar" src="/assets/avatar.jpg" alt="Commander" class="w-full h-full object-cover" />
+              <span id="top-online-dot" class="w-3 h-3 rounded-full bg-[#2de37e] border border-[#05101f] absolute bottom-0.5 right-0.5 shadow-[0_0_8px_#2de37e]"></span>
+            </div>
+          </button>
+        </div>
+      </header>
+
+      <!-- SECONDARY SUB-NAVIGATION STRIP (auto-hidden on single-view sections) -->
+      <div id="sub-bar" class="sub-bar h-10 shrink-0 px-5 flex items-center justify-between gap-4">
+        <div id="sub-nav" class="flex items-center gap-6 h-full overflow-x-auto overflow-y-hidden no-scrollbar"></div>
+      </div>
+
+      <!-- MAIN SUSPENDED FLOATING STAGE -->
+      <main id="main-stage" class="flex-1 min-h-0 flex flex-col justify-start lg:justify-center overflow-y-auto lg:overflow-hidden px-4 sm:px-6 lg:px-10 xl:px-12 pt-3 pb-14 max-w-[1680px] w-full mx-auto"></main>
+    </div>
+
+    <!-- PERSISTENT BOTTOM SOCIAL & CHAT BAR -->
+    <footer class="fixed bottom-0 inset-x-0 z-30 h-11 px-4 flex items-center justify-between gap-3 pointer-events-none">
+      <div class="pointer-events-auto flex items-center gap-2 min-w-0">
+        <div id="engine-running-pill" class="hidden items-center gap-2 h-8 px-3 rounded-[4px] floating-glass border-[#35e285]/60 text-xs text-[#d8ffea] shrink-0">
+          <span class="w-2 h-2 rounded-full bg-[#35e285] live-dot text-[#35e285]"></span>
+          <span id="engine-running-label" class="font-mono font-semibold"></span>
+          <button id="engine-stop-btn" class="px-2 py-0.5 rounded-[3px] bg-[#52181d]/80 hover:bg-[#7a2028] border border-[#f87171]/50 text-[#fecaca] text-xs font-semibold cursor-pointer"></button>
+        </div>
+        <div id="live-activity-hud" class="hidden items-center h-8 rounded-[5px] overflow-hidden live-hud-pill min-w-0 max-w-[48vw] sm:max-w-[350px] lg:max-w-[470px]"></div>
+      </div>
+
+      <div class="pointer-events-auto relative flex items-center gap-1.5 ml-auto shrink-0">
+        <!-- FLOATING EXPANDABLE CHAT OVERLAY (flush-aligned to bottom chat bar) -->
+        <div id="chat-drawer" class="hidden absolute bottom-[calc(100%+5px)] right-0 w-full min-w-[300px] max-w-[calc(100vw-2rem)] h-[312px] max-h-[calc(100vh-110px)] chat-drawer-panel rounded-[6px] flex flex-col overflow-hidden">
+          <div id="chat-resize-handle" class="chat-resize-handle group/resize h-2 -mb-1 shrink-0 flex items-center justify-center cursor-ns-resize select-none" title="Drag to resize">
+            <span class="w-8 h-[2.5px] rounded-full bg-[#7ec4ff]/20 group-hover/resize:bg-[#7ec4ff]/65 transition-colors"></span>
+          </div>
+          <div class="h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 border-b border-[#52a0f2]/18 bg-[#061124]/45">
+            <div class="flex items-center gap-4 h-full min-w-0">
+              <button data-ctab="lobby" id="ctab-lobby" class="ctab-btn chat-tab h-full -mb-px inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer"></button>
+              <button data-ctab="room" id="ctab-room" class="ctab-btn chat-tab h-full -mb-px inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer"></button>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <select id="chat-translate-sel" data-dropdown-max-height="248" class="inline-select h-7 max-w-[7.2rem] pl-2 text-[11px] font-medium text-[#cbe6ff] cursor-pointer" aria-label="Chat translation language"></select>
+              <button id="chat-close-btn" class="ghost-action w-7 h-7 rounded-[4px] inline-flex items-center justify-center text-[#82a8d4] hover:text-white cursor-pointer text-xs" aria-label="Close chat">✕</button>
+            </div>
+          </div>
+          <div id="chat-messages" class="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-2 text-[13px] select-text"></div>
+        </div>
+
+        <!-- FLOATING ONLINE PLAYERS DRAWER -->
+        <div id="players-drawer" class="hidden absolute bottom-[calc(100%+5px)] right-0 w-[min(360px,calc(100vw-2rem))] h-[312px] max-h-[calc(100vh-110px)] chat-drawer-panel rounded-[6px] flex flex-col overflow-hidden">
+          <div id="players-resize-handle" class="chat-resize-handle group/resize h-2 -mb-1 shrink-0 flex items-center justify-center cursor-ns-resize select-none" title="Drag to resize">
+            <span class="w-8 h-[2.5px] rounded-full bg-[#7ec4ff]/20 group-hover/resize:bg-[#7ec4ff]/65 transition-colors"></span>
+          </div>
+          <div class="h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 border-b border-[#52a0f2]/18 bg-[#061124]/45">
+            <span id="players-drawer-title" class="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-white whitespace-nowrap"></span>
+            <button id="players-close-btn" class="ghost-action w-7 h-7 rounded-[4px] inline-flex items-center justify-center text-[#82a8d4] hover:text-white cursor-pointer text-xs" aria-label="Close players">✕</button>
+          </div>
+          <div class="h-9 shrink-0 px-3.5 flex items-center gap-2 border-b border-[#52a0f2]/12 bg-[#040c1a]/28">
+            <svg class="w-3.5 h-3.5 text-[#5f85ae] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+            <input id="social-filter" type="text" class="flex-1 h-full bg-transparent text-xs text-[#ebf4ff] placeholder:text-[#6286ae] outline-none" />
+          </div>
+          <div id="social-list" class="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-0.5"></div>
+        </div>
+
+        <form id="bottom-chat-form" class="chat-input-shell flex items-center h-8 w-[min(290px,calc(100vw-8.5rem))] sm:w-[clamp(360px,30vw,520px)] rounded-[5px] overflow-hidden">
+          <button type="button" id="chat-channel-prefix" class="h-6 ml-1 px-2 rounded-[3px] inline-flex items-center gap-1.5 bg-[#52a0f2]/12 hover:bg-[#52a0f2]/22 text-[11px] font-medium text-[#9ad2ff] whitespace-nowrap cursor-pointer shrink-0 transition-colors"></button>
+          <input id="bottom-chat-input" type="text" class="flex-1 h-full bg-transparent px-2.5 text-xs text-[#ebf4ff] placeholder:text-[#6e91b8] outline-none" />
+          <button type="submit" class="h-7 w-7 mr-0.5 rounded-[3px] inline-flex items-center justify-center text-[#6f97c4] hover:text-[#d8edff] hover:bg-[#52a0f2]/15 transition-colors cursor-pointer shrink-0" aria-label="Send message">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+          </button>
+        </form>
+
+        <button id="players-toggle-btn" class="h-8 w-9 rounded-[5px] btn-steel flex items-center justify-center cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+        </button>
+
+        <button id="chat-toggle-btn" class="relative h-8 w-9 rounded-[5px] btn-steel flex items-center justify-center cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+          <span id="chat-unread-dot" class="hidden absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#62c2ff] shadow-[0_0_6px_rgba(98,194,255,0.95)]"></span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Orbital Seamless Launch Transition Overlay -->
+    <div id="launch-transition-overlay" class="hidden fixed inset-0 z-40 bg-[#02050c]/82 backdrop-blur-md flex items-center justify-center p-6">
+      <div class="glass-modal rounded-[4px] w-full max-w-md p-7 text-center space-y-5">
+        <div class="flex flex-col items-center gap-3">
+          <img src="/assets/title_logo.png" alt="VERA20K" class="h-10 w-auto object-contain" />
+          <div id="launch-overlay-title" class="text-base font-bold tracking-[0.2em] uppercase text-white title-glow">LAUNCHING VERA20K</div>
+          <div id="launch-overlay-label" class="font-mono text-xs text-[#7cc8ff]"></div>
+        </div>
+        <div class="h-1.5 w-full rounded-full bg-[#0a1c36] overflow-hidden border border-[#52a0f2]/35">
+          <div class="launch-sweep-bar h-full w-2/5 rounded-full bg-gradient-to-r from-[#2563eb] via-[#60c5ff] to-[#38bdf8]"></div>
+        </div>
+        <p id="launch-overlay-status" class="text-xs text-[#a4c8ec]"></p>
+        <div class="pt-1">
+          <button id="launch-overlay-cancel" class="btn-steel h-8 px-4 rounded-[2px] text-xs font-semibold uppercase cursor-pointer"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Root -->
+    <div id="modal-root" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-3 sm:p-5 lg:p-6 overflow-y-auto"></div>
+
+    <!-- Full-Window Orbital Glass Drag-and-Drop Overlay -->
+    <div id="file-drop-overlay" class="hidden fixed inset-0 z-[60] pointer-events-none flex items-center justify-center p-5 sm:p-8 file-drop-backdrop" aria-hidden="true">
+      <div id="file-drop-frame" class="file-drop-frame w-full h-full rounded-[10px] flex items-center justify-center p-6">
+        <div id="file-drop-card" class="file-drop-card rounded-[8px] w-full max-w-lg px-7 py-6 text-center space-y-3.5">
+          <div id="file-drop-icon-ring" class="file-drop-ring mx-auto w-14 h-14 rounded-full flex items-center justify-center">
+            <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+          </div>
+          <div id="file-drop-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[2px] text-[10px] font-mono font-bold uppercase tracking-[0.18em]">ORBITAL DROP ZONE</div>
+          <div id="file-drop-title" class="text-base sm:text-lg font-bold tracking-wide text-white title-glow">Drop maps to import · Drop replay to watch</div>
+          <p id="file-drop-subtitle" class="text-xs text-[#a4c8ec] leading-relaxed"></p>
+          <div id="file-drop-detail" class="hidden mx-auto max-w-md px-3 py-1.5 rounded-[3px] bg-[#040d1d]/85 border border-[#5cb0ff]/35 font-mono text-[11px] text-[#cbe6ff] truncate"></div>
+          <div id="file-drop-chips" class="pt-1 flex flex-wrap items-center justify-center gap-1.5 font-mono text-[10px]">
+            <span data-drop-chip="maps" class="file-drop-chip px-2 py-0.5 rounded-[2px]">.map · .yrm · .mpr</span>
+            <span data-drop-chip="replay" class="file-drop-chip px-2 py-0.5 rounded-[2px]">.json · .json.gz</span>
+            <span data-drop-chip="folder" class="file-drop-chip px-2 py-0.5 rounded-[2px]">RA2 / YR Folder</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Stack -->
+    <div id="toast-root" class="fixed top-28 left-1/2 -translate-x-1/2 z-[70] flex flex-col gap-2 pointer-events-none"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
