@@ -213,7 +213,14 @@ internal class TouchHud(
         installDockDrag()
         visibility = GONE
         isMotionEventSplittingEnabled = false
-        controls.forEach { addView(it) }
+        controls.forEach { control ->
+            val params = if (control === camera) {
+                LayoutParams(dp(76), dp(76), Gravity.BOTTOM or Gravity.LEFT)
+            } else {
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+            }
+            addView(control, params)
+        }
         listOf(
             R.drawable.ic_hud_structures,
             R.drawable.ic_hud_defences,
@@ -357,7 +364,10 @@ internal class TouchHud(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        placeControls()
+        // requestLayout() inside layout() stops at this parent and never reaches
+        // ViewRootImpl; post the placement so the camera gets a second measure
+        // pass instead of staying at its first full-frame bounds.
+        post { placeControls() }
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
