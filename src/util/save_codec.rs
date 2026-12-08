@@ -267,6 +267,29 @@ impl Serializer {
     }
 }
 
+/// A map being written. Entries buffer until [`ser::SerializeMap::end`],
+/// which writes them sorted by their encoded key: a `HashMap` iterates in an
+/// order that differs between runs, while two saves of one state must match,
+/// since a save is compared and frozen byte for byte.
+struct SortedMap<'a> {
+    serializer: &'a mut Serializer,
+    entries: Vec<(Vec<u8>, Vec<u8>)>,
+    pending_key: Option<Vec<u8>>,
+}
+
+impl SortedMap<'_> {
+    /// Encode one key or value on its own, as the same writer would.
+    fn encode<T: Serialize + ?Sized>(&self, value: &T) -> Result<Vec<u8>, Error> {
+        let mut serializer = Serializer {
+            output: Vec::new(),
+            absent_fields: self.serializer.absent_fields,
+            structs: Vec::new(),
+        };
+        value.serialize(&mut serializer)?;
+        Ok(serializer.output)
+    }
+}
+
 macro_rules! serialize_le {
     ($($method:ident: $ty:ty),* $(,)?) => {$(
         fn $method(self, value: $ty) -> Result<(), Error> {
@@ -276,14 +299,14 @@ macro_rules! serialize_le {
     )*};
 }
 
-impl ser::Serializer for &mut Serializer {
+impl<'a> ser::Serializer for &'a mut Serializer {
     type Ok = ();
     type Error = Error;
     type SerializeSeq = Self;
     type SerializeTuple = Self;
     type SerializeTupleStruct = Self;
     type SerializeTupleVariant = Self;
-    type SerializeMap = Self;
+    type SerializeMap = SortedMap<'a>;
     type SerializeStruct = Self;
     type SerializeStructVariant = Self;
 
@@ -386,9 +409,13 @@ impl ser::Serializer for &mut Serializer {
         Ok(self)
     }
 
-    fn serialize_map(self, len: Option<usize>) -> Result<Self, Error> {
-        self.write_len(len)?;
-        Ok(self)
+    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Error> {
+        let len = len.ok_or(Error::UnknownLength)?;
+        Ok(SortedMap {
+            serializer: self,
+            entries: Vec::with_capacity(len),
+            pending_key: None,
+        })
     }
 
     fn serialize_struct(self, name: &'static str, _len: usize) -> Result<Self, Error> {
@@ -465,19 +492,37 @@ impl ser::SerializeTupleVariant for &mut Serializer {
     }
 }
 
-impl ser::SerializeMap for &mut Serializer {
+impl ser::SerializeMap for SortedMap<'_> {
     type Ok = ();
     type Error = Error;
 
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
-        key.serialize(&mut **self)
+        self.pending_key = Some(self.encode(key)?);
+        Ok(())
     }
 
     fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
-        value.serialize(&mut **self)
+        let key = self
+            .pending_key
+            .take()
+            .ok_or_else(|| Error::Custom("a map value precedes its key".to_string()))?;
+        let value = self.encode(value)?;
+        self.entries.push((key, value));
+        Ok(())
     }
 
     fn end(self) -> Result<(), Error> {
+        if self.pending_key.is_some() {
+            return Err(Error::Custom("a map key has no value".to_string()));
+        }
+        let mut entries = self.entries;
+        entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        let serializer = self.serializer;
+        serializer.write_len(Some(entries.len()))?;
+        for (key, value) in entries {
+            serializer.output.extend_from_slice(&key);
+            serializer.output.extend_from_slice(&value);
+        }
         Ok(())
     }
 }
@@ -904,7 +949,7 @@ impl<'de> de::VariantAccess<'de> for &mut Deserializer<'de, '_> {
 
 #[cfg(all(test, tests_util))]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashMap};
 
     use serde::{Deserialize, Serialize};
 
@@ -997,6 +1042,34 @@ mod tests {
     fn writes_the_bincode_1_legacy_layout() {
         assert_eq!(serialize(&sample()).unwrap(), SAMPLE_BYTES);
         assert_eq!(deserialize::<Sample>(SAMPLE_BYTES).unwrap(), sample());
+    }
+
+    /// A save is compared and frozen byte for byte, but `HashMap` iteration
+    /// order differs between runs; the writer orders map entries itself.
+    #[test]
+    fn hash_maps_encode_in_one_order() {
+        let entries = [
+            ("Zulu", 26u32),
+            ("Alpha", 1),
+            ("Mike", 13),
+            ("Echo", 5),
+            ("Sierra", 19),
+            ("Bravo", 2),
+            ("Tango", 20),
+            ("Foxtrot", 6),
+        ];
+        let mut first = HashMap::new();
+        let mut second = HashMap::new();
+        for &(key, value) in &entries {
+            first.insert(key.to_string(), value);
+            second.insert(key.to_string(), value);
+        }
+        let encoded = serialize(&first).unwrap();
+        assert_eq!(encoded, serialize(&second).unwrap());
+        assert_eq!(
+            deserialize::<HashMap<String, u32>>(&encoded).unwrap(),
+            first
+        );
     }
 
     #[test]
