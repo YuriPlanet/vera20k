@@ -976,7 +976,7 @@ pub(crate) fn player_discovery_is_noop(
     id: u64,
     cell: (u16, u16),
 ) -> bool {
-    player_discovery_viewer(
+    let Some((viewer, views)) = player_discovery_viewer(
         entities,
         session,
         fog,
@@ -985,8 +985,17 @@ pub(crate) fn player_discovery_is_noop(
         id,
         Some(cell),
         None,
-    )
-    .is_none()
+    ) else {
+        return true;
+    };
+    // In lockstep multiplayer `player_discovery_viewer` already filters out
+    // viewers that have discovered `id`, so `views != 0` always records a new
+    // discovery. Outside lockstep (`views == 0`), `record_techno_discovery`
+    // returns `DiscoveryOutcome::Known` (a complete no-op) once `id` has
+    // already been discovered by `viewer` or `viewer` is absent.
+    views == 0
+        && (houses.get(&viewer).is_none()
+            || techno_discovered_by_viewer(entities, session, houses, id, viewer))
 }
 
 /// The viewer DiscoveredBy(PlayerPtr) discovers `id` for, with the other

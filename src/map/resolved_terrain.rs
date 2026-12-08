@@ -827,6 +827,11 @@ impl Clone for TrackRecalcClean {
 
 impl TrackRecalcClean {
     #[inline]
+    fn clear(&mut self) {
+        self.stamp = None;
+    }
+
+    #[inline]
     fn is_clean(
         &self,
         stamp: TrackRecalcStamp,
@@ -1721,8 +1726,6 @@ impl ResolvedTerrainGrid {
         self.cells.writes()
     }
 
-    /// Whether `index` has already been reconciled by `recalculate_track_cell`
-    /// under `stamp` with no subsequent terrain/overlay/structure/nav mutation.
     /// Whether this terrain grid has a resident bridge recalc catalog loaded.
     #[inline]
     pub(crate) fn has_bridge_recalc_catalog(&self) -> bool {

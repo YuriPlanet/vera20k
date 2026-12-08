@@ -459,6 +459,7 @@ impl ResolvedTerrainGrid {
             self.deformation_catalog = None;
             self.ice_catalog = None;
             self.bridge_recalc_catalog = None;
+            self.track_recalc_clean.clear();
             return;
         }
         self.native_tmp_draw_heights = load_native_tmp_draw_heights(theater, assets).into();
@@ -479,6 +480,7 @@ impl ResolvedTerrainGrid {
             }
             _ => None,
         };
+        self.track_recalc_clean.clear();
     }
 
     /// Rebind a successfully adopted candidate to the retained process table.

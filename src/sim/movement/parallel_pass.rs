@@ -136,6 +136,7 @@ impl ParallelMoveView<'_> {
             self.structure_navigation_cells,
             terrain,
             overlays,
+            self.rules.overlay_registry(),
             cell,
         )
     }
@@ -770,6 +771,7 @@ fn unit_turn_complete_per_cell_is_noop(
 fn peek_unredirected_batched_route<'a>(
     view: &ParallelMoveView<'a>,
     id: u64,
+    slot: EntitySlot,
     entity: &GameEntity,
     destination: DriveCoord,
     urgency: u8,
@@ -781,11 +783,33 @@ fn peek_unredirected_batched_route<'a>(
         || entity.seldom.tether.partner().is_some()
         || entity.is_unit_follower()
         || entity.unit_follower().is_some()
-        || (view.rules.ares_form() && entity.ares_alt_occupation().is_some())
         || crate::sim::occupancy::cell_list_layer_for_entity(entity, view.resolved_terrain)
             .is_none()
     {
         return None;
+    }
+    if entity.category() == EntityCategory::Unit && view.entities.foot_occupation_enabled_at(slot) {
+        // Under Ares, `foot_mark_put` updates `ares_alt_occupation` on active
+        // Units; defer just those Units so their raw-unmark history stays exact.
+        if view.rules.ares_form() {
+            return None;
+        }
+        // On a non-structural deck cell, Mark(UP) (`needs_structural = false`)
+        // and Mark(DOWN) (`needs_structural = true`) address different planes.
+        let coord = super::ground_pose::position_world_coord(&entity.position);
+        if super::foot_mark::raw_occupation_plane(
+            coord,
+            false,
+            view.resolved_terrain,
+            view.path_grid,
+        ) != super::foot_mark::raw_occupation_plane(
+            coord,
+            true,
+            view.resolved_terrain,
+            view.path_grid,
+        ) {
+            return None;
+        }
     }
     let current_cell = (entity.position.rx(), entity.position.ry());
     if !view.cell_recalc_clean(current_cell)
@@ -988,7 +1012,7 @@ fn compute_walk(
         }
         if let Some(dest) = walk_dest
             && let Some((_, directions)) =
-                peek_unredirected_batched_route(view, id, entity, dest, 0)
+                peek_unredirected_batched_route(view, id, slot, entity, dest, 0)
             && let Some(&first_dir) = directions.first()
             && (0..8).contains(&first_dir)
         {
@@ -1224,14 +1248,15 @@ fn compute_walk_admission(
                     Some(request)
                 } else if !install_batched_path
                     && let Some(dest) = code2_ladder_destination(entity)
-                    && peek_unredirected_batched_route(
+                    && let Some((_, directions)) = peek_unredirected_batched_route(
                         view,
                         id,
+                        slot,
                         entity,
                         dest,
                         batched_code2_urgency(view.path_batch, id, urgency),
                     )
-                    .is_some()
+                    && directions.first().is_some_and(|&dir| (0..8).contains(&dir))
                 {
                     runtime.start_movement(frame, view.rules.general.path_delay_ticks());
                     path_install = Some(BatchedPathInstall::Code2Route);
@@ -1485,7 +1510,7 @@ fn compute_track(
             return MovePlan::Deferred;
         };
         let Some((waiting_req, directions)) =
-            peek_unredirected_batched_route(view, id, entity, dest, 0)
+            peek_unredirected_batched_route(view, id, slot, entity, dest, 0)
         else {
             return MovePlan::Deferred;
         };
@@ -1495,9 +1520,7 @@ fn compute_track(
         let Ok(first_dir) = u8::try_from(first_word) else {
             return MovePlan::Deferred;
         };
-        if first_dir == TUBE_STEP_DIRECTION
-            || !track_ahead_cell_is_noop(view, id, entity, first_dir)
-        {
+        if first_dir >= 8 || !track_ahead_cell_is_noop(view, id, entity, first_dir) {
             return MovePlan::Deferred;
         }
         let force_single = matches!(waiting_req, WaitingRequest::StraightReentry { .. });
@@ -1662,14 +1685,15 @@ fn compute_track(
                         Some(request)
                     } else if !install_batched_path
                         && let Some(dest) = code2_ladder_destination(entity)
-                        && peek_unredirected_batched_route(
+                        && let Some((_, directions)) = peek_unredirected_batched_route(
                             view,
                             id,
+                            slot,
                             entity,
                             dest,
                             batched_code2_urgency(view.path_batch, id, urgency),
                         )
-                        .is_some()
+                        && directions.first().is_some_and(|&dir| (0..8).contains(&dir))
                     {
                         runtime.start_movement(frame, view.rules.general.path_delay_ticks());
                         path_install = Some(BatchedPathInstall::Code2Route);
@@ -2605,7 +2629,9 @@ fn verify_turn_complete_empty(
 
 fn install_batched_route(
     path_batch: &mut Option<PathBatch>,
+    occupancy: &mut OccupancyGrid,
     entity: &mut GameEntity,
+    slot: EntitySlot,
     id: u64,
     binary_frame: u32,
     mode: BatchedPathInstall,
@@ -2617,12 +2643,37 @@ fn install_batched_route(
         );
         return;
     };
+    let rx = entity.position.rx();
+    let ry = entity.position.ry();
+    let layer = if entity.on_bridge() {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    // Replicate `Mark(UP)` + `Mark(DOWN)` prepend order on multi-occupant cells.
+    if occupancy
+        .get(rx, ry)
+        .is_some_and(|list| list.iter_layer(layer).nth(1).is_some())
+    {
+        occupancy.remove_on_layer(rx, ry, id, layer);
+        occupancy.add_with_slot(
+            rx,
+            ry,
+            id,
+            Some(slot),
+            layer,
+            entity.sub_cell(),
+            CellListInsertion::PrependNonBuilding,
+        );
+    }
     entity
         .navigation
         .path_replay_mut()
         .install_directions(&directions, false);
-    let current = (entity.position.rx() as i16, entity.position.ry() as i16);
-    entity.navigation.path_replay_mut().rebase(current);
+    entity
+        .navigation
+        .path_replay_mut()
+        .rebase((rx as i16, ry as i16));
     if mode == BatchedPathInstall::FreshRoute {
         let runtime = entity.navigation.path_runtime_mut();
         runtime.start_movement(binary_frame, 0);
@@ -2765,7 +2816,7 @@ fn apply_pure_one(
             stats.movers_total = stats.movers_total.saturating_add(1);
             if let Some(entity) = entities.get_mut_at_slot(slot, id) {
                 if let Some(mode) = install_batched_path {
-                    install_batched_route(path_batch, entity, id, binary_frame, mode);
+                    install_batched_route(path_batch, occupancy, entity, slot, id, binary_frame, mode);
                 }
                 if bridge_mismatch {
                     entity.seldom.runtime_bridge_transition.latch();
@@ -2833,7 +2884,9 @@ fn apply_pure_one(
                 if install_batched_path {
                     install_batched_route(
                         path_batch,
+                        occupancy,
                         entity,
+                        slot,
                         id,
                         binary_frame,
                         BatchedPathInstall::FreshRoute,
@@ -2904,6 +2957,7 @@ fn apply_pure_one(
             if let Some(c) = crossing {
                 occupancy.remove_on_layer(c.old_cell.0, c.old_cell.1, id, c.old_layer);
             }
+            let mut crossing_sub_cell = None;
             if let Some(entity) = entities.get_mut_at_slot(slot, id) {
                 if let Some(sampled) = slope {
                     super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
@@ -2928,6 +2982,7 @@ fn apply_pure_one(
                         &mut entity.on_bridge,
                         c.bridge_update,
                     );
+                    crossing_sub_cell = entity.sub_cell();
                 }
             }
             if let Some(c) = crossing {
@@ -2937,7 +2992,7 @@ fn apply_pure_one(
                     id,
                     Some(slot),
                     c.new_layer,
-                    None,
+                    crossing_sub_cell,
                     CellListInsertion::PrependNonBuilding,
                 );
             }
@@ -3044,7 +3099,9 @@ fn apply_pure_one(
                 if install_batched_path {
                     install_batched_route(
                         path_batch,
+                        occupancy,
                         entity,
+                        slot,
                         id,
                         binary_frame,
                         BatchedPathInstall::FreshRoute,
@@ -3090,7 +3147,9 @@ fn apply_pure_one(
                 if install_batched_path {
                     install_batched_route(
                         path_batch,
+                        occupancy,
                         entity,
+                        slot,
                         id,
                         binary_frame,
                         BatchedPathInstall::FreshRoute,
@@ -3137,7 +3196,7 @@ fn apply_pure_one(
                     loco.store_track_turn_latched(family, new_latched);
                 }
                 if let Some(mode) = install_batched_path {
-                    install_batched_route(path_batch, entity, id, binary_frame, mode);
+                    install_batched_route(path_batch, occupancy, entity, slot, id, binary_frame, mode);
                 }
                 if bridge_mismatch {
                     entity.seldom.runtime_bridge_transition.latch();
@@ -3146,13 +3205,15 @@ fn apply_pure_one(
                 *entity.navigation.path_runtime_mut() = new_runtime;
                 if clear_head_and_retire {
                     entity.navigation.path_runtime_mut().clear_scold_latch();
-                    if let Some(loco) = entity.locomotor.as_mut()
-                        && let Some(mut progress) = loco.track_progress(family)
-                    {
+                }
+                if let Some(loco) = entity.locomotor.as_mut()
+                    && let Some(mut progress) = loco.track_progress(family)
+                {
+                    if clear_head_and_retire {
                         progress.retire_selector();
-                        progress.clear_residual();
-                        loco.store_track_progress(family, progress);
                     }
+                    progress.clear_residual();
+                    loco.store_track_progress(family, progress);
                 }
                 if rest_speed_zero {
                     entity.foot_speed.set_speed_fraction(SIM_ZERO);
@@ -3247,7 +3308,9 @@ fn apply_pure_one(
                 if install_batched_path {
                     install_batched_route(
                         path_batch,
+                        occupancy,
                         entity,
+                        slot,
                         id,
                         binary_frame,
                         BatchedPathInstall::FreshRoute,
@@ -3317,6 +3380,7 @@ fn apply_pure_one(
             if let Some(c) = crossing {
                 occupancy.remove_on_layer(c.old_cell.0, c.old_cell.1, id, c.old_layer);
             }
+            let mut crossing_sub_cell = None;
             if let Some(entity) = entities.get_mut_at_slot(slot, id) {
                 if unmark_start.is_some() {
                     entity.navigation.path_runtime_mut().clear_blockage();
@@ -3332,6 +3396,7 @@ fn apply_pure_one(
                         &mut entity.on_bridge,
                         c.bridge_update,
                     );
+                    crossing_sub_cell = entity.sub_cell();
                 }
             }
             if let Some(c) = crossing {
@@ -3341,7 +3406,7 @@ fn apply_pure_one(
                     id,
                     Some(slot),
                     c.new_layer,
-                    None,
+                    crossing_sub_cell,
                     CellListInsertion::PrependNonBuilding,
                 );
             }
@@ -4255,5 +4320,268 @@ mod tests {
                 .is_empty(),
             "installed batched route must populate remaining directions"
         );
+    }
+
+    #[test]
+    fn track_blocked_code2_route_clears_residual_and_defers_tube_head() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Clear]\nFoot=100%\nTrack=100%\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\n\
+             Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules, 0xA9);
+        sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+        let id = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("tank");
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        {
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+            loco.install_drive_state_for_test(Some(
+                DriveLocomotionRuntime::default()
+                    .with_track_for_test(TrackProgress::for_test(5, 0, false, 31))
+                    .with_destination_for_test(Some(DriveCoord::cell(14, 10, 0))),
+            ));
+            entity.locomotor = Some(loco);
+        }
+        super::super::path_batch::batch_path_searches(&mut sim.path_batch);
+        super::super::path_batch::register_deferred_path_search(
+            &mut sim.path_batch,
+            id,
+            WaitingRequest::Code2Ladder { urgency: 1 },
+        );
+        sim.answer_batched_work(&rules, None);
+        let candidates = [MoveCandidate {
+            id,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        }];
+        let plans = [MovePlan::Pure {
+            slot,
+            update: PureMove::TrackBlockedCode2 {
+                family: TrackFamily::Drive,
+                slope: None,
+                latch: None,
+                bridge_mismatch: false,
+                new_runtime: FootPathRuntime::default(),
+                defer_path: None,
+                rest_speed_zero: false,
+                install_batched_path: Some(BatchedPathInstall::Code2Route),
+                clear_head_and_retire: false,
+            },
+        }];
+        let mut rests = 0;
+        let mut stats = MovementTickStats::default();
+        let (admitted, deferred) = apply_pure_movement_batch(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            &mut stats,
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.session.binary_frame(),
+            &candidates,
+            &plans,
+        );
+        assert_eq!(admitted, vec![true]);
+        assert!(deferred.is_empty());
+        let progress = sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .track_progress(TrackFamily::Drive)
+            .unwrap();
+        assert_eq!(
+            progress.residual(),
+            0,
+            "Code2Route commit must clear residual (matching admit_track_entry)"
+        );
+        assert_eq!(
+            progress.turn_index(),
+            5,
+            "Code2Route commit must not retire selector"
+        );
+    }
+
+    #[test]
+    fn offline_human_player_discovery_is_noop_once_discovered() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules, 0xAA);
+        let id = sim
+            .spawn_object("MTNK", "Russians", 10, 10, 0, &rules)
+            .expect("enemy tank");
+        let americans = sim.interner.intern("Americans");
+        sim.session.set_current_house_for_test(Some(americans));
+        sim.fog = FogState::new(32, 32);
+        sim.fog.reveal_all_for_owner(americans);
+        assert!(
+            !crate::sim::world::lifecycle::player_discovery_is_noop(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.fog,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                id,
+                (10, 10),
+            ),
+            "undiscovered unit on unshrouded cell must NOT treat discovery as no-op"
+        );
+        crate::sim::arena_fixture::discover(&mut sim, id);
+        assert!(
+            crate::sim::world::lifecycle::player_discovery_is_noop(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.fog,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                id,
+                (10, 10),
+            ),
+            "already-discovered unit in offline human game must treat discovery as no-op"
+        );
+    }
+
+    #[test]
+    fn recalc_neighbors_are_real_excludes_map_edges_and_is_clone_invariant() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules, 0xAB);
+        sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let edge_idx = terrain.native_fixed_cell_index(0, 0).unwrap();
+        let inner_idx = terrain.native_fixed_cell_index(10, 10).unwrap();
+        assert!(
+            !terrain.recalc_neighbors_are_real(edge_idx),
+            "map-edge cell (0,0) must not claim all recalc neighbors are real"
+        );
+        assert!(
+            terrain.recalc_neighbors_are_real(inner_idx),
+            "interior cell (10,10) must report all recalc neighbors real"
+        );
+        let cloned = terrain.clone();
+        let overlays = sim.map.overlay_grid.as_ref().unwrap();
+        assert_eq!(
+            crate::sim::world::track_cell_recalc_is_clean(
+                sim.playfield_bounds(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                &sim.map.structure_navigation_cells,
+                terrain,
+                overlays,
+                rules.overlay_registry(),
+                (10, 10),
+            ),
+            crate::sim::world::track_cell_recalc_is_clean(
+                sim.playfield_bounds(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                &sim.map.structure_navigation_cells,
+                &cloned,
+                overlays,
+                rules.overlay_registry(),
+                (10, 10),
+            ),
+            "track_cell_recalc_is_clean must match across terrain clones"
+        );
+    }
+
+    #[test]
+    fn track_active_cell_crossing_commits_occupancy_pure() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Clear]\nFoot=100%\nTrack=100%\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\n\
+             Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules, 0xAC);
+        sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+        let id = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("tank");
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        let mut new_pos = sim.substrate.entities.get(id).unwrap().position;
+        new_pos.put_location(DriveCoord::cell(11, 10, 0));
+        let facing = sim.substrate.entities.get(id).unwrap().body_facing;
+        let candidates = [MoveCandidate {
+            id,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        }];
+        let plans = [MovePlan::Pure {
+            slot,
+            update: PureMove::TrackActiveSameCell(Box::new(TrackActiveSameCellPlan {
+                family: TrackFamily::Drive,
+                slope: None,
+                new_pos,
+                new_facing: facing,
+                new_target: None,
+                new_applied_bits: None,
+                new_progress: TrackProgress::for_test(0, 3, false, 0),
+                moved_steps: 1,
+                unmark_start: None,
+                unmark_handoff: None,
+                crossing: Some(TrackCellCrossing {
+                    old_cell: (10, 10),
+                    old_layer: MovementLayer::Ground,
+                    new_cell: (11, 10),
+                    new_layer: MovementLayer::Ground,
+                    bridge_update: super::super::movement_bridge::BridgeStateUpdate::Unchanged,
+                }),
+            })),
+        }];
+        let mut rests = 0;
+        let mut stats = MovementTickStats::default();
+        let (admitted, deferred) = apply_pure_movement_batch(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.raw_cell_occupation,
+            &mut sim.path_batch,
+            &mut rests,
+            &mut stats,
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules.ares_form(),
+            sim.session.binary_frame(),
+            &candidates,
+            &plans,
+        );
+        assert_eq!(admitted, vec![true]);
+        assert!(deferred.is_empty());
+        assert!(
+            sim.substrate
+                .occupancy
+                .get(10, 10)
+                .is_none_or(|l| l.iter_layer(MovementLayer::Ground).all(|o| o.entity_id != id)),
+            "TrackCellCrossing must unlink old cell (10, 10)"
+        );
+        assert!(
+            sim.substrate
+                .occupancy
+                .get(11, 10)
+                .is_some_and(|l| l.iter_layer(MovementLayer::Ground).any(|o| o.entity_id == id)),
+            "TrackCellCrossing must link new cell (11, 10)"
+        );
+        let pos = &sim.substrate.entities.get(id).unwrap().position;
+        assert_eq!((pos.rx(), pos.ry()), (11, 10));
     }
 }

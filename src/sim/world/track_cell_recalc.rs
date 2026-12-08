@@ -23,10 +23,13 @@ pub(crate) fn track_recalc_stamp(
     }
 }
 
-/// Read-only check returning `true` when `recalculate_track_cell` at `coord` is
-/// guaranteed to be a no-op (already reconciled as a fixed point for the live
-/// terrain stamp and cell overlay, and live zone/path caches are already
-/// current for that cell).
+/// Pure read-only check returning `true` when `recalculate_track_cell` at
+/// `coord` is guaranteed to be a complete no-op (leaves terrain, overlay,
+/// `shared_cell_dummy`, zone grid, and path grid unchanged).
+///
+/// This reads only live state (never the transient `TrackRecalcClean` memo),
+/// so pure-vs-deferred phase routing is strictly history-independent across
+/// continuous runs, clones, and save/load restores.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn track_cell_recalc_is_clean(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -35,6 +38,7 @@ pub(crate) fn track_cell_recalc_is_clean(
     structure_navigation_cells: &crate::sim::world::StructureNavigationCells,
     terrain: &ResolvedTerrainGrid,
     overlays: &OverlayGrid,
+    registry: &OverlayTypeRegistry,
     coord: (u16, u16),
 ) -> bool {
     if !terrain.has_bridge_recalc_catalog() {
@@ -48,10 +52,30 @@ pub(crate) fn track_cell_recalc_is_clean(
     let Some(overlay) = overlays.finalized_map_cell(real_coord.0, real_coord.1) else {
         return true;
     };
-    let stamp = track_recalc_stamp(playfield_bounds, terrain);
-    if !terrain.is_track_recalc_clean(stamp, index, overlay) {
+    if !terrain.recalc_resident_bridge_cell_is_noop(index, overlay, registry, playfield_bounds) {
         return false;
     }
+    nav_caches_current_for_cell(
+        zone_grid,
+        path_grid,
+        structure_navigation_cells,
+        terrain,
+        overlays,
+        cell,
+        real_coord,
+    )
+}
+
+#[inline]
+fn nav_caches_current_for_cell(
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    structure_navigation_cells: &crate::sim::world::StructureNavigationCells,
+    terrain: &ResolvedTerrainGrid,
+    overlays: &OverlayGrid,
+    cell: &crate::map::resolved_terrain::ResolvedTerrainCell,
+    real_coord: (u16, u16),
+) -> bool {
     if zone_grid.is_some_and(|zones| {
         !zones.base_cell_attributes_current(terrain, real_coord.0, real_coord.1)
     }) {
@@ -91,28 +115,33 @@ pub(crate) fn recalculate_track_cell(
     let Some(overlays) = overlay_grid.as_ref() else {
         return;
     };
-    if terrain.has_bridge_recalc_catalog()
-        && track_cell_recalc_is_clean(
-            playfield_bounds,
-            zone_grid_slot.as_ref(),
-            path_grid_slot.as_deref(),
-            structure_navigation_cells,
-            terrain,
-            overlays,
-            coord,
-        )
-    {
-        return;
-    }
     let cell = &terrain.cells()[index];
     let coord = (cell.rx, cell.ry);
     let Some(overlay) = overlays.finalized_map_cell(coord.0, coord.1) else {
         return;
     };
     let stamp_before = track_recalc_stamp(playfield_bounds, terrain);
+    // Unobservable serial memo hit: only cells whose cardinal and cliff-back
+    // neighbors are all real (never touching `shared_cell_dummy`) and whose
+    // live zone/path caches are already current may skip the recalc.
+    if terrain.has_bridge_recalc_catalog()
+        && terrain.is_track_recalc_clean(stamp_before, index, overlay)
+        && nav_caches_current_for_cell(
+            zone_grid_slot.as_ref(),
+            path_grid_slot.as_deref(),
+            structure_navigation_cells,
+            terrain,
+            overlays,
+            cell,
+            coord,
+        )
+    {
+        return;
+    }
     // Building Mark publishes its movement blockers synchronously. A Foot's
     // Recalc keeps that presence at the real receiver, including foundation aliases.
     let structure_blocked = structure_navigation_cells.contains(coord);
+    let neighbors_real = terrain.recalc_neighbors_are_real(index);
     let terrain = resolved_terrain.as_mut().unwrap();
     let outcome =
         match terrain.recalc_resident_bridge_cell(index, overlay, -1, registry, playfield_bounds) {
@@ -147,10 +176,10 @@ pub(crate) fn recalculate_track_cell(
         log::warn!("ordinary movement Recalc publication at {coord:?} failed: {error}");
         return;
     }
-    // Only record the cell clean once `recalc_resident_bridge_cell` observed a
-    // fixed point (left both `terrain` and `overlay` unchanged).
+    // Only memoize interior cells that observed a fixed point (left terrain,
+    // overlay, and shared_cell_dummy untouched).
     let stamp_after = track_recalc_stamp(playfield_bounds, terrain);
-    if stamp_after == stamp_before && outcome.finalized == overlay {
+    if neighbors_real && stamp_after == stamp_before && outcome.finalized == overlay {
         terrain.mark_track_recalc_clean(stamp_after, index, overlay);
     }
 }

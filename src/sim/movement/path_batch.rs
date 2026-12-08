@@ -570,16 +570,14 @@ pub(crate) enum WaitingRequest {
     /// (`WalkLocomotionClass::Process(0)` at 0x75B716, 0x75BABB and
     /// 0x75BC04) or Drive/Ship's (`Process_Movement(0, 0)` at 0x4B397F,
     /// 0x4B4480 and 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC and 0x6A3B7E): the
-    /// request that takes its answer resumes with the retry spent. A
-    /// recursion searches in its own call, so only a save of a build whose
-    /// recursions waited holds one; see the module docs.
+    /// request waits for the next frame's batch and resumes with the retry
+    /// spent; see the module docs.
     RetryRecursion,
     /// The no-queue request of Drive/Ship's second-stage code-4/5 re-entry,
     /// `Process_Movement(allow_retry, 1)` once it cleared the path (Drive
-    /// 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823): the request that takes
-    /// its answer resumes with those arguments. Like
-    /// [`Self::RetryRecursion`], only a save of a build whose recursions
-    /// waited holds one; see the module docs.
+    /// 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823): the request waits for the
+    /// next frame's batch and resumes with those arguments; see the module
+    /// docs.
     StraightReentry { allow_retry: bool },
 }
 

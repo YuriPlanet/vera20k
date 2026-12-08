@@ -139,7 +139,7 @@ impl TerrainCells {
 /// field is lost whenever the compared ones are unchanged, as
 /// [`TerrainCells::end_shadow`] then keeps the stored cell, and only its
 /// debug assertion would notice.
-fn recalc_fields_eq(a: &ResolvedTerrainCell, b: &ResolvedTerrainCell) -> bool {
+pub(super) fn recalc_fields_eq(a: &ResolvedTerrainCell, b: &ResolvedTerrainCell) -> bool {
     let ResolvedTerrainCell {
         // Never written by a recalc.
         rx: _,
