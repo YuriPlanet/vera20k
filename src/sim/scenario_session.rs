@@ -1256,17 +1256,29 @@ impl ScenarioSession {
     /// VERA's Upgrade Crate Limit ([`GameOptions::upgrade_crate_limit`]):
     /// `Some(n)` lets an object take each upgrade crate up to `n` times;
     /// `None` plays gamemd's own arms, once. As No Harvester Auto-Attack, a
-    /// match plays it only where it plays its room's options.
+    /// match plays it only where it plays its room's options. With Extra
+    /// Upgrade Crates on, every upgrade crate counts (at least once), since
+    /// the HP crate shares the Armor crate's multiplier.
     pub const fn upgrade_crate_limit(&self) -> Option<u16> {
         // A room's or save's value plays clamped, as the menu admits it.
         let limit = crate::sim::game_options::admitted_upgrade_crate_limit(
             self.game_options.upgrade_crate_limit as i64,
         );
-        if self.rule_policy.uses_room_options() && limit > 1 {
+        if !self.rule_policy.uses_room_options() {
+            None
+        } else if limit > 1 {
             Some(limit)
+        } else if self.game_options.extra_upgrade_crates {
+            Some(1)
         } else {
             None
         }
+    }
+
+    /// VERA's Extra Upgrade Crates ([`GameOptions::extra_upgrade_crates`]),
+    /// played only where the match plays its room's options.
+    pub const fn extra_upgrade_crates(&self) -> bool {
+        self.rule_policy.uses_room_options() && self.game_options.extra_upgrade_crates
     }
 
     pub const fn lighting(&self) -> &ScenarioLightingState {
@@ -2525,6 +2537,9 @@ impl ScenarioSession {
         if opts.upgrade_crate_limit != 0 {
             b"upgrade-crate-limit-v1".hash(hasher);
             opts.upgrade_crate_limit.hash(hasher);
+        }
+        if opts.extra_upgrade_crates {
+            b"extra-upgrade-crates-v1".hash(hasher);
         }
     }
 

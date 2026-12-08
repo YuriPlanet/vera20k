@@ -90,7 +90,7 @@ pub(crate) struct WeaponRecord<'a> {
     /// `weapon_id` as the type's RuleSet resolved it.
     resolved: crate::rules::ruleset::ResolvedWeapon,
     /// Air-targeted Battle Bunker shots may use a different firing port.
-    air_garrison: Option<GarrisonSnapshot>,
+    pub(super) air_garrison: Option<GarrisonSnapshot>,
 }
 
 impl WeaponRecord<'_> {
@@ -1617,21 +1617,87 @@ pub(crate) fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
     half_foundation(obj).wrapping_add(rules.garrison_rules.occupy_weapon_range)
 }
 
+/// Best Range crate factor among `building`'s occupants (1.0 without one).
+fn occupied_range_crate_factor(building: &GameEntity, entities: Option<&EntityStore>) -> f64 {
+    let Some(entities) = entities else {
+        return 1.0;
+    };
+    building
+        .passenger_role()
+        .occupants()
+        .ids()
+        .iter()
+        .filter_map(|id| entities.get(*id))
+        .filter(|occupant| occupant.seldom.crate_multipliers.has_range())
+        .map(|occupant| occupant.seldom.crate_multipliers.range_factor())
+        .fold(1.0_f64, f64::max)
+}
+
+/// [`occupied_reach_cells`] shifted to leptons (`SHL EDI,0x8`) times the
+/// occupants' best Range crate factor (VERA's Extra Upgrade Crates): a
+/// garrison of upgraded infantry reaches farther without losing fractional
+/// cells. Unchanged without one.
+pub(crate) fn occupied_reach_leptons_upgraded(
+    building: &GameEntity,
+    obj: &ObjectType,
+    rules: &RuleSet,
+    entities: Option<&EntityStore>,
+) -> i32 {
+    let leptons = occupied_reach_cells(obj, rules).wrapping_shl(8);
+    let factor = occupied_range_crate_factor(building, entities);
+    if leptons > 0 && factor > 1.0 {
+        (f64::from(leptons) * factor).min(f64::from(i32::MAX / 2)) as i32
+    } else {
+        leptons
+    }
+}
+
+/// [`occupied_reach_cells`] times the occupants' best Range crate factor
+/// (VERA's Extra Upgrade Crates), truncated from [`occupied_reach_leptons_upgraded`]
+/// for scan ring bounding. Unchanged without one.
+pub(crate) fn occupied_reach_cells_upgraded(
+    building: &GameEntity,
+    obj: &ObjectType,
+    rules: &RuleSet,
+    entities: Option<&EntityStore>,
+) -> i32 {
+    let reach = occupied_reach_cells(obj, rules);
+    if occupied_range_crate_factor(building, entities) > 1.0 {
+        crate::util::lepton::lepton_to_cell(occupied_reach_leptons_upgraded(
+            building, obj, rules, entities,
+        ))
+    } else {
+        reach
+    }
+}
+
+/// The occupant an occupied building ([`is_occupied`]) fires through at
+/// `fire_index` (or its current `Occupants[+0x69C]` when `None`), while that
+/// index is below the occupant count (`+0x694`).
+pub(crate) fn occupant_id_at(
+    entity: &GameEntity,
+    obj: &ObjectType,
+    fire_index: Option<i32>,
+) -> Option<u64> {
+    if !is_occupied(entity, obj) {
+        return None;
+    }
+    let occupants = entity.passenger_role().occupants();
+    let index = fire_index.unwrap_or_else(|| occupants.fire_index());
+    // Native452742 uses signed DWORD. Unsafe negative/stale slots are not
+    // representable object references; do not narrow a valid index to u8.
+    occupants
+        .ids()
+        .get(usize::try_from(index).ok()?)
+        .copied()
+}
+
 /// The occupant an occupied building ([`is_occupied`]) fires through,
 /// `Occupants[+0x69C]`, while that fire index is below the occupant count
 /// (`+0x694`). Past it, none: `BuildingClass::GetWeapon @ 0x004526F0` then
 /// answers the building's own slots, with no wrap.
 pub(crate) fn firing_occupant_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
-    if !is_occupied(entity, obj) {
-        return None;
-    }
-    let occupants = entity.passenger_role().occupants();
-    // Native452742 uses signed DWORD. Unsafe negative/stale slots are not
-    // representable object references; do not narrow a valid index to u8.
-    occupants
-        .ids()
-        .get(usize::try_from(occupants.fire_index()).ok()?)
-        .copied()
+    occupant_id_at(entity, obj, None)
 }
 
 /// NPATCH (#2982, NPExt changelog item 66): the occupant a garrison kill

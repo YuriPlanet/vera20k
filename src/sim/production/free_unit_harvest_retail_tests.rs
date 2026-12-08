@@ -89,6 +89,7 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
         harvester_truce: false,
         no_harvester_auto_attack: false,
         upgrade_crate_limit: 0,
+        extra_upgrade_crates: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,

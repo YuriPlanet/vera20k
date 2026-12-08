@@ -804,7 +804,12 @@ fn ai_rests(
     health > 0
         && health <= object.strength
         && (health == object.strength
-            || !crate::sim::combat::veterancy::holds_self_heal(entity, object))
+            || (!crate::sim::combat::veterancy::holds_self_heal(entity, object)
+                && entity
+                    .seldom
+                    .crate_multipliers
+                    .level(crate::sim::crates::UpgradeKind::Healing)
+                    == 0))
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
         && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
@@ -855,4 +860,17 @@ fn ai_rests(
         // The flash countdown (Techno6FAC31) and the damage sparks.
         && !entities.flashing_at(slot).counting()
         && !crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)
+        // VERA's Extra Upgrade Crates: the self-heal step heals passengers
+        // that took a Healing crate.
+        && entity.passenger_role().cargo().is_none_or(|cargo| {
+            cargo.passengers().iter().all(|id| {
+                entities.get(*id).is_none_or(|rider| {
+                    rider
+                        .seldom
+                        .crate_multipliers
+                        .level(crate::sim::crates::UpgradeKind::Healing)
+                        == 0
+                })
+            })
+        })
 }

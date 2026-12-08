@@ -160,6 +160,7 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                 crate::rules::terrain_rules::LandType::Clear.as_index(),
                 crate::rules::powerups::POWERUP_FIREPOWER,
                 None,
+                false,
             ),
             crate::rules::powerups::POWERUP_FIREPOWER
         );
@@ -269,6 +270,7 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                         crate::rules::terrain_rules::LandType::Clear.as_index(),
                         crate::rules::powerups::POWERUP_FIREPOWER,
                         None,
+                        false,
                     );
                     assert_eq!(
                         slot == crate::rules::powerups::POWERUP_FIREPOWER,

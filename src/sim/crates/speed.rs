@@ -226,6 +226,7 @@ mod tests {
                     LandType::Clear.as_index(),
                     POWERUP_SPEED,
                     None,
+                    false,
                 );
                 assert_eq!(
                     slot == POWERUP_SPEED,
@@ -311,6 +312,7 @@ mod tests {
                 LandType::Clear.as_index(),
                 POWERUP_SPEED,
                 Some(limit),
+                false,
             );
             let taken = apply_speed_crate(
                 &mut sim.substrate,
