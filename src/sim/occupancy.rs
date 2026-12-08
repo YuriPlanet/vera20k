@@ -1771,5 +1771,111 @@ mod tests {
         assert_eq!(restored.as_slice()[0].layer, MovementLayer::Ground);
         assert_eq!(restored.as_slice()[0].sub_cell, None);
         assert!(!restored.as_slice()[0].is_building);
+
+        // Mixed Ground + Bridge ordering, Many -> Many sync, Many -> Empty
+        // downgrade, serde for Empty/Many, and restore_memberships slot fill.
+        grid.add(
+            5,
+            6,
+            30,
+            MovementLayer::Bridge,
+            None,
+            CellListInsertion::PrependNonBuilding,
+        );
+        grid.add(
+            5,
+            6,
+            40,
+            MovementLayer::Ground,
+            Some(3),
+            CellListInsertion::PrependNonBuilding,
+        );
+        assert_eq!(
+            grid.get(5, 6)
+                .unwrap()
+                .iter_layer(MovementLayer::Ground)
+                .map(|o| o.entity_id)
+                .collect::<Vec<_>>(),
+            vec![40, 10]
+        );
+        assert_eq!(
+            grid.get(5, 6)
+                .unwrap()
+                .iter_layer(MovementLayer::Bridge)
+                .map(|o| o.entity_id)
+                .collect::<Vec<_>>(),
+            vec![30]
+        );
+        grid.sync_into(&mut mirror);
+        assert_eq!(mirror.get(5, 6).unwrap().len(), 3);
+        grid.add(
+            5,
+            6,
+            50,
+            MovementLayer::Bridge,
+            None,
+            CellListInsertion::PrependNonBuilding,
+        );
+        grid.sync_into(&mut mirror);
+        assert_eq!(
+            mirror
+                .get(5, 6)
+                .unwrap()
+                .iter_layer(MovementLayer::Bridge)
+                .map(|o| o.entity_id)
+                .collect::<Vec<_>>(),
+            vec![50, 30]
+        );
+
+        // Serde round-trip for Many and Empty matches LegacyCellOccupancy bytes.
+        let many_cell = grid.get(5, 6).unwrap();
+        let many_legacy = LegacyCellOccupancy {
+            occupants: many_cell.as_slice().to_vec(),
+        };
+        let many_bytes = crate::util::save_codec::serialize(many_cell).unwrap();
+        assert_eq!(
+            many_bytes,
+            crate::util::save_codec::serialize(&many_legacy).unwrap()
+        );
+        let many_restored: CellOccupancy =
+            crate::util::save_codec::deserialize(&many_bytes).unwrap();
+        assert!(matches!(many_restored.storage, CellOccupantsStorage::Many(_)));
+        assert_eq!(many_restored.len(), 4);
+
+        let empty_cell = CellOccupancy::default();
+        let empty_legacy = LegacyCellOccupancy {
+            occupants: Vec::new(),
+        };
+        let empty_bytes = crate::util::save_codec::serialize(&empty_cell).unwrap();
+        assert_eq!(
+            empty_bytes,
+            crate::util::save_codec::serialize(&empty_legacy).unwrap()
+        );
+        let empty_restored: CellOccupancy =
+            crate::util::save_codec::deserialize(&empty_bytes).unwrap();
+        assert!(empty_restored.is_empty());
+
+        // `restore_memberships` repopulates generational slot hints.
+        let mut store = crate::sim::entity_store::EntityStore::new();
+        for id in [10u64, 30, 40, 50] {
+            store.insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 6));
+        }
+        grid.restore_memberships(&store).unwrap();
+        for occ in grid.get(5, 6).unwrap().as_slice() {
+            assert_eq!(occ.slot, store.slot_of(occ.entity_id));
+        }
+
+        // Remove all occupants (Many -> Empty) removes cell and syncs cleanly.
+        for (id, layer) in [
+            (50, MovementLayer::Bridge),
+            (30, MovementLayer::Bridge),
+            (40, MovementLayer::Ground),
+            (10, MovementLayer::Ground),
+        ] {
+            grid.remove_on_layer(5, 6, id, layer);
+        }
+        assert!(grid.get(5, 6).is_none());
+        grid.sync_into(&mut mirror);
+        assert!(mirror.get(5, 6).is_none());
     }
 }

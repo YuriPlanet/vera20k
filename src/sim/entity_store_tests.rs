@@ -807,3 +807,66 @@ fn counting_a_visit_and_ticking_its_stage_at_once_matches_the_two_calls() {
         assert_eq!(logged(&mut once), logged(&mut apart), "stage {stage:?}");
     }
 }
+
+#[test]
+fn slot_hint_helpers_validate_removal_replacement_shift_and_compaction() {
+    let mut store = EntityStore::new();
+    for id in [10u64, 20, 30] {
+        let entity = GameEntity::test_default(id, "MTNK", "Americans", id as u16, 0);
+        store.insert(entity);
+    }
+    let s20 = store.slot_of(20).unwrap();
+    let owner20 = store.owner_of(20).unwrap();
+
+    // Valid hint hits directly without id-index hashing.
+    assert_eq!(store.resolve_slot(Some(s20), 20), Some(s20));
+    assert_eq!(store.owner_with_slot_hint(Some(s20), 20), Some(owner20));
+    assert_eq!(
+        store.get_with_slot_hint(Some(s20), 20).map(|(s, e)| (s, e.stable_id())),
+        Some((s20, 20))
+    );
+    // `None` hint falls back cleanly.
+    assert_eq!(store.resolve_slot(None, 20), Some(s20));
+    assert_eq!(store.owner_with_slot_hint(None, 20), Some(owner20));
+
+    // Mid-insert of a lower stable_id shifts slot indices: stale hint falls back
+    // to the new slot instead of aliasing the entity that moved into `s20.index()`.
+    store.insert(GameEntity::test_default(5, "MTNK", "Soviets", 5, 0));
+    let s20_shifted = store.slot_of(20).unwrap();
+    assert_ne!(s20_shifted, s20);
+    assert_eq!(store.resolve_slot(Some(s20), 20), Some(s20_shifted));
+    assert_eq!(store.owner_with_slot_hint(Some(s20), 20), Some(owner20));
+    assert_eq!(
+        store.get_with_slot_hint(Some(s20), 20).map(|(s, e)| (s, e.stable_id())),
+        Some((s20_shifted, 20))
+    );
+
+    // Same-id replacement bumps generation: old hint resolves to new generation.
+    store.insert(GameEntity::test_default(20, "HTNK", "Libya", 20, 0));
+    let s20_replaced = store.slot_of(20).unwrap();
+    let new_owner20 = store.owner_of(20).unwrap();
+    assert_ne!(s20_replaced, s20_shifted);
+    assert_eq!(store.resolve_slot(Some(s20_shifted), 20), Some(s20_replaced));
+    assert_eq!(
+        store.owner_with_slot_hint(Some(s20_shifted), 20),
+        Some(new_owner20)
+    );
+
+    // Compaction shifts remaining slots: old hint for surviving entity 30 falls
+    // back to its compacted slot, and removed entity 20 returns `None`.
+    let s30_before = store.slot_of(30).unwrap();
+    assert!(store.remove(5).is_some());
+    assert!(store.remove(10).is_some());
+    assert!(store.remove(20).is_some());
+    store.compact();
+    let s30_after = store.slot_of(30).unwrap();
+    assert_ne!(s30_after.index(), s30_before.index());
+    assert_eq!(store.resolve_slot(Some(s20_replaced), 20), None);
+    assert_eq!(store.owner_with_slot_hint(Some(s20_replaced), 20), None);
+    assert!(store.get_with_slot_hint(Some(s20_replaced), 20).is_none());
+    assert_eq!(store.resolve_slot(Some(s30_before), 30), Some(s30_after));
+    assert_eq!(
+        store.get_with_slot_hint(Some(s30_before), 30).map(|(s, e)| (s, e.stable_id())),
+        Some((s30_after, 30))
+    );
+}

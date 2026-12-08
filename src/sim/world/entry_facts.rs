@@ -787,9 +787,30 @@ mod tests {
         assert!(facts.cells_claimed.claim(0));
         assert!(facts.blockers_claimed.claim(0));
         assert_eq!(facts.cell(0, || cell_facts(4), |&own| own), cell_facts(4));
+        assert_eq!(facts.cell_ref(0, || cell_facts(5)).get().level, 5);
         assert_eq!(facts.blocker(0, || blocker(1, 7)), blocker(1, 7));
+        assert_eq!(
+            facts.blocker_or_init(0, || Some(blocker(1, 8))),
+            Some(blocker(1, 8))
+        );
         assert!(facts.cells[0].get().is_none());
         assert!(facts.blockers[0].get().is_none());
+
+        // `blocker_or_init` with `None` does not claim or populate the slot.
+        facts.reset(1, 2);
+        assert_eq!(facts.blocker_or_init(1, || None), None);
+        assert!(facts.blockers[1].get().is_none());
+        assert_eq!(
+            facts.blocker_or_init(1, || Some(blocker(2, 11))),
+            Some(blocker(2, 11))
+        );
+        assert_eq!(facts.blockers[1].get(), Some(&blocker(2, 11)));
+        // `cell_ref` caches on first ask and borrows on subsequent asks.
+        assert_eq!(facts.cell_ref(0, || cell_facts(9)).get().level, 9);
+        assert!(matches!(
+            facts.cell_ref(0, || cell_facts(9)),
+            CellFactsRef::Ref(stored) if stored.level == 9
+        ));
     }
 
     /// Two searches asking about one cell, or one blocker, at once both

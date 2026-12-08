@@ -341,7 +341,12 @@ impl<V: Clone> Cells<V> {
         if (x | y) < SIDE {
             return None;
         }
-        self.outside.get_mut(key)
+        if let Some(value) = self.outside.get_mut(key) {
+            self.reshaped = true;
+            Some(value)
+        } else {
+            None
+        }
     }
 
     #[inline]
@@ -618,6 +623,23 @@ mod tests {
         assert_eq!(mirror.get(&(3, 4)), Some(&1));
         assert_eq!(mirror.get(&(3, 5)), None);
         assert_eq!(mirror.get(&(200, 6)), Some(&3));
+
+        // Empty-to-empty sync followed by first dense allocation and an
+        // in-place `outside` mutation both replicate cleanly into `mirror`.
+        let mut empty_src: CellMap<u32> = CellMap::new();
+        let mut empty_dst: CellMap<u32> = CellMap::new();
+        empty_src.sync_into(&mut empty_dst);
+        empty_src.insert((12, 13), 42);
+        empty_src.sync_into(&mut empty_dst);
+        assert_eq!(empty_dst.get(&(12, 13)), Some(&42));
+
+        let far = (u16::MAX, 1);
+        empty_src.insert(far, 7);
+        empty_src.sync_into(&mut empty_dst);
+        assert_eq!(empty_dst.get(&far), Some(&7));
+        *empty_src.get_mut(&far).unwrap() = 99;
+        empty_src.sync_into(&mut empty_dst);
+        assert_eq!(empty_dst.get(&far), Some(&99));
     }
 
     #[test]
