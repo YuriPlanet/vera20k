@@ -771,6 +771,14 @@ mod tests {
         peer.link.delayed = true;
         peer.evaluate_reader(19_000);
         super::super::tests::renew(&mut server, &mut reader, 20_000);
+        // Make-before-break: the renewed hop promotes and carries path state on
+        // its first authenticated datagram (a PING promotes without overwriting
+        // the carried DELAYED bit with a fresh UPLINK link byte).
+        let mut ping = Vec::new();
+        reader.probe_at(20_000, &mut ping).unwrap();
+        server
+            .process_at(endpoint(&reader), &ping, unix(20_000), 20_000)
+            .unwrap();
         let renewed = &server.rooms[&[5; 16]].peers[0].link;
         assert_eq!((renewed.loss.folds, renewed.loss.lossy), (1, false));
         assert_eq!(renewed.clock.state, LinkState::Congested);
