@@ -467,7 +467,7 @@ pub(crate) fn debug_assert_logic_membership_consistent(
         debug_assert!(
             classify_object(
                 logic,
-                entities,
+                entities, slave_managers,
                 anims,
                 voxel_anims,
                 spotlights,

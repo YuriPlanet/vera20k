@@ -1383,7 +1383,7 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
                     sim.object_placement_scope_depth(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &sim.substrate.entities,
+                    &sim.substrate.entities, &sim.substrate.slave_managers,
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.session,

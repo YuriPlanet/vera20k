@@ -253,7 +253,7 @@ fn shared_ids_logic_snapshot_and_parent_limbo_retire_the_independent_child() {
     assert_eq!(
         classify_object(
             &sim.substrate.logic,
-            &sim.substrate.entities,
+            &sim.substrate.entities, &sim.substrate.slave_managers,
             &sim.substrate.anims,
             &sim.substrate.voxel_anims,
             &sim.substrate.spotlights,

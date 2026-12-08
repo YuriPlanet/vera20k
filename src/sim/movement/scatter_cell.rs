@@ -197,7 +197,7 @@ pub(super) fn foot_scatter_neighbor(
             object_placement_scope_depth,
             occupancy,
             raw_occupation,
-            entities,
+            entities, slave_managers,
             interner,
             terrain_objects,
             session,

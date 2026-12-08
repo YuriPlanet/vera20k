@@ -311,6 +311,7 @@ fn compute_pre_move_one(
         if !steady_candidate(
             view.hidden_occupation,
             view.entities,
+            view.slave_managers,
             slot,
             entity,
             object,

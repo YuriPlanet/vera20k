@@ -3915,7 +3915,7 @@ fn history_state(
                 .filter(|&&id| {
                     classify_object(
                         &sim.substrate.logic,
-                        &sim.substrate.entities,
+                        &sim.substrate.entities, &sim.substrate.slave_managers,
                         &sim.substrate.anims,
                         &sim.substrate.voxel_anims,
                         &sim.substrate.spotlights,
