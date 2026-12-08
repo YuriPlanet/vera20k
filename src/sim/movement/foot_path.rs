@@ -42,7 +42,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::path_batch::PathBatch;
 use crate::sim::movement::path_batch::answered_recursion;
-use crate::sim::movement::path_batch::empty_entry_facts;
+use crate::sim::movement::path_batch::sync_entry_facts;
 use crate::sim::movement::path_batch::entry_facts;
 use crate::sim::movement::path_batch::take_batched_search;
 use crate::sim::movement::track_path::assign_null_destination;
@@ -1041,13 +1041,21 @@ impl Simulation {
                     rules,
                 );
                 //The search reads one unchanged world after Mark0, as a path
-                //batch's searches read theirs, so it keeps the entry facts it
-                //reads the same way (VERA-only; the answers are the same).
+                //batch's searches read theirs, so it syncs the kept entry
+                //facts incrementally (VERA-only; the answers are the same).
                 //It walks its code-2 chains itself.
-                empty_entry_facts(
-                    &self.substrate.entities,
+                let playfield_bounds = self.playfield_bounds();
+                sync_entry_facts(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.occupancy,
+                    &mut self.substrate.raw_cell_occupation,
+                    &self.terrain_objects,
                     &mut self.path_batch,
                     self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    playfield_bounds,
+                    self.session.binary_frame(),
+                    rules,
                     false,
                 );
                 let counts = self.movement_pass_cache.current_blocker_plane();

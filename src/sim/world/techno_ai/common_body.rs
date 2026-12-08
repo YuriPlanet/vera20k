@@ -1807,32 +1807,72 @@ pub(in crate::sim::world) fn allied_target_drops(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    use crate::sim::combat::{TargetKind, combat_weapon};
     let Some(entity) = entities.get(id) else {
         return false;
     };
+    allied_target_drops_entity(
+        playfield_bounds,
+        entities,
+        interner,
+        type_tech_levels,
+        session,
+        alliances,
+        houses,
+        terrain,
+        id,
+        entity,
+        rules,
+    )
+}
+
+/// [`allied_target_drops`] when the caller already resolved `entity`, avoiding
+/// a repeat id hash lookup and skipping cold target & type lookups on the
+/// common non-allied combat path.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sim::world) fn allied_target_drops_entity(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    entity: &GameEntity,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::combat::{TargetKind, combat_weapon};
     // The target is read before the house only to spare an object without
     // one the house lookups; neither test writes (VERA-only order).
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target_kind) = entity.attack_target.target() else {
         return false;
     };
-    let house = combat_weapon::controlled_transport_house(entities, rules, interner, entity)
-        .unwrap_or(entity.owner());
+    let house = if entity.passenger_role().transporter().is_some() {
+        combat_weapon::controlled_transport_house(entities, rules, interner, entity)
+            .unwrap_or(entity.owner())
+    } else {
+        entity.owner()
+    };
     if owner_is_human(session, houses, house) {
+        return false;
+    }
+    // `0x004F9AF0` tests the target's Object flag first: a cell is never
+    // allied. Read target ownership directly from the dense `owners` column so
+    // non-allied targets never chase the cold `GameEntity` record.
+    let target_slot = match target_kind {
+        TargetKind::Entity(target_id) => entities.slot_of(target_id),
+        _ => None,
+    };
+    let allied = target_slot.is_some_and(|slot| {
+        combat_weapon::is_ally_by_object(Some(alliances), interner, house, entities.owner_at(slot))
+    });
+    if !rules.ares() && !allied {
         return false;
     }
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
-    // `0x004F9AF0` tests the target's Object flag first: a cell is never
-    // allied.
-    let target = match target {
-        TargetKind::Entity(target_id) => entities.get(target_id),
-        _ => None,
-    };
-    let allied = target.is_some_and(|target| {
-        combat_weapon::is_ally_by_object(Some(alliances), interner, house, target.owner())
-    });
     // Ares 3.0 TechnoClass_Update_LoseTarget (1004E4C0, hook 0x6FA361): a
     // healer (`0x006F3970(-1) < 0`) keeps an allied target and takes a
     // non-allied one, a cell included, to the drop below (0x006FA39D);
@@ -1845,6 +1885,7 @@ pub(in crate::sim::world) fn allied_target_drops(
     if !drops {
         return false;
     }
+    let target = target_slot.and_then(|slot| entities.get_slot(slot));
     let target_obj = target.and_then(|target| interner.object_type(target.type_ref(), rules));
     if target.is_some() && target_obj.is_none() {
         return false;

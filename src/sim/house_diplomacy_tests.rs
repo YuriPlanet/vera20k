@@ -1018,4 +1018,42 @@ fn asker_allies_matches_house_alliances_across_ffa_asymmetric_and_unindexed_hous
             );
         }
     }
+
+    // Multi-word (> 64 houses) matrix: verify both all-zero (`Some(0)`) and
+    // multi-word (`None`) rows match `HouseAlliances::is_allied` across all words.
+    let mut big_interner = crate::sim::intern::StringInterner::new();
+    let big_ids: Vec<_> = (0..70)
+        .map(|i| big_interner.intern(&format!("BigHouse{i:02}")))
+        .collect();
+    let mut big_graph: std::collections::BTreeMap<String, BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for i in 0..69 {
+        big_graph.insert(
+            crate::map::houses::normalize_house_name(&format!("BigHouse{i:02}")),
+            BTreeSet::from([crate::map::houses::normalize_house_name(&format!(
+                "BigHouse{:02}",
+                i + 1
+            ))]),
+        );
+    }
+    let big_alliances = crate::sim::house_diplomacy::HouseAlliances::new(big_graph);
+    assert!(big_alliances.is_allied(&big_interner, big_ids[0], big_ids[1]));
+    let big_late = big_interner.intern("BigHouseLate");
+    for &asker in &[big_ids[0], big_ids[63], big_ids[64], big_ids[69], big_late] {
+        let view = big_alliances.asker_allies(&big_interner, asker);
+        for &other in &[
+            big_ids[0],
+            big_ids[1],
+            big_ids[64],
+            big_ids[65],
+            big_ids[69],
+            big_late,
+        ] {
+            assert_eq!(
+                view.is_allied(other),
+                big_alliances.is_allied(&big_interner, asker, other),
+                "multi-word asker={asker:?} other={other:?}"
+            );
+        }
+    }
 }

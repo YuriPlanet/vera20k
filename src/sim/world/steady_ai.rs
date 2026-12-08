@@ -333,7 +333,7 @@ pub(super) fn steady_visit_acts(
     rules: &RuleSet,
 ) -> bool {
     use super::techno_ai::{
-        allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
+        allied_target_drops_entity, house_heal_frame, house_heals, illegal_target_drop_frame,
         illegal_target_drops, target_reach_acts,
     };
     let frame = session.binary_frame();
@@ -386,7 +386,7 @@ pub(super) fn steady_visit_acts(
                     id,
                     rules,
                 )
-                || allied_target_drops(
+                || allied_target_drops_entity(
                     playfield_bounds,
                     entities,
                     interner,
@@ -396,6 +396,7 @@ pub(super) fn steady_visit_acts(
                     houses,
                     terrain,
                     id,
+                    entity,
                     rules,
                 )
                 || target_reach_acts(

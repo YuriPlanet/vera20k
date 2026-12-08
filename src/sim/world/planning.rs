@@ -68,21 +68,23 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
 
-#[derive(Debug, Clone, Default, Serialize)]
+use crate::util::lookup_hash::LookupMap;
+
+#[derive(Debug, Clone, Default)]
 pub(crate) struct PlanningState {
     next_node: u64,
     nodes: BTreeMap<u64, PlanningNode>,
     // Derived coordinate index; mutations are centralized in insert/remove_node.
-    #[serde(skip)]
     locations: BTreeMap<((u16, u16), i32), Vec<u64>>,
-    #[serde(skip)]
     dynamic_nodes: BTreeSet<u64>,
     paths: BTreeMap<u64, PlanningPath>,
     // AC4C7C: constructor / late-token registration order, independent of
     // node contents. Loaded actors may create tokens in any stable-ID order.
-    token_order: Vec<u64>,
-    #[serde(skip)]
-    registered_tokens: BTreeSet<u64>,
+    // Tombstones (`None`) turn per-death token removal into O(1) instead of
+    // shifting up to 24,000 entries on every unit death.
+    token_slots: Vec<Option<u64>>,
+    token_positions: LookupMap<u64, usize>,
+    live_token_count: usize,
     // AC4B84 is independently mutated accounting. Prune/node delete can
     // leave a charge behind even after a path becomes empty.
     // Retail has 24 slots; extend the same owner to VERA's 30 players plus
@@ -91,13 +93,55 @@ pub(crate) struct PlanningState {
     /// `0x00AC4CF6`: set while [`PlanningState::begin_select_expansion`]
     /// Selects partners, so their Selects (and any Select their tag events
     /// start) do not expand. Clear between calls; neither saved nor hashed.
-    #[serde(skip)]
     select_expanding: bool,
     // AC4B48: PlanMgr's independent event copies, made inline by 6385C0 at
     // 638633..6386B5 (the identical 6375B0 has no callers), published by 637550.
     // Detach/capture changes the path, never these already-generated orders.
     // Internal checkpoints retain them; player loads reset the whole planner.
     pending_publication: Vec<CommandRecord>,
+}
+
+struct LiveTokenOrder<'a> {
+    slots: &'a [Option<u64>],
+    len: usize,
+}
+
+impl Serialize for LiveTokenOrder<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.len))?;
+        for &actor in self.slots.iter().flatten() {
+            seq.serialize_element(&actor)?;
+        }
+        seq.end()
+    }
+}
+
+impl Serialize for PlanningState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename = "PlanningState")]
+        struct StoredPlanningStateRef<'a> {
+            next_node: u64,
+            nodes: &'a BTreeMap<u64, PlanningNode>,
+            paths: &'a BTreeMap<u64, PlanningPath>,
+            token_order: LiveTokenOrder<'a>,
+            house_charges: &'a [i32; 32],
+            pending_publication: &'a Vec<CommandRecord>,
+        }
+        StoredPlanningStateRef {
+            next_node: self.next_node,
+            nodes: &self.nodes,
+            paths: &self.paths,
+            token_order: LiveTokenOrder {
+                slots: &self.token_slots,
+                len: self.live_token_count,
+            },
+            house_charges: &self.house_charges,
+            pending_publication: &self.pending_publication,
+        }
+        .serialize(serializer)
+    }
 }
 
 impl<'de> Deserialize<'de> for PlanningState {
@@ -115,14 +159,17 @@ impl<'de> Deserialize<'de> for PlanningState {
         if crate::util::save_codec::layout::describing() {
             return Ok(Self::default());
         }
+        let live_token_count = stored.token_order.len();
+        let token_slots = stored.token_order.into_iter().map(Some).collect();
         let mut state = Self {
             next_node: stored.next_node,
             nodes: stored.nodes,
             locations: BTreeMap::new(),
             dynamic_nodes: BTreeSet::new(),
             paths: stored.paths,
-            token_order: stored.token_order,
-            registered_tokens: BTreeSet::new(),
+            token_slots,
+            token_positions: LookupMap::default(),
+            live_token_count,
             house_charges: stored.house_charges,
             select_expanding: false,
             pending_publication: stored.pending_publication,
@@ -350,12 +397,21 @@ impl PlanningState {
                 return Err("invalid pending planning order");
             }
         }
-        self.registered_tokens = self.token_order.iter().copied().collect();
-        if self.registered_tokens.len() != self.token_order.len()
-            || self
-                .paths
-                .keys()
-                .any(|actor| !self.registered_tokens.contains(actor))
+        self.token_positions.clear();
+        self.token_positions.reserve(self.token_slots.len());
+        self.live_token_count = 0;
+        for (idx, &slot) in self.token_slots.iter().enumerate() {
+            if let Some(actor) = slot {
+                if self.token_positions.insert(actor, idx).is_some() {
+                    return Err("invalid planning token registration");
+                }
+                self.live_token_count += 1;
+            }
+        }
+        if self
+            .paths
+            .keys()
+            .any(|actor| !self.token_positions.contains_key(actor))
         {
             return Err("invalid planning token registration");
         }
@@ -412,13 +468,27 @@ impl PlanningState {
         Ok(())
     }
 
+    /// Test helper returning live registered tokens in registration order.
+    #[cfg(test)]
+    pub(crate) fn token_order_for_test(&self) -> Vec<u64> {
+        self.token_slots.iter().flatten().copied().collect()
+    }
+
+    /// Test helper returning sorted registered token ids.
+    #[cfg(test)]
+    pub(crate) fn registered_tokens_for_test(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self.token_positions.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
     pub(super) fn hash_state(&self, hasher: &mut impl Hasher) {
         // Keep existing no-plan hash controls stable while hashing every
         // authoritative field, including identity allocation after cleanup.
         if self.next_node == 0
             && self.nodes.is_empty()
             && self.paths.is_empty()
-            && self.token_order.is_empty()
+            && self.live_token_count == 0
             && self.house_charges.iter().all(|charge| *charge == 0)
             && self.pending_publication.is_empty()
         {
@@ -448,7 +518,10 @@ impl PlanningState {
             }
         }
         self.paths.len().hash(hasher);
-        self.token_order.hash(hasher);
+        self.live_token_count.hash(hasher);
+        for &actor in self.token_slots.iter().flatten() {
+            actor.hash(hasher);
+        }
         self.house_charges.hash(hasher);
         for (actor, path) in &self.paths {
             actor.hash(hasher);
@@ -492,9 +565,38 @@ impl PlanningState {
     }
 
     fn register_token(&mut self, actor: u64) {
-        if self.registered_tokens.insert(actor) {
-            self.token_order.push(actor);
+        if !self.token_positions.contains_key(&actor) {
+            let idx = self.token_slots.len();
+            self.token_slots.push(Some(actor));
+            self.token_positions.insert(actor, idx);
+            self.live_token_count += 1;
         }
+    }
+
+    fn unregister_token(&mut self, actor: u64) {
+        if let Some(idx) = self.token_positions.remove(&actor) {
+            debug_assert_eq!(self.token_slots.get(idx), Some(&Some(actor)));
+            self.token_slots[idx] = None;
+            self.live_token_count -= 1;
+            if self.token_slots.len() > 256 && self.live_token_count * 2 < self.token_slots.len() {
+                self.compact_tokens();
+            }
+        }
+    }
+
+    fn compact_tokens(&mut self) {
+        let mut write = 0usize;
+        for read in 0..self.token_slots.len() {
+            if let Some(actor) = self.token_slots[read] {
+                if write != read {
+                    self.token_slots[write] = Some(actor);
+                    self.token_positions.insert(actor, write);
+                }
+                write += 1;
+            }
+        }
+        self.token_slots.truncate(write);
+        debug_assert_eq!(write, self.live_token_count);
     }
 
     /// `PlanningNodeClass::Destructor @ 0x00633D30` (ChangeOwner 0x00638840),
@@ -665,8 +767,8 @@ pub(crate) fn validate_planning_references(
             .map(|_| ())
             .ok_or("missing planning order house")
     };
-    for actor in &planning.token_order {
-        entities.get(*actor).ok_or("missing planning token owner")?;
+    for &actor in planning.token_slots.iter().flatten() {
+        entities.get(actor).ok_or("missing planning token owner")?;
     }
     for (&actor, path) in &planning.paths {
         entities.get(actor).ok_or("missing planning actor")?;
@@ -2451,11 +2553,7 @@ pub(super) fn destroy_planning_token(
     planning_detach_actor(entities, session, houses, planning, actor);
     planning.paths.remove(&actor);
     // The order holds a registered token once, and no other.
-    if planning.registered_tokens.remove(&actor)
-        && let Some(place) = planning.token_order.iter().position(|id| *id == actor)
-    {
-        planning.token_order.remove(place);
-    }
+    planning.unregister_token(actor);
 }
 
 /// ChangeOwner638840 runs `PlanningTokenClass::Clear @ 0x00636120`'s
@@ -2485,8 +2583,10 @@ pub(super) fn prune_invalid_planning_nodes(
     }
     // Walked by index: the prune changes paths and node members, never
     // the token order.
-    for slot in 0..planning.token_order.len() {
-        let actor = planning.token_order[slot];
+    for slot in 0..planning.token_slots.len() {
+        let Some(actor) = planning.token_slots[slot] else {
+            continue;
+        };
         let Some(path) = planning.paths.get(&actor) else {
             continue;
         };

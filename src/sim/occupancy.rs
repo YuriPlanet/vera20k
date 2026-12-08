@@ -271,6 +271,76 @@ impl RawCellKey {
 /// representation for an unoccupied cell. This state is independent of the
 /// CellClass-style object lists.
 ///
+/// Bounded per-cell dirty log for incremental [`crate::sim::world::EntryFacts`]
+/// cell invalidation across phases and ticks. Starts as `all = true` on
+/// `Default`, `Clone`, and `Deserialize` so fresh/cloned/restored grids force
+/// an O(1) generation bump on first sync. Never serialized or hashed.
+struct EntryCellTouchLog {
+    cells: Vec<(u16, u16)>,
+    all: bool,
+}
+
+impl Default for EntryCellTouchLog {
+    fn default() -> Self {
+        Self::everything()
+    }
+}
+
+impl Clone for EntryCellTouchLog {
+    fn clone(&self) -> Self {
+        Self::everything()
+    }
+}
+
+impl EntryCellTouchLog {
+    const MAX_LOGGED: usize = 8192;
+
+    const fn everything() -> Self {
+        Self {
+            cells: Vec::new(),
+            all: true,
+        }
+    }
+
+    #[inline]
+    fn note(&mut self, rx: u16, ry: u16) {
+        if self.all {
+            return;
+        }
+        let coord = (rx, ry);
+        if self.cells.last() == Some(&coord) {
+            return;
+        }
+        if self.cells.len() >= Self::MAX_LOGGED {
+            self.mark_all();
+            return;
+        }
+        self.cells.push(coord);
+    }
+
+    #[inline]
+    fn mark_all(&mut self) {
+        self.cells.clear();
+        self.all = true;
+    }
+
+    /// Drain all dirty coordinates since the last call, returning `true` if
+    /// the whole cell cache must be invalidated (`all` was set). Retains
+    /// backing `Vec` capacity across calls.
+    #[inline]
+    fn drain(&mut self, mut visit: impl FnMut((u16, u16))) -> bool {
+        if self.all {
+            self.all = false;
+            self.cells.clear();
+            return true;
+        }
+        for coord in self.cells.drain(..) {
+            visit(coord);
+        }
+        false
+    }
+}
+
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RawCellOccupationGrid {
     cells: CellMap<RawCellOccupation>,
@@ -283,6 +353,8 @@ pub(crate) struct RawCellOccupationGrid {
     /// compared, or hashed.
     #[serde(skip)]
     writes: u64,
+    #[serde(skip)]
+    entry_dirty: EntryCellTouchLog,
 }
 
 impl std::fmt::Debug for RawCellOccupationGrid {
@@ -312,6 +384,13 @@ impl RawCellOccupationGrid {
     #[inline]
     pub(crate) const fn writes(&self) -> u64 {
         self.writes
+    }
+
+    /// Drain real cells modified since the last call; returns `true` when the
+    /// full table must be invalidated.
+    #[inline]
+    pub(crate) fn drain_entry_dirty(&mut self, visit: impl FnMut((u16, u16))) -> bool {
+        self.entry_dirty.drain(visit)
     }
 
     fn dummy_mut(&mut self) -> &mut RawCellOccupation {
@@ -376,6 +455,7 @@ impl RawCellOccupationGrid {
             RawCellKey::Real(x, y) if put => {
                 if mask != 0 && matches!(layer, MovementLayer::Ground | MovementLayer::Bridge) {
                     self.writes = self.writes.wrapping_add(1);
+                    self.entry_dirty.note(x, y);
                     self.cells
                         .get_or_insert_with((x, y), Default::default)
                         .write(layer, mask, owner, true);
@@ -383,6 +463,7 @@ impl RawCellOccupationGrid {
             }
             RawCellKey::Real(x, y) => {
                 self.writes = self.writes.wrapping_add(1);
+                self.entry_dirty.note(x, y);
                 self.update_and_prune(x, y, |cell| cell.write(layer, mask, None, false));
             }
             RawCellKey::Dummy => self.dummy_mut().write(layer, mask, owner, put),
@@ -442,6 +523,7 @@ impl RawCellOccupationGrid {
         match key {
             RawCellKey::Real(rx, ry) => {
                 self.writes = self.writes.wrapping_add(1);
+                self.entry_dirty.note(rx, ry);
                 self.cells
                     .get_or_insert_with((rx, ry), Default::default)
                     .ground |= mask;
@@ -461,6 +543,7 @@ impl RawCellOccupationGrid {
         match key {
             RawCellKey::Real(rx, ry) => {
                 self.writes = self.writes.wrapping_add(1);
+                self.entry_dirty.note(rx, ry);
                 self.update_and_prune(rx, ry, |cell| cell.ground &= !mask);
             }
             RawCellKey::Dummy => self.dummy_mut().ground &= !mask,
@@ -504,6 +587,7 @@ impl RawCellOccupationGrid {
     pub(crate) fn mark_deck(&mut self, rx: u16, ry: u16, mask: u8) {
         if mask != 0 {
             self.writes = self.writes.wrapping_add(1);
+            self.entry_dirty.note(rx, ry);
             self.cells
                 .get_or_insert_with((rx, ry), Default::default)
                 .deck |= mask;
@@ -512,6 +596,7 @@ impl RawCellOccupationGrid {
 
     pub(crate) fn clear_deck(&mut self, rx: u16, ry: u16, mask: u8) {
         self.writes = self.writes.wrapping_add(1);
+        self.entry_dirty.note(rx, ry);
         self.update_and_prune(rx, ry, |cell| cell.deck &= !mask);
     }
 
@@ -1122,6 +1207,8 @@ pub struct OccupancyGrid {
     /// never part of the state hash.
     #[serde(skip)]
     generation: u64,
+    #[serde(skip)]
+    entry_dirty: EntryCellTouchLog,
 }
 
 impl std::fmt::Debug for OccupancyGrid {
@@ -1223,6 +1310,7 @@ impl OccupancyGrid {
                 };
             }
         }
+        self.entry_dirty.mark_all();
         Ok(())
     }
 
@@ -1341,7 +1429,15 @@ impl OccupancyGrid {
             building_entries: 0,
             building_changes: 0,
             generation: 0,
+            entry_dirty: EntryCellTouchLog::everything(),
         }
+    }
+
+    /// Drain cells modified since the last call; returns `true` when the full
+    /// `EntryFacts` cell table must be invalidated.
+    #[inline]
+    pub(crate) fn drain_entry_dirty(&mut self, visit: impl FnMut((u16, u16))) -> bool {
+        self.entry_dirty.drain(visit)
     }
 
     /// Monotonic counter bumped whenever a building enters cell occupancy.
@@ -1398,6 +1494,7 @@ impl OccupancyGrid {
         insertion: CellListInsertion,
     ) {
         self.bump_generation();
+        self.entry_dirty.note(rx, ry);
         let is_building = insertion == CellListInsertion::AppendBuilding;
         if is_building {
             self.building_entries = self.building_entries.wrapping_add(1);
@@ -1422,6 +1519,7 @@ impl OccupancyGrid {
     #[cfg(test)]
     pub fn remove(&mut self, rx: u16, ry: u16, entity_id: u64) {
         self.bump_generation();
+        self.entry_dirty.note(rx, ry);
         let spare = &mut self.spare_list;
         let mut removed_building = false;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
@@ -1458,6 +1556,7 @@ impl OccupancyGrid {
     /// the remove/add halves on the verified independent layers.
     pub fn remove_on_layer(&mut self, rx: u16, ry: u16, entity_id: u64, layer: MovementLayer) {
         self.bump_generation();
+        self.entry_dirty.note(rx, ry);
         let spare = &mut self.spare_list;
         let mut removed_building = false;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
@@ -1663,9 +1762,11 @@ impl OccupancyGrid {
             building_entries: _,
             building_changes: _,
             generation,
+            entry_dirty: _,
         } = self;
         cells.sync_into(&mut mirror.cells);
         mirror.generation = *generation;
+        mirror.entry_dirty.mark_all();
     }
 }
 
@@ -1676,9 +1777,11 @@ impl RawCellOccupationGrid {
             cells,
             dummy,
             writes: _,
+            entry_dirty: _,
         } = self;
         cells.sync_into(&mut mirror.cells);
         mirror.dummy = dummy.clone();
+        mirror.entry_dirty.mark_all();
     }
 }
 

@@ -76,6 +76,40 @@ use crate::sim::world::turn_streams::leave_turn_stream;
 use crate::sim::world::unit_repair_seek::unit_ai_seek_repair;
 use crate::sim::world::world_spawn::entity_object_type;
 
+/// Reusable per-pass scratch buffers for [`Simulation::advance_live_object_pass`]
+/// so large per-tick vectors retain heap capacity across ticks instead of
+/// triggering `malloc`/`madvise` churn every frame. Never serialized or hashed.
+#[derive(Default)]
+pub(crate) struct PassScratch {
+    initial_logic: Vec<u64>,
+    initial_slots: Vec<Option<crate::sim::entity_store::EntitySlot>>,
+    non_entities: Vec<u64>,
+    deferred_phase1: Vec<usize>,
+    candidates: Vec<movement::parallel_pass::MoveCandidate>,
+    bullet_ids: Vec<u64>,
+    anim_ids: Vec<u64>,
+    other_non_entities: Vec<u64>,
+}
+
+impl Clone for PassScratch {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PassScratch {
+    fn clear(&mut self) {
+        self.initial_logic.clear();
+        self.initial_slots.clear();
+        self.non_entities.clear();
+        self.deferred_phase1.clear();
+        self.candidates.clear();
+        self.bullet_ids.clear();
+        self.anim_ids.clear();
+        self.other_non_entities.clear();
+    }
+}
+
 /// Whether this Foot visit reaches the shared body-counter cadence.
 ///
 /// An entry-active TubeMovement owns the UnitClass AI call and returns before
@@ -1685,7 +1719,14 @@ impl Simulation {
             }
         };
         if scans.is_some() {
-            install_scan_answers(&mut self.scan_batch, scanned);
+            self.substrate.entities.begin_pass();
+            install_scan_answers(
+                &mut self.scan_batch,
+                scanned,
+                self.substrate.entities.current_pass(),
+                self.houses.writes(),
+                self.session.binary_frame(),
+            );
         }
     }
 
@@ -1702,6 +1743,7 @@ impl Simulation {
             self.turn_streams,
             self.session.binary_frame(),
         );
+        self.team_script_vm.sync_action3_cache();
         self.answer_batched_work(rules, overlay_registry);
         let mut object_ctx = techno_ai::ObjectAiCtx {
             effects: effects.reborrow(),
@@ -1799,9 +1841,16 @@ impl Simulation {
             self.substrate
                 .logic
                 .sync_entity_slots(&self.substrate.entities);
-            let initial_logic: Vec<u64> = self.substrate.logic.as_slice().to_vec();
-            let initial_slots: Vec<Option<crate::sim::entity_store::EntitySlot>> =
-                self.substrate.logic.entity_slots().to_vec();
+            let mut scratch = std::mem::take(&mut self.pass_scratch);
+            scratch.clear();
+            scratch
+                .initial_logic
+                .extend_from_slice(self.substrate.logic.as_slice());
+            scratch
+                .initial_slots
+                .extend_from_slice(self.substrate.logic.entity_slots());
+            let initial_logic = &scratch.initial_logic;
+            let initial_slots = &scratch.initial_slots;
             let initial_appended_mark = self.substrate.logic.append_watermark();
             let mut appended_mark = initial_appended_mark;
             let logic_removals_before = self.substrate.logic.removals();
@@ -1850,12 +1899,12 @@ impl Simulation {
                 };
                 super::parallel_ai::compute_pre_move_batch_with_slots(
                     &pre_view,
-                    &initial_logic,
-                    &initial_slots,
+                    initial_logic,
+                    initial_slots,
                 )
             };
-            let mut non_entities: Vec<u64> = Vec::with_capacity(initial_logic.len() / 16);
-            let mut deferred_phase1: Vec<usize> = Vec::with_capacity(initial_logic.len() / 8);
+            let non_entities = &mut scratch.non_entities;
+            let deferred_phase1 = &mut scratch.deferred_phase1;
             for (idx, (&stable_id, &plan)) in initial_logic.iter().zip(pre_plans.iter()).enumerate()
             {
                 match plan {
@@ -1905,11 +1954,10 @@ impl Simulation {
                 &mut self.approach_batch,
                 rules,
                 overlay_registry,
-                &initial_logic,
-                &deferred_phase1,
+                initial_logic,
+                deferred_phase1,
             );
-            let mut candidates: Vec<movement::parallel_pass::MoveCandidate> =
-                Vec::with_capacity(initial_logic.len());
+            let candidates = &mut scratch.candidates;
             #[cfg(feature = "debug-tools")]
             let mut debug_before_list: Vec<
                 Option<crate::sim::debug_event_log::DebugObservation>,
@@ -1925,7 +1973,9 @@ impl Simulation {
                 let binary_frame = self.session.binary_frame();
                 let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
                 let phobos_rules = rules.phobos();
-                self.substrate.entities.begin_pass();
+                if self.scan_batch.is_none() || self.map.resolved_terrain.is_none() {
+                    self.substrate.entities.begin_pass();
+                }
                 let mut deferred_turn = 0usize;
                 for (&stable_id, &plan) in initial_logic.iter().zip(pre_plans.iter()) {
                     match plan {
@@ -2271,10 +2321,18 @@ impl Simulation {
                 let (admitted, ended) = {
                     let _area =
                         crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
-                    movement::path_batch::empty_entry_facts(
-                        &self.substrate.entities,
+                    let playfield_bounds = self.playfield_bounds();
+                    movement::path_batch::sync_entry_facts(
+                        &mut self.substrate.entities,
+                        &mut self.substrate.occupancy,
+                        &mut self.substrate.raw_cell_occupation,
+                        &self.terrain_objects,
                         &mut self.path_batch,
                         self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
+                        playfield_bounds,
+                        self.session.binary_frame(),
+                        rules,
                         false,
                     );
                     let plans = {
@@ -2614,10 +2672,10 @@ impl Simulation {
             // ParticleSystems/TerrainObjects) plus newly appended objects
             // spawned during Phases 1-4.
             if walked.is_ok() {
-                let mut bullet_ids: Vec<u64> = Vec::new();
-                let mut anim_ids: Vec<u64> = Vec::new();
-                let mut other_non_entities: Vec<u64> = Vec::new();
-                for stable_id in non_entities {
+                let bullet_ids = &mut scratch.bullet_ids;
+                let anim_ids = &mut scratch.anim_ids;
+                let other_non_entities = &mut scratch.other_non_entities;
+                for &stable_id in non_entities.iter() {
                     if self.substrate.logic.removals() != logic_removals_before
                         && !self
                             .substrate
@@ -2776,7 +2834,7 @@ impl Simulation {
                 // Phase 4c: remaining non-Entity objects (Waves, VoxelAnims,
                 // Spotlights, ParticleSystems, TerrainObjects).
                 if walked.is_ok() {
-                    for stable_id in other_non_entities {
+                    for &stable_id in other_non_entities.iter() {
                         if self.substrate.logic.removals() != logic_removals_before
                             && !self
                                 .substrate
@@ -2827,6 +2885,8 @@ impl Simulation {
                     }
                 }
             }
+            scratch.clear();
+            self.pass_scratch = scratch;
         }
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
