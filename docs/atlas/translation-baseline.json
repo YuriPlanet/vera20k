@@ -1751,6 +1751,16 @@
       "source": "en/upgrade-crate-limit.md",
       "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
       "translationHash": "fd8795b11f211fd89d34dc1615cd36daa6c78df80ddaef0593c83b3cf2c94a75"
+    },
+    "zh-CN/webm-movies.md": {
+      "source": "en/webm-movies.md",
+      "sourceHash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
+      "translationHash": "766d4b3d7ae041fde2c5774a8cbaec925b9a463f5c3884c070d356c695398856"
+    },
+    "de/webm-movies.md": {
+      "source": "en/webm-movies.md",
+      "sourceHash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
+      "translationHash": "b38c3398fd41ee2c49a9e69e17f87ba3885e277ccd3cf54225cd3641b898846f"
     }
   }
 }

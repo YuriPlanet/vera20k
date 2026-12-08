@@ -1,3 +1,9 @@
+---
+layout: default
+title: "WebM movies"
+lang: en
+---
+
 # WebM movies
 
 VERA plays a WebM file (AV1 video, Opus audio) in place of a Bink movie of the
