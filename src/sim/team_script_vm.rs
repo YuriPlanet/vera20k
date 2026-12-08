@@ -2435,5 +2435,23 @@ mod tests {
         vm.teams.get_mut(&team_id).unwrap().formed = false;
         vm.sync_action3_cache();
         assert_eq!(vm.member_action3_waypoint(20), None);
+
+        // Re-forming and editing the script definition updates the cached waypoint.
+        vm.teams.get_mut(&team_id).unwrap().formed = true;
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(10), Some(42));
+        vm.scripts.get_mut(&script).unwrap().actions[0].argument = 77;
+        assert_eq!(vm.member_action3_waypoint(10), Some(77));
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(10), Some(77));
+
+        // Removing the team bumps TeamArray::writes and invalidates Action3Cache.
+        let writes_before = vm.teams.writes();
+        assert!(vm.teams.remove(&team_id).is_some());
+        assert_ne!(vm.teams.writes(), writes_before);
+        assert_eq!(vm.member_action3_waypoint(10), None);
+        vm.sync_action3_cache();
+        assert!(vm.action3_cache.teams.is_empty());
+        assert_eq!(vm.member_action3_waypoint(10), None);
     }
 }

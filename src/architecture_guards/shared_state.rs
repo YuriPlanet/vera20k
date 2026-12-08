@@ -469,7 +469,7 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        14,
+        12,
         "a generation-stamped lock-free cell/blocker entry facts table with an atomic \
          frame-sensitive blocker bitset (`frame_sensitive_slots` / `frame_sensitive_any`) \
          for incremental cross-pass invalidation; each entry is derived from immutable \

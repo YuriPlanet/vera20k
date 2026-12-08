@@ -105,10 +105,7 @@ fn is_moving_with_loco(
 /// Fused `(is_moving, occupant_slot_a4_answers_true)` for [`BlockerFacts::of`],
 /// dereferencing `entity.locomotor` once instead of three times.
 #[inline]
-pub(crate) fn blocker_motion_and_slot_a4(
-    entity: &GameEntity,
-    category: crate::map::entities::EntityCategory,
-) -> (Option<bool>, bool) {
+pub(crate) fn blocker_motion_and_slot_a4(entity: &GameEntity) -> (Option<bool>, bool) {
     let Some(locomotor) = entity.locomotor.as_ref() else {
         return (None, false);
     };
@@ -123,21 +120,17 @@ pub(crate) fn blocker_motion_and_slot_a4(
         LocomotorKind::Walk | LocomotorKind::Mech => locomotor.walk_is_moving(),
         _ => is_moving_with_loco(entity, locomotor),
     };
-    let slot_a4 = if category != crate::map::entities::EntityCategory::Structure {
-        TrackFamily::from_kind(kind)
-            .and_then(|family| locomotor.track_progress(family))
-            .is_some_and(|track| {
-                let path_head = entity
-                    .navigation
-                    .path_replay()
-                    .remaining_directions()
-                    .first()
-                    .copied();
-                super::drive_track::occupant_can_use_track(&track, path_head)
-            })
-    } else {
-        false
-    };
+    let slot_a4 = TrackFamily::from_kind(kind)
+        .and_then(|family| locomotor.track_progress(family))
+        .is_some_and(|track| {
+            let path_head = entity
+                .navigation
+                .path_replay()
+                .remaining_directions()
+                .first()
+                .copied();
+            super::drive_track::occupant_can_use_track(&track, path_head)
+        });
     (moving, slot_a4)
 }
 

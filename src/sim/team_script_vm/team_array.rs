@@ -271,6 +271,9 @@ impl TeamArray {
     pub(super) fn remove(&mut self, id: &u64) -> Option<TeamScriptState> {
         let slot = self.slot_of.remove(id)? as usize;
         let team = self.slots.get_mut(slot)?.team.take();
+        if team.is_some() {
+            self.writes = self.writes.wrapping_add(1);
+        }
         self.named.read(*id, None);
         if self.slots.len() > 2 * self.slot_of.len() + SPARE_GAPS {
             self.slots.retain(|slot| slot.team.is_some());

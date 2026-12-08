@@ -1109,8 +1109,7 @@ impl BlockerFacts {
         frame: u32,
     ) -> Self {
         let crush = CrushTarget::from_entity(b, mover_facts, frame);
-        let (moving, slot_a4) =
-            crate::sim::movement::motion_query::blocker_motion_and_slot_a4(b, crush.category);
+        let (moving, slot_a4) = crate::sim::movement::motion_query::blocker_motion_and_slot_a4(b);
         let moving_bits = match moving {
             None => Self::MOVING_NONE,
             Some(false) => Self::MOVING_FALSE,
@@ -1936,6 +1935,28 @@ mod tests {
         assert!(
             facts.blockers[static_slot].get(blockers_gen).is_none(),
             "touched blocker must be invalidated"
+        );
+
+        // SoA-only `suspend_foot_occupation` invalidates the blocker slot too.
+        facts.blocker(static_slot, || read_blocker(&sim, static_id));
+        sim.substrate.entities.suspend_foot_occupation(static_id);
+        sync(&mut facts, &mut sim);
+        assert_eq!(facts.blockers_generation, blockers_gen);
+        assert!(
+            facts.blockers[static_slot].get(blockers_gen).is_none(),
+            "SoA-only foot_occupation mutation must invalidate blocker slot"
+        );
+
+        // Backward frame jump triggers a full blocker generation bump.
+        facts.blocker(static_slot, || read_blocker(&sim, static_id));
+        sim.session.set_binary_frame_for_test(99);
+        sync(&mut facts, &mut sim);
+        assert_ne!(facts.blockers_generation, blockers_gen);
+        assert!(
+            facts.blockers[static_slot]
+                .get(facts.blockers_generation)
+                .is_none(),
+            "backward frame jump must reset blocker generation"
         );
     }
 }

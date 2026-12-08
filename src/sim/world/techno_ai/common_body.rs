@@ -1848,7 +1848,7 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
     let Some(target_kind) = entity.attack_target.target() else {
         return false;
     };
-    let house = if entity.passenger_role().in_open_transport() {
+    let house = if entity.passenger_role().transporter().is_some() {
         combat_weapon::controlled_transport_house(entities, rules, interner, entity)
             .unwrap_or(entity.owner())
     } else {
