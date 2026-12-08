@@ -248,9 +248,7 @@ impl Simulation {
                     incoming,
                 );
             }
-            if !initial.is_empty() {
-                *ge.phobos_attach_effects_mut() = initial;
-            }
+            ge.set_phobos_attach_effects(initial);
         }
         if attached > 0 {
             ge.recalculate_phobos_stat_multipliers(rules.attach_effect_types().types());

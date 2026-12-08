@@ -22,10 +22,8 @@ fn the_draw_record_stays_under_its_ceiling() {
 // IsOnCarryall. Four bytes of state, one alignment step of the record.
 // 832 since the modules' looks and status amounts (`ModuleFacts`):
 // one pointer, the facts themselves boxed for the few objects that have any.
-// The Phobos shield, in every build since #5835, is boxed the same way.
-// 840 since Phobos AttachEffect joined every build with #5880: one sparse
-// pointer for the few objects carrying active effects.
-const CEILING: usize = 840;
+// The Phobos shield (#5835) and AttachEffects (#5880) share one boxed record.
+const CEILING: usize = 832;
 
 /// A record is found by its stable id and a missing id is not.
 #[test]
@@ -55,7 +53,11 @@ fn a_frame_finds_records_by_id() {
     }
     let frame = PresentationFrame::of_test(&sim, crate::rules::ruleset::RuleSet::empty_for_test());
     for id in [3, 7, 20] {
-        assert_eq!(frame.object(id).map(|record| record.stable_id()), Some(id));
+        let record = frame.object(id).expect("captured");
+        assert_eq!(record.stable_id(), id);
+        assert!(record.answers.phobos.is_none());
+        assert!(record.phobos_attach_effects().is_empty());
+        assert!(record.shield().is_none());
     }
     assert!(frame.object(8).is_none() && frame.object(21).is_none());
 }

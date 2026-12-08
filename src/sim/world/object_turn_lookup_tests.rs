@@ -114,7 +114,6 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
         assert!(!tank.damage_fires.is_stored());
         assert!(!tank.seldom.crate_multipliers.is_stored());
         assert!(!tank.phobos_attach_effects_is_stored());
-        assert!(!tank.phobos_stat_multipliers_is_stored());
     }
     let (plant, loaded_plant) = reloaded(plant);
     assert!(plant.building.is_stored());
@@ -138,7 +137,7 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 /// pending death, exit-revert latch and placement history are 24 more.
 /// Moving those behind one pointer would change the save layout.
 /// Phobos AttachEffect joined every build with #5880: its instance list and
-/// derived stat cache are each a sparse pointer, another 16 bytes.
+/// derived stat cache share one sparse pointer, another 8 bytes.
 #[cfg(all(
     target_pointer_width = "64",
     not(any(feature = "phobos", feature = "debug-tools"))
@@ -153,7 +152,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 744 && seldom <= 720 && loco <= 96,
+        main <= 744 && seldom <= 712 && loco <= 96,
         "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }

@@ -462,12 +462,10 @@ pub(crate) fn record_phobos_attach_firing(
         return;
     }
     let effects = rules.attach_effect_types().types();
-    let mut list = std::mem::take(
-        entities
-            .get_mut(id)
-            .expect("the gated firer still exists")
-            .phobos_attach_effects_mut(),
-    );
+    let mut list = entities
+        .get_mut(id)
+        .expect("the gated firer still exists")
+        .take_phobos_attach_effects();
     for instance in &mut list.instances {
         let Some(effect) = effects.get(instance.type_index) else {
             continue;
@@ -480,10 +478,10 @@ pub(crate) fn record_phobos_attach_firing(
             instance.should_be_discarded = true;
         }
     }
-    *entities
+    entities
         .get_mut(id)
         .expect("the gated firer still exists")
-        .phobos_attach_effects_mut() = list;
+        .set_phobos_attach_effects(list);
 }
 
 /// Phobos' ReceiveDamage wrapper: a hit whose source house passes
@@ -509,12 +507,10 @@ pub(crate) fn record_phobos_attach_damage(
     }
     let owner = entity.owner();
     let effects = rules.attach_effect_types().types();
-    let mut list = std::mem::take(
-        entities
-            .get_mut(id)
-            .expect("the gated target still exists")
-            .phobos_attach_effects_mut(),
-    );
+    let mut list = entities
+        .get_mut(id)
+        .expect("the gated target still exists")
+        .take_phobos_attach_effects();
     for instance in &mut list.instances {
         let Some(effect) = effects.get(instance.type_index) else {
             continue;
@@ -545,10 +541,10 @@ pub(crate) fn record_phobos_attach_damage(
             instance.should_be_discarded = true;
         }
     }
-    *entities
+    entities
         .get_mut(id)
         .expect("the gated target still exists")
-        .phobos_attach_effects_mut() = list;
+        .set_phobos_attach_effects(list);
 }
 
 /// Phobos' House owner-change hook: every effect with
@@ -615,12 +611,10 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
         .collect();
     let incoming_factors =
         attach_effect_duration_factors(&*entities, interner, houses, id, None, rules);
-    let mut list = std::mem::take(
-        entities
-            .get_mut(id)
-            .expect("the gated entity still exists")
-            .phobos_attach_effects_mut(),
-    );
+    let mut list = entities
+        .get_mut(id)
+        .expect("the gated entity still exists")
+        .take_phobos_attach_effects();
     for instance in &mut list.instances {
         let Some(effect) = effects.get(instance.type_index) else {
             continue;
@@ -665,14 +659,11 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
             incoming_factors,
         );
     }
-    *entities
+    let entity = entities
         .get_mut(id)
-        .expect("the gated entity still exists")
-        .phobos_attach_effects_mut() = list;
-    entities
-        .get_mut(id)
-        .expect("the gated entity still exists")
-        .recalculate_phobos_stat_multipliers(effects);
+        .expect("the gated entity still exists");
+    entity.set_phobos_attach_effects(list);
+    entity.recalculate_phobos_stat_multipliers(effects);
 }
 
 impl Simulation {
@@ -737,13 +728,12 @@ impl Simulation {
         }
         let owner_house = entity.owner();
         let effects = rules.attach_effect_types().types();
-        let mut list = std::mem::take(
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("the gated entity still exists")
-                .phobos_attach_effects_mut(),
-        );
+        let mut list = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .expect("the gated entity still exists")
+            .take_phobos_attach_effects();
         let mut expire_shots = Vec::new();
         let mut index = 0;
         while index < list.instances.len() {
@@ -806,7 +796,7 @@ impl Simulation {
             .entities
             .get_mut(id)
             .expect("the gated entity still exists");
-        *entity.phobos_attach_effects_mut() = list;
+        entity.set_phobos_attach_effects(list);
         entity.recalculate_phobos_stat_multipliers(effects);
         if !expire_shots.is_empty() {
             let detonations: Vec<_> = expire_shots
@@ -877,13 +867,12 @@ impl Simulation {
                 || entity.building_online());
         let owner_house = entity.owner();
         let under_temporal = entity.temporal.is_warped();
-        let mut list = std::mem::take(
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("the gated entity still exists")
-                .phobos_attach_effects_mut(),
-        );
+        let mut list = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .expect("the gated entity still exists")
+            .take_phobos_attach_effects();
         let effects = rules.attach_effect_types().types();
         let globals = *rules.attach_effect_globals();
         let needs_range = list.instances().iter().any(|instance| {
@@ -1167,7 +1156,7 @@ impl Simulation {
             .entities
             .get_mut(id)
             .expect("the gated entity still exists");
-        *entity.phobos_attach_effects_mut() = list;
+        entity.set_phobos_attach_effects(list);
         entity.recalculate_phobos_stat_multipliers(effects);
         // `UpdateAttachEffects` fires one weapon per expired/discarded effect
         // at the object's own coordinates, after stats and animations.
@@ -1348,14 +1337,12 @@ pub(crate) fn update_phobos_attach_effects_temporal(
         && (entity.category() != crate::map::entities::EntityCategory::Structure
             || entity.building_online());
     let effects = rules.attach_effect_types().types();
-    let mut list = std::mem::take(
-        owners
-            .substrate
-            .entities
-            .get_mut(id)
-            .expect("the gated entity still exists")
-            .phobos_attach_effects_mut(),
-    );
+    let mut list = owners
+        .substrate
+        .entities
+        .get_mut(id)
+        .expect("the gated entity still exists")
+        .take_phobos_attach_effects();
     list.online_check_all(effects, owner_active);
     let mut records: Vec<InstanceFrame> = list
         .instances
@@ -1366,12 +1353,12 @@ pub(crate) fn update_phobos_attach_effects_temporal(
         })
         .collect();
     update_phobos_attach_animations(id, rules, &mut list, effects, &mut records, true, owners);
-    *owners
+    owners
         .substrate
         .entities
         .get_mut(id)
         .expect("the gated entity still exists")
-        .phobos_attach_effects_mut() = list;
+        .set_phobos_attach_effects(list);
 }
 
 /// `CreateAnim` / `KillAnim`: keep exactly `desired` alive on the effect.
