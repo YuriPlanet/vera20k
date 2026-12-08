@@ -920,9 +920,9 @@ faction palette while keeping localized accessibility labels
 for Allied, `ic_hud_ruble` for Soviet and Yuri, with locale-formatted credits;
 `ic_hud_power` with `out / drain`, switching to the warning colour when low),
 and **Repair** and **Sell** sit on the dock beside the category toggles. During
-replay playback and live watching (`"replay"` / `"watching"`), the dock and
-drawer are hidden (replays also hide **Chat**), the top-right **Menu** icon
-switches to **Close** (`ic_hud_close`), and only `Menu`, `Pan`, `Base`, `Event`
+replay playback and live watching (`"replay"` / `"watching"`), **Chat**, the dock and
+drawer are hidden, the top-right **Menu** icon
+switches to **Close** (`ic_hud_close`), and only `Menu`, `CloseInfo`, `Pan`, `Base`, `Event`
 and layout rect reports pass the command filter; tapping **Close** queues a
 `LeaveRequest` (`Replay` or `Watching`) in `app::mobile_hud` for `frame.rs` to
 return to Replays (`ReturnToReplays`) or exit live watching
@@ -942,7 +942,7 @@ blinks; with Powers open, each ready superweapon row blinks.
 | Top bar | `ic_hud_money.xml` | Allied credits readout (locale-formatted integer). |
 | Top bar | `ic_hud_ruble.xml` | Soviet and Yuri credits readout (locale-formatted integer). |
 | Top bar | `ic_hud_power.xml` | Power readout (`out / drain`, warning colour when low; hidden without power data). |
-| Top bar | `ic_hud_chat.xml` | Opens the in-match chat dialog (hidden during replay playback). |
+| Top bar | `ic_hud_chat.xml` | Opens the in-match chat dialog (hidden during replay playback and live watching). |
 | Top bar | `ic_hud_menu.xml` | Opens the in-game pause menu during normal play (`{"c":"menu"}`). |
 | Top bar | `ic_hud_close.xml` | Replaces `ic_hud_menu.xml` during replay playback and live watching to exit to Replays or leave watching. |
 | Map tools | `ic_hud_base.xml` | Centres the camera on your base (`{"c":"base"}`). |

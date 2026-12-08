@@ -354,7 +354,11 @@ pub(crate) fn tick(state: &mut AppState) {
                 if (replay || watching)
                     && !matches!(
                         &command,
-                        Command::Menu | Command::Pan { .. } | Command::Base | Command::Event
+                        Command::Menu
+                            | Command::CloseInfo
+                            | Command::Pan { .. }
+                            | Command::Base
+                            | Command::Event
                     ) => {}
             Ok(command) => apply(state, command),
             Err(error) => log::warn!("Touch HUD: bad command {line}: {error}"),

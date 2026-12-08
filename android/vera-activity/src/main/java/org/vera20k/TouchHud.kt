@@ -613,7 +613,7 @@ internal class TouchHud(
         val replay = state.optBoolean("replay")
         val watching = state.optBoolean("watching")
         val observer = state.optBoolean("observer") || replay || watching
-        chat.show(!replay)
+        chat.show(!replay && !watching)
         applyMenuIcon(replay || watching)
         val aiming = !state.isNull("aim")
         if (observer || aiming) cancelDockDrag()
@@ -660,17 +660,7 @@ internal class TouchHud(
             )
         }
         if (displayed != null) renderPanel(displayed)
-        if (displayed == Panel.Build) {
-            val readyTabs = readyBuildTabs()
-            val lit = flashLit()
-            for (i in 0..1) {
-                val tab = tabs.getChildAt(i) as? ImageView ?: continue
-                val active = i == activeTab
-                val blink = readyTabs[i] && !active
-                tab.background = hudBackground(if (active || (blink && lit)) ActiveColor else PanelColor)
-            }
-        }
-        renderInfo(state.optJSONObject("info").takeUnless { aiming })
+        renderInfo(state.optJSONObject("info").takeUnless { aiming }, observer)
         placeControls()
         if (!isLayoutRequested) {
             reportDrawer()
@@ -847,14 +837,18 @@ internal class TouchHud(
     private fun renderPanel(panel: Panel) {
         tabs.show(panel == Panel.Build)
         val jsonTabs = state.optJSONArray("tabs")
+        val lit = flashLit()
         if (panel == Panel.Build) {
+            val readyTabs = readyBuildTabs()
             for (index in 0 until tabs.childCount) {
                 val tab = tabs.getChildAt(index)
                 tab.show(index < tabCount)
                 if (index >= tabCount) continue
                 tab.isEnabled = jsonTabs?.optJSONObject(index)?.optBoolean("disabled") != true
                 tab.alpha = if (tab.isEnabled) 1f else 0.4f
-                tab.background = hudBackground(if (index == activeTab) ActiveColor else PanelColor)
+                val active = index == activeTab
+                val blink = index in 0..1 && readyTabs[index] && !active
+                tab.background = hudBackground(if (active || (blink && lit)) ActiveColor else PanelColor)
             }
         }
         val data = when (panel) {
@@ -878,7 +872,6 @@ internal class TouchHud(
             renderedPanel = panel
             renderedTab = activeTab
         }
-        val lit = flashLit()
         data.zip(rowViews).forEach { (row, view) ->
             view.bind(row, row.picture?.let(::picture))
             view.setReadyBlink(row.ready, lit)
@@ -1032,7 +1025,7 @@ internal class TouchHud(
             tap = { command("super", "section" to section) }, ready = online && ready)
     }
 
-    private fun renderInfo(objectInfo: JSONObject?) {
+    private fun renderInfo(objectInfo: JSONObject?, observer: Boolean) {
         info.show(objectInfo != null)
         if (objectInfo == null) return
         val name = objectInfo.optString("name", objectInfo.optString("type"))
@@ -1040,7 +1033,7 @@ internal class TouchHud(
         infoName.text = name + "\n" + hudContext.getString(
             R.string.hud_health_values, objectInfo.optInt("hp"), objectInfo.optInt("max"),
         ) + cost
-        val mine = objectInfo.optBoolean("mine")
+        val mine = objectInfo.optBoolean("mine") && !observer
         infoSelect.show(mine)
         infoType.show(mine)
     }

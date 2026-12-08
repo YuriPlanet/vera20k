@@ -571,13 +571,14 @@ impl App {
                 scenario_now_ms,
                 None,
             );
-            if in_game && simulation_allowed {
+            let still_in_game = state.frontend.screen == GameScreen::InGame;
+            if still_in_game && simulation_allowed {
                 main_tick_admitted =
                     sim_tick::advance_in_game_runtime(state, scenario_now_ms, false);
             }
             return RuntimeServiceResult {
                 main_tick_admitted,
-                screen_shake_offset,
+                screen_shake_offset: still_in_game.then_some(screen_shake_offset).flatten(),
                 ..Default::default()
             };
         }
