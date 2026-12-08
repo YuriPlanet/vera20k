@@ -48,6 +48,7 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         multi_engineer: false,
         harvester_truce: false,
         no_harvester_auto_attack: false,
+        upgrade_crate_limit: 0,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,

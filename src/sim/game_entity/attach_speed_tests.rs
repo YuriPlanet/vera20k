@@ -208,6 +208,7 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         target,
                         crate::rules::terrain_rules::LandType::Clear.as_index(),
                         crate::rules::powerups::POWERUP_SPEED,
+                        None,
                     );
                     assert_eq!(
                         slot == crate::rules::powerups::POWERUP_SPEED,
@@ -234,6 +235,7 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         },
                         1,
                         NativeF64Bits::from_bits(0x3ff3_3333_3333_3333),
+                        None,
                     );
                     assert_eq!(
                         sim.entities()
