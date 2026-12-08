@@ -1021,5 +1021,19 @@ mod tests {
         assert!(far.reach((20, 20)));
         assert!(!far.reach((32, 0)), "two buckets over");
         assert!(!Sources::default().reach((0, 0)));
+
+        // Same-cell dedup keeps the maximum radius even when added in
+        // ascending order, and cells beyond the 32x32 bitmask window
+        // (cell >= 496) fall back cleanly via `mask_overflow`.
+        let mut dedup = Sources::default();
+        dedup.add((50, 50), 2);
+        dedup.add((50, 50), 6);
+        assert!(dedup.reach((56, 50)));
+        assert!(!dedup.reach((57, 50)));
+
+        let mut overflow = Sources::default();
+        overflow.add((500, 500), 5);
+        assert!(overflow.reach((503, 504)));
+        assert!(!overflow.reach((506, 500)));
     }
 }

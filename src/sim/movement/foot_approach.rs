@@ -170,9 +170,13 @@ struct ApproachKey {
     owner: InternedId,
     type_ref: InternedId,
     actor_coord: DriveCoord,
+    source_nav: DriveCoord,
     actor_on_bridge: bool,
     actor_in_tube: bool,
     actor_in_playfield: bool,
+    active_locomotor: Option<LocomotorKind>,
+    is_high_flying: bool,
+    lift_target: Option<u64>,
     mission: Option<MissionType>,
     target: TargetKind,
     nav_com: Option<NavTargetRef>,
@@ -180,15 +184,18 @@ struct ApproachKey {
     veterancy_rank: u16,
     weapon_index: i32,
     weapon_range: i32,
+    weapon_ptr: usize,
+    warhead_ptr: usize,
     drain_active: bool,
     in_bunker: bool,
     in_open_transport: bool,
     passive_acquired: bool,
     house_threat_gen: u64,
-    avoids_threats: bool,
+    coeff_bits: u64,
     target_coord: Option<DriveCoord>,
     target_on_bridge: bool,
     target_owner: Option<InternedId>,
+    target_type_ref: Option<InternedId>,
     target_cloaked: bool,
     nav_coord: Option<DriveCoord>,
 }
@@ -200,12 +207,18 @@ enum FootApproachPlan {
     /// an active `nav_com` (`!is_high_flying`): zero mutations.
     NoOp,
     /// Assign a chosen ring cell (optionally clearing stale `nav_com` first).
-    AssignCell { clear_nav: bool, cell: (i16, i16) },
+    AssignCell {
+        clear_nav: bool,
+        cell: (i16, i16),
+        /// True if any earlier candidate in the ring/neighbor scan failed
+        /// specifically due to `raw_occupation` (`IsClearToMoveResult::Occupied`),
+        /// in which case any subsequent `raw_occupation` write could vacate it.
+        skipped_for_raw_occ: bool,
+    },
     /// Ring search exhausted: clear target and assign `fallback` cell (or null).
     Exhausted {
         clear_nav: bool,
         fallback: Option<(u16, u16)>,
-        fallback_raw_occ: ((u8, Option<InternedId>), (u8, Option<InternedId>)),
     },
 }
 
@@ -225,6 +238,8 @@ pub(crate) struct ApproachBatch {
     overlay_writes: u64,
     terrain_epoch: u64,
     alliance_writes: u64,
+    owner_changes: u64,
+    raw_occ_writes: u64,
 }
 
 impl Clone for ApproachBatch {
@@ -620,7 +635,9 @@ impl Simulation {
         ) {
             match plan {
                 FootApproachPlan::NoOp => {}
-                FootApproachPlan::AssignCell { clear_nav, cell } => {
+                FootApproachPlan::AssignCell {
+                    clear_nav, cell, ..
+                } => {
                     if clear_nav
                         && let Some(entity) = self.substrate.entities.get_mut(id)
                     {
@@ -1722,11 +1739,6 @@ impl Simulation {
         let approach_movement_zone = object.movement_zone;
         let approach_speed_type = object.speed_type;
         let playfield_bounds = self.playfield_bounds();
-        let hierarchy_gen = self
-            .map
-            .zone_grid
-            .as_ref()
-            .map_or((0, 0), |zones| zones.hierarchy_generation());
         let (owner, coeff_bits, actor_on_bridge, actor_in_tube) = {
             let actor = self
                 .substrate
@@ -1953,6 +1965,11 @@ impl Simulation {
                     chosen = Some(candidate);
                     break 'rings;
                 }
+                let hierarchy_gen = self
+                    .map
+                    .zone_grid
+                    .as_ref()
+                    .map_or((0, 0), |zones| zones.hierarchy_generation());
                 let zone_costs = self.approach_threat_memos.memo_for(hierarchy_gen, memo_key);
                 let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
                 let candidate_bridge = cells.flags(cells.lookup(candidate)) & 0x100 != 0;
@@ -2499,7 +2516,7 @@ fn approach_admits(
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn approach_cell_is_clear_with_zone(
+fn approach_cell_passability_with_zone(
     raw_occupation: &RawCellOccupationGrid,
     zones: &ZoneGrid,
     overlays: Option<&OverlayGrid>,
@@ -2508,7 +2525,7 @@ fn approach_cell_is_clear_with_zone(
     source_zone: u32,
     candidate: (i16, i16),
     cells: &NativeCellQuery<'_>,
-) -> bool {
+) -> cell_rect::IsClearToMoveResult {
     let cell = cell_rect::get_cellclass_in_query(
         Some(cells.terrain()),
         i32::from(candidate.0),
@@ -2534,6 +2551,30 @@ fn approach_cell_is_clear_with_zone(
             raw_occupation: Some(raw_occupation),
             listed_occupancy: None,
         },
+    )
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn approach_cell_is_clear_with_zone(
+    raw_occupation: &RawCellOccupationGrid,
+    zones: &ZoneGrid,
+    overlays: Option<&OverlayGrid>,
+    speed_type: crate::rules::locomotor_type::SpeedType,
+    movement_zone: crate::rules::locomotor_type::MovementZone,
+    source_zone: u32,
+    candidate: (i16, i16),
+    cells: &NativeCellQuery<'_>,
+) -> bool {
+    approach_cell_passability_with_zone(
+        raw_occupation,
+        zones,
+        overlays,
+        speed_type,
+        movement_zone,
+        source_zone,
+        candidate,
+        cells,
     )
     .admits()
 }
@@ -2595,7 +2636,7 @@ fn build_approach_key(
     target: TargetKind,
     rules: &RuleSet,
 ) -> Option<ApproachKey> {
-    let (weapon_index, _) = foot_target_weapon(
+    let (weapon_index, selected) = foot_target_weapon(
         entities,
         interner,
         terrain_objects,
@@ -2608,6 +2649,12 @@ fn build_approach_key(
         target,
         rules,
     )?;
+    let (weapon_ptr, warhead_ptr) = selected.map_or((0, 0), |s| {
+        (
+            std::ptr::from_ref(s.weapon) as usize,
+            std::ptr::from_ref(s.warhead) as usize,
+        )
+    });
     let weapon_range = combat::combat_weapon::weapon_range(
         actor,
         object,
@@ -2616,62 +2663,74 @@ fn build_approach_key(
         rules,
         interner,
     );
-    let (target_coord, target_on_bridge, target_owner, target_cloaked) = match target {
-        TargetKind::Entity(tid) => {
-            if let Some(t) = entities.get(tid) {
-                if !t.is_alive() || t.in_limbo() {
+    let source_nav = foot_navigation_coordinate(entities, Some(terrain), id).ok()?;
+    let cells = NativeCellQuery::canonical(terrain);
+    let is_high_flying =
+        super::air_movement::is_high_flying_in_query(actor, &cells, Some((rules, interner)));
+    let (target_coord, target_on_bridge, target_owner, target_type_ref, target_cloaked) =
+        match target {
+            TargetKind::Entity(tid) => {
+                if let Some(t) = entities.get(tid) {
+                    if !t.is_alive() || t.in_limbo() {
+                        return None;
+                    }
+                    (
+                        Some(super::ground_pose::position_world_coord(&t.position)),
+                        t.category() != EntityCategory::Structure && t.on_bridge(),
+                        Some(t.owner()),
+                        Some(t.type_ref()),
+                        t.cloak().is_some_and(|c| c.is_fully_cloaked()),
+                    )
+                } else if let Some(tobj) = terrain_objects.objects().get(&tid) {
+                    let c = tobj.world_coord();
+                    (
+                        Some(DriveCoord {
+                            x: c.x,
+                            y: c.y,
+                            z: c.z,
+                        }),
+                        false,
+                        None,
+                        None,
+                        false,
+                    )
+                } else {
                     return None;
                 }
-                (
-                    Some(super::ground_pose::position_world_coord(&t.position)),
-                    t.category() != EntityCategory::Structure && t.on_bridge(),
-                    Some(t.owner()),
-                    t.cloak().is_some_and(|c| c.is_fully_cloaked()),
-                )
-            } else if let Some(tobj) = terrain_objects.objects().get(&tid) {
-                let c = tobj.world_coord();
-                (
-                    Some(DriveCoord {
-                        x: c.x,
-                        y: c.y,
-                        z: c.z,
-                    }),
-                    false,
-                    None,
-                    false,
-                )
-            } else {
-                return None;
             }
-        }
-        TargetKind::Cell(..) => (None, false, None, false),
-    };
+            TargetKind::Cell(..) => (None, false, None, None, false),
+        };
     let nav_com = actor.navigation.nav_com();
     let nav_coord = match nav_com {
-        Some(NavTargetRef::Object { id: nid }) => {
-            let cells = NativeCellQuery::canonical(terrain);
-            approach_nav_center(
-                entities,
-                voxel_anims,
-                terrain_objects,
-                NavTargetRef::Object { id: nid },
-                &cells,
-            )
-            .ok()
-        }
+        Some(NavTargetRef::Object { id: nid }) => approach_nav_center(
+            entities,
+            voxel_anims,
+            terrain_objects,
+            NavTargetRef::Object { id: nid },
+            &cells,
+        )
+        .ok(),
         _ => None,
     };
     let owner = actor.owner();
     let house_threat_gen = houses
         .get(&owner)
         .map_or(0, |house| house.spatial_threat_generation());
+    let coeff_bits = actor
+        .navigation
+        .path_threat_coefficient_for_team(teams.member_avoids_threats(id))
+        .bits();
     Some(ApproachKey {
         owner,
         type_ref: actor.type_ref(),
         actor_coord: super::ground_pose::position_world_coord(&actor.position),
+        source_nav,
         actor_on_bridge: actor.on_bridge(),
         actor_in_tube: actor.active_tube().is_some(),
         actor_in_playfield: actor.in_playfield(),
+        active_locomotor: actor.locomotor.as_ref().map(|l| l.active_kind()),
+        is_high_flying,
+        lift_target: actor.lift.target(),
         mission: actor.mission.current().known(),
         target,
         nav_com,
@@ -2679,16 +2738,19 @@ fn build_approach_key(
         veterancy_rank: actor.veterancy.rank(),
         weapon_index,
         weapon_range,
+        weapon_ptr,
+        warhead_ptr,
         drain_active: actor.drain.target().is_some(),
         in_bunker: actor.bunker.link().installed_in().is_some(),
         in_open_transport: actor.passenger_role().in_open_transport(),
         passive_acquired: rules.ares_form()
             && entities.passive_scan(id).is_some_and(|scan| scan.acquired()),
         house_threat_gen,
-        avoids_threats: teams.member_avoids_threats(id),
+        coeff_bits,
         target_coord,
         target_on_bridge,
         target_owner,
+        target_type_ref,
         target_cloaked,
         nav_coord,
     })
@@ -2786,6 +2848,17 @@ fn plan_foot_approach_readonly(
         rules,
     )?;
     let weapon = selected.map(|s| s.weapon);
+    // Single-object deferral for Ares `SubjectToBuildings=yes` weapons, whose
+    // LoS checks live gate traversability (`BuildingClass::IsTraversable`).
+    if rules.ares()
+        && weapon.is_some_and(|w| {
+            rules
+                .weapon_projectile(w)
+                .is_some_and(|p| p.bullet_type_ext.subject_to_solid)
+        })
+    {
+        return None;
+    }
     let identity = target.cell_identity(terrain);
     let target_reference = NavTargetRef::from(target);
     let cells = NativeCellQuery::canonical(terrain);
@@ -2942,6 +3015,7 @@ fn plan_foot_approach_readonly(
     }
     let mut retained_candidate = target_cell;
     let mut chosen: Option<(i16, i16)> = None;
+    let mut skipped_for_raw_occ = false;
     let mut range_memo = in_range::RangeMemo::default();
     let approach_movement_zone = object.movement_zone;
     let approach_speed_type = object.speed_type;
@@ -3012,7 +3086,7 @@ fn plan_foot_approach_readonly(
                 continue;
             }
             let mut candidate = radial;
-            let mut admitted = approach_cell_is_clear_with_zone(
+            let radial_pass = approach_cell_passability_with_zone(
                 raw_occupation,
                 zones,
                 overlays,
@@ -3022,6 +3096,10 @@ fn plan_foot_approach_readonly(
                 candidate,
                 &cells,
             );
+            let mut admitted = radial_pass.admits();
+            if matches!(radial_pass, cell_rect::IsClearToMoveResult::Occupied { .. }) {
+                skipped_for_raw_occ = true;
+            }
             if !admitted && category != EntityCategory::Infantry {
                 for direction in 0..8 {
                     let (dx, dy) = cell_delta_unchecked(direction);
@@ -3047,7 +3125,8 @@ fn plan_foot_approach_readonly(
                         &mut range_memo,
                     )
                     .ok()?
-                        && approach_cell_is_clear_with_zone(
+                    {
+                        let neighbor_pass = approach_cell_passability_with_zone(
                             raw_occupation,
                             zones,
                             overlays,
@@ -3056,11 +3135,18 @@ fn plan_foot_approach_readonly(
                             source_zone,
                             candidate,
                             &cells,
-                        )
-                    {
-                        admitted = true;
-                        retained_candidate = candidate;
-                        break;
+                        );
+                        if neighbor_pass.admits() {
+                            admitted = true;
+                            retained_candidate = candidate;
+                            break;
+                        }
+                        if matches!(
+                            neighbor_pass,
+                            cell_rect::IsClearToMoveResult::Occupied { .. }
+                        ) {
+                            skipped_for_raw_occ = true;
+                        }
                     }
                 }
             }
@@ -3125,7 +3211,11 @@ fn plan_foot_approach_readonly(
         let _ = terrain.native_cell_identity(cell);
         return Some(BatchedApproach {
             key,
-            plan: FootApproachPlan::AssignCell { clear_nav, cell },
+            plan: FootApproachPlan::AssignCell {
+                clear_nav,
+                cell,
+                skipped_for_raw_occ,
+            },
         });
     }
     let fallback = approach_fallback(
@@ -3147,15 +3237,11 @@ fn plan_foot_approach_readonly(
         &cells,
     )
     .ok()?;
-    let fallback_raw_occ = fallback
-        .map(|(fx, fy)| raw_occupation.occupants_both_at_xy(fx, fy))
-        .unwrap_or(((0, None), (0, None)));
     Some(BatchedApproach {
         key,
         plan: FootApproachPlan::Exhausted {
             clear_nav,
             fallback,
-            fallback_raw_occ,
         },
     })
 }
@@ -3330,6 +3416,8 @@ pub(crate) fn answer_batched_approaches(
             .map_or(0, OverlayGrid::cell_writes),
         terrain_epoch: terrain_objects.membership_epoch(),
         alliance_writes: alliances.writes(),
+        owner_changes: entities.owner_changes(),
+        raw_occ_writes: raw_occupation.writes(),
     };
 }
 
@@ -3370,6 +3458,7 @@ fn take_validated_batched_approach(
         || overlay_grid.map_or(0, OverlayGrid::cell_writes) != approach_batch.overlay_writes
         || terrain_objects.membership_epoch() != approach_batch.terrain_epoch
         || alliances.writes() != approach_batch.alliance_writes
+        || entities.owner_changes() != approach_batch.owner_changes
     {
         return None;
     }
@@ -3416,39 +3505,52 @@ fn take_validated_batched_approach(
     if live_key != answer.key {
         return None;
     }
+    let raw_occ_changed = raw_occupation.writes() != approach_batch.raw_occ_writes;
     match answer.plan {
         FootApproachPlan::NoOp => Some(FootApproachPlan::NoOp),
-        FootApproachPlan::AssignCell { clear_nav, cell } => {
-            let cells = NativeCellQuery::canonical(terrain);
-            let still_clear = approach_cell_is_clear(
-                raw_occupation,
-                entities,
-                interner,
-                Some(zones),
-                Some(terrain),
-                overlay_grid,
-                id,
+        FootApproachPlan::AssignCell {
+            clear_nav,
+            cell,
+            skipped_for_raw_occ,
+        } => {
+            if raw_occ_changed {
+                if skipped_for_raw_occ {
+                    return None;
+                }
+                let cells = NativeCellQuery::canonical(terrain);
+                let still_clear = approach_cell_is_clear(
+                    raw_occupation,
+                    entities,
+                    interner,
+                    Some(zones),
+                    Some(terrain),
+                    overlay_grid,
+                    id,
+                    cell,
+                    rules,
+                    &cells,
+                )
+                .unwrap_or(false);
+                if !still_clear {
+                    return None;
+                }
+            }
+            Some(FootApproachPlan::AssignCell {
+                clear_nav,
                 cell,
-                rules,
-                &cells,
-            )
-            .unwrap_or(false);
-            still_clear.then_some(FootApproachPlan::AssignCell { clear_nav, cell })
+                skipped_for_raw_occ,
+            })
         }
         FootApproachPlan::Exhausted {
             clear_nav,
             fallback,
-            fallback_raw_occ,
         } => {
-            if let Some((fx, fy)) = fallback
-                && raw_occupation.occupants_both_at_xy(fx, fy) != fallback_raw_occ
-            {
+            if raw_occ_changed {
                 return None;
             }
             Some(FootApproachPlan::Exhausted {
                 clear_nav,
                 fallback,
-                fallback_raw_occ,
             })
         }
     }

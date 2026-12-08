@@ -2211,6 +2211,7 @@ impl Simulation {
                     }
                 }
             }
+            self.approach_batch.clear();
 
             // Phase 2: parallel movement compute + direct-slot pure commit +
             // deterministic deferred world commit; then fused Phase 2 post-move

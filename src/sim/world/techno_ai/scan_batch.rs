@@ -871,11 +871,12 @@ fn scanner_allies(
 /// still stands as it did, and its pick, if any, is unreleased, has the
 /// owner and the standing with the scanner's house it had, and
 /// GetFireError (vt+0x3C0 for SelectWeapon's weapon) refuses it neither
-/// ILLEGAL nor CANT. Only a mask-1 scan (the slot's and a patrolling
-/// leader's) asks it with range and is refused RANGE too: the slot's next
-/// drop step (`0x007098B9..0x00709912`) would drop the pick, and without
-/// `GuardRange=` a mask-1 scan picks only in range; a `GuardRange=` type's
-/// pick beyond it is refused and scanned live. A scan takes it once.
+/// ILLEGAL nor CANT. A mask-1 scan (the slot's and a patrolling leader's)
+/// also checks RANGE when the scanner has no `GuardRange=`, since without
+/// `GuardRange=` a mask-1 scan picks only in weapon range; a `GuardRange=`
+/// type's pick may lawfully lie beyond weapon range, so it stays valid while
+/// the picked object's coordinate is unchanged (the slot's next drop step
+/// `0x007098B9..0x00709912` handles approaching it). A scan takes it once.
 pub(super) fn take_batched_scan(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,

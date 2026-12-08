@@ -1195,6 +1195,7 @@ impl TerrainObjectStore {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn cell_index_mut_for_test(&mut self) -> &mut BTreeMap<(u16, u16), u64> {
+        self.cell_fast_ready = false;
         &mut self.cells
     }
 
@@ -1834,5 +1835,29 @@ mod tests {
         assert!(!cell.terrain_object_blocks);
         assert!(!cell.ground_walk_blocked);
         assert_eq!(cell.zone_type, zone_class::GROUND);
+    }
+
+    #[test]
+    fn cell_fast_falls_back_after_serde_and_test_index_mutation() {
+        let mut store = TerrainObjectStore::default();
+        store.cell_index_mut_for_test().insert((3, 4), 42);
+        assert_eq!(store.id_at((3, 4)), Some(42));
+        assert_eq!(store.id_at_canonical(3, 4), Some(42));
+
+        store.configure_cell_grid(crate::map::cell_index::CellGrid::for_extent(16, 16));
+        assert_eq!(store.id_at((3, 4)), Some(42));
+        assert_eq!(store.id_at_canonical(3, 4), Some(42));
+
+        let bytes =
+            crate::util::save_codec::serialize(&store).expect("serialize terrain store");
+        let mut restored: TerrainObjectStore =
+            crate::util::save_codec::deserialize(&bytes).expect("deserialize terrain store");
+        // Before configure_cell_grid, transient cell_fast_ready is false and
+        // lookups must fall back cleanly to `self.cells`.
+        assert_eq!(restored.id_at((3, 4)), Some(42));
+        assert_eq!(restored.id_at_canonical(3, 4), Some(42));
+        restored.configure_cell_grid(crate::map::cell_index::CellGrid::for_extent(16, 16));
+        assert_eq!(restored.id_at((3, 4)), Some(42));
+        assert_eq!(restored.id_at_canonical(3, 4), Some(42));
     }
 }
