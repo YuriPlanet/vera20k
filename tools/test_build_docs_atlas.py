@@ -110,6 +110,11 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("--violet:#6f4f8f", html)
             self.assertIn("function updatedOf", html)
             self.assertIn("'drawer.updated'", html)
+            self.assertIn("function pendingReviewPaths", html)
+            self.assertIn("base: REVIEW_BASE_AT", html)
+            self.assertIn('id="rv-export-delta"', html)
+            self.assertIn('id="rv-pending"', html)
+            self.assertIn("if (pending && !pending.has(f.path)) return false;", html)
 
     def test_legacy_untested_states_split_into_state_and_tested(self):
         from tools.build_docs_atlas import parse_support
