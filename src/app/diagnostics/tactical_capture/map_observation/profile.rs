@@ -444,6 +444,8 @@ pub(super) fn sidebar_tab_name(tab: crate::ui::sidebar::SidebarTab) -> &'static 
         SidebarTab::Defense => "defense",
         SidebarTab::Infantry => "infantry",
         SidebarTab::Vehicle => "vehicle",
+        SidebarTab::Aircraft => "aircraft",
+        SidebarTab::Naval => "naval",
     }
 }
 

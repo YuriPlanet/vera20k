@@ -25,39 +25,39 @@ const NAME_PAYLOAD_BYTES: usize = 0x1F;
 /// A reached TechnoType identity used by a group's runtime alternate list.
 /// Category distinguishes equal names admitted by different type families.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PrerequisiteAlternate {
+pub struct PrerequisiteAlternate {
     category: ObjectCategory,
     id: String,
 }
 
 impl PrerequisiteAlternate {
-    pub(crate) fn category(&self) -> ObjectCategory {
+    pub fn category(&self) -> ObjectCategory {
         self.category
     }
 
-    pub(crate) fn id(&self) -> &str {
+    pub fn id(&self) -> &str {
         &self.id
     }
 }
 
 /// One entry of `Enumerable<GenericPrerequisite>::Array`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct GenericPrerequisite {
+pub struct GenericPrerequisite {
     name: String,
     members: Vec<Prerequisite>,
     alternates: Vec<PrerequisiteAlternate>,
 }
 
 impl GenericPrerequisite {
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.name
     }
 
-    pub(crate) fn members(&self) -> &[Prerequisite] {
+    pub fn members(&self) -> &[Prerequisite] {
         &self.members
     }
 
-    pub(crate) fn alternates(&self) -> &[PrerequisiteAlternate] {
+    pub fn alternates(&self) -> &[PrerequisiteAlternate] {
         &self.alternates
     }
 }
@@ -66,7 +66,7 @@ impl GenericPrerequisite {
 /// custom slots use their full Array index, starting at six.
 /// `NativeRulesRegistryState` owns this value; RuleSet borrows its projection.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct GenericPrerequisites {
+pub struct GenericPrerequisites {
     groups: Vec<GenericPrerequisite>,
 }
 
@@ -86,11 +86,11 @@ impl Default for GenericPrerequisites {
 }
 
 impl GenericPrerequisites {
-    pub(crate) fn groups(&self) -> &[GenericPrerequisite] {
+    pub fn groups(&self) -> &[GenericPrerequisite] {
         &self.groups
     }
 
-    pub(crate) fn group(&self, index: usize) -> Option<&GenericPrerequisite> {
+    pub fn group(&self, index: usize) -> Option<&GenericPrerequisite> {
         self.groups.get(index)
     }
 
@@ -114,7 +114,7 @@ impl GenericPrerequisites {
     /// Missing/empty reads retain their lists; nonempty reads replace them,
     /// including comma-only and all-unknown lists. LoadFromINI10008470 reads
     /// General members, generic members, then General alternate types.
-    pub(crate) fn apply_pass(
+    pub fn apply_pass(
         &mut self,
         pass: &IniFile,
         building_index: impl Fn(&str) -> Option<i32>,

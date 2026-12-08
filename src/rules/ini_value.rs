@@ -366,8 +366,8 @@ impl IniSection {
     /// frames11/12 index the adjacent Ammo/Tiberium names on the next pass;
     /// neither name belongs to the11-entry pip scan. Original executable:
     /// procedural_drawing_oracle/passenger_pips.json/read_pip.
-    #[cfg(test)]
-    pub(crate) fn read_pip(&self, key: &str, current: u32) -> u32 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn read_pip(&self, key: &str, current: u32) -> u32 {
         self.read_pip_with(key, current, false)
     }
 
@@ -375,7 +375,7 @@ impl IniSection {
     /// keeps the current frame when this pass holds neither the key nor an
     /// empty value; a held name still scans and an unknown name still returns
     /// 1. Ares's reader wins before either behavior.
-    pub(crate) fn read_pip_with(&self, key: &str, current: u32, npatch_fixes: bool) -> u32 {
+    pub fn read_pip_with(&self, key: &str, current: u32, npatch_fixes: bool) -> u32 {
         const PIPS: [(&str, u32); 11] = [
             ("green", 1),
             ("yellow", 2),
@@ -461,7 +461,7 @@ impl IniSection {
     ///
     /// The catalog is the one present at this read, not a later rules-pass
     /// projection. Native House500DF7 validates the result separately.
-    pub(crate) fn read_color_scheme<'a>(
+    pub fn read_color_scheme<'a>(
         &self,
         key: &str,
         current: i32,
@@ -1028,7 +1028,7 @@ impl IniSection {
     /// ReadGeneral671E3B..671E81: unsigned current ticks * the native f32
     /// reciprocal of60, ReadDouble5283D0, then *60 and ftol low32. This runs
     /// even for an omitted key on an admitted General pass. Steam gamemd.
-    pub(crate) fn read_talk_bubble_time(&self, current: i32) -> i32 {
+    pub fn read_talk_bubble_time(&self, current: i32) -> i32 {
         let default = MaskedX87Chop53::mul(
             MaskedX87Chop53::load_f64(NativeF64Bits::from_bits(
                 f64::from(current as u32).to_bits(),
@@ -1159,7 +1159,7 @@ impl IniSection {
     /// supplied mask. House array order, not token order, consumes this mask.
     /// Ares hooks47527C/475297 expand only the buffer to0x800; lookup,
     /// delimiters and directional bits remain with this same reader.
-    pub(crate) fn read_houses_list(
+    pub fn read_houses_list(
         &self,
         key: &str,
         default: u32,
@@ -1729,7 +1729,7 @@ pub fn encode_comma_hex_utf16(units: &[u16]) -> String {
 /// a leading `$` scans `"$%x"`, a last byte `h`/`H` scans `"%xh"` (a failed
 /// `%x`, `None`, keeps the caller's default), anything else is [`crt_atoi`].
 /// Executed controls: tools/rules_oracle/ini_token_readers.
-pub(crate) fn parse_read_int_value(raw: &str) -> Option<i32> {
+pub fn parse_read_int_value(raw: &str) -> Option<i32> {
     let hex = if let Some(rest) = raw.strip_prefix('$') {
         rest
     } else if raw
@@ -1751,7 +1751,7 @@ pub(crate) fn parse_read_bool(default: bool, raw: &str) -> bool {
 
 /// ReadBool's verdict on the stored value's untrimmed first byte
 /// (`0x0052976B`): `None` where it returns its default.
-pub(crate) fn read_bool_decision(raw: &str) -> Option<bool> {
+pub fn read_bool_decision(raw: &str) -> Option<bool> {
     match raw.bytes().next().map(|byte| byte.to_ascii_uppercase()) {
         Some(b'1') | Some(b'T') | Some(b'Y') => Some(true),
         Some(b'0') | Some(b'F') | Some(b'N') => Some(false),
@@ -1761,7 +1761,7 @@ pub(crate) fn read_bool_decision(raw: &str) -> Option<bool> {
 
 /// The binary64 0.01 at `0x007E3808`: the percent scale of ReadDouble
 /// (`0x0052857E`), ReadPowerups (`0x00673FAF`) and the Verses reader.
-pub(crate) const PERCENT_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0x3f84_7ae1_47ae_147b);
+pub const PERCENT_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0x3f84_7ae1_47ae_147b);
 
 pub(crate) fn parse_read_double(raw: &str) -> f64 {
     let value = strtrim_ascii(raw);
@@ -1789,7 +1789,7 @@ pub(crate) fn scale_percent(value: f64) -> f64 {
 /// byte to one character (`util::native_string::widen_bytes`), so the cut
 /// counts characters, not UTF-8 bytes; test text outside that byte domain has
 /// no native identity and is cut the same way.
-pub(crate) fn truncate_native_bytes(value: &str, max_bytes: usize) -> &str {
+pub fn truncate_native_bytes(value: &str, max_bytes: usize) -> &str {
     value
         .char_indices()
         .nth(max_bytes)
@@ -1802,7 +1802,7 @@ pub(crate) fn truncate_native_bytes(value: &str, max_bytes: usize) -> &str {
 /// cleared. A trailing run therefore reaches back no further than that
 /// offset: `"  x  "` -> `"x "`, `"  x "` -> `"x "`, `" ab "` -> `"ab"`.
 /// Executed controls: tools/rules_oracle/ini_token_readers.
-pub(crate) fn strtrim_ascii(s: &str) -> &str {
+pub fn strtrim_ascii(s: &str) -> &str {
     let leading = s.bytes().take_while(|&b| b <= STRTRIM_MAX).count();
     let text = &s[leading..];
     let trimmed = text.trim_end_matches(|c: char| u32::from(c) <= u32::from(STRTRIM_MAX));
@@ -1866,7 +1866,7 @@ pub fn crt_atoi(s: &str) -> i32 {
 /// the caller's literal separators. Decimal arithmetic retains the low32 bits.
 /// Original7CA530 consumers: Building4615CA and Infantry523DB0; executable
 /// fixtures building_body_rules and infantry_sequence_rules preserve both.
-pub(crate) fn scan_decimal_i32(bytes: &mut &[u8]) -> Option<i32> {
+pub fn scan_decimal_i32(bytes: &mut &[u8]) -> Option<i32> {
     while bytes.first().is_some_and(|b| is_crt_space(*b)) {
         *bytes = &bytes[1..];
     }

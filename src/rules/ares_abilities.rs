@@ -4,13 +4,13 @@
 use crate::util::native_x87::NativeF32Bits;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PromotionAbilities {
+pub struct PromotionAbilities {
     veteran: [bool; 7],
     elite: [bool; 7],
 }
 
 impl PromotionAbilities {
-    pub(crate) fn read_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
+    pub fn read_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
         let _ares = crate::rules::ares_switch::ares_reads();
         // TypeExt1003E4FA/1003E510 -> ReadAbilities100405A0. An absent or
         // empty ReadString2048 keeps the tier. A nonempty value clears all
@@ -35,42 +35,42 @@ impl PromotionAbilities {
         }
     }
 
-    pub(crate) fn emp_immune(&self, rank: u16) -> bool {
+    pub fn emp_immune(&self, rank: u16) -> bool {
         rank >= 100 && self.veteran[0] || rank >= 200 && self.elite[0]
     }
 
     /// CanKillDriver1004358F..100435CE samples the raw binary32 XP, not the
     /// cached rank. Above two, either tier protects; below one neither does.
-    pub(crate) fn driver_protected(&self, experience: NativeF32Bits) -> bool {
+    pub fn driver_protected(&self, experience: NativeF32Bits) -> bool {
         self.has_at(2, experience)
     }
 
     /// `PSIONICSIMMUNE` (TypeExt+131/+138) by the same raw-XP test, as
     /// TechnoExt::ApplyPermaMC 10045E30 inlines HasAresAbility.
-    pub(crate) fn psionics_immune(&self, experience: NativeF32Bits) -> bool {
+    pub fn psionics_immune(&self, experience: NativeF32Bits) -> bool {
         self.has_at(5, experience)
     }
 
     /// `RADIMMUNE` (TypeExt+12D/+134): FootClass_Update_RadImmune
     /// (10049490, hook 0x4DA584) and ReceiveDamage_Abilities (1004A950,
     /// hook 0x701BFE).
-    pub(crate) fn rad_immune(&self, experience: NativeF32Bits) -> bool {
+    pub fn rad_immune(&self, experience: NativeF32Bits) -> bool {
         self.has_at(1, experience)
     }
 
     /// `POISONIMMUNE` (TypeExt+130/+137), ReceiveDamage_Abilities.
-    pub(crate) fn poison_immune(&self, experience: NativeF32Bits) -> bool {
+    pub fn poison_immune(&self, experience: NativeF32Bits) -> bool {
         self.has_at(4, experience)
     }
 
     /// `PSIONICWEAPONIMMUNE` (TypeExt+132/+139), ReceiveDamage_Abilities.
-    pub(crate) fn psionic_weapon_immune(&self, experience: NativeF32Bits) -> bool {
+    pub fn psionic_weapon_immune(&self, experience: NativeF32Bits) -> bool {
         self.has_at(6, experience)
     }
 
     /// `UNWARPABLE` (TypeExt+12F/+136) by the same raw-XP test, as
     /// TechnoExt::CanWarpTarget 1004F300 inlines HasAresAbility.
-    pub(crate) fn unwarpable(&self, experience: NativeF32Bits) -> bool {
+    pub fn unwarpable(&self, experience: NativeF32Bits) -> bool {
         self.has_at(3, experience)
     }
 

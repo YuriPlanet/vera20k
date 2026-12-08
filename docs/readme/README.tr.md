@@ -145,9 +145,10 @@ Katkıda bulunanlara ödeme yöntemleri:
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  HaoJun Yang kanalında VERA20K tanıtılıyor.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">VERA20K 0.41’de Red Alert 2</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  HaoJun0823 kanalında VERA20K tanıtılıyor.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">VERA20K 0.41’de Red Alert 2</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">İndirme ve kurulum kılavuzu ile SSS</a><br clear="all">
 </p>
 
 ## Harita düzenleyicileri

@@ -209,7 +209,7 @@ impl Fixture {
             rules.smudge_types = crate::rules::smudge_type::SmudgeTypeRegistry::default();
             assert_eq!(rules.smudge_types.iter_with_id().count(), 0);
         }
-        *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(33, 33));
+        sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(33, 33));
         let mut sound_text = String::from("[SoundList]\n");
         for sound in corpus["selected_sounds"].as_array().unwrap() {
             sound_text.push_str(&format!(
@@ -255,7 +255,7 @@ impl Fixture {
                 .register(HouseState::new(house, 0, None, true, 5000, 10));
         }
         sim.session.set_current_house_for_test(Some(houses[0]));
-        *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+        sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
             base: 16,
             off_fc: 0,
             off_100: 0,
@@ -275,7 +275,7 @@ impl Fixture {
             &rules
         ));
         // Both native routes retain the real full-constructor ID1.
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior["id"]).wrapping_sub(1) as u32,
         ));
         // Reuse the held-object constructor/reveal boundary, then restore
@@ -322,12 +322,15 @@ impl Fixture {
             }
         }
         {
-            let entity = sim.substrate.entities.get_mut(building).unwrap();
-            entity.finish_building_construction_for_test();
+            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
+            entity.finish_building_construction_for_test(stage);
             // Native supplied BState1 receives BeginMode(1) before opening;
             // the equal queued request survives until its first AI visit.
-            entity
-                .begin_building_body(crate::sim::building_construction::BuildingBodyMode::Idle, 0);
+            entity.begin_building_body(
+                stage,
+                crate::sim::building_construction::BuildingBodyMode::Idle,
+                0,
+            );
             entity
                 .mission_leaf
                 .set_building_ready_latch(int(&prior["building"]["building"]["done"]) as u8);
@@ -354,7 +357,7 @@ impl Fixture {
             .iter()
             .find(|anim| anim["pointer"].as_u64() == Some(slot_pointer))
             .unwrap();
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior_anim["native_id"]).wrapping_sub(1) as u32,
         ));
         set_building_damage_state(
@@ -451,7 +454,7 @@ impl Fixture {
                 .unwrap()
                 .set_for_test(i64::from(int(&attacker["last_fire_frame"])));
         }
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
             &prior["unique_id_cursor"],
         )
             as u32));
@@ -470,11 +473,11 @@ impl Fixture {
                 .map_mut_for_test()
                 .insert(*house, serde_json::from_value(power).unwrap());
         }
-        *sim.scenario_rng =
+        sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(prior["rng"]["scenario"].as_str().unwrap());
-        *sim.main_rng =
+        sim.main_rng =
             SimRng::from_native_state_hex_for_test(prior["rng"]["main"].as_str().unwrap());
-        *sim.mapgen_rng =
+        sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(prior["rng"]["mapgen"].as_str().unwrap());
         Self {
             sim,
@@ -527,7 +530,7 @@ impl Fixture {
     fn assert_live_frame(&self, route: &Value, native: &Value, boundary: &str) {
         self.assert_state(native, boundary);
         let building = self.sim.substrate.entities.get(self.building).unwrap();
-        let stage = building.native_stage();
+        let stage = self.sim.substrate.entities.stage(self.building).unwrap();
         assert_eq!(
             json!({
                 "bstate": building.building_body_state().unwrap(),
@@ -724,7 +727,11 @@ impl Fixture {
                 attacker.mission.current().raw(),
                 attacker.mission.queued().raw(),
                 attacker.mission.handler_state() as i32,
-                attacker.mission.ai_counter() as i32
+                self.sim
+                    .substrate
+                    .entities
+                    .mission_ai_counter(self.unit)
+                    .unwrap() as i32
             ],
             [
                 int(&expected["current_mission"]),
@@ -1452,8 +1459,8 @@ impl Fixture {
             save_codec::serialize(grid).unwrap()
         );
         assert_eq!(
-            *restored.substrate.pending_delete,
-            *self.sim.substrate.pending_delete
+            restored.substrate.pending_delete,
+            self.sim.substrate.pending_delete
         );
         assert_eq!(
             restored.native_unique_ids.as_ref().unwrap().current_raw(),
@@ -1708,7 +1715,7 @@ fn assert_ready_fatal_routes(corpus: &Value) {
             if frame["after_objects"]["alive"] == 0 {
                 break;
             }
-            let session = &mut *fixture.sim.session;
+            let session = &mut fixture.sim.session;
             session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
             fixture.sim.process_pending_delete_with(
                 &fixture.rules,

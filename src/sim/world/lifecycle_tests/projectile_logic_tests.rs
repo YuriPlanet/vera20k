@@ -76,7 +76,7 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
         overlays.place_overlay(5, 5, 0, 0);
         overlays.place_overlay(12, 5, 0, 0);
         let _ = overlays.take_dirty_cells();
-        *sim.map.overlay_grid = Some(overlays);
+        sim.map.overlay_grid = Some(overlays);
         let origin = ProjectileCoord::new(5 * 256 + 128, 5 * 256 + 128, 208 + old_height);
         let mut shot = gsi_05_04_guided_projectile(
             crate::sim::combat::RAD_NO_ATTACKER,

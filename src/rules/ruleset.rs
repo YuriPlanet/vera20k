@@ -23,12 +23,8 @@ use std::hash::Hash;
 use crate::rules::ares_prerequisites::GenericPrerequisites;
 use crate::rules::combat_damage::CombatDamageDefaults;
 use crate::rules::crate_rules::CrateRules;
-#[cfg(test)]
-use crate::rules::error::RulesError;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::mission_data::MissionControl;
-#[cfg(test)]
-use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::native_processing::{CountryVeterancyState, ProcessedRulesLayers};
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::particle_system_type::{ParticleSystemType, ParticleSystemTypeId};
@@ -44,8 +40,6 @@ use crate::rules::tiberium_type::TiberiumTypeRegistry;
 use crate::rules::voxel_anim_type::{VoxelAnimType, VoxelAnimTypeId};
 use crate::rules::warhead_type::WarheadType;
 use crate::rules::weapon_type::WeaponType;
-#[cfg(test)]
-use crate::util::fixed_math::SimFixed;
 use crate::util::lookup_hash::LookupMap;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
@@ -53,20 +47,20 @@ mod assets;
 mod config_hash;
 mod country_side;
 mod extensions;
-mod general;
+pub mod general;
 mod loading;
 mod lookup;
-mod sections;
-mod sound_names;
+pub mod sections;
+pub mod sound_names;
 
 pub use general::GeneralRules;
-pub(crate) use general::{
+pub use general::{
     DEFAULT_AMBIENT_CHANGE_RATE, DEFAULT_AMBIENT_CHANGE_STEP, DEFAULT_MAXIMUM_CHEER_RATE,
     DEFAULT_SURVIVOR_DIVISORS, ambient_change_terms, default_fog_rate, default_shroud_rate,
     read_cliff_back_impassability,
 };
 #[cfg(feature = "phobos")]
-pub(crate) use general::{DEFAULT_MISSING_CAMEO, default_missing_cameo};
+pub use general::{DEFAULT_MISSING_CAMEO, default_missing_cameo};
 pub use sections::{
     BridgeRules, DetailRules, DifficultyRules, ElevationModel, GarrisonRules, GeneralBuildingTypes,
     ParadropList, PrismSupportRules, ProductionRules, RadiationRules,
@@ -87,14 +81,6 @@ thread_local! {
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "building_damage_sound_tests.rs"]
 mod building_damage_sound_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
-#[path = "command_bar_sound_rules_tests.rs"]
-mod command_bar_sound_rules_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
-#[path = "multiplayer_rules_tests.rs"]
-mod multiplayer_rules_tests;
 
 /// Country-level fields needed by gameplay systems.
 #[derive(Debug, Clone)]
@@ -199,10 +185,10 @@ pub struct CountryRules {
     pub name: Option<String>,
     /// Ares country presentation state (flag/status/taunt/order/weights and
     /// observer art). GUI/process state, not a simulation hash input.
-    pub(crate) presentation: crate::rules::ares_country_presentation::AresCountryPresentation,
+    pub presentation: crate::rules::ares_country_presentation::AresCountryPresentation,
     /// Ares country `ParaDrop.*` / `Parachute.Anim=` overrides. Simulation
     /// state: which units a paradrop superweapon sends.
-    pub(crate) paradrop: crate::rules::ares_country_paradrop::AresCountryParadrop,
+    pub paradrop: crate::rules::ares_country_paradrop::AresCountryParadrop,
     /// Ares country `AI.PowerPlants=` candidates. Simulation state: which
     /// building the AI splices when its base runs short of power.
     pub(crate) power_plants: Vec<String>,
@@ -221,7 +207,7 @@ impl HouseCostFactors {
     /// `TechnoTypeClass::Cost_Of @ 0x00711F00` past its null-House arm:
     /// `ftol(cost * plant * country)` for factor `slot`
     /// (`0x00711F35..0x00711F41`).
-    pub(crate) fn adjust(&self, cost: i32, slot: usize) -> i32 {
+    pub fn adjust(&self, cost: i32, slot: usize) -> i32 {
         use crate::util::native_x87::MaskedX87Chop53 as X87;
         X87::ftol_i32_low_masked(X87::mul(
             X87::mul(X87::load_i32(cost), X87::load_f32(self.factory_plant[slot])),
@@ -245,7 +231,7 @@ impl HouseCostFactors {
     /// caller stores as a float: `1 - (1 - product) * FactoryPlant.Multiplier`,
     /// spilled as binary64 (`10041833`). A multiplier of 1.0 returns the
     /// stock product.
-    pub(crate) fn ares_factory_plant(
+    pub fn ares_factory_plant(
         &self,
         slot: usize,
         multiplier: crate::util::native_x87::NativeF64Bits,
@@ -261,7 +247,7 @@ impl HouseCostFactors {
     }
 
     /// [`Self::adjust`] through [`Self::ares_factory_plant`].
-    pub(crate) fn ares_adjust(
+    pub fn ares_adjust(
         &self,
         cost: i32,
         slot: usize,
@@ -327,7 +313,7 @@ impl Default for CountryRules {
 }
 
 impl CountryRules {
-    fn from_ini_section(section: &crate::rules::ini_parser::IniSection) -> Self {
+    pub fn from_ini_section(section: &crate::rules::ini_parser::IniSection) -> Self {
         Self {
             // Filled from the typed Process receipt; neither veteran lists
             // nor earlier Color strings are re-resolved against final catalogs.
@@ -499,7 +485,7 @@ pub struct AnimRef {
 /// `ftol(minutes * 900.0)` under the process's 53-bit chop control word: the
 /// frames of a rules value authored in minutes (the 900.0 is the double at
 /// `0x007E27F8`).
-pub(crate) fn native_minutes_to_frames(minutes: f64) -> i32 {
+pub fn native_minutes_to_frames(minutes: f64) -> i32 {
     use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
     X87::ftol_i32_low_masked(X87::mul(
         X87::load_f64(NativeF64Bits::from_bits(minutes.to_bits())),
@@ -533,7 +519,7 @@ impl Default for SpotlightRules {
     }
 }
 impl SpotlightRules {
-    pub(crate) fn read_pass(&mut self, section: &IniSection) {
+    pub fn read_pass(&mut self, section: &IniSection) {
         self.movement_radius = section.read_int("SpotlightMovementRadius", self.movement_radius);
         self.location_radius = section.read_int("SpotlightLocationRadius", self.location_radius);
         self.speed = section.read_double_bits("SpotlightSpeed", self.speed);
@@ -591,7 +577,7 @@ impl AiIonCannonValues {
 /// Immutable HouseType scalar inputs to SetDifficulty4F6EC0. This projection
 /// keeps name resolution with RuleSet; it is not another mutable country table.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct CountryDifficultyBiases {
+pub struct CountryDifficultyBiases {
     pub firepower: NativeF64Bits,
     pub ground_speed: NativeF64Bits,
     pub air_speed: NativeF64Bits,
@@ -633,11 +619,11 @@ pub struct WeaponHandle(u32);
 
 /// O(1) index into a `RuleSet`'s warheads.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct WarheadHandle(u32);
+pub struct WarheadHandle(u32);
 
 /// O(1) index into a `RuleSet`'s projectiles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct ProjectileHandle(u32);
+pub struct ProjectileHandle(u32);
 
 /// A weapon's `Warhead=` and `Projectile=` types, which gamemd's
 /// WeaponTypeClass holds as pointers (`+0xAC`, `+0xA0`), resolved once by
@@ -645,7 +631,7 @@ pub(crate) struct ProjectileHandle(u32);
 /// per-shot reads skip hashing the names. Derived: never hashed or
 /// serialized.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct WeaponParts {
+pub struct WeaponParts {
     /// The resolving set's serial; 0 for a weapon no set resolved.
     rules_serial: u64,
     warhead: Option<WarheadHandle>,
@@ -679,7 +665,7 @@ pub struct TypeWeapons {
 impl TypeWeapons {
     /// The base or, `elite`, the elite record at `index`.
     #[inline]
-    pub(crate) fn slot(&self, index: usize, elite: bool) -> ResolvedWeapon {
+    pub fn slot(&self, index: usize, elite: bool) -> ResolvedWeapon {
         let slots = if elite { &self.elite } else { &self.base };
         ResolvedWeapon {
             rules_serial: self.rules_serial,
@@ -689,7 +675,7 @@ impl TypeWeapons {
 
     /// `OccupyWeapon=` or, `elite`, `EliteOccupyWeapon=`.
     #[inline]
-    pub(crate) fn occupy(&self, elite: bool) -> ResolvedWeapon {
+    pub fn occupy(&self, elite: bool) -> ResolvedWeapon {
         ResolvedWeapon {
             rules_serial: self.rules_serial,
             handle: self.occupy[usize::from(elite)],
@@ -704,7 +690,7 @@ impl TypeWeapons {
 /// hashing a name ([`RuleSet::object_debris_types`],
 /// [`RuleSet::warhead_debris_types`]). Derived: never hashed or serialized.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ResolvedDebris {
+pub struct ResolvedDebris {
     /// The resolving set's serial; 0 for a list no set resolved.
     rules_serial: u64,
     types: Box<[Option<VoxelAnimTypeId>]>,
@@ -783,7 +769,7 @@ impl<V: Copy> CategoryIndex<V> {
 #[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
 pub struct RuleSet {
     /// All game objects in registry insertion order, indexed by `TypeHandle`.
-    object_list: Vec<ObjectType>,
+    pub object_list: Vec<ObjectType>,
     /// Uppercase type ID → handle. Uppercase keys give O(1) case-insensitive
     /// resolution, matching the engine's case-insensitive find-or-allocate.
     object_index: LookupMap<String, TypeHandle>,
@@ -814,7 +800,7 @@ pub struct RuleSet {
     /// `weapon_types` index). Built once with the set, never changed.
     weapons: LookupMap<String, WeaponHandle>,
     /// The weapons `weapons` indexes, one per key.
-    weapon_types: Vec<WeaponType>,
+    pub weapon_types: Vec<WeaponType>,
     /// Derived from the one processed native Weapon family, in allocation
     /// order. The bool admits only slots whose Weapon/Warhead stored IDs map
     /// unambiguously into the existing name projection. Rebuilt with Rules;
@@ -901,6 +887,10 @@ pub struct RuleSet {
     /// Effective side for each country after `[Sides]` membership and the
     /// per-country `Side=` override have both run.
     country_sides: Vec<Option<SideIdx>>,
+    /// Phobos `[AITargetTypes]`: each key is a comma-separated object-type
+    /// list, indexed by the argument of a Phobos attack script action.
+    /// Empty in a stock rules set, where no Phobos action reads it.
+    ai_target_types: Vec<Vec<String>>,
     /// `[Colors]` scheme entries in declaration order, then the built-in extra
     /// lobby colours that section leaves out
     /// ([`crate::rules::skirmish_colors`]). Source of truth for every
@@ -1112,39 +1102,38 @@ pub struct RuleSet {
     pub(crate) shield_types: crate::rules::phobos_shields::ShieldTypeCatalog,
     /// Phobos `[InsigniaTypes]` catalog.
     #[cfg(feature = "phobos")]
-    pub(crate) insignia_types: crate::rules::insignia_type::InsigniaTypeCatalog,
+    pub insignia_types: crate::rules::insignia_type::InsigniaTypeCatalog,
     /// Phobos `[General]`/`[AudioVisual]` insignia settings.
     #[cfg(feature = "phobos")]
-    pub(crate) phobos_draw_globals: crate::rules::insignia_type::PhobosDrawGlobals,
+    pub phobos_draw_globals: crate::rules::insignia_type::PhobosDrawGlobals,
     /// Phobos shield globals: `[CombatDamage] ShieldApplyArmorMult` and
     /// `[AudioVisual] Shield.ConditionYellow/ConditionRed`.
-    pub(crate) shield_globals: crate::rules::phobos_shields::ShieldGlobals,
+    pub shield_globals: crate::rules::phobos_shields::ShieldGlobals,
     /// Phobos crit defaults: `[CombatDamage] Crit.*` and `[General]
     /// VeteranCritChance`.
     #[cfg(feature = "phobos")]
-    pub(crate) crit_globals: crate::rules::phobos_crit::CritGlobals,
+    pub crit_globals: crate::rules::phobos_crit::CritGlobals,
     /// Phobos Iron Curtain / Force Shield organics, tint and deploy settings.
     #[cfg(feature = "phobos")]
-    pub(crate) invulnerability_globals: crate::rules::invulnerability_rules::InvulnerabilityGlobals,
+    pub invulnerability_globals: crate::rules::invulnerability_rules::InvulnerabilityGlobals,
     /// Phobos `[General]` warhead animation defaults.
     #[cfg(feature = "phobos")]
-    pub(crate) phobos_warhead_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals,
+    pub phobos_warhead_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals,
     /// Phobos `[DigitalDisplayTypes]` catalog, read per Rules pass by the
     /// ordered Process owner. Empty when no game data registers it.
-    pub(crate) digital_display_types: crate::rules::digital_display::DigitalDisplayTypeCatalog,
+    pub digital_display_types: crate::rules::digital_display::DigitalDisplayTypeCatalog,
     /// Phobos DigitalDisplay globals: the four `[AudioVisual]` category
     /// default lists and `DigitalDisplay.Health.FakeAtDisguise`.
-    pub(crate) digital_display_globals: crate::rules::digital_display::DigitalDisplayGlobals,
+    pub digital_display_globals: crate::rules::digital_display::DigitalDisplayGlobals,
     /// Phobos `[AttachEffectTypes]` catalog, retained across Rules passes.
     #[cfg(feature = "phobos")]
-    pub(crate) attach_effect_types: crate::rules::attach_effect::AttachEffectTypeCatalog,
+    pub attach_effect_types: crate::rules::attach_effect::AttachEffectTypeCatalog,
     /// Phobos AttachEffect globals (`[General]`).
     #[cfg(feature = "phobos")]
-    pub(crate) attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
+    pub attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
     /// Phobos placement preview globals (`[AudioVisual] PlacementPreview*`).
     #[cfg(feature = "phobos")]
-    pub(crate) placement_preview_globals:
-        crate::rules::phobos_placement_preview::PlacementPreviewGlobals,
+    pub placement_preview_globals: crate::rules::phobos_placement_preview::PlacementPreviewGlobals,
     /// The player-colour conversion every launcher and loading-screen consumer
     /// reads, and the colours a lobby lists: `[SkirmishColors]` and Phobos
     /// `[General] SkirmishUnlimitedColors=`.
@@ -1178,13 +1167,13 @@ pub struct RuleSet {
     /// ([`Self::c4_delay_frames`], [`Self::c4_flash_frames`]).
     pub c4_delay: f64,
     /// Particle types in registry order. Index = `ParticleTypeId.0`.
-    particle_types: Vec<ParticleType>,
+    pub particle_types: Vec<ParticleType>,
     /// Particle system types in registry order. Index = `ParticleSystemTypeId.0`.
     particle_system_types: Vec<ParticleSystemType>,
     /// Uppercase name → `ParticleSystemTypeId` for case-insensitive lookup.
     particle_system_types_by_name: HashMap<String, ParticleSystemTypeId>,
     /// `[VoxelAnims]` types in registry order. Index = `VoxelAnimTypeId.0`.
-    voxel_anim_types: Vec<VoxelAnimType>,
+    pub voxel_anim_types: Vec<VoxelAnimType>,
     /// Uppercase name → `VoxelAnimTypeId` for case-insensitive lookup.
     voxel_anim_types_by_name: HashMap<String, VoxelAnimTypeId>,
     /// Smudge type registry parsed from `[SmudgeTypes]` and per-name sections.
@@ -1204,7 +1193,7 @@ pub struct RuleSet {
     anim_type_images: Vec<(String, crate::rules::object_image::ObjectImageState)>,
     /// Each AnimType's fixed-ART Type references after the last pass, in the
     /// same registry order; installing ART data hands them to the registry.
-    anim_type_references: Vec<(String, crate::rules::native_processing::AnimTypeReferences)>,
+    pub anim_type_references: Vec<(String, crate::rules::native_processing::AnimTypeReferences)>,
     /// GPU-independent SHP frame counts used by particle timing. Bound once
     /// from the active assets and ART data.
     effect_assets: crate::rules::effect_asset_catalog::EffectAssetCatalog,
@@ -1247,7 +1236,7 @@ pub struct RuleSet {
     /// registry-only hash it is sensitive to scalar value overrides, so it can
     /// gate diagnostic-log/snapshot playback against a mismatched rules set. Lives on
     /// `RuleSet` (in `rules/`) so `sim/` can read it without an app-layer dep.
-    source_ini_hash: u64,
+    pub source_ini_hash: u64,
 }
 
 /// Source for the shared sound binder. Production uses the retained process
@@ -1285,19 +1274,12 @@ impl<'a> SoundReferenceSource<'a> {
 }
 
 #[cfg(all(test, tests_rules_o_z))]
-mod tests;
-
-#[cfg(all(test, tests_rules_o_z))]
 #[path = "map_lighting_tests.rs"]
 mod map_lighting_tests;
 
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "name_lookup_tests.rs"]
 mod name_lookup_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
-#[path = "global_promotion_tests.rs"]
-mod global_promotion_tests;
 
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "ares_script_conversion_tests.rs"]

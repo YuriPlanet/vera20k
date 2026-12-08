@@ -114,8 +114,15 @@ pub(crate) fn render_keyboard_shell<R>(
     } else {
         // Heading and status line are the family statics: their reveals
         // start when the entry slide ends.
+        let heading = strings.text(crate::ui::shell::keyboard::KEYBOARD_PAGE.title_key);
         (!sliding)
-            .then(|| frontend.shell_page_title.paint(now))
+            .then(|| {
+                crate::app::frontend::menu_page_render::paint_shell_page_title(
+                    &mut frontend.shell_page_title,
+                    &heading,
+                    now,
+                )
+            })
             .flatten()
     };
     let layout = crate::app::input::keyboard::sync(

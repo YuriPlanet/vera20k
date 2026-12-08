@@ -291,8 +291,8 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
         &mut sim.map.ice_cracks,
         terrain.clone(),
     );
-    *sim.playfield_bounds = Some(crate::sim::arena_fixture::OPEN_PLAYFIELD);
-    *sim.playfield_size_height = Some(20);
+    sim.playfield_bounds = Some(crate::sim::arena_fixture::OPEN_PLAYFIELD);
+    sim.playfield_size_height = Some(20);
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,

@@ -44,6 +44,7 @@ pub(crate) use speed::apply_speed_crate;
 pub(crate) use effects::{Multiplier, apply_multiplier_crate};
 
 pub(crate) use effects::CrateMultipliers;
+pub use effects::{UPGRADE_KINDS, UpgradeKind};
 pub(crate) use pickup::{crate_pickup_due, pickup_crate};
 pub(crate) use runtime::tick_crate_regeneration;
 pub(crate) use state::CrateSlotUpdates;
@@ -1425,7 +1426,7 @@ pub(crate) mod tests {
     pub(crate) fn sim_with_grid(seed: u64) -> Simulation {
         let mut sim = Simulation::new();
         sim.session.set_seed_for_test(seed);
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
         sim.session.set_map_width_for_test(MAP);
         sim.session.set_map_height_for_test(MAP);
         // Production installs MapClass authority before Post_Map_Init reaches
@@ -1440,8 +1441,8 @@ pub(crate) mod tests {
         }));
         sim.set_playfield_size_height_for_test(Some(20));
         sim.session.game_options_mut_for_test().crates = true;
-        *sim.map.overlay_grid = Some(OverlayGrid::new(MAP, MAP));
-        *sim.map.resolved_terrain = Some(uniform_terrain(false));
+        sim.map.overlay_grid = Some(OverlayGrid::new(MAP, MAP));
+        sim.map.resolved_terrain = Some(uniform_terrain(false));
         sim
     }
 

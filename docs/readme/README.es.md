@@ -145,9 +145,10 @@ Pagos a los colaboradores:
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  VERA20K aparece en HaoJun Yang.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 en VERA20K 0.41</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  VERA20K aparece en HaoJun0823.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 en VERA20K 0.41</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">Guía de descarga e instalación y preguntas frecuentes</a><br clear="all">
 </p>
 
 ## Editores de mapas

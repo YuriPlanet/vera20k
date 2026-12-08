@@ -176,10 +176,25 @@ build before this writer cannot load its saves.
 Layout `0x84A0D500` stores the Phobos AutoDeath and PassengerDeletion state:
 each object's shield and placement history, its AutoDeath and
 PassengerDeletion timers, its pending-death and revert-on-exit flags, each
-House's separate limbo counters, the DigitalDisplay shape history and the
-scenario's registered AutoDeath object ids. A `0x914E4CE9` save converts with
-each of those empty or off, as those games played; its existing objects,
-Houses and projectile fallback Houses keep their saved state.
+House's separate limbo counters, the DigitalDisplay shape history, each anim's
+invoker and invoker House, and the scenario's registered AutoDeath object ids.
+A `0x914E4CE9` save converts with each of those empty or off, as those games
+played; its existing objects, Houses and projectile fallback Houses keep their
+saved state.
+
+Layout `0xE22F31C7` stores the Phobos house force and team Move tuning: each
+House's `OnlyTargetHouseEnemy` override (disabled, forced off or on, or its
+stored random draw) and each team script's `CloseEnough` distance and
+`MoveMissionEndStatus` (0 leader, 1 any member, 2 all members). A `0x84A0D500`
+save converts with the override disabled and the distance unset, so those games
+keep deciding the house force from the team-level `OnlyTargetHouseEnemy=` and
+the distance from `[General] CloseEnough=`, and keep the leader-only arrival
+check. Its existing objects, Houses and team scripts keep their saved state.
+
+Layout `0xECEBF24E` stores VERA's Upgrade Crate Limit: the match option and
+how often each object took each upgrade crate under it. A `0xE22F31C7` save
+converts with the option off, gamemd's own, and no counts, as those games
+played.
 
 Run the menu and compatibility tests with this command.
 

@@ -516,15 +516,13 @@ impl OverlayTypeRegistry {
 
     /// The scenario's `CliffBackImpassability=` byte, which gates the
     /// CliffBack neighbour reads of every RecalcAttributes.
-    pub(crate) fn cliff_back_impassability(&self) -> u8 {
+    pub fn cliff_back_impassability(&self) -> u8 {
         self.cliff_back_impassability
     }
 
     /// The Rock row the early overlay branch of RecalcAttributes writes behind
     /// a cliff, when `CliffBackImpassability=2`.
-    pub(crate) fn cliff_back_rock(
-        &self,
-    ) -> Option<&crate::rules::terrain_rules::LandTypeSemantics> {
+    pub fn cliff_back_rock(&self) -> Option<&crate::rules::terrain_rules::LandTypeSemantics> {
         self.cliff_back_rock.as_ref()
     }
 
@@ -788,12 +786,12 @@ fn parse_land_type(value: &str) -> Option<LandType> {
 }
 
 /// Exact predicate for RecalcAttributes' early overlay-Land branch.
-pub(crate) fn uses_early_recalc_land_branch(flags: &OverlayTypeFlags) -> bool {
+pub fn uses_early_recalc_land_branch(flags: &OverlayTypeFlags) -> bool {
     flags.land == LandType::Wall || flags.land == LandType::Railroad || flags.no_use_tile_land_type
 }
 
 /// Whether RecalcAttributes removes this resource overlay object/index/data.
-pub(crate) fn clears_tiberium_on_slope(flags: &OverlayTypeFlags, slope_type: u8) -> bool {
+pub fn clears_tiberium_on_slope(flags: &OverlayTypeFlags, slope_type: u8) -> bool {
     flags.tiberium && slope_type != 0 && (uses_early_recalc_land_branch(flags) || slope_type >= 5)
 }
 
@@ -802,7 +800,7 @@ pub(crate) fn clears_tiberium_on_slope(flags: &OverlayTypeFlags, slope_type: u8)
 /// The early branch copies overlay Land before it removes a sloped resource,
 /// so that invocation keeps the copied land even though the overlay pointer is
 /// gone. A normal/nonclaiming resource removed on slope 5+ restores tile land.
-pub(crate) fn retained_overlay_land(flags: &OverlayTypeFlags, slope_type: u8) -> Option<LandType> {
+pub fn retained_overlay_land(flags: &OverlayTypeFlags, slope_type: u8) -> Option<LandType> {
     let uses_early_branch = uses_early_recalc_land_branch(flags);
     if clears_tiberium_on_slope(flags, slope_type) && !uses_early_branch {
         return None;

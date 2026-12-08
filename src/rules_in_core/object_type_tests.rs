@@ -1,0 +1,657 @@
+//! Object type reader tests: retail and layered rules.ini reads of object
+//! keys through `ObjectType::from_ini_section` and `RuleSet`.
+
+use crate::rules::ini_parser::IniSection;
+use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
+#[test]
+fn self_heal_gain_type_parses_nullable_and_resolves_class_defaults() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [InfantryTypes]\n0=E1\n1=E2\n\
+         [VehicleTypes]\n0=ORGV\n1=MTNK\n\
+         [AircraftTypes]\n0=ORCA\n\
+         [BuildingTypes]\n0=BUILD\n\
+         [E1]\nStrength=100\nSelfHealGainType=noheal\n\
+         [E2]\nStrength=100\nSelfHealGainType=units\n\
+         [ORGV]\nStrength=200\nOrganic=yes\n\
+         [MTNK]\nStrength=200\nOrganic=no\n\
+         [ORCA]\nStrength=200\n\
+         [BUILD]\nStrength=1000\nFoundation=2x2\nSelfHealGainType=infantry\n",
+    ))
+    .expect("self-heal gain types");
+
+    assert_eq!(rules.object("E1").unwrap().self_heal_gain_type(), None);
+    assert_eq!(
+        rules.object("E2").unwrap().self_heal_gain_type(),
+        Some(crate::rules::object_type::SelfHealGainType::Units)
+    );
+    assert_eq!(
+        rules.object("ORGV").unwrap().self_heal_gain_type(),
+        Some(crate::rules::object_type::SelfHealGainType::Infantry),
+        "Organic=yes vehicle keeps the class default"
+    );
+    assert_eq!(
+        rules.object("MTNK").unwrap().self_heal_gain_type(),
+        Some(crate::rules::object_type::SelfHealGainType::Units)
+    );
+    assert_eq!(rules.object("ORCA").unwrap().self_heal_gain_type(), None);
+    assert_eq!(
+        rules.object("BUILD").unwrap().self_heal_gain_type(),
+        Some(crate::rules::object_type::SelfHealGainType::Infantry),
+        "an explicit arm reaches a class whose default is none"
+    );
+}
+
+#[test]
+fn self_heal_gain_type_nullable_tokens_clear_but_empty_keeps_the_current_value() {
+    use crate::rules::ini_parser::IniSection;
+
+    let section = |value: &str| {
+        let mut section = IniSection::new("MTNK".to_owned());
+        section.set("SelfHealGainType", value);
+        section
+    };
+    let base = Some(crate::rules::object_type::SelfHealGainType::NoHeal);
+
+    assert_eq!(
+        crate::rules::object_type::SelfHealGainType::read_ini(&section("<default>"), base),
+        None,
+        "<default> clears the override"
+    );
+    assert_eq!(
+        crate::rules::object_type::SelfHealGainType::read_ini(&section("none"), base),
+        None,
+        "Phobos Nullable treats none as an unset value"
+    );
+    assert_eq!(
+        crate::rules::object_type::SelfHealGainType::read_ini(&section("<none>"), base),
+        None,
+        "Phobos Nullable treats <none> as an unset value"
+    );
+    assert_eq!(
+        crate::rules::object_type::SelfHealGainType::read_ini(&section(""), base),
+        base,
+        "an empty value is never read by Phobos' INI_EX, so it retains the current value"
+    );
+    assert_eq!(
+        crate::rules::object_type::SelfHealGainType::read_ini(&section("bogus"), base),
+        base,
+        "an unparsed value retains the current value"
+    );
+}
+
+#[test]
+fn half_damage_smoke_location_retains_stock_battle_building_values() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let authored = retail
+        .authored_rules
+        .section("GAREFN")
+        .expect("stock Allied refinery section");
+    assert_eq!(
+        authored.read_coord3("HalfDamageSmokeLocation1", [9, 9, 9]),
+        [0, 0, 0]
+    );
+    assert!(!authored.is_present("HalfDamageSmokeLocation2"));
+
+    let building = retail
+        .rules
+        .object("GAREFN")
+        .expect("stock Allied refinery BuildingType");
+    assert_eq!(
+        building.category,
+        crate::rules::object_type::ObjectCategory::Building
+    );
+    assert_eq!(building.half_damage_smoke_location1, [0, 0, 0]);
+    assert_eq!(building.half_damage_smoke_location2, [0, 0, 0]);
+}
+
+#[test]
+fn half_damage_smoke_location_retains_native_current_values_across_rules_layers() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[BuildingTypes]\n0=HUT\n[VehicleTypes]\n0=HUTVEH\n[HUT]\nHalfDamageSmokeLocation1=11,22,33\n\
+         HalfDamageSmokeLocation2=-4,5,6\n[HUTVEH]\n\
+         HalfDamageSmokeLocation1=91,92,93\nHalfDamageSmokeLocation2=-94,95,96\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[HUT]\nHalfDamageSmokeLocation1=-7,8,9\n"),
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[HUT]\nStrength=100\n"),
+    );
+
+    let rules = RuleSet::from_rules_layers(&layers).expect("production layered rules");
+    let building = rules.object("HUT").expect("registered BuildingType");
+    assert_eq!(building.half_damage_smoke_location1, [-7, 8, 9]);
+    assert_eq!(building.half_damage_smoke_location2, [-4, 5, 6]);
+    let vehicle = rules.object("HUTVEH").expect("registered VehicleType");
+    assert_eq!(
+        vehicle.category,
+        crate::rules::object_type::ObjectCategory::Vehicle
+    );
+    assert_eq!(vehicle.half_damage_smoke_location1, [0; 3]);
+    assert_eq!(vehicle.half_damage_smoke_location2, [0; 3]);
+}
+
+#[test]
+fn invisible_in_game_forces_building_flags_and_retains_them_across_layers() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[BuildingTypes]\n0=HIDDEN\n[VehicleTypes]\n0=VISIBLE\n\
+         [HIDDEN]\nInvisible=no\nInvisibleInGame=yes\nRadarVisible=yes\n\
+         [VISIBLE]\nInvisible=no\nInvisibleInGame=yes\nRadarVisible=yes\n",
+    ));
+    let flags = |layers: &RulesLayerStack, name: &str| {
+        let rules = RuleSet::from_rules_layers(layers).unwrap();
+        let object = rules.object(name).unwrap();
+        (
+            object.invisible_in_game,
+            object.invisible,
+            object.radar_visible,
+        )
+    };
+    assert_eq!(flags(&layers, "HIDDEN"), (true, true, false));
+    assert_eq!(flags(&layers, "VISIBLE"), (true, false, true));
+
+    // Clearing the building-only key does not undo earlier derived writes.
+    // Invalid base-reader values retain those writes as their defaults.
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str(
+            "[HIDDEN]\nInvisibleInGame=no\nInvisible=invalid\nRadarVisible=invalid\n",
+        ),
+    );
+    assert_eq!(flags(&layers, "HIDDEN"), (false, true, false));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[HIDDEN]\nInvisible=no\nRadarVisible=yes\n"),
+    );
+    assert_eq!(flags(&layers, "HIDDEN"), (false, false, true));
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let lamp = retail.rules.object("INGALITE").unwrap();
+    assert!(lamp.invisible_in_game && lamp.invisible);
+    assert!(!lamp.radar_visible);
+}
+
+/// `RevealToAll=` through the production reader on the retail layers.
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn reveal_to_all_reads_the_seven_stock_types() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let mut types: Vec<_> = retail
+        .rules
+        .all_objects()
+        .filter(|object| object.reveal_to_all)
+        .map(|object| object.id.as_str())
+        .collect();
+    types.sort_unstable();
+    assert_eq!(
+        types,
+        [
+            "GACSPH", "GADUMY", "GAWEAT", "NAIRON", "NAMISL", "YAGNTC", "YAPPET"
+        ]
+    );
+}
+
+#[test]
+fn combatant_type_default_and_retained_layer_reads_match_original_execution() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    use std::fmt::Write;
+
+    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/input_oracle/selection_navigation.json",
+    ))
+    .unwrap();
+    let family = &native["combatant_type_histories"];
+    assert_eq!(family["key"], "IsSelectableCombatant");
+    assert_eq!(family["field_offset"], 0xDBC);
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=AUTHORED\n[AUTHORED]\nStrength=100\n",
+    ));
+    assert!(
+        !RuleSet::from_rules_layers(&layers)
+            .unwrap()
+            .object("AUTHORED")
+            .unwrap()
+            .is_selectable_combatant
+    );
+    for constructor in family["constructors"].as_array().unwrap() {
+        assert_eq!(constructor["value_before"], 0xA5);
+        assert_eq!(
+            constructor["value_after"], false,
+            "original {} constructor",
+            constructor["type_id"]
+        );
+    }
+    let mut previous = false;
+    for row in family["authored_history"].as_array().unwrap() {
+        assert_eq!(row["before"].as_bool().unwrap(), previous);
+        let mut text = String::new();
+        for (section, values) in row["sections"].as_object().unwrap() {
+            writeln!(text, "[{section}]").unwrap();
+            for (key, value) in values.as_object().unwrap() {
+                writeln!(text, "{key}={}", value.as_str().unwrap()).unwrap();
+            }
+        }
+        layers.push(RulesLayerKind::Scenario, IniFile::from_str(&text));
+        let rules = RuleSet::from_rules_layers(&layers).expect("native retained-reader history");
+        previous = rules.object("AUTHORED").unwrap().is_selectable_combatant;
+        assert_eq!(
+            previous,
+            row["after"].as_bool().unwrap(),
+            "original {}",
+            row["id"]
+        );
+        for read in row["reads"].as_array().unwrap() {
+            assert_eq!(read["key"], "IsSelectableCombatant");
+            assert_eq!(read["reader"], "0x5295f0");
+        }
+    }
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn combatant_retail_rules_mode_map_reads_match_original_execution() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/input_oracle/selection_navigation.json",
+    ))
+    .unwrap();
+    let rows = native["combatant_type_histories"]["retail_histories"]
+        .as_array()
+        .unwrap();
+    assert_eq!(rows.len(), 8);
+    for row in rows {
+        let name = row["type_id"].as_str().unwrap();
+        assert_eq!(
+            retail.rules.object(name).unwrap().is_selectable_combatant,
+            row["final"].as_bool().unwrap(),
+            "{name}: physical retail startup -> Battle -> XMP03T4 layers",
+        );
+    }
+}
+
+#[test]
+fn flight_level_reader_and_fallback_match_original_executable() {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        raw: Option<String>,
+        general: i32,
+        stored: i32,
+        effective: i32,
+    }
+    let rows: Vec<Row> = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/flight_level.json",
+    ))
+    .unwrap();
+    assert_eq!(rows.len(), 30);
+    for row in rows {
+        let mut ini = IniFile::from_str("[PLANE]\nStrength=100\n");
+        if let Some(raw) = &row.raw {
+            ini.projection_section_mut("PLANE").set("FlightLevel", raw);
+        }
+        let obj = ObjectType::from_ini_section(
+            "PLANE",
+            ini.section("PLANE").unwrap(),
+            ObjectCategory::Aircraft,
+        );
+        assert_eq!(obj.flight_level, row.stored, "{:?}", row.raw);
+        assert_eq!(
+            obj.flight_level(row.general),
+            row.effective,
+            "{:?}",
+            row.raw
+        );
+    }
+}
+
+#[test]
+fn signed_dock_count_is_distinct_from_contact_capacity() {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        initial: i32,
+        raw: Option<String>,
+        count: i32,
+        capacity: u32,
+    }
+    // Executed original ReadInteger call site and separate contact clamp.
+    // Non-constructor defaults test the shared reader, not Rules pass lifetime.
+    let rows: Vec<Row> = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/building_dock_count_rules.json",
+    ))
+    .unwrap();
+    for row in rows {
+        // The native corpus supplies cached INI entries directly. Physical
+        // INI loading drops empty values; preserve the reader boundary here.
+        let mut ini = IniFile::from_str("[PAD]\nStrength=100\n");
+        if let Some(raw) = &row.raw {
+            ini.projection_section_mut("PAD").set("NumberOfDocks", raw);
+        }
+        let section = ini.section("PAD").unwrap();
+        assert_eq!(
+            section.read_int("NumberOfDocks", row.initial),
+            row.count,
+            "initial={} raw={:?}",
+            row.initial,
+            row.raw
+        );
+        let mut object = ObjectType::from_ini_section("PAD", section, ObjectCategory::Building);
+        if row.initial == 1 {
+            assert_eq!(object.number_of_docks, row.count, "{:?}", row.raw);
+        } else {
+            object.number_of_docks = row.count;
+        }
+        // VERA bounds the native capacity (`DOCK_CONTACT_LIMIT`).
+        assert_eq!(
+            object.dock_contact_capacity(),
+            row.capacity.min(DOCK_CONTACT_LIMIT as u32),
+            "{:?}",
+            row.raw
+        );
+    }
+}
+
+use crate::rules::ini_parser::IniFile;
+use crate::rules::object_type::*;
+
+#[test]
+fn firestorm_wall_matches_original_native_reader() {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        raw: Option<String>,
+        output: bool,
+    }
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        firestorm_wall: Vec<Row>,
+    }
+    let fixture: Fixture = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/building_body_rules.json",
+    ))
+    .unwrap();
+    for row in fixture.firestorm_wall {
+        let mut section = IniSection::new("TEST".to_string());
+        if let Some(raw) = &row.raw {
+            section.set("FirestormWall", raw);
+        }
+        let object = ObjectType::from_ini_section("TEST", &section, ObjectCategory::Building);
+        assert_eq!(object.firestorm_wall, row.output, "{:?}", row.raw);
+    }
+}
+
+/// Phobos `UnitTypeExt`'s three `OreGathering.*` vectors through the
+/// production layered reader: an absent key retains the whole list, a
+/// present one replaces it, and an `Anims=` token the AnimType array lacks
+/// drops out instead of holding a null slot.
+#[test]
+#[cfg(feature = "phobos")]
+fn ore_gathering_lists_replace_retain_and_drop_unknown_anims() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let base = IniFile::from_str(
+        "[VehicleTypes]\n0=HARV\n[Animations]\n0=GATHA\n\
+         [HARV]\nHarvester=yes\nOreGathering.Anims=GATHA,NOPE,GATHB\n\
+         OreGathering.Tiberiums=0,1\nOreGathering.FramesPerDir=10,20\n",
+    );
+    let rules = RuleSet::from_rules_layers(&RulesLayerStack::new(base))
+        .expect("authored phobos gather lists");
+    let gathering = rules.object("HARV").expect("HARV").ore_gathering();
+    assert_eq!(gathering.anims, ["GATHA"], "the unknown token drops out");
+    assert_eq!(gathering.tiberiums, [0, 1]);
+    assert_eq!(gathering.frames_per_dir, [10, 20]);
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=HARV\n[Animations]\n0=GATHA\n\
+         [HARV]\nHarvester=yes\nOreGathering.Anims=GATHA\n\
+         OreGathering.Tiberiums=0,1\nOreGathering.FramesPerDir=10,20\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[HARV]\nOreGathering.Tiberiums=2\n"),
+    );
+    let rules = RuleSet::from_rules_layers(&layers).expect("layered phobos gather lists");
+    let gathering = rules.object("HARV").expect("HARV").ore_gathering();
+    assert_eq!(gathering.tiberiums, [2], "the named list replaces");
+    assert_eq!(gathering.frames_per_dir, [10, 20], "the others retain");
+
+    let stock = RuleSet::from_rules_layers(&RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=HARV\n[HARV]\nHarvester=yes\n",
+    )))
+    .expect("stock harvester rules");
+    assert_eq!(
+        stock.object("HARV").expect("HARV").ore_gathering(),
+        &crate::rules::object_type::PhobosOreGathering::default(),
+        "a type authoring none keeps every empty list"
+    );
+}
+
+#[test]
+fn weapon_count_stops_at_the_vera_bound() {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=GUN\n[GUN]\nTurretCount=1\nWeaponCount=5000\nWeapon1=AG1\n",
+    ))
+    .unwrap();
+    let gun = rules.object("GUN").unwrap();
+    assert_eq!(gun.weapon_count, WEAPON_COUNT_LIMIT);
+    assert_eq!(gun.weapon_list[0].as_deref(), Some("AG1"));
+}
+
+#[test]
+fn retail_mtnk_and_e1_sizes_read_through_battle_layers() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+
+    assert_eq!(retail.rules.object("MTNK").unwrap().size, 3.0);
+    assert_eq!(retail.rules.object("E1").unwrap().size, 1.0);
+}
+
+#[test]
+fn original_eight_refinery_smoke_frames_scalar_rows() {
+    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/refinery_smoke.json",
+    ))
+    .unwrap();
+    let rows = corpus["frames_parser"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    for row in rows {
+        // Feed the original ReadInt boundary directly. A physical empty
+        // INI value is removed earlier by the separate lexical loader.
+        let mut section = IniSection::new("B".to_owned());
+        if let Some(raw) = row["raw"].as_str() {
+            section.set("RefinerySmokeFrames", raw);
+        }
+        let object = ObjectType::from_ini_section("B", &section, ObjectCategory::Building);
+        assert_eq!(
+            object.refinery_smoke_frames,
+            row["output"].as_i64().unwrap() as i32,
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn turret_spins_reads_constructor_default_and_rule_layer_overrides() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=DISK\n[DISK]\nTurret=yes\n",
+    ));
+    assert!(
+        !RuleSet::from_rules_layers(&layers)
+            .unwrap()
+            .object("DISK")
+            .unwrap()
+            .turret_spins
+    );
+
+    for (kind, patch, expected) in [
+        (RulesLayerKind::LangRule, "TurretSpins=yes", true),
+        (RulesLayerKind::GameMode, "TurretSpins=malformed", true),
+        (RulesLayerKind::Scenario, "TurretSpins=no", false),
+        (RulesLayerKind::Scenario, "TurretSpins=yes", true),
+    ] {
+        layers.push(kind, IniFile::from_str(&format!("[DISK]\n{patch}\n")));
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+        assert_eq!(
+            rules.object("DISK").unwrap().turret_spins,
+            expected,
+            "{patch}"
+        );
+    }
+}
+
+/// The production rules reader on the stock battle source stack. DISK is
+/// the authored `TurretSpins=yes` type; an ordinary tank remains the
+/// default-false control.
+#[test]
+fn retail_flying_disk_turret_spins_reads_from_battle_rules_layers() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    assert!(retail.rules.object("DISK").unwrap().turret_spins);
+    assert!(!retail.rules.object("MTNK").unwrap().turret_spins);
+}
+
+#[test]
+fn techno_category_retains_stock_battle_values() {
+    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+
+    assert_eq!(
+        battle.rules.object("E1").expect("stock E1").techno_category,
+        TechnoTypeCategory::Soldier
+    );
+    assert_eq!(
+        battle
+            .rules
+            .object("MTNK")
+            .expect("stock MTNK")
+            .techno_category,
+        TechnoTypeCategory::ArmoredFightingVehicle
+    );
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn techno_category_uses_native_names_and_current_default_per_pass() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let mut layers = RulesLayerStack::new((*battle.authored_rules).clone());
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[E1]\nCategory=Armored Fighting Vehicle\n[MTNK]\nCategory=AFV\n"),
+    );
+    let named = RuleSet::from_rules_layers(&layers).expect("production Category pass");
+    assert_eq!(
+        named.object("E1").expect("registered E1").techno_category,
+        TechnoTypeCategory::ArmoredFightingVehicle
+    );
+    assert_eq!(
+        named
+            .object("MTNK")
+            .expect("registered MTNK")
+            .techno_category,
+        TechnoTypeCategory::ArmoredFightingVehicle
+    );
+
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[E1]\nCost=1\n[MTNK]\nCategory=not-a-native-category\n"),
+    );
+    let missing_and_unknown =
+        RuleSet::from_rules_layers(&layers).expect("production Category boundaries");
+    assert_eq!(
+        missing_and_unknown
+            .object("E1")
+            .expect("registered E1")
+            .techno_category,
+        TechnoTypeCategory::ArmoredFightingVehicle
+    );
+    assert_eq!(
+        missing_and_unknown
+            .object("MTNK")
+            .expect("registered MTNK")
+            .techno_category,
+        TechnoTypeCategory::Unknown
+    );
+
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[E1]\nCategory=not-a-native-category\n[MTNK]\nCost=1\n"),
+    );
+    let unknown = RuleSet::from_rules_layers(&layers).expect("production layered Category");
+    assert_eq!(
+        unknown.object("E1").expect("registered E1").techno_category,
+        TechnoTypeCategory::Unknown
+    );
+    assert_eq!(
+        unknown
+            .object("MTNK")
+            .expect("registered MTNK")
+            .techno_category,
+        TechnoTypeCategory::Unknown
+    );
+}
+
+#[test]
+fn health_bar_switches_bind_and_open_the_phobos_switch() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n",
+    ))
+    .expect("stock object");
+    let stock = stock.object("TEST").expect("stock TEST");
+    assert!(!stock.health_bar_permanent());
+    assert!(!stock.health_bar_hide());
+    assert!(!stock.health_bar_hide_pips());
+    assert!(!stock.health_bar_permanent_pip_scale());
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n\
+         HealthBar.Permanent=yes\nHealthBar.Hide=yes\n\
+         HealthBar.HidePips=yes\nHealthBar.Permanent.PipScale=yes\n",
+    ))
+    .expect("health bar switches");
+    assert!(rules.phobos(), "a HealthBar key opens the runtime switch");
+    let object = rules.object("TEST").expect("TEST");
+    assert!(object.health_bar_permanent());
+    assert!(object.health_bar_hide());
+    assert!(object.health_bar_hide_pips());
+    assert!(object.health_bar_permanent_pip_scale());
+}

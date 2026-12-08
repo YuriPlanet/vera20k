@@ -272,6 +272,45 @@ impl TouchMouseMapper {
         self.suppress_tap = false;
     }
 
+    /// Whether `id` is currently tracked as a down finger.
+    #[cfg_attr(
+        not(any(
+            all(test, tests_app_input_d_z),
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
+    pub(crate) fn tracks_finger(&self, id: u64) -> bool {
+        self.finger_tracked(id)
+    }
+
+    /// Number of currently tracked fingers (0..=2).
+    #[cfg_attr(
+        not(any(
+            all(test, tests_app_input_d_z),
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
+    pub(crate) fn tracked_count(&self) -> usize {
+        self.tracked()
+    }
+
+    /// Whether a single-finger drag gesture is active (past the drag threshold).
+    #[cfg_attr(
+        not(any(
+            all(test, tests_app_input_d_z),
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
+    pub(crate) fn drag_active(&self) -> bool {
+        matches!(self.gesture, Gesture::Drag)
+    }
+
     /// Whether a two-finger pan owns the camera right now. The app inhibits
     /// edge auto-scroll while it does, standing in for the tactical capture
     /// native's right-drag pan holds.
@@ -891,6 +930,45 @@ mod tests {
             1.0,
         ));
         assert_eq!(upgrade, vec!["move".to_owned(), "Pressed Left".to_owned()]);
+    }
+
+    #[test]
+    fn finger_tracking_and_drag_queries_follow_the_gesture_lifecycle() {
+        let mut mapper = TouchMouseMapper::new();
+        let now = Instant::now();
+        assert_eq!(mapper.tracked_count(), 0);
+        assert!(!mapper.tracks_finger(1));
+        assert!(!mapper.drag_active());
+
+        let _ = mapper.translate(&touch(1, TouchPhase::Started, 40.0, 40.0), now, true, 1.0);
+        assert_eq!(mapper.tracked_count(), 1);
+        assert!(mapper.tracks_finger(1));
+        assert!(!mapper.drag_active());
+
+        // Passing the drag threshold activates drag while keeping finger 1 tracked.
+        let _ = mapper.translate(
+            &touch(1, TouchPhase::Moved, 40.0 + STEP, 40.0),
+            now,
+            true,
+            1.0,
+        );
+        assert_eq!(mapper.tracked_count(), 1);
+        assert!(mapper.tracks_finger(1));
+        assert!(mapper.drag_active());
+
+        // A second finger transitions to pan (no longer a single-finger drag)
+        // while keeping both fingers tracked.
+        let _ = mapper.translate(&touch(2, TouchPhase::Started, 200.0, 200.0), now, true, 1.0);
+        assert_eq!(mapper.tracked_count(), 2);
+        assert!(mapper.tracks_finger(1));
+        assert!(mapper.tracks_finger(2));
+        assert!(!mapper.drag_active());
+
+        // Lifting finger 1 removes only finger 1.
+        let _ = mapper.translate(&touch(1, TouchPhase::Ended, 40.0 + STEP, 40.0), now, true, 1.0);
+        assert_eq!(mapper.tracked_count(), 1);
+        assert!(!mapper.tracks_finger(1));
+        assert!(mapper.tracks_finger(2));
     }
 
     // --- reset and the edge-scroll gate ----------------------------------

@@ -70,7 +70,7 @@ impl Default for GunnerTurrets {
 }
 
 impl GunnerTurrets {
-    pub(crate) fn apply_pass(
+    pub fn apply_pass(
         &mut self,
         id: &str,
         section: &IniSection,
@@ -211,11 +211,3 @@ impl std::hash::Hash for GunnerTurrets {
         }
     }
 }
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "gunner_turret_rules_tests.rs"]
-mod tests;
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "ares_gunner_tests.rs"]
-mod extended_tests;

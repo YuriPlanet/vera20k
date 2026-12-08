@@ -36,23 +36,23 @@ use crate::util::fixed_math::SimFixed;
 
 /// Phobos `GameStrings::Radiation`: the default type every weapon binds and
 /// the section the vanilla `[Radiation]` keys also name.
-pub(crate) const DEFAULT_RADIATION_TYPE: &str = "Radiation";
+pub const DEFAULT_RADIATION_TYPE: &str = "Radiation";
 
 /// The reserved `WarheadType` VERA registers for Phobos `FindOrAllocate`
 /// answers to unknown `RadSiteWarhead=` names. Its empty section gives the
 /// constructor defaults (`Damage=0`), so a typo neither drops the site's
 /// damage nor inherits the real `[Radiation]` warhead.
-pub(crate) const DEFAULT_RADIATION_WARHEAD_ID: &str = "<RadiationDefault>";
+pub const DEFAULT_RADIATION_WARHEAD_ID: &str = "<RadiationDefault>";
 
 /// `Enumerable` stores `Name[32]` with `_TRUNCATE`, so the payload is 31
 /// bytes (`RadTypeClass` shares `Utilities/TemplateDef.h`'s readers).
-pub(crate) const NAME_PAYLOAD_BYTES: usize = 0x1F;
+pub const NAME_PAYLOAD_BYTES: usize = 0x1F;
 
 /// One `[RadiationTypes]` entry. Every field is `Nullable` in native terms:
 /// `None` falls back to the global value at effective resolution, so a later
 /// Rules pass that omits a key retains the earlier pass's read.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RadiationType {
+pub struct RadiationType {
     name: String,
     duration_multiple: Option<i32>,
     application_delay: Option<i32>,
@@ -80,7 +80,7 @@ impl RadiationType {
         }
     }
 
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.name
     }
 }
@@ -115,28 +115,28 @@ impl std::hash::Hash for RadiationType {
 /// globals, exactly as `RadTypeClass`'s `Get*` accessors resolve them.
 /// `site_warhead` borrows the owning rules so hot paths allocate nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct EffectiveRadiation<'a> {
-    pub(crate) duration_multiple: i32,
+pub struct EffectiveRadiation<'a> {
+    pub duration_multiple: i32,
     /// 0 disables damage to feet when `UseGlobalRadApplicationDelay` is off
     /// (native `delay == 0` skips the site); the global clamp to >= 1 keeps
     /// the shared modulo well-defined.
-    pub(crate) application_delay: i32,
-    pub(crate) application_delay_building: i32,
-    pub(crate) building_damage_max_count: i32,
-    pub(crate) level_max: i32,
-    pub(crate) level_delay: i32,
-    pub(crate) light_delay: i32,
-    pub(crate) level_factor: f64,
-    pub(crate) light_factor: SimFixed,
-    pub(crate) tint_factor: SimFixed,
-    pub(crate) color: (u8, u8, u8),
+    pub application_delay: i32,
+    pub application_delay_building: i32,
+    pub building_damage_max_count: i32,
+    pub level_max: i32,
+    pub level_delay: i32,
+    pub light_delay: i32,
+    pub level_factor: f64,
+    pub light_factor: SimFixed,
+    pub tint_factor: SimFixed,
+    pub color: (u8, u8, u8),
     /// Empty when no warhead is bound: the damage path skips the type
     /// entirely, as native `!GetWarhead()` does.
-    pub(crate) site_warhead: &'a str,
-    pub(crate) site_warhead_detonate: bool,
-    pub(crate) site_warhead_detonate_full: bool,
-    pub(crate) has_owner: bool,
-    pub(crate) has_invoker: bool,
+    pub site_warhead: &'a str,
+    pub site_warhead_detonate: bool,
+    pub site_warhead_detonate_full: bool,
+    pub has_owner: bool,
+    pub has_invoker: bool,
 }
 
 impl EffectiveRadiation<'_> {
@@ -168,7 +168,7 @@ impl EffectiveRadiation<'_> {
 /// registry owns this value; `RuleSet` borrows its projection and the
 /// simulation resolves sites against it.
 #[derive(Debug, Clone, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RadiationTypeCatalog {
+pub struct RadiationTypeCatalog {
     types: Vec<RadiationType>,
 }
 
@@ -186,7 +186,7 @@ impl RadiationTypeCatalog {
         }
     }
 
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
 
@@ -194,7 +194,7 @@ impl RadiationTypeCatalog {
     /// stored `Name[32]` is what `Enumerable::Find` compares, so a full
     /// `RadType=` spelling is truncated for the lookup but still kept full on
     /// the weapon and the site identity.
-    pub(crate) fn entry(&self, name: &str) -> Option<&RadiationType> {
+    pub fn entry(&self, name: &str) -> Option<&RadiationType> {
         let lookup = truncate_native_bytes(name, NAME_PAYLOAD_BYTES);
         self.types
             .iter()
@@ -219,7 +219,7 @@ impl RadiationTypeCatalog {
     /// entirely from the globals; an unlisted name falls back to the default
     /// `Radiation` entry, whose section is the same `[Radiation]` source as
     /// those globals.
-    pub(crate) fn effective<'a>(
+    pub fn effective<'a>(
         &'a self,
         rules: &'a RadiationRules,
         name: Option<&str>,
@@ -281,7 +281,7 @@ impl RadiationTypeCatalog {
     /// turns the Phobos switch on for this game. Stock `[Radiation]` keys are
     /// also read by the stock projection, so they remain stock keys and do
     /// not open the switch by themselves.
-    pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
+    pub fn apply_pass(&mut self, pass: &IniFile) {
         phobos_read(|| self.apply_pass_inner(pass));
     }
 
@@ -406,7 +406,7 @@ impl RadiationTypeCatalog {
 /// Resolve one site's effective radiation values. A Phobos game resolves the
 /// bound catalog entry; a game with the switch off, or a catalog without the
 /// bound entry, resolves the globals.
-pub(crate) fn effective_radiation<'a>(
+pub fn effective_radiation<'a>(
     rules: &'a crate::rules::ruleset::RuleSet,
     rad_type: Option<&str>,
 ) -> EffectiveRadiation<'a> {

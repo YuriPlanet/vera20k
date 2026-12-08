@@ -19,7 +19,9 @@ mod sidebar_view;
 use crate::sim::production::ProductionCategory;
 
 pub use frame::{BOTTOM_STRIP_HEIGHT_PX, Edge, PanelPlaces, SidebarFrame};
-pub use layout_spec::{ArtKey, PartKind, SidebarChromeLayoutSpec, SidebarPart, SidebarTheme};
+pub use layout_spec::{
+    ArtKey, PartKind, SidebarChromeLayoutSpec, SidebarPart, SidebarTheme, six_tab_spans,
+};
 pub use power_bar_anim::PowerBarAnimState;
 pub use sidebar_view::ArmedSidebarEntry;
 pub use sidebar_view::append_added_grids;
@@ -30,7 +32,9 @@ pub use sidebar_view::append_added_grids;
 pub use sidebar_view::strip_items;
 pub use sidebar_view::apply_observer_strip;
 pub use sidebar_view::build_sidebar_view_with_spec;
-pub use sidebar_view::{CameoFactoryStatus, ObjectCameoDrawInputs, draw_object_cameo};
+pub use sidebar_view::{
+    CameoFactoryStatus, ObjectCameoDrawInputs, draw_object_cameo, six_tab_unit_counts,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -66,6 +70,10 @@ pub enum SidebarTab {
     Defense,
     Infantry,
     Vehicle,
+    /// Experimental 6-tab mode: Aircraft split out of the Vehicle strip.
+    Aircraft,
+    /// Experimental 6-tab mode: Naval vessels split out of the Vehicle strip.
+    Naval,
 }
 
 impl SidebarTab {
@@ -83,8 +91,48 @@ impl SidebarTab {
         }
     }
 
+    /// Map a production category to its sidebar tab, honoring 6-tab mode when
+    /// enabled (Aircraft -> Aircraft, Ship -> Naval; Kirov stays in Vehicle
+    /// because its `ProductionCategory` is `Vehicle`).
+    pub fn for_category_in_mode(category: ProductionCategory, six_tabs: bool) -> Self {
+        if !six_tabs {
+            return Self::for_category(category);
+        }
+        match category {
+            ProductionCategory::Building => Self::Building,
+            ProductionCategory::Defense => Self::Defense,
+            ProductionCategory::Infantry => Self::Infantry,
+            ProductionCategory::Vehicle => Self::Vehicle,
+            ProductionCategory::Aircraft => Self::Aircraft,
+            ProductionCategory::Ship => Self::Naval,
+        }
+    }
+
+    /// The four native strips (save/replay and stock 4-tab order).
     pub fn all() -> [Self; 4] {
         [Self::Building, Self::Defense, Self::Infantry, Self::Vehicle]
+    }
+
+    /// All six tabs in single-row experimental 6-tab mode.
+    pub fn all_six() -> [Self; 6] {
+        [
+            Self::Building,
+            Self::Defense,
+            Self::Infantry,
+            Self::Vehicle,
+            Self::Aircraft,
+            Self::Naval,
+        ]
+    }
+
+    /// Normalize a tab to the active mode: toggling 6-tab mode off maps
+    /// Aircraft/Naval seamlessly back to Vehicle.
+    pub fn normalize(self, six_tabs: bool) -> Self {
+        if !six_tabs && matches!(self, Self::Aircraft | Self::Naval) {
+            Self::Vehicle
+        } else {
+            self
+        }
     }
 
     pub fn category(self) -> ProductionCategory {
@@ -93,6 +141,8 @@ impl SidebarTab {
             Self::Defense => ProductionCategory::Defense,
             Self::Infantry => ProductionCategory::Infantry,
             Self::Vehicle => ProductionCategory::Vehicle,
+            Self::Aircraft => ProductionCategory::Aircraft,
+            Self::Naval => ProductionCategory::Ship,
         }
     }
 
@@ -106,16 +156,31 @@ impl SidebarTab {
             Self::Defense => "Def",
             Self::Infantry => "Inf",
             Self::Vehicle => "Veh",
+            Self::Aircraft => "Air",
+            Self::Naval => "Nav",
         }
     }
 
-    /// Index into tab00..tab03 SHP array.
+    /// Tab button index: 0..=3 in stock mode, 0..=5 in 6-tab mode.
     pub fn tab_index(self) -> usize {
         match self {
             Self::Building => 0,
             Self::Defense => 1,
             Self::Infantry => 2,
             Self::Vehicle => 3,
+            Self::Aircraft => 4,
+            Self::Naval => 5,
+        }
+    }
+
+    /// Underlying native `CameoStrips` index (`0..=3`): Vehicle, Aircraft and
+    /// Naval all project from native Strip 3 so saves/order stay intact.
+    pub fn strip_index(self) -> usize {
+        match self {
+            Self::Building => 0,
+            Self::Defense => 1,
+            Self::Infantry => 2,
+            Self::Vehicle | Self::Aircraft | Self::Naval => 3,
         }
     }
 }

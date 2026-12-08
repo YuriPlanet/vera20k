@@ -391,7 +391,7 @@ mod tests {
         sim.session.set_tiberium_grows_flag_for_test(true);
         sim.session.set_tiberium_spreads_flag_for_test(true);
 
-        *sim.map.overlay_grid = Some(grid);
+        sim.map.overlay_grid = Some(grid);
         let receipt = finish_generated_ore(
             &sim.substrate.occupancy,
             &sim.terrain_objects,

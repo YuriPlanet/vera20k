@@ -187,7 +187,7 @@ impl CombatDamageDefaults {
         self.flame_damage = name;
     }
 
-    pub(crate) fn flame_damage(&self) -> Option<&str> {
+    pub fn flame_damage(&self) -> Option<&str> {
         self.flame_damage.as_deref()
     }
 
@@ -195,7 +195,7 @@ impl CombatDamageDefaults {
         self.flame_damage2 = name;
     }
 
-    pub(crate) fn flame_damage2(&self) -> Option<&str> {
+    pub fn flame_damage2(&self) -> Option<&str> {
         self.flame_damage2.as_deref()
     }
 

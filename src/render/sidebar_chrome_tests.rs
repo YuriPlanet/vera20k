@@ -458,3 +458,87 @@ fn fourth_side_gets_its_sidebar_without_ares() {
     assert_eq!(super::ares_sidebar_config(&rules, 3), Some((1, false)));
     assert_eq!(super::ares_sidebar_config(&rules, 0), None);
 }
+
+#[test]
+fn chrome_shelves_stay_within_8192_when_vertical_strip_would_overflow() {
+    // Representative mix of 157 sidebar chrome pieces (including large panels
+    // and 31 synthesized 6-tab entries) whose 1-column sum exceeds 8192 px.
+    let mut sizes = Vec::new();
+    sizes.extend(std::iter::repeat_n((856, 96), 8));
+    sizes.extend(std::iter::repeat_n((168, 420), 6));
+    sizes.extend(std::iter::repeat_n((168, 84), 40));
+    sizes.extend(std::iter::repeat_n((60, 48), 72));
+    sizes.extend(std::iter::repeat_n((29, 24), 30));
+    sizes.push((168, 420));
+    let single_column_h: u32 = sizes.iter().map(|&(_, h)| h + super::CHROME_PADDING).sum();
+    assert!(
+        single_column_h > 8192,
+        "fixture must overflow 1-column 8192"
+    );
+
+    let (shelf_cap, width, height) = super::plan_chrome_shelves(&sizes, 8192);
+    assert_eq!(shelf_cap, 2048);
+    assert!(width <= 2048, "width {width} exceeded 2048 shelf cap");
+    assert!(height <= 8192, "height {height} exceeded 8192 GPU limit");
+
+    let mut cursor = super::ChromeShelfCursor::new(shelf_cap);
+    let mut rects = Vec::with_capacity(sizes.len());
+    for &(w, h) in &sizes {
+        let (x, y) = cursor.place(w, h);
+        assert!(x + w <= width && y + h <= height);
+        rects.push((x, y, w, h));
+    }
+    for i in 0..rects.len() {
+        let (x1, y1, w1, h1) = rects[i];
+        for &(x2, y2, w2, h2) in &rects[i + 1..] {
+            let separated = x1 + w1 + super::CHROME_PADDING <= x2
+                || x2 + w2 + super::CHROME_PADDING <= x1
+                || y1 + h1 + super::CHROME_PADDING <= y2
+                || y2 + h2 + super::CHROME_PADDING <= y1;
+            assert!(separated, "rects overlapped or lacked padding");
+        }
+    }
+}
+
+#[test]
+fn chrome_shelves_widen_to_max_dim_when_2048_shelf_overflows() {
+    let sizes = vec![(512, 400); 48];
+    let (shelf_cap, width, height) = super::plan_chrome_shelves(&sizes, 4096);
+    assert_eq!(shelf_cap, 4096);
+    assert!(width <= 4096);
+    assert!(height <= 4096);
+}
+
+#[test]
+fn blit_entry_at_writes_pixels_and_round_trips_uv_origin() {
+    let left = super::RenderedChromeEntry {
+        rgba: vec![
+            10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255,
+        ],
+        indices: vec![0; 4],
+        width: 2,
+        height: 2,
+    };
+    let right = super::RenderedChromeEntry {
+        rgba: vec![201, 202, 203, 255, 204, 205, 206, 255],
+        indices: vec![0; 2],
+        width: 2,
+        height: 1,
+    };
+    let (shelf_cap, atlas_w, atlas_h) = super::plan_chrome_shelves(&[(2, 2), (2, 1)], 8192);
+    let mut rgba = vec![0u8; (atlas_w * atlas_h * 4) as usize];
+    let mut cursor = super::ChromeShelfCursor::new(shelf_cap);
+    let (lx, ly) = cursor.place(left.width, left.height);
+    let (rx, ry) = cursor.place(right.width, right.height);
+    assert_eq!((lx, ly), (0, 0));
+    assert_eq!((rx, ry), (2 + super::CHROME_PADDING, 0));
+
+    let e_left = super::blit_entry_at(&mut rgba, atlas_w, atlas_h, lx, ly, &left);
+    let e_right = super::blit_entry_at(&mut rgba, atlas_w, atlas_h, rx, ry, &right);
+    assert_eq!((e_left.uv_origin[0] * atlas_w as f32).round() as u32, lx);
+    assert_eq!((e_left.uv_origin[1] * atlas_h as f32).round() as u32, ly);
+    assert_eq!((e_right.uv_origin[0] * atlas_w as f32).round() as u32, rx);
+    assert_eq!((e_right.uv_origin[1] * atlas_h as f32).round() as u32, ry);
+    let right_off = ((ry * atlas_w + rx) * 4) as usize;
+    assert_eq!(&rgba[right_off..right_off + 8], &right.rgba[..]);
+}

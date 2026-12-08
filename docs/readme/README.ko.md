@@ -126,9 +126,10 @@ VERA20K는 기본적으로 유리의 복수 원작의 규칙을 사용합니다.
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  VERA20K가 HaoJun Yang에서 소개되었습니다.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">VERA20K 0.41의 Red Alert 2</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  VERA20K가 HaoJun0823에서 소개되었습니다.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">VERA20K 0.41의 Red Alert 2</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">다운로드 및 설치 가이드와 FAQ</a><br clear="all">
 </p>
 
 ## 맵 편집기

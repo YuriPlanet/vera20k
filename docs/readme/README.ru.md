@@ -143,9 +143,10 @@ Phobos пока недоступны в игре: их ещё предстоит
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  Канал HaoJun Yang показал VERA20K.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 в VERA20K 0.41</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  Канал HaoJun0823 показал VERA20K.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 в VERA20K 0.41</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">Руководство по скачиванию и установке, а также FAQ</a><br clear="all">
 </p>
 
 ## Редакторы карт

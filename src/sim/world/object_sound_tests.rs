@@ -41,7 +41,7 @@ fn sim_with_actions(count: usize, action: &str) -> (Simulation, crate::map::map_
     );
     let map = crate::map::map_file::MapFile::from_bytes(text.as_bytes()).unwrap();
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_clear_cell,
@@ -242,9 +242,9 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         .into_parts()
         .0;
     let mut sim = Simulation::new();
-    *sim.playfield_bounds =
+    sim.playfield_bounds =
         Some(crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8));
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_clear_cell,
@@ -308,7 +308,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     let processed = crate::util::save_codec::deserialize(&saved).unwrap();
     let loaded_rules = owner.project_saved_scenario_rules(&processed).unwrap();
     // The app restores the resolved map separately from retained save state.
-    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
+    restored.map.resolved_terrain = sim.map.resolved_terrain.clone();
     assert!(rebuild_dynamic_navigation(
         restored.playfield_bounds(),
         &restored.substrate.entities,

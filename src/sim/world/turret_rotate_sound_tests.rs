@@ -412,7 +412,7 @@ struct TurretBoundary {
 impl SoundBoundary for TurretBoundary {
     fn consume(&mut self, sim: ClientWorld<'_>, _rules: &RuleSet, events: &[SimSoundEvent]) {
         assert_eq!(
-            sim.entities().get(self.id).unwrap().mission.ai_counter(),
+            sim.entities().mission_ai_counter(self.id).unwrap(),
             self.ai_counter
         );
         let owner = turret_rotate_sound_owner(self.id);
@@ -455,7 +455,7 @@ fn voice_precedes_turret_controls_and_each_control_reaches_its_native_boundary()
         delivered: Cell::new(0),
         batches: RefCell::default(),
         id,
-        ai_counter: sim.substrate.entities.get(id).unwrap().mission.ai_counter(),
+        ai_counter: sim.substrate.entities.mission_ai_counter(id).unwrap(),
     };
     let effects = FrameEffects::for_sound(&mut boundary);
     sim.object_ai_visit_one_with_effects(
@@ -476,7 +476,7 @@ fn voice_precedes_turret_controls_and_each_control_reaches_its_native_boundary()
     boundary.delivered.set(0);
     boundary.batches.borrow_mut().clear();
     let mut release = TurretBoundary {
-        ai_counter: sim.substrate.entities.get(id).unwrap().mission.ai_counter(),
+        ai_counter: sim.substrate.entities.mission_ai_counter(id).unwrap(),
         ..boundary
     };
     sim.uninit_with_context(
@@ -552,7 +552,7 @@ fn turret_rotate_sound_matches_native_control_corpus() {
                 delivered: Cell::new(0),
                 batches: RefCell::default(),
                 id,
-                ai_counter: sim.substrate.entities.get(id).unwrap().mission.ai_counter(),
+                ai_counter: sim.substrate.entities.mission_ai_counter(id).unwrap(),
             };
             visit_turret_rotate_sound(
                 &mut sim.substrate.entities,

@@ -51,7 +51,7 @@ impl ColorAddTable {
     /// actual table to preserve memory safety. Stock has 14 entries. Consumed
     /// original controls, including entry 17 overwriting LaserTargetColor:
     /// tools/berserk_color.json.
-    pub(crate) fn apply_pass(&mut self, ini: &IniFile) {
+    pub fn apply_pass(&mut self, ini: &IniFile) {
         let Some(section) = ini.section("ColorAdd") else {
             return;
         };
@@ -130,23 +130,23 @@ impl ColorAddSelectors {
     /// AudioVisual66B818..66B891 reads exact-case keys in this order with
     /// each retained field as its ReadInt5276D0 default; there is no clamp.
     /// Original constructor/reader controls: tools/berserk_color.json.
-    pub(crate) fn read_pass(&mut self, section: &IniSection) {
+    pub fn read_pass(&mut self, section: &IniSection) {
         self.laser_target_color = section.read_int("LaserTargetColor", self.laser_target_color);
         self.iron_curtain_color = section.read_int("IronCurtainColor", self.iron_curtain_color);
         self.berserk_color = section.read_int("BerserkColor", self.berserk_color);
         self.force_shield_color = section.read_int("ForceShieldColor", self.force_shield_color);
     }
 
-    pub(crate) fn laser_target_color(self) -> i32 {
+    pub fn laser_target_color(self) -> i32 {
         self.laser_target_color
     }
-    pub(crate) fn iron_curtain_color(self) -> i32 {
+    pub fn iron_curtain_color(self) -> i32 {
         self.iron_curtain_color
     }
-    pub(crate) fn berserk_color(self) -> i32 {
+    pub fn berserk_color(self) -> i32 {
         self.berserk_color
     }
-    pub(crate) fn force_shield_color(self) -> i32 {
+    pub fn force_shield_color(self) -> i32 {
         self.force_shield_color
     }
 }

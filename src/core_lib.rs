@@ -35,27 +35,37 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
 compile_error!("browser builds require --features wasm");
 
-// Asset parsers — .mix, .shp, .vxl, .pal, .tmp, .hva, .csf, .aud
-// No dependencies on game modules. Its own crate, `vera20k-assets`,
-// re-exported so `crate::assets::...` paths stay as they were, with the
+// Asset parsers — .mix, .shp, .vxl, .pal, .tmp, .hva, .csf, .aud — with the
 // game's store, which binds the rules' room INIs, as
-// `asset_manager::AssetManager`.
-pub mod assets {
-    pub use vera20k_assets::assets::*;
-
-    /// The asset store, and the game's store bound to the rules' room INIs.
-    pub mod asset_manager {
-        pub use vera20k_assets::assets::asset_manager::*;
-
-        pub use crate::GameAssetManager as AssetManager;
-    }
-}
-/// The game asset store, including the gameplay INIs bound to an online room.
-pub type GameAssetManager = assets::asset_manager::AssetStore<rules::room_inis::BoundRoomInis>;
+// `asset_manager::AssetManager`. The readers are their own crate,
+// `vera20k-assets`, and the game's store is the rules crate's; re-exported so
+// `crate::assets::...` paths stay as they were.
+pub use vera20k_rules::{GameAssetManager, assets};
 
 // Game data from rules.ini and art.ini.
-// Defines every unit type, building, weapon, warhead.
-pub mod rules;
+// Defines every unit type, building, weapon, warhead. Its own crate,
+// `vera20k-rules`, re-exported so `crate::rules::...` paths stay as they were,
+// with the retail Battle fixtures that load a stock map, which need `map/`.
+pub mod rules {
+    pub use vera20k_rules::rules::*;
+
+    /// The rules' retail INI fixtures, and the Battle fixtures that load a
+    /// stock map (`retail_battle_fixture`).
+    #[cfg(any(test, feature = "test-support"))]
+    pub mod retail_ini_fixture {
+        pub use crate::retail_battle_fixture::*;
+        pub use vera20k_rules::rules::retail_ini_fixture::*;
+    }
+}
+
+// The retail Battle fixtures behind `rules::retail_ini_fixture`.
+#[cfg(any(test, feature = "test-support"))]
+pub mod retail_battle_fixture;
+
+// The rules' tests that run against the engine above them (maps, the
+// simulation, the skirmish modes), so they live in this crate.
+#[cfg(all(test, tests_rules_in_core))]
+mod rules_in_core;
 
 // Opaque process-RNG cursor receipt shared by map generation and simulation.
 // Neither owner depends on the other's implementation through this DTO.
@@ -87,7 +97,8 @@ pub mod skirmish_modes;
 // its commands through them, and changes no gameplay.
 pub mod play_cli;
 
-// Fixture files that library tests read from the checkout; client tests reach
-// them through the `test-support` feature.
+// Fixture files that library tests read from the checkout, with the helpers
+// that need the rules; client tests reach them through the `test-support`
+// feature. The rules crate's, re-exported.
 #[cfg(any(test, feature = "test-support"))]
-pub mod test_fixture;
+pub use vera20k_rules::test_fixture;

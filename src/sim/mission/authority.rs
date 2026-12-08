@@ -1731,16 +1731,17 @@ mod tests {
                 let words = &before["action_timer"];
                 // Supplied native raw entity backing in the existing oracle;
                 // FC/110 do not enter this setter comparison or its expected outputs.
-                actor.install_native_stage_fixture(
-                    crate::sim::stage::StageClass::from_native_fixture(
-                        signed(&before["frame"]),
-                        0,
-                        crate::sim::timer::CdTimer::from_raw(signed(&words[0]), signed(&words[2])),
-                        signed(&before["action_repeat"]),
-                        0,
-                    ),
+                let stage_fixture = crate::sim::stage::StageClass::from_native_fixture(
+                    signed(&before["frame"]),
+                    0,
+                    crate::sim::timer::CdTimer::from_raw(signed(&words[0]), signed(&words[2])),
+                    signed(&before["action_repeat"]),
+                    0,
                 );
                 sim.substrate.entities.insert(actor);
+                sim.substrate
+                    .entities
+                    .install_native_stage_fixture(1, stage_fixture);
                 sim.substrate
                     .entities
                     .passive_scan_mut_for_test(1)
@@ -1766,7 +1767,7 @@ mod tests {
                     ));
                 sim.session
                     .set_binary_frame_for_test(row["input"]["frame"].as_u64().unwrap() as u32);
-                *sim.scenario_rng = SimRng::new(row["input"]["seed"].as_u64().unwrap());
+                sim.scenario_rng = SimRng::new(row["input"]["seed"].as_u64().unwrap());
                 assert_eq!(sim.scenario_rng.native_state_hex(), row["rng_before"]);
 
                 let ran = if damage_response {
@@ -1838,17 +1839,18 @@ mod tests {
                     after["passive"].as_u64().unwrap() != 0,
                     "{name}",
                 );
+                let stage = sim.substrate.entities.stage(1).unwrap();
                 assert_eq!(
-                    actor.native_stage().value(),
+                    stage.value(),
                     after["frame"].as_i64().unwrap() as i32,
                     "{name}",
                 );
                 let words = &after["action_timer"];
                 assert_eq!(
                     (
-                        actor.native_stage().timer().start_frame(),
-                        actor.native_stage().timer().duration(),
-                        actor.native_stage().rate(),
+                        stage.timer().start_frame(),
+                        stage.timer().duration(),
+                        stage.rate(),
                     ),
                     (
                         signed(&words[0]),

@@ -468,12 +468,11 @@ fn building_object_arms(
         // Original43CD01: Begin_Mode(IDLE) precedes the common teardown.
         // Human PLACE reaches this while the child's body is Construction0.
         RadioMessage::Break => {
-            if let Some(entity) = substrate.entities.get_mut(building) {
-                entity.begin_building_body(
-                    crate::sim::building_construction::BuildingBodyMode::Idle,
-                    binary_frame as i32,
-                );
-            }
+            substrate.entities.begin_building_body(
+                building,
+                crate::sim::building_construction::BuildingBodyMode::Idle,
+                binary_frame as i32,
+            );
             let _ = techno_object_arms(
                 substrate,
                 interner,

@@ -138,7 +138,7 @@ fn off_grid_kernels_are_skipped_before_mutation() {
         .is_err()
     );
     assert_eq!(sim.state_hash(), before);
-    *sim.map.resolved_terrain = map;
+    sim.map.resolved_terrain = map;
 }
 
 #[test]

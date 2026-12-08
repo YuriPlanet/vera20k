@@ -298,7 +298,7 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
     let before = &row["before"];
     let rules = native_deploy_rules(input);
     let mut sim = Simulation::with_seed(31);
-    *sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
+    sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
     sim.session
         .set_binary_frame_for_test(input["now"].as_i64().unwrap_or(100) as u32);
     sim.session.game_options_mut_for_test().game_speed =
@@ -325,7 +325,7 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
         0,
         0,
     );
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         crate::map::resolved_terrain::test_tiberium_cell(x, y)
     }));
     let id = spawn_infantry(
@@ -379,16 +379,6 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
         .mission_leaf
         .set_foot_firing_sequence(before["firing"].as_u64().unwrap_or(0) as u8);
     actor.set_infantry_deploy_crush_immunity(before["crush"].as_u64().unwrap() as u8);
-    actor.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
-        before["frame"].as_i64().unwrap() as i32,
-        before["changed"].as_u64().unwrap() as u8,
-        crate::sim::timer::CdTimer::from_raw(
-            before["stage"][0].as_i64().unwrap() as i32,
-            before["stage"][1].as_i64().unwrap() as i32,
-        ),
-        before["stage"][2].as_i64().unwrap() as i32,
-        before["stage"][3].as_i64().unwrap() as i32,
-    ));
     let mut loco = crate::sim::movement::locomotor::LocomotorState::from_object_type(
         rules
             .object(input["type_id"].as_str().unwrap_or("E1"))
@@ -419,6 +409,19 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
             .attack_target
             .set_for_test(Some(TargetKind::Cell(10, 10)));
     }
+    sim.substrate.entities.install_native_stage_fixture(
+        id,
+        crate::sim::stage::StageClass::from_native_fixture(
+            before["frame"].as_i64().unwrap() as i32,
+            before["changed"].as_u64().unwrap() as u8,
+            crate::sim::timer::CdTimer::from_raw(
+                before["stage"][0].as_i64().unwrap() as i32,
+                before["stage"][1].as_i64().unwrap() as i32,
+            ),
+            before["stage"][2].as_i64().unwrap() as i32,
+            before["stage"][3].as_i64().unwrap() as i32,
+        ),
+    );
     sim.substrate
         .entities
         .passive_scan_mut_for_test(id)
@@ -471,7 +474,7 @@ pub(crate) fn assert_native_deploy_state(sim: &Simulation, id: u64, row: &serde_
         expected["prone"] != 0,
         "{name}: prone6DB"
     );
-    let stage = actor.native_stage();
+    let stage = sim.substrate.entities.stage(id).unwrap();
     if expected["idle_timer"].is_array() {
         let timer = actor.infantry.as_ref().unwrap().idle_action_timer();
         assert_eq!(
@@ -792,7 +795,7 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
     let (mut sim, rules, id) = native_deploy_fixture(&row[0]);
     let actor = sim.substrate.entities.get(id).unwrap();
     let before_mission = actor.mission.clone();
-    let before_stage = serde_json::to_value(actor.native_stage()).unwrap();
+    let before_stage = serde_json::to_value(sim.substrate.entities.stage(id).unwrap()).unwrap();
     assert_eq!(before_mission.current().known(), Some(MissionType::Enter));
     assert!(sim.apply_command(
         "Americans",
@@ -819,7 +822,7 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
     );
     assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), 0);
     assert_eq!(
-        serde_json::to_value(actor.native_stage()).unwrap(),
+        serde_json::to_value(sim.substrate.entities.stage(id).unwrap()).unwrap(),
         before_stage
     );
     assert!(actor.navigation.nav_com().is_none());

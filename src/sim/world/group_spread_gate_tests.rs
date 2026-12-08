@@ -575,7 +575,7 @@ fn planning_flags_use_the_production_group_destination_distributor() {
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     );
     sim.session.set_binary_frame_for_test(5);
     sim.apply_due_commands(&due, &rules, 2, &mut Default::default());

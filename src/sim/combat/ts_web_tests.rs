@@ -177,12 +177,7 @@ fn web_left(sim: &Simulation, id: u64) -> i32 {
 }
 
 fn doing(sim: &Simulation, id: u64) -> i32 {
-    sim.entities()
-        .get(id)
-        .unwrap()
-        .infantry_sprite_pose()
-        .unwrap()
-        .0
+    sim.entities().infantry_sprite_pose(id).unwrap().0
 }
 
 /// The burst webs the man it hits without harming him and leaves one web
@@ -294,7 +289,7 @@ fn each_cell_is_webbed_right_after_its_particle_is_made() {
     use crate::sim::rng::SimRng;
     let rules = rules_from(&RULES.replace("WebDurationVariation=0", "WebDurationVariation=7"));
     let (mut sim, _, [spider, man, _]) = scene(&rules);
-    *sim.scenario_rng = SimRng::with_next_draws_for_test(&[0, 0, 0, 3, 0, 0, 0, 0]);
+    sim.scenario_rng = SimRng::with_next_draws_for_test(&[0, 0, 0, 3, 0, 0, 0, 0]);
     web(&mut sim, &rules, spider, man);
     let variation = SimRng::with_next_draws_for_test(&[3]).next_range_i32_inclusive(-7, 7);
     assert_eq!(web_left(&sim, man), 60 + variation);

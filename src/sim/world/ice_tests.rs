@@ -476,7 +476,7 @@ fn post_user_load_ice_break_preserves_ocean_water_zones_and_naval_routing() {
     };
     let saved_zones =
         serde_json::to_string(sim.map.zone_grid.as_ref().unwrap()).expect("serialize ZoneGrid");
-    *sim.map.zone_grid = Some(serde_json::from_str(&saved_zones).expect("deserialize ZoneGrid"));
+    sim.map.zone_grid = Some(serde_json::from_str(&saved_zones).expect("deserialize ZoneGrid"));
     sim.map
         .resolved_terrain
         .as_mut()
@@ -661,7 +661,11 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
     }
     assert!(sim.rebuild_dynamic_navigation(&rules));
     assert_eq!(
-        sim.map.zone_grid.as_ref().unwrap().base_movement_class_at(9, 9),
+        sim.map
+            .zone_grid
+            .as_ref()
+            .unwrap()
+            .base_movement_class_at(9, 9),
         Some(zone_class::OUTSIDE)
     );
 
@@ -703,7 +707,7 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
             .unwrap()
             .zone_types_cleared_by_user_load()
     );
-    let path_grid = (*sim.map.path_grid).clone().unwrap();
+    let path_grid = sim.map.path_grid.clone().unwrap();
     crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full(
         sim.playfield_bounds(),
         &mut sim.map.zone_grid,
@@ -714,7 +718,11 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
         path_grid,
     );
     assert_eq!(
-        sim.map.zone_grid.as_ref().unwrap().base_movement_class_at(9, 9),
+        sim.map
+            .zone_grid
+            .as_ref()
+            .unwrap()
+            .base_movement_class_at(9, 9),
         Some(zone_class::GROUND),
         "Action 40 playfield recalc after user load must admit newly inside cells"
     );

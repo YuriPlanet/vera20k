@@ -490,7 +490,7 @@ impl VoxelModelPlan {
         slots.main = source.unwrap_or_default();
     }
 
-    pub(crate) fn validate(&self) -> bool {
+    pub fn validate(&self) -> bool {
         if self.conditions.first() != Some(&Condition::False)
             || self.conditions.get(1) != Some(&Condition::True)
             || self.references.first() != Some(&Reference::Null)
@@ -550,7 +550,7 @@ impl VoxelModelPlan {
     }
 
     /// Retain only current slot alternatives and their retirement predicates.
-    pub(crate) fn compact<'a>(&mut self, slots: impl Iterator<Item = &'a mut ModelSlots>) {
+    pub fn compact<'a>(&mut self, slots: impl Iterator<Item = &'a mut ModelSlots>) {
         let old = std::mem::take(self);
         let mut copies = PlanCopies::default();
         for slots in slots {
@@ -623,7 +623,7 @@ impl VoxelModelPlan {
         out
     }
     #[cfg(test)]
-    pub(crate) fn node_count(&self) -> usize {
+    pub fn node_count(&self) -> usize {
         self.conditions.len() + self.references.len() + self.allocations.len()
     }
 
@@ -683,7 +683,7 @@ impl VoxelModelPlan {
         }
     }
 
-    pub(crate) fn requests(&self) -> impl Iterator<Item = &LibraryRequest> {
+    pub fn requests(&self) -> impl Iterator<Item = &LibraryRequest> {
         self.allocations
             .iter()
             .map(|allocation| &allocation.request)
@@ -697,7 +697,7 @@ impl VoxelModelPlan {
             )
     }
 
-    pub(crate) fn resolve<'a>(
+    pub fn resolve<'a>(
         &'a self,
         mut probe: impl FnMut(&LibraryRequest, bool) -> bool,
     ) -> ResolvedPlan<'a> {
@@ -731,7 +731,7 @@ pub(crate) struct ResolvedPlan<'a> {
     conditions: Vec<bool>,
 }
 impl ResolvedPlan<'_> {
-    pub(crate) fn library(&self, mut reference: u32) -> Option<&LibraryRequest> {
+    pub fn library(&self, mut reference: u32) -> Option<&LibraryRequest> {
         loop {
             match self.plan.references[reference as usize] {
                 Reference::Null => return None,

@@ -165,8 +165,8 @@ fn harvest_mission_step(
             snap.miner.cargo.len(),
             sim.substrate
                 .entities
-                .get(snap.entity_id)
-                .map_or(0, |entity| entity.native_stage().value()),
+                .stage(snap.entity_id)
+                .map_or(0, |stage| stage.value()),
         );
     }
     Ok(())

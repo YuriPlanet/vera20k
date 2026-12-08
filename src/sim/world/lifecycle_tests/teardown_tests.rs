@@ -187,11 +187,11 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
         // entry, not an invented dead/queue-ready object. This comparison
         // starts its RNG there; the action7 test separately covers constructor
         // draws and native identities. No process-Started inference is made.
-        *sim.scenario_rng =
+        sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        *sim.main_rng =
+        sim.main_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-        *sim.mapgen_rng =
+        sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         sim.finalize_and_remove_common(
             member,
@@ -421,7 +421,7 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
         },
     );
     let _ = grid.drain_dirty();
-    *sim.map.smudge_grid = Some(grid);
+    sim.map.smudge_grid = Some(grid);
 
     assert!(matches!(
         sim.try_reveal_entity_with_context(

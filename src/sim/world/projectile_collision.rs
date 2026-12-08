@@ -1099,10 +1099,10 @@ mod tests {
             }
             let mut terrain = ResolvedTerrainGrid::from_cells(8, 8, cells);
             terrain.test_set_native_allocated_cells(&allocated);
-            terrain.bind_shared_cell_dummy((*sim.map.shared_cell_dummy).clone());
+            terrain.bind_shared_cell_dummy(sim.map.shared_cell_dummy.clone());
             terrain.set_projectile_water_set_base(row["water_base"].as_i64().unwrap_or(100) as i32);
-            *sim.map.resolved_terrain = Some(terrain);
-            *sim.map.overlay_grid = Some(overlays);
+            sim.map.resolved_terrain = Some(terrain);
+            sim.map.overlay_grid = Some(overlays);
             if row["source"].as_bool().unwrap_or(true) {
                 place(
                     &mut sim,
@@ -1635,7 +1635,7 @@ mod tests {
                 &mut sim.map.ice_cracks,
                 terrain_template.clone(),
             );
-            *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+            sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
                 terrain_template.width(),
                 terrain_template.height(),
             ));
@@ -1977,7 +1977,7 @@ mod tests {
             if overlay >= 0 {
                 let mut grid = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
                 grid.place_overlay(2, 2, overlay as u8, 0);
-                *sim.map.overlay_grid = Some(grid);
+                sim.map.overlay_grid = Some(grid);
             }
             if row["source"].as_bool().unwrap_or(true) {
                 place(

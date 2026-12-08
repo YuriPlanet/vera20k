@@ -142,6 +142,9 @@ impl Simulation {
         let counted_recover = counted_recover();
         let target_check = planned_target_check();
         let (acts, stamped) = dummy.detached_stamps(|| {
+            let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
+                return true;
+            };
             steady_visit_acts(
                 true,
                 true,
@@ -168,6 +171,8 @@ impl Simulation {
                 self.map.overlay_grid.as_ref(),
                 &self.power_states,
                 &self.planning,
+                slot,
+                entity,
                 id,
                 rules,
             )
@@ -315,6 +320,8 @@ pub(super) fn steady_visit_acts(
     overlays: Option<&OverlayGrid>,
     power_states: &PowerStates,
     planning: &PlanningState,
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &GameEntity,
     id: u64,
     rules: &RuleSet,
 ) -> bool {
@@ -323,9 +330,6 @@ pub(super) fn steady_visit_acts(
         illegal_target_drops, target_reach_acts,
     };
     let frame = session.binary_frame();
-    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
-        return true;
-    };
     (handler && entity.mission_handler_due(frame))
         || (!counted_recover
             && entities
@@ -353,7 +357,7 @@ pub(super) fn steady_visit_acts(
                 id,
                 rules,
             ))
-        || unit_voice_visit_interest.contains(&id)
+        || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&id))
         || (entity.attack_target.target().is_some()
             && ((!target_check && illegal_target_drop_frame(frame))
                 || illegal_target_drops(
@@ -411,9 +415,10 @@ pub(super) fn steady_visit_acts(
                 }))
         // With a mission queued, the Ready/Commence (`0x00736465`,
         // `0x0051BC51`) when the object is ready to commence it.
-        || crate::sim::mission::authority::queued_mission_commences(
-            occupancy, entities, interner, houses, terrain, frame, id, rules,
-        )
+        || (entity.mission.queued() != MissionId::NONE
+            && crate::sim::mission::authority::queued_mission_commences(
+                occupancy, entities, interner, houses, terrain, frame, id, rules,
+            ))
 }
 
 /// Whether steady `id`'s passive block (`0x006FA65A`) acts this frame: its
@@ -580,11 +585,11 @@ fn steady_check(
     if recovers {
         expected_hot.recover_estimated_health(entity.health.current(), binary_frame);
     }
-    expected.settle_sleep(1);
+    expected.settle_sleep(entities.owed_visits(id).wrapping_add(1));
     let now = binary_frame as i32;
-    let stage = !quiet && expected.native_stage().advances(now);
+    let stage = !quiet && expected_hot.stage().advances(now);
     if stage {
-        expected.tick_native_stage(now);
+        expected_hot.advance_stage(now);
     }
     let hash = !stage && !recovers && idle_sleep.steady_hashed != binary_frame.wrapping_add(1);
     if hash {
@@ -671,7 +676,7 @@ fn resting_candidate_at(
     speed: crate::sim::movement::SpeedRules<'_>,
 ) -> Option<RestMark> {
     let id = *logic.as_slice().get(index)?;
-    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let slot = entities.slot_of(id)?;
     let category = entities.category_at(slot);
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
         return None;
@@ -681,6 +686,7 @@ fn resting_candidate_at(
     {
         return None;
     }
+    let entity = entities.get_slot(slot)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let quiet = quiet_candidate(
         entities,

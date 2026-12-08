@@ -284,10 +284,15 @@ impl BuildingUp {
             entry: ConstructionEntry::DeployReady,
         }
     }
-    pub(crate) fn install(self, entity: &mut crate::sim::game_entity::GameEntity, now: i32) {
+    pub(crate) fn install(
+        self,
+        entity: &mut crate::sim::game_entity::GameEntity,
+        stage: &mut StageClass,
+        now: i32,
+    ) {
         use crate::sim::mission::{MissionId, MissionType};
         entity.bind_building_construction_control(self.control);
-        entity.begin_building_body(BuildingBodyMode::Construction, now);
+        entity.begin_building_body(stage, BuildingBodyMode::Construction, now);
         crate::sim::mission::authority::queue_entity_mission_deferred(
             entity,
             MissionId::from_known(MissionType::Construction),
@@ -390,6 +395,7 @@ pub(crate) mod native_route {
     /// Answers whether it has opened.
     pub(crate) fn assert_frame(
         entity: &crate::sim::game_entity::GameEntity,
+        stage_value: i32,
         frame: &Value,
         context: &str,
     ) -> bool {
@@ -429,7 +435,7 @@ pub(crate) mod native_route {
             "{context}: sole ready byte"
         );
         assert_eq!(
-            i64::from(entity.construction_stage_value()),
+            i64::from(stage_value),
             frame["stage"].as_i64().unwrap(),
             "{context}: stage"
         );
@@ -561,10 +567,11 @@ mod tests {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
         let mut actor = actor(0);
+        let mut stage = crate::sim::stage::StageClass::constructed(0);
         // The recorded sale begins on the live idle control, without a
         // Begin_Mode(0) restart until the actual stage-one tail.
         actor.bind_building_construction_control(control(input));
-        actor.begin_building_body(BuildingBodyMode::Idle, 0);
+        actor.begin_building_body(&mut stage, BuildingBodyMode::Idle, 0);
         actor.install_building_down(BuildingDown::commenced(0, false));
         let mut status = 0;
         let mut completed = false;
@@ -576,7 +583,7 @@ mod tests {
             let step = if now == 0 {
                 None
             } else {
-                actor.advance_building_body(now, archive_less_sale, false, &options(0));
+                actor.advance_building_body(&mut stage, now, archive_less_sale, false, &options(0));
                 Some(actor.advance_building_down(&mut status))
             };
             let calls = frame["calls"].as_array().unwrap();
@@ -591,7 +598,7 @@ mod tests {
                 "{context}: stage 1"
             );
             if step == Some(PackUpFrame::StageOne) && !tethered(now) {
-                actor.begin_building_pack_up_stage_two(&mut status, now);
+                actor.begin_building_pack_up_stage_two(&mut stage, &mut status, now);
             }
             assert_eq!(
                 step == Some(PackUpFrame::Complete),
@@ -613,7 +620,6 @@ mod tests {
                 int(frame, "bstate"),
                 "{context}: BState"
             );
-            let stage = actor.native_stage();
             assert_eq!(
                 i64::from(stage.value()),
                 int(frame, "stage"),

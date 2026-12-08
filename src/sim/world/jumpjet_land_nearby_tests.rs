@@ -264,7 +264,7 @@ fn second_group_cells(patch: &str) -> Option<Vec<(u16, u16)>> {
                 &sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 CommandEnvelope::new(
                     owner,
                     tick,

@@ -35,7 +35,7 @@ impl RecoilControl {
     }
 
     /// Native field order: distance, compression, recovery, hold (frames).
-    pub(crate) fn parameters(self) -> [i32; 4] {
+    pub fn parameters(self) -> [i32; 4] {
         [
             self.travel,
             self.compress_frames,
@@ -55,7 +55,7 @@ pub struct RecoilConfig {
 }
 
 impl RecoilConfig {
-    pub(crate) fn apply_pass(&mut self, section: &IniSection) {
+    pub fn apply_pass(&mut self, section: &IniSection) {
         self.enabled = section.read_bool("TurretRecoil", self.enabled);
         self.turret.read(
             section,
@@ -78,14 +78,10 @@ impl RecoilConfig {
         );
     }
 
-    pub(crate) fn enabled(self) -> bool {
+    pub fn enabled(self) -> bool {
         self.enabled
     }
-    pub(crate) fn controls(self) -> [RecoilControl; 2] {
+    pub fn controls(self) -> [RecoilControl; 2] {
         [self.turret, self.barrel]
     }
 }
-
-#[cfg(all(test, tests_rules_o_z))]
-#[path = "recoil_tests.rs"]
-mod tests;

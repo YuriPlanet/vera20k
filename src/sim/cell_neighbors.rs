@@ -283,7 +283,7 @@ mod tests {
 
     fn fixture(width: u16, seed: u8) -> Simulation {
         let mut sim = Simulation::with_seed(31);
-        *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+        sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
             width,
             width,
             (0..width)
@@ -292,7 +292,7 @@ mod tests {
         ));
         let mut grid = OverlayGrid::new(width, width);
         grid.seed_neighbor_counts_for_tests(seed);
-        *sim.map.overlay_grid = Some(grid);
+        sim.map.overlay_grid = Some(grid);
         for _ in 0..seed {
             sim.map
                 .resolved_terrain
@@ -540,7 +540,7 @@ mod tests {
             .navigation
             .neighbor_state_mut()
             .cell = (3, 3);
-        *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
+        restored.map.resolved_terrain = sim.map.resolved_terrain.clone();
         restored.techno_limbo(1);
         assert!(
             restored

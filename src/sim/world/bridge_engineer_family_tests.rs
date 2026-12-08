@@ -63,7 +63,7 @@ fn engineer_family_selector_matches_original_boundary_and_dummy() {
             &mut sim.map.ice_cracks,
             terrain,
         );
-        *sim.map.overlay_grid = Some(overlays);
+        sim.map.overlay_grid = Some(overlays);
         let engineer = sim
             .construct_object_limbo_at_height(
                 "ENGINEER",

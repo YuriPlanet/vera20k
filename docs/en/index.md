@@ -17,8 +17,10 @@ Source paths below are under `src/`. The workspace has these crates:
 
 - `vera20k-util` (`src/util/Cargo.toml`) contains the shared utilities.
 - `vera20k-assets` (`src/assets/Cargo.toml`) contains the asset format readers.
-- `vera20k-core` (`src/Cargo.toml`) contains rules, maps, simulation, networking
-  and the headless/skirmish entry points. It re-exports util and assets.
+- `vera20k-rules` (`src/rules/Cargo.toml`) contains the game rules: the retail INI
+  files, their layers and the types they define.
+- `vera20k-core` (`src/Cargo.toml`) contains maps, simulation, networking and the
+  headless/skirmish entry points. It re-exports util, assets and rules.
 - `vera20k-i18n` (`src/i18n/Cargo.toml`) contains VERA's localized text.
 - `vera20k-ui` (`src/ui/Cargo.toml`) contains the menus' and sidebar's layout
   and state.
@@ -101,6 +103,7 @@ simulation, session and network command owners.
 - [Terrain deformation](terrain-deformation.md): the skirmish Game Options box that lets explosions dent the ground and nukes leave craters.
 - [Superweapon Limit](superweapon-limit.md): the skirmish Game Options slider that allows up to 20 of each superweapon, each charging its own shot, and the `SuperWeaponPerBuilding=` key.
 - [No Harvester Auto-Attack](no-harvester-auto-attack.md): the Game Options box that stops units choosing harvesters as targets by themselves, while harvesters still take damage.
+- [Upgrade Crate Limit](upgrade-crate-limit.md): the skirmish Game Options slider that lets one unit take the same Armor, Firepower or Speed crate up to 1024 times.
 - [Tiberian Sun ice](ts-ice.md): Ice Lake, the bundled ice tiles for snow maps, and Firestorm's ice mechanics.
 - [Stock rules retail leaves off](dormant-stock-rules.md): `Assaulter=`, `CanDetonateTimeBomb=` and other gamemd keys only a mod or map switches on.
 - [Tiberian Sun Ion Cannon](ts-ion-cannon.md): `Type=IonCannon`, the Tiberian Sun superweapon that fires an ion blast at a cell, which a mod or map switches on by listing it.

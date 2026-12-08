@@ -151,7 +151,7 @@ impl RuleSet {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn anim_type_art_read_states(&self) -> &[(String, bool)] {
+    pub fn anim_type_art_read_states(&self) -> &[(String, bool)] {
         &self.anim_type_art_read_states
     }
 
@@ -242,7 +242,7 @@ impl RuleSet {
 
     /// The SHP header height `+4` asset binding would read for `name`.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn bind_anim_shp_height_for_test(&mut self, name: &str, raw_height: i32) {
+    pub fn bind_anim_shp_height_for_test(&mut self, name: &str, raw_height: i32) {
         self.art_registry
             .bind_anim_shp_height_for_test(name, raw_height);
     }
@@ -250,7 +250,7 @@ impl RuleSet {
     /// A weapon's stored speed (after Process's postpass), as a native
     /// fixture writes it.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_weapon_speed_for_test(&mut self, id: &str, speed: i32) {
+    pub fn set_weapon_speed_for_test(&mut self, id: &str, speed: i32) {
         if let Some(weapon) = self.weapon_mut_for_test(id) {
             weapon.speed = speed;
         }
@@ -259,7 +259,7 @@ impl RuleSet {
     /// The weapon [`Self::weapon`] answers for `id`, to rewrite. Its handle
     /// stays the same, so the types' resolved records stay current.
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn weapon_mut_for_test(&mut self, id: &str) -> Option<&mut WeaponType> {
+    pub fn weapon_mut_for_test(&mut self, id: &str) -> Option<&mut WeaponType> {
         let handle = self.weapon_handle(id)?;
         Some(&mut self.weapon_types[handle.0 as usize])
     }
@@ -286,7 +286,7 @@ impl RuleSet {
     /// Write a BuildingType's three defense values (air, armor, infantry), as
     /// a native fixture writes `+0x11D8..+0x11E0` past the derivation.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_base_defense_values_for_test(&mut self, type_id: &str, values: [i32; 3]) {
+    pub fn set_base_defense_values_for_test(&mut self, type_id: &str, values: [i32; 3]) {
         let handle = self
             .type_handle(type_id)
             .expect("native fixture type exists");
@@ -312,7 +312,7 @@ impl RuleSet {
     /// Write a type's slot-9 names (`BuildingType +0x11B0`, `+0x11C0`) as the
     /// native slot corpora do, past ReadINI's empty-damaged copy.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_turret_anim_names_for_test(&mut self, id: &str, normal: &str, damaged: &str) {
+    pub fn set_turret_anim_names_for_test(&mut self, id: &str, normal: &str, damaged: &str) {
         let name = |name: &str| (!name.is_empty()).then(|| name.to_owned());
         let object = self
             .object_list
@@ -324,7 +324,7 @@ impl RuleSet {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn art_entry_mut_for_test(
+    pub fn art_entry_mut_for_test(
         &mut self,
         name: &str,
     ) -> Option<&mut crate::rules::art_data::ArtEntry> {
@@ -444,21 +444,21 @@ impl RuleSet {
     /// Techno6F9E10's loaded-main-VXL predicate for the type `object` names,
     /// never an ART declaration or renderer-cache query. Unbound/missing/
     /// malformed models answer false.
-    pub(crate) fn object_has_loaded_voxel(&self, object: TypeHandle) -> bool {
+    pub fn object_has_loaded_voxel(&self, object: TypeHandle) -> bool {
         self.voxel_assets.contains(object)
     }
 
     /// Original main-VXL half sizes retained by the same immutable binding as
     /// IsVoxel6F9E10. Draw_Matrix and GetFLH consume this input independently
     /// of the renderer's model or pose caches.
-    pub(crate) fn object_voxel_half_sizes(&self, type_id: &str) -> Option<[f32; 2]> {
+    pub fn object_voxel_half_sizes(&self, type_id: &str) -> Option<[f32; 2]> {
         self.voxel_assets.half_sizes(type_id)
     }
 
     /// Explicit loaded model prior for headless component fixtures. Production
     /// callers bind immutable admission from the active physical assets.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn supply_loaded_voxel_for_test(&mut self, type_id: &str) {
+    pub fn supply_loaded_voxel_for_test(&mut self, type_id: &str) {
         let object = self
             .type_handle(type_id)
             .expect("loaded type fixture must exist");
@@ -633,7 +633,7 @@ impl RuleSet {
             .collect();
     }
 
-    pub(crate) fn animation_sequences(
+    pub fn animation_sequences(
         &self,
     ) -> &BTreeMap<String, crate::rules::animation_sequence::SequenceSet> {
         &self.animation_sequences
@@ -672,7 +672,7 @@ impl RuleSet {
         self.animation_sequence_by_handle[handle.0 as usize].as_ref()
     }
 
-    pub(crate) fn unit_shp_read_state(
+    pub fn unit_shp_read_state(
         &self,
         type_id: &str,
     ) -> Option<&crate::rules::shp_vehicle_sequence::UnitShpReadState> {
@@ -688,16 +688,12 @@ impl RuleSet {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_effect_frame_count_for_test(&mut self, name: &str, raw: u16, available: u16) {
+    pub fn set_effect_frame_count_for_test(&mut self, name: &str, raw: u16, available: u16) {
         self.effect_assets.set_for_test(name, raw, available);
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_terrain_spawner_frame_count_for_test(
-        &mut self,
-        name: &str,
-        frame_count: u16,
-    ) {
+    pub fn set_terrain_spawner_frame_count_for_test(&mut self, name: &str, frame_count: u16) {
         self.terrain_assets.set_for_test(name, frame_count);
     }
 }

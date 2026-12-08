@@ -223,6 +223,10 @@ fn raw_ini_walks_have_pinned_production_callers() {
                 ("map/map_export.rs", 1),
                 // `[Colors]` entries copied into the processed registry.
                 ("rules/native_processing/pass_processor.rs", 1),
+                // Phobos `[AITargetTypes]`: each key is a type name whose
+                // comma-separated list keeps INI order, so no named reader
+                // can walk it.
+                ("rules/ruleset/loading.rs", 1),
             ],
         ),
         (
@@ -1564,7 +1568,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 492;
+const KNOT_COUNT: usize = 483;
 /// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
 /// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
 /// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
@@ -2266,65 +2270,7 @@ impl OwnerSet {
 fn object_pass_functions_take_the_owners_they_use() {
     // Functions that hand the world whole to code the scan cannot follow,
     // each with why that code needs the world.
-    const WHOLE: &[(&str, &str)] = &[
-        (
-            "sim/anim_class/spawn.rs:Simulation::spawn_owned_anim",
-            "object placement hands the world to the shared spawn path, which reads map, \
-             substrate, scenario RNG, terrain objects and event queues together",
-        ),
-        (
-            "sim/anim_class/spawn.rs:Simulation::spawn_random_owned_anim",
-            "the random-spawn variant enters the same shared object-placement path",
-        ),
-        (
-            "sim/auto_death.rs:Simulation::auto_death_clock_expires",
-            "AutoDeath's expiry sweep reads the entity store, session clock and pending \
-             effects as one native AI pass",
-        ),
-        (
-            "sim/auto_death.rs:Simulation::auto_death_resolve_technos",
-            "resolution walks the interned type table and the entity store together; the \
-             native TechnoClass::AI hook is one pass",
-        ),
-        (
-            "sim/auto_death.rs:Simulation::auto_death_technos_exist",
-            "the existence check reads the interner, houses and alliances together before the \
-             native limbo decision",
-        ),
-        (
-            "sim/auto_death.rs:Simulation::check_auto_death_owner_change",
-            "the owner-change hook reads entities, interner, session and houses as one native \
-             capture hook",
-        ),
-        (
-            "sim/auto_death.rs:Simulation::register_auto_death",
-            "first-Unlimbo registration reads the entity, its type and the AutoDeath registry \
-             as one native hook",
-        ),
-        (
-            "sim/passenger_deletion.rs:deletion_duration",
-            "reads the deleted object's type and its owner's rules as one native deletion \
-             duration",
-        ),
-        (
-            "sim/passenger_deletion.rs:emit_soylent_text",
-            "the soylent report reads the object, house, map, fog and sound event sink together",
-        ),
-        (
-            "sim/passenger_deletion.rs:refund_amount",
-            "refund reads the deleted object, its owner, the session and houses as one native \
-             sell/refund path",
-        ),
-        (
-            "sim/passenger_deletion.rs:scaled_refund",
-            "refund scaling reads the session's rules and the house economy together",
-        ),
-        (
-            "sim/passenger_deletion.rs:stop_timer",
-            "stops the deleted object's timer through the entity store, as the native UnInit \
-             path does",
-        ),
-    ];
+    const WHOLE: &[(&str, &str)] = &[];
     // Functions that hand the world to code the scan cannot follow, where that
     // code and theirs read more than MAX_PASS_OWNERS owners between them: the
     // re-entrant core's reason, so they and their callers count in KNOT_COUNT.
@@ -2865,7 +2811,7 @@ const ROOTS: &[(&str, &str)] = &[
 /// owner: a struct whose fields are all private, so other modules change its
 /// state only through its operations. A raw container, primitive, enum or
 /// open struct in a root slot would let any module write that state directly.
-/// `Option`, `Box`, `Arc`, `Rc`, `Sparse` and `Forked` wrappers are looked
+/// `Option`, `Box`, `Arc`, `Rc` and `Sparse` wrappers are looked
 /// through.
 #[test]
 fn composition_root_slots_are_owner_types() {
@@ -2884,12 +2830,6 @@ fn composition_root_slots_are_owner_types() {
             "map",
             "the map root, whose own slots are checked as WorldMap; the object pass counts \
              it as one owner",
-        ),
-        (
-            "Simulation",
-            "auto_death_objects",
-            "AutoDeath's registered object ids, `Forked` for save and rollback; \
-             `sim::auto_death` owns registration and expiry and is its only reader or writer",
         ),
         (
             "WorldMap",
@@ -3011,7 +2951,6 @@ fn slot_type_scan_reads_wrappers_tuples_and_visibility() {
         .collect();
     assert!(owner_type_verdict(&structs, "Option<C>").is_ok());
     assert!(owner_type_verdict(&structs, "Sparse<crate::x::C>").is_ok());
-    assert!(owner_type_verdict(&structs, "Forked<Option<C>>").is_ok());
     assert!(owner_type_verdict(&structs, "crate::x::B").is_err());
     assert!(owner_type_verdict(&structs, "BTreeMap<u8, C>").is_err());
     assert!(owner_type_verdict(&structs, "SomeEnum").is_err());
@@ -3053,14 +2992,14 @@ fn owner_type_verdict(
     }
 }
 
-/// The type a slot names, through `Option`/`Box`/`Arc`/`Rc`/`Sparse`/`Forked`
+/// The type a slot names, through `Option`/`Box`/`Arc`/`Rc`/`Sparse`
 /// and paths.
 fn slot_base_type(ty: &str) -> &str {
     let mut ty = ty.trim();
     loop {
         let (path, generics) = ty.find('<').map_or((ty, ""), |at| ty.split_at(at));
         let last = path.rsplit("::").next().unwrap_or(path).trim();
-        if ["Option", "Box", "Arc", "Rc", "Sparse", "Forked"].contains(&last)
+        if ["Option", "Box", "Arc", "Rc", "Sparse"].contains(&last)
             && generics.starts_with('<')
             && generics.ends_with('>')
         {
@@ -3295,8 +3234,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
                           field of its owner";
     const SPARSE: &str = "a generic out-of-line holder for state most objects leave at its \
                           default; every Sparse is a field of its owner and holds an owner struct";
-    const FORKED: &str = "a generic copy-on-write holder for a world field (util::forked); every \
-                          Forked is a slot of a composition root and holds that slot's own type";
     const LASER: &str = "LaserDraw 0x0054FE60 returns the new laser for its caller's postprocessing \
                          (FireAt 0x006FF50A..0x006FF571); the caller finishes its own frame fact";
     const ANIM_OBJECT: &str = "AnimObject's fields are private to the `sim::anim_class` module, \
@@ -3399,7 +3336,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "emit_and_finish",
             "a producer finishes the fact it just emitted, before the frame tail reads the channel",
         ),
-        ("util/forked.rs", "deref_mut", FORKED),
         ("util/synced.rs", "deref_mut", SHARED),
         ("util/synced.rs", "get_mut", SHARED),
         ("util/synced.rs", "iter_mut", SHARED),
@@ -3415,18 +3351,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     // parameter. Each stores one native member; the decision to store it
     // lives in the cited native caller, which the Rust caller ports.
     const PINNED_SETTERS: &[(&str, &str, &str)] = &[
-        (
-            "sim/game_entity.rs",
-            "set_should_be_dead",
-            "AutoDeath's one-bit entry/exit state; `sim::auto_death` is the only caller and \
-             stores the result of its native limbo check",
-        ),
-        (
-            "sim/game_entity.rs",
-            "set_phobos_revert_on_exit_latch",
-            "the Phobos AutoDeath.RevertOnExit latch; `sim::auto_death` is the only caller and \
-             stores it at the same limbo entry and exit",
-        ),
         (
             "map/resolved_terrain/deformation.rs",
             "set_terrain_deformation",
@@ -3638,12 +3562,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/movement/fly_height.rs",
             "set_flight_level",
             "Horizontal_Step's height target (0x004CF3F6, 0x004CF4B6, 0x004CF4CF)",
-        ),
-        (
-            "sim/movement/navcom.rs",
-            "set_nav_com_aux",
-            "FootClass::Set_NavComAux (0x004D94A0) stores Foot+0x5A0; EventClass::Execute \
-             calls it after Set_Destination (0x004C74BA)",
         ),
         (
             "sim/movement/hover.rs",

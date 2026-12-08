@@ -150,9 +150,7 @@ fn starting_country_native_qualifier_sentinels_reach_shared_consumers() {
                 .unwrap();
             sim.substrate
                 .entities
-                .get_mut(factory)
-                .unwrap()
-                .finish_building_construction_for_test();
+                .finish_building_construction_for_test(factory);
         }
         assert_eq!(
             crate::sim::production::can_build(
@@ -461,7 +459,7 @@ fn network_vision_perspective(
     sim.session.install_network_timing(10);
     initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    *sim.fog = crate::sim::vision::FogState::new(32, 32);
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
     let actors = [
         sim.spawn_object("MTNK", "Host", 8, 8, 0, &rules).unwrap(),
         sim.spawn_object("MTNK", "Guest", 24, 24, 0, &rules)
@@ -1500,7 +1498,7 @@ fn staged_simulation_owns_fill_and_generated_replay_without_reconstruction() {
     let owner = ScenarioBootstrapRng::new(seed);
     let mut sim = owner.into_simulation(&descriptor(seed));
     // This isolated RNG fixture omits the full native Rules prefix.
-    *sim.native_unique_ids =
+    sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
     sim.session.set_binary_frame_for_test(77);
     let retained_handle = sim.substrate.allocate_stable_id();

@@ -1027,16 +1027,11 @@ fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
         )
     };
     assert_eq!(supporter(&fixture), Some(tower));
-    fixture
-        .sim
-        .substrate
-        .entities
-        .get_mut(tower)
-        .unwrap()
-        .begin_building_body(
-            crate::sim::building_construction::BuildingBodyMode::Construction,
-            FRAME,
-        );
+    fixture.sim.substrate.entities.begin_building_body(
+        tower,
+        crate::sim::building_construction::BuildingBodyMode::Construction,
+        FRAME,
+    );
     assert_eq!(supporter(&fixture), None);
 }
 

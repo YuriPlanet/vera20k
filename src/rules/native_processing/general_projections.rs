@@ -32,7 +32,7 @@ impl ProcessedRulesLayers {
         )
     }
 
-    pub(crate) fn wind_direction(&self) -> i32 {
+    pub fn wind_direction(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()
             .rules_wind_direction
@@ -50,13 +50,13 @@ impl ProcessedRulesLayers {
     }
 
     /// Rules6660AE/ReadGeneral671858: retained scalar, surviving Type resets.
-    pub(crate) fn charge_to_drain_ratio(&self) -> NativeF64Bits {
+    pub fn charge_to_drain_ratio(&self) -> NativeF64Bits {
         self.native_type_construction_trace
             .registry_state()
             .rules_charge_to_drain_ratio
     }
 
-    pub(crate) fn gravity(&self) -> i32 {
+    pub fn gravity(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()
             .rules_gravity
@@ -64,15 +64,13 @@ impl ProcessedRulesLayers {
 
     /// Rules+1144 survives Type reset and supplies each admitted Terrain
     /// reader's fallback when Strength is -1 (ReadGeneral671DD2..671DEB).
-    pub(crate) fn tree_strength(&self) -> i32 {
+    pub fn tree_strength(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()
             .rules_tree_strength
     }
 
-    pub(crate) fn threat_coefficient_defaults(
-        &self,
-    ) -> super::threat_coefficients::ThreatCoefficients {
+    pub fn threat_coefficient_defaults(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.native_registry_state()
             .rules_threat_coefficient_defaults
     }
@@ -97,7 +95,7 @@ impl ProcessedRulesLayers {
         })
     }
 
-    pub(crate) fn detail(&self) -> DetailRules {
+    pub fn detail(&self) -> DetailRules {
         self.native_type_construction_trace
             .registry_state()
             .rules_detail
@@ -123,32 +121,32 @@ impl ProcessedRulesLayers {
     }
 
     /// Rules+1648 after the reached ReadAudioVisual66B4CA..66B4E4 passes.
-    pub(crate) fn fog_rate(&self) -> NativeF64Bits {
+    pub fn fog_rate(&self) -> NativeF64Bits {
         self.native_type_construction_trace
             .registry_state()
             .rules_fog_rate
     }
 
     /// Immutable projection of the retained global land-speed table.
-    pub(crate) fn terrain_rules(&self) -> &crate::rules::terrain_rules::TerrainRules {
+    pub fn terrain_rules(&self) -> &crate::rules::terrain_rules::TerrainRules {
         &self.native_registry_state().rules_land
     }
 
     /// ReadAudioVisual669A60/669A99/669FC3 fixed-catalog IDs. These scalar
     /// Rules fields survive TypeReset6686C0 and Rules Save674730/Load675210.
-    pub(crate) fn bomb_ticking_sound(&self) -> Option<&str> {
+    pub fn bomb_ticking_sound(&self) -> Option<&str> {
         self.native_registry_state()
             .rules_global_sounds
             .bomb_ticking()
     }
 
-    pub(crate) fn bomb_attach_sound(&self) -> Option<&str> {
+    pub fn bomb_attach_sound(&self) -> Option<&str> {
         self.native_registry_state()
             .rules_global_sounds
             .bomb_attach()
     }
 
-    pub(crate) fn psychic_reveal_activate_sound(&self) -> Option<&str> {
+    pub fn psychic_reveal_activate_sound(&self) -> Option<&str> {
         self.native_registry_state()
             .rules_global_sounds
             .psychic_reveal()
@@ -166,10 +164,7 @@ impl ProcessedRulesLayers {
         self.native_registry_state().rules_global_sounds.ui_sounds()
     }
 
-    pub(crate) fn building_drop(
-        &self,
-        sounds: &crate::rules::sound_ini::SoundRegistry,
-    ) -> Option<String> {
+    pub fn building_drop(&self, sounds: &crate::rules::sound_ini::SoundRegistry) -> Option<String> {
         self.native_registry_state()
             .rules_global_sounds
             .building_drop
@@ -214,7 +209,7 @@ impl ProcessedRulesLayers {
     /// Final Difficulty readers after the ordered Process passes. Keeping the
     /// typed rows preserves literal f64 defaults separately from ReadDouble's
     /// widened f32 authored values (ReadDifficulty @ 0x0066D270).
-    pub(crate) fn difficulty_rows(&self) -> &[crate::rules::ruleset::DifficultyRules; 3] {
+    pub fn difficulty_rows(&self) -> &[crate::rules::ruleset::DifficultyRules; 3] {
         &self
             .native_type_construction_trace
             .registry_state()
@@ -225,7 +220,7 @@ impl ProcessedRulesLayers {
     /// value preserves catalog availability at the actual read, unlike final
     /// projected Color strings resolved against later additions.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn country_color_scheme(&self, country: &str) -> Option<i32> {
+    pub fn country_color_scheme(&self, country: &str) -> Option<i32> {
         self.native_type_construction_trace
             .registry_state()
             .families
@@ -251,20 +246,20 @@ impl ProcessedRulesLayers {
             .side_projection()
     }
 
-    pub(crate) fn prism_support(&self) -> PrismSupportRules {
+    pub fn prism_support(&self) -> PrismSupportRules {
         self.native_type_construction_trace
             .registry_state()
             .rules_prism_support
     }
 
     /// ReadAI67399E..6739C5's retained Rules+1150 after all reached passes.
-    pub(crate) fn patrol_scan_minutes(&self) -> NativeF64Bits {
+    pub fn patrol_scan_minutes(&self) -> NativeF64Bits {
         self.native_type_construction_trace
             .registry_state()
             .rules_patrol_scan_minutes
     }
 
-    pub(crate) fn ai_hate_delays(&self) -> &[i32] {
+    pub fn ai_hate_delays(&self) -> &[i32] {
         &self
             .native_type_construction_trace
             .registry_state()
@@ -285,7 +280,7 @@ impl ProcessedRulesLayers {
     /// `[General] Behind=` (Rules `+0xB8`) after the ordered General reads
     /// (`0x0066E4F5..0x0066E513`): the constructor's null (`0x00665765`),
     /// empty retention and the AnimType factory's identity.
-    pub(crate) fn behind(&self) -> Option<&str> {
+    pub fn behind(&self) -> Option<&str> {
         self.native_type_construction_trace
             .registry_state()
             .rules_behind
@@ -293,7 +288,7 @@ impl ProcessedRulesLayers {
     }
 
     /// `[General] PrismType=` (Rules `+0x498`), the stored ID of its type.
-    pub(crate) fn prism_type(&self) -> Option<&str> {
+    pub fn prism_type(&self) -> Option<&str> {
         self.native_type_construction_trace
             .registry_state()
             .rules_prism_type
@@ -303,7 +298,7 @@ impl ProcessedRulesLayers {
     /// Phobos `[AudioVisual] TimerBlinkColorScheme=`, the runtime ColorScheme
     /// index the ordered passes resolved.
     #[cfg(feature = "phobos")]
-    pub(crate) fn timer_blink_color_scheme(&self) -> i32 {
+    pub fn timer_blink_color_scheme(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()
             .rules_timer_blink_color_scheme
@@ -312,7 +307,7 @@ impl ProcessedRulesLayers {
     /// Phobos `[AudioVisual] MissingCameo=`, retained with the Rules scalars
     /// rather than read from the compatibility projection.
     #[cfg(feature = "phobos")]
-    pub(crate) fn missing_cameo(&self) -> &str {
+    pub fn missing_cameo(&self) -> &str {
         &self
             .native_type_construction_trace
             .registry_state()
@@ -321,7 +316,7 @@ impl ProcessedRulesLayers {
 
     /// `[General] PrerequisiteProcAlternate=` (Rules `+0x400`), the stored ID
     /// of its UnitType.
-    pub(crate) fn prerequisite_proc_alternate(&self) -> Option<&str> {
+    pub fn prerequisite_proc_alternate(&self) -> Option<&str> {
         self.native_type_construction_trace
             .registry_state()
             .rules_prerequisite_proc_alternate
@@ -363,7 +358,7 @@ impl ProcessedRulesLayers {
 
     /// `[General]` gates, WallTower and power plants (Rules `+0x86C..+0x87C`,
     /// `+0x89C..+0x8A8`), stored IDs.
-    pub(crate) fn building_types(&self) -> &GeneralBuildingTypes {
+    pub fn building_types(&self) -> &GeneralBuildingTypes {
         &self
             .native_type_construction_trace
             .registry_state()
@@ -402,14 +397,14 @@ impl ProcessedRulesLayers {
     }
 
     /// Rules+D6C, retained ReadGeneral66FC36..66FC50 boolean.
-    pub(crate) fn attack_cursor_on_disguise(&self) -> bool {
+    pub fn attack_cursor_on_disguise(&self) -> bool {
         self.native_type_construction_trace
             .registry_state()
             .rules_attack_cursor_on_disguise
     }
 
     /// Rules+17EF, retained ReadGeneral66EB03..66EB1C boolean.
-    pub(crate) fn allow_shrouded_subterannean_moves(&self) -> bool {
+    pub fn allow_shrouded_subterannean_moves(&self) -> bool {
         self.native_type_construction_trace
             .registry_state()
             .rules_allow_shrouded_subterannean_moves
@@ -417,7 +412,7 @@ impl ProcessedRulesLayers {
 
     /// Rules+1866, retained by AudioVisual66B7A7..66B7D2 through the
     /// current-RGB default of ReadColorRGB474B50.
-    pub(crate) fn chrono_beam_color(&self) -> [u8; 3] {
+    pub fn chrono_beam_color(&self) -> [u8; 3] {
         self.native_type_construction_trace
             .registry_state()
             .rules_chrono_beam_color
@@ -425,7 +420,7 @@ impl ProcessedRulesLayers {
 
     /// RulesClass's retained ObjectAI fall-rate limits, with and without a
     /// parachute respectively (`+0x7B8`, `+0x7BC`).
-    pub(crate) fn fall_rate_controls(&self) -> (i32, i32) {
+    pub fn fall_rate_controls(&self) -> (i32, i32) {
         let state = self.native_type_construction_trace.registry_state();
         (
             state.rules_parachute_max_fall_rate,
@@ -441,27 +436,27 @@ impl ProcessedRulesLayers {
     }
 
     /// Retained AI.CompEasyBonus at Rules+17E3 (ReadAI673D18).
-    pub(crate) fn comp_easy_bonus(&self) -> bool {
+    pub fn comp_easy_bonus(&self) -> bool {
         self.native_type_construction_trace
             .registry_state()
             .rules_comp_easy_bonus
     }
 
     /// Retained General.MaximumCheerRate at Rules+580 (ReadGeneral66EBD4).
-    pub(crate) fn maximum_cheer_rate(&self) -> i32 {
+    pub fn maximum_cheer_rate(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()
             .rules_maximum_cheer_rate
     }
 
     /// Rules+1800, ctor6677A3=300, General671E3B..671E81.
-    pub(crate) fn talk_bubble_time(&self) -> i32 {
+    pub fn talk_bubble_time(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()
             .rules_talk_bubble_time
     }
 
-    pub(crate) fn spotlight(&self) -> crate::rules::ruleset::SpotlightRules {
+    pub fn spotlight(&self) -> crate::rules::ruleset::SpotlightRules {
         self.native_type_construction_trace
             .registry_state()
             .rules_spotlight
@@ -520,19 +515,19 @@ impl ProcessedRulesLayers {
             .rules_general_type_lists
     }
 
-    pub(crate) fn metallic_debris(&self) -> &[String] {
+    pub fn metallic_debris(&self) -> &[String] {
         &self.general_type_lists().metallic_debris
     }
 
-    pub(crate) fn bridge_explosions(&self) -> &[String] {
+    pub fn bridge_explosions(&self) -> &[String] {
         &self.general_type_lists().bridge_explosions
     }
 
-    pub(crate) fn weather_con_clouds(&self) -> &[String] {
+    pub fn weather_con_clouds(&self) -> &[String] {
         &self.general_type_lists().weather_con_clouds
     }
 
-    pub(crate) fn weather_con_bolts(&self) -> &[String] {
+    pub fn weather_con_bolts(&self) -> &[String] {
         &self.general_type_lists().weather_con_bolts
     }
 
@@ -542,24 +537,24 @@ impl ProcessedRulesLayers {
         &self.general_type_lists().paradrop_infantry
     }
 
-    pub(crate) fn anim_to_infantry(&self) -> &[String] {
+    pub fn anim_to_infantry(&self) -> &[String] {
         &self.general_type_lists().anim_to_infantry
     }
 
-    pub(crate) fn default_mirage_disguises(&self) -> &[String] {
+    pub fn default_mirage_disguises(&self) -> &[String] {
         &self.general_type_lists().default_mirage_disguises
     }
 
-    pub(crate) fn infantry_disguises(&self) -> &[Option<String>; 3] {
+    pub fn infantry_disguises(&self) -> &[Option<String>; 3] {
         &self.general_type_lists().infantry_disguises
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn native_type_construction_trace(&self) -> &NativeTypeConstructionTrace {
+    pub fn native_type_construction_trace(&self) -> &NativeTypeConstructionTrace {
         &self.native_type_construction_trace
     }
 
-    pub(crate) fn into_ini_and_native_type_construction_trace(
+    pub fn into_ini_and_native_type_construction_trace(
         self,
     ) -> (IniFile, NativeTypeConstructionTrace) {
         (self.ini, self.native_type_construction_trace)

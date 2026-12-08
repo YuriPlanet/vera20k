@@ -52,7 +52,7 @@ pub struct ProjectileType {
     pub id: String,
     /// Inherited `ObjectTypeClass::ReadINI @ 0x005F92D0` AlphaImage buffer
     /// (`+0x213`, `char[25]`); BulletType reads its base at `0x0046BEE0`.
-    pub(crate) alpha_image: String,
+    pub alpha_image: String,
 
     // --- Targeting flags ---
     /// Can hit aircraft. Anti-air weapons need this flag.
@@ -182,7 +182,7 @@ pub struct ProjectileType {
     pub phobos_airburst: crate::rules::phobos_airburst::PhobosAirburstType,
     /// Ares BulletTypeExt keys (`rules::ares_bullet_type`, read by
     /// `100193C0`). A stock-way read keeps the constructor defaults.
-    pub(crate) bullet_type_ext: crate::rules::ares_bullet_type::BulletTypeExtRules,
+    pub bullet_type_ext: crate::rules::ares_bullet_type::BulletTypeExtRules,
     /// Current native Image25 text; SHP admission is separately retained below.
     pub image: Option<String>,
     /// Admitted native5F9070 requests, independently of later Image text.
@@ -210,7 +210,7 @@ pub struct ProjectileType {
 /// Native constructors46BBC0/5F7090 and full ReadINI46BEE0; executable inputs:
 /// tools/projectile_oracle/bridge_render_art_state.{py,json}.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ProjectileArtState {
+pub struct ProjectileArtState {
     /// Bullet ctor46BCA4 and ReadColor474A90 at46BFA5.
     #[serde(default)]
     color_scheme: i32,
@@ -235,7 +235,7 @@ pub(crate) struct ProjectileArtState {
 }
 
 impl ProjectileArtState {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             color_scheme: 0,
             degenerates: false,
@@ -255,7 +255,7 @@ impl ProjectileArtState {
         }
     }
 
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         image: &mut ObjectImageState,
         theater: ImageTheater,
@@ -344,7 +344,7 @@ impl ProjectileArtState {
         }
     }
 
-    pub(crate) fn apply_to(&self, image: &ObjectImageState, projectile: &mut ProjectileType) {
+    pub fn apply_to(&self, image: &ObjectImageState, projectile: &mut ProjectileType) {
         projectile.image = (!image.image().is_empty()).then(|| image.image().to_string());
         projectile.image_loads = image.shp_loads().to_vec();
         projectile.voxel_image_load = image.voxel_load().map(str::to_string);

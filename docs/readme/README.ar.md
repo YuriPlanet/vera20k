@@ -140,9 +140,10 @@ cargo run --release --bin vera20k
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="right" alt="HaoJun Yang">
-  تسلّط قناة HaoJun Yang الضوء على VERA20K.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 في VERA20K 0.41</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="right" alt="HaoJun0823">
+  تسلّط قناة HaoJun0823 الضوء على VERA20K.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 في VERA20K 0.41</a>&rlm;&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">دليل التنزيل والتثبيت والأسئلة الشائعة</a><br clear="all">
 </p>
 
 ## محررات الخرائط

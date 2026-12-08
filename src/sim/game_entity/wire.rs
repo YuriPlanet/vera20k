@@ -34,7 +34,7 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
     #[serde(serialize_with = "legacy_bomb_wire::serialize_stable_id")]
     stable_id: u64,
     emp: &'a Sparse<emp::EmpState>,
-    stage: &'a crate::sim::stage::StageClass,
+    stage: crate::sim::stage::StageClass,
     position: &'a Position,
     body_facing: &'a crate::sim::movement::FacingClass,
     body_frame_counter: crate::sim::animation::BodyFrameCounter,
@@ -134,7 +134,7 @@ impl<'a> GameEntityWireRef<'a> {
         Self {
             stable_id: entity.stable_id,
             emp: &entity.emp,
-            stage: &entity.stage,
+            stage: hot.stage(),
             position: &entity.position,
             body_facing: &entity.body_facing,
             body_frame_counter: hot.body_frame_counter(),
@@ -379,6 +379,7 @@ impl GameEntityWire {
             self.foot_occupation_enabled,
             self.ion_blast_lift,
             self.flashing,
+            self.stage,
         );
         let mut rare_links = Sparse::<RareEntityLinks>::default();
         if self.ares_super_weapon.is_some()
@@ -394,7 +395,6 @@ impl GameEntityWire {
         let entity = GameEntity {
             stable_id: self.stable_id,
             emp: self.emp,
-            stage: self.stage,
             position: self.position,
             body_facing: self.body_facing,
             owner: self.owner,

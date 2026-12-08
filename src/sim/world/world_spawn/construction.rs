@@ -259,11 +259,11 @@ impl Simulation {
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
-            ge.seldom.shield = Some(crate::sim::shield::ShieldState::new(
+            ge.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
                 name.to_owned(),
                 ty.initial_strength(),
                 ty.strength(),
-            ));
+            )));
         }
         // The class constructor's one `+0x388` rate write (`Set_ROT`): `ROT=`
         // for a unit (`0x00735579`), an aircraft (`0x00413FE7`) and a building
@@ -352,7 +352,10 @@ impl Simulation {
                 ge.bind_building_sell_rate(rules.buildup_sell_rate(&obj.id));
             }
             if matches!(origin, ComponentOrigin::Authored { .. }) {
-                ge.initialize_building_idle_body(session.binary_frame() as i32);
+                let now = session.binary_frame() as i32;
+                let mut stage = crate::sim::stage::StageClass::constructed(now);
+                ge.initialize_building_idle_body(&mut stage, now);
+                debug_assert_eq!(stage, crate::sim::stage::StageClass::constructed(now));
             }
         }
         ge.seldom

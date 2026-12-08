@@ -267,6 +267,29 @@ pub struct SidebarChromeLayoutSpec {
     /// Scenario +0x34B8 is set, plus 7).
     pub strip_footer: f32,
     pub power_bar_tile_height: f32,
+    /// Experimental 6-tab single-row sidebar mode (Building / Defense /
+    /// Infantry / Vehicle / Aircraft / Naval) inside the native tab bay.
+    pub six_tabs: bool,
+}
+
+/// Split a tab bay of width `bay_w` into 6 contiguous `(x, width)` spans.
+/// Remainder pixels go to outer arch tabs first (`0, 5, 1, 4, 2, 3`), matching
+/// Allied `[20, 19, 19, 19, 19, 19]` (115px) and Soviet `[22, 21, 21, 21, 21, 22]` (128px).
+pub fn six_tab_spans(bay_w: u32) -> [(u32, u32); 6] {
+    let base = bay_w / 6;
+    let rem = (bay_w % 6) as usize;
+    let mut widths = [base; 6];
+    let order = [0usize, 5, 1, 4, 2, 3];
+    for &idx in order.iter().take(rem) {
+        widths[idx] += 1;
+    }
+    let mut spans = [(0u32, 0u32); 6];
+    let mut x = 0u32;
+    for i in 0..6 {
+        spans[i] = (x, widths[i]);
+        x += widths[i];
+    }
+    spans
 }
 
 impl SidebarChromeLayoutSpec {
@@ -360,6 +383,36 @@ impl SidebarChromeLayoutSpec {
     /// Whether the layout has this part.
     pub fn shows(&self, part: SidebarPart) -> bool {
         self.parts.contains(&Some(part))
+    }
+
+    /// Option A single-row 6-tab button rects spanning the native 4-tab bay
+    /// without changing the sidebar's 168px width or overlapping Repair/Sell.
+    pub fn six_tab_rects(
+        &self,
+        tabs_origin: [f32; 2],
+        tab_button_size: Option<[f32; 2]>,
+    ) -> [super::Rect; 6] {
+        let Some([tab_w, tab_h]) = tab_button_size else {
+            return [super::Rect {
+                x: tabs_origin[0],
+                y: tabs_origin[1],
+                w: 0.0,
+                h: 0.0,
+            }; 6];
+        };
+        let pitch = (self.place(SidebarPart::Defenses)[0] - self.place(SidebarPart::Buildings)[0])
+            .max(1.0)
+            .round() as u32;
+        let bay_w = pitch * 3 + tab_w.round().max(1.0) as u32;
+        let spans = six_tab_spans(bay_w);
+        let base_x = tabs_origin[0] + self.place(SidebarPart::Buildings)[0];
+        let base_y = tabs_origin[1] + self.place(SidebarPart::Buildings)[1];
+        spans.map(|(ox, w)| super::Rect {
+            x: base_x + ox as f32,
+            y: base_y,
+            w: w as f32,
+            h: tab_h,
+        })
     }
 
     /// The parts in draw order.

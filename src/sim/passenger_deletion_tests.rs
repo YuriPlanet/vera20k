@@ -1,5 +1,4 @@
 //! `TechnoExt::EatPassengers` through the production owner.
-use super::eat_passengers;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
@@ -21,7 +20,7 @@ fn make_rules(rate: &str, passenger: &str) -> RuleSet {
 /// cargo order; both houses start at zero credits.
 fn scene(rules: &RuleSet, passengers: &[(u64, &str)]) -> Simulation {
     let mut sim = Simulation::with_seed(1);
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     let mut owners = Vec::new();
     for name in passengers
         .iter()
@@ -65,9 +64,13 @@ fn scene(rules: &RuleSet, passengers: &[(u64, &str)]) -> Simulation {
     sim
 }
 
+/// One visit, with what it leaves applied right after, as the techno AI
+/// visit applies it.
 fn eat(sim: &mut Simulation, rules: &RuleSet, frame: u32) {
     sim.session_mut_for_test().set_binary_frame_for_test(frame);
-    eat_passengers(sim, rules, 1, &mut FrameEffects::empty());
+    let mut effects = FrameEffects::empty();
+    sim.eat_passengers(rules, 1, &mut effects);
+    sim.apply_call_follow_ups(rules, &mut effects);
 }
 
 fn timer(sim: &Simulation) -> crate::sim::timer::CdTimer {
@@ -111,6 +114,41 @@ fn the_rate_timer_deletes_the_last_eligible_passenger() {
         timer(&sim).start_frame(),
         crate::sim::timer::PAUSED_START_FRAME,
         "the deletion stops the clock"
+    );
+}
+
+/// `Body.Update.cpp:391-409`: deleting a `Gunner=` transport's passenger
+/// empties the gunner slot and hands it to the cargo list's last remaining
+/// passenger, whose `IFVMode=` arms the transport.
+#[test]
+fn a_gunner_transport_hands_the_seat_to_the_last_remaining_passenger() {
+    let rules = make_rules(
+        "PassengerDeletion.Rate=1\nGunner=yes\nWeaponCount=4",
+        "IFVMode=2",
+    );
+    let mut sim = scene(&rules, &[(2, "Americans"), (3, "Americans")]);
+    let weapon = |sim: &Simulation| sim.entities().get(1).unwrap().current_weapon_number();
+    assert_eq!(weapon(&sim), 0, "the forced boarding armed no gunner");
+    eat(&mut sim, &rules, 0);
+    eat(&mut sim, &rules, 1);
+    let cargo = sim
+        .entities()
+        .get(1)
+        .unwrap()
+        .passenger_role()
+        .cargo()
+        .unwrap();
+    assert_eq!(cargo.passengers(), &[2], "the last passenger leaves");
+    assert!(
+        sim.entities()
+            .get(3)
+            .is_none_or(|entity| !entity.lifecycle.object_alive()),
+        "the deleted passenger is uninitialized"
+    );
+    assert_eq!(
+        weapon(&sim),
+        2,
+        "ReceiveGunner arms the remaining passenger's IFVMode"
     );
 }
 

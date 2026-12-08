@@ -654,7 +654,7 @@ fn retail_chrono_update_position_matches_native_rows() {
                 terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = int(&cell[3]) as u32;
             }
         }
-        *sim.map.zone_grid = None;
+        sim.map.zone_grid = None;
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let owner_type = if row["owner"] == "infantry" {
             "CLEG"
@@ -820,7 +820,7 @@ fn retail_chrono_warp_destinations_match_native_rows() {
                 terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = int(&cell[3]) as u32;
             }
         }
-        *sim.map.zone_grid = None;
+        sim.map.zone_grid = None;
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let infantry = int(&row["what"]) == 0xF;
         let at = (
@@ -911,7 +911,7 @@ fn edge_playfield_world(
     sim.set_playfield_bounds_for_test(Some(bounds));
     let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let grid = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
-    *sim.map.zone_grid = Some(
+    sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
             &grid,
             terrain,

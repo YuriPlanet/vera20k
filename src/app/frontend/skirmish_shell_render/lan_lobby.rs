@@ -149,8 +149,15 @@ pub(crate) fn render_lan_lobby<R>(
     let leaving = exit.is_some();
     let wave = exit.or_else(|| frontend.shell_first_paint_slide.clone());
     let sliding = wave.is_some();
+    let heading = strings.text(crate::ui::lan_shell::PAGE.title_key);
     let title = (!sliding)
-        .then(|| frontend.shell_page_title.paint(now))
+        .then(|| {
+            crate::app::frontend::menu_page_render::paint_shell_page_title(
+                &mut frontend.shell_page_title,
+                &heading,
+                now,
+            )
+        })
         .flatten();
     let frames = shell_art
         .skirmish_chrome()

@@ -128,7 +128,7 @@ mod tests {
             ..Default::default()
         };
         let mut sim = Simulation::from_descriptor(&descriptor);
-        *sim.native_unique_ids =
+        sim.native_unique_ids =
             Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
         populate_staged_fixture(
             &mut sim,
@@ -194,7 +194,7 @@ mod tests {
         let sim = &mut runtime.simulation;
         // Isolate the land and occupancy gates as in the supplied-cell
         // native controls. The first north pair admits only foot traffic.
-        *sim.map.zone_grid = None;
+        sim.map.zone_grid = None;
         let entry = sim
             .map
             .resolved_terrain

@@ -275,8 +275,12 @@ pub(crate) fn pre_receive_damage(
         receiver_input,
         divisors,
     )?;
-    if let Some(target) = entities.get_mut(event.target_id) {
-        target.seldom.shield = Some(result.state);
+    // The stage read this shield, and nothing since has removed it.
+    if let Some(shield) = entities
+        .get_mut(event.target_id)
+        .and_then(|target| target.seldom.shield.as_deref_mut())
+    {
+        *shield = result.state;
     }
     Some(ShieldReceipt {
         remaining: result.remaining,
@@ -304,7 +308,7 @@ fn shield_stage(
     let warhead = interner.warhead_type(event.warhead_ref, rules)?;
     let frame = session.binary_frame() as i32;
 
-    let mut state = target.seldom.shield.clone()?;
+    let mut state = target.seldom.shield.as_deref()?.clone();
     let ty = rules.shield_type(state.type_name())?;
     let shield_was_active = state.is_active();
 
@@ -530,7 +534,7 @@ pub(crate) fn warhead_armor_for_target(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return crate::rules::armor::ArmorId::NONE;
     };
-    let Some(state) = entity.seldom.shield.as_ref() else {
+    let Some(state) = entity.seldom.shield.as_deref() else {
         return object.armor_id();
     };
     let Some(ty) = rules.shield_type(state.type_name()) else {
@@ -710,7 +714,7 @@ pub(crate) fn enter_temporal(
                 .as_ref()
                 .is_some_and(|shield| !shield.temporal)
         })
-        .and_then(|entity| entity.seldom.shield.as_mut())
+        .and_then(|entity| entity.seldom.shield.as_deref_mut())
     else {
         return;
     };
@@ -736,7 +740,7 @@ pub(crate) fn tick(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    let Some(mut state) = entity.seldom.shield.clone() else {
+    let Some(mut state) = entity.seldom.shield.as_deref().cloned() else {
         return;
     };
     let Some(ty) = rules.shield_type(state.type_name()) else {
@@ -799,8 +803,11 @@ pub(crate) fn tick(
         }
     }
 
-    if let Some(entity) = entities.get_mut(id) {
-        entity.seldom.shield = Some(state);
+    if let Some(shield) = entities
+        .get_mut(id)
+        .and_then(|entity| entity.seldom.shield.as_deref_mut())
+    {
+        *shield = state;
     }
 }
 

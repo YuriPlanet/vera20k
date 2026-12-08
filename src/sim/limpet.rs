@@ -403,10 +403,10 @@ pub(crate) fn wrap_drone_stage(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return;
     };
-    if entity.native_stage().value() < 10
+    if entities.stage_at(slot).value() < 10
         || entity.category() != crate::map::entities::EntityCategory::Unit
         || !interner
             .object_type(entity.type_ref(), rules)
@@ -414,9 +414,7 @@ pub(crate) fn wrap_drone_stage(
     {
         return;
     }
-    if let Some(entity) = entities.get_mut(id) {
-        entity.set_native_stage_value(0);
-    }
+    entities.set_native_stage_value(id, 0);
 }
 
 /// Change `id`'s limpets between a release and a reveal of its sight, so

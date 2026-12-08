@@ -225,7 +225,7 @@ pub struct AlphaImageCatalog {
 }
 
 impl AlphaImageCatalog {
-    pub(crate) fn bind(rules: &RuleSet, assets: &AssetManager) -> Self {
+    pub fn bind(rules: &RuleSet, assets: &AssetManager) -> Self {
         let mut names = BTreeSet::new();
         rules.visit_alpha_image_names(|name| {
             if !name.is_empty() {
@@ -335,17 +335,17 @@ impl AlphaImageCatalog {
         }
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<&Arc<AlphaImage>> {
+    pub fn get(&self, name: &str) -> Option<&Arc<AlphaImage>> {
         self.images.get(name)
     }
 
     /// Whether the SHP of `name` loaded.
-    pub(crate) fn loaded(&self, name: &str) -> bool {
+    pub fn loaded(&self, name: &str) -> bool {
         self.images.contains_key(name)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn insert_for_test(&mut self, name: &str, image: AlphaImage) {
+    pub fn insert_for_test(&mut self, name: &str, image: AlphaImage) {
         self.images.insert(name.to_string(), Arc::new(image));
     }
 }

@@ -143,9 +143,10 @@ Các hình thức chi trả cho người đóng góp:
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  VERA20K được giới thiệu trên kênh HaoJun Yang.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 trên VERA20K 0.41</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  VERA20K được giới thiệu trên kênh HaoJun0823.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 trên VERA20K 0.41</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">Hướng dẫn tải về, cài đặt và câu hỏi thường gặp</a><br clear="all">
 </p>
 
 ## Trình chỉnh sửa bản đồ

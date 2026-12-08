@@ -112,13 +112,11 @@ pub(crate) fn unit_update_visceroid(
     }
     let small = object.small_visceroid;
     let now = session.binary_frame() as i32;
-    let value = entity.native_stage().value();
+    let value = entities.stage(id).map_or(0, |stage| stage.value());
     if value >= 90 {
         if value % 5 == 4 {
             let value = rng.next_range_i32_inclusive(0, 2) * 30;
-            if let Some(entity) = entities.get_mut(id) {
-                entity.restart_native_stage(value, now, 1);
-            }
+            entities.restart_native_stage(id, value, now, 1);
         }
         return;
     }
@@ -127,10 +125,10 @@ pub(crate) fn unit_update_visceroid(
     } else {
         value
     };
-    let Some(entity) = entities.get_mut(id) else {
+    let Some((entity, stage)) = entities.get_mut_with_stage(id) else {
         return;
     };
-    entity.restart_native_stage(value, now, 1);
+    stage.restart(value, now, 1);
     if crate::sim::movement::motion_query::is_moving(entity) != Some(false) {
         return;
     }

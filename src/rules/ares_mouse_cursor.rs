@@ -282,7 +282,7 @@ impl MouseCursors {
         }
     }
 
-    fn find_or_allocate(&mut self, name: &str) -> usize {
+    pub fn find_or_allocate(&mut self, name: &str) -> usize {
         if let Some(index) = self.position(name) {
             return index;
         }
@@ -329,7 +329,7 @@ impl MouseCursors {
     /// MiniFrame, MiniCount (`Parser<int>::TryParse @ 10076A90`) and the
     /// hotspots (`left`/`center`/`right` @ 10076BC0, `top`/`middle`/`bottom`
     /// @ 10076C40); a token that does not parse keeps its field.
-    pub(crate) fn read_pass(&mut self, pass: &IniFile) {
+    pub fn read_pass(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         let section = pass.section_or_empty("MouseCursors");
         for name in section.keys() {
@@ -386,7 +386,7 @@ impl MouseCursors {
     /// `detail::read<MouseCursorType> @ 1000FB50`: a nonempty value naming an
     /// entry stores its index, `none`/`<none>` (`IsBlank`) stores -1, and
     /// anything else, like an absent key, keeps `current`.
-    pub(crate) fn read(&self, section: &IniSection, key: &str, current: i32) -> i32 {
+    pub fn read(&self, section: &IniSection, key: &str, current: i32) -> i32 {
         let _ares = crate::rules::ares_switch::ares_reads();
         section.read_ares_mouse_cursor(key, current, |name| self.find(name))
     }
@@ -458,7 +458,7 @@ impl Default for WeaponCursors {
 }
 
 impl WeaponCursors {
-    pub(crate) fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
+    pub fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.attack = cursors.read(section, "Cursor.Attack", self.attack);
         self.attack_out_of_range =
@@ -522,7 +522,7 @@ impl SuperWeaponCursors {
         }
     }
 
-    pub(crate) fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
+    pub fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.cursor = cursors.read(section, "Cursor", self.cursor);
         self.no_cursor = cursors.read(section, "NoCursor", self.no_cursor);

@@ -522,7 +522,7 @@ impl Simulation {
             PackUpFrame::Waiting => false,
         };
         if spawned {
-            *self.mission_spawned_entities = true;
+            self.mission_spawned_entities = true;
         }
     }
 }

@@ -293,12 +293,7 @@ pub(crate) fn finish_house_removed_from_game(
         ares_storage_removed_from_game(entities, houses, stable_id, owner);
     }
     if structure {
-        crate::sim::world::Simulation::invalidate_house_power(
-            houses,
-            power_states,
-            owner,
-            false,
-        );
+        crate::sim::world::Simulation::invalidate_house_power(houses, power_states, owner, false);
     }
 }
 
@@ -1258,13 +1253,22 @@ impl Simulation {
         }
         // `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s AutoDeath block
         // (`Ext/House/Hooks.cpp:231-259`), before the tracking transfer.
-        self.check_auto_death_owner_change(stable_id, new_owner, rules);
+        crate::sim::auto_death::check_auto_death_owner_change(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            rules,
+            stable_id,
+            new_owner,
+        );
         phobos_tracking_change_owner(
             &self.substrate.entities,
             &self.substrate.phobos_limbo_control,
             &mut self.houses,
             stable_id,
             new_owner,
+            rules.phobos(),
         );
         // 7015E6 adds the object to its new House before the actor's owner store.
         HouseTracking::transfer_registration(
@@ -1431,7 +1435,7 @@ impl Simulation {
             new_owner,
             rules,
         );
-        *self.ownership_changed_since_output = true;
+        self.ownership_changed_since_output = true;
         spatial_threat_after_owner_change(
             &mut self.substrate.entities,
             &self.interner,

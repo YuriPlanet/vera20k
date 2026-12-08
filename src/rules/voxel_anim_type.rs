@@ -54,7 +54,7 @@ pub struct VoxelAnimType {
     pub name: String,
     /// Inherited `ObjectTypeClass::ReadINI @ 0x005F92D0` AlphaImage buffer
     /// (`+0x213`, `char[25]`), separate from the VoxelAnim model Image.
-    pub(crate) alpha_image: String,
+    pub alpha_image: String,
     /// `ImageFile` (`+0x1F8`): the type's ID until `ObjectTypeClass::ReadINI`
     /// reads `Image=` over it (`0x005F92F8..0x005F933B`, 25 bytes, the current
     /// value as default). `ReadINI` loads the model from it, `%s.VXL` with no

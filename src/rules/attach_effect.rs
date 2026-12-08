@@ -591,7 +591,7 @@ impl AttachEffectTypeCatalog {
     }
 
     #[cfg(feature = "phobos")]
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
 
@@ -610,7 +610,7 @@ impl AttachEffectTypeCatalog {
     /// Read one reached Rules pass: the pass's `[AttachEffectTypes]` list
     /// appends entries, then every retained entry re-reads its own section.
     #[cfg(feature = "phobos")]
-    pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
+    pub fn apply_pass(&mut self, pass: &IniFile) {
         if let Some(list) = pass.section("AttachEffectTypes") {
             for key in list.physical_keys() {
                 let Some(name) = list.read_name(key, 2048) else {

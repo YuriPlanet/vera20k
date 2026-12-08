@@ -136,9 +136,10 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  HaoJun Yang 频道介绍了 VERA20K。<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">在 VERA20K 0.41 中玩《红色警戒 2》</a><br clear="all">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  HaoJun0823 频道介绍了 VERA20K。<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">在 VERA20K 0.41 中玩《红色警戒 2》</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">下载与安装指南及常见问题</a><br clear="all">
 </p>
 
 ## 地图编辑器

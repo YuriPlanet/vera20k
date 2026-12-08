@@ -218,7 +218,7 @@ fn fixture(case: &Value) -> Simulation {
             })
         })
         .collect();
-    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
     sim
 }
 
