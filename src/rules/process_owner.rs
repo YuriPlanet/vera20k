@@ -808,6 +808,19 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_original_ai(on);
     }
 
+    /// The skirmish Game Options' CnCNet options, read by the next scenario.
+    pub fn set_cncnet_options(
+        &mut self,
+        engineers_dog_immune: bool,
+        superweapon_set: crate::rules::personal_rules::SuperweaponSet,
+        crate_frequency: crate::rules::personal_rules::CrateFrequency,
+    ) {
+        let rules = &mut self.sources.personal_rules;
+        rules.set_engineers_dog_immune(engineers_dog_immune);
+        rules.set_superweapon_set(superweapon_set);
+        rules.set_crate_frequency(crate_frequency);
+    }
+
     /// The root every scenario's Rules start from: the selected root with the
     /// Options switches applied, and for a root the selected mod supplies
     /// VERA AI's default (`rules::vera_ai::mod_scenario_root`).

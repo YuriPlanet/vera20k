@@ -460,6 +460,24 @@ impl ProcessAssets {
         }
     }
 
+    /// The skirmish Game Options' CnCNet options (Engineers Dog Immune,
+    /// Super Weapon Set, Crate Frequency): the next offline scenario's rules
+    /// read them.
+    pub(crate) fn set_cncnet_options(
+        &mut self,
+        engineers_dog_immune: bool,
+        superweapon_set: crate::rules::personal_rules::SuperweaponSet,
+        crate_frequency: crate::rules::personal_rules::CrateFrequency,
+    ) {
+        self.personal_rules
+            .set_engineers_dog_immune(engineers_dog_immune);
+        self.personal_rules.set_superweapon_set(superweapon_set);
+        self.personal_rules.set_crate_frequency(crate_frequency);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_cncnet_options(engineers_dog_immune, superweapon_set, crate_frequency);
+        }
+    }
+
     /// The player's own rule switches, which offline games play and a
     /// network room's host shares.
     pub(crate) fn personal_rules(&self) -> &crate::rules::personal_rules::PersonalRules {
@@ -483,6 +501,13 @@ impl ProcessAssets {
     pub(crate) fn use_own_personal_rules(&mut self) {
         self.clear_room_inis();
         self.use_personal_rules(self.personal_rules.clone());
+    }
+
+    /// A campaign mission plays the player's own switches without the
+    /// skirmish Game Options' CnCNet options, which are match options.
+    pub(crate) fn use_own_campaign_personal_rules(&mut self) {
+        self.clear_room_inis();
+        self.use_personal_rules(self.personal_rules.without_cncnet_options());
     }
 
     /// Whether every INI root the rules agreement compares
@@ -1128,6 +1153,9 @@ impl ProcessAssets {
             superweapon_limit: rules.personal_rules().superweapon_limit(),
             building_production_queue: rules.personal_rules().building_production_queue(),
             original_ai: rules.personal_rules().original_ai(),
+            engineers_dog_immune: rules.personal_rules().engineers_dog_immune(),
+            superweapon_set: rules.personal_rules().superweapon_set(),
+            crate_frequency: rules.personal_rules().crate_frequency(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.

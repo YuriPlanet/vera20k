@@ -1430,7 +1430,8 @@ fn prepare_session_for_loading(
 /// VERA: a network match plays the switches its room agreed on
 /// ([`MatchSession::network_personal_rules`]); the session holds this start
 /// frozen. A replay applies the exact simulation switches recorded by its
-/// blueprint; an offline game plays the player's own.
+/// blueprint; an offline game plays the player's own, a campaign mission
+/// without the skirmish Game Options' CnCNet options.
 ///
 /// [`MatchSession::network_personal_rules`]: crate::app::match_runtime::session::MatchSession::network_personal_rules
 fn play_startup_personal_rules(
@@ -1451,6 +1452,7 @@ fn play_startup_personal_rules(
         LoadingStartup::Replay { launch, .. } => {
             launch.personal_rules().cloned().unwrap_or_default()
         }
+        LoadingStartup::Campaign(_) => return process_assets.use_own_campaign_personal_rules(),
         _ => return process_assets.use_own_personal_rules(),
     };
     process_assets.use_personal_rules(rules);

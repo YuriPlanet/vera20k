@@ -3402,6 +3402,24 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
+            "set_engineers_dog_immune",
+            "VERA's own switch with no native member: the skirmish Game Options' Engineers Dog Immune box (CnCNet client), which \
+             the app passes in for the rules the next offline scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_superweapon_set",
+            "VERA's own switch with no native member: the skirmish Game Options' Super Weapon Set (CnCNet client), which \
+             the app passes in for the rules the next offline scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_crate_frequency",
+            "VERA's own switch with no native member: the skirmish Game Options' Crate Frequency (CnCNet client), which \
+             the app passes in for the rules the next offline scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
             "set_wasm_budget",
             "VERA's own switch with no native member: VERA.INI's [VERA] WasmBudget=, which the \
              app passes in for the Wasm module budget the next scenario reads",

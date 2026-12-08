@@ -80,6 +80,15 @@ pub(crate) struct RulesSettings {
     /// before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) automation_allowed: bool,
+    /// The skirmish Game Options' CnCNet options (`rules::personal_rules`),
+    /// which only offline games play. Each is left out at its default, so a
+    /// game without them has the parts it had before they were named here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) engineers_dog_immune: bool,
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) superweapon_set: crate::rules::personal_rules::SuperweaponSet,
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) crate_frequency: crate::rules::personal_rules::CrateFrequency,
     /// The Ares setting where it decides which game this is, as the digest
     /// counts it (`ProcessAssets::agreed_ares_setting`): `on`, `off`, or
     /// `auto` for Auto and for a setting that opens the game Auto opens.
@@ -160,6 +169,10 @@ pub(crate) fn agreed_ini(
 
 fn is_zero(value: &u32) -> bool {
     *value == 0
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -285,6 +298,9 @@ impl RulesParts {
                 original_ai: false,
                 wasm_budget: 0,
                 automation_allowed: false,
+                engineers_dog_immune: false,
+                superweapon_set: Default::default(),
+                crate_frequency: Default::default(),
                 ares: "auto",
                 ares_mix: false,
                 kratos: false,
@@ -417,6 +433,9 @@ mod tests {
         all.original_ai = true;
         all.wasm_budget = 1;
         all.automation_allowed = true;
+        all.engineers_dog_immune = true;
+        all.superweapon_set = crate::rules::personal_rules::SuperweaponSet::None;
+        all.crate_frequency = crate::rules::personal_rules::CrateFrequency::Extreme;
         let settings = serde_json::to_value(&all).unwrap();
         let personal =
             serde_json::to_value(crate::rules::personal_rules::PersonalRules::default()).unwrap();

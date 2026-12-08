@@ -292,6 +292,14 @@ pub(crate) struct RetailOptionsProfile {
     /// 0, off, by default; read as
     /// [`crate::rules::personal_rules::admitted_superweapon_limit`] admits it.
     superweapon_limit: u8,
+    /// `[VERA] EngineersDogImmune=`, `SuperweaponSet=` and `CrateFrequency=`:
+    /// the skirmish Game Options' CnCNet options
+    /// (`docs/en/cncnet-options.md`), which the rules of each new offline
+    /// game read ([`crate::rules::personal_rules::PersonalRules`]). Off, All
+    /// and Normal by default; an unknown name reads as the default.
+    engineers_dog_immune: bool,
+    superweapon_set: crate::rules::personal_rules::SuperweaponSet,
+    crate_frequency: crate::rules::personal_rules::CrateFrequency,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
     wasm_budget: u32,
@@ -556,6 +564,9 @@ impl Default for RetailOptionsProfile {
             terrain_deformation: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
+            engineers_dog_immune: false,
+            superweapon_set: Default::default(),
+            crate_frequency: Default::default(),
             wasm_budget: 0,
             autosave_minutes: 0,
             save_compression: false,
@@ -605,7 +616,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 63],
+    pub(crate) vera: [(&'static str, String); 66],
 }
 
 impl RetailOptionsLoad {
@@ -893,6 +904,22 @@ impl RetailOptionsProfile {
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
             );
+            self.engineers_dog_immune =
+                vera.read_bool("EngineersDogImmune", self.engineers_dog_immune);
+            if vera.is_present("SuperweaponSet") {
+                self.superweapon_set =
+                    crate::rules::personal_rules::SuperweaponSet::from_ini_value(
+                        &vera.read_string("SuperweaponSet", "", 32),
+                    )
+                    .unwrap_or_default();
+            }
+            if vera.is_present("CrateFrequency") {
+                self.crate_frequency =
+                    crate::rules::personal_rules::CrateFrequency::from_ini_value(
+                        &vera.read_string("CrateFrequency", "", 32),
+                    )
+                    .unwrap_or_default();
+            }
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
@@ -1207,6 +1234,18 @@ impl RetailOptionsProfile {
                     format_bool(self.terrain_deformation).to_string(),
                 ),
                 ("SuperweaponLimit", self.superweapon_limit.to_string()),
+                (
+                    "EngineersDogImmune",
+                    format_bool(self.engineers_dog_immune).to_string(),
+                ),
+                (
+                    "SuperweaponSet",
+                    self.superweapon_set.ini_value().to_string(),
+                ),
+                (
+                    "CrateFrequency",
+                    self.crate_frequency.ini_value().to_string(),
+                ),
                 ("WasmBudget", self.wasm_budget.to_string()),
                 (
                     "SkirmishCheats",
@@ -1543,6 +1582,15 @@ impl RetailOptionsProfile {
     }
     pub(crate) fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
+    }
+    pub(crate) fn engineers_dog_immune(&self) -> bool {
+        self.engineers_dog_immune
+    }
+    pub(crate) fn superweapon_set(&self) -> crate::rules::personal_rules::SuperweaponSet {
+        self.superweapon_set
+    }
+    pub(crate) fn crate_frequency(&self) -> crate::rules::personal_rules::CrateFrequency {
+        self.crate_frequency
     }
     pub(crate) fn wasm_budget(&self) -> u32 {
         self.wasm_budget
@@ -1987,10 +2035,14 @@ impl RetailOptionsProfile {
         superweapon_limit: u8,
         terrain_deformation: bool,
         skirmish_cheats: bool,
+        cncnet: crate::ui::skirmish_shell::game_options::CncnetOptions,
     ) {
         self.superweapon_limit = superweapon_limit;
         self.terrain_deformation = terrain_deformation;
         self.skirmish_cheats = skirmish_cheats;
+        self.engineers_dog_immune = cncnet.engineers_dog_immune;
+        self.superweapon_set = cncnet.superweapon_set;
+        self.crate_frequency = cncnet.crate_frequency;
     }
 
     /// WOL Options' OK: the nine `[WOnline]` preferences and the page's chat
@@ -3303,6 +3355,34 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
+    }
+
+    /// The CnCNet options default off, All and Normal, round trip under
+    /// `[VERA]`, and an unknown name reads as the default.
+    #[test]
+    fn cncnet_options_round_trip_through_the_vera_section() {
+        use crate::rules::personal_rules::{CrateFrequency, SuperweaponSet};
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        let defaults = read(b"");
+        assert!(!defaults.engineers_dog_immune);
+        assert_eq!(defaults.superweapon_set, SuperweaponSet::All);
+        assert_eq!(defaults.crate_frequency, CrateFrequency::Normal);
+        let mut profile = read(
+            b"[VERA]\nEngineersDogImmune=yes\nSuperweaponSet=tactical\nCrateFrequency=Extreme\n",
+        );
+        assert!(profile.engineers_dog_immune);
+        assert_eq!(profile.superweapon_set, SuperweaponSet::Tactical);
+        assert_eq!(profile.crate_frequency, CrateFrequency::Extreme);
+        profile.superweapon_set = SuperweaponSet::None;
+        profile.crate_frequency = CrateFrequency::Minimal;
+        let written = read(&profile.transform_settings(b""));
+        assert!(written.engineers_dog_immune);
+        assert_eq!(written.superweapon_set, SuperweaponSet::None);
+        assert_eq!(written.crate_frequency, CrateFrequency::Minimal);
+        let unknown = read(b"[VERA]\nSuperweaponSet=Some\nCrateFrequency=9\n");
+        assert_eq!(unknown.superweapon_set, SuperweaponSet::All);
+        assert_eq!(unknown.crate_frequency, CrateFrequency::Normal);
     }
 
     #[test]

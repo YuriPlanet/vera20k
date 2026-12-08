@@ -6,10 +6,14 @@
 //! with its other options.
 //! Superweapon Limit and Terrain Deformation also seed a host's network room.
 //! Allow cheat codes applies only to typed commands during offline skirmish.
+//! The CnCNet client's options (Engineers Dog Immune, Super Weapon Set and
+//! Crate Frequency, `docs/en/cncnet-options.md`) play in offline games.
 
 use vera20k_gui::{NodeId, NodeKind, NodeSpec, Prop, Value};
 
-use crate::rules::personal_rules::{SUPERWEAPON_LIMIT_MAX, admitted_superweapon_limit};
+use crate::rules::personal_rules::{
+    CrateFrequency, SUPERWEAPON_LIMIT_MAX, SuperweaponSet, admitted_superweapon_limit,
+};
 use crate::skirmish_launch::SessionOptions;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
@@ -56,6 +60,45 @@ pub const UPGRADE_CRATE_LIMIT_OFF: &str = "VERA:UpgradeCrateLimitOff";
 /// VERA's Extra Upgrade Crates (`GameOptions::extra_upgrade_crates`).
 pub const EXTRA_UPGRADE_CRATES_LABEL: &str = "VERA:ExtraUpgradeCrates";
 pub const EXTRA_UPGRADE_CRATES_HELP: &str = "VERA:ExtraUpgradeCratesHelp";
+/// The CnCNet YR client's options (`docs/en/cncnet-options.md`).
+pub const ENGINEERS_DOG_IMMUNE_LABEL: &str = "VERA:EngineersDogImmune";
+pub const ENGINEERS_DOG_IMMUNE_HELP: &str = "VERA:EngineersDogImmuneHelp";
+pub const SUPERWEAPON_SET_LABEL: &str = "VERA:SuperweaponSet";
+pub const SUPERWEAPON_SET_HELP: &str = "VERA:SuperweaponSetHelp";
+pub const CRATE_FREQUENCY_LABEL: &str = "VERA:CrateFrequency";
+pub const CRATE_FREQUENCY_HELP: &str = "VERA:CrateFrequencyHelp";
+
+/// The Super Weapon Set and Crate Frequency sliders: one step a choice, the
+/// choice's name right of the track.
+pub const CHOICE_RANGE: TrackbarRange = TrackbarRange::new(0, 3, 1);
+
+/// What Super Weapon Set's slider names its choice.
+pub fn superweapon_set_text(set: SuperweaponSet) -> String {
+    crate::i18n::tr(match set {
+        SuperweaponSet::All => "VERA:SuperweaponSetAll",
+        SuperweaponSet::Strategic => "VERA:SuperweaponSetStrategic",
+        SuperweaponSet::Tactical => "VERA:SuperweaponSetTactical",
+        SuperweaponSet::None => "VERA:SuperweaponSetNone",
+    })
+}
+
+/// What Crate Frequency's slider names its choice.
+pub fn crate_frequency_text(frequency: CrateFrequency) -> String {
+    crate::i18n::tr(match frequency {
+        CrateFrequency::Minimal => "VERA:CrateFrequencyMinimal",
+        CrateFrequency::Normal => "VERA:CrateFrequencyNormal",
+        CrateFrequency::Increased => "VERA:CrateFrequencyIncreased",
+        CrateFrequency::Extreme => "VERA:CrateFrequencyExtreme",
+    })
+}
+
+/// The CnCNet client's options the box keeps, as the profile stores them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CncnetOptions {
+    pub engineers_dog_immune: bool,
+    pub superweapon_set: SuperweaponSet,
+    pub crate_frequency: CrateFrequency,
+}
 
 /// The Tech Level slider of this box and of the room's Game Options, over
 /// the levels `[MultiplayerDialogSettings] TechLevel` holds in retail (10)
@@ -125,6 +168,7 @@ pub struct MatchRules {
     pub superweapon_limit: u8,
     pub terrain_deformation: bool,
     pub skirmish_cheats: bool,
+    pub cncnet: CncnetOptions,
     /// `SkirmishShellState::session`.
     pub session: SessionOptions,
     /// The page's Short Game, which unticking Bases unticks.
@@ -145,6 +189,7 @@ impl MatchRules {
             GameOptionsControl::ExtraUpgradeCrates => Some(&mut self.session.extra_upgrade_crates),
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
+            GameOptionsControl::EngineersDogImmune => Some(&mut self.cncnet.engineers_dog_immune),
             GameOptionsControl::Slider(_) | GameOptionsControl::Ok => None,
         }
     }
@@ -161,13 +206,17 @@ pub enum GameOptionsSlider {
     SuperweaponLimit,
     TechLevel,
     UpgradeCrateLimit,
+    SuperweaponSet,
+    CrateFrequency,
 }
 
 impl GameOptionsSlider {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
+        Self::SuperweaponSet,
+        Self::CrateFrequency,
     ];
 
     pub fn range(self) -> TrackbarRange {
@@ -175,7 +224,14 @@ impl GameOptionsSlider {
             Self::SuperweaponLimit => SUPERWEAPON_LIMIT_RANGE,
             Self::TechLevel => TECH_LEVEL_RANGE,
             Self::UpgradeCrateLimit => UPGRADE_CRATE_LIMIT_RANGE,
+            Self::SuperweaponSet | Self::CrateFrequency => CHOICE_RANGE,
         }
+    }
+
+    /// The choice sliders name their choice beside the track, as the
+    /// names are wider than the plaque.
+    pub const fn names_its_choice(self) -> bool {
+        matches!(self, Self::SuperweaponSet | Self::CrateFrequency)
     }
 }
 
@@ -191,14 +247,17 @@ pub enum GameOptionsControl {
     TerrainDeformation,
     SkirmishCheats,
     ExtraUpgradeCrates,
+    EngineersDogImmune,
     Ok,
 }
 
 /// Every control in paint order: the sliders, the checkboxes, then OK.
-const CONTROLS: [GameOptionsControl; 12] = [
+const CONTROLS: [GameOptionsControl; 15] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
+    GameOptionsControl::Slider(GameOptionsSlider::SuperweaponSet),
+    GameOptionsControl::Slider(GameOptionsSlider::CrateFrequency),
     GameOptionsControl::Bases,
     GameOptionsControl::FogOfWar,
     GameOptionsControl::MultiEngineer,
@@ -207,6 +266,7 @@ const CONTROLS: [GameOptionsControl; 12] = [
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
     GameOptionsControl::ExtraUpgradeCrates,
+    GameOptionsControl::EngineersDogImmune,
     GameOptionsControl::Ok,
 ];
 
@@ -216,6 +276,17 @@ const fn slider_label_id(slider: GameOptionsSlider) -> i32 {
         GameOptionsSlider::SuperweaponLimit => 5,
         GameOptionsSlider::TechLevel => 11,
         GameOptionsSlider::UpgradeCrateLimit => 13,
+        GameOptionsSlider::SuperweaponSet => 16,
+        GameOptionsSlider::CrateFrequency => 19,
+    }
+}
+
+/// The choice sliders' choice statics, which show their help too.
+const fn slider_choice_id(slider: GameOptionsSlider) -> Option<i32> {
+    match slider {
+        GameOptionsSlider::SuperweaponSet => Some(18),
+        GameOptionsSlider::CrateFrequency => Some(21),
+        _ => None,
     }
 }
 
@@ -235,6 +306,9 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => 12,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => 14,
             Self::ExtraUpgradeCrates => 15,
+            Self::EngineersDogImmune => 22,
+            Self::Slider(GameOptionsSlider::SuperweaponSet) => 17,
+            Self::Slider(GameOptionsSlider::CrateFrequency) => 20,
         }
     }
 
@@ -242,13 +316,13 @@ impl GameOptionsControl {
     fn of_id(id: i32) -> Option<Self> {
         GameOptionsSlider::ALL
             .into_iter()
-            .find(|slider| slider_label_id(*slider) == id)
+            .find(|slider| slider_label_id(*slider) == id || slider_choice_id(*slider) == Some(id))
             .map(Self::Slider)
             .or_else(|| CONTROLS.into_iter().find(|control| control.id() == id))
     }
 
     /// The checkboxes, in the order the box lays them out.
-    pub const CHECKBOXES: [Self; 8] = [
+    pub const CHECKBOXES: [Self; 9] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -257,6 +331,7 @@ impl GameOptionsControl {
         Self::TerrainDeformation,
         Self::SkirmishCheats,
         Self::ExtraUpgradeCrates,
+        Self::EngineersDogImmune,
     ];
 
     /// The text beside it; OK draws its own.
@@ -265,6 +340,9 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => SUPERWEAPON_LIMIT_LABEL,
             Self::Slider(GameOptionsSlider::TechLevel) => TECH_LEVEL_LABEL,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => UPGRADE_CRATE_LIMIT_LABEL,
+            Self::Slider(GameOptionsSlider::SuperweaponSet) => SUPERWEAPON_SET_LABEL,
+            Self::Slider(GameOptionsSlider::CrateFrequency) => CRATE_FREQUENCY_LABEL,
+            Self::EngineersDogImmune => ENGINEERS_DOG_IMMUNE_LABEL,
             Self::Bases => BASES_LABEL,
             Self::FogOfWar => FOG_OF_WAR_LABEL,
             Self::MultiEngineer => MULTI_ENGINEER_LABEL,
@@ -284,6 +362,9 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => SUPERWEAPON_LIMIT_HELP,
             Self::Slider(GameOptionsSlider::TechLevel) => TECH_LEVEL_HELP,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => UPGRADE_CRATE_LIMIT_HELP,
+            Self::Slider(GameOptionsSlider::SuperweaponSet) => SUPERWEAPON_SET_HELP,
+            Self::Slider(GameOptionsSlider::CrateFrequency) => CRATE_FREQUENCY_HELP,
+            Self::EngineersDogImmune => ENGINEERS_DOG_IMMUNE_HELP,
             Self::Bases => BASES_HELP,
             Self::FogOfWar => FOG_OF_WAR_HELP,
             Self::MultiEngineer => MULTI_ENGINEER_HELP,
@@ -324,6 +405,14 @@ impl GameOptionsBox {
             GameOptionsSlider::UpgradeCrateLimit => {
                 upgrade_crate_limit_position(self.rules.session.upgrade_crate_limit)
             }
+            GameOptionsSlider::SuperweaponSet => SuperweaponSet::ALL
+                .iter()
+                .position(|set| *set == self.rules.cncnet.superweapon_set)
+                .unwrap_or_default() as i32,
+            GameOptionsSlider::CrateFrequency => CrateFrequency::ALL
+                .iter()
+                .position(|frequency| *frequency == self.rules.cncnet.crate_frequency)
+                .unwrap_or_default() as i32,
         }
     }
 
@@ -336,6 +425,12 @@ impl GameOptionsBox {
             GameOptionsSlider::TechLevel => self.rules.session.tech_level.to_string(),
             GameOptionsSlider::UpgradeCrateLimit => {
                 upgrade_crate_limit_text(self.rules.session.upgrade_crate_limit)
+            }
+            GameOptionsSlider::SuperweaponSet => {
+                superweapon_set_text(self.rules.cncnet.superweapon_set)
+            }
+            GameOptionsSlider::CrateFrequency => {
+                crate_frequency_text(self.rules.cncnet.crate_frequency)
             }
         }
     }
@@ -354,6 +449,14 @@ impl GameOptionsBox {
             GameOptionsSlider::UpgradeCrateLimit => {
                 let limit = upgrade_crate_limit_at(value);
                 std::mem::replace(&mut self.rules.session.upgrade_crate_limit, limit) != limit
+            }
+            GameOptionsSlider::SuperweaponSet => {
+                let set = SuperweaponSet::ALL[CHOICE_RANGE.stepped(value) as usize];
+                std::mem::replace(&mut self.rules.cncnet.superweapon_set, set) != set
+            }
+            GameOptionsSlider::CrateFrequency => {
+                let frequency = CrateFrequency::ALL[CHOICE_RANGE.stepped(value) as usize];
+                std::mem::replace(&mut self.rules.cncnet.crate_frequency, frequency) != frequency
             }
         }
     }
@@ -399,6 +502,19 @@ pub fn sync(
                     Value::Text(control.label_key().map(crate::i18n::tr).unwrap_or_default()),
                 )
         });
+        let choices = GameOptionsSlider::ALL
+            .into_iter()
+            .filter_map(|slider| {
+                let id = slider_choice_id(slider)?;
+                let control = GameOptionsControl::Slider(slider);
+                Some(
+                    NodeSpec::new(NodeKind::Text)
+                        .id(id)
+                        .tooltip(control.status_help_key().unwrap_or_default())
+                        .with(Prop::Align, Value::Int(0)),
+                )
+            })
+            .collect::<Vec<_>>();
         let controls = CONTROLS.map(|control| {
             let spec = match control {
                 GameOptionsControl::Slider(slider) => {
@@ -408,6 +524,7 @@ pub fn sync(
                         .with(Prop::Min, Value::Int(range.min))
                         .with(Prop::Max, Value::Int(range.max))
                         .with(Prop::Step, Value::Int(range.step))
+                        .with(Prop::ShowValue, Value::Bool(!slider.names_its_choice()))
                 }
                 // VERA's box closes on Enter or Escape as on OK, as the
                 // room's does.
@@ -427,6 +544,7 @@ pub fn sync(
         });
         NodeSpec::new(NodeKind::Dialog)
             .children(labels)
+            .children(choices)
             .children(controls)
     });
     page::sync_rects(gui, root, |id| {
@@ -436,6 +554,12 @@ pub fn sync(
             .find(|slider| slider_label_id(*slider) == id)
         {
             return Some(layout.slider_label(slider));
+        }
+        if let Some(slider) = GameOptionsSlider::ALL
+            .into_iter()
+            .find(|slider| slider_choice_id(*slider) == Some(id))
+        {
+            return Some(layout.slider_choice(slider));
         }
         match CONTROLS.into_iter().find(|control| control.id() == id)? {
             GameOptionsControl::Slider(slider) => Some(layout.slider(slider)),
@@ -462,6 +586,15 @@ pub fn sync(
             Prop::Text,
             Value::Text(open.slider_text(slider)),
         );
+        if let Some(choice) = slider_choice_id(slider) {
+            page::set(
+                gui,
+                root,
+                choice as u16,
+                Prop::Text,
+                Value::Text(open.slider_text(slider)),
+            );
+        }
     }
     for control in GameOptionsControl::CHECKBOXES {
         let checked = Value::Bool(open.rules.checked(control));
@@ -554,8 +687,14 @@ pub struct GameOptionsLayout {
     pub tech_level: RectPx,
     pub upgrade_crate_limit_label: RectPx,
     pub upgrade_crate_limit: RectPx,
+    pub superweapon_set_label: RectPx,
+    pub superweapon_set: RectPx,
+    pub superweapon_set_choice: RectPx,
+    pub crate_frequency_label: RectPx,
+    pub crate_frequency: RectPx,
+    pub crate_frequency_choice: RectPx,
     /// [`GameOptionsControl::CHECKBOXES`]' rects, in that order.
-    pub checkboxes: [RectPx; 8],
+    pub checkboxes: [RectPx; 9],
     pub ok: RectPx,
     pub scale: ShellScale,
 }
@@ -566,9 +705,11 @@ impl GameOptionsLayout {
     /// shell's 451x326 menu box on the page's content, the sliders' labels
     /// and sliders in the room's two columns, gamemd's session checkboxes
     /// under them on the left, VERA's own on the right (No Harvester
-    /// Auto-Attack first, in the wider column its label needs), VERA's
-    /// Upgrade Crate Limit slider below both columns, and OK in the room's
-    /// place.
+    /// Auto-Attack first, in the wider column its label needs), the CnCNet
+    /// client's Engineers Dog Immune under the left column, VERA's Upgrade Crate Limit
+    /// slider below both columns, the CnCNet client's Super Weapon Set and
+    /// Crate Frequency sliders under it with their choice right of the
+    /// track, and OK in the room's place.
     pub fn over(page: &SkirmishShellLayout) -> Self {
         let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
@@ -592,6 +733,12 @@ impl GameOptionsLayout {
             tech_level: popup(215, 60, 129, 21),
             upgrade_crate_limit_label: popup(24, 212, 185, 17),
             upgrade_crate_limit: popup(215, 210, 129, 21),
+            superweapon_set_label: popup(24, 239, 185, 17),
+            superweapon_set: popup(215, 237, 129, 21),
+            superweapon_set_choice: popup(350, 239, 91, 17),
+            crate_frequency_label: popup(24, 266, 185, 17),
+            crate_frequency: popup(215, 264, 129, 21),
+            crate_frequency_choice: popup(350, 266, 91, 17),
             checkboxes: [
                 left(0),
                 left(1),
@@ -601,6 +748,7 @@ impl GameOptionsLayout {
                 right(1),
                 right(2),
                 right(3),
+                left(4),
             ],
             ok: popup(276, 292, 124, 24),
             scale,
@@ -620,6 +768,8 @@ impl GameOptionsLayout {
             GameOptionsSlider::SuperweaponLimit => self.superweapon_limit,
             GameOptionsSlider::TechLevel => self.tech_level,
             GameOptionsSlider::UpgradeCrateLimit => self.upgrade_crate_limit,
+            GameOptionsSlider::SuperweaponSet => self.superweapon_set,
+            GameOptionsSlider::CrateFrequency => self.crate_frequency,
         }
     }
 
@@ -629,6 +779,18 @@ impl GameOptionsLayout {
             GameOptionsSlider::SuperweaponLimit => self.superweapon_limit_label,
             GameOptionsSlider::TechLevel => self.tech_level_label,
             GameOptionsSlider::UpgradeCrateLimit => self.upgrade_crate_limit_label,
+            GameOptionsSlider::SuperweaponSet => self.superweapon_set_label,
+            GameOptionsSlider::CrateFrequency => self.crate_frequency_label,
+        }
+    }
+
+    /// The choice's name right of a choice slider's track; an empty rect for
+    /// the other sliders.
+    pub fn slider_choice(&self, slider: GameOptionsSlider) -> RectPx {
+        match slider {
+            GameOptionsSlider::SuperweaponSet => self.superweapon_set_choice,
+            GameOptionsSlider::CrateFrequency => self.crate_frequency_choice,
+            _ => RectPx::new(0, 0, 0, 0),
         }
     }
 }
@@ -787,6 +949,64 @@ mod tests {
         open.mouse_down(bar.x + 1, row);
         open.mouse_up(bar.x + 1, row);
         assert_eq!(open.rules().session.upgrade_crate_limit, 0);
+    }
+
+    /// The CnCNet client's options: Engineers Dog Immune ticks, and the
+    /// Super Weapon Set and Crate Frequency sliders step through their four
+    /// choices, naming each right of the track, under the Upgrade Crate
+    /// Limit and above OK.
+    #[test]
+    fn the_cncnet_options_tick_and_step_through_their_choices() {
+        let layout = layout();
+        for slider in [
+            GameOptionsSlider::SuperweaponSet,
+            GameOptionsSlider::CrateFrequency,
+        ] {
+            let bar = layout.slider(slider);
+            assert!(bar.y >= layout.upgrade_crate_limit.y + layout.upgrade_crate_limit.h);
+            assert!(bar.y + bar.h <= layout.ok.y);
+            assert!(layout.slider_choice(slider).x >= bar.x + bar.w);
+        }
+        assert!(layout.superweapon_set.y + layout.superweapon_set.h <= layout.crate_frequency.y);
+        let mut open = Open::new(MatchRules::default());
+        assert_eq!(open.rules().cncnet, CncnetOptions::default());
+        let (_, rect) = layout
+            .checkboxes()
+            .find(|(each, _)| *each == GameOptionsControl::EngineersDogImmune)
+            .unwrap();
+        let check = checkbox_icon_rect(rect, layout.scale);
+        open.mouse_down(check.x + 2, check.y + 2);
+        open.mouse_up(check.x + 2, check.y + 2);
+        assert!(open.rules().cncnet.engineers_dog_immune);
+
+        let bar = layout.superweapon_set;
+        let row = bar.y + bar.h - 4;
+        open.at(Pointer::Move, bar.x + 1, row);
+        assert_eq!(
+            hovered(open.0.gui()),
+            Some(GameOptionsControl::Slider(
+                GameOptionsSlider::SuperweaponSet
+            ))
+        );
+        open.mouse_down(bar.x + bar.w - 2, row);
+        open.mouse_up(bar.x + bar.w - 2, row);
+        assert_eq!(open.rules().cncnet.superweapon_set, SuperweaponSet::None);
+        assert_eq!(
+            open.1
+                .game_options
+                .unwrap()
+                .slider_text(GameOptionsSlider::SuperweaponSet),
+            superweapon_set_text(SuperweaponSet::None)
+        );
+
+        let bar = layout.crate_frequency;
+        let row = bar.y + bar.h - 4;
+        open.mouse_down(bar.x + 1, row);
+        open.mouse_up(bar.x + 1, row);
+        assert_eq!(open.rules().cncnet.crate_frequency, CrateFrequency::Minimal);
+        open.mouse_down(bar.x + bar.w - 2, row);
+        open.mouse_up(bar.x + bar.w - 2, row);
+        assert_eq!(open.rules().cncnet.crate_frequency, CrateFrequency::Extreme);
     }
 
     /// OK closes the box only when the press and the release are both on it.

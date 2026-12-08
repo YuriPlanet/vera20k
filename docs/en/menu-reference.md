@@ -45,6 +45,8 @@ Launch
     │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] TechLevel / Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
     │   │   │     No Harvester Auto-Attack【[Skirmish] NoHarvesterAutoAttack】, Terrain Deformation【[VERA] TerrainDeformation】,
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
+    │   │   │     Engineers Dog Immune, Super Weapon Set (All/Strategic/Tactical/None), Crate Frequency
+    │   │   │     (Minimal/Normal/Increased/Extreme)【[VERA] EngineersDogImmune / SuperweaponSet / CrateFrequency】,
     │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, OK
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites), map list, search field, Add/Remove Favorite【MapFavorites.txt】

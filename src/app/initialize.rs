@@ -481,6 +481,9 @@ impl App {
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
         personal_rules.set_original_ai(options_profile.original_ai());
+        personal_rules.set_engineers_dog_immune(options_profile.engineers_dog_immune());
+        personal_rules.set_superweapon_set(options_profile.superweapon_set());
+        personal_rules.set_crate_frequency(options_profile.crate_frequency());
         personal_rules.set_wasm_budget(options_profile.wasm_budget());
         // The Ares setting holds for the whole launch, as the mod does.
         let ares_setting = spawn_ares.unwrap_or(options_profile.ares());

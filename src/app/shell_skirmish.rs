@@ -603,12 +603,17 @@ impl App {
         skirmish_shell: &mut SkirmishShellState,
         options_profile: &RetailOptionsProfile,
     ) {
-        use crate::ui::skirmish_shell::game_options::{GameOptionsBox, MatchRules};
+        use crate::ui::skirmish_shell::game_options::{CncnetOptions, GameOptionsBox, MatchRules};
         let profile = options_profile;
         let rules = MatchRules {
             superweapon_limit: profile.superweapon_limit(),
             terrain_deformation: profile.terrain_deformation(),
             skirmish_cheats: profile.skirmish_cheats(),
+            cncnet: CncnetOptions {
+                engineers_dog_immune: profile.engineers_dog_immune(),
+                superweapon_set: profile.superweapon_set(),
+                crate_frequency: profile.crate_frequency(),
+            },
             session: skirmish_shell.session,
             short_game: skirmish_shell.short_game,
         };
@@ -641,12 +646,32 @@ impl App {
         shell.short_game = rules.short_game;
         let shared_rules_changed = (settings.superweapon_limit(), settings.terrain_deformation())
             != (rules.superweapon_limit, rules.terrain_deformation);
-        let changed = shared_rules_changed || settings.skirmish_cheats() != rules.skirmish_cheats;
+        let cncnet_changed = (
+            settings.engineers_dog_immune(),
+            settings.superweapon_set(),
+            settings.crate_frequency(),
+        ) != (
+            rules.cncnet.engineers_dog_immune,
+            rules.cncnet.superweapon_set,
+            rules.cncnet.crate_frequency,
+        );
+        let changed = shared_rules_changed
+            || cncnet_changed
+            || settings.skirmish_cheats() != rules.skirmish_cheats;
         settings.keep_skirmish_rules(
             rules.superweapon_limit,
             rules.terrain_deformation,
             rules.skirmish_cheats,
+            rules.cncnet,
         );
+        if cncnet_changed {
+            // The next offline game reads them; rooms play without them.
+            process_assets.set_cncnet_options(
+                rules.cncnet.engineers_dog_immune,
+                rules.cncnet.superweapon_set,
+                rules.cncnet.crate_frequency,
+            );
+        }
         if shared_rules_changed {
             // The next offline game reads them, and a room's host starts
             // its room with them.
