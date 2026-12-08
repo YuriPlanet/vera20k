@@ -6591,7 +6591,7 @@ function localizeCountryLabel(label: string, rawName?: string): string {
 
 function localizeGameModeLabel(rawMode: string | null | undefined, lang: UiLang = state.lang): string {
   const clean = (rawMode || '').trim();
-  const bundle = I18N[lang] || I18N.en;
+  const bundle = I18N[lang] || I18N[DEFAULT_UI_LANG];
   const gm = bundle.gameModes;
   if (!clean) return gm[1];
   const low = clean.toLowerCase();

@@ -327,6 +327,23 @@ pub fn default_ui_lang() -> String {
     "zh-CN".to_string()
 }
 
+pub fn normalize_ui_lang(raw: &str) -> String {
+    let s = raw.trim().to_ascii_lowercase().replace('_', "-");
+    if s == "zh" || s == "zh-cn" || s.starts_with("zh-") {
+        "zh-CN".to_string()
+    } else if s == "en" || s.starts_with("en-") {
+        "en".to_string()
+    } else if s == "de" || s.starts_with("de-") {
+        "de".to_string()
+    } else if s == "th" || s.starts_with("th-") {
+        "th".to_string()
+    } else if s == "vi" || s.starts_with("vi-") {
+        "vi".to_string()
+    } else {
+        default_ui_lang()
+    }
+}
+
 pub fn default_lobby_url() -> String {
     "https://lobby.vera20k.org".to_string()
 }
@@ -519,6 +536,7 @@ pub fn load_config() -> LauncherConfig {
                 }
             }
             cfg.avatar_id = normalize_avatar_id(&cfg.avatar_id);
+            cfg.ui_lang = normalize_ui_lang(&cfg.ui_lang);
             if let Some(setup) = cfg.skirmish_setup.as_mut() {
                 setup.seats.truncate(120);
             }
@@ -552,6 +570,7 @@ pub fn save_config(cfg: &LauncherConfig) -> Result<(), String> {
         }
     }
     normalized.avatar_id = normalize_avatar_id(&normalized.avatar_id);
+    normalized.ui_lang = normalize_ui_lang(&normalized.ui_lang);
     if let Some(setup) = normalized.skirmish_setup.as_mut() {
         setup.seats.truncate(120);
     }
@@ -988,6 +1007,14 @@ mod tests {
         let no_lang_raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Halvor","translateLang":"EN","activeMod":null}"#;
         let no_lang_cfg: LauncherConfig = serde_json::from_str(no_lang_raw).unwrap();
         assert_eq!(no_lang_cfg.ui_lang, "zh-CN");
+        assert_eq!(normalize_ui_lang(""), "zh-CN");
+        assert_eq!(normalize_ui_lang("fr"), "zh-CN");
+        assert_eq!(normalize_ui_lang("zh"), "zh-CN");
+        assert_eq!(normalize_ui_lang("ZH_CN"), "zh-CN");
+        assert_eq!(normalize_ui_lang("en-US"), "en");
+        assert_eq!(normalize_ui_lang("DE_AT"), "de");
+        assert_eq!(normalize_ui_lang("th-TH"), "th");
+        assert_eq!(normalize_ui_lang("vi_VN"), "vi");
         assert!(cfg.saved_map_seeds.is_empty());
         assert!(cfg.auto_check_updates);
         assert!(cfg.skipped_engine_version.is_none());
