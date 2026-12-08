@@ -194,6 +194,9 @@ jobs:
     uses: ./.github/workflows/android-release.yml
     with:
       stamp: ${{ needs.prepare.outputs.stamp }}
+    # Needed so the sign job inside android-release.yml can resolve its
+    # android-signing environment secrets (build-android-apk.yml does not inherit).
+    secrets: inherit
 
   build:
     name: build (${{ matrix.target }})

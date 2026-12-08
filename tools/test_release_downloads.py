@@ -105,14 +105,14 @@ class ReleaseDownloadsTests(unittest.TestCase):
                          (self.root / "assets" / name).read_bytes())
 
     def test_android_apk_is_attested_and_published_alongside_desktop_updates(self):
-        self.make_release("0.4.3", "macos-x64.dmg", "android-arm64.apk")
+        self.make_release("0.4.3", "macos-x64.dmg", "linux-arm64.AppImage", "android-arm64.apk")
         result = self.run_publisher(tag="v0.4.3")
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = (self.root / "objects/latest.json").read_bytes()
         signature = (self.root / "objects/releases/v0.4.3/manifest.json.sig").read_text()
         self.assertTrue(verify_signature(self.public_key, manifest, signature, self.root))
         files = json.loads(manifest)["files"]
-        self.assertEqual(set(files), {"windows", "macos", "macos-x64", "linux", "android"})
+        self.assertEqual(set(files), {"windows", "macos", "macos-x64", "linux", "linux-arm64", "android"})
         name = self.names[-1]
         key = "releases/v0.4.3/" + name
         data = (self.root / "assets" / name).read_bytes()

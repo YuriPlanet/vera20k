@@ -98,8 +98,10 @@ def check_signer(tools, apk):
 def sign(tools, unsigned, output, version, code):
     # Only apksigner receives the password. No build tool receives the keystore
     # bytes in its environment, and the password value never enters argv.
-    encoded = os.environ.pop("ANDROID_SIGNING_KEYSTORE")
+    encoded = "".join(os.environ.pop("ANDROID_SIGNING_KEYSTORE").split())
     password = os.environ.pop("ANDROID_SIGNING_PASSWORD")
+    if not encoded or not password:
+        raise ValueError("Missing Android signing credentials")
     check_package(tools, unsigned, version, code, unsigned=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
