@@ -97,6 +97,7 @@ pub(super) fn dock_exit(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &crate::sim::intern::StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,

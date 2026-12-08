@@ -850,7 +850,7 @@ impl Simulation {
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,

@@ -2898,7 +2898,7 @@ pub(crate) fn decide_unit_fate_tail(
             playfield_bounds,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &mut substrate.entities,
+            &mut substrate.entities, &mut substrate.slave_managers,
             &mut substrate.call_follow_ups,
             &substrate.voxel_anims,
             interner,
