@@ -58,7 +58,8 @@ python -m tools.rules_oracle.ares_foundation --ares /path/to/Ares.dll --gamemd-e
 
 Production-reader comparisons:
 `rules::foundation::custom_tests::` (reader retention, independent dimensions/list,
-outline backing, direct exit slot, cursor, ART hash and unsupported-size admission).
+ART hash and unsupported-size admission) and
+`rules_in_core::foundation_custom_tests::` (outline backing, direct exit slot, cursor).
 Production lifecycle regression:
 `sim::world::custom_foundation_tests::` (construct/Unlimbo/Mark, actual occupied
 cells, navigation, hidden counters, snapshot restore and UnInit cleanup).

@@ -3997,7 +3997,6 @@ dependencies = [
  "libm",
  "log",
  "miniz_oxide",
- "num-bigint",
  "num-traits",
  "once_cell",
  "rayon",
@@ -4013,6 +4012,7 @@ dependencies = [
  "unicode-ident",
  "vera20k-assets",
  "vera20k-relay-protocol",
+ "vera20k-rules",
  "vera20k-util",
  "vera20k-wasm-ext",
  "wasm-bindgen",
@@ -4105,6 +4105,22 @@ dependencies = [
  "wgpu",
  "windows",
  "winit",
+]
+
+[[package]]
+name = "vera20k-rules"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "glam",
+ "log",
+ "num-bigint",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "vera20k-assets",
+ "vera20k-util",
 ]
 
 [[package]]

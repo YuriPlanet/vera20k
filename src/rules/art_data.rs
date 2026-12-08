@@ -254,7 +254,7 @@ pub struct ArtEntry {
     /// VERA-only, experimental: `PictureSize=`, with or without `Picture=`:
     /// also the canvas of the interface picture this section is named for
     /// ([`ArtRegistry::picture_size`]).
-    pub(crate) picture_size: Option<[i32; 2]>,
+    pub picture_size: Option<[i32; 2]>,
     /// VERA-only, experimental: `Model=` and `ModelSize=`.
     pub model: Option<ModelDecl>,
     /// Sidebar cameo/image override from `Cameo=`.
@@ -263,19 +263,19 @@ pub struct ArtEntry {
     pub alt_cameo: Option<String>,
     /// Ares 3.0 TechnoType art read1003E81F..1003E856, from ImageFile. Read
     /// in every Rules mode; only Ares' sidebar draws it.
-    pub(crate) cameo_pcx: Option<String>,
-    pub(crate) alt_cameo_pcx: Option<String>,
+    pub cameo_pcx: Option<String>,
+    pub alt_cameo_pcx: Option<String>,
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): `CameoPicture=`
     /// and `AltCameoPicture=`, PNG cameos drawn in place of the SHP or PCX
     /// ones.
-    pub(crate) cameo_picture: Option<String>,
-    pub(crate) alt_cameo_picture: Option<String>,
+    pub cameo_picture: Option<String>,
+    pub alt_cameo_picture: Option<String>,
     /// Ares TechnoTypeExt+0x11C `CameoPalette` (CustomPalette, read from
     /// ImageFile by 1003DFB0 after InitialPayload.Nums): the palette file a
     /// nonempty read names, `~~~` standing for the theater extension.
     /// StripClass_Draw_Main (Ares.dll 1005E390, hook 0x6A9A2A) draws the SHP
     /// cameo with it when it loads, else CAMEO.PAL.
-    pub(crate) cameo_palette: Option<String>,
+    pub cameo_palette: Option<String>,
     /// Replace 2nd char of filename with theater-specific letter.
     pub new_theater: bool,
     /// Use theater file extension (e.g., `.tem`) instead of `.shp`.
@@ -497,10 +497,10 @@ pub struct AnimTypeRuntimeConfig {
     /// ObjectType::ReadINI @ 0x005F933B reads Image from the exact AnimType
     /// section with a 25-byte buffer and the constructor's type ID default.
     /// Keep this animation value separate from generic object-art resolution.
-    image: String,
+    pub image: String,
     /// Inherited ObjectType::ReadINI AlphaImage value (`+0x213`, 25 bytes),
     /// distinct from Image and present only for a type whose ART body was read.
-    pub(crate) alpha_image: String,
+    pub alpha_image: String,
     pub start: i32,
     pub loop_start: i32,
     pub loop_end: i32,
@@ -548,11 +548,11 @@ pub struct AnimTypeRuntimeConfig {
     /// Phobos `AnimTypeExt::MakeInfantryOwner` (`OwnerHouseKind`, default
     /// `Victim`): the House a `MakeInfantry=` animation takes.
     #[cfg(feature = "phobos")]
-    pub(crate) phobos_make_infantry_owner: crate::rules::ares_warhead::HouseSelector,
+    pub phobos_make_infantry_owner: crate::rules::ares_warhead::HouseSelector,
     /// Ares AnimTypeExt+8 `MakeInfantryOwner` (Valueable<OwnerHouseKind>,
     /// constructor Invoker; LoadFromINI 1000A4B0), the House
     /// AnimTypeExt::SetMakeInfOwner (1000A5F0) gives the anim.
-    pub(crate) ares_make_infantry_owner: crate::rules::ares_warhead::HouseSelector,
+    pub ares_make_infantry_owner: crate::rules::ares_warhead::HouseSelector,
     /// Ares AnimTypeExt+0xC `CustomPalette` (CustomPalette, Temperate
     /// mode): the palette file a nonempty read names, `~~~` standing for
     /// the theater extension (`CustomPalette::LoadFromINI`, 1000A4B0 after
@@ -566,7 +566,7 @@ pub struct AnimTypeRuntimeConfig {
     /// `CreateUnit.RemapAnim` (default no): `Some` when the animation names a
     /// unit type, which overrides the owner kind and permits remap.
     #[cfg(feature = "phobos")]
-    pub(crate) phobos_create_unit: Option<(crate::rules::ares_warhead::HouseSelector, bool)>,
+    pub phobos_create_unit: Option<(crate::rules::ares_warhead::HouseSelector, bool)>,
     pub bouncer: bool,
     pub spawns: Option<String>,
     pub spawn_count: i32,
@@ -649,16 +649,16 @@ pub struct AnimTypeRuntimeConfig {
     /// `SpawnsParticle.RangeMaximum` (Valueable<Leptons>, constructor 0;
     /// LoadFromINI 1000A4B0 through 1000A5D0): either nonzero spreads the
     /// SpawnsParticle particles around the anim (`Simulation::anim_middle`).
-    pub(crate) ares_spawns_particle_range: [i32; 2],
+    pub ares_spawns_particle_range: [i32; 2],
     /// Ares AnimTypeExt+0x24 `Damage.Delay` (Valueable<int>, constructor 0):
     /// above zero, an anim whose `Damage=` is at least 1 delivers its whole
     /// Damage once every this many frames.
-    pub(crate) ares_damage_delay: i32,
+    pub ares_damage_delay: i32,
     /// Ares AnimTypeExt+0x20 `Weapon` (Valueable<WeaponTypeClass*>, Find
     /// only, constructor null): the weapon whose bullet the anim's damage
     /// detonates instead of the area damage. The ordered Rules processor
     /// resolves it with the ART body (`AnimTypeReferences`).
-    pub(crate) ares_weapon: Option<String>,
+    pub ares_weapon: Option<String>,
     /// art.ini `ShouldFogRemove=`, `AnimTypeClass+0x374`.
     /// Constructor default **true**.
     pub should_fog_remove: bool,
@@ -925,7 +925,7 @@ pub enum AnimLayer {
 }
 
 impl AnimLayer {
-    fn from_ini(section: &IniSection) -> Self {
+    pub fn from_ini(section: &IniSection) -> Self {
         // AnimType ctor4276D4 defaults Air3. Reader427DF2 ->477050 uses
         // ReadString(capacity128), then the five-name table81DA78 at48E050.
         // Numeric and unknown tokens resolve to -1, not a numeric layer.
@@ -996,7 +996,7 @@ impl Default for BuildingAnimPowerFlags {
     }
 }
 
-fn read_building_anim_power(section: &IniSection, records: &mut [BuildingAnimPowerFlags; 21]) {
+pub fn read_building_anim_power(section: &IniSection, records: &mut [BuildingAnimPowerFlags; 21]) {
     for &(base, suffixes, first_slot) in BUILDING_ANIM_KEYS {
         for (ordinal, suffix) in suffixes.iter().enumerate() {
             let slot = usize::from(first_slot) + ordinal;
@@ -1066,7 +1066,7 @@ pub fn art_rate_to_delay_ms(ini_rate: i32) -> u32 {
 /// weight is `1 - N/100`, so `Translucency=25` is the *most* opaque of the three
 /// and `Translucency=75` the faintest. Reading the key as "N percent opaque"
 /// inverts every explosion, fire and wake in the game. `AnimClass::DrawIt`
-/// picks the stage per draw ([`crate::sim::anim_class::anim_translucency_selection`]).
+/// picks the stage per draw (`crate::sim::anim_class::anim_translucency_selection`).
 pub const ANIM_DRAW_BITS_OPAQUE: u32 = 0x0;
 /// `Translucency=25` — source contributes three quarters.
 pub const ANIM_DRAW_BITS_TRANSLUCENT_25: u32 = 0x2;
@@ -1394,7 +1394,7 @@ pub struct ArtRegistry {
     /// ART metadata, these requests came from the retained ProcessedType.
     anim_type_images: HashMap<String, crate::rules::object_image::ObjectImageState>,
     /// Fresh AnimType `(Theater, NewTheater)` after the Image and own ART reads.
-    anim_theater_flags: HashMap<String, (bool, bool)>,
+    pub anim_theater_flags: HashMap<String, (bool, bool)>,
     /// Full deterministic Next/Trailer closure reachable from scheduler-owned roots.
     scheduler_anim_types: BTreeSet<String>,
     /// Derived from `anim_runtime_configs`: the keys whose anim, or an anim
@@ -1436,7 +1436,7 @@ struct AnimFolderFiles {
 /// animation's middle frame (`AnimClass::Middle`, as
 /// `sim::smudge_grid::pick_smudge_candidate` ports it): wider than `0x3C` and
 /// taller than `0x32` takes any smudge, else a 1x1 one.
-pub(crate) const fn smudge_frame_is_large(width: i32, height: i32) -> bool {
+pub const fn smudge_frame_is_large(width: i32, height: i32) -> bool {
     0x3C < width && 0x32 < height
 }
 
@@ -1525,7 +1525,7 @@ impl AnimConfigs {
         handle
     }
 
-    fn iter(&self) -> impl Iterator<Item = (&String, &AnimTypeRuntimeConfig)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &AnimTypeRuntimeConfig)> {
         self.by_key
             .iter()
             .map(|(key, &handle)| (key, self.by_handle(handle)))
@@ -1647,7 +1647,7 @@ const NEW_THEATER_GENERIC_LETTER: char = 'G';
 /// current field, with no clamp or cast; every reached pass reads them
 /// ([`crate::rules::object_type::InfantryArt`]).
 /// Original execution: tools/spatial_oracle/infantry_discharge_rules.json.
-pub(crate) fn read_infantry_discharge_frames(section: &IniSection, frames: &mut [i32; 4]) {
+pub fn read_infantry_discharge_frames(section: &IniSection, frames: &mut [i32; 4]) {
     frames[0] = section.read_int("FireUp", frames[0]);
     frames[1] = section.read_int("FireProne", frames[1]);
     frames[2] = section.read_int("SecondaryFire", frames[2]);
@@ -1999,7 +1999,7 @@ impl ArtRegistry {
     /// present value came from that shared reader during construction; missing
     /// retains its supplied current index. No visual case folding participates.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn read_foundation(&self, section: &str, current: u8) -> u8 {
+    pub fn read_foundation(&self, section: &str, current: u8) -> u8 {
         self.entries
             .get(section)
             .and_then(|entry| entry.foundation)
@@ -2270,7 +2270,7 @@ impl ArtRegistry {
 
     /// None is an unregistered resource consumer; Some(empty) is a real
     /// native AnimType whose image loader has not been reached.
-    pub(crate) fn anim_image_loads(
+    pub fn anim_image_loads(
         &self,
         name: &str,
     ) -> Option<&[crate::rules::object_image::ObjectImageLoad]> {
@@ -2343,7 +2343,7 @@ impl ArtRegistry {
 
     /// The SHP header height `+4` asset binding would read for `name`.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn bind_anim_shp_height_for_test(&mut self, name: &str, raw_height: i32) {
+    pub fn bind_anim_shp_height_for_test(&mut self, name: &str, raw_height: i32) {
         self.anim_runtime_configs
             .get_mut(&name.to_ascii_uppercase())
             .expect("test animation section must exist")
@@ -4318,7 +4318,3 @@ mod anim_runtime_metadata_tests {
         assert_eq!(resolve_loaded_bounds(64, true, Some(0), Some(-1)), (0, -1),);
     }
 }
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "art_data_tests.rs"]
-mod tests;

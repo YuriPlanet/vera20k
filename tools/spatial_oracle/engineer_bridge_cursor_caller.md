@@ -42,7 +42,7 @@ RULES `Foundation` is a poison control, not a native input. Effective Image
 comes from ObjectType `5F9320..5F933B`, a25-byte RULES read into Type+1F8;
 the later visual ART `Image` read uses a separate local buffer. Rust's shared
 Foundation reader and retained pass owner are compared with this packet in
-`rules::native_processing::tests::building_foundation_pass_matches_original_art_reads`,
+`rules_in_core::native_processing_tests::building_foundation_pass_matches_original_art_reads`,
 through rules projection, ART installation and the Undeploy consumer.
 
 Object-route entry is the interior `51E49E` after upstream WhatAction/modifier

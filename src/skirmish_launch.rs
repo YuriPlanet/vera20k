@@ -25,22 +25,9 @@ pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
 // Each player of an online room is one of its relay's sources.
 const _: () = assert!(NETWORK_PLAYER_SLOT_COUNT <= vera20k_relay_protocol::MAX_PEERS as usize);
-/// VERA offline extension: the most player rows a Skirmish map may seat.
-///
-/// The full House roster is split into three bands, all inside the native
-/// signed-byte positive half (0..=127) and the 128-bit reservation word:
-///
-/// - `0..SKIRMISH_MAX_SLOT_COUNT` — the player rows (120).
-/// - the next two — the Neutral and Special Houses (see
-///   `SKIRMISH_NEUTRAL_HOUSE_COUNT`).
-/// - the remaining `SKIRMISH_RESERVED_HOUSE_COUNT` — intentionally unused,
-///   kept for mods and future special Houses.
-///
-/// Nothing widens the on-the-wire House id: it stays the native signed byte,
-/// so command bytes, replay hashes and lockstep traffic are unchanged.
-/// Network rooms keep [`NETWORK_PLAYER_SLOT_COUNT`]: their protocol counts
-/// sources in a `u32` mask.
-pub const SKIRMISH_MAX_SLOT_COUNT: usize = 120;
+// The most player rows a Skirmish map may seat. The rules own it: their House
+// selectors (`<Player @ A>` and on) count one per row.
+pub use crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT;
 /// Neutral and Special — the two non-player Houses native always constructs.
 pub const SKIRMISH_NEUTRAL_HOUSE_COUNT: usize = 2;
 /// Slots reserved for mods/future use. They exist in the 128-wide House space

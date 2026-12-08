@@ -28,15 +28,15 @@ use crate::util::native_x87::NativeF64Bits;
 /// `SubjectToBuildings` and `SolidLevel`, sets `SubjectToTrenches`, and
 /// leaves both scatter bounds unset.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct BulletTypeExtRules {
+pub struct BulletTypeExtRules {
     /// `SubjectToBuildings` (`+0x8`, Valueable<bool>): buildings on the line
     /// block the shot (Ares `SubjectToSolid`).
-    pub(crate) subject_to_solid: bool,
+    pub subject_to_solid: bool,
     /// `SolidLevel` (`+0xC`, Valueable<int>): an enemy building whose own
     /// `SolidLevel=` is at most this does not stop the shot.
-    pub(crate) solid_level: i32,
+    pub solid_level: i32,
     /// `SubjectToTrenches` (`+0x11`, Valueable<bool>).
-    pub(crate) subject_to_trenches: bool,
+    pub subject_to_trenches: bool,
     /// `BallisticScatter.Min` (`+0x34`, Nullable<Leptons>, read in cells).
     pub(crate) ballistic_scatter_min: Option<i32>,
     /// `BallisticScatter.Max` (`+0x3C`, Nullable<Leptons>).
@@ -45,7 +45,7 @@ pub(crate) struct BulletTypeExtRules {
     /// `ObjectTypeClass::ReadINI @ 0x005F92D0` reads with ReadBool; the Ares
     /// firestorm checks of a shot read it (`10024C00`, `1001A940`,
     /// `1001AC90`).
-    pub(crate) ignores_firestorm: bool,
+    pub ignores_firestorm: bool,
     /// `AnimLength` (`+0x44`, Valueable<int>, 0): above one, each of a
     /// rotating projectile's 32 facings owns this many frames, which play at
     /// `AnimRate` (BulletClass_GetAnimFrame, Ares.dll 1001A840, hook
@@ -53,17 +53,17 @@ pub(crate) struct BulletTypeExtRules {
     pub(crate) anim_length: i32,
     /// `Splits` (`+0x1C`, Valueable<bool>, false): split children target
     /// nearby Technos instead of each cell around the burst.
-    pub(crate) splits: bool,
+    pub splits: bool,
     /// `RetargetSelf` (`+0x1D`, Valueable<bool>, true): the firer may be a
     /// split target.
-    pub(crate) retarget_self: bool,
+    pub retarget_self: bool,
     /// `RetargetAccuracy` (`+0x20`, Valueable<double>, 0.0).
-    pub(crate) retarget_accuracy: NativeF64Bits,
+    pub retarget_accuracy: NativeF64Bits,
     /// `AirburstSpread` (`+0x28`, Valueable<double>, 1.5): the radius in
     /// cells of a non-split airburst.
-    pub(crate) airburst_spread: NativeF64Bits,
+    pub airburst_spread: NativeF64Bits,
     /// `AroundTarget` (`+0x30`, Nullable<bool>; unset takes `Splits`).
-    pub(crate) around_target: Option<bool>,
+    pub around_target: Option<bool>,
 }
 
 impl Default for BulletTypeExtRules {
@@ -119,7 +119,7 @@ impl BulletTypeExtRules {
     /// `AnimLength` above one, `facing * AnimLength + (frame / AnimRate) %
     /// AnimLength`, else `facing`. `AnimRate=0` divides by zero in the DLL
     /// (an integer fault); VERA keeps each facing's first frame instead.
-    pub(crate) fn rotating_frame(&self, facing: i32, frame: i32, anim_rate: i32) -> i32 {
+    pub fn rotating_frame(&self, facing: i32, frame: i32, anim_rate: i32) -> i32 {
         let length = self.anim_length;
         if length < 2 {
             return facing;
@@ -135,7 +135,7 @@ impl BulletTypeExtRules {
     /// for the flak arm; `...Scatter2 @ 10019980`, hook `0x6FE7FE`, for the
     /// plain arm): `Min.Get(0)` or `Min.Get(BallisticScatter / 2)`, then
     /// `Max.Get(BallisticScatter)`.
-    pub(crate) fn launch_scatter_bounds(&self, flak: bool, ballistic_scatter: i32) -> (i32, i32) {
+    pub fn launch_scatter_bounds(&self, flak: bool, ballistic_scatter: i32) -> (i32, i32) {
         let low = if flak { 0 } else { ballistic_scatter / 2 };
         (
             self.ballistic_scatter_min.unwrap_or(low),

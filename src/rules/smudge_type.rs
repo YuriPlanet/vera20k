@@ -15,7 +15,7 @@ pub struct SmudgeTypeDef {
     pub name: String,
     /// Inherited `ObjectTypeClass::ReadINI @ 0x005F92D0` AlphaImage buffer
     /// (`+0x213`, `char[25]`); absent or empty body reads retain constructor text.
-    pub(crate) alpha_image: String,
+    pub alpha_image: String,
     pub crater: bool,
     pub burn: bool,
     pub width: i32,

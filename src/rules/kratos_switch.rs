@@ -37,7 +37,7 @@ use crate::util::kratos_launch::KratosSetting;
 /// reader's, so its key turns Kratos on (see the module notes). The scope is
 /// noted by the reader recorder the three switches share
 /// (`ares_switch::kratos_reads`).
-pub(crate) fn kratos_read<T>(read: impl FnOnce() -> T) -> T {
+pub fn kratos_read<T>(read: impl FnOnce() -> T) -> T {
     let _kratos = crate::rules::ares_switch::kratos_reads();
     read()
 }
@@ -48,7 +48,7 @@ pub(crate) fn kratos_read<T>(read: impl FnOnce() -> T) -> T {
 /// rules: saved with them, a loaded game decides the same answer from the same
 /// files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct KratosInputs {
+pub struct KratosInputs {
     /// `(section, key)` pairs only a Kratos reader of the passes found.
     keys: BTreeSet<(String, String)>,
     /// The player's setting this game's rules were processed under
@@ -58,7 +58,7 @@ pub(crate) struct KratosInputs {
 }
 
 impl KratosInputs {
-    pub(crate) fn from_passes(reads: &KeyReads, setting: KratosSetting) -> Self {
+    pub fn from_passes(reads: &KeyReads, setting: KratosSetting) -> Self {
         Self {
             keys: reads
                 .kratos_only()
@@ -72,7 +72,7 @@ impl KratosInputs {
     /// reads: the launch's setting when it says, else `[General] Kratos=`,
     /// else a key only Kratos readers found in either. The deciding input goes
     /// to the log, so a modder can see why.
-    pub(crate) fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
+    pub fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
         let key = || {
             self.keys
                 .iter()

@@ -65,7 +65,7 @@ use crate::util::phobos_launch::PhobosSetting;
 /// reader's, so its key turns Phobos on (see the module notes). The scope is
 /// noted by the reader recorder both switches share
 /// (`ares_switch::phobos_reads`).
-pub(crate) fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
+pub fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
     let _phobos = crate::rules::ares_switch::phobos_reads();
     read()
 }
@@ -76,7 +76,7 @@ pub(crate) fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
 /// rules: saved with them, a loaded game decides the same answer from the same
 /// files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PhobosInputs {
+pub struct PhobosInputs {
     /// `(section, key)` pairs only a Phobos reader of the passes found. A save
     /// made with this PR's master switches also carries
     /// [`Self::CURRENT_SAVE_KEY`], so a save from before them (whose missing
@@ -106,7 +106,7 @@ impl PhobosInputs {
         (section, key) == Self::CURRENT_SAVE_KEY
     }
 
-    pub(crate) fn from_passes(reads: &KeyReads, setting: PhobosSetting) -> Self {
+    pub fn from_passes(reads: &KeyReads, setting: PhobosSetting) -> Self {
         let mut keys: BTreeSet<(String, String)> = reads
             .phobos_only()
             .map(|(section, key)| (section.to_owned(), key.to_owned()))
@@ -130,7 +130,7 @@ impl PhobosInputs {
     /// reads: the launch's setting when it says, else `[General] Phobos=`, else
     /// a key only Phobos readers found in either. The deciding input goes to
     /// the log, so a modder can see why.
-    pub(crate) fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
+    pub fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
         let key = || {
             self.keys
                 .iter()

@@ -15,7 +15,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 /// The registry a Find-only pointer read looks in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TypeRef {
+pub enum TypeRef {
     Animation,
     Warhead,
     Weapon,
@@ -23,11 +23,11 @@ pub(crate) enum TypeRef {
 
 /// A pointer read's result: `None` keeps the field (absent, empty or
 /// unknown), `Some(None)` is a blank `none`, `Some(Some(id))` a found type.
-pub(crate) type Resolved = Option<Option<String>>;
+pub type Resolved = Option<Option<String>>;
 
 /// Retained TechnoTypeExt keys of this chain.
 #[derive(Debug, Clone, Default, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresTechnoTypeRules {
+pub struct AresTechnoTypeRules {
     /// `Initialize` ran (ExtMap state 1): it seeds once, at the type's first
     /// reached read.
     initialized: bool,
@@ -81,7 +81,7 @@ const INITIAL_PAYLOAD_NUM_LIMIT: i32 = 256;
 /// `PrerequisitesMet @ 10021CA0` and `PrerequisitesListed @ 10021C50`
 /// consume these.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresPrerequisiteRules {
+pub struct AresPrerequisiteRules {
     /// Lists 1.. of +0x40 (`Prerequisite.List1=` on).
     extra_lists: Vec<Vec<crate::rules::prerequisite::Prerequisite>>,
     negatives: Vec<crate::rules::prerequisite::Prerequisite>,
@@ -108,7 +108,7 @@ impl AresPrerequisiteRules {
     /// of `key` (2048-byte ReadString, comma tokens, BuildingType before
     /// generic group, unknown tokens skipped; a missing or empty key keeps
     /// `prior`).
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         list0: &mut Vec<crate::rules::prerequisite::Prerequisite>,
@@ -172,27 +172,25 @@ impl AresPrerequisiteRules {
     }
 
     /// `Prerequisite.Negative`: any of them owned forbids the type.
-    pub(crate) fn negatives(&self) -> &[crate::rules::prerequisite::Prerequisite] {
+    pub fn negatives(&self) -> &[crate::rules::prerequisite::Prerequisite] {
         &self.negatives
     }
 
     /// Every parsed entry, for the saved-state registry check.
-    pub(crate) fn entries(
-        &self,
-    ) -> impl Iterator<Item = &crate::rules::prerequisite::Prerequisite> {
+    pub fn entries(&self) -> impl Iterator<Item = &crate::rules::prerequisite::Prerequisite> {
         self.extra_lists.iter().flatten().chain(&self.negatives)
     }
 
     /// RequirementsMet's theater test (`10021FF0`): the scenario's theater
     /// bit (`1 << (Theater & 31)`, so an unknown theater tests bit 31).
-    pub(crate) fn admits_theater(&self, theater: &str) -> bool {
+    pub fn admits_theater(&self, theater: &str) -> bool {
         let index = crate::rules::object_image::ImageTheater::from_name(theater).native_index();
         self.theaters & (1u32 << (index as u32 & 31)) != 0
     }
 
     /// `Prerequisite.StolenTechs`: the HouseExt StolenTech bits the type
     /// needs, all of them.
-    pub(crate) fn required_stolen_techs(&self) -> u32 {
+    pub fn required_stolen_techs(&self) -> u32 {
         self.stolen_techs
     }
 }
@@ -204,7 +202,7 @@ impl AresPrerequisiteRules {
 /// (`object_type::HouseMasks`), the tokens of the last pass that set a key
 /// are kept and masked against the Country registry when asked.
 #[derive(Debug, Clone, Default, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SecretLabHouseRules {
+pub struct SecretLabHouseRules {
     required: Option<Vec<String>>,
     forbidden: Option<Vec<String>>,
 }
@@ -212,7 +210,7 @@ pub(crate) struct SecretLabHouseRules {
 impl SecretLabHouseRules {
     /// UpdateSecretLab's AddToOptions filter (lambda Ares.dll 10011340): the
     /// owner's Country bit (`1 << ArrayIndex`) is required and not forbidden.
-    pub(crate) fn admit(&self, rules: &crate::rules::ruleset::RuleSet, house_bit: u32) -> bool {
+    pub fn admit(&self, rules: &crate::rules::ruleset::RuleSet, house_bit: u32) -> bool {
         let required = self
             .required
             .as_deref()
@@ -235,7 +233,7 @@ pub(crate) type ResolvedTechno =
 /// (NullableIdx<VocClass>, unset), +0x4CC `EnemyUIName` (Nullable<CSFText>,
 /// unset) and +0x648 `RadialIndicatorRadius` (Nullable<int>, unset).
 #[derive(Debug, Clone, Default, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PresentationTypeRules {
+pub struct PresentationTypeRules {
     /// TechnoTypeExt+0xF0, Valueable<AnimTypeClass*>; constructor 1003C884
     /// initializes null. An omitted structured field uses that default.
     #[serde(default)]
@@ -252,7 +250,7 @@ pub(crate) struct PresentationTypeRules {
 impl PresentationTypeRules {
     /// ObjectClass_SpawnParachuted_Animation (Ares.dll 10047C60,
     /// hook 0x5F5ADD): the type's canopy precedes its owner's country.
-    pub(crate) fn parachute_anim(&self) -> Option<&str> {
+    pub fn parachute_anim(&self) -> Option<&str> {
         self.parachute_anim.as_deref()
     }
 
@@ -261,7 +259,7 @@ impl PresentationTypeRules {
     /// 0x41D940) or is called off (`abort` true, AirstrikeClass_PointerGot
     /// Invalid_AirstrikeAbortSound 10048DE0, hook 0x41D5AE): `None` keeps
     /// the caller's value, `Some(None)` silences it.
-    pub(crate) fn airstrike_voice(&self, abort: bool) -> Option<Option<&str>> {
+    pub fn airstrike_voice(&self, abort: bool) -> Option<Option<&str>> {
         self.airstrike_voices[usize::from(abort)]
             .as_ref()
             .map(|voice| voice.as_deref())
@@ -270,7 +268,7 @@ impl PresentationTypeRules {
     /// `EnemyUIName`, the CSF label a non-allied player reads for a building
     /// of this type (BuildingClass_GetUIName, Ares.dll 10015DA0, hook
     /// 0x459ED0).
-    pub(crate) fn enemy_ui_name(&self) -> Option<&str> {
+    pub fn enemy_ui_name(&self) -> Option<&str> {
         self.enemy_ui_name.as_deref()
     }
 
@@ -286,7 +284,7 @@ impl PresentationTypeRules {
 /// `.EmergeSpeed` (+0x3C4/+0x3CC/+0x3D4, Nullable<int>), each falling back
 /// to `[General] HunterSeekerAscentSpeed` .. (RulesExt +0x84/+0x88/+0x8C).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct HunterSeekerClimb {
+pub struct HunterSeekerClimb {
     pub ascent: i32,
     pub descent: i32,
     pub emerge: i32,
@@ -380,7 +378,7 @@ impl Default for ResidualTypeRules {
 /// empty), +0x4C5 `NoManualUnload` and +0x4C7 `NoManualEnter` (false),
 /// +0x604 `DeployDir` (Nullable, unset).
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MovementTypeRules {
+pub struct MovementTypeRules {
     passenger_turret: bool,
     crash_spin: bool,
     air_rate: i32,
@@ -412,20 +410,20 @@ impl Default for MovementTypeRules {
 impl MovementTypeRules {
     /// `PassengerTurret`: the current turret follows the passenger count
     /// (TechnoClass_Update, Ares.dll 1004B320, hook 0x6F9E50, `#1208`).
-    pub(crate) fn passenger_turret(&self) -> bool {
+    pub fn passenger_turret(&self) -> bool {
         self.passenger_turret
     }
 
     /// `CrashSpin=no` skips Crash's spin and its three draws
     /// (FootClass_Crash_Spin, Ares.dll 10049050, hook 0x4DECAE).
-    pub(crate) fn crash_spin(&self) -> bool {
+    pub fn crash_spin(&self) -> bool {
         self.crash_spin
     }
 
     /// `AirRate`: an airborne Foot steps its body counter every `AirRate`
     /// frames (FootClass_Update_AnimRate, Ares.dll 100493D0, hook 0x4DA8B2);
     /// 0 keeps the stock cadence.
-    pub(crate) fn air_rate(&self) -> i32 {
+    pub fn air_rate(&self) -> i32 {
         self.air_rate
     }
 
@@ -436,7 +434,7 @@ impl MovementTypeRules {
     /// (Unit `1004C270`, hook `0x73769E`; Building `100174E0`, hook
     /// `0x43C326`; Aircraft `10048D10`, hook `0x41949F`, whose hold VERA
     /// does not represent).
-    pub(crate) fn passenger_allowed(
+    pub fn passenger_allowed(
         &self,
         category: crate::rules::object_type::ObjectCategory,
         type_id: &str,
@@ -453,13 +451,13 @@ impl MovementTypeRules {
     /// `NoManualUnload`: a player cannot unload this transport
     /// (UnitClass_GetActionOnObject 1004BEF0, hook 0x740031; Aircraft
     /// 10048A90, 0x417DD2; CanDeploySlashUnload 10049E70, 0x700EEC).
-    pub(crate) fn no_manual_unload(&self) -> bool {
+    pub fn no_manual_unload(&self) -> bool {
         self.no_manual_unload
     }
 
     /// `NoManualEnter`: a player cannot order passengers into this
     /// transport (Unit 1004BEA0, hook 0x74031A; Infantry 100176E0, 0x51ED8E).
-    pub(crate) fn no_manual_enter(&self) -> bool {
+    pub fn no_manual_enter(&self) -> bool {
         self.no_manual_enter
     }
 
@@ -468,7 +466,7 @@ impl MovementTypeRules {
     /// deploys, else `[AudioVisual] DeployDir` (JumpjetLocomotionClass_State4
     /// _54C550_DeployDir 100499F0, hook 0x54C767; UnitClass_SimpleDeploy
     /// _Facing 1004C2D0, hook 0x739B8A).
-    pub(crate) fn deploy_dir(&self) -> Option<u8> {
+    pub fn deploy_dir(&self) -> Option<u8> {
         self.deploy_dir
     }
 }
@@ -476,7 +474,7 @@ impl MovementTypeRules {
 /// TechnoTypeExt+0x74..+0x76 and +0x398/+0x39C: the type roles Ares names by
 /// key where gamemd tests a literal ID or another flag.
 #[derive(Debug, Clone, Default, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TypeRoleRules {
+pub struct TypeRoleRules {
     /// `IsDesolator` (+0x74) and `IsDesolator.RadDependant` (+0x75):
     /// Initialize seeds both `ID == "DESO"`. RadDependant has no 3.0 reader.
     is_desolator: bool,
@@ -494,26 +492,26 @@ impl TypeRoleRules {
     /// `IsDesolator`, in place of `ImmuneToRadiation=` in the deployed
     /// Guard shim (Ares.dll 100497C0/100497F0, hooks 0x5215F9/0x52138C) and
     /// of the `"DESO"` ID in Mission_Unload (10049790, hook 0x51F76D).
-    pub(crate) fn is_desolator(&self) -> bool {
+    pub fn is_desolator(&self) -> bool {
         self.is_desolator
     }
 
     /// `IsCow`, in place of the `"COW"` ID in the idle roll
     /// (InfantryClass_Idle, Ares.dll 10049740, hook 0x51CE9A).
-    pub(crate) fn is_cow(&self) -> bool {
+    pub fn is_cow(&self) -> bool {
         self.is_cow
     }
 
     /// `IsBomb`: a paradropped Foot of this type lands as a bomb
     /// (ObjectClass_SpawnParachuted_Animation, Ares.dll 10047C60, hook
     /// 0x5F5ADD).
-    pub(crate) fn is_bomb(&self) -> bool {
+    pub fn is_bomb(&self) -> bool {
         self.is_bomb
     }
 
     /// `Drain.Local` and `Drain.Amount` (HouseClass_UpdatePower_LocalDrain1,
     /// Ares.dll 10024690, hook 0x508D32).
-    pub(crate) fn drain(&self) -> (bool, i32) {
+    pub fn drain(&self) -> (bool, i32) {
         (self.drain_local, self.drain_amount)
     }
 }
@@ -521,7 +519,7 @@ impl TypeRoleRules {
 /// TechnoTypeExt+0x3A0..+0x3B0 and +0x3F0: the damaged-aircraft smoke and
 /// the damage sparks.
 #[derive(Debug, Clone, Default, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DamagePresentationRules {
+pub struct DamagePresentationRules {
     /// `Smoke.ChanceRed` (Nullable<int> +0x3A0) and `Smoke.ChanceDead`
     /// (+0x3A8), unset: 10 and 80.
     smoke_chance_red: Option<i32>,
@@ -539,7 +537,7 @@ impl DamagePresentationRules {
     /// and puffs `Smoke.Anim` under `Smoke.ChanceRed` while alive or
     /// `Smoke.ChanceDead` at zero health (AircraftClass_Update_DamageSmoke,
     /// Ares.dll 10047B60, hook 0x415085). `None`: no anim, and no draw.
-    pub(crate) fn smoke(&self, alive: bool) -> Option<(&str, i32)> {
+    pub fn smoke(&self, alive: bool) -> Option<(&str, i32)> {
         let anim = self.smoke_anim.as_deref()?;
         let chance = if alive {
             self.smoke_chance_red.unwrap_or(10)
@@ -552,7 +550,7 @@ impl DamagePresentationRules {
     /// Whether a damaged techno makes spark systems: `DamageSparks`, else
     /// the type's own flag (TechnoClass_Update_DamageSparks, Ares.dll
     /// 1004B760, hook 0x6FACD9).
-    pub(crate) fn damage_sparks(&self, type_default: bool) -> bool {
+    pub fn damage_sparks(&self, type_default: bool) -> bool {
         self.damage_sparks.unwrap_or(type_default)
     }
 }
@@ -560,7 +558,7 @@ impl DamagePresentationRules {
 /// TechnoTypeExt combat tweaks: +0x32C, +0x418, +0x430..+0x440 and
 /// +0x46D/+0x46E.
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CombatTypeRules {
+pub struct CombatTypeRules {
     /// `CivilianEnemy` (+0x32C, false).
     civilian_enemy: bool,
     /// `Berserk.ROFMultiplier` (Nullable<double> +0x418, unset).
@@ -598,14 +596,14 @@ impl CombatTypeRules {
     /// `CivilianEnemy`: an auto-targeting scanner always takes this type as
     /// an enemy (TechnoClass_CanAutoTargetObject_CivilianEnemy, Ares.dll
     /// 10049D00, hook 0x6F826E).
-    pub(crate) fn civilian_enemy(&self) -> bool {
+    pub fn civilian_enemy(&self) -> bool {
         self.civilian_enemy
     }
 
     /// `Berserk.ROFMultiplier`, else the Rules `BerserkROFMultiplier`
     /// (TechnoClass_Fire_BerserkROFMultiplier, Ares.dll 1004A3D0, hook
     /// 0x6FF28F).
-    pub(crate) fn berserk_rof_multiplier(&self, rules_default: NativeF64Bits) -> NativeF64Bits {
+    pub fn berserk_rof_multiplier(&self, rules_default: NativeF64Bits) -> NativeF64Bits {
         self.berserk_rof_multiplier.unwrap_or(rules_default)
     }
 
@@ -614,14 +612,14 @@ impl CombatTypeRules {
     /// (TechnoClass_CanFire_PsionicsImmune, Ares.dll 10049EF0, hook 0x6FC417)
     /// nor turns this type (TechnoClass_ReceiveDamage_Abilities, 1004A950,
     /// hook 0x701BFE).
-    pub(crate) fn immune_to_berserk(&self, psionics_immune: bool) -> bool {
+    pub fn immune_to_berserk(&self, psionics_immune: bool) -> bool {
         self.immune_to_berserk.unwrap_or(psionics_immune)
     }
 
     /// `OmniCrusher.Aggressive=no` skips Approach_Target's OmniCrusher arm
     /// (UnitClass_ApproachTarget_OmniCrusher, Ares.dll 1004BC10, hook
     /// 0x741613).
-    pub(crate) fn omni_crusher_aggressive(&self) -> bool {
+    pub fn omni_crusher_aggressive(&self) -> bool {
         self.omni_crusher_aggressive
     }
 
@@ -629,7 +627,7 @@ impl CombatTypeRules {
     /// rookie, 1 veteran, 2 elite) and its warhead (`None`: `C4Warhead`;
     /// `Some(None)`: no damage); UnitClass_CrushCell_CrushDamage (Ares.dll
     /// 1004BCE0, hook 0x7418AA).
-    pub(crate) fn crush_damage(&self, rank: usize) -> (i32, Option<Option<&str>>) {
+    pub fn crush_damage(&self, rank: usize) -> (i32, Option<Option<&str>>) {
         (
             self.crush_damage[rank.min(2)],
             self.crush_damage_warhead
@@ -641,11 +639,11 @@ impl CombatTypeRules {
     /// `CanPassiveAquire.Guard`/`.Cloak`: a human player's guarding Foot
     /// acquires no target (FootClass_SelectAutoTarget_Cloaked, Ares.dll
     /// 100491E0, hook 0x4D9920).
-    pub(crate) fn can_passive_acquire_guard(&self) -> bool {
+    pub fn can_passive_acquire_guard(&self) -> bool {
         self.can_passive_acquire_guard
     }
 
-    pub(crate) fn can_passive_acquire_cloak(&self) -> bool {
+    pub fn can_passive_acquire_cloak(&self) -> bool {
         self.can_passive_acquire_cloak
     }
 }
@@ -653,7 +651,7 @@ impl CombatTypeRules {
 /// RulesExt combat globals, read by `LoadBeforeTypeData` (Ares.dll
 /// 1002AB60) from `[CombatDamage]`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TechnoCombatGlobalRules {
+pub struct TechnoCombatGlobalRules {
     /// `BerserkROFMultiplier` (RulesExt+0x68, 0.5).
     berserk_rof_multiplier: NativeF64Bits,
     /// `AutoRepel` (+0xAC) and `PlayerAutoRepel` (+0xAD), both false.
@@ -672,7 +670,7 @@ impl Default for TechnoCombatGlobalRules {
 }
 
 impl TechnoCombatGlobalRules {
-    pub(crate) fn read_before_type_data(&mut self, pass: &IniFile) {
+    pub fn read_before_type_data(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         let Some(section) = pass.section("CombatDamage") else {
             return;
@@ -683,12 +681,12 @@ impl TechnoCombatGlobalRules {
         self.auto_repel_player = section.read_ares_bool("PlayerAutoRepel", self.auto_repel_player);
     }
 
-    pub(crate) fn berserk_rof_multiplier(&self) -> NativeF64Bits {
+    pub fn berserk_rof_multiplier(&self) -> NativeF64Bits {
         self.berserk_rof_multiplier
     }
 
     /// `PlayerAutoRepel` for a human-controlled scanner, else `AutoRepel`.
-    pub(crate) fn auto_repel(&self, controlled_by_human: bool) -> bool {
+    pub fn auto_repel(&self, controlled_by_human: bool) -> bool {
         if controlled_by_human {
             self.auto_repel_player
         } else {
@@ -700,7 +698,7 @@ impl TechnoCombatGlobalRules {
 /// TechnoTypeExt+0x448..+0x468, the dock reload rate, the reload amounts and
 /// the out-of-ammo weapon.
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AmmoTypeRules {
+pub struct AmmoTypeRules {
     /// `ReloadRate` (Nullable<double> +0x448, minutes), unset: Rules
     /// `ReloadRate`.
     #[serde(default)]
@@ -731,7 +729,7 @@ impl AmmoTypeRules {
     /// The minutes between a docked aircraft's reloads at its airfield
     /// (BuildingClass_MissionRepair_Reload, Ares.dll 10014190, hook
     /// 0x44C844): `ReloadRate`, else `[General] ReloadRate`.
-    pub(crate) fn reload_rate(&self, general: f64) -> f64 {
+    pub fn reload_rate(&self, general: f64) -> f64 {
         self.reload_rate
             .map_or(general, |rate| f64::from_bits(rate.bits()))
     }
@@ -739,7 +737,7 @@ impl AmmoTypeRules {
     /// The rounds one `TechnoClass::Reload` adds (TechnoClass_Reload_
     /// ReloadAmount, Ares.dll 10047A70, hook 0x6FB05B): `ReloadAmount`, or
     /// `EmptyReloadAmount` when set and the count is zero.
-    pub(crate) fn reload_amount(&self, ammo: i32) -> i32 {
+    pub fn reload_amount(&self, ammo: i32) -> i32 {
         match self.empty_reload_amount {
             Some(empty) if ammo == 0 => empty,
             _ => self.reload_amount,
@@ -749,7 +747,7 @@ impl AmmoTypeRules {
     /// The weapon index `What_Weapon_Should_I_Use` answers once the count is
     /// at or below `NoAmmoAmount` (TechnoClass_SelectWeapon_NoAmmoWeapon,
     /// Ares.dll 10047AE0, hook 0x6F3410); the caller tests `Ammo= >= 0`.
-    pub(crate) fn no_ammo_weapon(&self, ammo: i32) -> Option<i32> {
+    pub fn no_ammo_weapon(&self, ammo: i32) -> Option<i32> {
         (self.no_ammo_weapon >= 0 && ammo <= self.no_ammo_amount).then_some(self.no_ammo_weapon)
     }
 }
@@ -757,7 +755,7 @@ impl AmmoTypeRules {
 /// TechnoTypeExt+0x470..+0x4A8, the self-heal pulse that
 /// `TechnoExt::ExtData::GetSelfHealAmount` (Ares.dll 10044E80) reads.
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SelfHealingTypeRules {
+pub struct SelfHealingTypeRules {
     /// `SelfHealing.Rate` (Nullable<double> +0x470), unset: Rules
     /// `RepairRate`.
     rate: Option<NativeF64Bits>,
@@ -783,14 +781,14 @@ impl Default for SelfHealingTypeRules {
 impl SelfHealingTypeRules {
     /// The pulse period in minutes: `SelfHealing.Rate`, else the Rules
     /// `RepairRate`.
-    pub(crate) fn rate(&self, repair_rate: f64) -> NativeF64Bits {
+    pub fn rate(&self, repair_rate: f64) -> NativeF64Bits {
         self.rate
             .unwrap_or(NativeF64Bits::from_bits(repair_rate.to_bits()))
     }
 
     /// `SelfHealing.%sAmount` and `SelfHealing.%sMax` for `rank` (0 rookie,
     /// 1 veteran, 2 elite; Promotable::Get).
-    pub(crate) fn amount_and_max(&self, rank: usize) -> (i32, NativeF64Bits) {
+    pub fn amount_and_max(&self, rank: usize) -> (i32, NativeF64Bits) {
         let rank = rank.min(2);
         (self.amount[rank], self.max[rank])
     }
@@ -798,7 +796,7 @@ impl SelfHealingTypeRules {
     /// `SelfHealing.CombatDelay`: the frames a damaging hit holds the
     /// pulse off (TechnoClass_ReceiveDamage_Aftermath, Ares.dll 1004AB50,
     /// hook 0x702819).
-    pub(crate) fn combat_delay(&self) -> i32 {
+    pub fn combat_delay(&self) -> i32 {
         self.combat_delay
     }
 }
@@ -806,7 +804,7 @@ impl SelfHealingTypeRules {
 /// TechnoTypeExt+0x570..+0x584, the fall step ObjectClass_Update_MaxFallRate
 /// (Ares.dll 10049BA0, hook 0x5F3FB2) takes.
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FallRateTypeRules {
+pub struct FallRateTypeRules {
     /// `FallRate.Parachute` (+0x570) and `FallRate.NoParachute` (+0x574),
     /// both 1.
     steps: [i32; 2],
@@ -828,7 +826,7 @@ impl FallRateTypeRules {
     /// The step and the cap of one frame's fall, with or without a
     /// parachute; `rules_caps` are `ParachuteMaxFallRate` and
     /// `NoParachuteMaxFallRate`.
-    pub(crate) fn step(&self, parachute: bool, rules_caps: [i32; 2]) -> (i32, i32) {
+    pub fn step(&self, parachute: bool, rules_caps: [i32; 2]) -> (i32, i32) {
         let arm = usize::from(!parachute);
         (self.steps[arm], self.caps[arm].unwrap_or(rules_caps[arm]))
     }
@@ -836,7 +834,7 @@ impl FallRateTypeRules {
 
 /// TechnoTypeExt+0x32D..+0x37C, read for an AircraftType only (`#245`).
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CustomMissileRules {
+pub struct CustomMissileRules {
     /// `Missile.Custom` (+0x32D, false).
     custom: bool,
     /// `Missile.*` RocketStruct (+0x330, zeroed, Type = the owner type).
@@ -873,21 +871,21 @@ impl CustomMissileRules {
         self.custom.then_some(&self.block)
     }
 
-    pub(crate) fn takeoff_anim(&self) -> Option<&str> {
+    pub fn takeoff_anim(&self) -> Option<&str> {
         self.takeoff_anim.as_deref()
     }
 
-    pub(crate) fn trailer_anim(&self) -> Option<&str> {
+    pub fn trailer_anim(&self) -> Option<&str> {
         self.trailer_anim.as_deref()
     }
 
-    pub(crate) fn trailer_separation(&self) -> i32 {
+    pub fn trailer_separation(&self) -> i32 {
         self.trailer_separation
     }
 
     /// `Missile.EliteWeapon` for an elite launcher, else `Missile.Weapon`,
     /// for a custom missile only (Explode_CustomMissile2 10060FF0).
-    pub(crate) fn weapon(&self, elite: bool) -> Option<&str> {
+    pub fn weapon(&self, elite: bool) -> Option<&str> {
         if !self.custom {
             return None;
         }
@@ -912,7 +910,7 @@ impl AresTechnoTypeRules {
     /// `resolve_techno_list` the TechnoType pointer and list reads (the
     /// list's `None` keeps the field); `find` answers `Initialize`'s
     /// fixed-name `AnimTypeClass::Find`.
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         type_name: &str,
@@ -1206,7 +1204,7 @@ impl AresTechnoTypeRules {
     /// 0x4D98C0) and BuildingClass_Destroyed_UnitLost (10013F10, hook
     /// 0x44D760) play: `Some(None)` is the silent -1, `None` rules never
     /// bound against the EVA catalog.
-    pub(crate) fn unit_lost_eva(&self) -> Option<Option<&str>> {
+    pub fn unit_lost_eva(&self) -> Option<Option<&str>> {
         self.residual
             .unit_lost_eva_bound
             .then(|| self.residual.unit_lost_eva.as_deref())
@@ -1217,7 +1215,7 @@ impl AresTechnoTypeRules {
     /// (`+0x550 + (digIn ^ 1) * 8`, `+0x560 + (digIn ^ 1) * 8`). `None` is
     /// unset, which plays the `[AudioVisual]` value; `Some(None)` is an
     /// explicit none.
-    pub(crate) fn dig_effects(&self, dig_in: bool) -> [Option<Option<&str>>; 2] {
+    pub fn dig_effects(&self, dig_in: bool) -> [Option<Option<&str>>; 2] {
         let slot = usize::from(!dig_in);
         [
             self.residual.dig_sounds[slot]
@@ -1229,51 +1227,51 @@ impl AresTechnoTypeRules {
         ]
     }
 
-    pub(crate) fn presentation(&self) -> &PresentationTypeRules {
+    pub fn presentation(&self) -> &PresentationTypeRules {
         &self.presentation
     }
 
     /// The AircraftType's missile fields; `None` for other types.
-    pub(crate) fn missile(&self) -> Option<&CustomMissileRules> {
+    pub fn missile(&self) -> Option<&CustomMissileRules> {
         self.missile.as_deref()
     }
 
-    pub(crate) fn ammo(&self) -> &AmmoTypeRules {
+    pub fn ammo(&self) -> &AmmoTypeRules {
         &self.ammo
     }
 
-    pub(crate) fn combat(&self) -> &CombatTypeRules {
+    pub fn combat(&self) -> &CombatTypeRules {
         &self.combat
     }
 
-    pub(crate) fn damage(&self) -> &DamagePresentationRules {
+    pub fn damage(&self) -> &DamagePresentationRules {
         &self.damage
     }
 
-    pub(crate) fn movement(&self) -> &MovementTypeRules {
+    pub fn movement(&self) -> &MovementTypeRules {
         &self.movement
     }
 
-    pub(crate) fn self_healing(&self) -> &SelfHealingTypeRules {
+    pub fn self_healing(&self) -> &SelfHealingTypeRules {
         &self.self_healing
     }
 
-    pub(crate) fn fall_rate(&self) -> &FallRateTypeRules {
+    pub fn fall_rate(&self) -> &FallRateTypeRules {
         &self.fall_rate
     }
 
-    pub(crate) fn roles(&self) -> &TypeRoleRules {
+    pub fn roles(&self) -> &TypeRoleRules {
         &self.roles
     }
 
     /// `SecretLab.RequiredHouses` and `SecretLab.ForbiddenHouses`.
-    pub(crate) fn secret_lab_houses(&self) -> &SecretLabHouseRules {
+    pub fn secret_lab_houses(&self) -> &SecretLabHouseRules {
         &self.secret_lab_houses
     }
 
     /// `Prerequisite.List#`, `.Negative`, `.RequiredTheaters` and
     /// `.StolenTechs`.
-    pub(crate) fn prerequisites(&self) -> &AresPrerequisiteRules {
+    pub fn prerequisites(&self) -> &AresPrerequisiteRules {
         &self.prerequisites
     }
 
@@ -1283,14 +1281,14 @@ impl AresTechnoTypeRules {
         &mut self.prerequisites
     }
 
-    pub(crate) fn tiberium(&self) -> &crate::rules::ares_tiberium::TiberiumTechnoRules {
+    pub fn tiberium(&self) -> &crate::rules::ares_tiberium::TiberiumTechnoRules {
         &self.tiberium
     }
 
     /// `CanBeReversed` and `ReversedAs`: whether a victim of this type is
     /// reverse engineered at all, and as which type (the type itself when
     /// unset), HouseExt::ExtData::ReverseEngineer (Ares.dll 10022360).
-    pub(crate) fn reverse_engineering(
+    pub fn reverse_engineering(
         &self,
     ) -> (
         bool,
@@ -1304,13 +1302,13 @@ impl AresTechnoTypeRules {
 
     /// `Carryall.Allowed` (+0x2F8): whether a Carryall may lift a Unit of
     /// this type, when set.
-    pub(crate) fn carryall_allowed(&self) -> Option<bool> {
+    pub fn carryall_allowed(&self) -> Option<bool> {
         self.residual.carryall_allowed
     }
 
     /// `Carryall.SizeLimit` (+0x2FC): the largest `Size=` this Carryall
     /// lifts, when set.
-    pub(crate) fn carryall_size_limit(&self) -> Option<i32> {
+    pub fn carryall_size_limit(&self) -> Option<i32> {
         self.residual.carryall_size_limit
     }
 
@@ -1318,7 +1316,7 @@ impl AresTechnoTypeRules {
     /// level is not negative and at most his own
     /// (BuildingClass_CanBeOccupied_SpecificAssaulters, Ares.dll 10016FD0,
     /// hook 0x457DB7; `passenger::can_dock_occupier_garrison`).
-    pub(crate) fn assaulter_level(&self) -> i32 {
+    pub fn assaulter_level(&self) -> i32 {
         self.residual.assaulter_level
     }
 
@@ -1326,21 +1324,21 @@ impl AresTechnoTypeRules {
     /// answer GuardArea over itself (InfantryClass_GetActionOnObject_NoSelfGuardArea,
     /// Ares.dll 10049710, hook 0x51E748;
     /// `Simulation::infantry_healer_guards_itself`).
-    pub(crate) fn no_self_guard_area(&self) -> bool {
+    pub fn no_self_guard_area(&self) -> bool {
         self.residual.no_self_guard_area
     }
 
     /// `Unsellable.Get(UnitsUnsellable)`: a unit of this type cannot be sold
     /// on a depot (FootClass_CanBeSold_SellUnit, Ares.dll 10048FD0, hook
     /// 0x4D9EBD).
-    pub(crate) fn unsellable(&self, units_unsellable: bool) -> bool {
+    pub fn unsellable(&self, units_unsellable: bool) -> bool {
         self.residual.unsellable.unwrap_or(units_unsellable)
     }
 
     /// `HunterSeeker.AscentSpeed`, `.DescentSpeed` and `.EmergeSpeed`,
     /// each `.Get(RulesExt)` (the Fly height step's hooks 0x4CDE64 and
     /// 0x4CDF54, Ares.dll 1004D930 and 1004DA20).
-    pub(crate) fn hunter_seeker_climb(
+    pub fn hunter_seeker_climb(
         &self,
         general: &crate::rules::native_processing::AresGeneralRules,
     ) -> HunterSeekerClimb {
@@ -1355,7 +1353,7 @@ impl AresTechnoTypeRules {
 
     /// `HunterSeeker.DetonateProximity` and `.DescendProximity`, each
     /// `.Get(RulesExt)` (Horizontal_Step's hook 0x4CF3D0, Ares.dll 1004DC30).
-    pub(crate) fn hunter_seeker_proximities(
+    pub fn hunter_seeker_proximities(
         &self,
         general: &crate::rules::native_processing::AresGeneralRules,
     ) -> (i32, i32) {
@@ -1366,14 +1364,14 @@ impl AresTechnoTypeRules {
 
     /// `Gattling.Cycle`: a charge at the cap restarts the stages
     /// (TechnoClass_UpdateGattling_Cycle, Ares.dll 1004B6C0, hook 0x70DEBA).
-    pub(crate) fn gattling_cyclic(&self) -> bool {
+    pub fn gattling_cyclic(&self) -> bool {
         self.gattling_cyclic
     }
 
     /// `InitialPayload.Types` and `InitialPayload.Nums`: the passengers or
     /// occupants an object of this type is created with
     /// (TechnoExt::ExtData::CreateInitialPayload, Ares.dll 10043C10).
-    pub(crate) fn initial_payload(
+    pub fn initial_payload(
         &self,
     ) -> (
         &[crate::rules::superweapon_type::TechnoTypeReference],
@@ -1388,9 +1386,7 @@ impl AresTechnoTypeRules {
     /// `Convert.Deploy`: the type a deployed simple deployer converts to
     /// (UnitClass_Mi_Unload_SimpleDeployer, Ares.dll 1004C070, hook
     /// 0x73DE90).
-    pub(crate) fn convert_deploy(
-        &self,
-    ) -> Option<&crate::rules::superweapon_type::TechnoTypeReference> {
+    pub fn convert_deploy(&self) -> Option<&crate::rules::superweapon_type::TechnoTypeReference> {
         self.residual.convert_deploy.as_ref()
     }
 }

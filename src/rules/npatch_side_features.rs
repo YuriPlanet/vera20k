@@ -25,7 +25,7 @@ pub(crate) struct NpatchSideFeatures {
 }
 
 impl NpatchSideFeatures {
-    pub(crate) fn read(ini: &IniFile) -> Self {
+    pub fn read(ini: &IniFile) -> Self {
         let has_keys = ini
             .section("General")
             .is_some_and(|general| SIDE_KEYS.iter().any(|key| general.raw_value(key).is_some()));
@@ -39,7 +39,7 @@ impl NpatchSideFeatures {
     /// The shell calls this outside the Rules projection, so it repeats the
     /// switch's data half: the launch setting, the last `[General] NPatch=`,
     /// then the NPatch-only keys this reader found in any layer.
-    pub(crate) fn applies<'a>(
+    pub fn applies<'a>(
         setting: NpatchSetting,
         layers: impl IntoIterator<Item = &'a IniFile>,
     ) -> bool {

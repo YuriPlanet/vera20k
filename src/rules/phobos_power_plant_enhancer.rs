@@ -32,7 +32,7 @@ impl Default for PowerPlantEnhancerGlobals {
 }
 
 impl PowerPlantEnhancerGlobals {
-    pub(crate) fn from_ini(ini: &IniFile) -> Self {
+    pub fn from_ini(ini: &IniFile) -> Self {
         Self {
             show_range: ini
                 .section_or_empty("AudioVisual")

@@ -4,7 +4,7 @@ use super::ini_parser::IniSection;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct SpotlightTypeRules {
+pub struct SpotlightTypeRules {
     start_height: i32,
     distance: i32,
     attached_to: u8,
@@ -30,7 +30,7 @@ impl Default for SpotlightTypeRules {
 }
 
 impl SpotlightTypeRules {
-    pub(crate) fn read_pass(&mut self, section: &IniSection) {
+    pub fn read_pass(&mut self, section: &IniSection) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.start_height = section.read_ares_int("Spotlight.StartHeight", self.start_height);
         self.distance = section.read_ares_int("Spotlight.Distance", self.distance);
@@ -59,21 +59,21 @@ impl SpotlightTypeRules {
         self.disable_color = section.read_ares_bool("Spotlight.DisableColor", self.disable_color);
     }
 
-    pub(crate) fn start_height(self) -> i32 {
+    pub fn start_height(self) -> i32 {
         self.start_height
     }
 
-    pub(crate) fn distance(self) -> i32 {
+    pub fn distance(self) -> i32 {
         self.distance
     }
 
-    pub(crate) fn follows_secondary(self) -> bool {
+    pub fn follows_secondary(self) -> bool {
         self.attached_to != 0
     }
 
     /// BuildingLightDraw_Spotlight1004EAE3..1004EB1B, consumed by the
     /// existing CombatLight437410 owner rather than another blending path.
-    pub(crate) fn glow_flags(self) -> u32 {
+    pub fn glow_flags(self) -> u32 {
         u32::from(self.disable_color)
             | (u32::from(self.disable_red) << 1)
             | (u32::from(self.disable_green) << 2)

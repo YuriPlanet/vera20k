@@ -103,7 +103,7 @@ impl CrateRules {
     /// key)` is the ordered Rules processor's ReadString128 and factory for
     /// the Type keys: `None` for an empty read, otherwise the factory's
     /// answer.
-    pub(crate) fn apply_pass(
+    pub fn apply_pass(
         &mut self,
         ini: &IniFile,
         sounds: &SoundRegistry,

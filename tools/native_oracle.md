@@ -190,7 +190,7 @@ From the repository root, using Python **3.12+** and the pinned test dependencie
 python -m pip install -r tools/requirements-test.txt
 $env:VERA20K_GAMEMD_EXE = 'C:/your-retail-install/gamemd.exe'
 python -m tools.color_oracle.hsv_to_rgb
-python -m tools.cargo_run -- test -p vera20k-core --lib rules::color_scheme::tests::hsv_to_rgb_matches_native_oracle_all_hues_at_sv_boundaries
+python -m tools.cargo_run -- test -p vera20k-rules --lib rules::color_scheme::tests::hsv_to_rgb_matches_native_oracle_all_hues_at_sv_boundaries
 ```
 
 `RA2_DIR` is an alternative; an explicit executable path takes precedence and never
@@ -317,9 +317,9 @@ covered. The metadata records the executed binary, command and supplied type get
 | `tools.projectile_oracle.ordinary_motion` | 120 cases, eight gravity/candidate blocks each | `src/sim/projectile.rs`, `src/sim/world/projectile_collision.rs` |
 | `tools.projectile_oracle.vertical_motion` | 110 cases, eight velocity/candidate blocks each | Same projectile consumers |
 | `tools.projectile_oracle.load_timers` | 877 late-Fire/Save/global-frame-prefix/Load/check cases, five admission probes each | `sim::projectile::tests::projectile_load_timers_match_original_fire_save_load_and_check`; [fixture scope and substitutions](projectile_oracle/README.md#bullet-timer-saveload) |
-| `tools.rules_oracle.weapon_speed` / `weapon_speed_order` | Thirty original Speed reader controls and two fourteen-pass full Process histories, including retained Gravity and Weapon postpass order | `rules/weapon_speed_tests.rs`, shared `util/native_ballistics.rs` and existing359 GetSpeed rows; [bounds and reproduction](rules_oracle/weapon_speed.md) |
+| `tools.rules_oracle.weapon_speed` / `weapon_speed_order` | Thirty original Speed reader controls and two fourteen-pass full Process histories, including retained Gravity and Weapon postpass order | `rules_in_core/weapon_speed_tests.rs`, shared `util/native_ballistics.rs` and existing359 GetSpeed rows; [bounds and reproduction](rules_oracle/weapon_speed.md) |
 | `tools.projectile_oracle.bridge_render_inputs` / `bridge_render_inputs_palette` | Full original Cannon constructor/readers, selected MTNK/105mm producer, physical image and palette startup/Convert construction | `sprite_atlas_projectile_tests.rs`; physical lexical file and device-format boundaries supplied. [Input evidence](projectile_oracle/bridge_render_inputs.md) |
-| `tools.projectile_oracle.bridge_render_art_state` | Original retained Object/Bullet ART fields and image-loading branches across admitted and omitted rules layers | `rules/projectile_art_tests.rs`; original preceding Anim reader supplies the active-retail ART-cache boundary; referenced retail type selection and archive IO are bounded fixtures |
+| `tools.projectile_oracle.bridge_render_art_state` | Original retained Object/Bullet ART fields and image-loading branches across admitted and omitted rules layers | `rules_in_core/projectile_art_tests.rs`; original preceding Anim reader supplies the active-retail ART-cache boundary; referenced retail type selection and archive IO are bounded fixtures |
 | `tools.projectile_oracle.bridge_render` | 149 original Object/Bullet draw-argument rows plus six retained-object live bridge-flag transitions | `presentation/instances/projectile_render_tests.rs`; retained world/lifetime supplied, final shape is an argument sink. [Drawing evidence](projectile_oracle/bridge_render.md) |
 | `tools.projectile_oracle.bridge_render_shape` | 40 complete original physical120MM draws through palette construction, clipping, plain rowwalker and RGB565 leaves | `presentation/render/projectile_shape_gpu_tests.rs`; explicit BSurface/A/Z inputs, not a full native scene |
 | `tools.projectile_oracle.bridge_render_pixels` | 400 signed-depth/transparency/repeat cases, four zero-run stencils and both shadow leaves over all65536 destination words | `render/projectile_draw_gpu_tests.rs`; prepared leaf inputs, source body color deliberately synthetic |

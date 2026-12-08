@@ -17,7 +17,7 @@ pub enum BuildingSelectBracketPosition {
 }
 
 impl BuildingSelectBracketPosition {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         Some(match raw.to_ascii_lowercase().as_str() {
             "top" => Self::Top,
             "lefttop" => Self::LeftTop,

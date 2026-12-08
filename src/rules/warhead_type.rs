@@ -461,7 +461,7 @@ impl WarheadWeb {
     /// current value as default, then, only when the value it now holds is
     /// true (`0x0066F10B`), the three numbers with theirs. `None` stands for
     /// the constructor's values, so a game without webs keeps no state.
-    pub(crate) fn read_pass(current: Option<Self>, section: &IniSection) -> Option<Self> {
+    pub fn read_pass(current: Option<Self>, section: &IniSection) -> Option<Self> {
         let mut web = current.unwrap_or(Self::CONSTRUCTED);
         web.webby = section.read_bool("Webby", web.webby);
         if web.webby {
@@ -591,14 +591,11 @@ impl WarheadType {
     }
 
     /// Store `debris_types` resolved against the current `[VoxelAnims]`.
-    pub(crate) fn project_resolved_debris(
-        &mut self,
-        debris: crate::rules::ruleset::ResolvedDebris,
-    ) {
+    pub fn project_resolved_debris(&mut self, debris: crate::rules::ruleset::ResolvedDebris) {
         self.resolved_debris = debris;
     }
 
-    pub(crate) fn ares_rules(&self) -> Option<&crate::rules::ares_warhead::AresWarheadRules> {
+    pub fn ares_rules(&self) -> Option<&crate::rules::ares_warhead::AresWarheadRules> {
         self.ares.as_ref()
     }
     pub(crate) fn ares_rules_mut(
@@ -607,7 +604,7 @@ impl WarheadType {
         self.ares.as_mut()
     }
     /// The Ares 3.0 damage-modifier group of this warhead's WarheadTypeExt.
-    pub(crate) fn ares_combat(&self) -> Option<&crate::rules::ares_warhead::WarheadCombatRules> {
+    pub fn ares_combat(&self) -> Option<&crate::rules::ares_warhead::WarheadCombatRules> {
         self.ares.as_ref().map(|ares| ares.combat())
     }
     pub(crate) fn bind_ares_rules(
@@ -619,7 +616,7 @@ impl WarheadType {
 
     /// `InfDeath=`'s constructor value (`0x0075CF14`, the zeroed EBX of
     /// `0x0075CED0`): what a warhead whose sections name no `InfDeath=` keeps.
-    pub(crate) const DEFAULT_INF_DEATH: i32 = 0;
+    pub const DEFAULT_INF_DEATH: i32 = 0;
 
     /// A warhead read the Ares way holds the retained Ares verses; a stock
     /// read leaves them `None` and uses the original WH+A0 array.
