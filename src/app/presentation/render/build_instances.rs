@@ -573,6 +573,12 @@ pub(super) fn build_world_instances(
         let stats = Some(&mut particle_build);
         #[cfg(not(feature = "perf"))]
         let stats = None;
+        super::building_anim_depth::constrain_tesla_body_anims(
+            input.sim,
+            input.frame,
+            &planned_objects,
+            &mut prepared_building_anims,
+        );
         particle_draws = instances::build_display_effect_instances_with_stats(
             input,
             &mut planned_objects,

@@ -1713,3 +1713,53 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
         "IgnoreRevertOnExit keeps the effect through an exit revert"
     );
 }
+
+#[test]
+fn sparse_attach_effects_releases_storage_when_last_effect_expires() {
+    let ini = crate::rules::ini_parser::IniFile::from_str(
+        "[Countries]\n0=Americans\n\
+         [VehicleTypes]\n0=TARGET\n1=PLAIN\n\
+         [AttachEffectTypes]\n0=BRIEF\n\
+         [TARGET]\nStrength=200\nCost=100\nSpeed=5\nOwner=Americans\n\
+         AttachEffect.AttachTypes=BRIEF\nAttachEffect.Delays=-1\n\
+         [PLAIN]\nStrength=200\nCost=100\nSpeed=5\nOwner=Americans\n\
+         [BRIEF]\nDuration=2\nFirepowerMultiplier=1.5\n",
+    );
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let target = sim
+        .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
+        .expect("spawn target");
+    let plain = sim
+        .spawn_object("PLAIN", "Americans", 22, 20, 0, &rules)
+        .expect("spawn plain");
+
+    assert!(
+        !sim.entities()
+            .get(plain)
+            .unwrap()
+            .phobos_attach_effects_is_stored(),
+        "an unaffected entity keeps no sparse AttachEffect storage"
+    );
+    assert!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .phobos_attach_effects_is_stored()
+    );
+
+    sim.update_phobos_attach_effects(target, &rules);
+    let active = sim.entities().get(target).unwrap();
+    assert!(active.phobos_attach_effects_is_stored());
+    assert_eq!(active.phobos_stat_multipliers().firepower, 1.5);
+
+    sim.update_phobos_attach_effects(target, &rules);
+    let expired = sim.entities().get(target).unwrap();
+    assert!(
+        !expired.phobos_attach_effects_is_stored(),
+        "expiring the last effect releases the sparse allocation"
+    );
+    assert_eq!(expired.phobos_stat_multipliers().firepower, 1.0);
+}

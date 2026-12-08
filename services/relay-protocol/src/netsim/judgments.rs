@@ -1393,6 +1393,133 @@ fn j12_a_renewed_hop_sends_at_once_and_counts_from_zero() {
     assert_eq!(reader.down_loss_permille, 0);
 }
 
+#[test]
+fn j12b_dropped_renewal_ready_causes_no_blackout_or_unregistered() {
+    // Deterministic READY loss during renewal: the relay keeps the active hop
+    // alive and pushing (make-before-break), and the client retries CONFIRM
+    // after ~200 ms instead of sitting blackholed for a 992 ms handshake cycle.
+    let (report, trace) = run(r#"{ "name": "j12b", "players": 2,
+        "warmup_ms": 0, "duration_ms": 12000, "apm": 120,
+        "network": { "link": { "delay_ms": 20 } },
+        "renewals": [ { "client": 1, "at_ms": 6000 } ],
+        "drop_rules": [
+            { "direction": "down", "client": 1, "kind": "READY", "nth": 2 }
+        ] }"#);
+    check_wire(&trace).unwrap();
+    check_batch_segments(&trace).unwrap();
+    check_bitmaps(&trace, 2).unwrap();
+    check_consistency(&report, &trace, 12_000_000).unwrap();
+    let unregistered: u64 = report
+        .relay_rejects
+        .iter()
+        .filter(|(key, _)| key.starts_with("Unregistered"))
+        .map(|(_, count)| *count)
+        .sum();
+    assert_eq!(
+        unregistered, 0,
+        "make-before-break renewal must not reject old-hop traffic while READY is dropped: {:?}",
+        report.relay_rejects
+    );
+    let confirms: Vec<_> = trace
+        .of(1, Direction::Up)
+        .filter(|r| r.hop == 1 && r.kind() == "CONFIRM")
+        .collect();
+    assert_eq!(confirms.len(), 2, "expected one retried CONFIRM after dropped READY");
+    let retry_gap_ms = ms(confirms[1].sent_us - confirms[0].sent_us);
+    assert!(
+        retry_gap_ms < 300.0,
+        "retried CONFIRM should fire after ~200 ms, not 992 ms (got {retry_gap_ms:.1} ms)"
+    );
+    let hellos_hop1 = trace
+        .of(1, Direction::Up)
+        .filter(|r| r.hop == 1 && r.kind() == "HELLO")
+        .count();
+    assert_eq!(
+        hellos_hop1, 1,
+        "retried CONFIRM should reuse the cached cookie without resending HELLO"
+    );
+    assert_eq!(
+        report.clients[1].hitches, 0.0,
+        "dropped renewal READY must not hitch the active hop"
+    );
+}
+
+#[test]
+fn j12c_hop_renewal_under_packet_loss_completes_without_blackout() {
+    // 5% loss with multiple hop renewals across a 20 s run: make-before-break
+    // keeps the old hop pushing while READY is in flight or retried, so no
+    // renewal triggers Unregistered drops or client stalls.
+    let (report, trace) = run(r#"{ "name": "j12c", "players": 2,
+        "warmup_ms": 0, "duration_ms": 20000, "apm": 120, "seed": 7,
+        "network": { "link": { "delay_ms": 25, "loss": 0.05 } },
+        "renewals": [
+            { "client": 1, "at_ms": 4000 },
+            { "client": 1, "at_ms": 8000 },
+            { "client": 1, "at_ms": 12000 },
+            { "client": 1, "at_ms": 16000 }
+        ] }"#);
+    check_wire(&trace).unwrap();
+    check_batch_segments(&trace).unwrap();
+    check_bitmaps(&trace, 2).unwrap();
+    check_consistency(&report, &trace, 20_000_000).unwrap();
+    let max_hop = trace
+        .of(1, Direction::Up)
+        .map(|r| r.hop)
+        .max()
+        .unwrap_or(0);
+    assert_eq!(max_hop, 4, "all four renewals must promote under 5% loss");
+    let unregistered: u64 = report
+        .relay_rejects
+        .iter()
+        .filter(|(key, _)| key.starts_with("Unregistered"))
+        .map(|(_, count)| *count)
+        .sum();
+    assert_eq!(
+        unregistered, 0,
+        "make-before-break renewal must not park the old hop before cutover: {:?}",
+        report.relay_rejects
+    );
+}
+
+#[test]
+fn j12d_high_rtt_renewal_completes_without_premature_retries_or_malformed_challenges() {
+    // Intercontinental link (~280 ms RTT): RTT-aware renewal retry must wait
+    // past the measured RTT instead of firing at 200 ms and rejecting the
+    // returning CHALLENGE or sending a redundant CONFIRM.
+    let (report, trace) = run(r#"{ "name": "j12d", "players": 2,
+        "warmup_ms": 2000, "duration_ms": 12000, "apm": 60,
+        "network": { "link": { "delay_ms": 140 } },
+        "renewals": [ { "client": 1, "at_ms": 6000 } ] }"#);
+    check_wire(&trace).unwrap();
+    check_batch_segments(&trace).unwrap();
+    check_bitmaps(&trace, 2).unwrap();
+    check_consistency(&report, &trace, 14_000_000).unwrap();
+    assert_eq!(report.malformed, 0, "no CHALLENGE may be rejected as malformed");
+    assert_eq!(
+        trace
+            .of(1, Direction::Up)
+            .filter(|r| r.hop == 1 && r.kind() == "HELLO")
+            .count(),
+        1,
+        "RTT-aware timer must not resend HELLO before 280 ms CHALLENGE returns"
+    );
+    assert_eq!(
+        trace
+            .of(1, Direction::Up)
+            .filter(|r| r.hop == 1 && r.kind() == "CONFIRM")
+            .count(),
+        1,
+        "RTT-aware timer must not resend CONFIRM before 280 ms READY returns"
+    );
+    // At 280 ms RTT (> 2 * 66.7 ms turns), the client's 1-RTT cutover from the
+    // old session to the new session's first push accounts for at most 1 hitch.
+    assert!(
+        report.clients[1].hitches <= 1.0,
+        "unexpected extra hitches during 280 ms RTT renewal: {}",
+        report.clients[1].hitches
+    );
+}
+
 // --- Judgment 13 (spec §3.2 flags bit3, §11 row 9) ---
 
 #[test]

@@ -695,13 +695,11 @@ pub struct Seldom {
     /// 4C9DED retains its owner's Cost_Of quote; Grand_Opening446AF2 consumes
     /// it independently of remaining debt and later House discounts (gamemd).
     production_start_price: i32,
-    /// Phobos AttachEffect instances, owned by `sim::attach_effect`.
+    /// Phobos AttachEffect instances and their derived stat fold, owned by
+    /// `sim::attach_effect`, kept out of line in one sparse allocation until
+    /// an object carries an effect. Saves serialize only the instance list.
     #[serde(default)]
-    phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
-    /// Derived from those instances; never saved or hashed. Recalculated when
-    /// the list changes, each AI frame, and after a load restores the lists.
-    #[serde(skip)]
-    phobos_stat_multipliers: crate::sim::attach_effect::PhobosStatMultipliers,
+    phobos_attach_effects: Sparse<PhobosAttachEffectState>,
     /// Derived stats and counts rebuilt by the Wasm modifier store; `None`
     /// without modifiers. Not saved or hashed.
     #[serde(skip)]
@@ -2748,8 +2746,7 @@ impl GameEntity {
                 useless: false,
                 production_start_price: 0,
                 ares: Sparse::default(),
-                phobos_attach_effects: Default::default(),
-                phobos_stat_multipliers: Default::default(),
+                phobos_attach_effects: Sparse::default(),
                 module_modifiers: None,
                 techno_ctor_random_word,
                 object_group: -1,
@@ -3582,18 +3579,78 @@ mod mission_shadow_tests {
     }
 }
 
+/// Phobos AttachEffect instances and their derived stat fold, kept out of line
+/// in one sparse allocation (`Seldom::phobos_attach_effects`). Saves serialize
+/// and deserialize transparently as [`crate::sim::attach_effect::AttachEffectList`];
+/// the derived `stats` fold starts at default and is rebuilt on load.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct PhobosAttachEffectState {
+    list: crate::sim::attach_effect::AttachEffectList,
+    stats: crate::sim::attach_effect::PhobosStatMultipliers,
+}
+
+impl crate::util::sparse::SparseDefault for PhobosAttachEffectState {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: PhobosAttachEffectState = PhobosAttachEffectState {
+            list: crate::sim::attach_effect::AttachEffectList::empty(),
+            stats: crate::sim::attach_effect::PhobosStatMultipliers::DEFAULT,
+        };
+        &DEFAULT
+    }
+}
+
+impl serde::Serialize for PhobosAttachEffectState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.list.serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PhobosAttachEffectState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let list = crate::sim::attach_effect::AttachEffectList::deserialize(deserializer)?;
+        Ok(Self {
+            list,
+            stats: crate::sim::attach_effect::PhobosStatMultipliers::default(),
+        })
+    }
+}
+
 impl GameEntity {
     /// Phobos AttachEffect instances, in attach order. Presentation reads the
     /// list for animation draw offsets and tint; only `sim::attach_effect`
     /// writes it.
     pub fn phobos_attach_effects(&self) -> &crate::sim::attach_effect::AttachEffectList {
-        &self.seldom.phobos_attach_effects
+        &self.seldom.phobos_attach_effects.list
     }
 
     pub(crate) fn phobos_attach_effects_mut(
         &mut self,
     ) -> &mut crate::sim::attach_effect::AttachEffectList {
-        &mut self.seldom.phobos_attach_effects
+        &mut self.seldom.phobos_attach_effects.list
+    }
+
+    /// Take the instance list for an in-place pass without allocating when the
+    /// entity carries no effects.
+    pub(crate) fn take_phobos_attach_effects(
+        &mut self,
+    ) -> crate::sim::attach_effect::AttachEffectList {
+        if !self.seldom.phobos_attach_effects.is_stored() {
+            return crate::sim::attach_effect::AttachEffectList::default();
+        }
+        std::mem::take(&mut self.seldom.phobos_attach_effects.list)
+    }
+
+    /// Put the instance list back after a pass, releasing the sparse allocation
+    /// when no effects remain.
+    pub(crate) fn set_phobos_attach_effects(
+        &mut self,
+        list: crate::sim::attach_effect::AttachEffectList,
+    ) {
+        if list.is_empty() {
+            self.seldom.phobos_attach_effects = Sparse::default();
+        } else {
+            self.seldom.phobos_attach_effects.list = list;
+        }
     }
 
     /// The stat fold `sim::attach_effect` recomputes from the instance list
@@ -3601,27 +3658,40 @@ impl GameEntity {
     pub(crate) fn phobos_stat_multipliers(
         &self,
     ) -> &crate::sim::attach_effect::PhobosStatMultipliers {
-        &self.seldom.phobos_stat_multipliers
+        &self.seldom.phobos_attach_effects.stats
     }
 
     /// `TechnoExt::RecalculateStatMultipliers` (Body.Update.cpp:1124): refolds
-    /// the stat cache from this entity's own instance list, which each
+    /// the stat cache in place from this entity's own instance list, which each
     /// `sim::attach_effect` pass calls once it puts the list back.
     pub(crate) fn recalculate_phobos_stat_multipliers(
         &mut self,
         effects: &[crate::rules::attach_effect::AttachEffectType],
     ) {
-        self.seldom.phobos_stat_multipliers =
-            self.seldom.phobos_attach_effects.stat_multipliers(effects);
+        if self.seldom.phobos_attach_effects.list.is_empty() {
+            self.seldom.phobos_attach_effects = Sparse::default();
+        } else {
+            let stats = self
+                .seldom
+                .phobos_attach_effects
+                .list
+                .stat_multipliers(effects);
+            self.seldom.phobos_attach_effects.stats = stats;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn phobos_attach_effects_is_stored(&self) -> bool {
+        self.seldom.phobos_attach_effects.is_stored()
     }
 
     /// A live effect drives future frames, so it joins the state hash; an
     /// entity with none contributes nothing.
     pub(crate) fn hash_phobos_attach_effects<H: std::hash::Hasher>(&self, hasher: &mut H) {
         use std::hash::Hash;
-        if !self.seldom.phobos_attach_effects.is_empty() {
+        if !self.seldom.phobos_attach_effects.list.is_empty() {
             b"phobos-attach-effects-v1".hash(hasher);
-            self.seldom.phobos_attach_effects.hash(hasher);
+            self.seldom.phobos_attach_effects.list.hash(hasher);
         }
     }
 }
@@ -3631,39 +3701,39 @@ impl GameEntity {
 impl GameEntity {
     /// The cached AttachEffect speed factor; identity with the switch off.
     pub(crate) fn phobos_speed_multiplier(&self) -> f64 {
-        self.seldom.phobos_stat_multipliers.speed
+        self.seldom.phobos_attach_effects.stats.speed
     }
 
     /// The cached AttachEffect armor factor for the unrestricted effects.
     pub(crate) fn phobos_armor_multiplier(&self) -> f64 {
-        self.seldom.phobos_stat_multipliers.armor
+        self.seldom.phobos_attach_effects.stats.armor
     }
 
     /// The cached AttachEffect ROF factor; identity with the switch off.
     pub(crate) fn phobos_rof_multiplier(&self) -> f64 {
-        self.seldom.phobos_stat_multipliers.rof
+        self.seldom.phobos_attach_effects.stats.rof
     }
 
     /// `Cloakable` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_cloakable(&self) -> bool {
-        self.seldom.phobos_stat_multipliers.cloakable
+        self.seldom.phobos_attach_effects.stats.cloakable
     }
 
     /// `ForceDecloak` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_force_decloak(&self) -> bool {
-        self.seldom.phobos_stat_multipliers.force_decloak
+        self.seldom.phobos_attach_effects.stats.force_decloak
     }
 
     /// `Unkillable` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_unkillable(&self) -> bool {
-        self.seldom.phobos_stat_multipliers.unkillable
+        self.seldom.phobos_attach_effects.stats.unkillable
     }
 
     /// `DisableWeapons` from the active AttachEffects; false with the switch
     /// off. Phobos `TechnoClass_GetFireError_DisableWeapons` (`0x6FC0C5`)
     /// answers Rearm while this is set.
     pub(crate) fn phobos_disable_weapons(&self) -> bool {
-        self.seldom.phobos_stat_multipliers.disable_weapons
+        self.seldom.phobos_attach_effects.stats.disable_weapons
     }
 }
 

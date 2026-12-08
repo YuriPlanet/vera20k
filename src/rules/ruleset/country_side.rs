@@ -505,17 +505,13 @@ impl RuleSet {
 
     /// Phobos `WarheadTypeExt::AllowDamageOnSelf.Get([General] ...)`: the
     /// warhead's own nullable value, then the global, defaulting to false.
-    #[cfg(feature = "phobos")]
+    /// The whole answer is off when the Phobos switch is off, including a
+    /// `[General] Phobos=no` game whose sections still carry the keys.
     pub fn allow_damage_on_self_for(&self, warhead: &WarheadType) -> bool {
-        warhead
-            .allow_damage_on_self()
-            .unwrap_or(self.general.allow_damage_on_self)
-    }
-
-    /// Phobos is compiled out: the native `DamageSelf` gate stays final.
-    #[cfg(not(feature = "phobos"))]
-    pub fn allow_damage_on_self_for(&self, _warhead: &WarheadType) -> bool {
-        false
+        self.phobos()
+            && warhead
+                .allow_damage_on_self()
+                .unwrap_or(self.general.allow_damage_on_self)
     }
 
     /// Phobos `WarheadTypeExt::DecloakDamagedTargets.Get([General] ...)`: the

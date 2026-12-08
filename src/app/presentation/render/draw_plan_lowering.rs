@@ -252,6 +252,31 @@ impl PlannedObjects {
         }
     }
 
+    /// The emitted ordinary body of a building, not its bib, shadow or buildup.
+    pub(crate) fn building_body(&self, object: &PlannedObjectInstance) -> Option<&SpriteInstance> {
+        let ParentSprites::Building(span) = object.sprites else {
+            return None;
+        };
+        self.sprites.building_pieces[span.range()]
+            .iter()
+            .find(|piece| piece.kind == BuildingPieceKind::Body)
+            .map(|piece| &piece.instance)
+    }
+
+    /// Adjust prepared object sprites without moving their retained Display slots.
+    pub(crate) fn visit_object_pieces_mut(
+        &mut self,
+        mut visit: impl FnMut(DrawId, &mut ObjectPieceInstance),
+    ) {
+        for object in &self.objects {
+            if let ParentSprites::Object(span) = object.sprites {
+                for piece in &mut self.sprites.pieces[span.range()] {
+                    visit(object.parent.id, piece);
+                }
+            }
+        }
+    }
+
     /// The parents, each with its own sprites, for a test to read or plan
     /// again.
     #[cfg(test)]

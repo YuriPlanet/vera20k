@@ -311,7 +311,48 @@ impl ClientSession {
         out: &mut Vec<u8>,
     ) -> Result<(), RelayError> {
         self.clock_ms = now_ms;
-        self.confirm(cookie, out)
+        self.confirm(cookie, out)?;
+        if let Ok(saved) = <[u8; crate::COOKIE_LEN]>::try_from(cookie) {
+            self.pending_cookie = Some((saved, now_ms));
+        }
+        Ok(())
+    }
+
+    /// Backoff between renewal handshake retries floored by this active hop's
+    /// measured RTT (`max(200 ms, rto(0))`, doubled up to
+    /// `HOP_HANDSHAKE_INTERVAL_MS`). Keeps fast ~200 ms recovery on regional
+    /// links while preventing premature retries on high-RTT (> 200 ms) paths.
+    pub fn renewal_retry_interval_ms(&self, attempts: u32) -> u64 {
+        let base = self
+            .ordering
+            .as_ref()
+            .filter(|ordering| ordering.link.rtt.srtt.is_some())
+            .map_or(200, |ordering| {
+                ordering
+                    .link
+                    .rtt
+                    .rto(0)
+                    .clamp(200, HOP_HANDSHAKE_INTERVAL_MS)
+            });
+        let shift = attempts.min(3);
+        base.saturating_mul(1u64 << shift)
+            .min(HOP_HANDSHAKE_INTERVAL_MS)
+    }
+
+    /// Retries a pending handshake: resends CONFIRM directly while the cached
+    /// CHALLENGE cookie is still well within the relay's 10 s lifetime (< 5 s),
+    /// and falls back to HELLO once expired or before any CHALLENGE arrived.
+    pub fn retry_handshake_at(&mut self, now_ms: u64, out: &mut Vec<u8>) -> Result<(), RelayError> {
+        if !self.ready
+            && let Some((cookie, received_ms)) = self.pending_cookie
+        {
+            if now_ms.saturating_sub(received_ms) < 5_000 {
+                self.clock_ms = now_ms;
+                return self.confirm(&cookie, out);
+            }
+            self.pending_cookie = None;
+        }
+        self.probe_at(now_ms, out)
     }
 
     /// A plaintext DATA datagram for `target` (a source or

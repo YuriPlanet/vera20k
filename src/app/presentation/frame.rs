@@ -289,9 +289,15 @@ struct Answers {
     is_power_plant_enhancer_active: bool,
     emp_remaining: i32,
     is_under_emp: bool,
-    /// Boxed for the few objects that have a shield.
-    shield: Option<Box<crate::sim::shield::ShieldState>>,
-    phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
+    /// Boxed for the few objects that have a Phobos shield or active
+    /// AttachEffects, keeping both behind one pointer in `ObjectRecord`.
+    phobos: Option<Box<PhobosAnswers>>,
+}
+
+#[derive(Clone, Debug)]
+struct PhobosAnswers {
+    shield: Option<crate::sim::shield::ShieldState>,
+    attach_effects: crate::sim::attach_effect::AttachEffectList,
 }
 
 impl Answers {
@@ -322,8 +328,13 @@ impl Answers {
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
-            shield: entity.shield().cloned().map(Box::new),
-            phobos_attach_effects: entity.phobos_attach_effects().clone(),
+            phobos: (entity.shield().is_some() || !entity.phobos_attach_effects().is_empty())
+                .then(|| {
+                    Box::new(PhobosAnswers {
+                        shield: entity.shield().cloned(),
+                        attach_effects: entity.phobos_attach_effects().clone(),
+                    })
+                }),
         }
     }
 }
@@ -999,7 +1010,10 @@ impl ObjectRecord {
     }
 
     pub(crate) fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.answers.shield.as_deref()
+        self.answers
+            .phobos
+            .as_deref()
+            .and_then(|phobos| phobos.shield.as_ref())
     }
 
     /// The simulation module's tint and intensity.
@@ -1028,7 +1042,10 @@ impl ObjectRecord {
     }
 
     pub(crate) fn phobos_attach_effects(&self) -> &crate::sim::attach_effect::AttachEffectList {
-        &self.answers.phobos_attach_effects
+        match self.answers.phobos.as_deref() {
+            Some(phobos) => &phobos.attach_effects,
+            None => <crate::sim::attach_effect::AttachEffectList as crate::util::sparse::SparseDefault>::sparse_default(),
+        }
     }
 }
 

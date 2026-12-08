@@ -180,10 +180,12 @@ pub(crate) fn attach_effect_armor_multiplier(
         // animation (`TechnoHooks.cpp:573..579`).
         if effect.armor_multiplier_delay > 0
             && let Some(instance) = substrate.entities.get_mut(target_id).and_then(|target| {
-                target
-                    .phobos_attach_effects_mut()
-                    .instances
-                    .get_mut(instance_index)
+                (!target.phobos_attach_effects().is_empty()).then(|| {
+                    target
+                        .phobos_attach_effects_mut()
+                        .instances
+                        .get_mut(instance_index)
+                })?
             })
         {
             instance
@@ -839,10 +841,12 @@ impl Simulation {
                         .entities
                         .get_mut(target_id)
                         .and_then(|target| {
-                            target
-                                .phobos_attach_effects_mut()
-                                .instances
-                                .get_mut(instance_index)
+                            (!target.phobos_attach_effects().is_empty()).then(|| {
+                                target
+                                    .phobos_attach_effects_mut()
+                                    .instances
+                                    .get_mut(instance_index)
+                            })?
                         })
             {
                 instance.reflect_damage_timer.start(frame, delay);
@@ -1256,7 +1260,7 @@ fn apply_attach_effect_info(
     let Some(target) = owners.substrate.entities.get_mut(target_id) else {
         return Vec::new();
     };
-    let mut list = std::mem::take(target.phobos_attach_effects_mut());
+    let mut list = target.take_phobos_attach_effects();
     let frame = owners.session.binary_frame();
     let mut reset_anims = Vec::new();
     let mut duration_factors = existing_factors;
@@ -1411,7 +1415,7 @@ fn apply_attach_effect_info(
         ));
     }
     if let Some(target) = owners.substrate.entities.get_mut(target_id) {
-        *target.phobos_attach_effects_mut() = list;
+        target.set_phobos_attach_effects(list);
         target.recalculate_phobos_stat_multipliers(table);
     }
     shots

@@ -37,21 +37,25 @@ pub(crate) struct PhobosStatMultipliers {
     pub has_crit_modifiers: bool,
 }
 
+impl PhobosStatMultipliers {
+    pub(crate) const DEFAULT: Self = Self {
+        firepower: 1.0,
+        armor: 1.0,
+        speed: 1.0,
+        rof: 1.0,
+        cloakable: false,
+        force_decloak: false,
+        disable_weapons: false,
+        unkillable: false,
+        has_restricted_armor: false,
+        has_range_modifier: false,
+        has_crit_modifiers: false,
+    };
+}
+
 impl Default for PhobosStatMultipliers {
     fn default() -> Self {
-        Self {
-            firepower: 1.0,
-            armor: 1.0,
-            speed: 1.0,
-            rof: 1.0,
-            cloakable: false,
-            force_decloak: false,
-            disable_weapons: false,
-            unkillable: false,
-            has_restricted_armor: false,
-            has_range_modifier: false,
-            has_crit_modifiers: false,
-        }
+        Self::DEFAULT
     }
 }
 

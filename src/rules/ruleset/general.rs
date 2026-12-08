@@ -1732,8 +1732,8 @@ pub struct GeneralRules {
     pub infantry_auto_deploy: bool,
     /// Phobos `[General] AllowDamageOnSelf` (`RulesExt`, default false): the
     /// fallback for a warhead's `Nullable<bool>` when the warhead section
-    /// leaves it unset.
-    #[cfg(feature = "phobos")]
+    /// leaves it unset. The key is read in every build through the Phobos
+    /// switch, so a game without Phobos ignores it.
     pub allow_damage_on_self: bool,
     /// Phobos `[General] DecloakDamagedTargets` (`RulesExt`, default true):
     /// the fallback for a warhead's `Nullable<bool>` when the warhead section
@@ -2448,7 +2448,6 @@ impl Default for GeneralRules {
             ai_auto_deploy_frame_delay: Vec::new(),
             #[cfg(feature = "phobos")]
             infantry_auto_deploy: false,
-            #[cfg(feature = "phobos")]
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
             #[cfg(feature = "phobos")]
@@ -3633,8 +3632,9 @@ impl GeneralRules {
                 .unwrap_or_default(),
             #[cfg(feature = "phobos")]
             infantry_auto_deploy: general.read_bool("InfantryAutoDeploy", false),
-            #[cfg(feature = "phobos")]
-            allow_damage_on_self: general.read_bool("AllowDamageOnSelf", false),
+            allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("AllowDamageOnSelf", false)
+            }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
             }),

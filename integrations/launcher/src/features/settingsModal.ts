@@ -13,8 +13,8 @@ import { OFFICIAL_DISCORD_INVITE_URL } from './invites';
 import { COMMANDER_AVATARS, avatarLabel, resolveAvatar } from './avatars';
 import {
   DEFAULT_MENU_MUSIC_VOLUME,
-  MENU_MUSIC_PLAYLIST,
   clampMenuMusicVolume,
+  getMenuMusicPlaylist,
   type MenuMusicTrack,
 } from './menuMusic';
 
@@ -61,6 +61,7 @@ export interface SettingsModalContext {
     audioCueEvents: AudioCueEvents;
     menuMusicEnabled: boolean;
     menuMusicVolume: number;
+    menuMusicExtraTracks: boolean;
     retailArchives: RetailArchiveStatus[];
     engineSettings: EngineSettings;
   };
@@ -105,6 +106,7 @@ export interface SettingsModalContext {
   };
   onNextMenuMusicTrack?: () => void;
   onSelectMenuMusicTrack?: (index: number) => void;
+  onToggleMenuMusicExtraTracks?: (enabled: boolean) => void;
   onTestUiClickSound: () => void;
   onOpenExternalUrl: (url: string) => Promise<void>;
   onAfterSave?: () => void;
@@ -135,6 +137,93 @@ export function applyMenuMusicTrackPillState(btn: HTMLButtonElement, active: boo
   btn.classList.toggle('hover:text-white', !active);
 }
 
+export function renderMenuMusicTrackPillsHtml(
+  tracks: readonly MenuMusicTrack[],
+  activeIndex: number
+): string {
+  return tracks
+    .map((tr, idx) => {
+      const active = idx === activeIndex;
+      return `<button type="button" data-music-track-idx="${idx}" data-music-track-id="${esc(tr.id)}" aria-pressed="${
+        active ? 'true' : 'false'
+      }" class="px-2 py-0.5 rounded-[2px] border text-[11px] font-medium cursor-pointer transition-colors ${
+        active
+          ? 'bg-[#12325e] border-[#58adff] text-white'
+          : 'bg-[#09182e]/80 border-[#52a0f2]/25 text-[#9bc3ea] hover:border-[#58adff]/60 hover:text-white'
+      }">${esc(`${idx + 1}. ${tr.title}`)}</button>`;
+    })
+    .join('');
+}
+
+export function syncMenuMusicTrackPillsEl(
+  root: ParentNode,
+  tracks: readonly MenuMusicTrack[],
+  activeIndex: number
+): void {
+  const container = root.querySelector('#ln-music-track-pills') as HTMLElement | null;
+  if (!container) return;
+  const existing = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-music-track-idx]'));
+  const sameTracks =
+    existing.length === tracks.length &&
+    existing.every((btn, idx) => btn.dataset.musicTrackId === tracks[idx].id);
+  if (sameTracks) {
+    for (const btn of existing) {
+      const btnIdx = Number(btn.dataset.musicTrackIdx);
+      applyMenuMusicTrackPillState(btn, btnIdx === activeIndex);
+    }
+  } else {
+    container.innerHTML = renderMenuMusicTrackPillsHtml(tracks, activeIndex);
+  }
+}
+
+export function formatMenuMusicTrackCredit(track: MenuMusicTrack, lang: UiLang): string {
+  if (!track.artist) return '';
+  const prefix = pickLang(lang, 'Credit: ', '署名：', 'Urheber: ', 'เครดิต: ', 'Ghi công: ');
+  const parts = [`${prefix}${track.artist}`];
+  if (track.license && !track.licenseUrl) parts.push(track.license);
+  return parts.join(' · ');
+}
+
+export function syncMenuMusicTrackCreditEl(root: ParentNode, track: MenuMusicTrack, lang: UiLang): void {
+  const row = root.querySelector('#ln-music-track-credit-row') as HTMLElement | null;
+  const textEl = root.querySelector('#ln-music-track-credit');
+  const licenseBtn = root.querySelector('#ln-music-track-license') as HTMLButtonElement | null;
+  const sourceBtn = root.querySelector('#ln-music-track-source') as HTMLButtonElement | null;
+  const creditText = formatMenuMusicTrackCredit(track, lang);
+  if (row) {
+    row.style.display = creditText ? '' : 'none';
+  }
+  if (textEl) {
+    textEl.textContent = creditText;
+  }
+  if (licenseBtn) {
+    if (track.license && track.licenseUrl) {
+      licenseBtn.style.display = '';
+      licenseBtn.textContent = track.license;
+      licenseBtn.dataset.url = track.licenseUrl;
+      licenseBtn.title = track.licenseUrl;
+    } else {
+      licenseBtn.style.display = 'none';
+      licenseBtn.textContent = '';
+      delete licenseBtn.dataset.url;
+      licenseBtn.title = '';
+    }
+  }
+  if (sourceBtn) {
+    if (track.sourceUrl && track.sourceLabel) {
+      sourceBtn.style.display = '';
+      sourceBtn.textContent = track.sourceLabel;
+      sourceBtn.dataset.url = track.sourceUrl;
+      sourceBtn.title = track.sourceUrl;
+    } else {
+      sourceBtn.style.display = 'none';
+      sourceBtn.textContent = '';
+      delete sourceBtn.dataset.url;
+      sourceBtn.title = '';
+    }
+  }
+}
+
 export function openSettingsModal(ctx: SettingsModalContext, initialTab: SettingsTab = 'install'): void {
   let activeTab: SettingsTab = initialTab;
   let closed = false;
@@ -144,11 +233,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     const ready = Boolean(ctx.engine.veraBin && ctx.engine.ra2Dir && ctx.engine.ra2Valid);
     const es = ctx.engine.engineSettings;
     const dataDir = ctx.engine.veraDataDir;
+    const fallbackPlaylist = getMenuMusicPlaylist(ctx.engine.menuMusicExtraTracks);
     const musicTrackState = ctx.getMenuMusicTrackState?.() ?? {
-      track: MENU_MUSIC_PLAYLIST[0],
+      track: fallbackPlaylist[0],
       index: 0,
-      total: MENU_MUSIC_PLAYLIST.length,
-      tracks: MENU_MUSIC_PLAYLIST,
+      total: fallbackPlaylist.length,
+      tracks: fallbackPlaylist,
     };
 
     const tabBtn = (id: SettingsTab, label: string) => `
@@ -584,11 +674,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
             </div>
             <div class="text-[11px] text-[#8ab2dc] mt-0.5">${esc(
               L(
-                'Loops both launcher themes continuously while browsing menus; automatically pauses when VERA20k runs or the window is hidden.',
-                '在启动器界面循环播放两首主题配乐；游戏启动或窗口隐藏时自动暂停。',
-                'Spielt beide Launcher-Themen in den Menüs in Endlosschleife ab und pausiert automatisch, sobald VERA20k läuft oder das Fenster ausgeblendet ist.',
-                'เล่นเพลงธีมของลอนเชอร์ทั้งสองเพลงวนซ้ำขณะอยู่ในเมนู และหยุดพักอัตโนมัติเมื่อเริ่มเกม VERA20k หรือซ่อนหน้าต่าง',
-                'Phát lặp liên tục hai bản nhạc chủ đề khi duyệt menu; tự động tạm dừng khi VERA20k đang chạy hoặc ẩn cửa sổ.'
+                'Loops the launcher themes continuously while browsing menus; automatically pauses when VERA20k runs or the window is hidden.',
+                '在启动器界面循环播放主题配乐；游戏启动或窗口隐藏时自动暂停。',
+                'Spielt die Launcher-Themen in den Menüs in Endlosschleife ab und pausiert automatisch, sobald VERA20k läuft oder das Fenster ausgeblendet ist.',
+                'เล่นเพลงธีมของลอนเชอร์วนซ้ำขณะอยู่ในเมนู และหยุดพักอัตโนมัติเมื่อเริ่มเกม VERA20k หรือซ่อนหน้าต่าง',
+                'Phát lặp liên tục danh sách nhạc chủ đề khi duyệt menu; tự động tạm dừng khi VERA20k đang chạy hoặc ẩn cửa sổ.'
               )
             )}</div>
           </div>
@@ -603,22 +693,42 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </div>
 
         <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#52a0f2]/15">
-          <div class="flex items-center flex-wrap gap-1.5 min-w-0">
-            ${musicTrackState.tracks
-              .map((tr, idx) => {
-                const active = idx === musicTrackState.index;
-                return `<button type="button" data-music-track-idx="${idx}" aria-pressed="${active ? 'true' : 'false'}" class="px-2 py-0.5 rounded-[2px] border text-[11px] font-medium cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#12325e] border-[#58adff] text-white'
-                    : 'bg-[#09182e]/80 border-[#52a0f2]/25 text-[#9bc3ea] hover:border-[#58adff]/60 hover:text-white'
-                }">${esc(`${idx + 1}. ${tr.title}`)}</button>`;
-              })
-              .join('')}
+          <div id="ln-music-track-pills" class="flex items-center flex-wrap gap-1.5 min-w-0">
+            ${renderMenuMusicTrackPillsHtml(musicTrackState.tracks, musicTrackState.index)}
           </div>
           <button id="ln-music-next" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[11px] font-semibold cursor-pointer shrink-0">${esc(
             L('Next', '下一首', 'Weiter', 'ถัดไป', 'Tiếp')
           )}</button>
         </div>
+
+        <div id="ln-music-track-credit-row" class="text-[10px] text-[#7ca5cf] flex items-center flex-wrap gap-x-1.5 gap-y-0.5" ${
+          formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang) ? '' : 'style="display:none"'
+        }>
+          <span id="ln-music-track-credit">${esc(formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang))}</span>
+          <button id="ln-music-track-license" type="button" class="underline text-[#8cc8ff] hover:text-white cursor-pointer" ${
+            musicTrackState.track.license && musicTrackState.track.licenseUrl
+              ? `data-url="${esc(musicTrackState.track.licenseUrl)}" title="${esc(musicTrackState.track.licenseUrl)}"`
+              : 'style="display:none"'
+          }>${esc(musicTrackState.track.license || '')}</button>
+          <button id="ln-music-track-source" type="button" class="underline text-[#8cc8ff] hover:text-white cursor-pointer" ${
+            musicTrackState.track.sourceUrl && musicTrackState.track.sourceLabel
+              ? `data-url="${esc(musicTrackState.track.sourceUrl)}" title="${esc(musicTrackState.track.sourceUrl)}"`
+              : 'style="display:none"'
+          }>${esc(musicTrackState.track.sourceLabel || '')}</button>
+        </div>
+
+        <label class="flex items-center gap-2 pt-1.5 border-t border-[#52a0f2]/15 text-[#c8e4ff] cursor-pointer">
+          <input id="ln-music-extra-tracks" type="checkbox" ${ctx.engine.menuMusicExtraTracks ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
+          <span class="text-[11px]">${esc(
+            L(
+              'Include bonus rock/metal themes (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
+              '启用额外工业 / 金属配乐（Circuits & Anemo — Alexander Nakarada，CC BY 4.0）',
+              'Zusätzliche Rock-/Metal-Themen aktivieren (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
+              'เปิดเพลงโบนัสแนวร็อก/เมทัล (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
+              'Bật thêm nhạc nền rock/metal (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)'
+            )
+          )}</span>
+        </label>
 
         <div class="space-y-1.5 pt-1 border-t border-[#52a0f2]/15">
           <div class="flex items-center justify-between">
@@ -1021,18 +1131,19 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       void ctx.onOpenExternalUrl(OFFICIAL_DISCORD_INVITE_URL);
     });
     const syncMusicControlsInModal = () => {
+      const fallback = getMenuMusicPlaylist(ctx.engine.menuMusicExtraTracks);
       const st = ctx.getMenuMusicTrackState?.() ?? {
-        track: MENU_MUSIC_PLAYLIST[0],
+        track: fallback[0],
         index: 0,
-        total: MENU_MUSIC_PLAYLIST.length,
-        tracks: MENU_MUSIC_PLAYLIST,
+        total: fallback.length,
+        tracks: fallback,
       };
       const badge = root.querySelector('#ln-music-track-badge');
       if (badge) badge.textContent = `${st.index + 1}/${st.total} · ${st.track.title}`;
-      for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-music-track-idx]')) {
-        const btnIdx = Number(btn.dataset.musicTrackIdx);
-        applyMenuMusicTrackPillState(btn, btnIdx === st.index);
-      }
+      syncMenuMusicTrackPillsEl(root, st.tracks, st.index);
+      syncMenuMusicTrackCreditEl(root, st.track, ctx.lang);
+      const extraCb = root.querySelector('#ln-music-extra-tracks') as HTMLInputElement | null;
+      if (extraCb) extraCb.checked = ctx.engine.menuMusicExtraTracks;
       const vol = clampMenuMusicVolume(ctx.engine.menuMusicVolume);
       const active = ctx.engine.menuMusicEnabled && vol > 0;
       const cb = root.querySelector('#ln-music-enabled') as HTMLInputElement | null;
@@ -1048,15 +1159,29 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       ctx.onNextMenuMusicTrack?.();
       syncMusicControlsInModal();
     });
-    for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-music-track-idx]')) {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.musicTrackIdx);
-        if (Number.isFinite(idx)) {
-          ctx.onSelectMenuMusicTrack?.(idx);
-          syncMusicControlsInModal();
-        }
-      });
-    }
+    root.querySelector('#ln-music-track-license')?.addEventListener('click', (e) => {
+      const url = (e.currentTarget as HTMLButtonElement).dataset.url;
+      if (url) void ctx.onOpenExternalUrl(url);
+    });
+    root.querySelector('#ln-music-track-source')?.addEventListener('click', (e) => {
+      const url = (e.currentTarget as HTMLButtonElement).dataset.url;
+      if (url) void ctx.onOpenExternalUrl(url);
+    });
+    root.querySelector('#ln-music-extra-tracks')?.addEventListener('change', (e) => {
+      const checked = (e.target as HTMLInputElement).checked;
+      ctx.engine.menuMusicExtraTracks = checked;
+      ctx.onToggleMenuMusicExtraTracks?.(checked);
+      syncMusicControlsInModal();
+    });
+    root.querySelector('#ln-music-track-pills')?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-music-track-idx]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.musicTrackIdx);
+      if (Number.isFinite(idx)) {
+        ctx.onSelectMenuMusicTrack?.(idx);
+        syncMusicControlsInModal();
+      }
+    });
     root.querySelector('#ln-music-enabled')?.addEventListener('change', (e) => {
       const checked = (e.target as HTMLInputElement).checked;
       ctx.engine.menuMusicEnabled = checked;
