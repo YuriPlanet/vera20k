@@ -133,6 +133,12 @@ pub(crate) fn speed_level_ratio(magnitude: NativeF64Bits, level: u16) -> f64 {
     factor(level.saturating_add(1)) / factor(level)
 }
 
+/// Whether one more Speed crate of `magnitude` still changes the speed of an
+/// object at `level` crates: false once the stack is at its cap.
+pub(crate) fn speed_crate_changes(magnitude: NativeF64Bits, level: u16) -> bool {
+    (speed_level_ratio(magnitude, level) - 1.0).abs() > 1e-9
+}
+
 fn one() -> NativeF64Bits {
     NativeF64Bits::ONE
 }

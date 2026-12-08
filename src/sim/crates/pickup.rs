@@ -296,6 +296,15 @@ pub(crate) fn multiplayer_eligible_slot(
         None => stock,
         Some(limit) => actor.seldom.crate_multipliers.level(kind) < limit,
     };
+    // A Speed stack at its cap gains nothing from one more crate, so the
+    // slot re-rolls as for an actor already sped up.
+    let speed_gains = || {
+        upgrade_limit.is_none()
+            || effects::speed_crate_changes(
+                rules.powerups.magnitudes[POWERUP_SPEED],
+                actor.seldom.crate_multipliers.level(effects::UpgradeKind::Speed),
+            )
+    };
     let eligible = match powerup {
         // `0x00481C1E`: too many vehicles, or a shore cell.
         POWERUP_UNIT => house.tracking().vehicles() <= UNIT_CRATE_MAX_VEHICLES && !shore,
@@ -336,7 +345,7 @@ pub(crate) fn multiplayer_eligible_slot(
             below_limit(
                 effects::UpgradeKind::Speed,
                 actor.foot_speed.crate_multiplier() == NativeF64Bits::ONE,
-            )
+            ) && speed_gains()
                 // Ares Speed1@1005F9D0 returns481D52 directly after its
                 // Ext+90 check, bypassing the stock Aircraft(+2C==2) gate.
                 && (rules.ares() || actor.category() != EntityCategory::Aircraft)

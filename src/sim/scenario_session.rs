@@ -1258,8 +1258,12 @@ impl ScenarioSession {
     /// `None` plays gamemd's own arms, once. As No Harvester Auto-Attack, a
     /// match plays it only where it plays its room's options.
     pub const fn upgrade_crate_limit(&self) -> Option<u16> {
-        if self.rule_policy.uses_room_options() && self.game_options.upgrade_crate_limit > 1 {
-            Some(self.game_options.upgrade_crate_limit)
+        // A room's or save's value plays clamped, as the menu admits it.
+        let limit = crate::sim::game_options::admitted_upgrade_crate_limit(
+            self.game_options.upgrade_crate_limit as i64,
+        );
+        if self.rule_policy.uses_room_options() && limit > 1 {
+            Some(limit)
         } else {
             None
         }

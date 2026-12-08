@@ -60,7 +60,8 @@ pub(crate) fn apply_speed_crate(
             Some(limit) => {
                 let multipliers = &mut entity.seldom.crate_multipliers;
                 let level = multipliers.level(super::effects::UpgradeKind::Speed);
-                level < limit && {
+                // A stack at its cap takes no more crates.
+                level < limit && super::effects::speed_crate_changes(multiplier, level) && {
                     entity
                         .foot_speed
                         .stack_speed_crate(super::effects::speed_level_ratio(multiplier, level));
@@ -261,17 +262,17 @@ mod tests {
         }
     }
 
-    /// VERA's Upgrade Crate Limit: a sped-up tank still takes Speed crates
-    /// below the limit, each adding the first one's bonus (1.2, 1.4), and
-    /// refuses the next.
-    #[test]
-    fn speed_crates_stack_up_to_the_upgrade_crate_limit() {
-        use crate::rules::powerups::{POWERUP_MONEY, POWERUP_SPEED};
+    /// Offers a tank of `rules` `crates` Speed crates of `factor` under the
+    /// Upgrade Crate Limit `limit`; returns each slot the pickup chose and the
+    /// tank's crate speed after it.
+    fn offer_speed_crates(
+        rules: &RuleSet,
+        factor: f64,
+        limit: u16,
+        crates: usize,
+    ) -> Vec<(usize, f64)> {
+        use crate::rules::powerups::POWERUP_SPEED;
         use crate::rules::terrain_rules::LandType;
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n0=MOVER\n[MOVER]\nStrength=100\nSpeed=4\n",
-        ))
-        .unwrap();
         let mut sim = Simulation::with_seed(17);
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -292,34 +293,34 @@ mod tests {
             id,
             Some(crate::sim::world::display_layers::DisplayLayer::GROUND),
         );
-        let factor = NativeF64Bits::from_bits(1.2_f64.to_bits());
         let position = position_world_coord(&sim.entities().get(id).unwrap().position);
         let center = DriveCoord {
             x: position.x,
             y: position.y,
             z: position.z,
         };
+        let factor = NativeF64Bits::from_bits(factor.to_bits());
         let mut multipliers = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..crates {
             let slot = super::super::pickup::multiplayer_eligible_slot(
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                &rules,
+                rules,
                 id,
                 LandType::Clear.as_index(),
                 POWERUP_SPEED,
-                Some(2),
+                Some(limit),
             );
             let taken = apply_speed_crate(
                 &mut sim.substrate,
                 &sim.houses,
-                &rules,
+                rules,
                 &sim.interner,
                 center,
                 1,
                 factor,
-                Some(2),
+                Some(limit),
             );
             assert_eq!(slot == POWERUP_SPEED, taken);
             let speed = sim
@@ -330,10 +331,52 @@ mod tests {
                 .crate_multiplier();
             multipliers.push((slot, f64::from_bits(speed.bits())));
         }
+        multipliers
+    }
+
+    /// VERA's Upgrade Crate Limit: a sped-up tank still takes Speed crates
+    /// below the limit, each adding the first one's bonus (1.2, 1.4), and
+    /// refuses the next.
+    #[test]
+    fn speed_crates_stack_up_to_the_upgrade_crate_limit() {
+        use crate::rules::powerups::{POWERUP_MONEY, POWERUP_SPEED};
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Powerups]\nSpeed=10,SPEED,yes,1.2\n\
+             [VehicleTypes]\n0=MOVER\n[MOVER]\nStrength=100\nSpeed=4\n",
+        ))
+        .unwrap();
+        let multipliers = offer_speed_crates(&rules, 1.2, 2, 3);
         assert_eq!(multipliers[0].0, POWERUP_SPEED);
         assert!((multipliers[0].1 - 1.2).abs() < 1e-12, "{multipliers:?}");
         assert!((multipliers[1].1 - 1.4).abs() < 1e-12, "{multipliers:?}");
         assert_eq!(multipliers[2], (POWERUP_MONEY, multipliers[1].1));
+    }
+
+    /// Below a high limit, a stack at three times the speed refuses the next
+    /// Speed crate: the slot re-rolls instead of using up a crate that does
+    /// nothing.
+    #[test]
+    fn a_speed_stack_at_its_cap_rerolls_the_next_speed_crate() {
+        use crate::rules::powerups::{POWERUP_MONEY, POWERUP_SPEED};
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Powerups]\nSpeed=10,SPEED,yes,1.2\n\
+             [VehicleTypes]\n0=MOVER\n[MOVER]\nStrength=100\nSpeed=4\n",
+        ))
+        .unwrap();
+        let multipliers = offer_speed_crates(&rules, 1.2, 64, 12);
+        let taken = multipliers
+            .iter()
+            .take_while(|(slot, _)| *slot == POWERUP_SPEED)
+            .count();
+        assert_eq!(taken, 10, "{multipliers:?}");
+        let capped = multipliers[taken - 1].1;
+        assert!((capped - 3.0).abs() < 1e-9, "{multipliers:?}");
+        assert!(
+            multipliers[taken..]
+                .iter()
+                .all(|&(slot, speed)| slot == POWERUP_MONEY && speed == capped),
+            "{multipliers:?}"
+        );
     }
 
     #[test]
