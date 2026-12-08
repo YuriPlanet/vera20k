@@ -46,8 +46,8 @@ jobs:
           workspaces: 'integrations/launcher/src-tauri -> target'
       - name: Install Linux Tauri dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev file
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev file
       - name: Install frontend dependencies
         run: npm ci
       - name: Typecheck & build frontend
@@ -90,18 +90,22 @@ jobs:
       - name: Install Linux Tauri dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev file
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev file xdg-utils
       - name: Install frontend dependencies
         run: npm ci
+      - name: Typecheck & build frontend
+        run: npm run build
       - name: Run frontend unit tests
         run: npm test
       - name: Run Rust unit tests
         working-directory: integrations/launcher/src-tauri
         run: cargo test --locked
       - name: Build Tauri bundle
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
         # tauri.conf.json's beforeBuildCommand runs `npm run build` automatically.
-        run: npm run tauri build -- -- --locked
+        run: npx tauri build --ci -- --locked
       - name: Upload installer artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

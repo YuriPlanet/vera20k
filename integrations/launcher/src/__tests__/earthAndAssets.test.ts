@@ -612,4 +612,73 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(cssSrc).toContain('var(--atmo-violet-glow-a, 0)');
     expect(cssSrc).toContain('var(--atmo-violet-glow-b, 0)');
   });
+
+  it('enforces a strict production WebView CSP and bundles legal/third-party notices in tauri.conf.json', () => {
+    const tauriDir = path.join(repoRoot, 'src-tauri');
+    const conf = JSON.parse(fs.readFileSync(path.join(tauriDir, 'tauri.conf.json'), 'utf8')) as {
+      app?: { security?: { csp?: string | null; devCsp?: string | null } };
+      bundle?: {
+        license?: string;
+        resources?: Record<string, string>;
+        icon?: string[];
+      };
+    };
+
+    const csp = conf.app?.security?.csp;
+    expect(typeof csp).toBe('string');
+    const directives = new Map(
+      String(csp)
+        .split(';')
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .map((part) => {
+          const [name, ...values] = part.split(/\s+/);
+          return [name, values] as const;
+        })
+    );
+
+    expect(directives.get('default-src')).toEqual(["'self'"]);
+    expect(directives.get('script-src')).toEqual(["'self'"]);
+    expect(directives.get('script-src')).not.toContain("'unsafe-inline'");
+    expect(directives.get('script-src')).not.toContain("'unsafe-eval'");
+    expect(directives.get('style-src')).toEqual(expect.arrayContaining(["'self'", "'unsafe-inline'"]));
+    expect(directives.get('img-src')).toEqual(expect.arrayContaining(["'self'", 'data:', 'blob:', 'https:']));
+    expect(directives.get('media-src')).toEqual(expect.arrayContaining(["'self'", 'blob:']));
+    expect(directives.get('connect-src')).toEqual(
+      expect.arrayContaining(["'self'", 'ipc:', 'http://ipc.localhost'])
+    );
+    expect(directives.get('object-src')).toEqual(["'none'"]);
+    expect(directives.get('frame-src')).toEqual(["'none'"]);
+    expect(directives.get('base-uri')).toEqual(["'self'"]);
+    expect(directives.get('form-action')).toEqual(["'self'"]);
+
+    // Dev CSP allows local Vite HMR while keeping production CSP strict
+    const devCsp = conf.app?.security?.devCsp;
+    expect(typeof devCsp).toBe('string');
+    expect(devCsp).toContain('ws://localhost:1420');
+    expect(devCsp).toContain('ipc:');
+
+    // index.html must stay compatible with strict `script-src 'self'`
+    const htmlSrc = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+    expect(htmlSrc).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
+    expect(htmlSrc).not.toMatch(/\son(?:click|error|load|change|input|submit)=["']/i);
+
+    // Legal & third-party notices are explicitly bundled at resource root
+    expect(conf.bundle?.license).toBe('GPL-3.0-only');
+    const resources = conf.bundle?.resources ?? {};
+    expect(Object.values(resources)).toEqual(
+      expect.arrayContaining(['THIRD_PARTY_NOTICES.md', 'LEGAL.md', 'LICENSE-GPL'])
+    );
+    for (const [srcRel, destRel] of Object.entries(resources)) {
+      const abs = path.resolve(tauriDir, srcRel);
+      expect(fs.existsSync(abs), `Bundled resource ${srcRel} -> ${destRel} must exist`).toBe(true);
+      expect(fs.statSync(abs).size, `Bundled resource ${srcRel} must be non-empty`).toBeGreaterThan(100);
+    }
+
+    // Every configured bundle icon path must exist
+    for (const iconRel of conf.bundle?.icon ?? []) {
+      const abs = path.resolve(tauriDir, iconRel);
+      expect(fs.existsSync(abs), `Bundled icon ${iconRel} must exist`).toBe(true);
+    }
+  });
 });

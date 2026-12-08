@@ -1241,4 +1241,58 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn tauri_config_enforces_csp_and_bundles_legal_notices() {
+        let cfg: tauri::Config = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json must deserialize as tauri::Config");
+
+        let csp = cfg
+            .app
+            .security
+            .csp
+            .as_ref()
+            .expect("production CSP must be configured")
+            .to_string();
+        assert!(csp.contains("default-src 'self'"), "csp={csp}");
+        assert!(csp.contains("script-src 'self'"), "csp={csp}");
+        assert!(!csp.contains("unsafe-eval"), "csp={csp}");
+        assert!(csp.contains("ipc:"), "csp={csp}");
+        assert!(csp.contains("http://ipc.localhost"), "csp={csp}");
+        assert!(csp.contains("media-src") && csp.contains("blob:"), "csp={csp}");
+
+        let dev_csp = cfg
+            .app
+            .security
+            .dev_csp
+            .as_ref()
+            .expect("devCsp must be configured")
+            .to_string();
+        assert!(dev_csp.contains("ws://localhost:1420"), "dev_csp={dev_csp}");
+
+        assert_eq!(cfg.bundle.license.as_deref(), Some("GPL-3.0-only"));
+        let resources = cfg
+            .bundle
+            .resources
+            .as_ref()
+            .expect("bundle.resources must include legal/third-party notices");
+        let map = match resources {
+            tauri::utils::config::BundleResources::Map(m) => m,
+            other => panic!("expected map-form bundle.resources, got {other:?}"),
+        };
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for required_dest in ["THIRD_PARTY_NOTICES.md", "LEGAL.md", "LICENSE-GPL"] {
+            let (src_rel, _) = map
+                .iter()
+                .find(|(_, dest)| dest.as_str() == required_dest)
+                .unwrap_or_else(|| panic!("missing bundled resource destination {required_dest}"));
+            let abs = manifest_dir.join(src_rel);
+            assert!(abs.is_file(), "bundled resource missing on disk: {}", abs.display());
+            assert!(
+                std::fs::metadata(&abs).unwrap().len() > 100,
+                "bundled resource unexpectedly empty: {}",
+                abs.display()
+            );
+        }
+    }
 }
