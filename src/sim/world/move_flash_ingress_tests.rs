@@ -42,7 +42,7 @@ fn network_move_flash_leaves_the_packet_fifo_and_preserves_other_events() {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             [flash.clone(), stop.clone(), unencoded.clone()],
         );
 
@@ -83,7 +83,7 @@ fn offline_move_flash_keeps_its_original_tail_order() {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
             expected.clone(),
         );
         assert!(
@@ -104,7 +104,7 @@ fn offline_move_flash_keeps_its_original_tail_order() {
             &mut sim.local_commands,
             &sim.dispatch_reserved_slots,
             &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
+            sim.replaying_recorded_commands,
         );
         assert_eq!(
             sim.pending_commands
@@ -134,7 +134,7 @@ fn network_move_flash_ingress_and_replay_do_not_touch_animation_state() {
                 &mut sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 flash.clone()
             ));
         } else {
@@ -144,7 +144,7 @@ fn network_move_flash_ingress_and_replay_do_not_touch_animation_state() {
                 &sim.local_commands,
                 &sim.dispatch_reserved_slots,
                 &mut sim.frame_command_admissions,
-                *sim.replaying_recorded_commands,
+                sim.replaying_recorded_commands,
                 flash.clone(),
             );
         }

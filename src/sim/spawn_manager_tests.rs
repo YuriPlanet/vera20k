@@ -285,7 +285,7 @@ fn flat_sim() -> Simulation {
         off_104: 80,
         off_108: 41,
     }));
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         WIDTH,
         HEIGHT,
         flat_terrain_cell,
@@ -609,7 +609,7 @@ fn missile_flight_speed_uses_the_ra2_conversion() {
     };
     let mut fastest: f64 = 0.0;
     for _ in 0..240 {
-        let session = &mut *sim.session;
+        let session = &mut sim.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
         sim.process_rocket(
             child_id,

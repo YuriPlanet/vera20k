@@ -28,9 +28,7 @@ fn finished(
     let id = spawn(sim, rules, kind, owner, rx, ry);
     sim.substrate
         .entities
-        .get_mut(id)
-        .unwrap()
-        .finish_building_construction_for_test();
+        .finish_building_construction_for_test(id);
     id
 }
 

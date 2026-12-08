@@ -848,13 +848,12 @@ impl Simulation {
             } else {
                 0
             };
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-                entity.restart_native_stage(
-                    value,
-                    self.session.binary_frame() as i32,
-                    i32::from(visceroid || drone),
-                );
-            }
+            self.substrate.entities.restart_native_stage(
+                stable_id,
+                value,
+                self.session.binary_frame() as i32,
+                i32::from(visceroid || drone),
+            );
         }
         // Aircraft4143A8 follows successful Foot Unlimbo, including the dead
         // Techno success arm. Failed placement above must not promote +3D4.
@@ -868,7 +867,7 @@ impl Simulation {
         //   passengers after Unlimbo, and `superweapon::paradrop` records why
         //   VERA keeps no latch for the paradrop's own writes (`0x0065E7B8`,
         //   `0x0065DCE9`).
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+        if let Some((entity, stage)) = self.substrate.entities.get_mut_with_stage(stable_id) {
             let type_id = self.interner.resolve(entity.type_ref());
             entity.retain_aircraft_unlimbo_control(context.rules(), type_id);
             if entity.category() == EntityCategory::Aircraft
@@ -882,6 +881,7 @@ impl Simulation {
                     context.terrain().or(self.map.resolved_terrain.as_ref()),
                 );
                 entity.finish_aircraft_unlimbo(
+                    stage,
                     height,
                     object.flight_level(context.rules().general.flight_level),
                     self.session.binary_frame() as i32,

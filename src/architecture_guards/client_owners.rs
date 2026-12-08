@@ -821,7 +821,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
 /// Each non-private slot of the client's owner structs ([`CLIENT_OWNERS`])
 /// is typed as an owner, a struct whose fields are all private, or is
 /// pinned open in [`OPEN_SLOTS`] until a chain gives its state an owner.
-/// `Option`, `Box`, `Arc`, `Rc`, `Sparse` and `Forked` are looked through,
+/// `Option`, `Box`, `Arc`, `Rc` and `Sparse` are looked through,
 /// as for the simulation's composition roots.
 #[test]
 fn client_owner_slots_are_owner_types_or_pinned_open() {

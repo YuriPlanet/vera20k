@@ -1294,6 +1294,21 @@ impl OptionsDialogState {
                                 None => node,
                             }
                         }
+                        None if combo == LauncherComboId::Language => {
+                            let face =
+                                vera20k_gui::shell::combobox::combo_face_rect(rect, layout.scale);
+                            let row_h = vera20k_gui::shell::list::ListMetrics::combo(layout.scale)
+                                .row_h
+                                .max(1);
+                            let screen_h = i32::try_from(layout.screen.1).unwrap_or(i32::MAX);
+                            let max_rows =
+                                ((screen_h - (face.y + face.h + 1) - 4) / row_h).max(1) as usize;
+                            if rows > max_rows {
+                                node.with(Prop::VisibleRows, Value::Int(max_rows as i32))
+                            } else {
+                                node
+                            }
+                        }
                         None => node,
                     }
                 }
@@ -1355,6 +1370,29 @@ impl OptionsDialogState {
         self.shell_pointer_moved(x, y);
         self.shell.input(down);
         self.shell_events(layout);
+    }
+
+    /// Scroll an open drop-down with the mouse wheel; true when a list took it.
+    pub fn shell_mouse_wheel(
+        &mut self,
+        lines: f32,
+        x: i32,
+        y: i32,
+        layout: &LauncherOptionsLayout,
+    ) -> bool {
+        if lines == 0.0 || !self.shell_list_open() {
+            return false;
+        }
+        self.shell_sync(layout);
+        let step = ((lines * 3.0).round() as i32).clamp(-30, 30);
+        let step = if step == 0 {
+            lines.signum() as i32
+        } else {
+            step
+        };
+        let handled = self.shell.gui.wheel_popup(-step, x, y, 0);
+        self.shell_events(layout);
+        handled
     }
 
     pub fn shell_mouse_move(&mut self, x: i32, y: i32, layout: &LauncherOptionsLayout) {

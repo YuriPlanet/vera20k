@@ -216,9 +216,6 @@ pub struct GameEntity {
     /// constructor remains zero and only the Ares EMP producer writes it.
     #[serde(default)]
     emp: Sparse<emp::EmpState>,
-    /// One native Techno stage clock. Class receivers mutate through this
-    /// owner; animation, miner and buildup components carry no competing copy.
-    stage: crate::sim::stage::StageClass,
     /// World position in isometric cell coordinates + cached screen position.
     pub position: Position,
     /// The body heading, `TechnoClass+0x388` (PrimaryFacing), and its only
@@ -1815,37 +1812,17 @@ impl GameEntity {
         self.seldom.radar_combat_flash.start_frame().max(0) as u32
     }
 
-    pub fn native_stage(&self) -> &crate::sim::stage::StageClass {
-        &self.stage
-    }
-
     /// Read native Doing and shared +F8 for SHP drawing, including actions
     /// absent from the generic sequence vocabulary. Presentation never advances
     /// this clock or owns a writable copy of its progress. Doing-1 is retained;
     /// the frame-selector caller owns its native default-action selection.
     /// Serves the Infantry draw-frame selector `0x00518D80`: Doing `+0x6C4`, and
     /// the Stage value `+0xF8` it takes modulo the count (`0x00518E08..0x00518E21`).
-    pub fn infantry_sprite_pose(&self) -> Option<(i32, i32)> {
+    pub fn infantry_sprite_pose(&self, stage: crate::sim::stage::StageClass) -> Option<(i32, i32)> {
         if !crate::sim::movement::infantry_action::doing_owns_sequence(self) {
             return None;
         }
-        Some((self.mission_leaf.as_infantry()?.doing(), self.stage.value()))
-    }
-
-    /// Advance the common clock at this class's native scheduling point.
-    pub(crate) fn tick_native_stage(&mut self, now: i32) -> bool {
-        self.stage.advance(now)
-    }
-
-    /// Ask the processor to start loading the mission counter and, with
-    /// `stage`, the stage clock: what a planned steady count writes
-    /// (`EntityStore::warm_steady_count_at`). Sim-scale, results unchanged.
-    #[inline]
-    pub(crate) fn warm_counters(&self, stage: bool) {
-        crate::util::prefetch::prefetch(&self.mission);
-        if stage {
-            crate::util::prefetch::prefetch(&self.stage);
-        }
+        Some((self.mission_leaf.as_infantry()?.doing(), stage.value()))
     }
 
     /// Ask the processor to start loading what a planned move most often
@@ -1862,26 +1839,6 @@ impl GameEntity {
         prefetch(&self.position);
         prefetch(&self.body_facing);
         prefetch(self.navigation.path_runtime());
-    }
-
-    /// Start a class action/control without altering independent FC/110 state.
-    pub(crate) fn restart_native_stage(&mut self, value: i32, now: i32, rate: i32) {
-        self.stage.restart(value, now, rate);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_native_stage_value(&mut self, value: i32) {
-        self.stage.set_value(value);
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn set_native_stage_value(&mut self, value: i32) {
-        self.stage.set_value(value);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_native_stage_fixture(&mut self, stage: crate::sim::stage::StageClass) {
-        self.stage = stage;
     }
 
     pub fn building_upgrades(&self) -> &crate::sim::building_upgrades::BuildingUpgrades {
@@ -2038,8 +1995,14 @@ impl GameEntity {
     /// (vt+0x544, Foot `0x004D3710`) takes 1.0 when GetHeight (vt+0x1C8) is
     /// the type's FlightLevel (vt+0xBC), else 0 (`0x0041444E..0x0041448A`).
     /// Native comparison: tools/spatial_oracle/aircraft_unlimbo_height.json.
-    pub(crate) fn finish_aircraft_unlimbo(&mut self, height: i32, flight_level: i32, now: i32) {
-        self.stage.restart(0, now, 1);
+    pub(crate) fn finish_aircraft_unlimbo(
+        &mut self,
+        stage: &mut crate::sim::stage::StageClass,
+        height: i32,
+        flight_level: i32,
+        now: i32,
+    ) {
+        stage.restart(0, now, 1);
         let fraction = if height == flight_level {
             crate::util::fixed_math::SIM_ONE
         } else {
@@ -2704,7 +2667,6 @@ impl GameEntity {
         Self {
             stable_id,
             emp: Default::default(),
-            stage: crate::sim::stage::StageClass::constructed(construction_frame as i32),
             position: Position::new(rx, ry, z, None, init_sub_x, init_sub_y),
             // The Unlimbo direction; the class constructor supplies the rate.
             body_facing: crate::sim::movement::FacingClass::new(u16::from(facing) << 8, 0),

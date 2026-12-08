@@ -263,7 +263,7 @@ mod tests {
             for line in house_lines(&mut sim.sound_events) {
                 lines.push((frame, line));
             }
-            let session = &mut *sim.session;
+            let session = &mut sim.session;
             session.set_binary_frame_for_test(session.binary_frame() + 1);
         }
         lines

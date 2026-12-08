@@ -2780,7 +2780,7 @@ mod tests {
             sim.session.install_current_house(Some(current));
             let hash = sim.state_hash();
             let bytes = serde_json::to_vec(&sim.session).unwrap();
-            *sim.session = serde_json::from_slice(&bytes).unwrap();
+            sim.session = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(sim.session.campaign_mission_counter(), Some(7));
             assert_eq!(sim.session.current_house(), Some(current));
             assert_eq!(sim.state_hash(), hash);
@@ -2886,7 +2886,7 @@ mod tests {
                 ..Default::default()
             });
             // This synthetic fixture omits the production native Rules prefix.
-            *sim.native_unique_ids =
+            sim.native_unique_ids =
                 Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
             crate::sim::arena_fixture::flat_ground(&mut sim, rules);
             let entity = MapEntity {
@@ -3011,7 +3011,7 @@ mod tests {
 
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // waypoint persistence after the independent hash-sensitivity check.
-        *a.scenario_rng = crate::sim::rng::SimRng::new(0);
+        a.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&a, 1, 2, "wp", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .expect("snapshot load")
@@ -3069,7 +3069,7 @@ mod tests {
         assert_eq!(inert.state_hash(), ordinary.state_hash());
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // no-damage persistence after the independent hash-sensitivity check.
-        *inert.scenario_rng = crate::sim::rng::SimRng::new(0);
+        inert.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&inert, 1, 2, "inert.map", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .expect("v61 inert snapshot")
@@ -3105,7 +3105,7 @@ mod tests {
         assert_ne!(forced.state_hash(), grows_only.state_hash());
         assert_ne!(clear.state_hash(), grows_only.state_hash());
 
-        *forced.scenario_rng = crate::sim::rng::SimRng::new(0);
+        forced.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&forced, 1, 2, "skirmish.map", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .expect("snapshot load")
@@ -3136,7 +3136,7 @@ mod tests {
 
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // the bit's persistence after the independent hash check.
-        *immune.scenario_rng = crate::sim::rng::SimRng::new(0);
+        immune.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&immune, 1, 2, "truce.map", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .expect("snapshot load")

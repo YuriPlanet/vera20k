@@ -130,7 +130,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
     let (vm, diagnostics) =
         TeamScriptVm::from_ini_registry(&team_registry, &mut sim.interner, &rules);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    *sim.team_script_vm = vm;
+    sim.team_script_vm = vm;
     let team_type = sim.interner.get("AVOID").unwrap();
     let team = create_team(
         sim.object_placement_scope_depth(),

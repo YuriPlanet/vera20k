@@ -90,7 +90,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
     let overlays = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let mut sim =
         super::refinery_dock_oracle_tests::world_with(&rules, &retail.processed_rules, |_| {});
-    *sim.fog = FogState::new(33, 33);
+    sim.fog = FogState::new(33, 33);
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session.publish_started();
@@ -365,7 +365,7 @@ fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
         let slave = s.sim.entities().get(id).expect("Die2 retains the corpse");
         assert_eq!(slave.health.current(), 0);
         assert!(slave.lifecycle.object_alive() && !slave.lifecycle.in_limbo());
-        assert_eq!(slave.infantry_sprite_pose().unwrap().0, 12);
+        assert_eq!(s.sim.entities().infantry_sprite_pose(id).unwrap().0, 12);
         assert_eq!(
             slave.owner(),
             if index == 4 { s.new_house } else { s.old_house }
@@ -409,7 +409,7 @@ fn generated_slaves_without_a_team_tag_all_pass_to_the_killer() {
         let slave = s.sim.entities().get(id).unwrap();
         assert!(slave.is_alive() && !slave.lifecycle.in_limbo());
         assert_eq!(slave.owner(), s.new_house);
-        assert_eq!(slave.infantry_sprite_pose().unwrap().0, 32);
+        assert_eq!(s.sim.entities().infantry_sprite_pose(id).unwrap().0, 32);
     }
     assert_eq!(s.score() - score, s.price("YAREFN") + 5 * s.price("SLAV"));
     for _ in 0..120 {

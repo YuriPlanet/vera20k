@@ -475,7 +475,7 @@ fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     // Keep tile 0 out of both bridge-tile ranges so the overlay branch, not
     // the `-1` sentinel arithmetic in the general query, chooses this cap.
     sim.map
@@ -483,7 +483,7 @@ fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
         .as_mut()
         .unwrap()
         .test_set_high_bridge_set_starts(Some(1000), Some(1001));
-    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
+    sim.map.bridge_state = Some(BridgeRuntimeState::default());
     let scanner = sim
         .spawn_object("HTNK", "Russians", 10, 16, 64, rules)
         .expect("scanner");

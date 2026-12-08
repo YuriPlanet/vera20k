@@ -177,7 +177,7 @@ fn retail_scene(type_name: &str) -> Option<(Simulation, RuleSet, InternedId, u64
         assert!(
             cell_is_in_playfield_height_aware_in_query(
                 (i32::from(cell.0), i32::from(cell.1)),
-                *sim.playfield_bounds,
+                sim.playfield_bounds,
                 sim.map.resolved_terrain.as_ref(),
                 None,
             ),
@@ -543,7 +543,7 @@ fn a_shrouded_aircraft_click_keeps_the_cell_when_its_fly_zone_is_split() {
     assert!(eagle_type.move_to_shroud);
 
     let shrouded = (9, 5);
-    *sim.fog = crate::sim::vision::FogState::new(16, 16);
+    sim.fog = crate::sim::vision::FogState::new(16, 16);
     sim.fog.reveal_cells_for_owner(owner, [(6, 4)]);
     assert!(!sim.fog.is_cell_revealed(owner, shrouded.0, shrouded.1));
 
@@ -751,9 +751,9 @@ impl Simulation {
         sim.session.set_map_height_for_test(16);
         // Native Unlimbo now publishes sight synchronously. Allocate the map
         // domain before either source can create a viewer plane/cache.
-        *sim.fog = crate::sim::vision::FogState::new(16, 16);
-        *sim.playfield_bounds = Some(bounds());
-        *sim.playfield_size_height = Some(8);
+        sim.fog = crate::sim::vision::FogState::new(16, 16);
+        sim.playfield_bounds = Some(bounds());
+        sim.playfield_size_height = Some(8);
         let clear = rules
             .terrain_rules
             .semantics_for_land_type(crate::rules::terrain_rules::LandType::Clear.as_index())
@@ -825,7 +825,7 @@ impl Simulation {
                 active: true,
                 bridge_kind: BridgeRecordKind::High,
             }];
-            *sim.map.zone_grid = Some(
+            sim.map.zone_grid = Some(
                 ZoneGrid::build_with_native_bridge_geometry(
                     sim.path_grid().unwrap(),
                     sim.map.resolved_terrain.as_ref().unwrap(),
@@ -867,7 +867,7 @@ impl Simulation {
             cell.bridge_walkable = false;
             cell.bridge_transition = false;
         }
-        *self.map.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
+        self.map.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
         assert!(rebuild_dynamic_navigation(
             self.playfield_bounds(),
             &self.substrate.entities,

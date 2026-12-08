@@ -56,8 +56,8 @@ mod voice_feedback_tests;
 /// ascending fixture ID order. Acquisition no longer synthesizes these lists.
 fn mark_fixture_entities(store: &mut EntityStore) -> OccupancyGrid {
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.interner = test_interner();
-    *sim.substrate.entities = std::mem::take(store);
+    sim.interner = test_interner();
+    sim.substrate.entities = std::mem::take(store);
     let ids: Vec<_> = sim
         .substrate
         .entities
@@ -67,8 +67,8 @@ fn mark_fixture_entities(store: &mut EntityStore) -> OccupancyGrid {
     for id in ids {
         sim.add_entity_occupancy(id);
     }
-    *store = sim.substrate.entities.into_inner();
-    sim.substrate.occupancy.into_inner()
+    *store = sim.substrate.entities;
+    sim.substrate.occupancy
 }
 
 /// Build a minimal RuleSet for combat testing.
@@ -489,7 +489,7 @@ fn run_combat_death_handoff(
 
 /// A receiver-only visit does not advance the AI's absolute Stage clock.
 fn set_infantry_stage(store: &mut EntityStore, id: u64, stage: i32) {
-    store.get_mut(id).unwrap().set_native_stage_value(stage);
+    store.set_native_stage_value(id, stage);
 }
 
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -530,7 +530,6 @@ fn flat_level_zero_terrain(
         }
     })
 }
-
 
 /// NPatch #2968 (NPExt bug-fix changelog item 65): damage landing exactly on
 /// `strength >> 1` classifies as the yellow crossing, so the global

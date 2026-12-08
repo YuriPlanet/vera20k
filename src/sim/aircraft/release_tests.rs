@@ -67,7 +67,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         });
     sim.substrate.entities.insert(entity);
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
-    *sim.interner = test_interner();
+    sim.interner = test_interner();
     set_logic_order_for_test(
         &mut sim.substrate,
         &mut sim.terrain_objects,

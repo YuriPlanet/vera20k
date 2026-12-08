@@ -166,7 +166,7 @@ impl Simulation {
             (
                 "navigation_history",
                 digest(|h| {
-                    if let Some(zones) = &*self.map.zone_grid {
+                    if let Some(zones) = &self.map.zone_grid {
                         zones.fold_navigation_history(h);
                     }
                 }),
@@ -231,7 +231,7 @@ impl Simulation {
                     hash_playfield_authority(
                         self.playfield_bounds(),
                         self.playfield_size_height(),
-                        *self.playfield_revision,
+                        self.playfield_revision,
                         h,
                     )
                 }),
@@ -266,7 +266,7 @@ impl Simulation {
             (
                 "burrowing",
                 digest(|h| {
-                    if let Some(terrain) = &*self.map.resolved_terrain {
+                    if let Some(terrain) = &self.map.resolved_terrain {
                         terrain.hash_burrowing_permissions(h);
                     }
                 }),
@@ -506,7 +506,7 @@ impl Simulation {
         hash_playfield_authority(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            *self.playfield_revision,
+            self.playfield_revision,
             hasher,
         );
 
@@ -528,7 +528,7 @@ impl Simulation {
         }
         self.load_objects.hash_state(hasher);
         // Path searches waiting for the next frame's batch.
-        if let Some(batch) = &*self.path_batch {
+        if let Some(batch) = &self.path_batch {
             b"path-batch-v2".hash(hasher);
             batch.hash(hasher);
         }
@@ -539,7 +539,7 @@ impl Simulation {
             b"scan-batch-v1".hash(hasher);
         }
         // Whether turns draw from their own streams (`turn_streams`).
-        if *self.turn_streams {
+        if self.turn_streams {
             b"turn-streams-v1".hash(hasher);
         }
 

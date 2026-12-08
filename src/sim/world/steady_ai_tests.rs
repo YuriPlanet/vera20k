@@ -98,8 +98,7 @@ fn frame(sim: &mut Simulation, rules: &RuleSet) -> (u64, String, String) {
             &mut FrameEffects::default(),
         )
         .expect("fixture frame completes");
-    let objects =
-        [TANK, GI].map(|id| serde_json::to_value(sim.substrate.entities.get(id)).unwrap());
+    let objects = serde_json::to_value(&sim.substrate.entities).unwrap();
     (
         sim.state_hash(),
         serde_json::to_string(&objects).unwrap(),
@@ -135,12 +134,7 @@ fn steady_movers_match_their_twins_frame_by_frame() {
                     .unwrap()
                     .health
                     .set(300),
-                200 => sim
-                    .substrate
-                    .entities
-                    .get_mut(GI)
-                    .unwrap()
-                    .restart_native_stage(0, now, 3),
+                200 => sim.substrate.entities.restart_native_stage(GI, 0, now, 3),
                 // The client names the objects whose voice it waits on before
                 // each frame (the frame forgets them).
                 230..233 => {

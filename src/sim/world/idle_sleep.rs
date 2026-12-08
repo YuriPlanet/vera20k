@@ -418,7 +418,7 @@ impl Simulation {
         let hash = hash.then(|| {
             self.substrate.entities.owe_visit(id);
             let hash = self.state_hash_owners();
-            self.substrate.entities.forget_owed(id);
+            self.substrate.entities.unowe_visit(id);
             hash
         });
         SleepCheck {
@@ -702,8 +702,8 @@ fn building_sleep(
             &airstrike_tint,
             false,
         )
-        && entity.native_stage().rate() == 0
-        && !entity.native_stage().changed()
+        && entities.stage_at(slot).rate() == 0
+        && !entities.stage_at(slot).changed()
         && entity.invulnerability.is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
@@ -820,6 +820,65 @@ pub(crate) fn infantry_sleep(
     id: u64,
     rules: &RuleSet,
 ) -> Option<(u32, u8)> {
+    let slot = entities.slot_of(id)?;
+    let move_sound_active = entities.move_sound_at(slot).is_active();
+    infantry_sleep_at_slot(
+        occupancy,
+        hidden_occupation,
+        entities,
+        bombs,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        alliances,
+        active_wave_links,
+        object_custom_sounds,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        power_states,
+        planning,
+        triggers,
+        ext_modules,
+        slot,
+        id,
+        move_sound_active,
+        rules,
+    )
+}
+
+/// [`infantry_sleep`] at a resolved `slot` with a precomputed
+/// `move_sound_active` state (used by the fused post-move + post-turn pass).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn infantry_sleep_at_slot(
+    occupancy: &OccupancyGrid,
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    planning: &PlanningState,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    slot: crate::sim::entity_store::EntitySlot,
+    id: u64,
+    move_sound_active: bool,
+    rules: &RuleSet,
+) -> Option<(u32, u8)> {
     use crate::sim::movement::infantry_action::{DO_GUARD, DO_READY};
     // A Wasm module's push or `MoveFrame` (`ext_modules::motion`) acts at
     // the locomotor Process of a standing infantryman too.
@@ -830,13 +889,20 @@ pub(crate) fn infantry_sleep(
     {
         return None;
     }
-    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let entity = entities.get_slot(slot)?;
     let infantry = entity.infantry.as_ref()?;
     let leaf = entity.mission_leaf.as_infantry()?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let now = session.binary_frame();
     let health = entity.health.current();
-    let idle = infantry_rests(entity, entities, slot, object, bombs.has_bomb(id))
+    let idle = infantry_rests(
+        entity,
+        entities,
+        slot,
+        object,
+        move_sound_active,
+        bombs.has_bomb(id),
+    )
         && matches!(
             entity.mission.current().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
@@ -939,6 +1005,7 @@ fn infantry_rests(
     entities: &EntityStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
+    move_sound_active: bool,
     bombed: bool,
 ) -> bool {
     object.idle_rate == 0
@@ -946,7 +1013,7 @@ fn infantry_rests(
         && entity.navigation.nav_com().is_none()
         && !entity.navigation.destination_setter_owed()
         && entity.health.current() == object.strength
-        && !entities.move_sound_at(slot).is_active()
+        && !move_sound_active
         && entity.lifecycle.object_alive()
         && !entity.lifecycle.in_limbo()
         && !entity.death.is_dying()
@@ -964,7 +1031,7 @@ fn infantry_rests(
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
         && entity.cloak().is_none()
-        && entity.native_stage().rests()
+        && entities.stage_at(slot).rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         && entity.pending_entry().is_none()
         && entity.parasite.eater().is_none()

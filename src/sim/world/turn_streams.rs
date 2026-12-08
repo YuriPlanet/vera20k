@@ -60,7 +60,7 @@ impl Simulation {
     /// Whether turns draw from their own streams
     /// ([`Self::separate_turn_streams`]).
     pub fn turn_streams_separate(&self) -> bool {
-        *self.turn_streams
+        self.turn_streams
     }
 }
 

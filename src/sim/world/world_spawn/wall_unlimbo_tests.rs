@@ -47,7 +47,7 @@ fn arena_with_art(rules: &str, art: &str) -> (Simulation, RuleSet, OverlayTypeRe
     rules.install_art_data(ArtRegistry::from_ini(&art));
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     (sim, rules, registry)
 }
 

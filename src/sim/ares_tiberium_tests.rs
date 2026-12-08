@@ -34,7 +34,7 @@ fn scene_from(
     )))
     .unwrap();
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(flat_terrain(16, 16));
+    sim.map.resolved_terrain = Some(flat_terrain(16, 16));
     place_tiberium_on_map(&mut sim, (5, 5), ResourceType::Ore, 6);
     let ids = objects
         .iter()

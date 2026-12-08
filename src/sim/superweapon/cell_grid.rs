@@ -134,7 +134,6 @@ pub(super) fn live_successor(
     // PUT may retain a Cell list even though the current virtual layer query
     // differs. Read the actual replacement list, not a fresh +78 projection.
     let layer = cell
-        .occupants
         .iter()
         .find(|member| member.entity_id == current)?
         .layer;

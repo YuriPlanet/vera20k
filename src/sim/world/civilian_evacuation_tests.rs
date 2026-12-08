@@ -109,7 +109,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
             )),
         );
         set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(32));
-        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         let carrier_owner = sim.interner.get("Americans").unwrap();
         let passenger_owner = sim.interner.get("Russians").unwrap();
         for house in sim.houses.values_mut() {

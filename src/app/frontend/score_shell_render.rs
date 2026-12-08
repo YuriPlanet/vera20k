@@ -112,6 +112,10 @@ pub(crate) fn render_score_page<R>(
     let has_replay = frontend.replays.result().is_some();
     let rect_of = |id| layout.control_or_static(id, paged, has_replay);
     let mut tree = page_tree(dialogs, dialog, crate::ui::score_shell::nodes, rect_of, &[]);
+    let heading = score_title_text(&frontend.score_page, strings);
+    frontend
+        .shell_page_title
+        .set_text(&heading, crate::util::time::Instant::now());
     // Only Continue has status help; the paging pair has none.
     let mut panel = page_panel_state(
         shell_art,

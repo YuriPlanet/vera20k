@@ -1444,7 +1444,7 @@ mod tests {
     #[test]
     fn drop_in_keeps_a_falling_objects_z_and_it_falls_to_the_ground() {
         let mut sim = Simulation::new();
-        *sim.map.resolved_terrain = Some(water_below_bridge_terrain(3));
+        sim.map.resolved_terrain = Some(water_below_bridge_terrain(3));
         let id = spawn_deck_unit(&mut sim.substrate.entities);
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.position.set_exact_z_leptons_for_test(Some(1000));
@@ -1604,14 +1604,14 @@ mod tests {
             &mut sim.main_rng,
             seed as u32,
         );
-        *sim.map.resolved_terrain = Some(water_below_bridge_terrain(3));
+        sim.map.resolved_terrain = Some(water_below_bridge_terrain(3));
         seed_bridge_overlay(
             sim.map.resolved_terrain.as_ref(),
             &mut sim.map.overlay_grid,
             &[(4, 3), (4, 4)],
             0xE0,
         );
-        *sim.map.bridge_state = Some(crate::sim::bridge_state::BridgeRuntimeState::default());
+        sim.map.bridge_state = Some(crate::sim::bridge_state::BridgeRuntimeState::default());
         let bridge_explosion = sim.interner.intern("BRIDGEEXP1");
         sim.bridge_explosions.push(bridge_explosion);
 
@@ -1714,14 +1714,14 @@ mod tests {
                 b"[General]\nBridgeMiddle1=20\nBridgeMiddle2=40\n",
             ),
         );
-        *sim.map.resolved_terrain = Some(terrain);
+        sim.map.resolved_terrain = Some(terrain);
         seed_bridge_overlay(
             sim.map.resolved_terrain.as_ref(),
             &mut sim.map.overlay_grid,
             &[(5, 5)],
             0xCD,
         );
-        *sim.map.bridge_state = Some(BridgeRuntimeState::default());
+        sim.map.bridge_state = Some(BridgeRuntimeState::default());
 
         let bridge_strength = 1500i32;
         // Predict exactly two BridgeStrength gate draws (block A + block D).
@@ -1778,7 +1778,7 @@ mod tests {
         };
         let hut_fallback_anchor = |terrain: ResolvedTerrainGrid, hut| {
             let mut sim = Simulation::new();
-            *sim.map.resolved_terrain = Some(terrain);
+            sim.map.resolved_terrain = Some(terrain);
             ramp_repair::hut_anchor(
                 &mut LiveCells::new(
                     sim.map.resolved_terrain.as_ref(),
@@ -1902,7 +1902,7 @@ mod tests {
             7,
         );
         let baseline_state = sim.scenario_rng.state();
-        *sim.map.resolved_terrain = Some(water_below_bridge_terrain(3));
+        sim.map.resolved_terrain = Some(water_below_bridge_terrain(3));
         let metallic_debris = sim.interner.intern("METALDEB1");
         sim.metallic_debris.push(metallic_debris);
         let rules = bridge_explosion_rules();

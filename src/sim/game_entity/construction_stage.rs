@@ -9,6 +9,7 @@ use crate::sim::game_options::GameOptions;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::mission::MissionId;
 use crate::sim::mission::MissionType;
+use crate::sim::stage::StageClass;
 
 impl GameEntity {
     pub(crate) fn bind_building_construction_control(&mut self, control: [i32; 3]) {
@@ -27,8 +28,8 @@ impl GameEntity {
             .bind_sell_rate(rate);
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn install_building_up(&mut self, entry: BuildingUp, now: i32) {
-        entry.install(self, now);
+    pub fn install_building_up(&mut self, stage: &mut StageClass, entry: BuildingUp, now: i32) {
+        entry.install(self, stage, now);
     }
     /// Construction is the effective native mission, including a queued entry.
     /// `MissionClass::Get_Mission @ 0x005B3040`: `+0xAC`, else queued `+0xB4`.
@@ -77,57 +78,70 @@ impl GameEntity {
     }
     /// `Mission_Selling`'s stage-1 tail (`0x0044A8A2..0x0044A8B5`): status 2,
     /// `Begin_Mode(0)` (`0x00447780`), then `+0x6DD = 0`.
-    pub(crate) fn begin_building_pack_up_stage_two(&mut self, status: &mut u32, now: i32) {
+    pub(crate) fn begin_building_pack_up_stage_two(
+        &mut self,
+        stage: &mut StageClass,
+        status: &mut u32,
+        now: i32,
+    ) {
         *status = 2;
-        self.begin_building_body(BuildingBodyMode::Construction, now);
+        self.begin_building_body(stage, BuildingBodyMode::Construction, now);
         self.mission_leaf.set_building_ready_latch(0);
     }
-    pub(crate) fn begin_building_body(&mut self, mode: BuildingBodyMode, now: i32) {
+    pub(crate) fn begin_building_body(
+        &mut self,
+        stage: &mut StageClass,
+        mode: BuildingBodyMode,
+        now: i32,
+    ) {
         let selling = self.mission.current().known() == Some(MissionType::Selling);
         self.building
             .building_body
             .as_mut()
             .expect("building body requires Structure")
-            .begin(mode, &mut self.stage, now, selling);
+            .begin(mode, stage, now, selling);
     }
-    pub(crate) fn initialize_building_idle_body(&mut self, now: i32) {
+    pub(crate) fn initialize_building_idle_body(&mut self, stage: &mut StageClass, now: i32) {
         self.building
             .building_body
             .as_mut()
             .expect("building body requires Structure")
-            .initialize_idle(&mut self.stage, now);
+            .initialize_idle(stage, now);
     }
     /// `BuildingClass::UpdateAnimation @ 0x004509D0`'s stage step and ready
     /// admission, which sets `+0x6DD` (`0x004511DF`, `0x00451218`).
     pub(crate) fn advance_building_body(
         &mut self,
+        stage: &mut StageClass,
         now: i32,
         archive_less_sale: bool,
         has_turret: bool,
         options: &GameOptions,
     ) {
         let ready_allowed = self.building_ready_allowed(has_turret);
-        if self.building.building_body.as_ref().is_some_and(|body| {
-            body.update(
-                &mut self.stage,
-                now,
-                archive_less_sale,
-                ready_allowed,
-                options,
-            )
-        }) {
+        if self
+            .building
+            .building_body
+            .as_ref()
+            .is_some_and(|body| body.update(stage, now, archive_less_sale, ready_allowed, options))
+        {
             self.mission_leaf.set_building_ready_latch(1);
         }
     }
     /// Whether [`Self::advance_building_body`] writes at `now`: the stage
     /// steps or clears its changed byte, or an unstepped body answers ready
     /// while `+0x6DD` is still clear.
-    pub(crate) fn building_body_advances(&self, now: i32, has_turret: bool) -> bool {
+    pub(crate) fn building_body_advances(
+        &self,
+        stage: StageClass,
+        now: i32,
+        has_turret: bool,
+    ) -> bool {
         self.building.building_body.as_ref().is_some_and(|body| {
-            self.stage.advances(now)
+            stage.advances(now)
                 || (self.building_ready_latch() != 1
                     && self.building_ready_allowed(has_turret)
-                    && body.ready_unstepped(&self.stage))
+                    && body.ready_unstepped(&stage))
         })
     }
     /// UpdateAnimation's ready gate (`0x00451145..0x00451218`): no turret,
@@ -143,10 +157,15 @@ impl GameEntity {
             .as_ref()
             .is_some_and(|body| body.is_queued())
     }
-    pub(crate) fn apply_queued_building_body(&mut self, now: i32, options: &GameOptions) {
+    pub(crate) fn apply_queued_building_body(
+        &mut self,
+        stage: &mut StageClass,
+        now: i32,
+        options: &GameOptions,
+    ) {
         let selling = self.mission.current().known() == Some(MissionType::Selling);
         if let Some(body) = self.building.building_body.as_mut() {
-            body.apply_queued(&mut self.stage, now, options, selling);
+            body.apply_queued(stage, now, options, selling);
         }
     }
     pub fn building_body_state(&self) -> Option<i32> {
@@ -184,18 +203,14 @@ impl GameEntity {
         self.building.building_body.hash(hasher);
         self.building.building_sale.hash(hasher);
     }
-    pub fn construction_stage_value(&self) -> i32 {
-        self.stage.value()
-    }
-
     #[cfg(any(test, feature = "test-support"))]
-    pub fn finish_building_construction_for_test(&mut self) {
+    pub fn finish_building_construction_for_test(&mut self, stage: &mut StageClass) {
         crate::sim::mission::authority::queue_entity_mission_deferred(
             self,
             MissionId::from_known(MissionType::Guard),
         );
         crate::sim::mission::authority::commence_entity_mission(self, 0);
-        self.initialize_building_idle_body(0);
+        self.initialize_building_idle_body(stage, 0);
         self.mission_leaf.set_building_ready_latch(0);
     }
     #[cfg(any(test, feature = "test-support"))]

@@ -3136,8 +3136,14 @@ fn sale_snapshot(
             queued_body: building.queued_building_body_state(),
             ready: building.building_ready_latch(),
             control: building.building_construction_control(),
-            stage: building.construction_stage_value(),
-            rate: building.native_stage().rate(),
+            stage: sim
+                .entities()
+                .construction_stage_value(producer)
+                .unwrap_or(0),
+            rate: sim
+                .entities()
+                .stage(producer)
+                .map_or(0, |stage| stage.rate()),
         });
     Ok(SaleSnapshot {
         native_frame: frame,

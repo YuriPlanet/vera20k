@@ -154,11 +154,11 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
     let mut sim = Simulation::new();
     sim.session.set_binary_frame_for_test(200);
     sim.session.game_options_mut_for_test().game_speed = integer(&row["game_speed"]);
-    *sim.native_unique_ids =
+    sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(0));
-    *sim.main_rng =
+    sim.main_rng =
         SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-    *sim.scenario_rng =
+    sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
     let building = case["building"].as_str().unwrap();
     let id = sim.substrate.allocate_stable_id();
@@ -175,7 +175,6 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
     entity
         .health
         .set_for_test(case["health"].as_i64().unwrap_or(1200) as i32);
-    entity.install_native_stage_fixture(StageClass::constructed(200));
     entity.mission_leaf = MissionLeafState::constructed(EntityCategory::Structure, 200);
     entity
         .mission_leaf
@@ -209,6 +208,9 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
             .add_for_test(contact);
     }
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .install_native_stage_fixture(id, StageClass::constructed(200));
     let slot = integer(&case["slot"]) as u8;
     let expired = set_building_anim_slot(
         sim.object_placement_scope_depth(),
@@ -368,7 +370,7 @@ fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
         assert_boundary(&sim, id, &row["before"], name);
         let before = sim.entities().get(id).unwrap();
         let clocks = (
-            *before.native_stage(),
+            sim.entities().stage(id).unwrap(),
             *before.mission_leaf.as_building().unwrap().repair_progress(),
             before.mission_leaf.as_building().unwrap().ready_latch(),
         );
@@ -473,7 +475,7 @@ fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
         let after = sim.entities().get(id).unwrap();
         assert_eq!(
             (
-                *after.native_stage(),
+                sim.entities().stage(id).unwrap(),
                 *after.mission_leaf.as_building().unwrap().repair_progress(),
                 after.mission_leaf.as_building().unwrap().ready_latch()
             ),
@@ -516,8 +518,9 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             &mut sim.alpha_shapes,
             id,
         );
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
         entity.begin_building_body(
+            stage,
             crate::sim::building_construction::BuildingBodyMode::Idle,
             200,
         );
@@ -525,6 +528,7 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             .mission_leaf
             .set_building_ready_latch(integer(&row["before"]["building"]["done"]) as u8);
         entity.advance_building_body(
+            stage,
             200,
             false,
             rules
@@ -537,7 +541,7 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             entity.building_ready_latch(),
             integer(&row["after"]["building"]["done"]) as u8
         );
-        assert_eq!(*entity.native_stage(), StageClass::constructed(200));
+        assert_eq!(*stage, StageClass::constructed(200));
     }
 }
 

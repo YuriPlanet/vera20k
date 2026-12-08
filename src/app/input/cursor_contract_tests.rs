@@ -421,9 +421,7 @@ fn retail_gi_guardian_and_desolator_self_clicks_complete_both_deployment_directi
         for _ in 0..256 {
             if sim
                 .entities()
-                .get(actor)
-                .unwrap()
-                .infantry_sprite_pose()
+                .infantry_sprite_pose(actor)
                 .is_some_and(|pose| pose.0 == doing)
             {
                 return;
@@ -432,7 +430,7 @@ fn retail_gi_guardian_and_desolator_self_clicks_complete_both_deployment_directi
         }
         panic!(
             "deployment did not reach Doing{doing}: {:?}",
-            sim.entities().get(actor).unwrap().infantry_sprite_pose()
+            sim.entities().infantry_sprite_pose(actor)
         );
     }
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {

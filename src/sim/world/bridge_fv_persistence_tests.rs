@@ -13,7 +13,11 @@ use crate::util::save_codec;
 use serde_json::{Value, json};
 
 fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
-    let actor = sim.substrate.entities.get(source).unwrap().clone();
+    let mut actor = sim.substrate.entities.get(source).unwrap().clone();
+    let owed = sim.substrate.entities.owed_visits(source);
+    if owed != 0 {
+        actor.settle_sleep(owed);
+    }
     let mut hot = sim.substrate.entities.hot_of(source).unwrap();
     if expected_load {
         // Unit/Foot Load executes FootClass::Load's audio-reset tail

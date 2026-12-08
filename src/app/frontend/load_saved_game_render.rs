@@ -61,6 +61,12 @@ pub(crate) fn render_load_saved_game_page<R>(
         saved_games,
         shell_layout,
     );
+    if let Some(browser) = saved_games.browser() {
+        let heading = strings.text(browser.game_title_label().0);
+        frontend
+            .shell_page_title
+            .set_text(&heading, crate::util::time::Instant::now());
+    }
     let panel = page_panel_state(
         shell_art,
         frontend,

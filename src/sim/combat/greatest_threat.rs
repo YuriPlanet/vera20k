@@ -1152,17 +1152,6 @@ impl ScanContext<'_> {
         )
     }
 
-    /// `Scan_Cell_For_Target @ 0x006F89BF..0x006F89CB`: the bridge-deck list
-    /// (`+0xE8`) wins whenever it is not empty; only one list is ever walked.
-    fn cell_list(&self, rx: u16, ry: u16) -> Option<MovementLayer> {
-        let occupancy = self.cells.get(rx, ry)?;
-        Some(if occupancy.is_empty_on(MovementLayer::Bridge) {
-            MovementLayer::Ground
-        } else {
-            MovementLayer::Bridge
-        })
-    }
-
     fn alliances(&self) -> Option<&HouseAlliances> {
         self.los.alliances
     }
@@ -1989,19 +1978,33 @@ pub(crate) fn greatest_threat(
                 square_rings_covering_rect((cx, cy), rect)
             }),
     );
+    let size_diamond = fire_world.and_then(|world| world.size_diamond());
+    let can_destroy_walls = order == super::ThreatOrder::Greatest
+        && ctx
+            .standing
+            .house
+            .filter(|_| !ctx.standing.human)
+            .is_some_and(|house| {
+                ctx.rules.general.difficulty_rows[house.difficulty().table_index()].destroy_walls
+            })
+        && ctx.los.overlay_grid.is_some()
+        && ctx.los.overlay_registry.is_some()
+        && ctx.fire_world.is_some()
+        && ctx.terrain.is_some();
     for ring in 0..rings {
         for (x, y) in square_ring_cells((cx, cy), ring) {
             // Native ring coordinates cross the packed CellStruct seam before
             // Map568300 tests Size's diamond. Loaded-world callers own Size;
             // mapless walk fixtures retain their rectangular coordinate domain.
             let coord = (x as i16, y as i16);
-            if let Some((width, height)) = fire_world.and_then(|world| world.size_diamond())
+            if let Some((width, height)) = size_diamond
                 && !crate::map::playfield::size_diamond_contains(width, height, coord)
             {
                 continue;
             }
-            if let Some(candidate_id) = scan_cell_for_target(&ctx, &mut state, coord, scanner_zone)
-                && let Some(candidate) = entities.get(candidate_id)
+            if let Some((slot_hint, candidate_id)) =
+                scan_cell_for_target(&ctx, &mut state, coord, scanner_zone)
+                && let Some((_, candidate)) = entities.get_with_slot_hint(slot_hint, candidate_id)
                 // `0x006F9459..0x006F9497`, after `Scan_Cell_For_Target`.
                 && let Some(score) = evaluate_candidate(&ctx, &mut state, walk, candidate)
                     .filter(|_| ctx.house_gates_admit(&mut state, candidate))
@@ -2022,7 +2025,7 @@ pub(crate) fn greatest_threat(
             // `0x006F9563..0x006F958B` (and the other three passes): each cell
             // offers a wall while no object is held, strictly better only.
             // Phobos' attack walk has no wall arm.
-            if order == super::ThreatOrder::Greatest && best.is_none() {
+            if can_destroy_walls && best.is_none() {
                 let score = wall_threat_score(&ctx, &mut state, coord);
                 if score > wall.map_or(0, |(_, best)| best) {
                     wall = Some((coord, score));
@@ -3097,9 +3100,41 @@ fn scan_cell_for_target(
     state: &mut ScanState,
     coord: (i16, i16),
     zone: Option<u32>,
-) -> Option<u64> {
+) -> Option<(Option<crate::sim::entity_store::EntitySlot>, u64)> {
+    // ScanCell6F8984 calls Map5657A0 even for an empty list. Its retained
+    // Cell pointer selects E8 then E4; do not index occupancy by the requested
+    // coordinate when fixed-stride lookup resolves an alias instead.
+    let (rx, ry) = if let Some(terrain) = ctx.terrain {
+        let cell = terrain.native_cell_identity(coord);
+        let NativeCellIdentity::Real(index) = cell else {
+            // Ordinary loaded-map admission has no object on the constructor-
+            // empty Dummy lists. A missing-cell object admission/lifetime owner
+            // is not represented by OccupancyGrid; never borrow a real list
+            // merely because a later lookup stamped that coordinate on Dummy.
+            return None;
+        };
+        if terrain.is_regular()
+            && coord.0 >= 0
+            && coord.1 >= 0
+            && (coord.0 as u16) < terrain.width()
+            && (coord.1 as u16) < terrain.height()
+        {
+            let rx = coord.0 as u16;
+            let ry = coord.1 as u16;
+            debug_assert_eq!((rx, ry), (terrain.cells()[index].rx, terrain.cells()[index].ry));
+            (rx, ry)
+        } else {
+            let (rx, ry) = terrain.native_cell_coord(cell);
+            (rx as u16, ry as u16)
+        }
+    } else {
+        (u16::try_from(coord.0).ok()?, u16::try_from(coord.1).ok()?)
+    };
+    let occupancy = ctx.cells.get(rx, ry)?;
     // `0x006F898F..0x006F89B4`: a cell outside the scanner's zone offers
     // nothing (`MapClass::GetZoneID @ 0x0056D230`, bridge resolution on).
+    // Tested after the occupancy lookup so empty cells (~90% of ring cells)
+    // skip zone queries completely.
     if let Some(zone) = zone
         && ctx
             .zone_grid
@@ -3117,48 +3152,34 @@ fn scan_cell_for_target(
     {
         return None;
     }
-    // ScanCell6F8984 calls Map5657A0 even for an empty list. Its retained
-    // Cell pointer selects E8 then E4; do not index occupancy by the requested
-    // coordinate when fixed-stride lookup resolves an alias instead.
-    let (rx, ry) = if let Some(terrain) = ctx.terrain {
-        let cell = terrain.native_cell_identity(coord);
-        let NativeCellIdentity::Real(index) = cell else {
-            // Ordinary loaded-map admission has no object on the constructor-
-            // empty Dummy lists. A missing-cell object admission/lifetime owner
-            // is not represented by OccupancyGrid; never borrow a real list
-            // merely because a later lookup stamped that coordinate on Dummy.
-            return None;
-        };
-        (terrain.cells()[index].rx, terrain.cells()[index].ry)
+    let layer = if occupancy.is_empty_on(MovementLayer::Bridge) {
+        MovementLayer::Ground
     } else {
-        (u16::try_from(coord.0).ok()?, u16::try_from(coord.1).ok()?)
+        MovementLayer::Bridge
     };
-    let layer = ctx.cell_list(rx, ry)?;
     if !ctx.offers_first_non_ally() {
-        return walk_cell_list(ctx, state, rx, ry, layer);
+        return walk_cell_list(ctx, state, rx, ry, layer).map(|id| (None, id));
     }
     // VERA-only: an ordinary scanner's walk ends at the first non-ally and
     // offers it, so it asks only whose each member is, from the owner column
     // and not the members' records. A terrain member only drops what the walk
     // holds, which is an ally it would not offer. Debug builds compare the
     // answer with the full walk (the live-read check).
-    let offered = ctx
-        .cells
-        .cell_objects(rx, ry, layer, None)
-        .find_map(|member| match member {
-            CellObjectMember::Entity(id) if id != ctx.attacker.stable_id => ctx
-                .entities
-                .owner_of(id)
-                .filter(|&owner| !ctx.is_ally_owner(state, owner))
-                .map(|_| id),
-            _ => None,
-        });
+    let offered = occupancy.iter_layer(layer).find_map(|occ| {
+        if occ.entity_id == ctx.attacker.stable_id {
+            return None;
+        }
+        ctx.entities
+            .owner_with_slot_hint(occ.slot, occ.entity_id)
+            .filter(|&owner| !ctx.is_ally_owner(state, owner))
+            .map(|_| (occ.slot, occ.entity_id))
+    });
     // The cross-check walks the list again and so writes `state`'s memos and
     // counters a second time: debug builds with the live-read check only.
     if cfg!(debug_assertions) && crate::sim::touch_log::live_read_check_enabled() {
         let full = walk_cell_list(ctx, state, rx, ry, layer);
         assert!(
-            offered == full,
+            offered.map(|(_, id)| id) == full,
             "the owner-column walk disagrees with the full walk at ({rx}, {ry})"
         );
     }

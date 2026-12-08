@@ -761,11 +761,11 @@ impl Simulation {
                 );
             }
             let cursor = order.cursor_after(rank);
-            *self.map.native_allocated_cell_cursor = Some(cursor);
+            self.map.native_allocated_cell_cursor = Some(cursor);
             let mark = self.fog.edge_cells_listed(viewer, refresh);
             notify(self, change, &mut context);
             notified = Some(rank);
-            if *self.map.native_allocated_cell_cursor != Some(cursor) {
+            if self.map.native_allocated_cell_cursor != Some(cursor) {
                 // A nested walk moved the shared cursor: the complete walk
                 // goes on from there, and the cells it may skip wait for
                 // the next update.
@@ -805,7 +805,7 @@ impl Simulation {
                 context,
             );
         }
-        *self.map.native_allocated_cell_cursor = Some(order.end());
+        self.map.native_allocated_cell_cursor = Some(order.end());
     }
 }
 

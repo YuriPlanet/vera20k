@@ -36,7 +36,7 @@ fn campaign_fixture(triggers: &str) -> Option<(Simulation, RuleSet, InternedId)>
     let (mut sim, _, _) = entry_test_fixture::fixture();
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
-    *sim.fog = vision::FogState::new(33, 33);
+    sim.fog = vision::FogState::new(33, 33);
     sim.session
         .initialize_campaign_startup(1, 1, None, 0, CampaignCarryOver::CLEARED, None)
         .unwrap();

@@ -54,7 +54,7 @@ fn rescan_scene(
         crate::sim::arena_fixture::flood(&mut sim, &rules, size, water.iter().copied());
         assert!(sim.rebuild_dynamic_navigation(&rules));
     }
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(size, size));
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(size, size));
     let harv = sim.interner.get("HARV").unwrap();
     let free: Vec<u64> = sim
         .substrate

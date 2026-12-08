@@ -1078,9 +1078,9 @@ fn assign_archive_destination(
 
 /// Arm the Unit+0xF8 StageClass: value 0, timer and rate `rate` from `now`.
 fn arm_stage(substrate: &mut ObjectSubstrate, id: u64, now: u32, rate: u32) {
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.restart_native_stage(0, now as i32, rate as i32);
-    }
+    substrate
+        .entities
+        .restart_native_stage(id, 0, now as i32, rate as i32);
 }
 
 /// `HarvesterLoadRate=` as the StageClass rate (Rules+0x1520).
@@ -1140,15 +1140,15 @@ fn harvest_cutting(
                 let now = session.binary_frame();
                 if substrate
                     .entities
-                    .get(id)
-                    .is_some_and(|entity| entity.native_stage().rate() == 0)
+                    .stage(id)
+                    .is_some_and(|stage| stage.rate() == 0)
                 {
                     arm_stage(&mut *substrate, id, now, load_rate(rules));
                 }
                 if substrate
                     .entities
-                    .get(id)
-                    .is_none_or(|entity| entity.native_stage().value() < 9)
+                    .stage(id)
+                    .is_none_or(|stage| stage.value() < 9)
                 {
                     return Ok(MinerAsk::Done);
                 }

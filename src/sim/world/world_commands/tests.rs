@@ -198,7 +198,7 @@ fn stop_admits_a_live_actor_at_zero_strength() {
     ))
     .expect("HARV rules");
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_flat_cell,
@@ -319,7 +319,7 @@ fn accepted_archive_keeps_its_tokens_after_capture_and_resolves_missing_target_t
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
         CommandEnvelope::new(
             old_owner,
             0,
@@ -337,7 +337,7 @@ fn accepted_archive_keeps_its_tokens_after_capture_and_resolves_missing_target_t
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     )
     .local_records()
     .unwrap()[0]
@@ -356,7 +356,7 @@ fn accepted_archive_keeps_its_tokens_after_capture_and_resolves_missing_target_t
         &mut sim.local_commands,
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
-        *sim.replaying_recorded_commands,
+        sim.replaying_recorded_commands,
     );
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].owner, old_owner);

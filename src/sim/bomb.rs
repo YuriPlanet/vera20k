@@ -154,8 +154,9 @@ impl BombList {
         self.records.get(&carrier)
     }
 
+    #[inline]
     pub(crate) fn has_bomb(&self, carrier: u64) -> bool {
-        self.records.contains_key(&carrier)
+        !self.records.is_empty() && self.records.contains_key(&carrier)
     }
 
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, Bomb>) {

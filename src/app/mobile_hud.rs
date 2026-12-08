@@ -268,6 +268,13 @@ struct AimRadarTouch {
     can_pan: bool,
 }
 
+/// A leave request the HUD raises; the frame loop owns what it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeaveRequest {
+    Replay,
+    Watching,
+}
+
 /// The overlay's own input state: none of it is the match's.
 #[derive(Default)]
 struct Hud {
@@ -277,6 +284,8 @@ struct Hud {
     /// tap on the same type within [`DOUBLE_TAP_MS`] pairs with.
     last_tap: Option<(f64, String)>,
     lock: Option<OrderLock>,
+    /// A replay/watching exit waiting for the frame loop to apply.
+    leave: Option<LeaveRequest>,
     /// A building or a superweapon was being aimed at the last tick.
     aiming: bool,
     /// The touch that began on the radar during aiming and still owns its
@@ -293,6 +302,15 @@ const DOUBLE_TAP_MS: f64 = 350.0;
 thread_local! {
     static PUBLISHED: std::cell::RefCell<Published> = std::cell::RefCell::default();
     static HUD: std::cell::RefCell<Hud> = std::cell::RefCell::default();
+}
+
+fn request_leave(request: LeaveRequest) {
+    hud(|hud| hud.leave = Some(request));
+}
+
+/// Take the HUD's pending replay/watching exit request, if any.
+pub(crate) fn take_leave_request() -> Option<LeaveRequest> {
+    hud(|hud| hud.leave.take())
 }
 
 fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
@@ -315,6 +333,8 @@ pub(crate) fn tick(state: &mut AppState) {
         && state.match_state.sim_runtime.runtime().is_some();
     #[cfg(target_os = "android")]
     let replay = state.match_state.match_diagnostics.is_replay_playback();
+    #[cfg(target_os = "android")]
+    let watching = !replay && crate::app::match_runtime::watching::active(&state.match_state);
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
             continue;
@@ -331,10 +351,14 @@ pub(crate) fn tick(state: &mut AppState) {
             Ok(_) if !gestures(state) => {}
             #[cfg(target_os = "android")]
             Ok(command)
-                if replay
+                if (replay || watching)
                     && !matches!(
                         &command,
-                        Command::Menu | Command::Pan { .. } | Command::Base | Command::Event
+                        Command::Menu
+                            | Command::CloseInfo
+                            | Command::Pan { .. }
+                            | Command::Base
+                            | Command::Event
                     ) => {}
             Ok(command) => apply(state, command),
             Err(error) => log::warn!("Touch HUD: bad command {line}: {error}"),
@@ -389,7 +413,12 @@ fn apply(state: &mut AppState, command: Command) {
     use crate::app::input::dispatch::{dispatch_command_bar, dispatch_hud_hotkey};
     match command {
         Command::Tab { tab } => {
-            if let Some(tab) = SidebarTab::all().get(tab).copied() {
+            let selected = if state.settings.effective_six_tabs() {
+                SidebarTab::all_six().get(tab).copied()
+            } else {
+                SidebarTab::all().get(tab).copied()
+            };
+            if let Some(tab) = selected {
                 sidebar(state, SidebarAction::SelectTab(tab));
             }
         }
@@ -547,7 +576,15 @@ fn apply(state: &mut AppState, command: Command) {
         }
         Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
         Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
-        Command::Menu => dispatch_hud_hotkey(state, HotkeyCommand::Options),
+        Command::Menu => {
+            if state.match_state.match_diagnostics.is_replay_playback() {
+                request_leave(LeaveRequest::Replay);
+            } else if crate::app::match_runtime::watching::active(&state.match_state) {
+                request_leave(LeaveRequest::Watching);
+            } else {
+                dispatch_hud_hotkey(state, HotkeyCommand::Options);
+            }
+        }
         Command::Chat { text } => crate::app::input::chat::send_line(state, &text),
         Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
         Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
@@ -643,8 +680,9 @@ fn cameo_tab(state: &AppState, id: &str) -> Option<SidebarTab> {
         &state.match_state.sim_runtime,
     )?;
     let object = rules.object(id)?;
-    Some(SidebarTab::for_category(
+    Some(SidebarTab::for_category_in_mode(
         crate::sim::production::category_for_object(object),
+        state.settings.effective_six_tabs(),
     ))
 }
 
@@ -1541,8 +1579,21 @@ fn snapshot(state: &mut AppState) -> Value {
         OrderLock::AttackMove => "attackMove",
         OrderLock::ForceFire => "forceFire",
     });
+    let factory_ready = items.iter().any(|item| {
+        item.get("tab")
+            .and_then(Value::as_u64)
+            .is_some_and(|tab| tab <= 1)
+            && item.get("ready") == Some(&Value::Bool(true))
+    });
+    let super_ready = supers.iter().any(|item| {
+        item.get("ready") == Some(&Value::Bool(true))
+            && item.get("online") == Some(&Value::Bool(true))
+    });
     let mut out = json!({
         "v": crate::touch_hud::PROTOCOL,
+        "factoryReady": factory_ready,
+        "superReady": super_ready,
+        "lang": crate::i18n::selected_language(),
         "side": side,
         "inGame": true,
         "menu": presentation.in_game_menu.is_open(),
@@ -1572,6 +1623,7 @@ fn snapshot(state: &mut AppState) -> Value {
             out["aimAt"] = aim_at;
         }
         out["replay"] = json!(match_state.match_diagnostics.is_replay_playback());
+        out["watching"] = json!(crate::app::match_runtime::watching::active(match_state));
     }
 
     if let Some(view) = presentation.sidebar_projection.view() {
@@ -1582,12 +1634,32 @@ fn snapshot(state: &mut AppState) -> Value {
             "low": view.low_power,
         });
         out["observer"] = json!(view.observer.is_some());
-        out["tabs"] = Value::Array(
+        let six_tabs = state.settings.effective_six_tabs();
+        let tabs = if six_tabs && view.tabs.len() != 6 {
+            let active_tab = presentation.active_sidebar_tab;
+            let vehicle_disabled = view.tabs.get(3).is_none_or(|tab| tab.disabled);
+            SidebarTab::all_six()
+                .into_iter()
+                .enumerate()
+                .map(|(idx, tab)| {
+                    let disabled = if idx < 3 {
+                        view.tabs.get(idx).is_none_or(|t| t.disabled)
+                    } else {
+                        vehicle_disabled
+                            || !items.iter().any(|item| {
+                                item.get("tab").and_then(Value::as_u64) == Some(idx as u64)
+                            })
+                    };
+                    json!({ "active": tab == active_tab, "disabled": disabled })
+                })
+                .collect()
+        } else {
             view.tabs
                 .iter()
                 .map(|tab| json!({ "active": tab.active, "disabled": tab.disabled }))
-                .collect(),
-        );
+                .collect()
+        };
+        out["tabs"] = Value::Array(tabs);
     }
     if let Some(alert) = attack_fraction(state) {
         out["alert"] = json!(alert);
@@ -1786,6 +1858,7 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
         .sidebar_projection
         .model
         .apply_cameo_draw_state(&mut scratch, sim, frame, rules, owner, armed_building);
+    let six_tabs = state.settings.effective_six_tabs();
     let mut items = Vec::new();
     let mut supers = Vec::new();
     for item in &scratch.items {
@@ -1801,8 +1874,11 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
             continue;
         }
         let tab = rules.object(&item.type_id).map_or(0, |object| {
-            SidebarTab::for_category(crate::sim::production::category_for_object(object))
-                .tab_index()
+            SidebarTab::for_category_in_mode(
+                crate::sim::production::category_for_object(object),
+                six_tabs,
+            )
+            .tab_index()
         });
         items.push(json!({
             "tab": tab,

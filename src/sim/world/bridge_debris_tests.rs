@@ -162,13 +162,13 @@ fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, BTreeSet<(u16, u16)>)
     let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
     intern_rule_type_ids(&mut sim.interner, rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-    *sim.metallic_debris = rules
+    sim.metallic_debris = rules
         .general
         .metallic_debris
         .iter()
         .map(|name| sim.interner.intern(name))
         .collect();
-    *sim.bridge_explosions = rules
+    sim.bridge_explosions = rules
         .bridge_rules
         .explosions
         .iter()

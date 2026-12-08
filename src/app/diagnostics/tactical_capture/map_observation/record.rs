@@ -142,7 +142,7 @@ impl TacticalCaptureSession {
                         "deploying_6e1": leaf.deploy_begin_active(),
                         "undeploying_6e2": leaf.deploy_reverse_active(),
                         "landing_for_deploy_134": entity.landing_for_deploy(),
-                        "deploy_anim_130": animation, "stage_f8": entity.native_stage().value(),
+                        "deploy_anim_130": animation, "stage_f8": sim.entities().stage(entity.stable_id()).unwrap_or_default().value(),
                         "body_counter_538": sim
                             .entities()
                             .body_frame_counter(entity.stable_id())
@@ -177,7 +177,7 @@ impl TacticalCaptureSession {
                     Some(json!({"body_state": entity.building_body_state(),
                     "queued_body_state": entity.queued_building_body_state(),
                     "construction_control": entity.building_construction_control(),
-                    "stage": entity.native_stage(), "ready_latch": entity.building_ready_latch(),
+                    "stage": sim.entities().stage(entity.stable_id()).unwrap_or_default(), "ready_latch": entity.building_ready_latch(),
                     "actually_placed": entity.building_art.actually_placed(),
                     "last_operational": entity.building.building_last_operational,
                     "animation_slots": slots,
@@ -254,7 +254,7 @@ impl TacticalCaptureSession {
                     "mission": {"current": entity.mission.current().raw(),
                         "queued": entity.mission.queued().raw(), "suspended": entity.mission.suspended().raw(),
                         "effective": entity.mission.effective().raw(), "handler_state": entity.mission.handler_state(),
-                        "start_frame": entity.mission.mission_start_frame(), "ai_counter": entity.mission.ai_counter(),
+                        "start_frame": entity.mission.mission_start_frame(), "ai_counter": sim.entities().mission_ai_counter(id).unwrap_or_else(|| entity.mission.ai_counter()),
                         "dispatch_timer": {"start_frame": timer.start_frame(), "delay": timer.delay()}},
                     "target": entity.attack_target.target(),
                     "archive": entity.archive_target(), "nav": entity.navigation.nav_com(), "foot": foot,

@@ -186,11 +186,7 @@ fn saved_form_is_the_ordered_map_form() {
         .map(|id| {
             (
                 id,
-                GameEntityWireRef::from_parts(
-                    store.get(id).unwrap(),
-                    store.hot_of(id).unwrap(),
-                    0,
-                ),
+                GameEntityWireRef::from_parts(store.get(id).unwrap(), store.hot_of(id).unwrap(), 0),
             )
         })
         .collect();
@@ -252,10 +248,9 @@ fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
     store.remove(2);
     assert_eq!(store.building_registry_at(0), Some(7));
     assert_eq!(store.building_registry_at(1), None);
-    let restored: EntityStore = crate::util::save_codec::deserialize(
-        &crate::util::save_codec::serialize(&store).unwrap(),
-    )
-    .unwrap();
+    let restored: EntityStore =
+        crate::util::save_codec::deserialize(&crate::util::save_codec::serialize(&store).unwrap())
+            .unwrap();
     assert_eq!(
         restored.cols.building_registry,
         store.cols.building_registry
@@ -345,51 +340,6 @@ fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow,
         .collect()
 }
 
-/// What `store`'s walks read: each entity's id, x and AI counter, by
-/// every walk, and the sleep cells' tallies.
-fn walks(store: &EntityStore) -> Vec<String> {
-    let fact = |entity: &GameEntity| {
-        format!(
-            "{}:{}:{}",
-            entity.stable_id(),
-            entity.position.rx(),
-            entity.mission.ai_counter()
-        )
-    };
-    vec![
-        store.values().map(fact).collect::<Vec<_>>().join(" "),
-        store
-            .iter_sorted()
-            .rev()
-            .map(|(_, entity)| fact(entity))
-            .collect::<Vec<_>>()
-            .join(" "),
-        store
-            .values_of_category(EntityCategory::Unit)
-            .map(fact)
-            .collect::<Vec<_>>()
-            .join(" "),
-        store
-            .values_of_owners(|_, _| true)
-            .map(fact)
-            .collect::<Vec<_>>()
-            .join(" "),
-        store.par_map(|_, entity| fact(entity)).join(" "),
-        store
-            .par_filter_map(|_, entity| Some(fact(entity)))
-            .join(" "),
-        store
-            .par_filter_map_of_owners(|_| true, |_, entity| Some(fact(entity)))
-            .join(" "),
-        format!(
-            "{:?} {:?} {}",
-            store.par_select(|_, entity| entity.position.rx() % 2 == 0),
-            store.owed_in_value_order(),
-            store.sleeping_count()
-        ),
-    ]
-}
-
 /// A reader's take of each touch log and of the look log, as sets.
 fn logged(store: &mut EntityStore) -> [BTreeSet<u64>; 3] {
     let set = |touched| match touched {
@@ -403,178 +353,11 @@ fn logged(store: &mut EntityStore) -> [BTreeSet<u64>; 3] {
     ]
 }
 
-/// A fork reads as an ordinary copy making the same writes does, through
-/// its focused entry and the others alike, while its base and a sibling
-/// fork read as before; committed to the unshared base, its writes leave
-/// the base as that copy: the same saved form, reads and touch and look
-/// logs, a log narrowed to buildings included.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn a_fork_reads_and_commits_as_a_copy_making_its_writes() {
-    let ids = [2, 3, 5, 8, 13, 21, 34];
-    let mut base = store_of([2, 3, 5, 8, 13, 21]);
-    base.insert(GameEntity::test_default_of_category(
-        34,
-        "GAPOWR",
-        "Americans",
-        10,
-        10,
-        EntityCategory::Structure,
-    ));
-    base.sleep_until(5, 50, 1);
-    base.owe_visit(5);
-    base.owe_visit(5);
-    base.set_quiet(8);
-    let mut copy = base.clone();
-    // A new store's logs and a clone's report everything: empty them.
-    for store in [&mut base, &mut copy] {
-        store.take_touched(TouchReader::BlockerPlane);
-        store.take_touched(TouchReader::ExpiryListeners);
-        store.take_looks();
-        store.narrow_touched(TouchReader::BlockerPlane, true);
-    }
-    let before = (reads(&base, &ids), walks(&base));
-    base.share();
-    let mut fork = base.fork();
-    let sibling = base.fork();
-    fn worker_safe<T: Send + Sync>(_: &T) {}
-    worker_safe(&fork);
-    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = |bound: usize| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % bound as u64) as usize
-    };
-    for step in 0..400_u32 {
-        let id = ids[next(ids.len())];
-        let op = next(13);
-        let x = step as u16;
-        for store in [&mut fork, &mut copy] {
-            match op {
-                0 => store.focus(id),
-                1 => {
-                    if let Some(entity) = store.get_mut(id) {
-                        entity.position.set_rx_for_test(x);
-                    }
-                }
-                2 => {
-                    if let Some(entity) =
-                        store.get_mut_if(id, |entity| entity.position.rx() % 2 == 0)
-                    {
-                        entity.position.set_rx_for_test(x + 1);
-                    }
-                }
-                3 => store.for_each_entry_mut(
-                    |_| true,
-                    |entry| {
-                        if entry.id() == id && entry.get().position.rx() != x {
-                            entry.into_mut().position.set_rx_for_test(x);
-                        }
-                    },
-                ),
-                4 => store.count_mission_ai_visit(id),
-                5 => {
-                    if let Some(entity) = store.unlogged_mut(id) {
-                        entity.position.set_rx_for_test(x + 2);
-                    }
-                }
-                6 => store.sleep_until(id, 60 + step, 2),
-                7 => {
-                    store.owe_visit(id);
-                    store.fit_to_sleep(id, step % 3);
-                }
-                8 => store.set_quiet(id),
-                9 => store.wake(id),
-                10 => {
-                    if let Some(counter) = store.body_frame_counter_mut(id) {
-                        counter.set_for_test(step);
-                    }
-                }
-                11 => {
-                    if let Some((_, scan)) = store.get_mut_with_passive_scan(id) {
-                        scan.arm_timer(step, 10);
-                    }
-                }
-                _ => store.note_look(id),
-            }
-        }
-        assert_eq!(reads(&fork, &ids), reads(&copy, &ids), "step {step}");
-    }
-    assert_eq!(walks(&fork), walks(&copy));
-    assert_eq!(
-        (reads(&base, &ids), walks(&base)),
-        before,
-        "the base reads as before"
-    );
-    assert_eq!(
-        (reads(&sibling, &ids), walks(&sibling)),
-        before,
-        "and so does a sibling fork"
-    );
-    let writes = fork.take_fork_writes();
-    assert!(!writes.structural());
-    drop((fork, sibling));
-    base.unshare();
-    base.commit_writes(writes);
-    assert_eq!(save(&base), save(&copy));
-    assert_eq!(
-        (reads(&base, &ids), walks(&base)),
-        (reads(&copy, &ids), walks(&copy))
-    );
-    let logs = logged(&mut copy);
-    assert_eq!(logs[0], BTreeSet::from([34]), "the narrowed log");
-    assert!(logs[1].len() > 1 && !logs[2].is_empty());
-    assert_eq!(logged(&mut base), logs);
-}
-
-/// A structural write gives the fork a store of its own: it reads what it
-/// wrote before and after, through every index, and its writes cannot be
-/// merged; the base never sees them, and a take returns the fork there.
-#[test]
-fn a_structural_write_keeps_the_fork_a_store_of_its_own() {
-    let mut base = store_of([1, 2, 3]);
-    let saved = save(&base);
-    let russians = crate::sim::intern::test_intern("Russians");
-    base.share();
-    let mut fork = base.fork();
-    fork.focus(2);
-    fork.get_mut(2).unwrap().position.set_rx_for_test(77);
-    fork.insert(make_entity(9));
-    fork.remove(1);
-    fork.change_owner(3, russians);
-    fork.get_mut(9).unwrap().position.set_rx_for_test(78);
-    assert_eq!(fork.keys_sorted(), [2, 3, 9]);
-    assert_eq!(
-        [2, 9].map(|id| fork.get(id).unwrap().position.rx()),
-        [77, 78]
-    );
-    assert_eq!(fork.owned_ids(russians, EntityCategory::Unit), [3]);
-    assert_eq!(fork.cols.techno_registry, [2, 3, 9]);
-    let writes = fork.take_fork_writes();
-    assert!(writes.structural() && writes.ids().next().is_none());
-    assert_eq!(save(&fork), saved, "a taken fork reads its base");
-    drop(fork);
-    assert_eq!(save(&base), saved);
-    base.unshare();
-    assert_eq!(save(&base), saved);
-}
-
-/// Only a store no fork reads can own its columns again.
-#[test]
-#[should_panic(expected = "fork still alive")]
-fn unsharing_with_a_live_fork_panics() {
-    let mut store = store_of([1]);
-    store.share();
-    let _fork = store.fork();
-    store.unshare();
-}
-
 /// `written_this_pass` is false before a pass's first write of an entity
-/// and true after a hand-out, a sleep-mark write or a commit of it, until
-/// the next pass begins; a clone or a load starts unstamped.
+/// and true after a hand-out or a sleep-mark write of it, until the next
+/// pass begins; a clone or a load starts unstamped.
 #[test]
-fn written_this_pass_follows_hand_outs_and_commits() {
+fn written_this_pass_follows_hand_outs_and_marks() {
     let mut store = store_of([1, 2, 3]);
     store.get_mut(1);
     store.begin_pass();
@@ -584,19 +367,6 @@ fn written_this_pass_follows_hand_outs_and_commits() {
     assert_eq!(
         [1, 2, 3].map(|id| store.written_this_pass(id)),
         [true, false, true]
-    );
-    store.share();
-    let [first, second] = [store.fork(), store.fork()].map(|mut fork| {
-        fork.get_mut(2);
-        fork.take_fork_writes()
-    });
-    store.unshare();
-    assert!(!store.written_this_pass(2));
-    store.commit_writes(first);
-    assert!(store.written_this_pass(2), "a commit stamps what it writes");
-    assert!(
-        second.ids().any(|id| store.written_this_pass(id)),
-        "so the second turn's write of 2 meets a stamp"
     );
     let loaded: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
     for copy in [store.clone(), loaded] {
@@ -633,25 +403,10 @@ fn an_estimate_debit_wakes_its_object_and_keeps_its_stamp() {
     );
 }
 
-/// Sharing moves the columns without changing what the store holds: its
-/// saved form, and a fork's, are the ordinary store's before and after.
-#[test]
-fn a_share_and_unshare_leave_the_saved_form_as_it_was() {
-    let mut store = store_of([4, 9, 2]);
-    store.sleep_until(9, 30, 0);
-    store.owe_visit(9);
-    let saved = save(&store);
-    store.share();
-    assert_eq!(save(&store), saved);
-    assert_eq!(save(&store.fork()), saved);
-    store.unshare();
-    assert_eq!(save(&store), saved);
-}
-
 /// Hot SoA component columns stay aligned across insert, mutation, sleep
-/// wake, share/fork/commit, remove + compact, and snapshot wire round-trip.
+/// wake, remove + compact, and snapshot wire round-trip.
 #[test]
-fn hot_soa_columns_track_insert_compact_fork_and_wire_roundtrip() {
+fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     let mut store = store_of([1, 2, 3]);
     store.body_frame_counter_mut(1).unwrap().set_for_test(11);
     store.unit_firing_counter_mut(1).unwrap().set_for_test(5);
@@ -685,66 +440,42 @@ fn hot_soa_columns_track_insert_compact_fork_and_wire_roundtrip() {
     assert!(store.written_this_pass(2));
     assert!(store.sleeps_until(2).is_none());
 
-    // Fork writes isolate hot columns across focus switches, sleeping
-    // slots with owed visits, and dual entity+hot mutators until
-    // commit_writes merges them back.
+    // Mutating hot columns on a sleeping slot with owed visits settles them,
+    // and dual entity+hot mutators update both sides cleanly.
     store.sleep_until(3, 80, 1);
     store.owe_visit(3);
     store.owe_visit(3);
     let visits_before = store.get(3).unwrap().mission.ai_counter();
-    store.share();
-    let mut fork = store.fork();
-    fork.focus(3);
-    fork.body_frame_counter_mut(3).unwrap().set_for_test(33);
-    fork.last_fire_frame_mut(3).unwrap().set_for_test(333);
-    fork.suspend_foot_occupation(3);
-    fork.lift_by_ion_blast(3, -6);
-    fork.flashing_mut(3).unwrap().start(11);
-    assert!(fork.sleeps_until(3).is_none());
-    assert_eq!(fork.owed_visits(3), 0);
-    assert_eq!(fork.get(3).unwrap().mission.ai_counter(), visits_before + 2);
-    fork.focus(1);
-    assert_eq!(fork.body_frame_counter(3).unwrap().get(), 33);
-    assert!(!fork.foot_occupation_enabled(3));
-    assert_eq!(fork.ion_blast_lift_pixels(3), -6);
-    assert_eq!(fork.flashing(3).unwrap().frames(), 11);
-    assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
-    assert!(store.foot_occupation_enabled(3));
-    assert_eq!(store.ion_blast_lift_pixels(3), 0);
-    assert_eq!(store.flashing(3).unwrap().frames(), 0);
-    assert_eq!(store.owed_visits(3), 2);
+    store.focus(3);
+    store.body_frame_counter_mut(3).unwrap().set_for_test(33);
+    store.last_fire_frame_mut(3).unwrap().set_for_test(333);
+    store.suspend_foot_occupation(3);
+    store.lift_by_ion_blast(3, -6);
+    store.flashing_mut(3).unwrap().start(11);
+    assert!(store.sleeps_until(3).is_none());
+    assert_eq!(store.owed_visits(3), 0);
+    assert_eq!(
+        store.get(3).unwrap().mission.ai_counter(),
+        visits_before + 2
+    );
+    store.focus(1);
     {
-        let (entity, cash) = fork.get_mut_with_produce_cash(1).unwrap();
+        let (entity, cash) = store.get_mut_with_produce_cash(1).unwrap();
         entity.position.set_rx_for_test(19);
         cash.arm_for_test(25, 45);
     }
     {
-        let (entity, flashing) = fork.get_mut_with_flashing(1).unwrap();
+        let (entity, flashing) = store.get_mut_with_flashing(1).unwrap();
         entity.set_emp_remaining_for_test(42);
         entity.begin_bomb_fall();
         entity.retain_behind_anim(777);
         flashing.start(5);
     }
     {
-        let (_, scan) = fork.get_mut_with_passive_scan(3).unwrap();
+        let (_, scan) = store.get_mut_with_passive_scan(3).unwrap();
         scan.arm_timer(30, 15);
     }
-    // A sibling fork that performs a hot write then a structural write
-    // (`materialise`) preserves the hot write locally without leaking it.
-    let mut structural_fork = store.fork();
-    structural_fork
-        .body_frame_counter_mut(3)
-        .unwrap()
-        .set_for_test(77);
-    structural_fork.insert(make_entity(99));
-    assert_eq!(structural_fork.body_frame_counter(3).unwrap().get(), 77);
-    assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
-    drop(structural_fork);
 
-    let writes = fork.take_fork_writes();
-    drop(fork);
-    store.unshare();
-    store.commit_writes(writes);
     assert_eq!(store.body_frame_counter(3).unwrap().get(), 33);
     assert_eq!(store.last_fire_frame(3).unwrap().frame(), 333);
     assert!(!store.foot_occupation_enabled(3));
@@ -754,12 +485,6 @@ fn hot_soa_columns_track_insert_compact_fork_and_wire_roundtrip() {
     assert_eq!(store.get(1).unwrap().emp_remaining(), 42);
     assert!(store.get(1).unwrap().was_dropped_as_bomb());
     assert_eq!(store.get(1).unwrap().behind_anim(), Some(777));
-    assert!(store.sleeps_until(3).is_none());
-    assert_eq!(store.owed_visits(3), 0);
-    assert_eq!(
-        store.get(3).unwrap().mission.ai_counter(),
-        visits_before + 2
-    );
     assert_eq!(store.get(1).unwrap().position.rx(), 19);
     assert_eq!(store.produce_cash(1).unwrap().timer().start_frame(), 25);
     assert_eq!(store.passive_scan(3).unwrap().timer().start_frame(), 30);
@@ -786,22 +511,72 @@ fn hot_soa_columns_track_insert_compact_fork_and_wire_roundtrip() {
 }
 
 #[test]
-fn direct_slot_methods_handle_fork_and_stale_compacted_slots() {
+fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     let mut store = EntityStore::new();
     for id in [10u64, 20, 30] {
         store.insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 5));
     }
-    let slot30_before = store.get_in_hot_slot(30).expect("slot 30").0;
+    let slot10 = store.slot_of(10).expect("slot 10");
+    let slot20_before = store.slot_of(20).expect("slot 20");
+    let slot30_before = store.slot_of(30).expect("slot 30");
+    assert!(store.is_live_slot(slot10));
+    assert_eq!(store.id_at_slot(slot30_before), Some(30));
+    assert_eq!(store.get_slot(slot30_before).unwrap().stable_id(), 30);
 
-    // Removing 10 and compacting shifts entity 20 and entity 30 to lower slot indices.
+    // Removing 10 immediately invalidates slot10 without touching slot30.
     store.remove(10);
-    store.compact();
-    let slot20 = store.get_in_hot_slot(20).expect("slot 20 compacted").0;
-    let slot30_after = store.get_in_hot_slot(30).expect("slot 30 compacted").0;
-    assert_ne!(slot30_before, slot30_after);
+    assert!(!store.is_live_slot(slot10));
+    assert_eq!(store.id_at_slot(slot10), None);
+    assert!(store.get_slot(slot10).is_none());
+    assert!(store.get_slot_mut(slot10).is_none());
+    assert!(store.is_live_slot(slot30_before));
 
-    // Stale slot for 30 still resolves safely via get_at_slot fallback, and
-    // mutating through the stale slot updates the compacted entity cleanly.
+    // Compacting shifts 20 -> index 0 and 30 -> index 1. All stale slots are
+    // rejected, including slot10 whose index (0) now holds entity 20!
+    store.compact();
+    let slot20_after = store.slot_of(20).expect("slot 20 compacted");
+    let slot30_after = store.slot_of(30).expect("slot 30 compacted");
+    assert_eq!(slot20_after.index(), 0);
+    assert_eq!(slot30_after.index(), 1);
+    assert_ne!(slot30_before, slot30_after);
+    assert!(
+        !store.is_live_slot(slot10),
+        "reused index 0 must not match removed 10"
+    );
+    assert!(
+        !store.is_live_slot(slot20_before),
+        "shifted index 1 now holds 30, not 20"
+    );
+    assert!(
+        !store.is_live_slot(slot30_before),
+        "compacted index 2 is out of bounds"
+    );
+
+    // Inserting 40 reuses index 2 (formerly 30's index): slot30_before must still
+    // be rejected by pure slot lookups, never aliasing entity 40.
+    store.insert(GameEntity::test_default(40, "MTNK", "Americans", 5, 5));
+    let slot40 = store.slot_of(40).expect("slot 40");
+    assert_eq!(slot40.index(), slot30_before.index());
+    assert_ne!(slot40.generation(), slot30_before.generation());
+    assert!(!store.is_live_slot(slot30_before));
+    assert!(store.get_slot(slot30_before).is_none());
+    assert!(store.get_slot_mut(slot30_before).is_none());
+    assert_eq!(store.get_slot(slot40).unwrap().stable_id(), 40);
+
+    // In-place replacement of the same stable_id at the same index allocates a
+    // fresh generation and invalidates the old handle.
+    let mut replacement = GameEntity::test_default(20, "MTNK", "Americans", 9, 9);
+    replacement.position.set_rx_for_test(99);
+    store.insert(replacement);
+    let slot20_replaced = store.slot_of(20).expect("slot 20 replaced");
+    assert_eq!(slot20_replaced.index(), slot20_after.index());
+    assert_ne!(slot20_replaced.generation(), slot20_after.generation());
+    assert!(!store.is_live_slot(slot20_after));
+    assert!(store.get_slot(slot20_after).is_none());
+    assert_eq!(store.get_slot(slot20_replaced).unwrap().position.rx(), 99);
+
+    // Direct-slot fallback helpers still resolve stale slot30_before safely by
+    // falling back to stable_id 30 (never mutating entity 40 at index 2).
     let (resolved_slot, entity) = store
         .get_at_slot(slot30_before, 30)
         .expect("stale slot resolves");
@@ -809,33 +584,69 @@ fn direct_slot_methods_handle_fork_and_stale_compacted_slots() {
     assert_eq!(entity.stable_id(), 30);
 
     store.count_mission_ai_visit_at_slot(slot30_before, 30);
-    assert_eq!(store.get(30).unwrap().mission.ai_counter(), 1);
+    assert_eq!(store.mission_ai_counter(30), Some(1));
+    assert_eq!(store.mission_ai_counter(40), Some(0));
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
+    assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
     store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true);
     assert!(store.is_quiet_at(slot30_after));
     assert!(store.is_steady_at(slot30_after));
     assert!(store.is_locomotor_resting_at(slot30_after));
+    assert!(!store.is_quiet_at(slot40));
 
-    // Direct-slot reads and writes on a forked store respect overlays and
-    // commit cleanly without mutating the shared base.
-    store.share();
-    let mut fork = store.fork();
-    let fork_slot = fork.get_in_hot_slot(20).expect("fork slot 20").0;
-    assert_eq!(fork_slot, slot20);
-    fork.count_mission_ai_visit_at_slot(fork_slot, 20);
-    fork.advance_turret_anim_frame_at_slot(fork_slot, 20);
-    assert_eq!(fork.get(20).unwrap().mission.ai_counter(), 1);
-    assert_eq!(fork.turret_anim_frame_at(fork_slot).frame(), 1);
-    assert_eq!(store.get(20).unwrap().mission.ai_counter(), 0);
-    assert_eq!(store.turret_anim_frame_at(slot20).frame(), 0);
+    // Mutable access via pure slot updates the live entity and notes touch logs.
+    store
+        .get_slot_mut(slot40)
+        .unwrap()
+        .position
+        .set_rx_for_test(44);
+    assert_eq!(store.get(40).unwrap().position.rx(), 44);
+    assert!(!store.is_quiet_at(slot40));
 
-    let writes = fork.take_fork_writes();
-    drop(fork);
-    store.unshare();
-    store.commit_writes(writes);
-    assert_eq!(store.get(20).unwrap().mission.ai_counter(), 1);
-    assert_eq!(store.turret_anim_frame_at(slot20).frame(), 1);
+    // Re-inserting a removed id into its uncompacted tombstone assigns a fresh
+    // generation so the pre-removal handle stays invalid.
+    store.remove(30);
+    assert!(!store.is_live_slot(slot30_after));
+    store.insert(GameEntity::test_default(30, "MTNK", "Americans", 7, 7));
+    let slot30_reborn = store.slot_of(30).expect("slot 30 reborn");
+    assert_eq!(slot30_reborn.index(), slot30_after.index());
+    assert_ne!(slot30_reborn.generation(), slot30_after.generation());
+    assert!(!store.is_live_slot(slot30_after));
+    assert!(store.get_slot(slot30_after).is_none());
+    assert_eq!(store.get_slot(slot30_reborn).unwrap().stable_id(), 30);
+
+    // Out-of-order insertion below existing ids shifts higher slots right and
+    // invalidates their pre-shift handles while keeping lower slots valid.
+    let slot20_before_shift = store.slot_of(20).expect("slot 20 before shift");
+    let slot40_before_shift = store.slot_of(40).expect("slot 40 before shift");
+    store.insert(GameEntity::test_default(25, "MTNK", "Americans", 8, 8));
+    let slot25 = store.slot_of(25).expect("slot 25");
+    let slot40_after_shift = store.slot_of(40).expect("slot 40 after shift");
+    assert!(store.is_live_slot(slot20_before_shift));
+    assert!(!store.is_live_slot(slot40_before_shift));
+    assert_eq!(slot40_after_shift.index(), slot40_before_shift.index() + 1);
+    assert_eq!(store.get_slot(slot25).unwrap().stable_id(), 25);
+    assert_eq!(store.get_slot(slot40_after_shift).unwrap().stable_id(), 40);
+
+    // `focus_slot` and `focused_slot` stay in sync across stale handles,
+    // replacement, removal, and compaction.
+    store.focus_slot(slot40_before_shift, 40);
+    assert_eq!(store.focused_slot(40), Some(slot40_after_shift));
+    store.focus_slot(slot25, 25);
+    assert_eq!(store.focused_slot(25), Some(slot25));
+    store.insert(GameEntity::test_default(25, "MTNK", "Americans", 9, 9));
+    let slot25_replaced = store.focused_slot(25).expect("focused replaced 25");
+    assert_ne!(slot25_replaced, slot25);
+    store.remove(25);
+    assert_eq!(store.focused_slot(25), None);
+
+    // `Clone` and `Deserialize` both yield valid generational handles.
+    let cloned = store.clone();
+    assert_eq!(cloned.get_slot(slot40_after_shift).unwrap().stable_id(), 40);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
+    let restored40 = restored.slot_of(40).expect("restored 40");
+    assert_eq!(restored.get_slot(restored40).unwrap().stable_id(), 40);
 }
 
 /// A touch log names each handed-out id once until its reader takes it,
@@ -946,7 +757,10 @@ fn warming_by_slot_reads_and_wakes_nothing() {
     let left = [2, 5, 8];
     let before = (reads(&store, &left), save(&store));
     let counts = (store.hand_outs(), store.lookups());
-    warm_all(&store, &[slots[1], EntitySlot::from_raw(u32::MAX)]);
+    warm_all(
+        &store,
+        &[slots[1], EntitySlot::new(u32::MAX, NonZeroU32::MIN)],
+    );
     assert_eq!((store.hand_outs(), store.lookups()), counts);
     assert_eq!((reads(&store, &left), save(&store)), before);
     assert_eq!(logged(&mut store), <[BTreeSet<u64>; 3]>::default());
@@ -992,4 +806,147 @@ fn counting_a_visit_and_ticking_its_stage_at_once_matches_the_two_calls() {
         );
         assert_eq!(logged(&mut once), logged(&mut apart), "stage {stage:?}");
     }
+}
+
+#[test]
+fn slot_hint_helpers_validate_removal_replacement_shift_and_compaction() {
+    let mut store = EntityStore::new();
+    for id in [10u64, 20, 30] {
+        let entity = GameEntity::test_default(id, "MTNK", "Americans", id as u16, 0);
+        store.insert(entity);
+    }
+    let s20 = store.slot_of(20).unwrap();
+    let owner20 = store.owner_of(20).unwrap();
+
+    // Valid hint hits directly without id-index hashing.
+    assert_eq!(store.resolve_slot(Some(s20), 20), Some(s20));
+    assert_eq!(store.owner_with_slot_hint(Some(s20), 20), Some(owner20));
+    assert_eq!(
+        store
+            .get_with_slot_hint(Some(s20), 20)
+            .map(|(s, e)| (s, e.stable_id())),
+        Some((s20, 20))
+    );
+    // `None` hint falls back cleanly.
+    assert_eq!(store.resolve_slot(None, 20), Some(s20));
+    assert_eq!(store.owner_with_slot_hint(None, 20), Some(owner20));
+
+    // Mid-insert of a lower stable_id shifts slot indices: stale hint falls back
+    // to the new slot instead of aliasing the entity that moved into `s20.index()`.
+    store.insert(GameEntity::test_default(5, "MTNK", "Soviets", 5, 0));
+    let s20_shifted = store.slot_of(20).unwrap();
+    assert_ne!(s20_shifted, s20);
+    assert_eq!(store.resolve_slot(Some(s20), 20), Some(s20_shifted));
+    assert_eq!(store.owner_with_slot_hint(Some(s20), 20), Some(owner20));
+    assert_eq!(
+        store
+            .get_with_slot_hint(Some(s20), 20)
+            .map(|(s, e)| (s, e.stable_id())),
+        Some((s20_shifted, 20))
+    );
+
+    // Same-id replacement bumps generation: old hint resolves to new generation.
+    store.insert(GameEntity::test_default(20, "HTNK", "Libya", 20, 0));
+    let s20_replaced = store.slot_of(20).unwrap();
+    let new_owner20 = store.owner_of(20).unwrap();
+    assert_ne!(s20_replaced, s20_shifted);
+    assert_eq!(
+        store.resolve_slot(Some(s20_shifted), 20),
+        Some(s20_replaced)
+    );
+    assert_eq!(
+        store.owner_with_slot_hint(Some(s20_shifted), 20),
+        Some(new_owner20)
+    );
+
+    // Compaction shifts remaining slots: old hint for surviving entity 30 falls
+    // back to its compacted slot, and removed entity 20 returns `None`.
+    let s30_before = store.slot_of(30).unwrap();
+    assert!(store.remove(5).is_some());
+    assert!(store.remove(10).is_some());
+    assert!(store.remove(20).is_some());
+    store.compact();
+    let s30_after = store.slot_of(30).unwrap();
+    assert_ne!(s30_after.index(), s30_before.index());
+    assert_eq!(store.resolve_slot(Some(s20_replaced), 20), None);
+    assert_eq!(store.owner_with_slot_hint(Some(s20_replaced), 20), None);
+    assert!(store.get_with_slot_hint(Some(s20_replaced), 20).is_none());
+    assert_eq!(store.resolve_slot(Some(s30_before), 30), Some(s30_after));
+    assert_eq!(
+        store
+            .get_with_slot_hint(Some(s30_before), 30)
+            .map(|(s, e)| (s, e.stable_id())),
+        Some((s30_after, 30))
+    );
+}
+
+#[test]
+fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
+    let mut store = store_of([10, 20, 30]);
+    store.restart_native_stage(20, 4, 12, 3);
+    let s20 = store.slot_of(20).unwrap();
+    let hand_outs_before = store.hand_outs();
+
+    // Pure dense steady commit increments owed visits and ticks stage without
+    // handing out or waking the cold GameEntity.
+    store.count_visit_and_tick_stage_at_slot(s20, 20, Some(15));
+    store.count_visit_and_tick_stage_at_slot(s20, 20, Some(18));
+    assert_eq!(store.hand_outs(), hand_outs_before);
+    assert_eq!(store.mission_ai_counter(20), Some(2));
+    assert_eq!(store.get(20).unwrap().mission.ai_counter(), 0);
+    assert_eq!(store.stage(20).unwrap().value(), 6);
+
+    // Reverting one visit decrements owed cleanly before any cold wake.
+    store.unowe_visit(20);
+    assert_eq!(store.mission_ai_counter(20), Some(1));
+
+    // Serialization preserves both the dense stage and settled ai_counter.
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.stage(20), store.stage(20));
+    assert_eq!(restored.mission_ai_counter(20), Some(1));
+    assert_eq!(restored.get(20).unwrap().mission.ai_counter(), 1);
+
+    // Compaction keeps the dense stage aligned with the shifted slot.
+    store.remove(10);
+    store.compact();
+    let s20_after = store.slot_of(20).unwrap();
+    assert_ne!(s20_after.index(), s20.index());
+    assert_eq!(store.stage_at(s20_after).value(), 6);
+
+    // Waking via get_mut settles awake owed visits into GameEntity::mission.
+    let entity = store.get_mut(20).unwrap();
+    assert_eq!(entity.mission.ai_counter(), 1);
+    assert_eq!(store.mission_ai_counter(20), Some(1));
+
+    // Direct-slot estimated health recovery works with valid and stale slots.
+    store.debit_estimated_health(20, 25);
+    assert_eq!(store.estimated_health(20).unwrap().get(), 75);
+    let moved = store.apply_estimated_health_recover_at_slot(s20, 20, 100, 4);
+    assert!(moved);
+    assert!(store.estimated_health(20).unwrap().get() > 75);
+
+    // Accumulate awake owed visits, enter sleep, accrue sleeping owed visits,
+    // then wake via a wake_marks_only hot mutator: sleep/fit marks clear while
+    // total owed visits survive untouched until a cold wake settles them.
+    let s30 = store.slot_of(30).unwrap();
+    store.count_visit_and_tick_stage_at_slot(s30, 30, None);
+    store.fit_to_sleep(30, 50);
+    assert_eq!(store.cell(30).unwrap().fit_until, 51);
+    store.sleep_until(30, 100, 7);
+    store.owe_visit(30);
+    store.owe_visit(30);
+    assert_eq!(store.sleeps_until_at(s30), Some((100, 7)));
+    assert_eq!(store.mission_ai_counter(30), Some(3));
+    store.tick_native_stage_at_slot(s30, 30, 10);
+    assert_eq!(store.sleeps_until_at(s30), None);
+    assert_eq!(store.cell(30).unwrap().fit_until, 0);
+    assert_eq!(store.mission_ai_counter(30), Some(3));
+    assert_eq!(store.get(30).unwrap().mission.ai_counter(), 0);
+    // While awake (wake_at == 0), fit_until is preserved when a cold wake
+    // settles owed visits.
+    store.fit_to_sleep(30, 120);
+    let entity30 = store.get_mut(30).unwrap();
+    assert_eq!(entity30.mission.ai_counter(), 3);
+    assert_eq!(store.cell(30).unwrap().fit_until, 121);
 }

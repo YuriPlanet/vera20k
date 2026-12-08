@@ -638,16 +638,20 @@ pub(crate) fn foot_place_down(
     else {
         return;
     };
-    let (sub_cell, insertion) = {
-        let entity = substrate.entities.get(id).expect("placed Foot");
+    let (slot, sub_cell, insertion) = {
+        let (slot, entity) = substrate
+            .entities
+            .get_in_hot_slot(id)
+            .expect("placed Foot");
         (
+            Some(slot),
             entity.sub_cell(),
             CellListInsertion::from_category(entity.category()),
         )
     };
     substrate
         .occupancy
-        .add(cell.0, cell.1, id, layer, sub_cell, insertion);
+        .add_with_slot(cell.0, cell.1, id, slot, layer, sub_cell, insertion);
     leave_player_discovery(
         object_placement_scope_depth,
         &mut substrate.entities,
