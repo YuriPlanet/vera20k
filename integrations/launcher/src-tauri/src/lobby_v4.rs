@@ -1462,7 +1462,10 @@ impl LobbyManager {
             .and_then(|v| v.as_str())
             .unwrap_or("Live Match");
 
-        let staged_map_path = if source_sha.len() == 64 {
+        let watch_opts = watch_ev.get("options").unwrap_or(&Value::Null);
+        let staged_map_path = if official_scenario_override(watch_opts, &None).is_none()
+            && source_sha.len() == 64
+        {
             match self
                 .ensure_match_map_downloaded(
                     &base,
@@ -1482,16 +1485,7 @@ impl LobbyManager {
             None
         };
 
-        let scenario_override = if staged_map_path.is_none() && is_official_map {
-            watch_ev
-                .get("options")
-                .and_then(|o| o.get("launch"))
-                .and_then(|l| l.get("selected_map_file"))
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-        } else {
-            None
-        };
+        let scenario_override = official_scenario_override(watch_opts, &staged_map_path);
 
         let room_json = launch_room_json(watch_ev, &Value::Null);
         if let Some(room_json) = &room_json {
@@ -1763,18 +1757,27 @@ impl LobbyManager {
             None => None,
         };
         let path = Path::new(map_path);
-        if !path.is_file() {
-            return Err(format!("Map file not found: {map_path}"));
-        }
-        let bytes = fs::read(path).map_err(|e| format!("Failed to read map: {e}"))?;
-        let byte_length = bytes.len() as u64;
-        let file_sha256 = hex::encode(Sha256::digest(&bytes));
-        let map_digest = map_digest_entry(&bytes);
-        let map_file_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("custom.map")
-            .to_string();
+        let (mut byte_length, file_sha256, map_digest, map_file_name) =
+            if is_bare_logical_map_name(map_path) {
+                // Retail MIX/MMX/YRO maps (e.g. `XMP03T4.MAP`, `BayOPigs.mmx`) are always passed
+                // as bare logical names so `vera20k --probe --map <name>` resolves them from the
+                // retail directory and MIX archives without colliding with CWD files or running
+                // INI digest parsing on raw binary `.mmx`/`.yro` container bytes.
+                (0u64, String::new(), String::new(), map_path.to_string())
+            } else if path.is_file() {
+                let bytes = fs::read(path).map_err(|e| format!("Failed to read map: {e}"))?;
+                let byte_length = bytes.len() as u64;
+                let file_sha256 = hex::encode(Sha256::digest(&bytes));
+                let map_digest = map_digest_entry(&bytes);
+                let map_file_name = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("custom.map")
+                    .to_string();
+                (byte_length, file_sha256, map_digest, map_file_name)
+            } else {
+                return Err(format!("Map file not found: {map_path}"));
+            };
 
         let bin_owned = vera_bin.to_string();
         let ra2_owned = ra2_dir.map(String::from);
@@ -1824,12 +1827,21 @@ impl LobbyManager {
             }
         }
         let map_obj = probe.get("map");
+        if byte_length == 0 {
+            byte_length = map_obj
+                .and_then(|m| m.get("byte_length"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+        }
         let source_sha256 = map_obj
             .and_then(|m| m.get("source_sha256"))
             .and_then(|v| v.as_str())
             .filter(|s| s.len() == 64)
             .unwrap_or(&file_sha256)
             .to_ascii_lowercase();
+        if source_sha256.len() != 64 {
+            return Err(format!("Map not found in retail archives: {map_path}"));
+        }
         let effective_digest = map_obj
             .and_then(|m| m.get("effective_digest"))
             .and_then(|v| v.as_str())
@@ -2089,7 +2101,11 @@ impl LobbyManager {
             .filter(|p| !p.trim().is_empty() && Path::new(p).is_file())
             .map(String::from);
 
-        if staged_map_path.is_none() && expected_sha.len() == 64 && !match_id.is_empty() {
+        if staged_map_path.is_none()
+            && official_scenario_override(host_options, &staged_map_path).is_none()
+            && expected_sha.len() == 64
+            && !match_id.is_empty()
+        {
             if let Ok(dl) = self
                 .ensure_match_map_downloaded(
                     &base,
@@ -2105,12 +2121,13 @@ impl LobbyManager {
             }
         }
 
+        let scenario_override = official_scenario_override(host_options, &staged_map_path);
         let room_json = launch_room_json(game_started, host_options);
         let room = RelayRoomKeys {
             room: room_json.is_some(),
             cursor: self.session_cursor().await,
         };
-        let spawn_ini = build_player_relay_spawn_ini_with_resume(
+        let spawn_ini = build_player_relay_spawn_ini_with_resume_and_scenario(
             game_started,
             host_options,
             &player_id,
@@ -2118,6 +2135,7 @@ impl LobbyManager {
             &base,
             &token,
             None,
+            scenario_override,
             room,
         )?;
         let label = format!("Online: {display_name}");
@@ -2229,7 +2247,10 @@ impl LobbyManager {
         let mut staged_map_path = map_path
             .filter(|p| !p.trim().is_empty() && Path::new(p).is_file())
             .map(String::from);
-        if staged_map_path.is_none() && expected_sha.len() == 64 {
+        if staged_map_path.is_none()
+            && official_scenario_override(host_options, &staged_map_path).is_none()
+            && expected_sha.len() == 64
+        {
             if let Ok(dl) = self
                 .ensure_match_map_downloaded(
                     &base,
@@ -2245,6 +2266,7 @@ impl LobbyManager {
             }
         }
 
+        let scenario_override = official_scenario_override(host_options, &staged_map_path);
         let resume_cfg = RelayResumeConfig {
             pings: pings.to_vec(),
             cursor: resume_cursor,
@@ -2255,7 +2277,7 @@ impl LobbyManager {
             room: room_json.is_some(),
             cursor: None,
         };
-        let spawn_ini = build_player_relay_spawn_ini_with_resume(
+        let spawn_ini = build_player_relay_spawn_ini_with_resume_and_scenario(
             &patched_start,
             host_options,
             &player_id,
@@ -2263,6 +2285,7 @@ impl LobbyManager {
             &base,
             &token,
             Some(&resume_cfg),
+            scenario_override,
             room,
         )?;
         let label = format!("Reconnect: {display_name}");
@@ -3348,6 +3371,56 @@ pub fn build_player_relay_spawn_ini(
     )
 }
 
+fn is_windows_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    let upper = stem.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON" | "CONIN$" | "CONOUT$" | "PRN" | "AUX" | "NUL"
+    ) {
+        return true;
+    }
+    let bytes = upper.as_bytes();
+    bytes.len() == 4
+        && (bytes.starts_with(b"COM") || bytes.starts_with(b"LPT"))
+        && bytes[3].is_ascii_digit()
+}
+
+fn is_bare_logical_map_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed == name
+        && !trimmed.chars().any(|c| c.is_control())
+        && !trimmed.contains(['/', '\\', ':'])
+        && trimmed != "."
+        && trimmed != ".."
+        && !trimmed.eq_ignore_ascii_case("spawnmap.ini")
+        && !is_windows_reserved_device_name(trimmed)
+}
+
+fn official_scenario_override<'a>(
+    host_options: &'a Value,
+    staged_map_path: &Option<String>,
+) -> Option<&'a str> {
+    if staged_map_path.is_some() {
+        return None;
+    }
+    let is_official_map = host_options
+        .get("map_metadata")
+        .and_then(|m| m.get("official"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !is_official_map {
+        return None;
+    }
+    host_options
+        .get("launch")
+        .and_then(|l| l.get("selected_map_file"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| is_bare_logical_map_name(s))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build_player_relay_spawn_ini_with_resume(
     game_started: &Value,
@@ -3359,6 +3432,31 @@ pub fn build_player_relay_spawn_ini_with_resume(
     resume: Option<&RelayResumeConfig>,
     room: RelayRoomKeys,
 ) -> Result<String, String> {
+    build_player_relay_spawn_ini_with_resume_and_scenario(
+        game_started,
+        host_options,
+        local_player_id,
+        local_nickname,
+        service_url,
+        token,
+        resume,
+        None,
+        room,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_player_relay_spawn_ini_with_resume_and_scenario(
+    game_started: &Value,
+    host_options: &Value,
+    local_player_id: &str,
+    local_nickname: &str,
+    service_url: &str,
+    token: &str,
+    resume: Option<&RelayResumeConfig>,
+    scenario_override: Option<&str>,
+    room: RelayRoomKeys,
+) -> Result<String, String> {
     build_relay_spawn_ini_inner(
         game_started,
         host_options,
@@ -3368,7 +3466,7 @@ pub fn build_player_relay_spawn_ini_with_resume(
         token,
         false,
         resume,
-        None,
+        scenario_override,
         room,
     )
 }
@@ -3655,6 +3753,20 @@ fn build_relay_spawn_ini_inner(
                 .unwrap_or(true)
         )
     ));
+    if let Some(limit) = opts
+        .get("upgrade_crate_limit")
+        .and_then(|v| v.as_u64())
+        .filter(|&v| (2..=1024).contains(&v))
+    {
+        lines.push(format!("UpgradeCrateLimit={limit}"));
+    }
+    if opts
+        .get("extra_upgrade_crates")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        lines.push("ExtraUpgradeCrates=Yes".to_string());
+    }
     if !opponents.is_empty() {
         lines.push(format!("AIPlayers={}", opponents.len()));
     }
@@ -4677,5 +4789,83 @@ mod tests {
         assert!(build_delete_account_body("Halvor", Some("p"), Some("123456")).is_err());
         assert!(build_delete_account_body("Halvor", None, Some("   ")).is_err());
         assert!(build_delete_account_body("Halvor", None, None).is_err());
+    }
+
+    #[test]
+    fn official_retail_map_scenario_and_crate_options_write_to_relay_spawn_ini() {
+        assert!(is_bare_logical_map_name("HECK.MAP"));
+        assert!(is_bare_logical_map_name("BAYOFPG.MAP"));
+        assert!(is_bare_logical_map_name("BayOPigs.mmx"));
+        for bad in [
+            "",
+            " ",
+            "../HECK.MAP",
+            "dir/HECK.MAP",
+            "dir\\HECK.MAP",
+            "\\\\attacker\\share\\HECK.MAP",
+            "C:HECK.MAP",
+            "..",
+            ".",
+            "spawnmap.ini",
+            "SPAWNMAP.INI",
+            "CON",
+            "nul.map",
+            "COM1",
+            "LPT9.map",
+            "bad\x07name.map",
+        ] {
+            assert!(!is_bare_logical_map_name(bad), "expected false for {bad:?}");
+        }
+
+        let (gs, mut opts) = two_player_match(77);
+        opts["map_metadata"] = json!({ "official": true, "display_name": "Heck Freezes Over" });
+        opts["launch"]["selected_map_file"] = json!("HECK.MAP");
+        opts["launch"]["options"]["upgrade_crate_limit"] = json!(16);
+        opts["launch"]["options"]["extra_upgrade_crates"] = json!(true);
+
+        assert_eq!(official_scenario_override(&opts, &None), Some("HECK.MAP"));
+        assert_eq!(
+            official_scenario_override(&opts, &Some("/tmp/HECK.MAP".to_string())),
+            None
+        );
+
+        let mut unofficial = opts.clone();
+        unofficial["map_metadata"]["official"] = json!(false);
+        assert_eq!(official_scenario_override(&unofficial, &None), None);
+
+        let ini = build_player_relay_spawn_ini_with_resume_and_scenario(
+            &gs,
+            &opts,
+            "p0",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            None,
+            official_scenario_override(&opts, &None),
+            RelayRoomKeys {
+                room: true,
+                cursor: Some(12),
+            },
+        )
+        .unwrap();
+        assert!(ini.contains("Scenario=HECK.MAP\n"));
+        assert!(ini.contains("UpgradeCrateLimit=16\n"));
+        assert!(ini.contains("ExtraUpgradeCrates=Yes\n"));
+
+        let (gs2, opts2) = two_player_match(88);
+        let default_ini = build_player_relay_spawn_ini_with_resume(
+            &gs2,
+            &opts2,
+            "p0",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            None,
+            RelayRoomKeys::default(),
+        )
+        .unwrap();
+        assert!(default_ini.contains("Scenario=spawnmap.ini\n"));
+        assert!(!default_ini.contains("UpgradeCrateLimit="));
+        assert!(!default_ini.contains("ExtraUpgradeCrates="));
     }
 }

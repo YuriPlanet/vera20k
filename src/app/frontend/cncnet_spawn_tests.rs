@@ -524,3 +524,142 @@ fn a_room_file_seats_the_rooms_people() {
         .collect();
     assert_eq!(order, [2, 5, 8]);
 }
+
+#[test]
+fn a_classic_ra2_room_file_sets_ra2_edition_and_stock_ra2_mode() {
+    use crate::map::source::test_support::TestDirectory;
+    let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tests/fixtures/lobby/official_ruleset.json",
+    ))
+    .unwrap();
+    let example: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/map_observation.command-bar.example.json",
+    ))
+    .unwrap();
+    let mut pin = fixture["pin"].clone();
+    pin["version"] = "ra2-1.006-v1".into();
+    pin["files"][0]["name"] = "rules.ini".into();
+    pin["files"][1]["name"] = "art.ini".into();
+    pin["files"][2]["name"] = "ai.ini".into();
+    pin["files"][3]["name"] = "mpbattle.ini".into();
+
+    let mut launch = example["launch"].clone();
+    let person = |name: &str, row: u8, color: u8| {
+        let mut human = example["launch"]["humans"][0].clone();
+        human["name"] = name.into();
+        human["raw_slot_index"] = row.into();
+        human["slot"]["color_index"] = color.into();
+        human["slot"]["start_position"] = "Auto".into();
+        human
+    };
+    launch["humans"] = serde_json::json!([person("P0", 0, 0), person("P1", 1, 2)]);
+    launch["opponents"][0]["raw_slot_index"] = 2.into();
+    launch["mode"]["override_file"] = "MPBattle.ini".into();
+    let room = serde_json::json!({
+        "official_ruleset": pin,
+        "revision": 1,
+        "options": {"launch": launch},
+    });
+    let directory = TestDirectory::new("spawn-room-ra2");
+    directory.write("room.json", room.to_string().as_bytes());
+    directory.write("spawnmap.ini", b"[Basic]\nName=Test\n");
+    let text = network_spawn(2, 1, &relay_section(1, 0b11)).replacen(
+        "[Relay]\n",
+        "[Relay]\nRoom=room.json\n",
+        1,
+    );
+    directory.write("spawn.ini", text.as_bytes());
+
+    let request = SpawnRequest::read(&directory.path().join("spawn.ini")).unwrap();
+    assert_eq!(request.room_ra2_mode(), Some(true));
+    let SpawnGame::Network(network) = request.game else {
+        panic!("network spawn")
+    };
+    assert_eq!(network.session.mode.override_file, "MPBattle.ini");
+
+    // Classic RA2 FreeForAll (GameMode=2, MPFreeForAll.ini) allows alliances/teams.
+    let mut ffa_pin = fixture["pin"].clone();
+    ffa_pin["version"] = "ra2-1.006-v1".into();
+    ffa_pin["files"][0]["name"] = "rules.ini".into();
+    ffa_pin["files"][1]["name"] = "art.ini".into();
+    ffa_pin["files"][2]["name"] = "ai.ini".into();
+    ffa_pin["files"][3]["name"] = "mpfreeforall.ini".into();
+    let mut ffa_launch = launch.clone();
+    ffa_launch["mode"]["id"] = 2.into();
+    ffa_launch["mode"]["class"] = "FreeForAll".into();
+    ffa_launch["mode"]["override_file"] = "MPFreeForAll.ini".into();
+    ffa_launch["mode"]["allies_allowed"] = true.into();
+    let ffa_room = serde_json::json!({
+        "official_ruleset": ffa_pin,
+        "revision": 2,
+        "options": {"launch": ffa_launch},
+    });
+    directory.write("room-ffa.json", ffa_room.to_string().as_bytes());
+    let ffa_text = format!(
+        "{}[HouseTeams]\nMulti1=0\nMulti2=1\n",
+        network_spawn(2, 1, &relay_section(1, 0b11))
+            .replacen("[Settings]\n", "[Settings]\nGameMode=2\n", 1)
+            .replacen("[Relay]\n", "[Relay]\nRoom=room-ffa.json\n", 1)
+    );
+    directory.write("spawn-ffa.ini", ffa_text.as_bytes());
+    let ffa_request = SpawnRequest::read(&directory.path().join("spawn-ffa.ini")).unwrap();
+    assert_eq!(ffa_request.room_ra2_mode(), Some(true));
+    let SpawnGame::Network(ffa_net) = ffa_request.game else {
+        panic!("network spawn")
+    };
+    assert_eq!(ffa_net.session.mode.override_file, "MPFreeForAll.ini");
+}
+
+#[test]
+fn a_room_file_allows_bare_retail_map_name_without_staged_file() {
+    use crate::map::source::test_support::TestDirectory;
+    let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tests/fixtures/lobby/official_ruleset.json",
+    ))
+    .unwrap();
+    let example: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/map_observation.command-bar.example.json",
+    ))
+    .unwrap();
+    let mut launch = example["launch"].clone();
+    let person = |name: &str, row: u8, color: u8| {
+        let mut human = example["launch"]["humans"][0].clone();
+        human["name"] = name.into();
+        human["raw_slot_index"] = row.into();
+        human["slot"]["color_index"] = color.into();
+        human["slot"]["start_position"] = "Auto".into();
+        human
+    };
+    launch["humans"] = serde_json::json!([person("P0", 0, 0), person("P1", 1, 2)]);
+    launch["opponents"][0]["raw_slot_index"] = 2.into();
+    launch["selected_map_file"] = "HECK.MAP".into();
+    let room = serde_json::json!({
+        "official_ruleset": fixture["pin"],
+        "revision": 1,
+        "options": {"launch": launch},
+    });
+    let directory = TestDirectory::new("spawn-room-retail-map");
+    directory.write("room.json", room.to_string().as_bytes());
+    // Intentionally do NOT stage HECK.MAP beside spawn.ini.
+    let text = network_spawn(2, 1, &relay_section(1, 0b11))
+        .replacen("[Settings]\n", "[Settings]\nScenario=HECK.MAP\n", 1)
+        .replacen("[Relay]\n", "[Relay]\nRoom=room.json\n", 1);
+    directory.write("spawn.ini", text.as_bytes());
+
+    let request = SpawnRequest::read(&directory.path().join("spawn.ini")).unwrap();
+    assert_eq!(request.room_ra2_mode(), Some(false));
+    let SpawnGame::Network(network) = request.game else {
+        panic!("network spawn")
+    };
+    assert_eq!(network.session.selected_map_file.as_deref(), Some("HECK.MAP"));
+
+    // A missing staged spawnmap.ini or an unrelated map name is still refused.
+    for bad in ["spawnmap.ini", "OTHER.MAP"] {
+        let bad_text = text.replacen("Scenario=HECK.MAP\n", &format!("Scenario={bad}\n"), 1);
+        directory.write("bad.ini", bad_text.as_bytes());
+        let err = SpawnRequest::read(&directory.path().join("bad.ini"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("client map not found"), "{bad}: {err}");
+    }
+}

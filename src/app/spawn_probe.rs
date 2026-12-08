@@ -801,18 +801,14 @@ pub(crate) fn run_desktop(
     // language file over retail strings.
     let profile = existing_profile(config.paths.settings_dir());
     init_probe_language(config.paths.settings_dir(), &profile, lang);
-    config.use_ra2_mode(profile.ra2_mode());
+    if let Some(room) = room.as_ref() {
+        config.force_ra2_mode(room.official_ruleset.is_ra2());
+    } else {
+        config.use_ra2_mode(profile.ra2_mode());
+    }
     let personal_rules = existing_personal_rules(&profile);
     let ares = ares.unwrap_or(profile.ares());
-    let map = map
-        .map(|path| {
-            ensure_file(path)?;
-            std::path::absolute(path)?
-                .to_str()
-                .map(str::to_owned)
-                .context("map path is not UTF-8")
-        })
-        .transpose()?;
+    let map = map.map(resolve_probe_map_arg).transpose()?;
     probe(
         &config,
         personal_rules,
@@ -829,13 +825,24 @@ pub(crate) fn run_desktop(
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn ensure_file(path: &Path) -> Result<()> {
-    anyhow::ensure!(
-        crate::util::file_system::is_file(path),
-        "map not found: {}",
-        path.display()
-    );
-    Ok(())
+fn resolve_probe_map_arg(path: &Path) -> Result<String> {
+    if crate::util::file_system::is_file(path) {
+        return std::path::absolute(path)?
+            .to_str()
+            .map(str::to_owned)
+            .context("map path is not UTF-8");
+    }
+    // A bare logical map name (e.g. a retail MIX map such as `XMP03T4.MAP`)
+    // resolves from the retail folder and MIX archives once assets open. Never
+    // fall back for `spawnmap.ini`, which is always a client-staged file.
+    if let Some(name) = path.to_str()
+        && !name.contains(['/', '\\'])
+        && !name.eq_ignore_ascii_case("spawnmap.ini")
+        && crate::map::source::is_logical_name(name)
+    {
+        return Ok(name.to_owned());
+    }
+    anyhow::bail!("map not found: {}", path.display());
 }
 
 /// Initialize the i18n catalog for a probe using an explicit `--lang` tag
@@ -1248,5 +1255,45 @@ mod tests {
         assert_eq!(csf.get("Name:Americans"), Some("America"));
 
         println!("VERA20K_PROBE_LANG_CHILD=done");
+    }
+
+    #[test]
+    fn resolve_probe_map_arg_keeps_loose_files_and_bare_retail_names() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("probe-map-arg");
+        let file = dir.path().join("custom.map");
+        dir.write("custom.map", b"[Basic]\nName=Custom\n");
+        let resolved = resolve_probe_map_arg(&file).unwrap();
+        assert!(resolved.ends_with("custom.map"), "{resolved}");
+
+        assert_eq!(
+            resolve_probe_map_arg(Path::new("HECK.MAP")).unwrap(),
+            "HECK.MAP"
+        );
+        assert_eq!(
+            resolve_probe_map_arg(Path::new("TN02T2.MAP")).unwrap(),
+            "TN02T2.MAP"
+        );
+
+        let missing_dir_path = dir.path().join("missing.map");
+        let err = resolve_probe_map_arg(&missing_dir_path)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("map not found"), "{err}");
+
+        for bad in [
+            "../escape.map",
+            "sub/HECK.MAP",
+            "C:HECK.MAP",
+            "spawnmap.ini",
+            "SPAWNMAP.INI",
+            "",
+        ] {
+            assert!(
+                resolve_probe_map_arg(Path::new(bad)).is_err(),
+                "expected refusal for {bad:?}"
+            );
+        }
     }
 }
