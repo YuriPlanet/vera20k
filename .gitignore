@@ -116,3 +116,4 @@ tools/vendor-eval/
 /android/local.properties
 /android/**/build/
 /android/vera-activity/src/main/jniLibs/
+/android/app/src/main/jniLibs/

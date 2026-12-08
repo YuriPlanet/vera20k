@@ -25,10 +25,10 @@ dependencies {
     // GameActivity extends AppCompatActivity, so the activity needs an AppCompat
     // theme and this library on the classpath.
     implementation("androidx.appcompat:appcompat:1.7.0")
-    // WOL sign-in uses the system credential provider; it needs no View, so it
-    // works on the GameActivity surface.
+    // WOL sign-in uses the system credential provider (Android 14+ OS service;
+    // AutofillOverlayView and Account.json cover older releases without pulling
+    // closed-source Play Services AARs into the GPLv3 APK).
     implementation("androidx.credentials:credentials:1.5.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
 }
 
 android {
