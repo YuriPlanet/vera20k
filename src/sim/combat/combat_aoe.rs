@@ -589,17 +589,20 @@ impl AoECollector {
             .get(origin.source_id)
             .and_then(|source| interner.object_type(source.type_ref(), rules))
             .is_some_and(|source_type| source_type.damage_self);
+        let allow_damage_on_self = rules.allow_damage_on_self_for(warhead);
         let ground_source_admitted = handles
             .is_some_and(|handles| handles.is_crush(origin.warhead_ref))
             || source_damage_self
-            || rules.allow_damage_on_self_for(warhead);
+            || allow_damage_on_self;
         // Retail's airborne phase admits the source unconditionally. Phobos
         // `MapClass_DamageArea_AirDamageSelfFix @ 0x00489416` applies the same
         // DamageSelf/AllowDamageOnSelf rule there (CrushWarhead does not).
-        #[cfg(feature = "phobos")]
-        let air_source_admitted = source_damage_self || rules.allow_damage_on_self_for(warhead);
-        #[cfg(not(feature = "phobos"))]
-        let air_source_admitted = true;
+        // The bug fix is part of Phobos, so it applies only while Phobos plays.
+        let air_source_admitted = if rules.phobos() {
+            source_damage_self || allow_damage_on_self
+        } else {
+            true
+        };
 
         let cell_spread = warhead.cell_spread_f64;
 
@@ -1221,9 +1224,10 @@ fn push_airborne_aoe_damage(
     rules: &RuleSet,
     interner: &StringInterner,
 ) {
-    // Phobos `MapClass_DamageArea_AirDamageSelfFix @ 0x00489416`: the airborne
-    // phase skips its own source unless DamageSelf or AllowDamageOnSelf admits
-    // it. A non-Phobos build keeps retail's unconditional admission.
+    // Phobos `MapClass_DamageArea_AirDamageSelfFix @ 0x00489416`: while Phobos
+    // plays, the airborne phase skips its own source unless DamageSelf or
+    // AllowDamageOnSelf admits it. A game with Phobos off keeps retail's
+    // unconditional admission.
     if entity_id == source_id && !source_self_admitted {
         return;
     }
@@ -1312,7 +1316,7 @@ fn push_entity_aoe_damage(
     // Apply_area_damage's selected ground/deck list excludes the source object
     // unless its type opts into DamageSelf, the warhead is Rules.CrushWarhead,
     // or Phobos AllowDamageOnSelf admits the firer. Airborne collection is a
-    // separate native phase and deliberately does not use this admission gate.
+    // separate native phase with its own `air_source_admitted` gate.
     if entity_id == source_id && !source_self_admitted {
         return;
     }
