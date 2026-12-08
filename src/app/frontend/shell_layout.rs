@@ -550,7 +550,9 @@ pub(crate) fn launcher_options_layout(
         LauncherOptionsLayout::new(width, height, category)
     };
     let battle = crate::app::App::match_zoom_geometry(platform, &renderer.gpu, options_profile);
-    layout.with_battle_frame((battle.src_width, battle.src_height))
+    layout
+        .with_battle_frame((battle.src_width, battle.src_height))
+        .with_screen_density(platform.window.scale_factor())
 }
 
 /// The width a page's art set is keyed on. A fitted page maps from the
