@@ -965,6 +965,30 @@ pub(crate) fn leave_player_discovery(
     );
 }
 
+/// Read-only check matching [`leave_player_discovery`]: returns `true` when
+/// placing `id` at `cell` triggers no player discovery updates.
+pub(crate) fn player_discovery_is_noop(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (u16, u16),
+) -> bool {
+    player_discovery_viewer(
+        entities,
+        session,
+        fog,
+        houses,
+        resolved_terrain,
+        id,
+        Some(cell),
+        None,
+    )
+    .is_none()
+}
+
 /// The viewer DiscoveredBy(PlayerPtr) discovers `id` for, with the other
 /// represented network maps it admits in the same call (none outside a
 /// network game), or `None` when no represented map is new to it or, in

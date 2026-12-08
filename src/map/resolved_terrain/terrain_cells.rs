@@ -48,6 +48,10 @@ impl TerrainCells {
         self.cells.is_empty()
     }
 
+    pub(super) fn writes(&self) -> u64 {
+        self.cells.writes()
+    }
+
     pub(super) fn get(&self, index: usize) -> Option<&ResolvedTerrainCell> {
         match &self.shadow {
             Some((shadowed, cell)) if *shadowed == index => Some(cell),

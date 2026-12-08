@@ -198,6 +198,8 @@ pub struct ChunkedVec<T> {
     changed: Vec<u64>,
     /// The chunk layout changed since the last sync (a push, a resize).
     reshaped: bool,
+    /// Monotonic write counter bumped on every mutable cell/layout access.
+    writes: u64,
     mark: SyncMark,
 }
 
@@ -208,8 +210,13 @@ impl<T: Clone> ChunkedVec<T> {
             len: 0,
             changed: Vec::new(),
             reshaped: true,
+            writes: 0,
             mark: SyncMark::new(),
         }
+    }
+
+    pub fn writes(&self) -> u64 {
+        self.writes
     }
 
     pub fn len(&self) -> usize {
@@ -226,6 +233,7 @@ impl<T: Clone> ChunkedVec<T> {
 
     #[inline]
     fn note(&mut self, chunk: usize) {
+        self.writes = self.writes.wrapping_add(1);
         let word = chunk / 64;
         if word >= self.changed.len() {
             self.changed.resize(word + 1, 0);
@@ -234,6 +242,7 @@ impl<T: Clone> ChunkedVec<T> {
     }
 
     fn note_all(&mut self) {
+        self.writes = self.writes.wrapping_add(1);
         self.reshaped = true;
     }
 

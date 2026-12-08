@@ -37,27 +37,14 @@
 //! a Foot whose new route is blocked at its first step by a moving friendly
 //! re-paths a frame later.
 //!
-//! A refused step's recursion never waits. Native retries a refused step by
-//! running the movement code again within the same call: Walk's admission
-//! retry runs Process with argument 0 (0x75B716, 0x75BABB, 0x75BC04), Drive
-//! and Ship's retries run Process_Movement(0, 0) (Drive 0x4B397F, 0x4B4480,
-//! 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC, 0x6A3B7E), and their second stage's
-//! code-4/5 re-entry clears the path and runs it again (Drive
-//! 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823). The no-queue request such a
-//! recursion makes runs when the Foot's timer has run out, as native's does
-//! (Walk's retry and Drive's 0x4B4541 tail expire it first), and searches
-//! there and then, at the Foot's own turn and in native order, as without
-//! batching. Like any request that runs, it takes this frame's answer when
-//! one is left that fits its search. So a Foot whose next cell refuses it
-//! re-paths and goes on along the new route in that call, turning first
-//! when the route needs it, as native does, instead of standing a frame with
-//! its head cleared. Beside cliffs and hills that is common: the corner cuts
-//! that finish a route (0x0042B420) check each cell after the first at that
-//! cell's own level, so a route can cross a step its Foot then refuses.
-//!
-//! A waiting recursion comes only from a save of a build whose recursions
-//! waited. It registered as that recursion, and the request that takes its
-//! answer resumes with the recursion's arguments, as the recursion runs:
+//! A refused step's recursion also waits for the next frame's batch (except
+//! when heading for the Foot's own cell, below): Walk's admission retry
+//! (`Process(0)` at 0x75B716, 0x75BABB, 0x75BC04), Drive/Ship's retries
+//! (`Process_Movement(0, 0)` at Drive 0x4B397F, 0x4B4480, 0x4B4552; Ship
+//! 0x6A2FCE, 0x6A3AAC, 0x6A3B7E), and their second stage's code-4/5 re-entry
+//! (Drive 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823). Each registers as
+//! that recursion, and the request that takes its answer resumes with the
+//! recursion's arguments, as the recursion runs:
 //! - A retry's recursion ([`WaitingRequest::RetryRecursion`]) resumes with
 //!   the retry spent: a step refused again takes the argument-0 arms, such
 //!   as code 6's stop within CloseEnough of the destination (Walk
@@ -864,12 +851,11 @@ impl Simulation {
     /// Whether `id`'s `request` waits for the next frame's batch, as if its
     /// movement timer still ran. It does, and registers, when batching is
     /// on, the batch can search this map, `id` has no unclaimed answer this
-    /// frame, and the request is no refused step's recursion and heads for a
-    /// cell other than the Foot's own (see the module docs); otherwise it
-    /// does not wait, and claims the unclaimed answer if there is one. A
-    /// code-2 re-path the last pass left out registers at the urgency it had,
-    /// and a no-queue request of a Foot whose recursion it left out registers
-    /// as that recursion.
+    /// frame, and the request heads for a cell other than the Foot's own
+    /// (see the module docs); otherwise it does not wait, and claims the
+    /// unclaimed answer if there is one. A code-2 re-path the last pass left
+    /// out registers at the urgency it had, and a no-queue request of a Foot
+    /// whose recursion it left out registers as that recursion.
     pub(super) fn defer_path_search(
         path_batch: &mut Option<PathBatch>,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
@@ -911,10 +897,9 @@ pub(super) fn defer_path_search_in(
         slot.claimed = true;
         return false;
     }
-    if request.is_recursion()
-        || entities
-            .get(id)
-            .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain))
+    if entities
+        .get(id)
+        .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain))
     {
         return false;
     }
@@ -963,7 +948,26 @@ pub(super) fn deferred_path_request(
     if batch.ready.get(&id).is_some_and(|slot| !slot.claimed) {
         return None;
     }
-    (!request.is_recursion() && !heads_for_own_cell(entity, request, resolved_terrain))
+    (!heads_for_own_cell(entity, request, resolved_terrain))
+        .then(|| batch.registered_request(id, request))
+}
+
+/// Like [`deferred_path_request`], for a follow-up request made by a Foot in
+/// the same tick after claiming its ready batched route (so the ready slot is
+/// about to be marked claimed).
+pub(super) fn deferred_path_request_after_claim(
+    path_batch: Option<&PathBatch>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    entity: &GameEntity,
+    id: u64,
+    request: WaitingRequest,
+) -> Option<WaitingRequest> {
+    if overlay_grid.is_none() || resolved_terrain.is_none() {
+        return None;
+    }
+    let batch = path_batch?;
+    (!heads_for_own_cell(entity, request, resolved_terrain))
         .then(|| batch.registered_request(id, request))
 }
 
@@ -1064,6 +1068,70 @@ pub(super) fn take_batched_search(
         batch.used[slot.request.kind()] += 1;
     }
     Some(answer.found)
+}
+
+/// Read-only check for parallel movement workers: if `request`'s Foot has an
+/// unclaimed ready batched route (`Ok(directions)`, non-empty) whose search key
+/// still matches the live world toward `goal`, returns `(waiting_request, directions)`.
+pub(super) fn peek_ready_batched_route<'a>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    path_batch: Option<&'a PathBatch>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    request: &FootPathRequest,
+    goal: DriveCoord,
+    rules: &RuleSet,
+) -> Option<(WaitingRequest, &'a [i32])> {
+    if request.retain_head {
+        return None;
+    }
+    let batch = path_batch?;
+    let slot = batch.ready.get(&request.entity_id)?;
+    if slot.claimed {
+        return None;
+    }
+    let answer = slot.answer.as_ref()?;
+    let Ok(directions) = answer.found.as_ref() else {
+        return None;
+    };
+    if directions.is_empty() {
+        return None;
+    }
+    let key = foot_search_key(
+        playfield_bounds,
+        entities,
+        interner,
+        session,
+        teams,
+        terrain,
+        request,
+        goal,
+        rules,
+    )?;
+    (answer.key == key).then_some((slot.request, directions.as_slice()))
+}
+
+/// Deterministically claim and take the ready batched route verified by
+/// [`peek_ready_batched_route`].
+pub(super) fn claim_and_take_ready_batched_route(
+    path_batch: &mut Option<PathBatch>,
+    id: u64,
+) -> Option<Vec<i32>> {
+    let batch = path_batch.as_mut()?;
+    let slot = batch.ready.get_mut(&id)?;
+    if slot.claimed {
+        return None;
+    }
+    slot.claimed = true;
+    let answer = slot.answer.take()?;
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        batch.used[slot.request.kind()] += 1;
+    }
+    answer.found.ok()
 }
 
 impl Simulation {
