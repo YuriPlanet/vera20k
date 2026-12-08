@@ -119,7 +119,7 @@ pub(super) fn dock_exit(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,

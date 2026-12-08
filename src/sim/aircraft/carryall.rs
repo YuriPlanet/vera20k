@@ -643,7 +643,7 @@ impl Simulation {
                     sim.object_placement_scope_depth(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &mut sim.substrate.entities,
+                    &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.session,

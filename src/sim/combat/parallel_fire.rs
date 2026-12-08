@@ -1514,7 +1514,7 @@ fn compute_pure_infantry(
             view.object_placement_scope_depth,
             view.occupancy,
             view.raw_occupation,
-            view.entities,
+            view.entities, view.slave_managers,
             view.interner,
             view.terrain_objects,
             view.session,

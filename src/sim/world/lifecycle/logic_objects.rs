@@ -253,7 +253,7 @@ pub(super) fn register_logic_object(
     let _ = lifecycle_test_events;
     let kind = classify_object(
         &substrate.logic,
-        &substrate.entities, &substrate.slave_managers,
+        &substrate.entities,
         &substrate.anims,
         &substrate.voxel_anims,
         &substrate.spotlights,
@@ -321,7 +321,7 @@ pub(super) fn unregister_logic_object(
 ) -> bool {
     let Some(kind) = classify_object(
         &substrate.logic,
-        &substrate.entities, &substrate.slave_managers,
+        &substrate.entities,
         &substrate.anims,
         &substrate.voxel_anims,
         &substrate.spotlights,
@@ -1067,7 +1067,7 @@ impl Simulation {
         let represented = matches!(
             classify_object(
                 &self.substrate.logic,
-                &self.substrate.entities, &self.substrate.slave_managers,
+                &self.substrate.entities,
                 &self.substrate.anims,
                 &self.substrate.voxel_anims,
                 &self.substrate.spotlights,
@@ -1127,7 +1127,7 @@ impl Simulation {
         }
         if classify_object(
             &self.substrate.logic,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
             &self.substrate.anims,
             &self.substrate.voxel_anims,
             &self.substrate.spotlights,
@@ -1149,7 +1149,7 @@ impl Simulation {
         }
         if classify_object(
             &self.substrate.logic,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
             &self.substrate.anims,
             &self.substrate.voxel_anims,
             &self.substrate.spotlights,

@@ -491,7 +491,7 @@ fn module_ground_step(
             object_placement_scope.depth(),
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities,
+            &substrate.entities, &substrate.slave_managers,
             interner,
             terrain_objects,
             session,

@@ -460,7 +460,7 @@ fn checksum_object(
     } else {
         classify_object(
             logic,
-            entities, slave_managers,
+            entities,
             anims,
             voxel_anims,
             spotlights,

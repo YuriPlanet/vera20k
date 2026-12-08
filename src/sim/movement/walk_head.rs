@@ -230,6 +230,7 @@ pub(crate) fn walk_find_sub_cell_dest(
     let grid = path_grid_snapshot(path_grid_slot);
     let selection = select_step_head_at(
         &mut substrate.entities,
+        &substrate.slave_managers,
         id,
         &substrate.occupancy,
         &mut substrate.raw_cell_occupation,
@@ -1023,6 +1024,7 @@ mod tests {
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn prepare_step_head(
     entities: &mut crate::sim::entity_store::EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     id: u64,
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     raw: &mut RawCellOccupationGrid,
@@ -1083,6 +1085,7 @@ pub(super) enum StepHead {
 /// [`crate::sim::world::Simulation::walk_find_sub_cell_dest`].
 pub(super) fn select_step_head_at(
     entities: &mut crate::sim::entity_store::EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     id: u64,
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     raw: &mut RawCellOccupationGrid,
@@ -1160,6 +1163,7 @@ pub(super) fn select_step_head_at(
     if let Some(terrain) = terrain {
         let query = crate::sim::slave_deposit::SlaveDepositQuery {
             entities,
+            slave_managers,
             occupancy,
             terrain,
             rules,
@@ -1287,6 +1291,7 @@ pub(super) fn prepare_step_head_at(
 ) -> bool {
     match select_step_head_at(
         entities,
+        slave_managers,
         id,
         occupancy,
         raw,

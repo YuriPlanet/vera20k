@@ -92,6 +92,7 @@ pub(crate) struct MoveCandidate {
 /// Read-only narrow-component view consumed by [`compute_movement_batch`].
 pub(crate) struct ParallelMoveView<'a> {
     pub(crate) entities: &'a EntityStore,
+    pub(crate) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) raw_cell_occupation: &'a RawCellOccupationGrid,
     pub(crate) terrain_objects: &'a TerrainObjectStore,
@@ -850,7 +851,7 @@ fn peek_unredirected_batched_route<'a>(
         view.object_placement_scope_depth,
         view.occupancy,
         view.raw_cell_occupation,
-        view.entities,
+        view.entities, view.slave_managers,
         view.interner,
         view.terrain_objects,
         view.session,
@@ -1588,7 +1589,7 @@ fn compute_track(
         view.object_placement_scope_depth,
         view.occupancy,
         view.raw_cell_occupation,
-        view.entities,
+        view.entities, view.slave_managers,
         view.interner,
         view.terrain_objects,
         view.session,
@@ -2233,7 +2234,7 @@ fn compute_track_fresh_accept(
             view.object_placement_scope_depth,
             view.occupancy,
             view.raw_cell_occupation,
-            view.entities,
+            view.entities, view.slave_managers,
             view.interner,
             view.terrain_objects,
             view.session,
@@ -3443,6 +3444,8 @@ mod tests {
         dummy: &'a SharedCellDummy,
     ) -> ParallelMoveView<'a> {
         ParallelMoveView {
+            entities: &sim.substrate.entities,
+            slave_managers: &sim.substrate.slave_managers,
             playfield_bounds: sim.playfield_bounds(),
             playfield_size_height: sim.playfield_size_height(),
             object_placement_scope_depth: sim.object_placement_scope_depth(),
