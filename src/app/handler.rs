@@ -183,6 +183,8 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         crate::app::mobile_hud::cancel_aim_radar_touch();
+        #[cfg(target_os = "android")]
+        match_state.input.touch_sidebar.reset();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
         let presentation = &mut match_state.match_presentation;
         presentation.dialog_ui.gui_mut().cancel_pointer();
@@ -2624,6 +2626,75 @@ impl App {
     }
 }
 
+/// What the original sidebar's touch controls need to know for `touch`
+/// (`input::touch_sidebar::Scene`).
+#[cfg(target_os = "android")]
+fn touch_sidebar_scene(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    touch: &winit::event::Touch,
+) -> crate::app::input::touch_sidebar::Scene {
+    use crate::app::input::touch_sidebar::{Landing, Scene};
+    let screen = &frontend.screen;
+    let rules_source = crate::app::shell_rules::RulesSource::of(frontend.shell_route, screen);
+    let playing = crate::app::state::touch_sidebar_playing(frontend, match_state);
+    let landing = (playing && touch.phase == winit::event::TouchPhase::Started).then(|| {
+        // The radar's hit test reads the cursor: it moves there for the test
+        // and goes back; a radar finger moves it there again.
+        let saved = match_state.input.saved_cursor();
+        touch_cursor_to(
+            platform,
+            renderer,
+            screen,
+            &mut match_state.input,
+            touch.location,
+        );
+        let radar = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            settings,
+        );
+        match_state.input.restore_cursor(saved);
+        Landing { radar }
+    });
+    Scene {
+        playing,
+        in_game: *screen == GameScreen::InGame,
+        scale: platform.window.scale_factor(),
+        landing,
+    }
+}
+
+/// Moves the cursor to window point `at`.
+#[cfg(target_os = "android")]
+fn touch_cursor_to(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &GameScreen,
+    input: &mut MatchInputState,
+    at: winit::dpi::PhysicalPosition<f64>,
+) {
+    crate::app::state::set_cursor_from_window(
+        platform,
+        renderer,
+        screen,
+        input,
+        at.x as f32,
+        at.y as f32,
+    );
+}
+
 /// Camera displacement in screen pixels. The normal camera clamp runs per frame.
 #[cfg(not(target_os = "linux"))]
 fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
@@ -2945,6 +3016,56 @@ impl ApplicationHandler for App {
                 {
                     log::info!("Touch skipped the movie");
                     state.movie_player.skip();
+                    state.platform.window.request_redraw();
+                    return;
+                }
+                // The original sidebar's touch controls take their fingers
+                // first (`input::touch_sidebar`).
+                #[cfg(target_os = "android")]
+                if let Some(steps) = {
+                    let scene = touch_sidebar_scene(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend,
+                        &mut state.match_state,
+                        &state.shell_rules,
+                        &state.settings,
+                        touch,
+                    );
+                    crate::app::input::touch_sidebar::touch(
+                        &mut state.match_state.input,
+                        &scene,
+                        touch,
+                    )
+                } {
+                    use crate::app::input::touch_sidebar::Step;
+                    state.match_state.input.cursor_from_touch = true;
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
+                    for step in steps {
+                        match step {
+                            Step::CentreOnRadar(at) => {
+                                touch_cursor_to(
+                                    &state.platform,
+                                    &state.renderer,
+                                    &state.frontend.screen,
+                                    &mut state.match_state.input,
+                                    at,
+                                );
+                                crate::app::input::radar::centre_view_at_cursor(
+                                    &state.platform,
+                                    &mut state.renderer,
+                                    &state.frontend,
+                                    &mut state.match_state,
+                                    rules_source,
+                                    &state.shell_rules,
+                                    &state.settings,
+                                );
+                            }
+                        }
+                    }
                     state.platform.window.request_redraw();
                     return;
                 }

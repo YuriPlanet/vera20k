@@ -988,6 +988,12 @@ cached Options labels, language choices and in-game Game Speed/Sound captions
 refresh live (with Back/Escape closing an open Launcher Options dropdown
 first).
 
+With Touch Controls off, a finger on the original sidebar's radar only moves
+the view there and drags it along, whatever is selected
+(`app::input::touch_sidebar`): a mouse's left click there orders the selected
+units, which a finger, unable to hover, would give by accident. A second finger
+hands it to the two-finger pan.
+
 Residuals:
 
 - The command bar's beacon, planning mode and cheer buttons have no touch
