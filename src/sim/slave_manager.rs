@@ -235,7 +235,7 @@ impl SlaveNode {
 /// `SlaveManagerClass`, held by its master (Techno+0x2D8). Its owner (`+0x24`)
 /// is the entity holding it; FreeSlaves takes it off the master, which stands
 /// for the owner's release (`0x006B0C67`).
-#[derive(Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SlaveManager {
     /// `+0x28`: the `Enslaves=` type.
     slave_type: InternedId,
@@ -251,24 +251,6 @@ pub struct SlaveManager {
     state: ManagerState,
     /// `+0x60`: the frame stamp the unit-owner states keep.
     frame: i32,
-}
-
-// `clone_from` keeps the target's node buffer: an AI pass restarts the AI
-// timer and steps every node, and the entity cache copy
-// (`ObjectSubstrate::update_slave_manager`) follows each of those writes.
-impl Clone for SlaveManager {
-    fn clone(&self) -> Self {
-        Self {
-            nodes: self.nodes.clone(),
-            ..*self
-        }
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        let mut nodes = std::mem::take(&mut self.nodes);
-        nodes.clone_from(&source.nodes);
-        *self = Self { nodes, ..*source };
-    }
 }
 
 impl SlaveManager {
@@ -2964,15 +2946,22 @@ impl crate::sim::world::ObjectSubstrate {
         if self.entities.get(master).is_none() {
             return;
         }
+        // The record is external state the sleeping-object tests read
+        // (`rests`), so a manager appearing wakes the master.
+        self.entities.wake(master);
         self.slave_managers.records.insert(master, manager);
     }
 
     pub(crate) fn take_slave_manager_record(&mut self, master: u64) -> Option<SlaveManager> {
-        self.slave_managers.records.remove(&master)
+        let manager = self.slave_managers.records.remove(&master)?;
+        self.entities.wake(master);
+        Some(manager)
     }
 
     pub(crate) fn remove_slave_manager(&mut self, master: u64) {
-        self.slave_managers.records.remove(&master);
+        if self.slave_managers.records.remove(&master).is_some() {
+            self.entities.wake(master);
+        }
     }
 
     fn set_manager_state(&mut self, master: u64, state: ManagerState, frame: i32) {
@@ -3136,7 +3125,7 @@ mod tests {
     }
 
     #[test]
-    fn slave_manager_table_owns_writes_and_clears_the_entity_cache() {
+    fn slave_manager_table_owns_writes_and_wakes_the_master() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let master = sim
             .construct_object_limbo_at_height(
@@ -3152,8 +3141,14 @@ mod tests {
             .unwrap();
         let slave_type = sim.interner.intern("ENGINEER");
         let manager = SlaveManager::new(slave_type, std::iter::empty(), 10, 20, 30);
+        sim.substrate.entities.set_steady(master);
+        assert!(sim.substrate.entities.is_steady(master));
         sim.substrate
             .install_slave_manager_record(master, manager.clone());
+        assert!(
+            !sim.substrate.entities.is_steady(master),
+            "a manager appearing is external state the sleeping-object tests read"
+        );
 
         sim.substrate.update_slave_manager(master, |manager| {
             manager.set_for_test(
@@ -3170,15 +3165,19 @@ mod tests {
             .expect("store record");
         assert_eq!(record.state(), ManagerState::Working);
 
+        sim.substrate.entities.set_steady(master);
         assert!(sim.substrate.take_slave_manager_record(master).is_some());
+        assert!(
+            !sim.substrate.entities.is_steady(master),
+            "a manager leaving wakes the master too"
+        );
         assert!(sim.substrate.slave_manager(master).is_none());
     }
 
-    /// An AI pass restarts the AI timer and steps every node, and the entity
-    /// cache copy follows each of those writes; it writes into the cached
-    /// node buffer.
+    /// An AI pass restarts the AI timer and steps every node, and it writes
+    /// into the record's node buffer.
     #[test]
-    fn a_manager_write_copies_into_the_cached_node_buffer() {
+    fn a_manager_write_keeps_its_node_buffer() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let master = sim
             .construct_object_limbo_at_height(
@@ -3197,7 +3196,7 @@ mod tests {
             master,
             SlaveManager::new(slave_type, [None, None], 10, 20, 30),
         );
-        let cached_nodes = |sim: &crate::sim::world::Simulation| {
+        let record_nodes = |sim: &crate::sim::world::Simulation| {
             sim.substrate
                 .slave_managers
                 .get(master)
@@ -3205,7 +3204,7 @@ mod tests {
                 .nodes
                 .as_ptr()
         };
-        let before = cached_nodes(&sim);
+        let before = record_nodes(&sim);
 
         sim.substrate
             .update_slave_manager(master, |manager| manager.ai_timer.start(40, 10));
@@ -3216,9 +3215,9 @@ mod tests {
             Some(CdTimer::started(40, 10))
         );
         assert_eq!(
-            cached_nodes(&sim),
+            record_nodes(&sim),
             before,
-            "the copy reuses the node buffer"
+            "the write reuses the node buffer"
         );
     }
 }
