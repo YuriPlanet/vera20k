@@ -131,6 +131,9 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("healthSel.innerHTML = healthOpts.map", html)
             self.assertIn("langSel.innerHTML = langOpts.map", html)
             self.assertIn('id="rv-clear"', html)
+            # "All" clears every filter and never lights beside one.
+            self.assertIn("['reset', 'all'", html)
+            self.assertIn("class=\"chip-group\"", html)
             self.assertEqual(data["drift"]["items"], [])
 
     def test_drift_reports_only_unresolved_references(self):
