@@ -11,6 +11,16 @@ import sys
 import tempfile
 
 
+def log_peak_rss(label):
+    if os.name == 'nt':
+        return
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    mib = peak / (1024 * 1024) if sys.platform == 'darwin' else peak / 1024
+    print(f'{label}: peak child RSS so far {mib:.1f} MiB', flush=True)
+
+
 def build(target, cargo_dir, profile_flag, package, binary):
     # Encoded flags keep an absolute PGO path with spaces one rustc argument.
     # Cargo gives them precedence over target rustflags, including the static
@@ -28,8 +38,10 @@ def build(target, cargo_dir, profile_flag, package, binary):
         for language in ('CFLAGS', 'CXXFLAGS'):
             flags_key = f'{language}_{target}'
             env[flags_key] = f'{env.get(flags_key, "")} -fno-profile-generate -fno-profile-use'.strip()
-    print(f'Building {target} with {flags}', flush=True)
+    lto = os.environ.get('CARGO_PROFILE_SHIPPING_LTO', 'Cargo.toml default')
+    print(f'Building {target} ({package}/{binary}, lto={lto}) with {flags}', flush=True)
     subprocess.run(command, check=True, env=env)
+    log_peak_rss(f'{target} ({package}/{binary})')
 
 
 def main():
