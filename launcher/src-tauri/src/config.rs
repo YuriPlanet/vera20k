@@ -907,10 +907,10 @@ mod tests {
             "/Applications/VERA20k.app/Contents/MacOS/VERA20K"
         )));
         assert!(is_app_bundle_path(Path::new(
-            "/Users/test/Applications/VERA20k.app/Contents/MacOS/vera20k"
+            "/Users/Shared/Applications/VERA20k.app/Contents/MacOS/vera20k"
         )));
         assert!(!is_app_bundle_path(Path::new(
-            "/Users/test/Documents/vera20k/target/fast/vera20k"
+            "/opt/vera20k/target/fast/vera20k"
         )));
         assert!(!is_app_bundle_path(Path::new(r"C:\VERA20k\vera20k.exe")));
     }

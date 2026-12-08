@@ -90,7 +90,7 @@ describe('achievementBadges feature module', () => {
 
   it('normalizes map mastery keys across paths, slash-containing display names, and rejects prototype keys', () => {
     expect(normalizeMapMasteryKey('C:\\RA2\\Maps\\Heck_Freezes_Over.yrm')).toBe('heck freezes over');
-    expect(normalizeMapMasteryKey('/Users/test/maps/Tour-of-Egypt.MAP')).toBe('tour of egypt');
+    expect(normalizeMapMasteryKey('/opt/vera20k/maps/Tour-of-Egypt.MAP')).toBe('tour of egypt');
     expect(normalizeMapPathKey('/maps/Bay_Of_Pigs.yrm')).toBe('bay of pigs');
     // Display names containing slashes must NOT truncate to the trailing digit
     expect(normalizeMapNameKey('Heck Freezes Over (4/8)')).toBe('heck freezes over 4 8');

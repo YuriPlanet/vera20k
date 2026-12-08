@@ -655,7 +655,7 @@ describe('Frontend regression suite', () => {
       ra2Valid: true,
       platform: 'macos',
       isAppBundle: true,
-      veraDataDir: '/Users/test/VERA20k',
+      veraDataDir: '/opt/vera20k',
     });
 
     await app.boot();
@@ -1022,7 +1022,7 @@ describe('Frontend regression suite', () => {
       ra2Valid: true,
       platform: 'macos',
       isAppBundle: true,
-      veraDataDir: '/Users/test/VERA20k',
+      veraDataDir: '/opt/vera20k',
       retailArchives: [],
     });
     await app.handleNativeFileDrop(['/tmp/notes.txt']);
@@ -1222,7 +1222,7 @@ describe('Frontend regression suite', () => {
     app.openUpdatesCenter();
     expect(document.querySelector('#modal-root #upd-cancel-dl')).not.toBeNull();
     resolveDl({
-      path: '/Users/test/downloads/vera20k-0.4.7-macos-arm64.dmg',
+      path: '/opt/vera20k/downloads/vera20k-0.4.7-macos-arm64.dmg',
       filename: 'vera20k-0.4.7-macos-arm64.dmg',
       sha256: 'a'.repeat(64),
       sizeBytes: 52000000,

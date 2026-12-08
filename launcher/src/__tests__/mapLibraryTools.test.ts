@@ -53,7 +53,7 @@ describe('mapLibraryTools — drop classifier & overlay model', () => {
     expect(isSupportedReplayPath('/replays/MATCH.JSON')).toBe(true);
     expect(isSupportedReplayPath('/maps/heck.map')).toBe(false);
 
-    expect(fileBaseName('/Users/test/RA2/')).toBe('RA2');
+    expect(fileBaseName('/opt/games/RA2/')).toBe('RA2');
     expect(fileBaseName('C:\\Games\\YR\\heck.map')).toBe('heck.map');
 
     expect(classifyDroppedPaths([])).toEqual({
