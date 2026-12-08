@@ -901,6 +901,10 @@ pub struct RuleSet {
     /// Effective side for each country after `[Sides]` membership and the
     /// per-country `Side=` override have both run.
     country_sides: Vec<Option<SideIdx>>,
+    /// Phobos `[AITargetTypes]`: each key is a comma-separated object-type
+    /// list, indexed by the argument of a Phobos attack script action.
+    /// Empty in a stock rules set, where no Phobos action reads it.
+    ai_target_types: Vec<Vec<String>>,
     /// `[Colors]` scheme entries in declaration order, then the built-in extra
     /// lobby colours that section leaves out
     /// ([`crate::rules::skirmish_colors`]). Source of truth for every

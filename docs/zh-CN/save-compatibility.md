@@ -22,6 +22,8 @@ lang: zh-CN
 
 布局 `0x84A0D500` 保存 Phobos AutoDeath 与 PassengerDeletion 状态：每个对象的护盾和放置历史、AutoDeath 与 PassengerDeletion 计时器、待死亡与退出时回退标志、每个阵营独立的 limbo 计数、DigitalDisplay 形状历史、每个动画的 invoker 与 invoker 阵营，以及场景的 AutoDeath 对象登记表。`0x914E4CE9` 存档转换时这些字段为空或关闭，与那些对局的玩法一致；其已有对象、阵营和弹体回退阵营保留存档状态。
 
+布局 `0xE22F31C7` 保存 Phobos 的阵营强制与队伍移动参数：每个阵营的 `OnlyTargetHouseEnemy` 覆盖（禁用、强制关或开，或已保存的随机抽取结果），以及每个队伍脚本的 `CloseEnough` 距离与 `MoveMissionEndStatus`（0 队长、1 任一成员、2 全部成员）。`0x84A0D500` 存档转换时该覆盖为禁用、距离未设置，因此这些对局仍由队伍级 `OnlyTargetHouseEnemy=` 决定阵营强制、由 `[General] CloseEnough=` 决定距离，并保留仅队长到达的判定。其已有对象、阵营和队伍脚本保留存档状态。
+
 用以下命令运行菜单和兼容性测试。
 
 ```sh

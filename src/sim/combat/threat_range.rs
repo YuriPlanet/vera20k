@@ -104,6 +104,7 @@
 
 use crate::rules::object_type::ObjectType;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 
@@ -212,6 +213,155 @@ pub enum ScanMission {
         mask: u32,
         only_target_house_enemy: bool,
     },
+    /// Phobos' own attack script actions (`Mission_Attack` in
+    /// `Ext/Script/Mission.Attack.cpp`): a team leader's `GreatestThreat`
+    /// walk over every object, with the target-zone test, the target type
+    /// from the action argument and, for `…Type…` actions, the selected
+    /// `[AITargetTypes]` list. `order` keeps the closest or farthest
+    /// candidate. Phobos' random-list wrapper stores a drawn entry on the team
+    /// but `EvaluateObjectWithMask` ignores it, so every entry in the list
+    /// stays eligible.
+    PhobosAttack {
+        /// The action argument of a plain Phobos attack action: Target Type
+        /// 1–37, not a native `Greatest_Threat` mask. `None` for an invalid
+        /// argument and for the list actions, whose list is tested first.
+        target: Option<PhobosTargetType>,
+        /// The `[AITargetTypes]` index for the `…Type…` actions.
+        list: Option<usize>,
+        /// The leader house's current enemy when the TeamType's
+        /// `OnlyTargetHouseEnemy=` is set, or `None` when that filter is off
+        /// or the house has no enemy.
+        only_target_house_enemy: Option<InternedId>,
+        order: ThreatOrder,
+        /// Any live team infantry is a spy/agent or an engineer: skip the
+        /// warhead-versus-armor and building immunity gates.
+        agent_mode: bool,
+    },
+    /// Phobos' move script actions (`Mission_Move` in
+    /// `Ext/Script/Mission.Move.cpp`): a scan from the team's first unit over
+    /// every object, choosing the closest or farthest object of a target type
+    /// or of one `[AITargetTypes]` entry. Unlike `PhobosAttack` this scan has
+    /// no target-zone, legal-target, immunity or weapon gate, and it can scan
+    /// allies (`pick_allies`) for the friendly move actions.
+    PhobosMove {
+        /// The action argument of a plain move action: Target Type 1–37.
+        /// `None` for an invalid argument and for list actions.
+        target: Option<PhobosTargetType>,
+        /// The `[AITargetTypes]` index for the list actions.
+        list: Option<usize>,
+        /// The first unit's house enemy when `OnlyTargetHouseEnemy=` or the
+        /// house-wide 14004 force is on.
+        only_target_house_enemy: Option<InternedId>,
+        order: ThreatOrder,
+        /// `Mission_Move`'s `pickAllies`: true keeps allies and drops
+        /// enemies; false keeps enemies and drops allies.
+        pick_allies: bool,
+    },
+}
+
+/// The target types Phobos' `EvaluateObjectWithMask` accepts from an attack
+/// action argument (`Mission.Attack.cpp` case 1–37). The action argument is
+/// *not* the native `Greatest_Threat` mask; keeping the two apart is what
+/// makes the plain actions scan the objects the script names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhobosTargetType {
+    Anything,
+    Structures,
+    OreMiners,
+    Infantry,
+    Vehicles,
+    Factories,
+    BaseDefenses,
+    HouseThreats,
+    PowerPlants,
+    Occupied,
+    TechBuildings,
+    Refineries,
+    MindControllers,
+    AirUnits,
+    Naval,
+    Disruptors,
+    GroundVehicles,
+    Economy,
+    InfantryFactories,
+    VehicleFactories,
+    AircraftFactories,
+    Radar,
+    TechLabs,
+    NavalFactories,
+    SuperWeapons,
+    ConstructionYards,
+    Neutrals,
+    Generators,
+    RadarJammers,
+    Inhibitors,
+    NavalUnits,
+    MobileUnits,
+    Capturable,
+    AreaThreats,
+    VehicleAndNavalFactories,
+    NonDefensiveStructures,
+    BridgeRepairHuts,
+}
+
+impl PhobosTargetType {
+    /// `Mission_Attack`'s `node.Argument` as a target type. Values outside
+    /// 1–37 select nothing; Phobos' `EvaluateObjectWithMask` falls through to
+    /// `false` for them.
+    pub(crate) const fn from_argument(argument: i32) -> Option<Self> {
+        Some(match argument {
+            1 => Self::Anything,
+            2 => Self::Structures,
+            3 => Self::OreMiners,
+            4 => Self::Infantry,
+            5 => Self::Vehicles,
+            6 => Self::Factories,
+            7 => Self::BaseDefenses,
+            8 => Self::HouseThreats,
+            9 => Self::PowerPlants,
+            10 => Self::Occupied,
+            11 => Self::TechBuildings,
+            12 => Self::Refineries,
+            13 => Self::MindControllers,
+            14 => Self::AirUnits,
+            15 => Self::Naval,
+            16 => Self::Disruptors,
+            17 => Self::GroundVehicles,
+            18 => Self::Economy,
+            19 => Self::InfantryFactories,
+            20 => Self::VehicleFactories,
+            21 => Self::AircraftFactories,
+            22 => Self::Radar,
+            23 => Self::TechLabs,
+            24 => Self::NavalFactories,
+            25 => Self::SuperWeapons,
+            26 => Self::ConstructionYards,
+            27 => Self::Neutrals,
+            28 => Self::Generators,
+            29 => Self::RadarJammers,
+            30 => Self::Inhibitors,
+            31 => Self::NavalUnits,
+            32 => Self::MobileUnits,
+            33 => Self::Capturable,
+            34 => Self::AreaThreats,
+            35 => Self::VehicleAndNavalFactories,
+            36 => Self::NonDefensiveStructures,
+            37 => Self::BridgeRepairHuts,
+            _ => return None,
+        })
+    }
+}
+
+/// How a Phobos attack action keeps the best candidate. The native scan keeps
+/// the strictly greatest score; `Least` is its farther-threat order and
+/// `Nearest`/`Farthest` are the leader-distance orders (`calcThreatMode` 2/3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThreatOrder {
+    #[default]
+    Greatest,
+    Least,
+    Nearest,
+    Farthest,
 }
 
 impl ScanMission {
@@ -224,6 +374,10 @@ impl ScanMission {
             Self::AreaGuard => 2,
             Self::Hunt => 0,
             Self::Quarry { mask, .. } => mask,
+            // Phobos' argument is a target type, never a native mask. Its
+            // scan branch walks the entity store directly; zero keeps any
+            // accidental native path on the flat walk.
+            Self::PhobosAttack { .. } | Self::PhobosMove { .. } => 0,
         }
     }
 
@@ -236,6 +390,23 @@ impl ScanMission {
                 ..
             }
         )
+    }
+
+    /// The Phobos attack's keep order, or the native greatest score for every
+    /// other caller.
+    pub(crate) const fn threat_order(self) -> ThreatOrder {
+        match self {
+            Self::PhobosAttack { order, .. } | Self::PhobosMove { order, .. } => order,
+            _ => ThreatOrder::Greatest,
+        }
+    }
+
+    /// The `[AITargetTypes]` list of a Phobos attack or move action.
+    pub(crate) const fn phobos_target_list(self) -> Option<usize> {
+        match self {
+            Self::PhobosAttack { list, .. } | Self::PhobosMove { list, .. } => list,
+            _ => None,
+        }
     }
 }
 

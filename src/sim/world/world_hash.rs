@@ -1134,6 +1134,11 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
             score.hash(hasher);
         }
         house.enemy_house().hash(hasher);
+        if let Some(mode) = house.force_only_target_house_enemy_mode() {
+            b"house-phobos-force-only-target-enemy-v1".hash(hasher);
+            mode.hash(hasher);
+            house.force_only_target_house_enemy().hash(hasher);
+        }
         house.hash_scouted_houses(hasher);
 
         if let Some((rx, ry)) = house.base_center() {

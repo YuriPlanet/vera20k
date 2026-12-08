@@ -59,6 +59,7 @@ and executes the saved command before it accepts the fixture.
 | `main-a91ae1cbb3.sav` | `a91ae1cbb3` (Phobos AlternateFLH weapon offsets, PR #5731) | `skirmish` |
 | `main-9b32d6cbd2.sav` | `9b32d6cbd2` (Phobos custom radiation types, PR #5764) | `skirmish` |
 | `main-f5624a8ba.sav` | `f5624a8bac` (Phobos AutoDeath and PassengerDeletion, PR #5835) | `skirmish` |
+| `main-2fa56e65b.sav` | `2fa56e65b` (Phobos Mission.Move team scripts, PR #5813) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -134,7 +135,10 @@ first-placement flag (`Seldom`), the scenario's AutoDeath collection, each
 House's limbo counts, each anim's invoker and each DigitalDisplay type's shape
 history, PR #5835, layout `0x84A0D500`. Older objects convert with both clocks
 unstarted, as a new object's, and with no shield, death verdict or first
-placement.
+placement. The Phobos Mission.Move writer `2fa56e65b` stores each House's
+`OnlyTargetHouseEnemy` override with its resolved flag, and each team script's
+`CloseEnough` distance and `MoveMissionEndStatus` (PR #5813), layout
+`0xE22F31C7`.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

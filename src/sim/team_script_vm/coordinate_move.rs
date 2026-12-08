@@ -413,6 +413,66 @@ pub(in crate::sim::team_script_vm) fn team_quarry_threat(
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<crate::sim::combat::TargetKind> {
     let mission = team_quarry_mission(teams, team_id, quarry);
+    team_mission_threat(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        bombs,
+        interner,
+        type_tech_levels,
+        terrain_objects,
+        session,
+        rng,
+        fog,
+        alliances,
+        active_wave_links,
+        teams,
+        houses,
+        scan_batch_slot,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        None,
+        power_states,
+        leader,
+        mission,
+        rules,
+        registry,
+    )
+}
+
+/// [`Self::team_quarry_threat`] for any caller-owned mission, so the Phobos
+/// attack actions can ask the same leader scan with their own order and
+/// `[AITargetTypes]` filter.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sim::team_script_vm) fn team_mission_threat(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    scan_batch_slot: &mut Option<ScanBatch>,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    bridge_state: Option<&crate::sim::bridge_state::BridgeRuntimeState>,
+    power_states: &PowerStates,
+    leader: u64,
+    mission: crate::sim::combat::ScanMission,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<crate::sim::combat::TargetKind> {
     crate::sim::world::direct_greatest_threat(
         playfield_bounds,
         playfield_size_height,
@@ -433,6 +493,7 @@ pub(in crate::sim::team_script_vm) fn team_quarry_threat(
         path_grid,
         terrain,
         overlays,
+        bridge_state,
         power_states,
         rules,
         registry,
@@ -459,5 +520,95 @@ pub(in crate::sim::team_script_vm) fn team_quarry_mission(
     ScanMission::Quarry {
         mask: quarry_mask(quarry),
         only_target_house_enemy,
+    }
+}
+
+/// The Phobos attack counterpart of [`team_quarry_mission`]: its own keep
+/// order, target type or `[AITargetTypes]` filter and leader-wide agent mode.
+/// `OnlyTargetHouseEnemy=` resolves to the leader house's current enemy; with
+/// no enemy the filter is off, as in Phobos (`EnemyHouseIndex >= 0`).
+pub(in crate::sim::team_script_vm) fn team_phobos_attack_mission(
+    teams: &TeamScriptVm,
+    team_id: u64,
+    target: Option<crate::sim::combat::PhobosTargetType>,
+    list: Option<usize>,
+    order: crate::sim::combat::ThreatOrder,
+    agent_mode: bool,
+    leader_owner: crate::sim::intern::InternedId,
+    houses: &crate::sim::houses::Houses,
+) -> ScanMission {
+    let enabled = teams
+        .teams
+        .get(&team_id)
+        .and_then(|team| team.team_type_id)
+        .and_then(|id| teams.team_type_ini.get(&id))
+        .is_some_and(|metadata| metadata.only_target_house_enemy);
+    // Phobos `Mission_Attack` 185–190: a house-wide force overrides the
+    // TeamType flag for every Phobos attack action.
+    let force = houses.get(&leader_owner).and_then(|house| {
+        house
+            .force_only_target_house_enemy_mode()
+            .map(|_| house.force_only_target_house_enemy())
+    });
+    let enabled = force.unwrap_or(enabled);
+    let only_target_house_enemy = enabled
+        .then(|| {
+            houses
+                .get(&leader_owner)
+                .and_then(|house| house.enemy_house())
+        })
+        .flatten();
+    ScanMission::PhobosAttack {
+        target,
+        list,
+        only_target_house_enemy,
+        order,
+        agent_mode,
+    }
+}
+
+/// Phobos `Mission.Move.cpp` 185–190: the TeamType's
+/// `OnlyTargetHouseEnemy=` and the house-wide 14004 force choose the first
+/// unit's `EnemyHouseIndex`. The force itself is read from the team owner,
+/// while the enemy index is read from the first unit, as native does.
+pub(in crate::sim::team_script_vm) fn team_phobos_move_mission(
+    teams: &TeamScriptVm,
+    team_id: u64,
+    target: Option<crate::sim::combat::PhobosTargetType>,
+    list: Option<usize>,
+    order: crate::sim::combat::ThreatOrder,
+    pick_allies: bool,
+    first_unit_owner: Option<crate::sim::intern::InternedId>,
+    houses: &crate::sim::houses::Houses,
+) -> ScanMission {
+    let enabled = teams
+        .teams
+        .get(&team_id)
+        .and_then(|team| team.team_type_id)
+        .and_then(|id| teams.team_type_ini.get(&id))
+        .is_some_and(|metadata| metadata.only_target_house_enemy);
+    let force = teams
+        .teams
+        .get(&team_id)
+        .and_then(|team| houses.get(&team.owner))
+        .and_then(|house| {
+            house
+                .force_only_target_house_enemy_mode()
+                .map(|_| house.force_only_target_house_enemy())
+        });
+    let enabled = force.unwrap_or(enabled);
+    let only_target_house_enemy = (!pick_allies && enabled)
+        .then(|| {
+            first_unit_owner
+                .and_then(|owner| houses.get(&owner))
+                .and_then(|house| house.enemy_house())
+        })
+        .flatten();
+    ScanMission::PhobosMove {
+        target,
+        list,
+        only_target_house_enemy,
+        order,
+        pick_allies,
     }
 }

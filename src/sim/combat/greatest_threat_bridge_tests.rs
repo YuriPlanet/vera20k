@@ -4,8 +4,11 @@
 use super::*;
 use crate::map::resolved_terrain::test_flat_cell;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::bridge_state::BridgeRuntimeState;
+use crate::sim::combat::TargetKind;
 use crate::sim::intern::test_interner;
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::intern_rule_type_ids;
 use serde::Deserialize;
 
@@ -343,6 +346,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
                 active_wave_links: &world.active_wave_links,
                 teams: &world.team_script_vm,
                 houses: &world.houses,
+                bridge_state: world.map.bridge_state.as_ref(),
                 zone_grid: world.map.zone_grid.as_ref(),
                 path_grid: world.map.path_grid.as_deref(),
                 terrain: world.map.resolved_terrain.as_ref(),
@@ -375,6 +379,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             active_wave_links: &world.active_wave_links,
             teams: &world.team_script_vm,
             houses: &world.houses,
+            bridge_state: world.map.bridge_state.as_ref(),
             zone_grid: world.map.zone_grid.as_ref(),
             path_grid: world.map.path_grid.as_deref(),
             terrain: world.map.resolved_terrain.as_ref(),
@@ -442,4 +447,117 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         .fire_error(false),
         FireError::Facing
     );
+}
+
+/// Phobos' target types 33 (`Capturable`) and 37 (`BridgeRepairHuts`) test
+/// `pBuildingType->BridgeRepairHut && MapClass::IsLinkedBridgeDestroyed(
+/// pTechno->GetMapCoords())`. A CABHUT is not `Capturable`, so its admission
+/// must come from the bridge query, and a standing bridge must reject it.
+#[test]
+fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
+    let Some(retail) =
+        crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&IniFile::from_str(
+            "[HTNK]\nTargetZoneScanType=any\n\
+             [CABHUT]\nImmune=no\nCapturable=no\n",
+        ))
+    else {
+        return;
+    };
+    assert!(retail.rules.phobos());
+    let rules = &retail.rules;
+    let hut_type = rules.object("CABHUT").unwrap();
+    assert!(hut_type.bridge_repair_hut);
+    assert!(!hut_type.capturable);
+    assert!(!hut_type.immune);
+    assert!(hut_type.legal_target);
+    assert!(!hut_type.invisible_in_game);
+
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    // Keep tile 0 out of both bridge-tile ranges so the overlay branch, not
+    // the `-1` sentinel arithmetic in the general query, chooses this cap.
+    sim.map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .test_set_high_bridge_set_starts(Some(1000), Some(1001));
+    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
+    let scanner = sim
+        .spawn_object("HTNK", "Russians", 10, 16, 64, rules)
+        .expect("scanner");
+    let hut = sim
+        .spawn_object("CABHUT", "Americans", 16, 16, 0, rules)
+        .expect("bridge repair hut");
+    let hut_entity = sim.substrate.entities.get(hut).unwrap();
+    assert!(hut_entity.is_live_on_map());
+    let hut_center = crate::sim::movement::coord_cell(
+        crate::sim::movement::ground_pose::position_world_coord(&hut_entity.position),
+    );
+    assert_eq!(hut_center, (16, 16));
+
+    let set_bridge_cap = |sim: &mut crate::sim::world::Simulation, overlay: u8| {
+        sim.map
+            .overlay_grid
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(16, 16)
+            .overlay_id = Some(overlay);
+    };
+    let pick = |sim: &mut crate::sim::world::Simulation, target| {
+        sim.direct_greatest_threat_for_test(
+            rules,
+            None,
+            scanner,
+            ScanMission::PhobosAttack {
+                target: Some(target),
+                list: None,
+                only_target_house_enemy: None,
+                order: crate::sim::combat::ThreatOrder::Greatest,
+                agent_mode: false,
+            },
+        )
+        .and_then(TargetKind::object_id)
+    };
+
+    for target in [
+        PhobosTargetType::Capturable,
+        PhobosTargetType::BridgeRepairHuts,
+    ] {
+        // `100` is the low-family collapsed cap; `74` is its standing start.
+        // The complete 587410 tile/overlay query is pinned separately.
+        set_bridge_cap(&mut sim, 100);
+        let query = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap());
+        let selected = query.lookup(hut_center);
+        assert_eq!(query.coord(selected), hut_center);
+        assert_eq!(
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(hut_center.0 as u16, hut_center.1 as u16)
+                .overlay_id,
+            Some(100)
+        );
+        assert!(
+            crate::sim::bridge_state::repair_query::can_repair(
+                &query,
+                sim.map.overlay_grid.as_ref(),
+                &[],
+                hut_center,
+            ),
+            "collapsed low cap at {hut_center:?}"
+        );
+        assert_eq!(pick(&mut sim, target), Some(hut), "{target:?} destroyed");
+        set_bridge_cap(&mut sim, 74);
+        let query = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap());
+        assert!(!crate::sim::bridge_state::repair_query::can_repair(
+            &query,
+            sim.map.overlay_grid.as_ref(),
+            &[],
+            hut_center,
+        ));
+        assert_eq!(pick(&mut sim, target), None, "{target:?} standing");
+    }
 }

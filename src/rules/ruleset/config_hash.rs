@@ -23,6 +23,12 @@ impl RuleSet {
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
         self.source_ini_hash.hash(&mut hasher);
+        // Phobos' attack script actions read `[AITargetTypes]`; a stock game
+        // has neither the section nor the actions, so it adds no tag.
+        if self.phobos() && !self.ai_target_types.is_empty() {
+            b"phobos-ai-target-types-v1".hash(&mut hasher);
+            self.ai_target_types.hash(&mut hasher);
+        }
         // Eager and authored loads recover the same deck, including wooden rims.
         b"independent-high-bridge-deck-v6".hash(&mut hasher);
         // NPatch's side-indexed gate lists, wall overlays and random-country

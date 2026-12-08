@@ -196,6 +196,11 @@ const RADIATION_SITE_IDS: u32 = 0x914E_4CE9;
 // Older worlds ran none of these: no shield, placement history, timer, pending
 // death or deletion, no latched revert, no invoker and no registrations.
 const AUTO_DEATH_AND_PASSENGER_DELETION: u32 = 0x84A0_D500;
+// The team-target and move writer stores Phobos' house-wide force and its move
+// tuning on top of #5835's AutoDeath state. Older worlds hold neither: both
+// decode as None/false and None/0, which leaves the team-level
+// `OnlyTargetHouseEnemy=` and the rules' `[General] CloseEnough=` in charge.
+const PHOBOS_MOVE_TEAM_STATE: u32 = 0xE22F_31C7;
 
 /// An unstarted `CdTimer` (StartTime -1, TimeLeft 0) as the codec writes it.
 /// The AutoDeath and PassengerDeletion clocks are bare timers, whose zero
@@ -241,7 +246,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == AUTO_DEATH_AND_PASSENGER_DELETION
+        && snapshot_layout() == PHOBOS_MOVE_TEAM_STATE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -336,6 +341,25 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // when converted is missing from them, and one placed before conversion
     // stays counted after its next Limbo and Unlimbo. Only Phobos reads them.
     const PHOBOS_LIMBO_COUNTS: (&str, &[&str]) = ("HouseTracking", &["phobos_limbo_counts"]);
+
+    // Phobos' house-wide `ForceOnlyTargetHouseEnemyMode` and its resolved
+    // boolean, appended after the legacy HouseState fields. Older worlds hold
+    // no force: both decode as None and false, which leaves the team-level
+    // `OnlyTargetHouseEnemy=` in charge.
+    const PHOBOS_FORCE_FIELDS: (&str, &[&str]) = (
+        "HouseState",
+        &[
+            "force_only_target_house_enemy_mode",
+            "force_only_target_house_enemy",
+        ],
+    );
+    // Phobos' move tuning, appended after the legacy TeamScriptState fields.
+    // Older worlds hold no tuning: both decode as -1.0 and 0, which asks for
+    // the rules' `[General] CloseEnough=` and the leader-only arrival check.
+    const PHOBOS_MOVE_FIELDS: (&str, &[&str]) = (
+        "TeamScriptState",
+        &["phobos_move_close_enough", "phobos_move_mission_end_mode"],
+    );
     // Phobos's shield, placement history, AutoDeath and PassengerDeletion
     // state, and the owner-change revert latch, absent from every world
     // written before #5835.
@@ -442,6 +466,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -495,6 +521,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -547,6 +575,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -596,6 +626,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -644,6 +676,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -689,6 +723,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -733,6 +769,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -775,6 +813,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -816,6 +856,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -855,6 +897,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -890,6 +934,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -926,6 +972,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -960,6 +1008,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -995,6 +1045,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -1029,6 +1081,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -1064,6 +1118,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1099,6 +1155,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1132,6 +1190,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -1164,6 +1224,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -1196,6 +1258,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -1228,6 +1292,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -1259,6 +1325,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -1289,6 +1357,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1318,6 +1388,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -1351,6 +1423,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1378,6 +1452,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -1401,6 +1477,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -1423,6 +1501,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -1444,6 +1524,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         NPATCH_SENSOR_DEPOSIT => &[
             HOUSE_AI,
@@ -1464,6 +1546,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         VERA_AI_PROFILE | BUNKER_AIR => &[
             HOUSE_COMMANDER,
@@ -1483,6 +1567,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         VERA_AI_COMMANDER => &[
             PHOBOS_KEYS,
@@ -1501,6 +1587,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         RA2_BUILDING_DROP => &[
             HOUSE_COMMANDER,
@@ -1519,6 +1607,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         COMMANDER_AND_BUILDING_DROP => &[
             PHOBOS_KEYS,
@@ -1536,6 +1626,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
             NPATCH_SIDE_FIELDS,
@@ -1552,6 +1644,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         NPATCH_SIDE_FEATURES
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
@@ -1570,6 +1664,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
             AIRSTRIKE_MARKER,
@@ -1583,6 +1679,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         RA2_BASE_DEFENSE => &[
             AIRSTRIKE_MARKER,
@@ -1596,6 +1694,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         PHOBOS_AIRSTRIKE_MARKER => &[
             PHOBOS_ALTERNATE_FLH_OFFSETS,
@@ -1608,6 +1708,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         RADIATION_SITE_IDS => &[
             AUTO_DEATH_FIELDS,
@@ -1615,6 +1717,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
         PHOBOS_ALTERNATE_FLH => &[
             RADIATION_WIRE_FIELDS,
@@ -1626,7 +1730,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_LIMBO_COUNTS,
             ANIM_INVOKER,
             AUTO_DEATH_OBJECTS,
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
         ],
+        AUTO_DEATH_AND_PASSENGER_DELETION => &[PHOBOS_FORCE_FIELDS, PHOBOS_MOVE_FIELDS],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1643,7 +1750,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | DERELICT_MANAGER_STORES
             | RA2_BASE_DEFENSE_AND_MANAGER_STORES
             | PHOBOS_AIRSTRIKE_MARKER
-            | PHOBOS_ALTERNATE_FLH => &[],
+            | PHOBOS_ALTERNATE_FLH
+            | AUTO_DEATH_AND_PASSENGER_DELETION => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -1674,6 +1782,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_AIRSTRIKE_MARKER
             | PHOBOS_ALTERNATE_FLH
             | RADIATION_SITE_IDS
+            | AUTO_DEATH_AND_PASSENGER_DELETION
             | NPATCH_SIDE_FEATURES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
@@ -1704,7 +1813,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
     if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != AUTO_DEATH_AND_PASSENGER_DELETION
+        || target != PHOBOS_MOVE_TEAM_STATE
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -1911,7 +2020,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), AUTO_DEATH_AND_PASSENGER_DELETION);
+        assert_eq!(snapshot_layout(), PHOBOS_MOVE_TEAM_STATE);
     }
 
     #[test]
@@ -1958,6 +2067,17 @@ mod tests {
                 ("HouseTracking", &["phobos_limbo_counts"][..]),
                 ("AnimObject", &["invoker", "invoker_house"][..]),
                 ("Simulation", &["auto_death_objects"][..]),
+                (
+                    "HouseState",
+                    &[
+                        "force_only_target_house_enemy_mode",
+                        "force_only_target_house_enemy",
+                    ][..],
+                ),
+                (
+                    "TeamScriptState",
+                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
+                ),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -1999,6 +2119,17 @@ mod tests {
                 ("HouseTracking", &["phobos_limbo_counts"][..]),
                 ("AnimObject", &["invoker", "invoker_house"][..]),
                 ("Simulation", &["auto_death_objects"][..]),
+                (
+                    "HouseState",
+                    &[
+                        "force_only_target_house_enemy_mode",
+                        "force_only_target_house_enemy",
+                    ][..],
+                ),
+                (
+                    "TeamScriptState",
+                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
+                ),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2211,6 +2342,17 @@ mod tests {
                     ("HouseTracking", &["phobos_limbo_counts"][..]),
                     ("AnimObject", &["invoker", "invoker_house"][..]),
                     ("Simulation", &["auto_death_objects"][..]),
+                    (
+                        "HouseState",
+                        &[
+                            "force_only_target_house_enemy_mode",
+                            "force_only_target_house_enemy",
+                        ][..],
+                    ),
+                    (
+                        "TeamScriptState",
+                        &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
+                    ),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -2238,7 +2380,8 @@ mod tests {
         });
     }
 
-    /// The radiation-site writer lacks only #5835's Phobos state. An older
+    /// The radiation-site writer lacks #5835's Phobos state plus this branch's
+    /// house force and team move tuning. An older
     /// object converts with its AutoDeath and PassengerDeletion clocks
     /// unstarted, as a new object's, not with zero bytes, which read as a
     /// countdown started at frame 0 and already over.
@@ -2283,6 +2426,17 @@ mod tests {
                 ("HouseTracking", &["phobos_limbo_counts"][..]),
                 ("AnimObject", &["invoker", "invoker_house"][..]),
                 ("Simulation", &["auto_death_objects"][..]),
+                (
+                    "HouseState",
+                    &[
+                        "force_only_target_house_enemy_mode",
+                        "force_only_target_house_enemy",
+                    ][..],
+                ),
+                (
+                    "TeamScriptState",
+                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
+                ),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2322,7 +2476,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, AUTO_DEATH_AND_PASSENGER_DELETION);
+            assert_eq!(migrated.layout, PHOBOS_MOVE_TEAM_STATE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -2339,7 +2493,8 @@ mod tests {
         // extra-Side reader flag, RA2 Mode's base defense values, the single
         // airstrike marker, Phobos' AlternateFLH weapon offsets, the
         // radiation identities, the projectiles' fallback Houses and #5835's
-        // Phobos state. The building facts keep their original bytes.
+        // Phobos AutoDeath state, then this branch's house force and team move
+        // tuning. The building facts keep their original bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -2367,7 +2522,9 @@ mod tests {
                 "DigitalDisplayType",
                 "HouseTracking",
                 "AnimObject",
-                "Simulation"
+                "Simulation",
+                "HouseState",
+                "TeamScriptState"
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -2400,7 +2557,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != AUTO_DEATH_AND_PASSENGER_DELETION
+            || snapshot_layout() != PHOBOS_MOVE_TEAM_STATE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -2514,15 +2671,17 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy and are the later additions. Phobos' limbo
-        // counts (four empty maps in `HouseTracking`) come after it.
+        // before the policy; the House's limbo counters and the two Phobos
+        // force fields sit after it.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
             .collect();
-        let &[(_, 4), (_, 1), (_, 3), (policy_offset, 4), (_, 32)] = widths.as_slice() else {
+        let &[(_, 4), (_, 1), (_, 3), (policy_offset, 4), (_, 32), (_, 1), (_, 1)] =
+            widths.as_slice()
+        else {
             panic!(
-                "the old house lacks only its AI profile, commander, bench handicap, four neutral policy bytes and its limbo counts: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.
