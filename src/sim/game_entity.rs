@@ -1233,6 +1233,15 @@ pub(crate) struct AresPart {
     pub(crate) factory_plant_multiplier: Option<crate::util::native_x87::NativeF64Bits>,
 }
 
+impl AresPart {
+    /// Whether this entity has neither active Ares attachments nor a pending
+    /// self-attachment whose type declares one.
+    #[inline]
+    pub(crate) fn attach_effects_idle(&self, object: &crate::rules::object_type::ObjectType) -> bool {
+        self.attach_effects.is_idle(object)
+    }
+}
+
 impl crate::util::sparse::SparseDefault for AresPart {
     fn sparse_default() -> &'static Self {
         static DEFAULT: std::sync::LazyLock<AresPart> = std::sync::LazyLock::new(AresPart::default);
@@ -1621,7 +1630,7 @@ impl GameEntity {
     }
 
     /// Whether [`Self::reload_techno_ammo`] reloads a round at `now`.
-    fn techno_ammo_reloads(
+    pub(crate) fn techno_ammo_reloads(
         &self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,

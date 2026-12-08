@@ -16,6 +16,7 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    // The Java and Kotlin runtime notices ship in ../app/src/release/assets/NOTICE-Android.
     // The GameActivity base class the app's activity extends. The version must
     // match the GameActivity glue `android-activity` 0.6 compiles in
     // (GAMEACTIVITY_PACKED_VERSION 2.0.2); a mismatch fails at class load or at
@@ -24,10 +25,10 @@ dependencies {
     // GameActivity extends AppCompatActivity, so the activity needs an AppCompat
     // theme and this library on the classpath.
     implementation("androidx.appcompat:appcompat:1.7.0")
-    // WOL sign-in uses the system credential provider; it needs no View, so it
-    // works on the GameActivity surface.
+    // WOL sign-in uses the system credential provider (Android 14+ OS service;
+    // AutofillOverlayView and Account.json cover older releases without pulling
+    // closed-source Play Services AARs into the GPLv3 APK).
     implementation("androidx.credentials:credentials:1.5.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
 }
 
 android {

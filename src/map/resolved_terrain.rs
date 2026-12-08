@@ -1720,6 +1720,13 @@ impl ResolvedTerrainGrid {
             .map_or_else(Vec::new, deformation::DeformationCatalog::tile_ids)
     }
 
+    /// O(1) read of the maintained signed minimum cell level for hot per-entity
+    /// queries (same bound checked by [`Self::level_span`]).
+    #[inline]
+    pub(crate) fn level_span_min(&self) -> i8 {
+        self.level_span.min
+    }
+
     /// Epoch of mutable cell access; see the field note.
     pub fn mutation_epoch(&self) -> u64 {
         self.mutation_epoch

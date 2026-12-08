@@ -695,9 +695,11 @@ fn tick_animations_impl(
                 .all(|entity| entity.animation.is_none()),
         "a Structure holds an Animation the frame-end step would not advance"
     );
-    entities.for_each_entry_mut(
-        |category| tick_dying || animated(category),
-        |entry| {
+    #[cfg(debug_assertions)]
+    if !tick_dying {
+        entities.debug_assert_animation_column_matches(animated);
+    }
+    let visit = |entry: crate::sim::entity_store::EntryMut<'_>| {
             let id = entry.id();
             let entity = entry.get();
             if entity.death.is_dying() && !tick_dying {
@@ -782,8 +784,12 @@ fn tick_animations_impl(
                 }
                 anim.switch_to(next);
             }
-        },
-    );
+    };
+    if tick_dying {
+        entities.for_each_entry_mut(|_| true, visit);
+    } else {
+        entities.for_each_animated_entry_mut(animated, visit);
+    }
 
     dying_finished
 }
