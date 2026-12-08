@@ -203,6 +203,13 @@ impl OverlayGrid {
         }
     }
 
+    /// Monotonic counter bumped on every write to `self.cells`. Never
+    /// serialized or hashed.
+    #[inline]
+    pub(crate) fn cell_writes(&self) -> u64 {
+        self.cells.writes()
+    }
+
     /// Borrow the exact live CellClass identity/state pair for one load-time
     /// Recalc. Runtime-only owner metadata is deliberately excluded.
     pub(crate) fn finalized_map_cell(&self, rx: u16, ry: u16) -> Option<FinalizedOverlayCell> {

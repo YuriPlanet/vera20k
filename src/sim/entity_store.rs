@@ -357,6 +357,11 @@ const LOCOMOTOR_RESTS: u8 = 4;
 /// mutable write clears the marks, so `mark_resting_after_pass` skips loading
 /// its cold `GameEntity`.
 const QUIET_IMPOSSIBLE: u8 = 8;
+/// A [`SleepCell`] mark: a Unit or Infantryman holds an entity-local or type
+/// condition that prevents going steady until a mutable write clears the marks,
+/// so `mark_resting_after_pass` and Phase 1 `parallel_ai` skip loading its
+/// cold `GameEntity` and re-evaluating `steady_candidate`.
+const STEADY_IMPOSSIBLE: u8 = 16;
 
 /// A product derived from the entities that re-derives from the touch log.
 /// Each reads its own log, so one reader's take leaves the others' intact.
@@ -762,6 +767,7 @@ impl EntityStore {
     }
 
     /// Direct-slot resting mark publication for [`crate::sim::world::steady_ai::mark_resting_after_pass`].
+    /// Only updates cache mark bits — does not mutate game state or stamp `written`.
     #[inline]
     pub(crate) fn publish_resting_marks_at_slot(
         &mut self,
@@ -770,6 +776,7 @@ impl EntityStore {
         quiet: Option<bool>,
         steady: bool,
         quiet_impossible: bool,
+        steady_impossible: bool,
     ) {
         let mut bits = 0u8;
         if let Some(locomotor_rests) = quiet {
@@ -782,6 +789,8 @@ impl EntityStore {
         }
         if steady {
             bits |= STEADY;
+        } else if steady_impossible {
+            bits |= STEADY_IMPOSSIBLE;
         }
         if bits == 0 {
             return;
@@ -789,13 +798,11 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            let cell = &mut self.cols.sleep[idx];
-            cell.written = self.pass;
-            cell.marks |= bits;
+            self.cols.sleep[idx].marks |= bits;
             return;
         }
-        if let Some(cell) = self.cell_mut(stable_id) {
-            cell.marks |= bits;
+        if let Some(idx) = self.slot(stable_id) {
+            self.cols.sleep[idx as usize].marks |= bits;
         }
     }
 
@@ -804,6 +811,13 @@ impl EntityStore {
     pub(crate) fn is_quiet_impossible_at(&self, slot: EntitySlot) -> bool {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.sleep[slot.index()].marks & QUIET_IMPOSSIBLE != 0
+    }
+
+    /// Direct-slot check for `STEADY_IMPOSSIBLE` without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn is_steady_impossible_at(&self, slot: EntitySlot) -> bool {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.cols.sleep[slot.index()].marks & STEADY_IMPOSSIBLE != 0
     }
 
     /// Whether `stable_id`'s ground Process may take the resting fast path.
@@ -1286,6 +1300,16 @@ impl EntityStore {
             return Some((slot, entity));
         }
         self.get_in_hot_slot(stable_id)
+    }
+
+    /// Direct dense slot access by table index, returning `(slot, stable_id)`
+    /// if the slot currently holds a live entity. Avoids `slot_of(id)` hash
+    /// lookups during full-store scans such as `mark_resting_after_pass`.
+    #[inline]
+    pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
+        let generation = (*self.cols.generations.get(index)?)?;
+        let id = self.cols.ids[index];
+        Some((EntitySlot::new(index as u32, generation), id))
     }
 
     /// Whether `slot` still refers to the same live entity.

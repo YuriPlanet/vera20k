@@ -25,9 +25,9 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::SpeedType;
+use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::SpeedCostProfile;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
@@ -37,12 +37,10 @@ use crate::sim::movement::Code2Chain;
 use crate::sim::movement::bump_crush::CrushTarget;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::occupancy::RawCellKey;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::cell_content::cell_overlay;
 
 /// Set in every kept [`EntryFacts::code2_chain`] word, so 0 is "not walked
 /// yet". Below the two flags the word holds the walk's
@@ -417,33 +415,29 @@ impl CellFacts {
         index: usize,
     ) -> Self {
         let terrain = resolved_terrain.expect("live cell-entry terrain");
-        let cell = Cell::Real(index);
         let c = &terrain.cells()[index];
-        let key = RawCellKey::from_native(terrain, cell);
-        let raw = raw_occupation;
-        let terrain_object = terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
-        let listed = |layer| {
-            occupancy
-                .cell_objects(c.rx, c.ry, layer, terrain_object)
-                .next()
-                .is_some()
-        };
+        let (rx, ry) = (c.rx, c.ry);
+        let level = c.level as i8;
+        let slope = c.slope_type;
+        let has_terrain_object = terrain_objects.id_at_canonical(rx, ry).is_some();
+        let (ground, deck) = raw_occupation.occupants_both_at_xy(rx, ry);
+        let (ground_ent, deck_ent) = occupancy.has_ground_and_deck_objects(rx, ry);
+        let overlay = overlays.map_or_else(OverlayCell::default, |grid| *grid.cell(rx, ry));
+        let in_playfield = playfield_bounds.is_some_and(|bounds| {
+            bounds.contains_height_aware_packed(i32::from(rx), i32::from(ry), level, slope)
+        });
         Self {
-            coord: terrain.native_cell_coord(cell),
-            level: c.level as i8,
-            slope: c.slope_type,
-            flags: terrain.native_cell_flags(cell),
-            ground: raw.occupant_at(key, MovementLayer::Ground),
-            deck: raw.occupant_at(key, MovementLayer::Bridge),
-            in_playfield: crate::sim::cell_rect::retained_cell_is_in_playfield(
-                cell,
-                playfield_bounds,
-                &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
-            ),
-            overlay: cell_overlay(resolved_terrain, overlays, cell),
-            terrain_object: terrain_object.is_some(),
-            ground_listed: listed(MovementLayer::Ground),
-            deck_listed: listed(MovementLayer::Bridge),
+            coord: (rx as i16, ry as i16),
+            level,
+            slope,
+            flags: c.bridge_facts.raw_flags,
+            ground,
+            deck,
+            in_playfield,
+            overlay,
+            terrain_object: has_terrain_object,
+            ground_listed: ground_ent || has_terrain_object,
+            deck_listed: deck_ent,
             speed_costs: c.speed_costs,
         }
     }
@@ -475,8 +469,11 @@ impl PlainCell {
     /// Also no raw ground occupation, nothing in the ground object list (a
     /// terrain object included), and inside the playfield.
     const EMPTY: u32 = 1 << 29;
-    /// An overlay, whose type's flags the asker reads.
-    const OVERLAY: u32 = 1 << 28;
+    /// An overlay whose type is a wall, a crate, or unregistered (so
+    /// `plain_entry` must defer to `full_foot_entry`). Ore, gems, and other
+    /// non-wall/non-crate overlays leave this bit clear so `plain_entry` never
+    /// reloads `CellFacts` or `overlay_registry` for them.
+    const WALL_OR_CRATE: u32 = 1 << 28;
     /// The SpeedTypes this word answers for, in discriminant order.
     const SPEEDS: [SpeedType; 8] = [
         SpeedType::Foot,
@@ -490,28 +487,41 @@ impl PlainCell {
     ];
 
     /// The bits of the cell with `facts`, holding a tube when `tube`.
-    pub(super) fn new(facts: &CellFacts, tube: bool) -> Self {
+    pub(super) fn new(facts: &CellFacts, tube: bool, rules: &RuleSet) -> Self {
         let flat = facts.flags & 0x100 == 0 && !tube;
         let empty = flat && facts.ground == (0, None) && !facts.ground_listed && facts.in_playfield;
+        let wall_or_crate = empty
+            && facts.overlay.overlay_id.is_some_and(|overlay| {
+                rules
+                    .overlay_registry()
+                    .flags(overlay)
+                    .is_none_or(|flags| flags.crate_type || flags.wall)
+            });
         // Bits 8..16: the land row resolved for SpeedType n; 16..24: nonzero.
-        let rows = Self::SPEEDS
-            .iter()
-            .enumerate()
-            .map(|(n, &speed)| {
-                facts
-                    .speed_costs
-                    .cost_for_speed_type(speed)
-                    .map_or(0, |cost| {
-                        (1 << (8 + n)) | (u32::from(!cost.is_zero()) << (16 + n))
-                    })
-            })
-            .fold(0, |rows, row| rows | row);
+        // Only empty cells without wall/crate overlays are asked for
+        // `row_nonzero` in `plain_entry`.
+        let rows = if empty && !wall_or_crate {
+            Self::SPEEDS
+                .iter()
+                .enumerate()
+                .map(|(n, &speed)| {
+                    facts
+                        .speed_costs
+                        .cost_for_speed_type(speed)
+                        .map_or(0, |cost| {
+                            (1 << (8 + n)) | (u32::from(!cost.is_zero()) << (16 + n))
+                        })
+                })
+                .fold(0, |rows, row| rows | row)
+        } else {
+            0
+        };
         Self(
             Self::KNOWN
                 | if flat { Self::FLAT } else { 0 }
                 | if empty { Self::EMPTY } else { 0 }
-                | if facts.overlay.overlay_id.is_some() {
-                    Self::OVERLAY
+                | if wall_or_crate {
+                    Self::WALL_OR_CRATE
                 } else {
                     0
                 }
@@ -528,8 +538,8 @@ impl PlainCell {
         self.0 & Self::EMPTY != 0
     }
 
-    pub(super) fn overlay(self) -> bool {
-        self.0 & Self::OVERLAY != 0
+    pub(super) fn wall_or_crate(self) -> bool {
+        self.0 & Self::WALL_OR_CRATE != 0
     }
 
     pub(super) fn level(self) -> i8 {
