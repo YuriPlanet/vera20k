@@ -1252,10 +1252,10 @@ impl RelayServer {
         self.rooms.retain(|&room_id, room| {
             parked.extend(sequenced::watch::drop_watchers(room, now, now_ms));
             room.peers.retain_mut(|peer| {
-                if let Some(pending) = peer.pending_renewal.as_ref()
-                    && pending.ticket.expires <= now
+                if let Some(expired) = peer
+                    .pending_renewal
+                    .take_if(|pending| pending.ticket.expires <= now)
                 {
-                    let expired = peer.pending_renewal.take().expect("checked pending");
                     let until = expired.ticket.expires.saturating_add(LEAVE_GRACE);
                     parked.push((expired.session, expired.ticket, expired.key, until));
                 }
@@ -1999,7 +1999,9 @@ impl RelayServer {
             return Err(RelayError::Unregistered);
         };
         pending.link.heard(sequence, now_ms)?;
-        let mut promoted = peer.pending_renewal.take().expect("checked pending");
+        let Some(mut promoted) = peer.pending_renewal.take() else {
+            return Err(RelayError::Unregistered);
+        };
         promoted.link.carry_path(&peer.link);
         let old = std::mem::replace(peer, *promoted);
         if let Some(slot) = self.sessions.get_mut(&session) {
@@ -2033,19 +2035,14 @@ impl RelayServer {
                         .find(|peer| peer.ticket.source == source)
                 })
                 .and_then(|peer| {
-                    if peer
-                        .pending_renewal
-                        .as_ref()
-                        .is_some_and(|pending| pending.session == session)
-                    {
-                        let mut promoted = peer.pending_renewal.take().expect("checked pending");
-                        promoted.link.carry_path(&peer.link);
-                        promoted.push = None;
-                        promoted.left_until = Some(now.saturating_add(LEAVE_GRACE));
-                        Some(std::mem::replace(peer, *promoted))
-                    } else {
-                        None
-                    }
+                    peer.pending_renewal
+                        .take_if(|pending| pending.session == session)
+                        .map(|mut promoted| {
+                            promoted.link.carry_path(&peer.link);
+                            promoted.push = None;
+                            promoted.left_until = Some(now.saturating_add(LEAVE_GRACE));
+                            std::mem::replace(peer, *promoted)
+                        })
                 });
             if let Some(old) = old {
                 if let Some(slot) = self.sessions.get_mut(&session) {
