@@ -342,6 +342,7 @@ impl Simulation {
         };
         let frame = self.session.binary_frame();
         let sleeps_on = frame < wake_at
+            && !self.bombs.has_bomb(id)
             && !self.unit_voice_visit_interest.contains(&id)
             && match self.substrate.entities.category_of(id) {
                 Some(EntityCategory::Structure) => {

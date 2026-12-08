@@ -335,7 +335,8 @@ pub(super) fn steady_visit_acts(
         illegal_target_drops, target_reach_acts,
     };
     let frame = session.binary_frame();
-    (handler && entity.mission_handler_due(frame))
+    bombs.has_bomb(id)
+        || (handler && entity.mission_handler_due(frame))
         || (!counted_recover
             && entities
                 .estimated_health_at(slot)

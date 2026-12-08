@@ -258,6 +258,7 @@ fn compute_pre_move_one(
         // the others. The commit falls back to the full visit for it, at
         // the same place on every peer.
         let sleeps_on = frame < wake_at
+            && !view.bombs.has_bomb(stable_id)
             && match category {
                 EntityCategory::Structure => {
                     power_note(view.power_states, frame, view.entities.owner_at(slot)) == note
@@ -616,6 +617,7 @@ const fn serial_passive_scan() -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_commit_pure_sleeper(
     entities: &mut EntityStore,
+    bombs: &BombList,
     power_states: &PowerStates,
     unit_voice_visit_interest: &BTreeSet<u64>,
     idle_sleep: &mut IdleSleep,
@@ -629,6 +631,10 @@ pub(super) fn try_commit_pure_sleeper(
     expected_note: u8,
     category: EntityCategory,
 ) -> bool {
+    if bombs.has_bomb(stable_id) {
+        entities.wake(stable_id);
+        return false;
+    }
     if !unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id) {
         return false;
     }
@@ -1042,6 +1048,7 @@ mod tests {
         let counted_before = sim.idle_sleep.counted;
         assert!(try_commit_pure_sleeper(
             &mut sim.substrate.entities,
+            &sim.bombs,
             &sim.power_states,
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
@@ -1062,6 +1069,7 @@ mod tests {
         sim.substrate.entities.wake(bld);
         assert!(!try_commit_pure_sleeper(
             &mut sim.substrate.entities,
+            &sim.bombs,
             &sim.power_states,
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
@@ -1271,6 +1279,7 @@ mod tests {
         // Radiation generation change invalidates sleeping Infantry.
         assert!(!try_commit_pure_sleeper(
             &mut sim.substrate.entities,
+            &sim.bombs,
             &sim.power_states,
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
@@ -1287,6 +1296,7 @@ mod tests {
         // CanHideThings=no building placement invalidates sleeping Infantry.
         assert!(!try_commit_pure_sleeper(
             &mut sim.substrate.entities,
+            &sim.bombs,
             &sim.power_states,
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
@@ -1303,6 +1313,7 @@ mod tests {
         // Neither disturbs a sleeping Structure whose power_note matches (non-Phobos).
         assert!(try_commit_pure_sleeper(
             &mut sim.substrate.entities,
+            &sim.bombs,
             &sim.power_states,
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
@@ -1537,6 +1548,362 @@ mod tests {
             !sim.substrate.entities.is_steady_at(slot),
             "try_commit_pure_steady_foot must wake bombed unit before serial fallback"
         );
+
+        // 3. Defense-in-depth: `steady_visit_acts` reports `true` (vs `false`
+        // for an unbombed sibling), `compute_pre_move_batch` refuses
+        // `SleepCounted`, `try_commit_pure_sleeper` refuses and wakes both
+        // infantry and structure sleepers, and `visit_sleeper` wakes bombed
+        // carriers even if marks were manually set.
+        let unbombed = sim
+            .spawn_object("MTNK", "Americans", 18, 10, 0, &rules)
+            .expect("spawn unbombed control");
+        let unbombed_slot = sim
+            .substrate
+            .entities
+            .get_in_hot_slot(unbombed)
+            .expect("unbombed slot")
+            .0;
+        sim.substrate.entities.set_steady(unbombed);
+        let unbombed_entity = sim.substrate.entities.get(unbombed).expect("unbombed");
+        assert!(
+            !steady_visit_acts(
+                false,
+                false,
+                true,
+                true,
+                None,
+                None,
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.bombs,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.unit_voice_visit_interest,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.power_states,
+                &sim.planning,
+                unbombed_slot,
+                unbombed_entity,
+                unbombed,
+                &rules,
+            ),
+            "unbombed steady control should return false"
+        );
+        sim.substrate.entities.set_steady(target);
+        let entity = sim.substrate.entities.get(target).expect("target");
+        assert!(
+            steady_visit_acts(
+                false,
+                false,
+                true,
+                true,
+                None,
+                None,
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.bombs,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.unit_voice_visit_interest,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.power_states,
+                &sim.planning,
+                slot,
+                entity,
+                target,
+                &rules,
+            ),
+            "steady_visit_acts must not skip a bombed carrier"
+        );
+        sim.sleep_idle_objects(true);
+        let sleeper = sim
+            .spawn_object("E1", "Americans", 14, 10, 0, &rules)
+            .expect("spawn sleeper");
+        let clean_sleeper = sim
+            .spawn_object("E1", "Americans", 16, 10, 0, &rules)
+            .expect("spawn clean sleeper");
+        let bld_sleeper = sim
+            .spawn_object("GAPOWR", "Americans", 22, 10, 0, &rules)
+            .expect("spawn building sleeper");
+        for carrier in [sleeper, bld_sleeper] {
+            crate::sim::bomb::bomb_attach(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.bombs,
+                sim.session.binary_frame(),
+                planter,
+                Some(carrier),
+                None,
+                &rules,
+            );
+        }
+        let wake_at = sim.session.binary_frame().wrapping_add(30);
+        let bld_note = power_note(
+            &sim.power_states,
+            sim.session.binary_frame(),
+            sim.substrate.entities.owner_of(bld_sleeper).unwrap(),
+        );
+        sim.substrate.entities.sleep_until(sleeper, wake_at, 0);
+        sim.substrate.entities.sleep_until(clean_sleeper, wake_at, 0);
+        sim.substrate
+            .entities
+            .sleep_until(bld_sleeper, wake_at, bld_note);
+        let dummy = SharedCellDummy::default();
+        let pre_plans = compute_pre_move_batch(
+            &make_view(&sim, &rules, &dummy),
+            &[sleeper, clean_sleeper, bld_sleeper],
+        );
+        assert_eq!(
+            pre_plans[0],
+            PreMovePlan::Deferred,
+            "compute_pre_move_one must not sleep-count a bombed infantry sleeper"
+        );
+        assert!(
+            matches!(pre_plans[1], PreMovePlan::SleepCounted { .. }),
+            "unbombed sleeper sibling must still be sleep-counted"
+        );
+        assert_eq!(
+            pre_plans[2],
+            PreMovePlan::Deferred,
+            "compute_pre_move_one must not sleep-count a bombed structure sleeper"
+        );
+        let bld_slot = sim
+            .substrate
+            .entities
+            .get_in_hot_slot(bld_sleeper)
+            .expect("bld slot")
+            .0;
+        assert!(
+            !try_commit_pure_sleeper(
+                &mut sim.substrate.entities,
+                &sim.bombs,
+                &sim.power_states,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                false,
+                false,
+                false,
+                bld_sleeper,
+                bld_slot,
+                wake_at,
+                bld_note,
+                EntityCategory::Structure,
+            ),
+            "try_commit_pure_sleeper must reject a bombed structure sleeper"
+        );
+        assert!(
+            sim.substrate.entities.sleeps_until(bld_sleeper).is_none(),
+            "try_commit_pure_sleeper must wake a bombed carrier"
+        );
+        let mut effects = crate::sim::world::FrameEffects::empty();
+        assert!(matches!(
+            sim.visit_sleeper(sleeper, &rules, &mut effects),
+            crate::sim::world::idle_sleep::SleepVisit::Awake
+        ));
+        assert!(
+            sim.substrate.entities.sleeps_until(sleeper).is_none(),
+            "visit_sleeper must wake a bombed carrier"
+        );
+    }
+
+    #[test]
+    fn local_selection_does_not_wake_entities() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x39);
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+        let owner = sim.interner.get("Americans").unwrap();
+        sim.session.set_current_house_for_test(Some(owner));
+        sim.sleep_idle_objects(true);
+        let selected_id = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn selected");
+        let steady_ally = sim
+            .spawn_object("MTNK", "Americans", 12, 10, 0, &rules)
+            .expect("spawn steady ally");
+        let sleeping_enemy = sim
+            .spawn_object("E1", "Russians", 14, 10, 0, &rules)
+            .expect("spawn sleeping enemy");
+
+        sim.substrate.entities.set_steady(selected_id);
+        sim.substrate.entities.set_quiet(selected_id);
+        sim.substrate.entities.set_steady(steady_ally);
+        sim.substrate.entities.set_quiet(steady_ally);
+        let wake_at = sim.session.binary_frame().wrapping_add(30);
+        sim.substrate
+            .entities
+            .sleep_until(sleeping_enemy, wake_at, 0);
+
+        let selected_slot = sim
+            .substrate
+            .entities
+            .get_in_hot_slot(selected_id)
+            .expect("selected slot")
+            .0;
+        let ally_slot = sim
+            .substrate
+            .entities
+            .get_in_hot_slot(steady_ally)
+            .expect("ally slot")
+            .0;
+
+        // Drain touch logs and snapshot hand_outs before any client-local UI ops.
+        let _ = sim
+            .substrate
+            .entities
+            .take_touched(crate::sim::entity_store::TouchReader::BlockerPlane);
+        let _ = sim
+            .substrate
+            .entities
+            .take_touched(crate::sim::entity_store::TouchReader::ExpiryListeners);
+        let hand_outs_before = sim.substrate.entities.hand_outs();
+
+        // Selecting a steady+quiet unit via Command::Select must not wake it,
+        // disturb resting neighbors, or record any touch-log hand-outs.
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Select {
+                entity_ids: vec![selected_id],
+                additive: false,
+            },
+            Some(&rules),
+        ));
+        assert!(
+            sim.substrate
+                .entities
+                .get(selected_id)
+                .expect("selected")
+                .seldom
+                .selection
+                .is_selected()
+        );
+        assert!(sim.substrate.entities.is_steady_at(selected_slot));
+        assert!(sim.substrate.entities.is_quiet_at(selected_slot));
+        assert!(sim.substrate.entities.is_steady_at(ally_slot));
+        assert!(sim.substrate.entities.is_quiet_at(ally_slot));
+        assert_eq!(
+            sim.substrate.entities.sleeps_until(sleeping_enemy),
+            Some((wake_at, 0))
+        );
+
+        // Assigning a lockstep control group (Ctrl+1) must also preserve all
+        // resting marks and touch logs.
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::AssignControlGroup {
+                group: 1,
+                entity_ids: vec![selected_id],
+            },
+            Some(&rules),
+        ));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(selected_id)
+                .expect("selected")
+                .control_group(),
+            1
+        );
+        assert!(sim.substrate.entities.is_steady_at(selected_slot));
+        assert!(sim.substrate.entities.is_quiet_at(selected_slot));
+
+        // Direct `object_deselect` emits FollowReleased only when selected and
+        // preserves all resting marks.
+        sim.lifecycle_outputs.clear_for_test();
+        crate::sim::world::world_commands::object_deselect(
+            &mut sim.substrate.entities,
+            &mut sim.lifecycle_outputs,
+            selected_id,
+        );
+        assert_eq!(
+            sim.lifecycle_outputs.as_slice(),
+            &[crate::sim::world::LifecycleOutput::FollowReleased {
+                stable_id: selected_id
+            }]
+        );
+        sim.lifecycle_outputs.clear_for_test();
+        crate::sim::world::world_commands::object_deselect(
+            &mut sim.substrate.entities,
+            &mut sim.lifecycle_outputs,
+            selected_id,
+        );
+        assert!(sim.lifecycle_outputs.is_empty());
+
+        // Re-select and deselect via an empty Command::Select snapshot.
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Select {
+                entity_ids: vec![selected_id],
+                additive: false,
+            },
+            Some(&rules),
+        ));
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Select {
+                entity_ids: vec![],
+                additive: false,
+            },
+            Some(&rules),
+        ));
+        assert!(
+            !sim.substrate
+                .entities
+                .get(selected_id)
+                .expect("selected")
+                .seldom
+                .selection
+                .is_selected()
+        );
+        assert!(sim.substrate.entities.is_steady_at(selected_slot));
+        assert!(sim.substrate.entities.is_quiet_at(selected_slot));
+        assert!(sim.substrate.entities.is_steady_at(ally_slot));
+        assert!(sim.substrate.entities.is_quiet_at(ally_slot));
+        assert_eq!(
+            sim.substrate.entities.sleeps_until(sleeping_enemy),
+            Some((wake_at, 0))
+        );
+        assert_eq!(
+            sim.substrate.entities.hand_outs(),
+            hand_outs_before,
+            "client-local selection and lockstep control groups must not record entity hand-outs"
+        );
+        assert!(matches!(
+            sim.substrate
+                .entities
+                .take_touched(crate::sim::entity_store::TouchReader::BlockerPlane),
+            crate::sim::touch_log::Touched::Ids(ref list) if list.is_empty()
+        ));
+        assert!(matches!(
+            sim.substrate
+                .entities
+                .take_touched(crate::sim::entity_store::TouchReader::ExpiryListeners),
+            crate::sim::touch_log::Touched::Ids(ref list) if list.is_empty()
+        ));
     }
 
     #[test]

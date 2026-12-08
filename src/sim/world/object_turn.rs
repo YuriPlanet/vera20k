@@ -1976,6 +1976,7 @@ impl Simulation {
                                 != building_entries_before;
                             if super::parallel_ai::try_commit_pure_sleeper(
                                 &mut self.substrate.entities,
+                                &self.bombs,
                                 &self.power_states,
                                 &self.unit_voice_visit_interest,
                                 &mut self.idle_sleep,

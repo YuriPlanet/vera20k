@@ -1952,7 +1952,9 @@ pub(super) fn techno_after_acquisition(
     let Some((mut entity, quiet)) = sim.substrate.entities.get_and_quiet(id) else {
         return false;
     };
-    if !quiet {
+    // Defense-in-depth: never let `QUIET` skip an attached bomb's fuse step
+    // even in release builds where `check_quiet` debug assertions are off.
+    if !quiet || sim.bombs.has_bomb(id) {
         if sim.bombs.has_bomb(id)
             || entity.slave_manager().is_some()
             || entity.capture_manager().is_some()
