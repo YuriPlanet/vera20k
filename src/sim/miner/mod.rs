@@ -253,7 +253,6 @@ pub struct Miner {
 impl Miner {
     /// `UnitClass::IsHarvesting`, the bit the DiscardOn harvesting condition
     /// reads.
-    #[cfg(feature = "phobos")]
     pub(crate) fn is_harvesting(&self) -> bool {
         self.harvesting
     }

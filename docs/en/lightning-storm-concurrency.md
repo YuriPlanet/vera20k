@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Concurrent Lightning Storms"
+lang: en
+---
+
 # Concurrent Lightning Storms
 
 The retail game keeps one set of Lightning Storm globals (`0x00A9FAB4` and
@@ -22,8 +28,10 @@ Type=LightningStorm
   ally.
 - A launch past the cap is refused as the retail one always is: no charge, no
   cooldown, the owner's client prints the "storm active" line.
-- Computer players fire while the count is below the cap. Ares's
-  `lightningstorm_inactive` target warning means "the cap is reached".
+- Computer players pick a target while fewer than the cap rage. A countdown
+  still occupies a slot, so that launch can then be refused. Ares's
+  `lightningstorm_inactive` target warning tests only how many storms rage: it
+  says the cap number are raging, not that every slot is taken.
 - `Stop` (trigger action 45 and the team script) ends every raging storm.
 - Trigger actions 44 and 102 keep the retail guard: they start nothing while a
   storm rages, and a countdown does not admit them.

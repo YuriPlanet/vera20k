@@ -1741,6 +1741,76 @@
       "source": "en/extra-upgrade-crates.md",
       "sourceHash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
       "translationHash": "049b0f95badbd8f503e55e9e7cff6c3466a8c412530d204acde8b3ba27a2a370"
+    },
+    "zh-CN/upgrade-crate-limit.md": {
+      "source": "en/upgrade-crate-limit.md",
+      "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "translationHash": "5c501f10de5fc8aa7b9b4a0774446ee050262f2a910b59870a671281635ecec3"
+    },
+    "de/upgrade-crate-limit.md": {
+      "source": "en/upgrade-crate-limit.md",
+      "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "translationHash": "fd8795b11f211fd89d34dc1615cd36daa6c78df80ddaef0593c83b3cf2c94a75"
+    },
+    "zh-CN/webm-movies.md": {
+      "source": "en/webm-movies.md",
+      "sourceHash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
+      "translationHash": "766d4b3d7ae041fde2c5774a8cbaec925b9a463f5c3884c070d356c695398856"
+    },
+    "de/webm-movies.md": {
+      "source": "en/webm-movies.md",
+      "sourceHash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
+      "translationHash": "b38c3398fd41ee2c49a9e69e17f87ba3885e277ccd3cf54225cd3641b898846f"
+    },
+    "zh-CN/guard-zone.md": {
+      "source": "en/guard-zone.md",
+      "sourceHash": "433e952dec5396ea2e0bbcd651a18307cd5e2193d437d1982e5c8feef04c684a",
+      "translationHash": "fbf3529ee2a3596b76f33944e89517a3e67a3d20689d1e4837141562db6e53fe"
+    },
+    "de/guard-zone.md": {
+      "source": "en/guard-zone.md",
+      "sourceHash": "433e952dec5396ea2e0bbcd651a18307cd5e2193d437d1982e5c8feef04c684a",
+      "translationHash": "2ccd9ed100d20e409860749a1472c14d4563f0e53fc5a424012736fa85c193d8"
+    },
+    "zh-CN/no-harvester-auto-attack.md": {
+      "source": "en/no-harvester-auto-attack.md",
+      "sourceHash": "806a3c3bfcfbdcfded7bd779ccd8e1f6f4f552bcd5d61778798bee92b33ef901",
+      "translationHash": "c2f99d244621c582f9a33e490c5f530c16acfd3ac6a616989ca0876fb9683406"
+    },
+    "de/no-harvester-auto-attack.md": {
+      "source": "en/no-harvester-auto-attack.md",
+      "sourceHash": "806a3c3bfcfbdcfded7bd779ccd8e1f6f4f552bcd5d61778798bee92b33ef901",
+      "translationHash": "9f854201d806311035ad10a68ab32e785f428c32a4f850063a2ecb4ed7aed1f9"
+    },
+    "zh-CN/lightning-storm-concurrency.md": {
+      "source": "en/lightning-storm-concurrency.md",
+      "sourceHash": "81f219f08e671ec6fa8954fded65150ced803876e4af1f3ecf76dd69a4557244",
+      "translationHash": "7cf5c70a56d16e114dde842fd6535073643fd517bc7ab5ea7cff51555aabc143"
+    },
+    "de/lightning-storm-concurrency.md": {
+      "source": "en/lightning-storm-concurrency.md",
+      "sourceHash": "81f219f08e671ec6fa8954fded65150ced803876e4af1f3ecf76dd69a4557244",
+      "translationHash": "6dc6b855b9e68d4c51b16795d28be8c29a826e3f4b1a626e1d2ba937994b89b2"
+    },
+    "zh-CN/replay-video.md": {
+      "source": "en/replay-video.md",
+      "sourceHash": "5e36316d9cfb5366d356f1797bb6b2de2195dc2b3eccefa7f420a72f4ce20bc8",
+      "translationHash": "ed52055351fc42c3be003a6955183d1836314dd81f733511512b9c5ab5251db5"
+    },
+    "de/replay-video.md": {
+      "source": "en/replay-video.md",
+      "sourceHash": "5e36316d9cfb5366d356f1797bb6b2de2195dc2b3eccefa7f420a72f4ce20bc8",
+      "translationHash": "09054867030b44a4d15f54e8fa97aaa24e4980217feca99a111ee44f90d0d9d8"
+    },
+    "zh-CN/ai-mass-team-phase.md": {
+      "source": "en/ai-mass-team-phase.md",
+      "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
+      "translationHash": "143932ffce738da3fbd4aa4c6328079a06b2f7eda719a115a7d76f648b5e86df"
+    },
+    "de/ai-mass-team-phase.md": {
+      "source": "en/ai-mass-team-phase.md",
+      "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
+      "translationHash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4"
     }
   }
 }

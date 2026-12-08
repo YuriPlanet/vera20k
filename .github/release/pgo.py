@@ -11,6 +11,16 @@ import sys
 import tempfile
 
 
+def log_peak_rss(label):
+    if os.name == 'nt':
+        return
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    mib = peak / (1024 * 1024) if sys.platform == 'darwin' else peak / 1024
+    print(f'{label}: peak child RSS so far {mib:.1f} MiB', flush=True)
+
+
 def build(target, cargo_dir, profile_flag, package, binary):
     # Encoded flags keep an absolute PGO path with spaces one rustc argument.
     # Cargo gives them precedence over target rustflags, including the static
@@ -28,8 +38,12 @@ def build(target, cargo_dir, profile_flag, package, binary):
         for language in ('CFLAGS', 'CXXFLAGS'):
             flags_key = f'{language}_{target}'
             env[flags_key] = f'{env.get(flags_key, "")} -fno-profile-generate -fno-profile-use'.strip()
-    print(f'Building {target} with {flags}', flush=True)
-    subprocess.run(command, check=True, env=env)
+    lto = os.environ.get('CARGO_PROFILE_SHIPPING_LTO', 'Cargo.toml default')
+    print(f'Building {target} ({package}/{binary}, lto={lto}) with {flags}', flush=True)
+    try:
+        subprocess.run(command, check=True, env=env)
+    finally:
+        log_peak_rss(f'{target} ({package}/{binary})')
 
 
 def main():
@@ -53,7 +67,7 @@ def main():
         bins = cargo_dir / target / 'shipping'
         game = bins / ('vera20k' + suffix)
         generate = f'-Cprofile-generate={raw}'
-        # Serialize the two fat-LTO links on the hosted runner. The game's
+        # Serialize the two LTO links on the hosted runner. The game's
         # package and feature selection is identical for generation and use.
         build(target, cargo_dir, generate, 'vera20k', 'vera20k')
         build(target, cargo_dir, generate, 'vera20k-core', 'sim-bench')
@@ -69,7 +83,7 @@ def main():
         if not re.search(r'^Maximum function count: [1-9][0-9]*$', summary, re.MULTILINE):
             sys.exit('Gameplay training produced no executed function counters.')
         # Each runner gets fresh profile data and a fresh target directory.
-        # Drop the instrumented binaries and rlibs before the final fat-LTO
+        # Drop the instrumented binaries and rlibs before the final LTO
         # pass to make room on hosted runners. Cargo can reuse the host tools.
         shutil.rmtree(cargo_dir / target)
         build(target, cargo_dir, f'-Cprofile-use={merged}', 'vera20k', 'vera20k')

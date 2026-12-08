@@ -73,7 +73,6 @@ pub(crate) fn handle_death(
             // (`0x702050`): effects with `ExpireWeapon.TriggerOn=death` fire
             // before the native death arm frees slaves and before the death
             // weapon.
-            #[cfg(feature = "phobos")]
             if callbacks_enabled(&world.receiver_fixture) {
                 world.apply_attach_effect_death_weapons(
                     dead_id,
@@ -345,7 +344,6 @@ pub(crate) fn handle_death(
             // Phobos `TechnoClass_ReceiveDamage_RevengeWeapon` (`0x702672`):
             // after the death weapon, an effect-granted revenge weapon fires
             // at the killing source, if one exists.
-            #[cfg(feature = "phobos")]
             if callbacks_enabled(&world.receiver_fixture)
                 && let Some(attacker_id) =
                     killing_attacker(&world.substrate.entities, damage_events, dead_id)

@@ -212,19 +212,24 @@ jobs:
             target: windows-x64
             rust-target: x86_64-pc-windows-msvc
             program: vera20k.exe
+            lto: fat
           # The oldest supported Ubuntu runner, so the build also runs on
           # distributions with an older glibc.
           - os: ubuntu-22.04
             target: linux-x64
             rust-target: x86_64-unknown-linux-gnu
             program: vera20k
+            lto: fat
           # 64-bit ARM Linux, such as a Raspberry Pi 5 or Asahi Linux on an
           # Apple Silicon Mac, on the oldest supported Ubuntu ARM runner for
-          # the same reason.
+          # the same reason. Use thin LTO (with codegen-units = 1 and full PGO)
+          # to keep the instrumented pass within the 16 GiB hosted runner's
+          # memory limit (fat LTO hit exit 143 / runner shutdown on 48075671502).
           - os: ubuntu-22.04-arm
             target: linux-arm64
             rust-target: aarch64-unknown-linux-gnu
             program: vera20k
+            lto: thin
           # Apple Silicon jobs here use macos-15, not macos-latest (macOS 26),
           # which dropped this job unstarted ("not acquired by Runner of type
           # hosted") in four of five attempts on 2026-11-03 and 04. The oldest
@@ -233,12 +238,14 @@ jobs:
             target: macos-arm64
             rust-target: aarch64-apple-darwin
             program: vera20k
+            lto: fat
           # Intel Macs, built and started on GitHub's last Intel image, which
           # it supports until about August 2027.
           - os: macos-15-intel
             target: macos-x64
             rust-target: x86_64-apple-darwin
             program: vera20k
+            lto: fat
     steps:
       # The program embeds text files (shaders, the capture contract); keep
       # their LF bytes instead of the Windows runner's CRLF checkout.
@@ -292,6 +299,7 @@ jobs:
         env:
           VERA20K_COMMIT: ${{ needs.prepare.outputs.sha }}
           VERA20K_LANGUAGE_FOLDER: '1'
+          CARGO_PROFILE_SHIPPING_LTO: ${{ matrix.lto }}
         run: python .github/release/pgo.py ${{ matrix.rust-target }}
       - name: Package
         id: package

@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 可选的 Phobos AttachEffect
 
-用 `--features phobos` 构建，才会注册 `[AttachEffectTypes]`、从弹头与 TechnoType 附加这些效果，并读取每个效果携带的属性、武器、色调、丢弃与暴击块。默认构建在整个游戏里没有附加向量、实例生命周期或武器触发。
+该功能编译进所有构建，但只有游戏的 Phobos 开关打开时才会注册 `[AttachEffectTypes]`、从弹头、武器与 TechnoType 附加这些效果，并读取每个效果携带的属性、武器、色调、丢弃与暴击块：`[VERA] Phobos=` 或选项设置、`[General] Phobos=`，或已加载规则中的任意 Phobos 专属键（见 [Phobos](phobos.md)）。使用零售数据时开关关闭，游戏里没有附加向量、实例生命周期或武器触发，行为与 `gamemd.exe` 一致。
 
 ```ini
 [AttachEffectTypes]
@@ -14,18 +14,22 @@ lang: zh-CN
 
 [EXAMPLEBUFF]                       ; AttachEffectType
 Duration=0                          ; 游戏帧；负数为无限
-Duration.ApplyFirepowerMult=no      ; 把 FirepowerMultiplier 折算进 Duration
+Duration.ApplyFirepowerMult=no      ; 调用者火力折算进刷新后的 Duration
+Duration.ApplyArmorMultOnTarget=no  ; 目标护甲除入刷新后的 Duration
 Cumulative=no                       ; 同类型实例叠加
 Cumulative.MaxCount=0               ; 0 = 不限
 Powered=no                          ; 载体断电时暂停该效果
-Cloakable=no                        ; 载体隐形时效果隐藏
+Cloakable=no                        ; 载体获得隐形能力
 ForceDecloak=no                     ; 附着时解除载体隐形
 Unkillable=no                       ; 钳制致命伤害；载体存活
 PenetratesIronCurtain=no
-AllowTransfer=                      ; 转移到乘员/转换接收者
-AllowTransfer.Convert=              ; 跨类型转换移动
+AllowTransfer=                      ; 保留；尚无转移点消费
+AllowTransfer.Convert=              ; 保留；尚无转移点消费
 Animation=                          ; 在载体上显示的 AnimType
-Animation.ResetOnReapply=no
+Animation.ResetOnReapply=no         ; 刷新时销毁并重建 AnimClass
+Animation.TemporalAction=none       ; none/hides/temporal/paused/pausedtemporal
+CumulativeAnimations=               ; 按附着顺序对应层数
+CumulativeAnimations.RestartOnChange=yes ; no 时原地改类型
 Animation.UseInvokerAsOwner=no
 Animation.HideIfAttachedWith=       ; 持有这些 AttachEffectType 时隐藏
 Tint.Color=255,0,0                  ; 每通道 0..255
@@ -47,9 +51,8 @@ Crit.Multiplier=1.0                 ; 暴击块，见暴击页
 Crit.ExtraChance=0.0
 Crit.AllowWarheads=
 Crit.DisallowWarheads=
-DisableWeapons=no
-AffectsTarget=All                   ; None/Land/Water/NoContent/Infantry/Unit/
-                                    ; Building/Aircraft/All/AllCells/AllTechnos
+DisableWeapons=no                   ; 效果生效时返回 Rearm
+AffectsTarget=All                   ; All/None/Infantry/Units/Aircraft/Buildings
 AffectTypes=                        ; 只有这些 TechnoType 携带该效果
 IgnoreTypes=                        ; 这些 TechnoType 永不携带
 Groups=                             ; 用于 Count 门控的归属组
@@ -87,7 +90,23 @@ AttachEffect.Delays=                ; 按列表位置的附着延迟，帧
 AttachEffect.InitialDelays=         ; 按列表位置的初始延迟，帧
 AttachEffect.DurationOverrides=     ; 按列表位置的 Duration 覆盖
 AttachEffect.RecreationDelays=      ; 按列表位置的重建延迟，帧
+OpenTopped.CheckTransportDisableWeapons= ; 未设置时继承 [General]
+OpenTopped.UseTransportRangeModifiers=   ; 未设置时继承 [General]
 ```
+
+国家的列表在 Techno 创建时附加，并在 `AttachOnOwnerChange=yes` 时于更换所有者后挂载（国家未设置时取 `[General]` 的 `AttachEffects.AttachOnOwnerChange` 默认）：
+
+```ini
+[Americans]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.Delays=
+AttachEffect.InitialDelays=
+AttachEffect.DurationOverrides=
+AttachEffect.RecreationDelays=
+AttachEffect.AttachOnOwnerChange=no  ; 新所有者属于该国时附加
+```
+
+`OpenTopped.CheckTransportDisableWeapons=yes` 让开顶运输载具内的乘员在运输载具武器被禁用时以 `OutOfRange` 拒绝开火（来源包括生效中的 `DisableWeapons` 效果、Wasm 模块修正或 Ares 计时器）。TechnoType 自己的键覆盖 `[General] OpenTopped.CheckTransportDisableWeapons`。
 
 弹头在引爆时附加效果：
 
@@ -95,6 +114,25 @@ AttachEffect.RecreationDelays=      ; 按列表位置的重建延迟，帧
 EXAMPLEWH
 AttachEffect.AttachTypes=EXAMPLEBUFF
 AttachEffect.DurationOverrides=
+AttachEffect.InitialDelays=          ; 按列表位置的首次延迟
+AttachEffect.CumulativeSourceMaxCount=-1   ; 负数 = 不限
+AttachEffect.CumulativeRefreshAll=no
+AttachEffect.CumulativeRefreshAll.OnAttach=no
+AttachEffect.CumulativeRefreshSameSourceOnly=no
+AttachEffect.ReplaceLongerDuration=
+AttachEffect.RemoveTypes=
+AttachEffect.RemoveGroups=
+AttachEffect.CumulativeRemoveMinCounts=
+AttachEffect.CumulativeRemoveMaxCounts=
+```
+
+武器开火时附加效果（`TechnoClass_FireAt_BeforeTruelyFire`）：
+
+```ini
+[SOMEWEAPON]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.DurationOverrides=      ; 按列表位置的 Duration 覆盖
+AttachEffect.InitialDelays=          ; 按列表位置的首次延迟
 AttachEffect.CumulativeSourceMaxCount=-1   ; 负数 = 不限
 AttachEffect.CumulativeRefreshAll=no
 AttachEffect.CumulativeRefreshAll.OnAttach=no
@@ -127,20 +165,39 @@ AttachEffect.IgnoreFromSameSource=no
 AttachEffect.SameSourceOnly=no            ; 只匹配同源实例
 ```
 
+时长因子读取既有的战斗阶段。每个类型键都是 Phobos nullable：缺省时使用全局原版值。这些阶段服从 `[General] Phobos=`，`no` 时即使键存在也不会应用。
+
+```ini
+[CombatDamage]
+OpenTransport.DamageMultiplier=1.0   ; 乘客自身阶段的全局值
+[BFRT]
+OpenTopped.DamageMultiplier=         ; 运输载具的开顶阶段
+[E1]
+OpenTransport.DamageMultiplier=       ; 乘客自身阶段
+[BARRACKS]
+OccupyDamageMultiplier=              ; 可驻军建筑的驻军阶段
+[BUNKER]
+BunkerDamageMultiplier=              ; 坦克地堡阶段
+```
+
+`OccupyDamageMultiplier` 与 `BunkerDamageMultiplier` 是 `BuildingTypeExt` 的键：VERA20K 只从 `[BuildingTypes]` 段读取，因此 Vehicle/Infantry/Aircraft 段里的同名键既不会继承该值，也不会打开 Phobos。
+
 ## VERA20K 的归属
 
 - `rules/attach_effect.rs`：`[AttachEffectTypes]` 目录（`AttachEffectTypeClass`，一个 `Enumerable`；每个条目在每次到达的规则趟里重读自己的段，缺键时保留上一次的值）。
 - `rules/phobos_crit.rs` 与 `sim/combat/crit.rs`：`Crit.*` 块与逐目标弹头那一趟；见[暴击](phobos-critical-hit.md)。
-- `rules/warhead_type.rs` 与 `rules/object_type.rs`：上面弹头侧与 TechnoType 侧的 `AttachEffect.*` 列表。
+- `rules/warhead_type.rs`、`rules/weapon_type.rs` 与 `rules/object_type.rs`：上面弹头侧、武器侧与 TechnoType 侧的 `AttachEffect.*` 列表，以及 `OpenTopped.CheckTransportDisableWeapons`。
 - `sim/attach_effect.rs`：单个实例的计时状态与逐帧 AI 遍历——初始延迟、重建延迟、持续时间刷新、持续时间推进，以及每个效果显示的动画（`AttachEffectClass::AI`）。
+- `sim/attach_effect/combat.rs`：弹头引爆与武器开火共用同一个 `AttachEffectAttachInfo` 趟；`sim/combat/world_fire.rs` 在 `FireAt_BeforeTruelyFire` 调用武器趟。
 - `sim/game_entity/attach_effect.rs`：载体侧的附加入口（`CreateAndAttach` 门、叠加计数、来源阵营）。
 - `sim/combat/world_receiver.rs`：伤害时的分支——死亡时的到期/复仇武器（`0x702050`）、伤害反射，以及在原生范围伤害之前运行 AttachEffect 列表与暴击的逐目标趟（`BulletClass_Detonate 0x46920B`、`MapClass_DamageArea 0x489286`）。
-- `sim/combat/fire_error.rs` 与武器侧门控：`Required`/`Disallowed` 的类型与组、计数、`CheckOnFirer`、`IgnoreFromSameSource`、`SameSourceOnly`、`Required.Any`/`Disallowed.Any`、`Required.Houses`/`Disallowed.Houses`（`TechnoClass_CanFire 0x6FC339`）。
+- `sim/combat/fire_error.rs` 与武器侧门控：`Required`/`Disallowed` 的类型与组、计数、`CheckOnFirer`、`IgnoreFromSameSource`、`SameSourceOnly`、`Required.Any`/`Disallowed.Any`、`Required.Houses`/`Disallowed.Houses`（`TechnoClass_CanFire 0x6FC339`）；`DisableWeapons` 返回 Rearm（`0x6FC0C5`），`OpenTopped.CheckTransportDisableWeapons` 在 T32/T33 之后、T34 之前返回 OutOfRange（`0x6FC5C7`）。
 - 表现层：色调块接入现有的受击色调通道；载体的 `ForceDecloak` 走原版隐形切换。
 
 ## 残留
 
 - `LaserTrail.Type` 只保留原始键文本：VERA20K 还没有 LaserTrail 目录或尾迹所有者，因此不绘制尾迹。
 - `AllowTransfer` 会被保留（`Nullable<bool>`，另有 `AllowTransfer.Convert`），但还没有转移点消费它。
-- `Duration.ApplyFirepowerMult` 按读取器的存储方式把火力倍率折算进持续时间；`ArmorMultiplier` 折算到目标装甲上，与共享战斗属性所有者处理 Ares 附着的方式相同。
+- `Duration.ApplyFirepowerMult` 与 `Duration.ApplyArmorMultOnTarget` 会把调用者当前火力与目标当前护甲折算进 `RefreshDuration`（包括覆盖 Duration）。刷新后的动画遵循 `Animation.ResetOnReapply`；被超时空冻结的目标在其 temporal 趟应用 `Animation.TemporalAction`；`CumulativeAnimations.RestartOnChange=no` 的累积列表会原地修改现有 AnimClass 的类型，并保留穿过 `End` 的百分比。`DiscardOn.OwnerChange.IgnoreRevertOnExit` 读取运输卸载回退闩锁，但 VERA20K 目前还没有设置 `Passengers.SyncOwner_RevertOnExit` 的位置，因此在生产者落地前该分支保持休眠。
+- 时长护甲因子现在折入实体护甲、所属国家的类别护甲、无条件附着护甲与 STRONGER 等级；构造时还会把新类型自身非受限的 `ArmorMultiplier` 乘进该除数，重挂载时本次 `DurationOverrides` 覆盖值生效。受限附着的护甲分支（按弹头与来源阵营逐个抽取机会）仍未建模。火力因子现在折入驻军建筑、地堡与按类型开顶/运输阶段及其全局默认。
 - 逐目标趟只在子弹引爆的普通伤害分支与 `DamageArea` 里运行；走特殊分支的弹头（伊万炸弹、精神控制、超时空、移动器……）会跳过其逐目标效果与前置绘制。

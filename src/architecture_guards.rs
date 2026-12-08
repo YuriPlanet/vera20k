@@ -2865,7 +2865,12 @@ fn composition_root_slots_are_owner_types() {
              so the slot opens nothing that was closed",
         ),
         ("Simulation", "debug_tools", GATED),
-        ("Simulation", "reflected_warhead", GATED),
+        (
+            "Simulation",
+            "reflected_warhead",
+            "one optional interned warhead id (`Option<InternedId>`), written and consumed only \
+             by `sim::combat` while a Phobos AttachEffect reflect detonation runs",
+        ),
         ("Simulation", "receiver_fixture", GATED),
         ("Simulation", "bale_events", GATED),
         ("Simulation", "bunker_wall_events", GATED),

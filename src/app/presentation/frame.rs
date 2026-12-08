@@ -291,7 +291,6 @@ struct Answers {
     is_under_emp: bool,
     /// Boxed for the few objects that have a shield.
     shield: Option<Box<crate::sim::shield::ShieldState>>,
-    #[cfg(feature = "phobos")]
     phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
 }
 
@@ -324,7 +323,6 @@ impl Answers {
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
             shield: entity.shield().cloned().map(Box::new),
-            #[cfg(feature = "phobos")]
             phobos_attach_effects: entity.phobos_attach_effects().clone(),
         }
     }
@@ -1029,7 +1027,6 @@ impl ObjectRecord {
             .and_then(|module| module.status.as_ref())
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn phobos_attach_effects(&self) -> &crate::sim::attach_effect::AttachEffectList {
         &self.answers.phobos_attach_effects
     }

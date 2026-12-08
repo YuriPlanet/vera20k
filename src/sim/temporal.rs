@@ -128,6 +128,7 @@ use crate::rules::warhead_type::WarheadType;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::attach_effect::{AttachEffectAnimOwners, update_phobos_attach_effects_temporal};
 use crate::sim::combat::building_death_announcement;
 use crate::sim::combat::gattling::gattling_update;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
@@ -926,6 +927,37 @@ impl Simulation {
                 &mut self.substrate,
                 target,
                 self.session.binary_frame() as i32,
+            );
+            let scope_depth = self.object_placement_scope_depth();
+            update_phobos_attach_effects_temporal(
+                target,
+                rules,
+                &mut AttachEffectAnimOwners {
+                    object_placement_scope_depth: scope_depth,
+                    substrate: &mut self.substrate,
+                    interner: &mut self.interner,
+                    building_upgrade_art_names: &self.building_upgrade_art_names,
+                    terrain_objects: &mut self.terrain_objects,
+                    ore_growth_config: &self.ore_growth_config,
+                    ore_growth_state: &mut self.ore_growth_state,
+                    houses: &self.houses,
+                    session: &self.session,
+                    rng: &mut self.scenario_rng,
+                    native_unique_ids: &mut self.native_unique_ids,
+                    fog: &mut self.fog,
+                    lifecycle_test_events: &mut self.lifecycle_test_events,
+                    sounds: &mut self.sound_events,
+                    projectiles: &mut self.projectiles,
+                    waves: &mut self.waves,
+                    expiry_listeners: &mut self.expiry_listeners,
+                    resolved_terrain: &mut self.map.resolved_terrain,
+                    shared_cell_dummy: &self.map.shared_cell_dummy,
+                    overlay_grid: &mut self.map.overlay_grid,
+                    smudge_grid_slot: &mut self.map.smudge_grid,
+                    dirty_cells: &mut self.dirty_cells,
+                    power_states: &self.power_states,
+                    alpha_shapes: &mut self.alpha_shapes,
+                },
             );
         }
         if remaining > 0 {

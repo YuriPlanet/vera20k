@@ -283,6 +283,11 @@ pub(crate) struct FirerFacts {
     /// (`ext_modules::modifiers`), read where Phobos' DisableWeapons hook
     /// 0x6FC0C5 answers.
     pub module_weapons_disabled: bool,
+    /// Phobos `OpenTopped.CheckTransportDisableWeapons`: the firer is in an
+    /// open-topped transport whose own weapons are disabled (AttachEffect
+    /// `DisableWeapons`, a Wasm module or the Ares timer). The hook answers
+    /// OutOfRange after T32/T33 and before T34.
+    pub transporter_weapons_disabled: bool,
     /// `+0x504` and, for a Unit, `+0x6D8` DeathFrameCounter (vt+0x37C).
     pub emp_remaining: i32,
     pub death_frame_counter: i32,
@@ -374,6 +379,7 @@ impl Default for FirerFacts {
             z: 0,
             weapons_disabled: false,
             module_weapons_disabled: false,
+            transporter_weapons_disabled: false,
             emp_remaining: 0,
             death_frame_counter: -1,
             webbed: false,
@@ -960,11 +966,11 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     if kind == FireTargetKind::None || firer.enslaved {
         return Illegal;
     }
-    // Phobos TechnoClass_GetFireError_DisableWeapons (hook 0x6FC0C5) answers
-    // Rearm for its effects' `DisableWeapons`; VERA reads only the Wasm
-    // module modifier there (the Phobos flag's residual is in
-    // `attach_effect::stats`). Its `IsAttackedByLocomotor` exception has no
-    // producer in VERA, so it never applies.
+    // Phobos `TechnoClass_GetFireError_DisableWeapons` (hook 0x6FC0C5) answers
+    // Rearm for its effects' `DisableWeapons`; the world turns the active Phobos
+    // stat into this fact beside the Wasm module modifier. The
+    // `IsAttackedByLocomotor` exception has no producer in VERA, so it never
+    // applies.
     if firer.module_weapons_disabled {
         return Rearm;
     }
@@ -1138,6 +1144,13 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             ))
     {
         return Illegal;
+    }
+    // Phobos `TechnoClass_CanFire_OpenTopped` (`Hooks.Firing.cpp:502`, hook
+    // `0x6FC5C7`): an open-topped passenger cannot fire while the transport's
+    // weapons are disabled. The hook runs after T32/T33 and before T34, so it
+    // answers OutOfRange rather than the earlier Illegal.
+    if firer.in_open_transport && firer.transporter_weapons_disabled && weapon.warhead.is_some() {
+        return Range;
     }
     // T34 `0x006FC5D5`: only Chrono shots join an erase.
     if kind.is_techno() && weapon.warhead.is_some() && target.warped_out && !warhead.temporal {

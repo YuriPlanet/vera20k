@@ -20,8 +20,8 @@
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::phobos_switch::phobos_read;
 use crate::rules::phobos_shields::AffectedHouse;
+use crate::rules::phobos_switch::phobos_read;
 
 /// A weapon definition parsed from a rules.ini section.
 ///
@@ -272,6 +272,10 @@ pub struct WeaponType {
     /// `AttachEffect.SameSourceOnly`: only instances from the shot's exact
     /// invoker and source match.
     pub attach_effect_same_source_only: bool,
+    /// Phobos `WeaponTypeExt::AttachEffects`: the attach/remove list a hit
+    /// applies (`AttachEffect.AttachTypes`, `RemoveTypes`, `RemoveGroups`, the
+    /// cumulative counts and `DurationOverrides`).
+    pub attach_effect: crate::rules::attach_effect::AttachEffectAttachInfo,
     /// Phobos `ROF.RandomDelay` (`WeaponType/Body.cpp:134`,
     /// `Nullable<PartialVector2D<int>>`): this weapon's full-rearm jitter
     /// range; `None` inherits `[CombatDamage]`.
@@ -377,11 +381,11 @@ impl WeaponType {
         // Phobos `WeaponTypeExt::RadType` read; absent (and every game with
         // the switch off) binds the default radiation type, while the read
         // itself registers the key with the Phobos switch.
-        let rad_type =
-            phobos_read(|| section.read_name("RadType", 0x80).map(str::to_owned));
+        let rad_type = phobos_read(|| section.read_name("RadType", 0x80).map(str::to_owned));
         // `WeaponTypeExt::LoadFromINIFile`'s AttachEffect gates. A missing key
-        // keeps the constructor's empty list / false.
-        #[cfg(feature = "phobos")]
+        // keeps the constructor's empty list / false. Every key here belongs to
+        // Phobos AttachEffect, so a weapon carrying one turns the switch on.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
         let (
             attach_effect_required_types,
             attach_effect_disallowed_types,
@@ -393,7 +397,6 @@ impl WeaponType {
             name_list(section, "AttachEffect.RequiredGroups"),
             name_list(section, "AttachEffect.DisallowedGroups"),
         );
-        #[cfg(feature = "phobos")]
         let (
             attach_effect_required_min_counts,
             attach_effect_required_max_counts,
@@ -413,12 +416,9 @@ impl WeaponType {
                 .read_int_list("AttachEffect.DisallowedMaxCounts")
                 .unwrap_or_default(),
         );
-        #[cfg(feature = "phobos")]
         let attach_effect_check_on_firer = section.read_bool("AttachEffect.CheckOnFirer", false);
-        #[cfg(feature = "phobos")]
         let attach_effect_ignore_from_same_source =
             section.read_bool("AttachEffect.IgnoreFromSameSource", false);
-        #[cfg(feature = "phobos")]
         let (
             attach_effect_required_any,
             attach_effect_disallowed_any,
@@ -442,38 +442,9 @@ impl WeaponType {
             ),
             section.read_bool("AttachEffect.SameSourceOnly", false),
         );
-        #[cfg(not(feature = "phobos"))]
-        let (
-            attach_effect_required_any,
-            attach_effect_disallowed_any,
-            attach_effect_required_houses,
-            attach_effect_disallowed_houses,
-            attach_effect_same_source_only,
-        ) = (false, true, AffectedHouse::ALL, AffectedHouse::ALL, false);
-        #[cfg(not(feature = "phobos"))]
-        let (
-            attach_effect_required_types,
-            attach_effect_disallowed_types,
-            attach_effect_required_groups,
-            attach_effect_disallowed_groups,
-            attach_effect_required_min_counts,
-            attach_effect_required_max_counts,
-            attach_effect_disallowed_min_counts,
-            attach_effect_disallowed_max_counts,
-            attach_effect_check_on_firer,
-            attach_effect_ignore_from_same_source,
-        ) = (
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            false,
-            false,
-        );
+        let attach_effect =
+            crate::rules::attach_effect::AttachEffectAttachInfo::from_section(section);
+        drop(_phobos);
         Self {
             id: id.to_string(),
             damage: 0,
@@ -627,6 +598,7 @@ impl WeaponType {
             attach_effect_required_houses,
             attach_effect_disallowed_houses,
             attach_effect_same_source_only,
+            attach_effect,
             #[cfg(feature = "phobos")]
             rof_random_delay: Some(crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_partial_int_pair(
@@ -651,7 +623,6 @@ impl WeaponType {
 
 /// A Phobos name list: `ReadString(2048)`, `strtok(",")`, tokens kept as the
 /// factory would resolve them. Absent keys leave the constructor's empty list.
-#[cfg(feature = "phobos")]
 fn name_list(section: &IniSection, key: &str) -> Vec<String> {
     section
         .read_list(key, 0x800)

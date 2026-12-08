@@ -356,6 +356,7 @@ const ART = {
   desert: '/assets/maps/desert.webp',
   veralive: '/assets/maps/veralive.webp',
   avatar: '/assets/avatar.jpg',
+  onlineCover: '/assets/vera-online-cover.webp',
 };
 
 const COUNTRIES = [
@@ -10159,6 +10160,55 @@ function wireOnlineStatusAlerts(container: HTMLElement): void {
   });
 }
 
+function renderVeraOnlineCoverPanelHtml(opts: {
+  imgId: string;
+  statusDotId?: string;
+  captionId?: string;
+  panelClass: string;
+  statusDotClass: string;
+  captionPaddingClass?: string;
+}): string {
+  return `
+    <div class="vera-online-cover relative shrink-0 min-h-0 overflow-hidden border-b md:border-b-0 md:border-r border-[#52a0f2]/30 bg-[#040c1a] select-none ${opts.panelClass}">
+      <img
+        id="${opts.imgId}"
+        src="${ART.onlineCover}"
+        draggable="false"
+        alt="${esc(
+          L(
+            'Special Agent Tanya — VERA Online cover art',
+            '谭雅特工 — VERA Online 封面插画',
+            'Spezialagentin Tanya — VERA-Online-Cover',
+            'สายลับพิเศษทันย่า — ภาพปก VERA Online',
+            'Đặc vụ Tanya — Ảnh bìa VERA Online'
+          )
+        )}"
+        class="w-full h-full md:absolute md:inset-0 object-cover object-[center_8%] md:object-top"
+      />
+      <div class="vera-online-cover-scrim absolute inset-0 pointer-events-none"></div>
+      <div class="absolute inset-x-0 bottom-0 ${opts.captionPaddingClass || 'p-4'} pointer-events-none flex items-end justify-between gap-2">
+        <div class="space-y-1">
+          <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] bg-[#040d1e]/78 border border-[#5cb0ff]/40 backdrop-blur-sm">
+            <span${opts.statusDotId ? ` id="${opts.statusDotId}"` : ''} class="w-1.5 h-1.5 rounded-full ${opts.statusDotClass}"></span>
+            <span class="text-[10px] font-mono font-bold uppercase tracking-[0.18em] text-[#bfe2ff]">VERA ONLINE</span>
+          </div>
+          <div${opts.captionId ? ` id="${opts.captionId}"` : ''} class="hidden md:block text-[11px] font-medium text-[#d8ecff]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+            ${esc(
+              L(
+                'Ranked Ladder · Global Lobbies · Live Relay',
+                '排位天梯 · 全球大厅 · 实时中继',
+                'Rangliste · Globale Lobbys · Live-Relay',
+                'จัดอันดับ · ล็อบบี้โลก · รีเลย์สด',
+                'Xếp hạng · Sảnh toàn cầu · Relay trực tiếp'
+              )
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderOpenLobbies(stage: HTMLElement): void {
   const t = tr().openLobbies;
   const ou = tr().onlineUi;
@@ -10166,98 +10216,135 @@ function renderOpenLobbies(stage: HTMLElement): void {
   const rows = getFilteredLobbies();
   const statusAlertsHtml = renderOnlineStatusAlertsHtml();
 
-  if (isLiveOnline() && allLobbies.length === 0) {
+  if (isLiveOnline() && (!state.online.connected || allLobbies.length === 0)) {
     const st = state.online.stats;
     const watchCount = state.online.liveMatches.length;
     const isUp = Boolean(st?.ok || state.online.connected);
-    stage.innerHTML = `
-      ${statusAlertsHtml}
-      <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-        <button id="empty-lobby-refresh" class="ghost-action h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#9ec4ea] hover:text-white cursor-pointer">
-          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
-          <span>${esc(tr().engineUi.refreshBtn)}</span>
-        </button>
-      </div>
-
-      <div class="floating-glass rounded-[6px] flex-1 min-h-[300px] lg:max-h-[820px] p-8 flex flex-col items-center justify-center text-center">
-        <div class="flex flex-wrap items-center justify-center gap-2 text-xs text-[#8cb6df] mb-4">
-          <span class="inline-flex items-center gap-1.5 text-[#d8eeff] font-medium">
-            <span class="w-2 h-2 rounded-full ${isUp ? 'bg-[#36e388] shadow-[0_0_8px_rgba(54,227,136,0.85)]' : 'bg-[#f59e0b]'}"></span>
-            <span>${esc(isUp ? 'VERA Online' : L('Connecting…', '连接中…', 'Verbinde…', 'กำลังเชื่อมต่อ…', 'Đang kết nối…'))}</span>
-          </span>
-          ${
-            st
-              ? `
-                <span class="text-[#44678e]">·</span>
-                <span><strong class="font-semibold text-[#cde6ff]">${st.online}</strong> ${esc(L('online', '在线', 'online', 'ออนไลน์', 'trực tuyến'))}</span>
-                <span class="text-[#44678e]">·</span>
-                <span><strong class="font-semibold text-[#cde6ff]">${st.inGame}</strong> ${esc(L('in game', '对局中', 'im Spiel', 'กำลังเล่น', 'trong trận'))}</span>
-              `
-              : ''
-          }
-        </div>
-
-        <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight">
-          ${esc(
-            state.online.connected
-              ? L('No open lobbies right now', '当前暂无开放大厅', 'Aktuell keine offenen Lobbys', 'ยังไม่มีห้องที่เปิดอยู่ในขณะนี้', 'Hiện chưa có phòng mở nào')
-              : L('Join VERA Online', '加入 VERA Online', 'VERA Online beitreten', 'เข้าร่วม VERA Online', 'Tham gia VERA Online')
-          )}
-        </h2>
-        <p class="mt-2 max-w-md text-[13px] text-[#8eb5dc] leading-relaxed">
-          ${esc(
-            state.online.connected
-              ? L(
-                  'Host a room to get a match started, or queue for Quick Match.',
-                  '创建一个房间发起对局，或直接进入快速匹配。',
-                  'Erstelle einen Raum für ein Match oder starte die Schnellspiel-Suche.'
-                ,
-                  'สร้างห้องเพื่อเริ่มการแข่งขัน หรือเข้าคิวจับคู่ด่วนทันที',
-                  'Tạo phòng để bắt đầu trận mới hoặc tìm trận Đấu Nhanh.'
-                )
-              : L(
-                  'Sign in or continue as a guest to browse live lobbies, chat, and play online.',
-                  '登录或以访客身份加入，浏览实时公开房间、参与聊天并在线对战。',
-                  'Melde dich an oder spiele als Gast, um Live-Lobbys zu durchsuchen, zu chatten und online zu spielen.'
-                ,
-                  'ลงชื่อเข้าใช้หรือเข้าเล่นแบบผู้เยี่ยมชมเพื่อดูห้องสด แชท และแข่งขันออนไลน์',
-                  'Đăng nhập hoặc vào nhanh với tư cách khách để duyệt phòng, trò chuyện và đấu trực tuyến.'
-                )
-          )}
-        </p>
-
-        <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-          ${
-            !state.online.connected
-              ? `
-                <button id="empty-lobby-signin" class="btn-amber h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(ou.signInBtn)}</button>
-                <button id="empty-lobby-guest" class="btn-cobalt h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(ou.playAsGuestBtn)}</button>
-              `
-              : `
-                <button id="empty-lobby-create" class="btn-amber h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(t.createLobby)}</button>
-                <button id="empty-lobby-qm" class="btn-cobalt h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(tr().subNav.quickmatch)}</button>
-              `
-          }
-        </div>
-
-        <div class="mt-5 flex flex-wrap items-center justify-center gap-1 text-xs text-[#7ea4cc]">
-          ${
-            state.online.connected
-              ? `<button id="empty-lobby-chat" class="ghost-action h-7 px-2.5 cursor-pointer">${esc(L('Global Chat', '全球聊天', 'Globaler Chat', 'แชทโลก', 'Chat chung'))}</button><span class="text-[#3e5f85]">·</span>`
-              : ''
-          }
-          ${
-            watchCount > 0
-              ? `<button id="empty-lobby-watch" class="ghost-action h-7 px-2.5 text-[#7ec6ff] cursor-pointer">${esc(L(`Watch Live (${watchCount})`, `观战直播 (${watchCount})`, `Live zuschauen (${watchCount})`, `ชมสด (${watchCount})`, `Xem trực tiếp (${watchCount})`))}</button><span class="text-[#3e5f85]">·</span>`
-              : ''
-          }
-          <button id="empty-lobby-skirmish" class="ghost-action h-7 px-2.5 cursor-pointer">${esc(tr().nav.skirmish)}</button>
-          <span class="text-[#3e5f85]">·</span>
-          <button id="empty-lobby-direct" class="ghost-action h-7 px-2.5 cursor-pointer">${esc(L('Launch Directly', '直接启动游戏', 'Direkt starten', 'เปิดเกมโดยตรง', 'Mở game trực tiếp'))}</button>
-        </div>
-      </div>
+    const isSignedOutLogin = !state.online.connected;
+    const statusStatsHtml = st
+      ? `
+        <span class="text-[#44678e]">·</span>
+        <span><strong class="font-semibold text-[#cde6ff]">${st.online}</strong> ${esc(L('online', '在线', 'online', 'ออนไลน์', 'trực tuyến'))}</span>
+        <span class="text-[#44678e]">·</span>
+        <span><strong class="font-semibold text-[#cde6ff]">${st.inGame}</strong> ${esc(L('in game', '对局中', 'im Spiel', 'กำลังเล่น', 'trong trận'))}</span>
+      `
+      : '';
+    const secondaryLinksHtml = `
+      ${
+        state.online.connected
+          ? `<button id="empty-lobby-chat" class="ghost-action h-7 px-2.5 cursor-pointer">${esc(L('Global Chat', '全球聊天', 'Globaler Chat', 'แชทโลก', 'Chat chung'))}</button><span class="text-[#3e5f85]">·</span>`
+          : ''
+      }
+      ${
+        watchCount > 0
+          ? `<button id="empty-lobby-watch" class="ghost-action h-7 px-2.5 text-[#7ec6ff] cursor-pointer">${esc(L(`Watch Live (${watchCount})`, `观战直播 (${watchCount})`, `Live zuschauen (${watchCount})`, `ชมสด (${watchCount})`, `Xem trực tiếp (${watchCount})`))}</button><span class="text-[#3e5f85]">·</span>`
+          : ''
+      }
+      <button id="empty-lobby-skirmish" class="ghost-action h-7 px-2.5 cursor-pointer">${esc(tr().nav.skirmish)}</button>
+      <span class="text-[#3e5f85]">·</span>
+      <button id="empty-lobby-direct" class="ghost-action h-7 px-2.5 cursor-pointer">${esc(L('Launch Directly', '直接启动游戏', 'Direkt starten', 'เปิดเกมโดยตรง', 'Mở game trực tiếp'))}</button>
     `;
+
+    setHtmlPreservingImages(
+      stage,
+      isSignedOutLogin
+        ? `
+        <div class="w-full max-w-[1040px] mx-auto flex flex-col lg:flex-1 lg:min-h-0 lg:justify-center">
+          ${statusAlertsHtml}
+          <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
+            <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+            <button id="empty-lobby-refresh" class="ghost-action h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#9ec4ea] hover:text-white cursor-pointer">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
+              <span>${esc(tr().engineUi.refreshBtn)}</span>
+            </button>
+          </div>
+
+          <div id="vera-online-login-screen" class="floating-glass rounded-[6px] lg:flex-1 min-h-0 md:min-h-[360px] lg:min-h-0 lg:max-h-[620px] overflow-hidden flex flex-col md:flex-row">
+            ${renderVeraOnlineCoverPanelHtml({
+              imgId: 'online-login-cover-art',
+              statusDotId: 'online-login-cover-status-dot',
+              captionId: 'online-login-cover-caption',
+              panelClass: 'h-52 md:h-auto md:w-[330px] lg:w-[390px]',
+              statusDotClass: isUp
+                ? 'bg-[#36e388] shadow-[0_0_6px_#36e388]'
+                : 'bg-[#f59e0b] shadow-[0_0_6px_#f59e0b]',
+              captionPaddingClass: 'p-4 lg:p-5',
+            })}
+            <div class="flex-1 min-w-0 min-h-0 overflow-y-auto flex flex-col">
+              <div class="my-auto p-6 sm:p-8 lg:p-11 text-left">
+                <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight title-glow">
+                  ${esc(L('Join VERA Online', '加入 VERA Online', 'VERA Online beitreten', 'เข้าร่วม VERA Online', 'Tham gia VERA Online'))}
+                </h2>
+                <p class="mt-2.5 max-w-md text-[13px] text-[#9ec4ea] leading-relaxed">
+                  ${esc(
+                    L(
+                      'Sign in or continue as a guest to browse live lobbies, chat, and play online.',
+                      '登录或以访客身份加入，浏览实时公开房间、参与聊天并在线对战。',
+                      'Melde dich an oder spiele als Gast, um Live-Lobbys zu durchsuchen, zu chatten und online zu spielen.',
+                      'ลงชื่อเข้าใช้หรือเข้าเล่นแบบผู้เยี่ยมชมเพื่อดูห้องสด แชท และแข่งขันออนไลน์',
+                      'Đăng nhập hoặc vào nhanh với tư cách khách để duyệt phòng, trò chuyện và đấu trực tuyến.'
+                    )
+                  )}
+                </p>
+
+                <div class="mt-6 flex flex-wrap items-center gap-3">
+                  <button id="empty-lobby-signin" class="btn-amber h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(ou.signInBtn)}</button>
+                  <button id="empty-lobby-guest" class="btn-cobalt h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(ou.playAsGuestBtn)}</button>
+                </div>
+
+                <div class="mt-6 pt-5 border-t border-[#52a0f2]/20 flex flex-wrap items-center gap-1 text-xs text-[#7ea4cc]">
+                  ${secondaryLinksHtml}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `
+        : `
+        ${statusAlertsHtml}
+        <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+          <button id="empty-lobby-refresh" class="ghost-action h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#9ec4ea] hover:text-white cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
+            <span>${esc(tr().engineUi.refreshBtn)}</span>
+          </button>
+        </div>
+
+        <div class="floating-glass rounded-[6px] flex-1 min-h-[300px] lg:max-h-[820px] p-8 flex flex-col items-center justify-center text-center">
+          <div class="flex flex-wrap items-center justify-center gap-2 text-xs text-[#8cb6df] mb-4">
+            <span class="inline-flex items-center gap-1.5 text-[#d8eeff] font-medium">
+              <span class="w-2 h-2 rounded-full ${isUp ? 'bg-[#36e388] shadow-[0_0_8px_rgba(54,227,136,0.85)]' : 'bg-[#f59e0b]'}"></span>
+              <span>${esc(isUp ? 'VERA Online' : L('Connecting…', '连接中…', 'Verbinde…', 'กำลังเชื่อมต่อ…', 'Đang kết nối…'))}</span>
+            </span>
+            ${statusStatsHtml}
+          </div>
+
+          <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight">
+            ${esc(L('No open lobbies right now', '当前暂无开放大厅', 'Aktuell keine offenen Lobbys', 'ยังไม่มีห้องที่เปิดอยู่ในขณะนี้', 'Hiện chưa có phòng mở nào'))}
+          </h2>
+          <p class="mt-2 max-w-md text-[13px] text-[#8eb5dc] leading-relaxed">
+            ${esc(
+              L(
+                'Host a room to get a match started, or queue for Quick Match.',
+                '创建一个房间发起对局，或直接进入快速匹配。',
+                'Erstelle einen Raum für ein Match oder starte die Schnellspiel-Suche.',
+                'สร้างห้องเพื่อเริ่มการแข่งขัน หรือเข้าคิวจับคู่ด่วนทันที',
+                'Tạo phòng để bắt đầu trận mới hoặc tìm trận Đấu Nhanh.'
+              )
+            )}
+          </p>
+
+          <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button id="empty-lobby-create" class="btn-amber h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(t.createLobby)}</button>
+            <button id="empty-lobby-qm" class="btn-cobalt h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(tr().subNav.quickmatch)}</button>
+          </div>
+
+          <div class="mt-5 flex flex-wrap items-center justify-center gap-1 text-xs text-[#7ea4cc]">
+            ${secondaryLinksHtml}
+          </div>
+        </div>
+      `
+    );
 
     document.getElementById('empty-lobby-refresh')?.addEventListener('click', () => {
       if (state.online.connected) {
@@ -18794,15 +18881,25 @@ function openOnlineAuthModal(
       signInUserDraft !== null ? signInUserDraft : rem?.name || state.user.name;
     suppressPendingHostClear = true;
     const root = session.open(`
-      <div class="glass-modal rounded-[4px] w-[min(94vw,480px)] max-h-[88vh] flex flex-col overflow-hidden">
-        <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between">
-          <div>
-            <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(ou.authTitle)}</h2>
-            <div class="text-[11px] font-mono text-[#7cb8ff]">${esc(lobbyHostLabel())} · ${esc(L('Protocol v4', '协议 v4', 'Protokoll v4', 'โปรโตคอล v4', 'Giao thức v4'))}</div>
+      <div class="glass-modal rounded-[4px] w-[min(94vw,820px)] max-h-[88vh] md:min-h-[min(500px,82vh)] flex flex-col md:flex-row overflow-hidden">
+        ${renderVeraOnlineCoverPanelHtml({
+          imgId: 'auth-cover-art',
+          statusDotId: 'auth-cover-status-dot',
+          captionId: 'auth-cover-caption',
+          panelClass: 'h-44 md:h-auto md:w-[276px] lg:w-[336px]',
+          statusDotClass: state.online.connected
+            ? 'bg-[#36e388] shadow-[0_0_6px_#36e388]'
+            : 'bg-[#60b8ff] shadow-[0_0_6px_#60b8ff]',
+        })}
+        <div class="flex-1 min-w-0 flex flex-col min-h-0">
+          <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <h2 class="font-bold text-sm uppercase tracking-wider text-white truncate">${esc(ou.authTitle)}</h2>
+              <div class="text-[11px] font-mono text-[#7cb8ff] truncate">${esc(lobbyHostLabel())} · ${esc(L('Protocol v4', '协议 v4', 'Protokoll v4', 'โปรโตคอล v4', 'Giao thức v4'))}</div>
+            </div>
+            <button id="auth-close" class="text-[#82a8d4] hover:text-white cursor-pointer shrink-0">✕</button>
           </div>
-          <button id="auth-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
-        </div>
-        <div class="p-5 space-y-4 text-xs overflow-y-auto min-h-0">
+          <div class="p-5 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
           ${
             state.online.connected
               ? `<div class="recessed-panel rounded-[2px] p-3.5 space-y-2 border border-[#36e388]/40">
@@ -18976,6 +19073,7 @@ function openOnlineAuthModal(
                     </form>
                   `
           }
+          </div>
         </div>
       </div>
     `);

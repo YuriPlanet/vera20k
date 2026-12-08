@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 可选的 Phobos 暴击
 
-用 `--features phobos` 构建后，弹头获得暴击几率：一次命中可以掷出额外伤害、在目标上再引爆一个弹头并播放动画。默认构建从不掷暴击。
+该功能编译进所有构建。游戏的 Phobos 开关打开时（`[VERA] Phobos=` 或选项设置、`[General] Phobos=`，或已加载规则中的任意 Phobos 专属键；见 [Phobos](phobos.md)），弹头获得暴击几率：一次命中可以掷出额外伤害、在目标上再引爆一个弹头并播放动画。使用零售数据时开关关闭，游戏从不掷暴击，行为与 `gamemd.exe` 一致。
 
 ```ini
 [WarheadType]                       ; rulesmd.ini

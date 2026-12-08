@@ -10,7 +10,6 @@ use super::world_receiver::{
 use super::world_receiver::{commit_projectile_detonations_inline, radiation_enabled};
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::gattling::unit_fire_update_tail;
@@ -2186,8 +2185,50 @@ pub(super) fn emit_admitted_fire(
     // Phobos TechnoClass_FireAt_BeforeTruelyFire (0x6FDDC0): an admitted shot
     // counts towards DiscardOn.Firing.Count, including the branches below
     // that launch no bullet.
-    #[cfg(feature = "phobos")]
     record_phobos_attach_firing(&mut world.substrate.entities, snap.stable_id, rules);
+    // Phobos `TechnoClass_FireAt_BeforeTruelyFire` (`Hooks.Firing.cpp:761`):
+    // the fired weapon's own AttachEffects list reaches the shot's target
+    // after the firing-count hook and before the limpet/suicide branches.
+    if let TargetKind::Entity(target) = snap.target
+        && !weapon.attach_effect.is_empty()
+    {
+        let warhead_ref = world.interner.intern(&selected.warhead.id);
+        let detonations = crate::sim::attach_effect::apply_weapon_attach_effects(
+            target,
+            weapon,
+            Some(snap.stable_id),
+            Some(snap.owner),
+            Some(warhead_ref),
+            rules,
+            &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+                object_placement_scope_depth: world.object_placement_scope_depth(),
+                substrate: &mut world.substrate,
+                interner: &mut world.interner,
+                building_upgrade_art_names: &world.building_upgrade_art_names,
+                terrain_objects: &mut world.terrain_objects,
+                ore_growth_config: &world.ore_growth_config,
+                ore_growth_state: &mut world.ore_growth_state,
+                houses: &world.houses,
+                session: &world.session,
+                rng: &mut world.scenario_rng,
+                native_unique_ids: &mut world.native_unique_ids,
+                fog: &mut world.fog,
+                lifecycle_test_events: &mut world.lifecycle_test_events,
+                sounds: &mut world.sound_events,
+                projectiles: &mut world.projectiles,
+                waves: &mut world.waves,
+                expiry_listeners: &mut world.expiry_listeners,
+                resolved_terrain: &mut world.map.resolved_terrain,
+                shared_cell_dummy: &world.map.shared_cell_dummy,
+                overlay_grid: &mut world.map.overlay_grid,
+                smudge_grid_slot: &mut world.map.smudge_grid,
+                dirty_cells: &mut world.dirty_cells,
+                power_states: &world.power_states,
+                alpha_shapes: &mut world.alpha_shapes,
+            },
+        );
+        world.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
+    }
     // Firestorm 2.0 `TechnoClass::Fire_At @ 0x006301A0` takes a Tiberian Sun
     // limpet shot (`LimpetFactor=`) before any other work, returning NULL
     // (`sim::limpet`). gamemd has no such arm; it is here, past FireAt's

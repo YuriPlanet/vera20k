@@ -1,6 +1,6 @@
 //! Phobos warhead critical hits through the production detonation path.
 
-use super::world_receiver::{ReceiverRun, commit_projectiles};
+use super::world_receiver::{ReceiverRun, apply_area_damage_in_run, commit_projectiles};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::ground_pose::object_get_coords;
@@ -93,6 +93,42 @@ fn shoot(
     let commit = commit_projectiles(sim, &mut run, &[detonation], rules, None);
     run.finish();
     commit
+}
+
+/// A zero-spread direct `DamageAreaWithTarget` whose collected cell omits
+/// the intended target still damages it; the switch must not drop the native
+/// insertion before the crit/AE pass.
+#[test]
+fn phobos_zero_spread_direct_area_keeps_the_intended_target() {
+    let (mut sim, rules, firer, target) = scene("", "Crit.Chance=0\n", "", "", "Russians");
+    let impact = {
+        let firer = sim.entities().get(firer).expect("firer");
+        object_get_coords(firer, sim.map.resolved_terrain.as_ref())
+    };
+    let warhead = rules.warhead("WH").expect("warhead");
+    let source_house = sim.entities().get(firer).map(|entity| entity.owner());
+    let warhead_ref = sim.interner.intern("WH");
+    let mut run = ReceiverRun::default();
+    let mut pings = Vec::new();
+    apply_area_damage_in_run(
+        &mut sim,
+        &mut run,
+        &rules,
+        None,
+        ProjectileCoord::new(impact.x, impact.y, impact.z),
+        50,
+        warhead,
+        true,
+        (firer, source_house, warhead_ref),
+        Some(target),
+        &mut pings,
+    );
+    run.finish();
+    assert_eq!(
+        health(&sim, target),
+        450,
+        "the intended target keeps the main damage outside its collected cell"
+    );
 }
 
 /// One `WarheadTypeExt::Detonate` per-target pass of `WH` at `target`'s cell,

@@ -181,7 +181,7 @@ pub(crate) fn select_with_context(
     // Phobos `SelectDamageAnimation_NegativeZeroDamage` (`0x48A4F3`) and
     // Ares 3.0 SelectDamageAnimation_FixNegatives (1005D070, hook 0x48A4F9):
     // a negative packet selects by its magnitude (`std::abs`, wrapping).
-    let damage = if (rules.ares() || crate::rules::PHOBOS_ENABLED) && damage < 0 {
+    let damage = if (rules.ares() || rules.phobos()) && damage < 0 {
         damage.wrapping_neg()
     } else {
         damage
@@ -263,17 +263,14 @@ pub(crate) fn select_with_context(
     // AnimList count load and empty test at `0x48A5BB`): an active crit
     // replaces the damage animation with a `Crit.AnimList` entry while that
     // list stays off the affected targets, even when `AnimList=` is empty.
-    #[cfg(feature = "phobos")]
-    if crit_active
+    if rules.phobos()
+        && crit_active
         && !warhead.crit.anim_list().is_empty()
         && !warhead.crit.anim_on_affected_targets(rules.crit_globals())
     {
         let list = warhead.crit.anim_list();
         // `Crit.AnimList.PickRandom.Get(AnimList.PickRandom)`.
-        let crit_pick_random = warhead
-            .crit
-            .anim_list_pick_random
-            .unwrap_or(warhead.phobos_anim.anim_list_pick_random);
+        let crit_pick_random = warhead.crit.anim_list_pick_random();
         let index = if warhead.em_effect || crit_pick_random {
             rng.next_range_i32_inclusive(
                 0,
@@ -289,8 +286,6 @@ pub(crate) fn select_with_context(
             splashed: false,
         });
     }
-    #[cfg(not(feature = "phobos"))]
-    let _ = crit_active;
     if warhead.anim_list.is_empty() {
         return None;
     }

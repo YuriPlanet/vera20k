@@ -1626,7 +1626,6 @@ fn map_admission_uses_class_health_and_rejects_unresolved_types() {
 /// which attaches the type's `AttachEffect.AttachTypes` list: each catalog
 /// name once, paired with its index's `DurationOverrides`/`Delays` and the
 /// documented defaults for an absent list.
-#[cfg(feature = "phobos")]
 #[test]
 fn map_spawn_attaches_the_type_attach_effect_list() {
     use crate::map::entities::parse_map_entities;

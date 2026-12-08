@@ -90,7 +90,6 @@ fn retained_laser_fields_participate_in_configuration_identity() {
 
 /// Phobos `WeaponTypeExt` AttachEffect gates: the constructor's empty
 /// lists and false switches, then every key through the production reader.
-#[cfg(feature = "phobos")]
 #[test]
 fn attach_effect_gate_keys_read_with_their_defaults() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
@@ -108,6 +107,16 @@ fn attach_effect_gate_keys_read_with_their_defaults() {
          AttachEffect.Required.Any=yes\nAttachEffect.Required.Houses=enemies\n\
          AttachEffect.Disallowed.Any=no\nAttachEffect.Disallowed.Houses=allies\n\
          AttachEffect.SameSourceOnly=yes\n\
+         AttachEffect.AttachTypes=A1,A2\nAttachEffect.RemoveTypes=R1\n\
+         AttachEffect.RemoveGroups=tagged\n\
+         AttachEffect.DurationOverrides=5\nAttachEffect.InitialDelays=6\n\
+         AttachEffect.CumulativeSourceMaxCount=3\n\
+         AttachEffect.CumulativeRefreshAll=yes\n\
+         AttachEffect.CumulativeRefreshAll.OnAttach=yes\n\
+         AttachEffect.CumulativeRefreshSameSourceOnly=no\n\
+         AttachEffect.ReplaceLongerDuration=yes\n\
+         AttachEffect.CumulativeRemoveMinCounts=1\n\
+         AttachEffect.CumulativeRemoveMaxCounts=2\n\
          [AttachEffectTypes]\n0=AE1\n1=AE2\n2=AE3\n\
          [AE1]\n[AE2]\n[AE3]\n",
     ));
@@ -140,6 +149,12 @@ fn attach_effect_gate_keys_read_with_their_defaults() {
         crate::rules::phobos_shields::AffectedHouse::ALL
     );
     assert!(!plain.attach_effect_same_source_only);
+    assert!(plain.attach_effect.is_empty());
+    assert_eq!(plain.attach_effect.cumulative_source_max_count, -1);
+    assert!(!plain.attach_effect.cumulative_refresh_all);
+    assert!(!plain.attach_effect.cumulative_refresh_all_on_attach);
+    assert!(plain.attach_effect.cumulative_refresh_same_source_only);
+    assert_eq!(plain.attach_effect.replace_longer_duration, None);
 
     let gated = rules.weapon("Gated").unwrap();
     assert!(gated.has_attach_effect_gates());
@@ -170,6 +185,18 @@ fn attach_effect_gate_keys_read_with_their_defaults() {
             .contains(crate::rules::phobos_shields::AffectedHouse::ALLIES)
     );
     assert!(gated.attach_effect_same_source_only);
+    assert_eq!(gated.attach_effect.attach_types, vec!["A1", "A2"]);
+    assert_eq!(gated.attach_effect.remove_types, vec!["R1"]);
+    assert_eq!(gated.attach_effect.remove_groups, vec!["tagged"]);
+    assert_eq!(gated.attach_effect.duration_overrides, vec![5]);
+    assert_eq!(gated.attach_effect.initial_delays, vec![6]);
+    assert_eq!(gated.attach_effect.cumulative_source_max_count, 3);
+    assert!(gated.attach_effect.cumulative_refresh_all);
+    assert!(gated.attach_effect.cumulative_refresh_all_on_attach);
+    assert!(!gated.attach_effect.cumulative_refresh_same_source_only);
+    assert_eq!(gated.attach_effect.replace_longer_duration, Some(true));
+    assert_eq!(gated.attach_effect.cumulative_remove_min_counts, vec![1]);
+    assert_eq!(gated.attach_effect.cumulative_remove_max_counts, vec![2]);
 }
 
 #[test]

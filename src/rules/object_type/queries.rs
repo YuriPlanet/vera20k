@@ -726,20 +726,17 @@ impl ObjectType {
     }
 
     /// Phobos `TechnoTypeExt::ImmuneToCrit`.
-    #[cfg(feature = "phobos")]
     pub fn immune_to_crit(&self) -> bool {
         self.immune_to_crit
     }
 
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
-    #[cfg(feature = "phobos")]
     pub fn veteran_crit_chance(&self) -> Option<f64> {
         self.veteran_crit_chance
     }
 
     /// Phobos extension rank abilities (`ReadAdditionalAbilities`).
-    #[cfg(feature = "phobos")]
     pub fn phobos_abilities(&self) -> &crate::rules::phobos_crit::PhobosAbilityFlags {
         &self.phobos_abilities
     }
@@ -782,35 +779,30 @@ impl ObjectType {
         self.health_bar_permanent_pip_scale
     }
     /// Phobos `AttachEffect.AttachTypes`, in authored list order.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_attach_types(&self) -> &[String] {
         &self.attach_effect_attach_types
     }
 
     /// Phobos `AttachEffect.DurationOverrides`, paired by index with
     /// [`Self::attach_effect_attach_types`]; the last value covers the rest.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_duration_overrides(&self) -> &[i32] {
         &self.attach_effect_duration_overrides
     }
 
     /// Phobos `AttachEffect.Delays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_delays(&self) -> &[i32] {
         &self.attach_effect_delays
     }
 
     /// Phobos `AttachEffect.InitialDelays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_initial_delays(&self) -> &[i32] {
         &self.attach_effect_initial_delays
     }
 
     /// Phobos `AttachEffect.RecreationDelays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_recreation_delays(&self) -> &[i32] {
         &self.attach_effect_recreation_delays
     }
@@ -822,9 +814,38 @@ impl ObjectType {
 
     /// Phobos `TechnoTypeExt::OpenTopped_UseTransportRangeModifiers`;
     /// `None` inherits `[General] OpenTopped.UseTransportRangeModifiers`.
-    #[cfg(feature = "phobos")]
     pub fn open_topped_use_transport_range_modifiers(&self) -> Option<bool> {
         self.open_topped_use_transport_range_modifiers
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_CheckTransportDisableWeapons`;
+    /// `None` inherits `[General] OpenTopped.CheckTransportDisableWeapons`.
+    pub fn open_topped_check_transport_disable_weapons(&self) -> Option<bool> {
+        self.open_topped_check_transport_disable_weapons
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingOccupyDamageMult`; `None` inherits
+    /// `[CombatDamage] OccupyDamageMultiplier=`.
+    pub fn occupy_damage_multiplier(&self) -> Option<f32> {
+        self.occupy_damage_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingBunkerDamageMult`; `None` inherits
+    /// `[CombatDamage] BunkerDamageMultiplier=`.
+    pub fn bunker_damage_multiplier(&self) -> Option<f32> {
+        self.bunker_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`; `None` inherits
+    /// `[CombatDamage] OpenToppedDamageMultiplier=`.
+    pub fn open_topped_damage_multiplier(&self) -> Option<f32> {
+        self.open_topped_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTransport_DamageMultiplier`; `None` inherits
+    /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
+    pub fn open_transport_damage_multiplier(&self) -> Option<f32> {
+        self.open_transport_damage_multiplier
     }
 
     /// Phobos `DigitalDisplay.Health.FakeAtDisguise=`, `None` when inheriting.
