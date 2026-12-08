@@ -154,10 +154,10 @@ pub(crate) fn retain_process_state_for_load(
         SnapshotProcessState::Live(live) => {
             if !retain_continuation {
                 session.record_random_seed(live.session.seed());
-                *mapgen_rng = (*live.mapgen_rng).clone();
+                *mapgen_rng = live.mapgen_rng.clone();
                 raw_occupation.retain_process_dummy_from(&live.substrate.raw_cell_occupation);
             }
-            *main_rng = (*live.main_rng).clone();
+            *main_rng = live.main_rng.clone();
             bind_shared_cell_dummy(
                 resolved_terrain,
                 shared_cell_dummy,
@@ -503,11 +503,11 @@ impl Simulation {
     }
 
     pub fn playfield_bounds(&self) -> Option<crate::sim::cell_rect::PlayfieldBounds> {
-        *self.playfield_bounds
+        self.playfield_bounds
     }
 
     pub fn playfield_size_height(&self) -> Option<i32> {
-        *self.playfield_size_height
+        self.playfield_size_height
     }
 
     /// Advances on every frame step and every debug-trainer write. Between
@@ -516,7 +516,7 @@ impl Simulation {
     /// production, power or superweapon state; a presentation cache of values
     /// derived from those holds while this and the rules serial are unchanged.
     pub fn revision(&self) -> u64 {
-        *self.revision
+        self.revision
     }
 
     /// Mark a write that a presentation cache keyed on [`Self::revision`]
@@ -534,7 +534,7 @@ pub(crate) fn note_revision(revision: &mut u64) {
 
 impl Simulation {
     pub fn playfield_revision(&self) -> u64 {
-        *self.playfield_revision
+        self.playfield_revision
     }
 
     pub fn bridge_explosions(&self) -> &[InternedId] {
@@ -628,7 +628,7 @@ pub(crate) fn record_authored_tiberium_value_total(
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn authored_tiberium_value_total(&self) -> Option<i32> {
-        *self.authored_tiberium_value_total
+        self.authored_tiberium_value_total
     }
 
     /// A mission or production step placed new objects this frame; the frame
@@ -660,11 +660,11 @@ pub(crate) fn custom_sound_objects(
 
 impl Simulation {
     pub fn input_delay_ticks(&self) -> u64 {
-        *self.input_delay_ticks
+        self.input_delay_ticks
     }
 
     pub fn quit_requested(&self) -> bool {
-        *self.quit_requested
+        self.quit_requested
     }
 
     pub fn base_reservations(&self) -> &crate::sim::cell_rect::CellReservationGrid {

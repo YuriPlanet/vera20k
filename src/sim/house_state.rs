@@ -1033,6 +1033,15 @@ pub struct HouseState {
     spatial_threat: crate::sim::house_threat::HouseSpatialThreat,
     #[serde(default)]
     super_weapon_targets: HouseSuperWeaponTargets,
+    /// Phobos `HouseExt::ForceOnlyTargetHouseEnemyMode`: `None` is native
+    /// `-1` (disabled), `Some(0..=2)` forces false/true/random for Phobos'
+    /// attack actions. Appended after the legacy save fields so old saves
+    /// default both values.
+    #[serde(default)]
+    force_only_target_house_enemy_mode: Option<i32>,
+    /// The resolved boolean of the mode above; mode 2 stores its draw.
+    #[serde(default)]
+    force_only_target_house_enemy: bool,
 }
 
 /// The super weapon targeting state a House keeps: where its nuclear missile flies
@@ -1154,6 +1163,31 @@ impl HouseState {
     /// The enemy is forgotten (defeated, or now an ally).
     pub(crate) fn forget_enemy(&mut self) {
         self.enemy_house = None;
+    }
+
+    /// Phobos `HouseExt::SetForceOnlyTargetHouseEnemy`: invalid modes disable
+    /// the force; mode 2 stores the caller's random draw.
+    pub(crate) fn set_force_only_target_house_enemy(
+        &mut self,
+        mode: Option<i32>,
+        random_value: bool,
+    ) {
+        let mode = mode.filter(|mode| (0..=2).contains(mode));
+        self.force_only_target_house_enemy_mode = mode;
+        self.force_only_target_house_enemy = match mode {
+            Some(0) => false,
+            Some(1) => true,
+            Some(2) => random_value,
+            _ => false,
+        };
+    }
+
+    pub const fn force_only_target_house_enemy_mode(&self) -> Option<i32> {
+        self.force_only_target_house_enemy_mode
+    }
+
+    pub const fn force_only_target_house_enemy(&self) -> bool {
+        self.force_only_target_house_enemy
     }
 
     /// UpdateAngerNodes' node update: `delta` joins the peer's grudge,
@@ -3350,6 +3384,8 @@ impl HouseState {
             grudge_scores: BTreeMap::new(),
             scouted_houses: BTreeSet::new(),
             enemy_house: None,
+            force_only_target_house_enemy_mode: None,
+            force_only_target_house_enemy: false,
             waypoint_edge: 0,
             stats: MatchStatistics::default(),
             building_capture_notified: false,

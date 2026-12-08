@@ -3369,8 +3369,7 @@ mod tests {
             EntityCategory::Unit,
         );
         entity.body_facing = crate::sim::movement::FacingClass::new(0x4000, 0);
-        entity.set_native_stage_value(7);
-        let record = ObjectRecord::of_test(&entity);
+        let record = ObjectRecord::of_test_with_stage_value(&entity, 7);
         let art = IniFile::from_str("[LIMPET]\nVoxel=no\nFacings=8\n");
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str(

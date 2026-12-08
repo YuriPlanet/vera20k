@@ -293,12 +293,7 @@ pub(crate) fn finish_house_removed_from_game(
         ares_storage_removed_from_game(entities, houses, stable_id, owner);
     }
     if structure {
-        crate::sim::world::Simulation::invalidate_house_power(
-            houses,
-            power_states,
-            owner,
-            false,
-        );
+        crate::sim::world::Simulation::invalidate_house_power(houses, power_states, owner, false);
     }
 }
 
@@ -1440,7 +1435,7 @@ impl Simulation {
             new_owner,
             rules,
         );
-        *self.ownership_changed_since_output = true;
+        self.ownership_changed_since_output = true;
         spatial_threat_after_owner_change(
             &mut self.substrate.entities,
             &self.interner,

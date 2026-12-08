@@ -2073,7 +2073,7 @@ impl OreGrowthState {
         crate::sim::tiberium::test_support::with_placement_fixture(
             &mut context,
             |sim, rules, registry| {
-                *sim.ore_growth_config =
+                sim.ore_growth_config =
                     OreGrowthConfig::for_test(growth_enabled, spread_enabled, tiberium_grows_flag);
                 tick_native_growth_driver(
                     sim.playfield_bounds(),
@@ -2136,7 +2136,7 @@ impl OreGrowthState {
         crate::sim::tiberium::test_support::with_placement_fixture(
             &mut context,
             |sim, rules, registry| {
-                *sim.ore_growth_config = OreGrowthConfig::for_test(true, spread_enabled, false);
+                sim.ore_growth_config = OreGrowthConfig::for_test(true, spread_enabled, false);
                 process_native_growth_for_type_with_placement(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
@@ -2203,7 +2203,7 @@ impl OreGrowthState {
         crate::sim::tiberium::test_support::with_placement_fixture(
             &mut context,
             |sim, rules, registry| {
-                *sim.ore_growth_config =
+                sim.ore_growth_config =
                     OreGrowthConfig::for_test(growth_enabled, spread_enabled, false);
                 tick_native_spread_driver(
                     sim.playfield_bounds(),
@@ -2269,7 +2269,7 @@ impl OreGrowthState {
         crate::sim::tiberium::test_support::with_placement_fixture(
             &mut context,
             |sim, rules, registry| {
-                *sim.ore_growth_config = OreGrowthConfig::for_test(true, spread_enabled, false);
+                sim.ore_growth_config = OreGrowthConfig::for_test(true, spread_enabled, false);
                 process_native_spread_for_type_with_placement(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),

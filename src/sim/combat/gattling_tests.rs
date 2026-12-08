@@ -388,7 +388,7 @@ fn original_unit_fire_update_rows() {
                 .unwrap()
                 .set_for_test(i32_of(&field("unit", "turret_anim")));
         }
-        *sim.main_rng = SimRng::new(0x2A61);
+        sim.main_rng = SimRng::new(0x2A61);
         sim.sound_events.clear_for_test();
         let mut probe = SimRng::new(0x2A61);
         sim.unit_fire_update_tail(

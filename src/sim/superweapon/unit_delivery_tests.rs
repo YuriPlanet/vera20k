@@ -217,7 +217,7 @@ fn unit_delivery_pending_save_restores_deadline_payload_and_one_shot_completion(
     // empty arena before resuming its saved pending delivery.
     crate::sim::arena_fixture::flat_ground(&mut restored, &rules);
     restored.restore_after_snapshot_load().unwrap();
-    assert_eq!(*restored.unit_deliveries, *original.unit_deliveries);
+    assert_eq!(restored.unit_deliveries, original.unit_deliveries);
     restored.sound_events.clear_for_test();
     original.sound_events.clear_for_test();
     for frame in [19, 20, 21] {
@@ -267,7 +267,7 @@ fn unit_delivery_base_override_survives_save_and_capture_without_affecting_ordin
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
         .sim;
-    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
+    restored.map.resolved_terrain = sim.map.resolved_terrain.clone();
     restored.restore_after_snapshot_load().unwrap();
     assert!(
         !restored

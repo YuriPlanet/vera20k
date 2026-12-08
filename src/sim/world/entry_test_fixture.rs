@@ -55,16 +55,16 @@ pub(crate) fn fixture_with_rules_and_fixed_art(
     // building the derived table, including types first spawned after load.
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
-    *sim.playfield_bounds = Some(parts.bounds);
+    sim.playfield_bounds = Some(parts.bounds);
     // Map Size height, which map load installs with the bounds
     // (`install_playfield_from_map_header`).
-    *sim.playfield_size_height = Some(16);
+    sim.playfield_size_height = Some(16);
     sim.session.set_map_width_for_test(33);
     sim.session.set_map_height_for_test(33);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
-    *sim.map.bridge_state = Some(parts.bridges.clone());
-    *sim.map.zone_grid = Some(parts.zones.clone().into());
-    *sim.map.path_grid = Some(Arc::new(parts.path.clone()));
+    sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
+    sim.map.bridge_state = Some(parts.bridges.clone());
+    sim.map.zone_grid = Some(parts.zones.clone().into());
+    sim.map.path_grid = Some(Arc::new(parts.path.clone()));
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -87,7 +87,7 @@ pub(crate) fn fixture_with_rules_and_fixed_art(
     for p in [(15, 15), (16, 15), (17, 14), (17, 15), (17, 16)] {
         assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (p.0, p.1),
-            *sim.playfield_bounds,
+            sim.playfield_bounds,
             sim.map.resolved_terrain.as_ref()
         ));
     }

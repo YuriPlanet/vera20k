@@ -391,8 +391,8 @@ fn terminal_app_frame_finalizes_overlay_updates_before_hash() {
         .slope_type = 5;
 
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(terrain);
-    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(2, 1));
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(2, 1));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
@@ -471,7 +471,7 @@ fn mission_host_counter_changes_state_hash() {
     sim.substrate
         .entities
         .insert(GameEntity::test_default(1, "E1", "Americans", 3, 3));
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     set_logic_order_for_test(
         &mut sim.substrate,
         &mut sim.terrain_objects,
@@ -488,7 +488,7 @@ fn mission_host_counter_changes_state_hash() {
         "the host counter tick must perturb the state hash (mission is folded)"
     );
     assert_eq!(
-        sim.substrate.entities.get(1).unwrap().mission.ai_counter(),
+        sim.substrate.entities.mission_ai_counter(1).unwrap(),
         1,
         "object_ai_stage actually ran (AI counter advanced)"
     );

@@ -376,7 +376,7 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
     }
 
     install_rectangular_test_map(&mut sim, 16, 16);
-    *sim.map.resolved_terrain = Some(water_terrain(16, 16));
+    sim.map.resolved_terrain = Some(water_terrain(16, 16));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,

@@ -132,7 +132,7 @@ pub(super) fn freeze_building_in_fog(
     visible: bool,
     context: UninitContext<'_>,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return;
     };
     let footprint = entity_occupancy_cells(entity);
@@ -155,6 +155,7 @@ pub(super) fn freeze_building_in_fog(
         type_ref: entity.type_ref(),
         frame: crate::sim::building_art::current_body_frame(
             entity,
+            entities.stage_at(slot).value(),
             object,
             rules,
             type_tech_levels.get(object),
@@ -364,8 +365,8 @@ mod tests {
                 z: 0,
             });
         sim.reveal_entity_with_rules(id, rules);
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.finish_building_construction_for_test();
+        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
+        entity.finish_building_construction_for_test(stage);
         entity.seldom.selection.set_selected_for_test(true);
         id
     }
@@ -373,10 +374,10 @@ mod tests {
     #[test]
     fn automatic_shroud_growth_reaches_the_map_without_fog_and_preserves_saved_cadence() {
         let (mut sim, mut rules, viewer) = world();
-        *sim.playfield_bounds = Some(
+        sim.playfield_bounds = Some(
             crate::sim::cell_rect::PlayfieldBounds::from_normalized_local_size(16, 0, 0, 16, 16),
         );
-        *sim.playfield_size_height = Some(16);
+        sim.playfield_size_height = Some(16);
         rules.general = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str("[AudioVisual]\nShroudGrow=yes\nShroudRate=4\n"),
             &IniFile::empty(),
@@ -560,12 +561,13 @@ mod tests {
                 .is_selected()
         );
         assert!(sim.fog.is_object_fogged(viewer, id));
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
         entity.health.set(1);
         assert_ne!(
             record.drawing.as_ref().unwrap().records[0].frame,
             crate::sim::building_art::current_body_frame(
                 entity,
+                stage.value(),
                 rules.object("DEPOT").unwrap(),
                 &rules,
                 0,

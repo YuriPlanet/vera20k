@@ -201,7 +201,12 @@ fn fixture(row: &Value) -> Scene {
             .radio_contacts = serde_json::from_value(json!({"slots": slots})).unwrap();
     }
     {
-        let e = s.sim.substrate.entities.get_mut(s.miner).unwrap();
+        let (e, stage) = s
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_stage(s.miner)
+            .unwrap();
         e.health.set_for_test(int(&before["health"]));
         e.navigation.set_nav_com_for_test(raw_nav);
         e.set_archive_target(archive);
@@ -218,7 +223,7 @@ fn fixture(row: &Value) -> Scene {
                 int(&before["dispatch_timer"][1]),
             ),
         });
-        e.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
+        *stage = crate::sim::stage::StageClass::from_native_fixture(
             int(&before["stage"][0]),
             int(&before["stage_changed"]) as u8,
             crate::sim::timer::CdTimer::from_raw(
@@ -227,7 +232,7 @@ fn fixture(row: &Value) -> Scene {
             ),
             int(&before["stage"][3]),
             int(&before["stage_step"]),
-        ));
+        );
         if before["loco_destination"].is_array() {
             let drive = e.locomotor.as_mut().unwrap();
             assert!(drive.ensure_installed_track_state());
@@ -242,7 +247,12 @@ fn fixture(row: &Value) -> Scene {
         }
     }
     {
-        let e = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
+        let (e, stage) = s
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_stage(s.refinery)
+            .unwrap();
         e.health
             .set_for_test(case["refinery_health"].as_i64().unwrap_or(
                 if case["unit_repair"] == true {
@@ -268,9 +278,10 @@ fn fixture(row: &Value) -> Scene {
         // current/queued state through the existing body owner before the
         // selected continuation; the native prestate has no queued Idle.
         assert_eq!(before["refinery_bstate"][1], -1);
-        e.initialize_building_idle_body(200);
+        e.initialize_building_idle_body(stage, 200);
         if before["refinery_bstate"][0] == 0 {
             e.begin_building_body(
+                stage,
                 crate::sim::building_construction::BuildingBodyMode::Construction,
                 200,
             );
@@ -288,7 +299,7 @@ fn fixture(row: &Value) -> Scene {
             e.health.set_for_test(health as i32);
         }
     }
-    *s.sim.scenario_rng = crate::sim::rng::SimRng::new(case["seed"].as_u64().unwrap_or(1));
+    s.sim.scenario_rng = crate::sim::rng::SimRng::new(case["seed"].as_u64().unwrap_or(1));
     radio::take_transmit_log();
     s
 }
@@ -322,7 +333,7 @@ fn compare(s: &Scene, native: &Value, context: &str) {
             ])
         },
     );
-    let stage = e.native_stage();
+    let stage = s.sim.substrate.entities.stage(e.stable_id()).unwrap();
     let stage_raw = serde_json::to_value(stage).unwrap();
     let house = s.sim.houses.get(&e.owner()).unwrap();
     let view = s.sim.scenario_rng.logical_view();
@@ -454,9 +465,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             s.sim
                 .substrate
                 .entities
-                .get_mut(s.miner)
-                .unwrap()
-                .tick_native_stage(now as i32);
+                .tick_native_stage(s.miner, now as i32);
             crate::sim::miner::miner_system::unit_ai_clear_harvesting(
                 &mut s.sim.substrate,
                 s.miner,

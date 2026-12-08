@@ -37,7 +37,7 @@ fn self_deploy_is_blocked(
         && object.deployer
         && object.undeploy_delay > -1
         && entity
-            .infantry_sprite_pose()
+            .infantry_sprite_pose(Default::default())
             .is_some_and(|(doing, _)| (27..=31).contains(&doing)))
         || (entity.category() == EntityCategory::Unit
             && object.passengers > 0

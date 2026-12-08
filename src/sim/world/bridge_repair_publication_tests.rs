@@ -162,7 +162,7 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
             c.level = 2;
             c.slope_type = 1;
         }
-        *sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(
+        sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(
             sim.map.resolved_terrain.as_ref().unwrap(),
         )));
         let owner = {
@@ -246,7 +246,7 @@ pub(in crate::sim::world) fn ready_repair_fixture(
     u64,
 ) {
     let (mut sim, rules, registry) = fixture();
-    *sim.mapgen_rng = Simulation::with_seed(0).mapgen_rng.into_inner();
+    sim.mapgen_rng = Simulation::with_seed(0).mapgen_rng;
     player_house(&mut sim);
     let hut = sim
         .spawn_object("CABHUT", "Soviets", 16, 15, 0, &rules)
@@ -487,7 +487,7 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         row["output"]["dummy"]
     );
     let terrain = sim.map.resolved_terrain.as_ref().unwrap();
-    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         33,
         33,
         terrain.cells().to_vec(),
@@ -1425,7 +1425,12 @@ fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_h
     // Strict gamemd.exe parity: middle cells x=14..=18 stay standing.
     for x in 14..=18u16 {
         assert_ne!(
-            sim.map.overlay_grid.as_ref().unwrap().cell(x, 16).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(x, 16)
+                .overlay_id,
             Some(100),
             "CollapseDetachedBridges=no must leave detached middle ({x},16) standing"
         );

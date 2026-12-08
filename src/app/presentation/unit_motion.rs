@@ -721,8 +721,7 @@ mod tests {
         to.x += 128;
         gi.position.put_location(to);
         gi.body_facing.snap(0x4000, 3);
-        gi.set_native_stage_value(2);
-        let next = ObjectRecord::of_test(&gi);
+        let next = ObjectRecord::of_test_with_stage_value(&gi, 2);
         motion.begin_draw(3, Some(0.5), 1.);
         let sample = motion.sample(&next, band, air).unwrap();
         let pose = motion.pose(sample, next.pose);

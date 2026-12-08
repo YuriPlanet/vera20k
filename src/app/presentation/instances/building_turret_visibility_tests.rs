@@ -194,16 +194,14 @@ fn retail_patriot_turret_appears_on_the_last_buildup_frame() {
     scene
         .runtime
         .simulation
-        .entity_mut_for_test(scene.id)
-        .unwrap()
-        .set_native_stage_value(last - 1);
+        .entities_mut_for_test()
+        .set_native_stage_value_for_test(scene.id, last - 1);
     assert!(!scene.turret_drawn(), "penultimate buildup frame");
     scene
         .runtime
         .simulation
-        .entity_mut_for_test(scene.id)
-        .unwrap()
-        .set_native_stage_value(last);
+        .entities_mut_for_test()
+        .set_native_stage_value_for_test(scene.id, last);
     assert!(scene.turret_drawn(), "last buildup frame");
     scene.complete();
 }
@@ -245,9 +243,8 @@ fn retail_patriot_sale_keeps_the_turret_at_stage_zero() {
             .runtime
             .simulation
             .entities()
-            .get(scene.id)
-            .unwrap()
-            .construction_stage_value(),
+            .construction_stage_value(scene.id)
+            .unwrap(),
         0
     );
     assert!(
@@ -258,9 +255,8 @@ fn retail_patriot_sale_keeps_the_turret_at_stage_zero() {
         .runtime
         .simulation
         .entities()
-        .get(scene.id)
+        .construction_stage_value(scene.id)
         .unwrap()
-        .construction_stage_value()
         == 0
     {
         assert!(scene.runtime.simulation.session().tick() < 140);

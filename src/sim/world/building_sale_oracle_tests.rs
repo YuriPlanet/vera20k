@@ -217,7 +217,7 @@ fn crew_scene(input: &Value) -> (SlaveScene, Vec<u64>) {
     let building = sim.substrate.entities.get_mut(refinery).unwrap();
     assert!(building.building_down(), "the sale commenced");
     building.mission.set_handler_state(1);
-    *sim.scenario_rng = SimRng::new(seed);
+    sim.scenario_rng = SimRng::new(seed);
     sim.sound_events.clear_for_test();
     (s, passengers)
 }
@@ -639,15 +639,7 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
             .seldom
             .ai_sell_repair
             .set_ai_sellable_for_test(input["ai_sellable"] == true);
-        if input["mission"] == "construction" || input["queued"] == "construction" {
-            building.install_building_up(
-                crate::sim::components::BuildingUp::completing_in_ticks(
-                    2,
-                    sim.session.binary_frame() as i32,
-                ),
-                sim.session.binary_frame() as i32,
-            );
-        }
+        let install_up = input["mission"] == "construction" || input["queued"] == "construction";
         building.mission.apply_test_fixture(MissionTestFixture {
             current: mission(&input["mission"]),
             suspended: MissionId::NONE,
@@ -660,6 +652,14 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
         });
         let selling_before = building.mission.effective().known() == Some(MissionType::Selling);
         sim.substrate.entities.insert(building);
+        if install_up {
+            let now = sim.session.binary_frame() as i32;
+            sim.substrate.entities.install_building_up_for_test(
+                1,
+                crate::sim::components::BuildingUp::completing_in_ticks(2, now),
+                now,
+            );
+        }
         sim.add_entity_occupancy(1);
         if input["tag"] == true {
             // The native row supplies nonnull Object+34. Construct its
@@ -696,7 +696,7 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
                 "{name}: actual attachment"
             );
         }
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
         let cursors = |sim: &crate::sim::world::Simulation| {
             let view = sim.scenario_rng.logical_view();
             json!([view.index_a, view.index_b])

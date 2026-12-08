@@ -210,7 +210,7 @@ impl LivePublication<'_> {
             .expect("live terrain");
         if !terrain.bridge_flag_authority_matches_shape(&self.sim.map.real_cell_bridge_flags_0x1180)
         {
-            *self.sim.map.real_cell_bridge_flags_0x1180 =
+            self.sim.map.real_cell_bridge_flags_0x1180 =
                 terrain.capture_real_cell_bridge_flags_0x1180();
         }
         let resolved = &terrain.cells()[index];

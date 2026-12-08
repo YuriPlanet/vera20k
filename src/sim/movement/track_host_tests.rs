@@ -57,9 +57,9 @@ fn fixture(family: TrackFamily, budget: i32) -> (Simulation, TrackInvocation, i3
             )
         }
     }
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     sim.substrate.entities.insert(entity);
-    *sim.substrate.occupancy =
+    sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     (
         sim,
@@ -184,17 +184,17 @@ fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
                 })
                 .collect(),
         );
-        *sim.map.path_grid = Some(std::sync::Arc::new(
+        sim.map.path_grid = Some(std::sync::Arc::new(
             crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain),
         ));
-        *sim.map.resolved_terrain = Some(terrain);
+        sim.map.resolved_terrain = Some(terrain);
         // Supplied Passive=true exercises the admitted native arm; this is
         // not an assertion that stock MTNK can accept an in-call chain.
         let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
             "[VehicleTypes]\n0=MTNK\n[MTNK]\nPassive=yes\n",
         ))
         .unwrap();
-        *sim.interner = crate::sim::intern::test_interner();
+        sim.interner = crate::sim::intern::test_interner();
         let selected = drive_track::select_drive_track(32, 64, false).unwrap();
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         if family == TrackFamily::Ship {
@@ -419,7 +419,7 @@ fn per_cell_partner_fixture(
     producer.lifecycle.set_cell_marked_for_test(true);
     producer.mission.apply_test_fixture(guard);
     sim.substrate.entities.insert(producer);
-    *sim.substrate.occupancy =
+    sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     assert_eq!(
         transmit(
@@ -690,7 +690,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         sim.session.set_map_width_for_test(16);
         sim.session.set_map_height_for_test(16);
         let terrain = test_flat_ground_grid(32);
-        *sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(&terrain)));
+        sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(&terrain)));
         sim.install_resolved_terrain_for_new_map(terrain);
         let owner = sim.intern("Russians");
         sim.houses
@@ -855,9 +855,9 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         house
             .economy_mut()
             .set_spent_for_test(integer(&before["spent"]));
-        *sim.substrate.occupancy =
+        sim.substrate.occupancy =
             crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
         assert!(
             track_survives(&sim.substrate.entities, tank),
             "{context}: admitted live Unit"
@@ -981,7 +981,7 @@ fn idle_base_fixture(category: EntityCategory) -> Simulation {
         _ => panic!("the idle base fixture supplies only Foot categories"),
     };
     let mut actor = GameEntity::test_default_of_category(1, type_id, "Americans", 10, 10, category);
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     // Original fixture end=none, +687=0 and no planning/Archive work. No
     // active controller or class tail is supplied by this comparison.
     actor.locomotor = None;
@@ -1007,7 +1007,7 @@ fn inherited_foot_idle_latch_roundtrips_and_hashes_for_every_foot_category() {
         let mut sim = idle_base_fixture(category);
         // The production deserializer resets Scenario RNG; isolate this byte
         // by normalizing that independent load behavior before whole hashes.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let clear_hash = sim.state_hash();
         assert_eq!(
             sim.substrate
@@ -1115,7 +1115,7 @@ fn drive_crush_fixture(
             }
         }
     }
-    *sim.map.overlay_grid = Some(overlays);
+    sim.map.overlay_grid = Some(overlays);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(1)
@@ -1330,8 +1330,8 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
 fn crush_slowdown_is_foot_owned_saved_and_hashed() {
     use crate::sim::snapshot::GameSnapshot;
     let mut sim = Simulation::new();
-    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    sim.interner = crate::sim::intern::test_interner();
     sim.substrate
         .entities
         .insert(GameEntity::test_default(1, "BFRT", "Americans", 10, 10));

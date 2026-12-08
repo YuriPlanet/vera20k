@@ -142,7 +142,7 @@ fn ai_wall_consumption_keeps_its_accounting_and_one_creation_cue() {
     assert!(wall.wall);
     assert_eq!(wall.to_overlay.as_deref(), Some("PLAIN"));
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
-    *f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let mut held = None;
     for _ in 0..3_000 {
         f.sim
@@ -1093,7 +1093,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
         ));
         f.sim.intern_rule_type_ids(&f.rules);
         f.sim.resolve_type_handles(&f.rules);
-        *f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         let plain = f.rules.building_type_index("PLAIN").unwrap();
         let house = f.sim.houses.get_mut(&f.owner).unwrap();
         house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
@@ -1207,7 +1207,7 @@ fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
         assert!(!legacy.vera_commander_player_rules());
 
         let (mut f, _, _) = brutal_factory_fixture();
-        *f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         f.sim.install_session_admission(
             f.sim.session.game_mode(),
             f.sim.session.multiplayer_mode_class(),

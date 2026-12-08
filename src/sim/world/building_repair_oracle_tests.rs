@@ -467,7 +467,7 @@ fn update_scene(corpus: &Value, input: &Value) -> (Simulation, RuleSet, Option<u
             .set_for_test(Some(smoke));
         smoke
     });
-    *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+    sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     sim.sound_events.clear_for_test();
     (sim, rules, smoke)
 }
@@ -499,29 +499,23 @@ fn a_build_up_holds_the_repair_until_its_completion_frame() {
         let owner = sim.interner.get("AI").unwrap();
         let control: [i32; 3] = serde_json::from_value(input["control"].clone()).unwrap();
         let start = input["frame"].as_i64().unwrap() as i32;
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .install_building_up(
-                match input["route"].as_str().unwrap() {
-                    "deploy" => BuildingUp::deployed(control, start),
-                    "computer" => BuildingUp::placed_by_computer(control, start),
-                    "player" => BuildingUp::placed_by_player(control, start),
-                    other => panic!("route {other}"),
-                },
-                start,
-            );
+        sim.substrate.entities.install_building_up_for_test(
+            1,
+            match input["route"].as_str().unwrap() {
+                "deploy" => BuildingUp::deployed(control, start),
+                "computer" => BuildingUp::placed_by_computer(control, start),
+                "player" => BuildingUp::placed_by_player(control, start),
+                other => panic!("route {other}"),
+            },
+            start,
+        );
         if input["route"] == "player" {
             // The original inherited route supplies the successful yard BREAK.
-            sim.substrate
-                .entities
-                .get_mut(1)
-                .unwrap()
-                .begin_building_body(
-                    crate::sim::building_construction::BuildingBodyMode::Idle,
-                    start,
-                );
+            sim.substrate.entities.begin_building_body(
+                1,
+                crate::sim::building_construction::BuildingBodyMode::Idle,
+                start,
+            );
         }
         for frame in row["frames"].as_array().unwrap() {
             let now = frame["frame"].as_u64().unwrap();

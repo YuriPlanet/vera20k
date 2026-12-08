@@ -201,18 +201,18 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     });
     let current = terrain.native_cell_identity((10, 10));
     terrain.write_native_cell_flags(current, input["cell_flags"].as_u64().unwrap() as u32);
-    *sim.map.resolved_terrain = Some(terrain);
+    sim.map.resolved_terrain = Some(terrain);
     if input["site"].is_object() {
         // Supplied retained site words; no detonation/activation producer is
         // certified by this component fixture. Its owner maintains membership.
-        *sim.radiation = RadiationState::from_retained_site_for_test(
+        sim.radiation = RadiationState::from_retained_site_for_test(
             (10, 10),
             signed(&input["site"]["level"]),
             signed(&input["site"]["duration"]),
             signed(&input["site"]["remaining"]),
         );
     }
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     actor.health.set_for_test(100);
     actor.lifecycle.set_in_limbo_for_test(false);
     actor.lifecycle.set_object_alive_for_test(true);
@@ -234,13 +234,13 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         .mission_leaf
         .set_infantry_pending_deploy(signed(&before["pending"]) as u8);
     actor.set_infantry_deploy_crush_immunity(signed(&before["crush"]) as u8);
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
+    *stage = StageClass::from_native_fixture(
         signed(&before["frame"]),
         signed(&before["changed"]) as u8,
         CdTimer::from_raw(signed(&before["stage"][0]), signed(&before["stage"][1])),
         signed(&before["stage"][2]),
         signed(&before["stage"][3]),
-    ));
+    );
     actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
         signed(&before["rearm"][0]),
         signed(&before["rearm"][1]),
@@ -300,13 +300,14 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         ));
     // All three original Random2Class objects execute Seed(input.seed) after
     // the supplied actor is prepared. Constructor draws are outside this seam.
-    *sim.main_rng = SimRng::new(input["seed"].as_u64().unwrap());
-    *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
-    *sim.mapgen_rng = SimRng::new(input["seed"].as_u64().unwrap());
+    sim.main_rng = SimRng::new(input["seed"].as_u64().unwrap());
+    sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+    sim.mapgen_rng = SimRng::new(input["seed"].as_u64().unwrap());
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     assert_actor(
         sim.substrate.entities.get(id).unwrap(),
         sim.substrate.entities.passive_scan(id).unwrap(),
+        sim.substrate.entities.stage(id).unwrap(),
         before,
         row,
         true,
@@ -322,6 +323,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
 fn assert_actor(
     actor: &GameEntity,
     passive_scan: crate::sim::world::PassiveScan,
+    stage: StageClass,
     expected: &Value,
     row: &Value,
     rearm: bool,
@@ -335,7 +337,6 @@ fn assert_actor(
         speed_bits,
         "{name}: retained native speed fraction"
     );
-    let stage = actor.native_stage();
     let raw = serde_json::to_value(stage).unwrap();
     let loco = actor.locomotor.as_ref().unwrap();
     let actual = json!({
@@ -428,6 +429,7 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
         assert_actor(
             sim.substrate.entities.get(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
+            sim.substrate.entities.stage(id).unwrap(),
             &row["guard_after"],
             row,
             true,
@@ -531,6 +533,7 @@ fn native_deployed_guard_predicate_matches_all47_signed_controls() {
         assert_actor(
             actor,
             sim.substrate.entities.passive_scan(id).unwrap(),
+            sim.substrate.entities.stage(id).unwrap(),
             &row["guard_after"],
             row,
             true,
@@ -584,7 +587,15 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
         let shim_actor: GameEntity = serde_json::from_value(shim["actor"].clone()).unwrap();
         let shim_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(shim["passive_scan"].clone()).unwrap();
-        assert_actor(&shim_actor, shim_scan, &row["guard_after"], row, true);
+        let shim_stage: StageClass = serde_json::from_value(shim["stage"].clone()).unwrap();
+        assert_actor(
+            &shim_actor,
+            shim_scan,
+            shim_stage,
+            &row["guard_after"],
+            row,
+            true,
+        );
         assert_eq!(
             shim["rng_streams"], row["rng_streams_after"],
             "{name}: shim full three RNG objects"
@@ -605,6 +616,7 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
         assert_actor(
             actor,
             sim.substrate.entities.passive_scan(id).unwrap(),
+            sim.substrate.entities.stage(id).unwrap(),
             &row["guard_after"],
             row,
             true,
@@ -646,7 +658,15 @@ fn native_deployed_guard_accepted_prefix_matches_actual_fireat_entry() {
         let actor: GameEntity = serde_json::from_value(entry["actor"].clone()).unwrap();
         let entry_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(entry["passive_scan"].clone()).unwrap();
-        assert_actor(&actor, entry_scan, &row["guard_after"], row, true);
+        let entry_stage: StageClass = serde_json::from_value(entry["stage"].clone()).unwrap();
+        assert_actor(
+            &actor,
+            entry_scan,
+            entry_stage,
+            &row["guard_after"],
+            row,
+            true,
+        );
         assert_eq!(
             entry["rng_streams"], row["rng_streams_after"],
             "{}: prefix full three RNG objects",
@@ -678,7 +698,15 @@ fn native_deployed_guard_callback_tail_matches_projected_class_effects() {
         let actor: GameEntity = serde_json::from_value(shim["actor"].clone()).unwrap();
         let shim_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(shim["passive_scan"].clone()).unwrap();
-        assert_actor(&actor, shim_scan, &row["guard_after"], row, false);
+        let shim_stage: StageClass = serde_json::from_value(shim["stage"].clone()).unwrap();
+        assert_actor(
+            &actor,
+            shim_scan,
+            shim_stage,
+            &row["guard_after"],
+            row,
+            false,
+        );
         if signed(&row["return_signed"]) == -1 {
             // Native521320 returns−1 after its effects; Guard then runs Foot.
             // This receipt stopped before that separate wrapper continuation.

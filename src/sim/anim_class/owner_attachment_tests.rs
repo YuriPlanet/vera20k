@@ -357,7 +357,7 @@ fn deployment_attachment_expiry_clears_only_the_matching_pointer() {
 fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
     let rules = runtime_rules("[A]\nEnd=3\n", &[("A", 3)]);
     let mut sim = Simulation::new();
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     for owner in [100, 101] {
         sim.substrate
             .entities
@@ -546,7 +546,7 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
 fn the_last_anim_naming_an_owner_releases_it_through_writes_loads_and_removals() {
     let rules = runtime_rules("[A]\nEnd=3\n", &[("A", 3)]);
     let mut sim = Simulation::new();
-    *sim.interner = crate::sim::intern::test_interner();
+    sim.interner = crate::sim::intern::test_interner();
     for owner in [100, 101] {
         sim.substrate
             .entities
@@ -592,7 +592,7 @@ fn the_last_anim_naming_an_owner_releases_it_through_writes_loads_and_removals()
     }
     let parachuted =
         |sim: &Simulation, owner| sim.substrate.entities.get(owner).unwrap().is_parachuted();
-    *sim.substrate.anims = crate::util::save_codec::deserialize(
+    sim.substrate.anims = crate::util::save_codec::deserialize(
         &crate::util::save_codec::serialize(&sim.substrate.anims).unwrap(),
     )
     .unwrap();

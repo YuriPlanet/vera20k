@@ -33,6 +33,7 @@ const EXTRACTED_HOT_COLUMNS: &[&str] = &[
     "foot_occupation_enabled",
     "ion_blast_lift",
     "flashing",
+    "stage",
 ];
 
 /// Narrow-component ECS modules and parallel pass phases that must never take
