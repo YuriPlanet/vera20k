@@ -26,7 +26,6 @@ use crate::sim::ares_tiberium_storage::ares_storage_removed_from_game;
 use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::phobos_attach_effects_on_owner_change;
 use crate::sim::bounty::flush_bounty_display;
 use crate::sim::building_art::enable_building_after_owner_change;
@@ -1425,7 +1424,6 @@ impl Simulation {
             UninitContext::new(rules).with_effects(effects),
         );
         self.substrate.entities.change_owner(stable_id, new_owner);
-        #[cfg(feature = "phobos")]
         phobos_attach_effects_on_owner_change(
             &mut self.substrate.entities,
             &self.session,

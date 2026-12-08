@@ -14,7 +14,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::anim_class::spawn_anim_at_world;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::combat::attach_effect_weapon_detonation;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::dirty_cells::DirtyCells;
@@ -43,7 +42,6 @@ use crate::sim::world::gated::LifecycleTestEvents;
 
 /// The per-frame target facts `AttachEffectClass::ShouldBeDiscardedNow`
 /// reads.
-#[cfg(feature = "phobos")]
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DiscardFacts {
     pub is_foot: bool,
@@ -69,7 +67,6 @@ pub(crate) struct DiscardFacts {
     pub owner_human: bool,
 }
 
-#[cfg(feature = "phobos")]
 impl AttachEffectInstance {
     /// `ShouldBeDiscardedNow`: the event flag or any continuous condition the
     /// type lists. RESIDUAL: `Drain` waits on a victim-side drain owner.
@@ -220,7 +217,6 @@ impl AttachEffectInstance {
 
 /// One attach-effect instance's reads for this frame's update, kept at the
 /// instance's own index.
-#[cfg(feature = "phobos")]
 #[derive(Clone, Copy, Default)]
 struct InstanceFrame {
     /// Initialized before this frame's `AI()` tick.
@@ -237,7 +233,6 @@ struct InstanceFrame {
 
 /// Where an effect's animation lives: attached to `owner` at its world point,
 /// drawn under `house`, and paused or running with the effect's state.
-#[cfg(feature = "phobos")]
 struct AttachEffectAnimTarget {
     owner: u64,
     house: crate::sim::intern::InternedId,
@@ -245,7 +240,6 @@ struct AttachEffectAnimTarget {
     paused: bool,
 }
 
-#[cfg(feature = "phobos")]
 /// Phobos `TechnoExt::UpdateAttachEffects`
 /// (`src/Ext/Techno/Body.Update.cpp:895..975`, reached from the
 /// `TechnoClass_AI_0x6F9E50` early update): every effect runs one `AI()`
@@ -415,7 +409,6 @@ fn phobos_discard_facts(
     }
 }
 
-#[cfg(feature = "phobos")]
 /// Phobos `TechnoClass_FireAt_BeforeTruelyFire` (`0x6FDDC0`, 6 bytes
 /// replaced): every admitted shot counts towards `DiscardOn.Firing.Count`,
 /// including spawner, drain and suicide weapons that launch no bullet.
@@ -424,6 +417,9 @@ pub(crate) fn record_phobos_attach_firing(
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
+    if !rules.phobos() {
+        return;
+    }
     let Some(entity) = entities.get(id) else {
         return;
     };
@@ -455,7 +451,6 @@ pub(crate) fn record_phobos_attach_firing(
         .phobos_attach_effects_mut() = list;
 }
 
-#[cfg(feature = "phobos")]
 /// Phobos' ReceiveDamage wrapper: a hit whose source house passes
 /// `DiscardOn.ReceivedDamage.AffectsHouse` counts towards the type's
 /// `DiscardOn.ReceivedDamage.Count`.
@@ -468,6 +463,9 @@ pub(crate) fn record_phobos_attach_damage(
     source_house: Option<crate::sim::intern::InternedId>,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
+    if !rules.phobos() {
+        return;
+    }
     let Some(entity) = entities.get(id) else {
         return;
     };
@@ -518,7 +516,6 @@ pub(crate) fn record_phobos_attach_damage(
         .phobos_attach_effects_mut() = list;
 }
 
-#[cfg(feature = "phobos")]
 /// Phobos' House owner-change hook: every effect with
 /// `DiscardOn=ownerchange` is flagged when the human/computer direction
 /// and the two per-type switches admit it, except a revert driven by a
@@ -533,6 +530,9 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
     new_owner: crate::sim::intern::InternedId,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
+    if !rules.phobos() {
+        return;
+    }
     let Some(entity) = entities.get(id) else {
         return;
     };
@@ -589,7 +589,6 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
         .phobos_attach_effects_mut() = list;
 }
 
-#[cfg(feature = "phobos")]
 impl Simulation {
     /// Phobos `TechnoClass_Limbo_Wrapper` (`Ext/Techno/Hooks.cpp:400..472`,
     /// call/vtable replacements): every effect with `DiscardOn=Entry` is reset
@@ -606,6 +605,9 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -743,6 +745,9 @@ impl Simulation {
         frame_effects: &mut crate::sim::world::FrameEffects<'_>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -1134,7 +1139,6 @@ impl Simulation {
     }
 }
 
-#[cfg(feature = "phobos")]
 /// `CreateAnim` / `KillAnim`: keep exactly `desired` alive on the effect.
 /// Phobos creates the animation at the owner's location, attaches it with
 /// `SetOwnerObject`, and holds its loops; a changed cumulative type is

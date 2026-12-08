@@ -212,7 +212,6 @@ impl Simulation {
         // Phobos attaches the type's AttachEffect.AttachTypes at creation,
         // before the object can be observed or act. The list mutably borrows
         // the entity, so the gate's target facts are read first.
-        #[cfg(feature = "phobos")]
         if let Some(obj) = obj {
             let invulnerability = ge.invulnerability.clone();
             crate::sim::attach_effect::attach_initial_effects(

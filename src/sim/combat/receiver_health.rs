@@ -27,7 +27,6 @@ pub(super) struct ReceiverHealthCommit {
     pub(super) psychedelic: bool,
     /// `*pDamage` after Object's body (`0x00701DF8`), when Techno reached it:
     /// what Phobos' `0x701E18` hook reflects and counts.
-    #[cfg(feature = "phobos")]
     pub(super) object_packet: Option<i32>,
 }
 
@@ -339,7 +338,6 @@ pub(super) fn commit_receiver_health(
             uncloak_after_damage: false,
             house_threat_delta: None,
             psychedelic: true,
-            #[cfg(feature = "phobos")]
             object_packet: None,
         });
     }
@@ -530,7 +528,6 @@ pub(super) fn commit_receiver_health(
         uncloak_after_damage,
         house_threat_delta,
         psychedelic: false,
-        #[cfg(feature = "phobos")]
         object_packet: reached_survivor_postlude.then_some(final_packet),
     })
 }

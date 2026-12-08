@@ -112,7 +112,6 @@ pub(crate) struct CritRoll {
 /// 64 leptons of `impact`. `source_house` is the hook's house; a direct
 /// `DamageArea` without one takes the owner's (`0x489286`). Returns
 /// `Crit_Active`, which the damage-animation selection reads.
-#[cfg(feature = "phobos")]
 pub(crate) fn detonate(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -127,6 +126,9 @@ pub(crate) fn detonate(
     receivers: &[AreaDamageReceiver],
     effects: &mut DeathEffects,
 ) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
     let crit = &warhead.crit;
     let globals = rules.crit_globals();
     let house = source_house.or_else(|| {
@@ -261,7 +263,6 @@ pub(crate) fn detonate(
 /// `DetonateOnOneUnit`'s target gate (`Detonate.cpp:203..207`): a live,
 /// placed, non-sinking target not being warped out, then
 /// `WarheadTypeExt::CanTargetHouse` and `CanAffectTarget`.
-#[cfg(feature = "phobos")]
 fn can_detonate_on(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -303,7 +304,6 @@ fn can_detonate_on(
 /// `AffectsAir`/`AffectsGround` split on `IsInAir` (`0x005F6B90`) and a
 /// non-zero `GetWarheadVersusArmor`. Under Ares that is the raw Verses;
 /// without it `GetTotalDamage(100, WH, armor, 0) / 100`.
-#[cfg(feature = "phobos")]
 fn can_affect_target(
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -349,7 +349,6 @@ fn can_affect_target(
 /// Wasm module `CritMultiplier` and `CritExtraChance` modifiers
 /// (`ext_modules::modifiers`) join that fold as one more effect for every
 /// warhead: the multiplier on the chance, the extra beside the effects'.
-#[cfg(feature = "phobos")]
 fn get_crit_chance(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -417,7 +416,6 @@ fn get_crit_chance(
     }
 }
 
-#[cfg(feature = "phobos")]
 fn has_phobos_ability(rank: VeterancyRank, object: &ObjectType, slot: usize) -> bool {
     match rank {
         VeterancyRank::Rookie => false,
@@ -428,7 +426,6 @@ fn has_phobos_ability(rank: VeterancyRank, object: &ObjectType, slot: usize) -> 
 
 /// One `ApplyCrit`: dice, immunity/health/house/cell/techno gates in native
 /// order, then the crit's animations and damage.
-#[cfg(feature = "phobos")]
 fn apply_one(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -534,7 +531,6 @@ fn apply_one(
     applied
 }
 
-#[cfg(feature = "phobos")]
 fn crit_effects(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -726,7 +722,6 @@ fn crit_effects(
 /// `TechnoExt::GetCurrentFirepowerMultiplier`: `Techno+0x158`-adjacent
 /// `FirepowerMultiplier`, the house bias, the FIREPOWER rank stage and an
 /// occupiable building's `OccupyDamageMultiplier=`.
-#[cfg(feature = "phobos")]
 fn current_firepower_multiplier(
     interner: &StringInterner,
     houses: &Houses,
@@ -762,7 +757,6 @@ fn current_firepower_multiplier(
 /// `explicitEmptyCells = true`, `None` when it does not; `bridge_land` is
 /// `considerBridgesLand && ContainsBridge()`, which reads a bridged water cell
 /// as land.
-#[cfg(feature = "phobos")]
 pub(crate) fn cell_eligible(
     land: Option<LandType>,
     allowed: AffectedTarget,
@@ -789,7 +783,6 @@ pub(crate) fn cell_eligible(
 /// `EnumFunctions::IsTechnoEligible` with `considerAircraftSeparately =
 /// false`: the content flags split by class, aircraft under the Unit bit and
 /// buildings under the Building bit.
-#[cfg(feature = "phobos")]
 pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget) -> bool {
     if allowed == AffectedTarget::ALL {
         return true;
@@ -808,7 +801,6 @@ pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget)
 
 /// `AnimExt::CreateRandomAnim` (`Ext/Anim/Body.cpp:407..432`): one random
 /// entry constructed at the coordinates, owned by the firing house.
-#[cfg(feature = "phobos")]
 fn spawn_anim_at_world_coord(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -866,7 +858,6 @@ fn spawn_anim_at_world_coord(
     );
 }
 
-#[cfg(feature = "phobos")]
 fn spawn_anim_at_coord(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -932,7 +923,6 @@ fn spawn_anim_at_coord(
 /// The targets `DetonateOnOneUnit` visits for this detonation: every collected
 /// entity receiver in order for a cell-spread warhead, else the intended target
 /// within 64 leptons of the impact (Ares' quarter-cell tolerance).
-#[cfg(feature = "phobos")]
 fn detonation_targets(
     entities: &EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,

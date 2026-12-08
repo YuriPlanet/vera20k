@@ -10,7 +10,6 @@ use super::world_receiver::{
 use super::world_receiver::{commit_projectile_detonations_inline, radiation_enabled};
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::gattling::unit_fire_update_tail;
@@ -2186,7 +2185,6 @@ pub(super) fn emit_admitted_fire(
     // Phobos TechnoClass_FireAt_BeforeTruelyFire (0x6FDDC0): an admitted shot
     // counts towards DiscardOn.Firing.Count, including the branches below
     // that launch no bullet.
-    #[cfg(feature = "phobos")]
     record_phobos_attach_firing(&mut world.substrate.entities, snap.stable_id, rules);
     // Firestorm 2.0 `TechnoClass::Fire_At @ 0x006301A0` takes a Tiberian Sun
     // limpet shot (`LimpetFactor=`) before any other work, returning NULL

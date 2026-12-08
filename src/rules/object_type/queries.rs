@@ -726,20 +726,17 @@ impl ObjectType {
     }
 
     /// Phobos `TechnoTypeExt::ImmuneToCrit`.
-    #[cfg(feature = "phobos")]
     pub fn immune_to_crit(&self) -> bool {
         self.immune_to_crit
     }
 
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
-    #[cfg(feature = "phobos")]
     pub fn veteran_crit_chance(&self) -> Option<f64> {
         self.veteran_crit_chance
     }
 
     /// Phobos extension rank abilities (`ReadAdditionalAbilities`).
-    #[cfg(feature = "phobos")]
     pub fn phobos_abilities(&self) -> &crate::rules::phobos_crit::PhobosAbilityFlags {
         &self.phobos_abilities
     }
@@ -782,35 +779,30 @@ impl ObjectType {
         self.health_bar_permanent_pip_scale
     }
     /// Phobos `AttachEffect.AttachTypes`, in authored list order.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_attach_types(&self) -> &[String] {
         &self.attach_effect_attach_types
     }
 
     /// Phobos `AttachEffect.DurationOverrides`, paired by index with
     /// [`Self::attach_effect_attach_types`]; the last value covers the rest.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_duration_overrides(&self) -> &[i32] {
         &self.attach_effect_duration_overrides
     }
 
     /// Phobos `AttachEffect.Delays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_delays(&self) -> &[i32] {
         &self.attach_effect_delays
     }
 
     /// Phobos `AttachEffect.InitialDelays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_initial_delays(&self) -> &[i32] {
         &self.attach_effect_initial_delays
     }
 
     /// Phobos `AttachEffect.RecreationDelays`, paired by index with
     /// [`Self::attach_effect_attach_types`].
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_recreation_delays(&self) -> &[i32] {
         &self.attach_effect_recreation_delays
     }
@@ -822,7 +814,6 @@ impl ObjectType {
 
     /// Phobos `TechnoTypeExt::OpenTopped_UseTransportRangeModifiers`;
     /// `None` inherits `[General] OpenTopped.UseTransportRangeModifiers`.
-    #[cfg(feature = "phobos")]
     pub fn open_topped_use_transport_range_modifiers(&self) -> Option<bool> {
         self.open_topped_use_transport_range_modifiers
     }

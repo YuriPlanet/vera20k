@@ -39,7 +39,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
 
-#[cfg(feature = "phobos")]
 /// Phobos `TechnoExt::CalculateArmorMultipliers` at the receiver hook
 /// (`0x00701966`, `hitAnim = true`): the cached unrestricted product, then
 /// one `RandomDouble` per active restricted effect with the chance, house
@@ -81,6 +80,9 @@ pub(crate) fn attach_effect_armor_multiplier(
     source_house: Option<crate::sim::intern::InternedId>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> f64 {
+    if !rules.phobos() {
+        return 1.0;
+    }
     let Some(target) = substrate.entities.get(target_id) else {
         return 1.0;
     };
@@ -221,7 +223,6 @@ pub(crate) fn attach_effect_armor_multiplier(
     multiplier
 }
 
-#[cfg(feature = "phobos")]
 /// Phobos' `Unkillable` arm of the ReceiveDamage wrapper:
 /// `MapClass::GetTotalDamage(input, WH, target armor, distance)` reaching
 /// the target's health leaves `Health` and `EstimatedHealth` at 1 and the
@@ -238,6 +239,9 @@ pub(crate) fn apply_unkillable_clamp(
     input: i32,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
     let Some(target) = entities.get(target_id) else {
         return false;
     };
@@ -289,7 +293,6 @@ pub(crate) fn apply_unkillable_clamp(
     true
 }
 
-#[cfg(feature = "phobos")]
 /// `AnimExt::CreateRandomAnim`'s creation arm: one anim at the target's
 /// coordinates, owned by the target and attached to it.
 fn spawn_attach_effect_hit_anim(
@@ -358,7 +361,6 @@ fn spawn_attach_effect_hit_anim(
     }
 }
 
-#[cfg(feature = "phobos")]
 /// `WeaponTypeExt::HasRequiredAttachedEffects` (`src/Ext/WeaponType/Body.cpp:11`):
 /// a weapon carrying no AE list always allows the shot. Otherwise the
 /// effects of the target (or, with `AttachEffect.CheckOnFirer`, of the
@@ -374,6 +376,9 @@ pub(crate) fn weapon_attach_effects_allow(
     firer: Option<&crate::sim::game_entity::GameEntity>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> bool {
+    if !rules.phobos() {
+        return true;
+    }
     if !weapon.has_attach_effect_gates() {
         return true;
     }
@@ -499,7 +504,6 @@ pub(crate) fn weapon_attach_effects_allow(
     true
 }
 
-#[cfg(feature = "phobos")]
 /// One `WeaponTypeExt::DetonateAt`-style shot carried by an effect: a
 /// bullet of the weapon, created at the target and detonated there.
 pub(super) fn attach_effect_weapon_detonation(
@@ -539,7 +543,6 @@ pub(super) fn attach_effect_weapon_detonation(
     })
 }
 
-#[cfg(feature = "phobos")]
 /// `WarheadTypeExt::DetonateAt` (`src/Ext/WarheadType/Body.cpp:107`): a
 /// bullet with no weapon type, carrying `warhead` and `damage`.
 fn attach_effect_warhead_detonation(
@@ -581,7 +584,6 @@ fn attach_effect_warhead_detonation(
     ))
 }
 
-#[cfg(feature = "phobos")]
 impl Simulation {
     /// Detonate the given shots through the ordinary bullet receiver chain.
     pub(crate) fn commit_attach_effect_detonations(
@@ -630,7 +632,7 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        if damage <= 0 || self.reflected_warhead == Some(warhead_ref) {
+        if !rules.phobos() || damage <= 0 || self.reflected_warhead == Some(warhead_ref) {
             return;
         }
         let Some(warhead) = self.interner.warhead_type(warhead_ref, rules) else {
@@ -789,9 +791,9 @@ impl Simulation {
         }
 
         for (detonate, reflected, invoker, house, warhead_name, instance_index, delay) in actions {
-            let previous = self
-                .reflected_warhead
-                .replace(self.interner.intern(warhead_name));
+            let interned = self.interner.intern(warhead_name);
+            let previous = self.reflected_warhead;
+            self.reflected_warhead = Some(interned);
             if detonate {
                 if let Some((detonation, _)) = attach_effect_warhead_detonation(
                     &self.substrate.entities,
@@ -858,6 +860,9 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(victim) = self.substrate.entities.get(victim_id) else {
             return;
         };
@@ -916,6 +921,9 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(victim) = self.substrate.entities.get(dead_id) else {
             return;
         };
@@ -967,7 +975,6 @@ impl Simulation {
     }
 }
 
-#[cfg(feature = "phobos")]
 /// `AttachEffectClass::RemoveAllOfType` (`AttachEffectClass.cpp:1131`): the
 /// list-position bounded removal pass. A cumulative type below
 /// `min_count` is kept entirely; at most `max_count` instances are
@@ -1084,7 +1091,6 @@ fn remove_attach_effect_type(
     shots
 }
 
-#[cfg(feature = "phobos")]
 impl Simulation {
     /// Phobos `WarheadTypeExt::ApplyAttachEffects` (`src/Ext/WarheadType/Detonate.cpp:726`),
     /// reached per target before its damage: attach every `AttachTypes` entry,
@@ -1102,6 +1108,9 @@ impl Simulation {
         effects: &mut crate::sim::world::FrameEffects<'_>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(warhead) = self.interner.warhead_type(warhead_ref, rules) else {
             return;
         };

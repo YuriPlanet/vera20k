@@ -11,34 +11,22 @@
 //! animation each effect shows. Stat multipliers, tint rendering and discard
 //! conditions read this state from their own owners.
 
-#[cfg(feature = "phobos")]
 use crate::rules::attach_effect::ExpireWeaponCondition;
 use crate::rules::attach_effect::{AttachEffectType, AttachedAnimFlag};
-#[cfg(feature = "phobos")]
 use crate::rules::phobos_shields::AffectedHouse;
-#[cfg(all(test, tests_sim_a_b, feature = "phobos"))]
+#[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::Simulation;
 
-#[cfg(feature = "phobos")]
 mod combat;
-#[cfg(feature = "phobos")]
 mod stats;
-#[cfg(feature = "phobos")]
 mod update;
 
-#[cfg(feature = "phobos")]
 pub(crate) use combat::apply_unkillable_clamp;
-#[cfg(feature = "phobos")]
 pub(crate) use combat::attach_effect_armor_multiplier;
-#[cfg(feature = "phobos")]
 pub(crate) use combat::weapon_attach_effects_allow;
-#[cfg(feature = "phobos")]
 pub(crate) use stats::PhobosStatMultipliers;
-#[cfg(feature = "phobos")]
 pub(crate) use update::phobos_attach_effects_on_owner_change;
-#[cfg(feature = "phobos")]
 pub(crate) use update::record_phobos_attach_damage;
-#[cfg(feature = "phobos")]
 pub(crate) use update::record_phobos_attach_firing;
 
 /// `AttachEffectClass`'s constructor arguments, as the attach sites supply
@@ -76,37 +64,30 @@ pub struct AttachEffectInstance {
     is_online: bool,
     /// `Animation`: the live `AnimClass` showing this effect, owned by the
     /// same tree as the entity so a save restores the pair.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     anim: Option<u64>,
     /// `ShouldBeDiscarded`: set by the effect's event conditions (a fired
     /// count, received damage, entry, owner change, invoker death).
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     should_be_discarded: bool,
     /// `FiringCount`: shots counted towards `DiscardOn.Firing.Count`.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     firing_count: i32,
     /// `ReceivedDamageCount`: hits counted towards
     /// `DiscardOn.ReceivedDamage.Count`.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     received_damage_count: i32,
     /// `LastSequenceCheck`: the infantry art sequence the previous frame
     /// played, for the deferred `DiscardOn.Sequences` form.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     last_sequence_check: Option<crate::rules::animation_sequence::SequenceKind>,
     /// `ArmorMultiplierTimer`: a real hit that applied a restricted
     /// `ArmorMultiplier` with `.Delay > 0` blocks further rolls until it runs
     /// out (`TechnoHooks.cpp:552`).
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     armor_multiplier_timer: crate::sim::timer::CdTimer,
     /// `ReflectDamageTimer`: a reflection under `.Delay > 0` blocks the next
     /// one until it runs out (`Hooks.ReceiveDamage.cpp:429`).
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     reflect_damage_timer: crate::sim::timer::CdTimer,
 }
@@ -127,19 +108,12 @@ impl AttachEffectInstance {
             has_initialized: false,
             source: None,
             is_online: true,
-            #[cfg(feature = "phobos")]
             anim: None,
-            #[cfg(feature = "phobos")]
             should_be_discarded: false,
-            #[cfg(feature = "phobos")]
             firing_count: 0,
-            #[cfg(feature = "phobos")]
             received_damage_count: 0,
-            #[cfg(feature = "phobos")]
             last_sequence_check: None,
-            #[cfg(feature = "phobos")]
             armor_multiplier_timer: crate::sim::timer::CdTimer::default(),
-            #[cfg(feature = "phobos")]
             reflect_damage_timer: crate::sim::timer::CdTimer::default(),
         };
         instance.refresh(effect);
@@ -182,7 +156,6 @@ impl AttachEffectInstance {
     }
 
     /// The live animation this effect shows, if one is attached.
-    #[cfg(feature = "phobos")]
     pub fn anim(&self) -> Option<u64> {
         self.anim
     }
@@ -263,12 +236,10 @@ impl AttachEffectInstance {
     }
 
     /// `ShouldBeDiscarded`: an event condition asked for removal.
-    #[cfg(feature = "phobos")]
     pub fn is_flagged_discarded(&self) -> bool {
         self.should_be_discarded
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn clear_discarded(&mut self) {
         self.should_be_discarded = false;
     }
@@ -356,7 +327,6 @@ impl AttachEffectInstance {
 /// One weapon an effect asks the world to fire (`AEWeaponParams`): the weapon
 /// name, the invoker that owns the shot, and the house to use when the
 /// invoker is gone.
-#[cfg(feature = "phobos")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AttachEffectWeaponShot {
     pub weapon: String,
@@ -366,7 +336,6 @@ pub(crate) struct AttachEffectWeaponShot {
     pub house: Option<crate::sim::intern::InternedId>,
 }
 
-#[cfg(feature = "phobos")]
 impl AttachEffectInstance {
     /// `AttachEffectClass::AddExpireWeaponParams` (`AttachEffectClass.cpp:1345`):
     /// the weapon this instance fires for `condition`, if it does. `owner` and
@@ -483,7 +452,6 @@ impl AttachSource {
     /// `AttachEffectClass::IsFromSource(pInvoker, pSource)` compares the two
     /// pointers only; the retained house is not part of it. `warhead` is the
     /// querying weapon's warhead name, resolved against the stored handle.
-    #[cfg(feature = "phobos")]
     pub(crate) fn matches(
         self,
         invoker: Option<u64>,
@@ -668,7 +636,6 @@ impl AttachEffectList {
 
 /// One value of a paired list: the index's own entry, else the last, else the
 /// key's default. Phobos' `ValueableVector` reads extend the same way.
-#[cfg(feature = "phobos")]
 fn paired(list: &[i32], index: usize, default: i32) -> i32 {
     list.get(index)
         .or_else(|| list.last())
@@ -681,7 +648,6 @@ fn paired(list: &[i32], index: usize, default: i32) -> i32 {
 /// Curtain or Force Shield needs the type's matching penetration flag,
 /// `AffectsTarget` must admit the target's class, and `AffectTypes` (when
 /// non-empty) then `IgnoreTypes` filter the target's type id.
-#[cfg(feature = "phobos")]
 pub fn can_attach_effect(
     category: crate::rules::object_type::ObjectCategory,
     invulnerability: Option<&crate::sim::superweapon::invulnerability::InvulnerabilityState>,
@@ -725,7 +691,6 @@ pub fn can_attach_effect(
 /// attachment came from outside (a warhead or weapon); a type's own list has
 /// none. Each entry passes [`can_attach_effect`] first, as `CreateAndAttach`
 /// does for every attach site.
-#[cfg(feature = "phobos")]
 pub fn attach_initial_effects(
     list: &mut AttachEffectList,
     category: crate::rules::object_type::ObjectCategory,
@@ -735,6 +700,9 @@ pub fn attach_initial_effects(
     frame: u32,
     source: Option<AttachSource>,
 ) -> usize {
+    if !rules.phobos() {
+        return 0;
+    }
     let names = object.attach_effect_attach_types();
     if names.is_empty() {
         return 0;
@@ -813,13 +781,15 @@ fn safe_multiply(value: i32, multiplier: f64) -> i32 {
 /// `OpenTopped.UseTransportRangeModifiers` (defaulting to `[General]`) folds
 /// the transport's active effects instead of its own. `None` entities
 /// (mapless probes) keep the firer.
-#[cfg(feature = "phobos")]
 pub(crate) fn range_modifier_source<'a>(
     entity: &'a crate::sim::game_entity::GameEntity,
     entities: Option<&'a crate::sim::entity_store::EntityStore>,
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
 ) -> &'a crate::sim::game_entity::GameEntity {
+    if !rules.phobos() {
+        return entity;
+    }
     let Some(entities) = entities else {
         return entity;
     };
@@ -844,16 +814,6 @@ pub(crate) fn range_modifier_source<'a>(
     }
 }
 
-#[cfg(not(feature = "phobos"))]
-pub(crate) fn range_modifier_source<'a>(
-    entity: &'a crate::sim::game_entity::GameEntity,
-    _entities: Option<&'a crate::sim::entity_store::EntityStore>,
-    _rules: &crate::rules::ruleset::RuleSet,
-    _interner: &crate::sim::intern::StringInterner,
-) -> &'a crate::sim::game_entity::GameEntity {
-    entity
-}
-
 /// Phobos `WeaponTypeExt::GetRangeWithModifiers`'s AttachEffect arm: every
 /// active effect whose weapon lists admit `weapon` multiplies the range (in
 /// leptons, clamped) and sums its `WeaponRange.ExtraRange`; the summed cells
@@ -865,8 +825,8 @@ pub(crate) fn range_modifier_source<'a>(
 /// Wasm module `WeaponRangeMultiplier` and `WeaponRangeExtra` modifiers on
 /// `entity` (`ext_modules::modifiers`) compose as one more effect for every
 /// weapon: their multiplier after the effects' multipliers, their leptons
-/// beside the summed extra range, then the same floor. Without them, and
-/// in every build, the range reads as before.
+/// beside the summed extra range, then the same floor. With the Phobos switch
+/// off and no modules, the range reads as before.
 pub(crate) fn range_with_attach_effects(
     entity: &crate::sim::game_entity::GameEntity,
     weapon: &str,
@@ -886,8 +846,7 @@ pub(crate) fn range_with_attach_effects(
         range
     };
     let module = entity.module_range_terms();
-    #[cfg(feature = "phobos")]
-    if entity.phobos_stat_multipliers().has_range_modifier {
+    if rules.phobos() && entity.phobos_stat_multipliers().has_range_modifier {
         let effects = rules.attach_effect_types().types();
         let mut range = range;
         let mut extra_range = 0.0;
@@ -923,8 +882,6 @@ pub(crate) fn range_with_attach_effects(
             .wrapping_add(module_extra)
             .max(0);
     }
-    #[cfg(not(feature = "phobos"))]
-    let _ = (weapon, rules);
     match module {
         None => range,
         Some((multiplier, extra)) => safe_multiply(range, multiplier).wrapping_add(extra).max(0),
@@ -934,7 +891,6 @@ pub(crate) fn range_with_attach_effects(
 /// Phobos `EnumFunctions::CanTargetHouse` with a nullable source: the
 /// shared port handles a known source; a hit with none follows the enemy
 /// bucket, as the AttachEffect branch has always read it.
-#[cfg(feature = "phobos")]
 fn affects_house(
     flags: AffectedHouse,
     source: Option<crate::sim::intern::InternedId>,
@@ -949,5 +905,5 @@ fn affects_house(
     crate::sim::combat::can_target_house(flags, source, target, houses, alliances, interner)
 }
 
-#[cfg(all(test, tests_sim_a_b, feature = "phobos"))]
+#[cfg(all(test, tests_sim_a_b))]
 mod tests;

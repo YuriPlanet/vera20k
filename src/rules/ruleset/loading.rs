@@ -1599,7 +1599,6 @@ impl RuleSet {
                 crate::rules::digital_display::DigitalDisplayGlobals::from_ini(ini),
             )
         };
-        #[cfg(feature = "phobos")]
         let (attach_effect_types, attach_effect_globals) = {
             let attach_effect_types = processed.attach_effect_types().cloned().unwrap_or_default();
             log::info!(
@@ -2153,7 +2152,6 @@ impl RuleSet {
             #[cfg(feature = "phobos")]
             phobos_draw_globals,
             shield_globals,
-            #[cfg(feature = "phobos")]
             crit_globals: crate::rules::phobos_crit::CritGlobals::from_ini(ini),
             #[cfg(feature = "phobos")]
             invulnerability_globals:
@@ -2163,9 +2161,7 @@ impl RuleSet {
                 crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals::from_ini(ini),
             digital_display_types,
             digital_display_globals,
-            #[cfg(feature = "phobos")]
             attach_effect_types,
-            #[cfg(feature = "phobos")]
             attach_effect_globals,
             #[cfg(feature = "phobos")]
             placement_preview_globals,

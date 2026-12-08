@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 可选的 Phobos AttachEffect
 
-用 `--features phobos` 构建，才会注册 `[AttachEffectTypes]`、从弹头与 TechnoType 附加这些效果，并读取每个效果携带的属性、武器、色调、丢弃与暴击块。默认构建在整个游戏里没有附加向量、实例生命周期或武器触发。
+该功能编译进所有构建，但只有游戏的 Phobos 开关打开时才会注册 `[AttachEffectTypes]`、从弹头与 TechnoType 附加这些效果，并读取每个效果携带的属性、武器、色调、丢弃与暴击块：`[VERA] Phobos=` 或选项设置、`[General] Phobos=`，或已加载规则中的任意 Phobos 专属键（见 [Phobos](phobos.md)）。使用零售数据时开关关闭，游戏里没有附加向量、实例生命周期或武器触发，行为与 `gamemd.exe` 一致。
 
 ```ini
 [AttachEffectTypes]

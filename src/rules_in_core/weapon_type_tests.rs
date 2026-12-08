@@ -90,7 +90,6 @@ fn retained_laser_fields_participate_in_configuration_identity() {
 
 /// Phobos `WeaponTypeExt` AttachEffect gates: the constructor's empty
 /// lists and false switches, then every key through the production reader.
-#[cfg(feature = "phobos")]
 #[test]
 fn attach_effect_gate_keys_read_with_their_defaults() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};

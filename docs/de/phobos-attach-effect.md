@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um `[AttachEffectTypes]` zu registrieren, diese Effekte von Sprengköpfen und TechnoTypes hinzuzufügen und die Werte, Waffen, Tönungen, Abwürfe und Blöcke für kritische Treffer zu lesen, die jeder Effekt enthält. Standard-Builds haben nirgendwo im Spiel einen Anhängevektor, Instanzlebenszyklus oder Waffenauslöser.
+Dieses Merkmal ist in jedem Build enthalten. Es registriert `[AttachEffectTypes]`, hängt diese Effekte von Sprengköpfen und TechnoTypes an und liest die Werte, Waffen, Tönungen, Abwürfe und Blöcke für kritische Treffer jedes Effekts nur dann, wenn der Phobos-Schalter des Spiels an ist: `[VERA] Phobos=`, die Optionseinstellung, `[General] Phobos=` oder ein Phobos-eigener Schlüssel in den geladenen Regeln (siehe [Phobos](phobos.md)). Mit Retail-Daten ist der Schalter aus; ein Standardspiel hat keinen Anhängevektor, Instanzlebenszyklus oder Waffenauslöser und spielt wie `gamemd.exe`.
 
 ```ini
 [AttachEffectTypes]

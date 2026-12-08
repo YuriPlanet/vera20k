@@ -30,7 +30,9 @@
 //! `HealthBar.Hide`, `HealthBar.HidePips` and
 //! `HealthBar.Permanent.PipScale`), and Phobos Shields (`[ShieldTypes]`, a
 //! TechnoType's `ShieldType=`, the shield globals and the warhead shield
-//! keys).
+//! keys), and AttachEffects and critical hits (`[AttachEffectTypes]`, the
+//! attach/remove lists and blocks on a TechnoType, WarheadType and WeaponType,
+//! and a WarheadType's `Crit.*` block with `[CombatDamage]`'s crit globals).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! Retail data holds none of these keys, so a retail game plays as gamemd.
 //!

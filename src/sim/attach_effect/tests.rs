@@ -564,3 +564,54 @@ fn attach_effect_crit_modifiers_fold_into_the_warhead_chance() {
         "a matching DisallowWarheads list skips the effect"
     );
 }
+/// The runtime switch, not the build, decides whether a game has effects:
+/// `[AttachEffectTypes]` turns Phobos on by itself, and a game that turns it
+/// off attaches nothing.
+#[test]
+fn the_runtime_switch_keeps_stock_games_free_of_effects() {
+    use crate::rules::object_type::ObjectCategory;
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nAttachEffect.AttachTypes=BUFF\n\
+         [AttachEffectTypes]\n0=BUFF\n[BUFF]\nDuration=10\n",
+    );
+    let processed = crate::rules::native_processing::RulesLayerStack::new(ini)
+        .process()
+        .expect("rules process");
+    let mut rules =
+        crate::rules::ruleset::RuleSet::from_processed_rules(&processed).expect("rules");
+    assert!(
+        rules.phobos(),
+        "a Phobos-only AttachEffect key turns the switch on"
+    );
+    let object = rules.object("TARGET").expect("TARGET").clone();
+    let mut list = AttachEffectList::default();
+    rules.set_phobos_for_test(false);
+    assert_eq!(
+        attach_initial_effects(
+            &mut list,
+            ObjectCategory::Vehicle,
+            None,
+            &object,
+            &rules,
+            0,
+            None,
+        ),
+        0
+    );
+    assert!(list.is_empty());
+    rules.set_phobos_for_test(true);
+    assert_eq!(
+        attach_initial_effects(
+            &mut list,
+            ObjectCategory::Vehicle,
+            None,
+            &object,
+            &rules,
+            0,
+            None,
+        ),
+        1
+    );
+    assert_eq!(list.instances().len(), 1);
+}

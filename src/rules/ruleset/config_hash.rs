@@ -388,6 +388,109 @@ impl RuleSet {
             rad_types.sort_unstable_by_key(|&(id, _, _)| id);
             rad_types.hash(&mut hasher);
         }
+        if self.phobos {
+            // AttachEffects and critical hits change a match's stats, damage
+            // and animations. Hash the whole authored slice by its owning
+            // rules so two peers that differ in any field refuse the start.
+            // The catalogs carry floats whose text form is platform-stable
+            // (`serde_json`), and the per-type maps are sorted by identity so
+            // load order does not enter the digest.
+            b"phobos-attach-effect-and-crit-v1".hash(&mut hasher);
+            let objects: BTreeMap<(ObjectCategory, String), _> = self
+                .object_list
+                .iter()
+                .map(|object| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (
+                            object.attach_effect_attach_types(),
+                            object.attach_effect_duration_overrides(),
+                            object.attach_effect_delays(),
+                            object.attach_effect_initial_delays(),
+                            object.attach_effect_recreation_delays(),
+                            object.open_topped_use_transport_range_modifiers(),
+                            object.immune_to_crit(),
+                            object.veteran_crit_chance(),
+                            object.phobos_abilities(),
+                        ),
+                    )
+                })
+                .collect();
+            let weapons: BTreeMap<String, _> = self
+                .weapon_entries()
+                .map(|(id, weapon)| {
+                    (
+                        id.to_ascii_uppercase(),
+                        (
+                            &weapon.attach_effect_required_types,
+                            &weapon.attach_effect_disallowed_types,
+                            &weapon.attach_effect_required_groups,
+                            &weapon.attach_effect_disallowed_groups,
+                            &weapon.attach_effect_required_min_counts,
+                            &weapon.attach_effect_required_max_counts,
+                            &weapon.attach_effect_disallowed_min_counts,
+                            &weapon.attach_effect_disallowed_max_counts,
+                            weapon.attach_effect_check_on_firer,
+                            weapon.attach_effect_ignore_from_same_source,
+                            weapon.attach_effect_required_any,
+                            weapon.attach_effect_disallowed_any,
+                            weapon.attach_effect_required_houses,
+                            weapon.attach_effect_disallowed_houses,
+                            weapon.attach_effect_same_source_only,
+                        ),
+                    )
+                })
+                .collect();
+            let warheads: BTreeMap<String, _> = self
+                .warhead_entries()
+                .map(|(id, warhead)| {
+                    (
+                        id.to_ascii_uppercase(),
+                        (
+                            &warhead.crit,
+                            &warhead.attach_effect,
+                            warhead.affects_ground,
+                            warhead.affects_air,
+                            warhead.effects_require_verses,
+                            warhead.apply_per_target_effects_on_detonate,
+                        ),
+                    )
+                })
+                .collect();
+            let countries: BTreeMap<String, _> = self
+                .countries
+                .iter()
+                .map(|(id, country)| {
+                    (
+                        id.to_ascii_uppercase(),
+                        (
+                            &country.attach_effect_attach_types,
+                            &country.attach_effect_duration_overrides,
+                            &country.attach_effect_delays,
+                            &country.attach_effect_initial_delays,
+                            &country.attach_effect_recreation_delays,
+                            country.attach_effect_attach_on_owner_change,
+                        ),
+                    )
+                })
+                .collect();
+            let state = (
+                &self.attach_effect_types,
+                self.attach_effect_globals,
+                &self.crit_globals,
+                objects,
+                weapons,
+                warheads,
+                countries,
+            );
+            match serde_json::to_vec(&state) {
+                Ok(bytes) => bytes.hash(&mut hasher),
+                Err(error) => {
+                    log::warn!("Phobos AttachEffect rules do not serialize: {error}");
+                    b"unserializable".hash(&mut hasher);
+                }
+            }
+        }
         // Shield keys change what a match plays, so a game that authored one
         // hashes them. A stock game keeps the original digest.
         let shield_used = !self.shield_types.is_empty()
@@ -528,7 +631,8 @@ impl RuleSet {
             (
                 self.combat_damage.auto_death_allow_limboed,
                 self.combat_damage.auto_death_technos_exist_allow_limboed,
-                self.combat_damage.auto_death_technos_dont_exist_allow_limboed,
+                self.combat_damage
+                    .auto_death_technos_dont_exist_allow_limboed,
                 self.combat_damage
                     .auto_death_on_owner_change_ignore_revert_on_exit,
             )

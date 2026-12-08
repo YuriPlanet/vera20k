@@ -694,12 +694,11 @@ pub struct Seldom {
     /// it independently of remaining debt and later House discounts (gamemd).
     production_start_price: i32,
     /// Phobos AttachEffect instances, owned by `sim::attach_effect`.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
-    /// Derived from those instances each AI frame; never hashed.
-    #[cfg(feature = "phobos")]
-    #[serde(default)]
+    /// Derived from those instances each AI frame; never saved or hashed, and
+    /// rebuilt to the identity fold before the first update.
+    #[serde(skip)]
     phobos_stat_multipliers: crate::sim::attach_effect::PhobosStatMultipliers,
     /// Derived stats and counts rebuilt by the Wasm modifier store; `None`
     /// without modifiers. Not saved or hashed.
@@ -2756,9 +2755,7 @@ impl GameEntity {
                 useless: false,
                 production_start_price: 0,
                 ares: Sparse::default(),
-                #[cfg(feature = "phobos")]
                 phobos_attach_effects: Default::default(),
-                #[cfg(feature = "phobos")]
                 phobos_stat_multipliers: Default::default(),
                 module_modifiers: None,
                 techno_ctor_random_word,
@@ -3592,7 +3589,6 @@ mod mission_shadow_tests {
     }
 }
 
-#[cfg(feature = "phobos")]
 impl GameEntity {
     /// Phobos AttachEffect instances, in attach order. Presentation reads the
     /// list for animation draw offsets and tint; only `sim::attach_effect`
@@ -3637,79 +3633,37 @@ impl GameEntity {
     }
 }
 
-/// The derived AttachEffect stat factors, identity when the feature is off so
-/// shared code paths need no feature gates.
+/// The derived AttachEffect stat factors. They default to identity when the
+/// game's Phobos switch is off, so shared code paths need no feature gates.
 impl GameEntity {
-    /// The cached AttachEffect speed factor; identity without the feature.
+    /// The cached AttachEffect speed factor; identity with the switch off.
     pub(crate) fn phobos_speed_multiplier(&self) -> f64 {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.speed
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            1.0
-        }
+        self.seldom.phobos_stat_multipliers.speed
     }
 
     /// The cached AttachEffect armor factor for the unrestricted effects.
     pub(crate) fn phobos_armor_multiplier(&self) -> f64 {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.armor
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            1.0
-        }
+        self.seldom.phobos_stat_multipliers.armor
     }
 
-    /// The cached AttachEffect ROF factor; identity without the feature.
+    /// The cached AttachEffect ROF factor; identity with the switch off.
     pub(crate) fn phobos_rof_multiplier(&self) -> f64 {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.rof
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            1.0
-        }
+        self.seldom.phobos_stat_multipliers.rof
     }
 
-    /// `Cloakable` from the active AttachEffects; false without the feature.
+    /// `Cloakable` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_cloakable(&self) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.cloakable
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
+        self.seldom.phobos_stat_multipliers.cloakable
     }
 
-    /// `ForceDecloak` from the active AttachEffects; false without the feature.
+    /// `ForceDecloak` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_force_decloak(&self) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.force_decloak
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
+        self.seldom.phobos_stat_multipliers.force_decloak
     }
 
-    /// `Unkillable` from the active AttachEffects; false without the feature.
+    /// `Unkillable` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_unkillable(&self) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            self.seldom.phobos_stat_multipliers.unkillable
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
+        self.seldom.phobos_stat_multipliers.unkillable
     }
 }
 

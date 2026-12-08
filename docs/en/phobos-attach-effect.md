@@ -1,10 +1,12 @@
 # Optional Phobos AttachEffect
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-register `[AttachEffectTypes]`, attach those effects from warheads and
-TechnoTypes, and read the stat, weapon, tint, discard and critical-hit blocks
-each effect carries. Default builds have no attach vector, instance lifecycle or
-weapon trigger anywhere in the game.
+This feature is compiled into every build. It registers `[AttachEffectTypes]`,
+attaches those effects from warheads and TechnoTypes, and reads the stat,
+weapon, tint, discard and critical-hit blocks each effect carries only when the
+game's Phobos switch is on: `[VERA] Phobos=` or the Options setting, `[General]
+Phobos=`, or any Phobos-only key in the loaded rules (see [Phobos](phobos.md)).
+With retail data the switch is off, so a stock game has no attach vector,
+instance lifecycle or weapon trigger, and plays as `gamemd.exe` does.
 
 ```ini
 [AttachEffectTypes]

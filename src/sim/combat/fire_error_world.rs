@@ -21,7 +21,6 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
 use crate::sim::bomb::{BombList, bomb_detachable};
 use crate::sim::capture_manager::can_capture;
@@ -841,49 +840,41 @@ impl FireQuery for WorldQuery<'_, '_> {
     /// with `AttachEffect.CheckOnFirer`, and the techno arm asks the target's
     /// (or, with the same key, the firer's) effects.
     fn attach_effect_gate(&mut self, weapon_index: i32) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            let subject = self.subject;
-            let Some(weapon) = subject.weapon_at(weapon_index) else {
-                return true;
-            };
-            if !weapon.has_attach_effect_gates() {
-                return true;
-            }
-            let firer = Some(subject.firer);
-            if weapon.attach_effect_check_on_firer
-                && !weapon_attach_effects_allow(
-                    subject.interner,
-                    subject.alliances,
-                    subject.houses,
-                    weapon,
-                    Some(subject.firer),
-                    firer,
-                    subject.rules,
-                )
-            {
-                return false;
-            }
-            if let Some(target) = self.target.entity
-                && !weapon_attach_effects_allow(
-                    subject.interner,
-                    subject.alliances,
-                    subject.houses,
-                    weapon,
-                    Some(target),
-                    firer,
-                    subject.rules,
-                )
-            {
-                return false;
-            }
-            true
+        let subject = self.subject;
+        let Some(weapon) = subject.weapon_at(weapon_index) else {
+            return true;
+        };
+        if !weapon.has_attach_effect_gates() {
+            return true;
         }
-        #[cfg(not(feature = "phobos"))]
+        let firer = Some(subject.firer);
+        if weapon.attach_effect_check_on_firer
+            && !weapon_attach_effects_allow(
+                subject.interner,
+                subject.alliances,
+                subject.houses,
+                weapon,
+                Some(subject.firer),
+                firer,
+                subject.rules,
+            )
         {
-            let _ = (weapon_index, self.subject.alliances);
-            true
+            return false;
         }
+        if let Some(target) = self.target.entity
+            && !weapon_attach_effects_allow(
+                subject.interner,
+                subject.alliances,
+                subject.houses,
+                weapon,
+                Some(target),
+                firer,
+                subject.rules,
+            )
+        {
+            return false;
+        }
+        true
     }
 
     fn in_range(&mut self) -> bool {

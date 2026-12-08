@@ -42,11 +42,8 @@ use crate::sim::anim_class::EffectAnims;
 use crate::sim::ares_firestorm::ares_firestorm_absorbs_damage;
 use crate::sim::ares_garrison::ares_eval_raid_status;
 use crate::sim::ares_tiberium::ares_area_damage_chain_reaction;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::apply_unkillable_clamp;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::attach_effect_armor_multiplier;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_damage;
 use crate::sim::bomb::ares_ivan_bomb_detonation;
 use crate::sim::bomb::bomb_attach;
@@ -568,11 +565,25 @@ pub(crate) fn apply_area_damage_in_run(
     // Phobos `MapClass_DamageArea @ 0x489286`: a direct `DamageArea` caller's
     // per-target pass runs before the native area damage, exactly like the
     // bullet path.
-    #[cfg(not(feature = "phobos"))]
-    let crit_active = {
+    let crit_active = if rules.phobos() {
+        super::crit::detonate(
+            world,
+            run,
+            rules,
+            overlay_registry,
+            warhead,
+            origin.2,
+            origin.0,
+            origin.1,
+            impact,
+            area_target,
+            &area.aoe.receivers,
+            &mut effects,
+        )
+    } else {
         // `DamageAreaWithTarget` stores the intended target for the
-        // no-`CellSpread` per-target pass. This build has no Phobos warhead
-        // effects, but the target still must not be dropped when the area
+        // no-`CellSpread` per-target pass. With the Phobos switch off there
+        // are no per-target effects, but the target still must not be dropped when the area
         // collector cannot see it (a zero-spread impact at its exact point).
         // Add the receiver only when collection omitted it, so a normal
         // zero-spread cell hit is not damaged twice.
@@ -602,21 +613,6 @@ pub(crate) fn apply_area_damage_in_run(
         }
         false
     };
-    #[cfg(feature = "phobos")]
-    let crit_active = super::crit::detonate(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        warhead,
-        origin.2,
-        origin.0,
-        origin.1,
-        impact,
-        area_target,
-        &area.aoe.receivers,
-        &mut effects,
-    );
     let (nested, area_result) = commit_area_with_dispatch(
         world,
         run,
@@ -811,7 +807,6 @@ pub(crate) struct ReceiverRun<'a> {
     /// Phobos `WarheadTypeExt::InApplyCrit`: the warhead types whose crit is
     /// currently applying, so a nested detonation of the same warhead cannot
     /// re-enter. Transaction-local and never saved.
-    #[cfg(feature = "phobos")]
     pub(crate) crit_warheads: Vec<InternedId>,
     effects: FrameEffects<'a>,
 }
@@ -1628,7 +1623,6 @@ fn commit_entity(
         let post_shield_input = decided_incoming.unwrap_or(incoming);
         // The Phobos wrapper's Unkillable arm runs after the shield and
         // before the original ReceiveDamage body.
-        #[cfg(feature = "phobos")]
         let unkillable_clamp = apply_unkillable_clamp(
             &mut world.substrate.entities,
             &world.interner,
@@ -1640,16 +1634,12 @@ fn commit_entity(
             post_shield_input,
             rules,
         );
-        #[cfg(feature = "phobos")]
         if unkillable_clamp {
             caller_damage.write(&mut world.voxel_type_damage, rules, 0);
         }
-        #[cfg(not(feature = "phobos"))]
-        let unkillable_clamp = false;
         // Phobos TechnoClass_ReceiveDamage_ArmorMultiplier (0x00701966): the
         // effects' armor chances belong to the positive, defended divide on
         // the post-shield damage. `None` keeps the cached unrestricted product.
-        #[cfg(feature = "phobos")]
         let receiver_ae_armor = {
             if !event.receiver_flags.ignore_defenses
                 && post_shield_input >= 0
@@ -1696,8 +1686,6 @@ fn commit_entity(
                 None
             }
         };
-        #[cfg(not(feature = "phobos"))]
-        let receiver_ae_armor = None;
         let receiver_input = if unkillable_clamp {
             0
         } else {
@@ -1787,7 +1775,6 @@ fn commit_entity(
             uncloak_after_damage,
             house_threat_delta,
             psychedelic,
-            #[cfg(feature = "phobos")]
             object_packet,
         }) = receiver_health::commit_receiver_health(
             event,
@@ -1818,7 +1805,6 @@ fn commit_entity(
         // here after the additive anger update at `0x00701E68`. A null source
         // house would fault in the count's `IsNeutral`; VERA reads the
         // attacker's owner instead.
-        #[cfg(feature = "phobos")]
         if attacker_id != RAD_NO_ATTACKER
             && let Some(damage) = object_packet
             && damage > 0
@@ -3997,7 +3983,6 @@ fn emit_detonation_receivers<'r>(
             // per-target pass (AttachEffect lists, crit) runs before the
             // native area damage, so a target it kills is skipped by the
             // dispatch gates below.
-            #[cfg(feature = "phobos")]
             let crit_active = super::crit::detonate(
                 world,
                 run,
@@ -4015,8 +4000,6 @@ fn emit_detonation_receivers<'r>(
                 &area.aoe.receivers,
                 &mut out.effects,
             );
-            #[cfg(not(feature = "phobos"))]
-            let crit_active = false;
             out.damage_events.extend(area.aoe.receivers);
 
             (Some(area.continuation), crit_active)

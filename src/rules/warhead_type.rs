@@ -393,7 +393,6 @@ pub struct WarheadType {
     /// stock keys; a build without the capability carries only the defaults.
     pub shield: crate::rules::phobos_shields::ShieldWarheadRules,
     /// Phobos `WarheadTypeExt`'s `Crit.*` block, read in `LoadFromINI` order.
-    #[cfg(feature = "phobos")]
     pub crit: crate::rules::phobos_crit::CritRules,
     /// Phobos `WarheadTypeExt::Jumpjet*`: overrides for an `IsLocomotor=`
     /// warhead whose installed locomotor is Jumpjet.
@@ -406,21 +405,16 @@ pub struct WarheadType {
     pub mind_control_anim: Option<String>,
     /// Phobos AttachEffect attach/remove lists and the reflected-damage
     /// suppressor this warhead carries.
-    #[cfg(feature = "phobos")]
     pub attach_effect: WarheadAttachEffectRules,
     /// Phobos `WarheadTypeExt::AffectsGround`/`AffectsAir` (`Body.cpp:413..414`,
     /// `Valueable<bool>` default true): `CanAffectTarget`'s air/ground split.
-    #[cfg(feature = "phobos")]
     pub affects_ground: bool,
-    #[cfg(feature = "phobos")]
     pub affects_air: bool,
     /// Phobos `EffectsRequireVerses` (`Body.cpp:501`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
-    #[cfg(feature = "phobos")]
     pub effects_require_verses: bool,
     /// Phobos `ApplyPerTargetEffectsOnDetonate` (`Body.cpp:442`,
     /// `Nullable<bool>`); `None` inherits `[CombatDamage]`.
-    #[cfg(feature = "phobos")]
     pub apply_per_target_effects_on_detonate: Option<bool>,
     /// Phobos animation-list enhancement settings (`AnimList.*`,
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
@@ -485,8 +479,7 @@ impl WarheadType {
 /// detonation applies to every target it reaches, the attach parameters its
 /// `Attach` call passes (`hasDelay = false`, so the delay lists never apply),
 /// and the reflect suppressor.
-#[cfg(feature = "phobos")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WarheadAttachEffectRules {
     /// `AttachEffect.AttachTypes`.
     pub attach_types: Vec<String>,
@@ -515,7 +508,6 @@ pub struct WarheadAttachEffectRules {
     pub suppress_reflect_damage_groups: Vec<String>,
 }
 
-#[cfg(feature = "phobos")]
 impl Default for WarheadAttachEffectRules {
     /// `AEAttachInfoTypeClass`'s constructor defaults.
     fn default() -> Self {
@@ -538,9 +530,11 @@ impl Default for WarheadAttachEffectRules {
     }
 }
 
-#[cfg(feature = "phobos")]
 impl WarheadAttachEffectRules {
     fn from_section(section: &IniSection) -> Self {
+        // Every key below belongs to Phobos AttachEffect, so a warhead that
+        // carries one turns the runtime switch on.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
         let list = |key: &str| {
             section
                 .read_list(key, 0x800)
@@ -801,19 +795,20 @@ impl WarheadType {
                 section.read_phobos_nullable_bool("DecloakDamagedTargets", None)
             }),
             shield: crate::rules::phobos_shields::ShieldWarheadRules::from_section(section),
-            #[cfg(feature = "phobos")]
             crit: crate::rules::phobos_crit::CritRules::from_section(section),
-            #[cfg(feature = "phobos")]
             attach_effect: WarheadAttachEffectRules::from_section(section),
-            #[cfg(feature = "phobos")]
-            affects_ground: section.read_bool("AffectsGround", true),
-            #[cfg(feature = "phobos")]
-            affects_air: section.read_bool("AffectsAir", true),
-            #[cfg(feature = "phobos")]
-            effects_require_verses: section.read_bool("EffectsRequireVerses", true),
-            #[cfg(feature = "phobos")]
-            apply_per_target_effects_on_detonate: section
-                .read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None),
+            affects_ground: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsGround", true)
+            }),
+            affects_air: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsAir", true)
+            }),
+            effects_require_verses: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("EffectsRequireVerses", true)
+            }),
+            apply_per_target_effects_on_detonate: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None)
+            }),
             #[cfg(feature = "phobos")]
             phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules::from_section(
                 section,
@@ -920,7 +915,6 @@ mod tests {
     /// Phobos `AEAttachInfoTypeClass` and `SuppressReflectDamage` on a
     /// warhead, through the production Rules reader, plus the `ReflectDamage`
     /// warhead the AttachEffect catalog alone names.
-    #[cfg(feature = "phobos")]
     #[test]
     fn attach_effect_lists_and_reflect_suppressor_read_through_rules() {
         use crate::rules::ruleset::RuleSet;
