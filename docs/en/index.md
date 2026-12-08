@@ -19,8 +19,10 @@ Source paths below are under `src/`. The workspace has these crates:
 - `vera20k-assets` (`src/assets/Cargo.toml`) contains the asset format readers.
 - `vera20k-rules` (`src/rules/Cargo.toml`) contains the game rules: the retail INI
   files, their layers and the types they define.
-- `vera20k-core` (`src/Cargo.toml`) contains maps, simulation, networking and the
-  headless/skirmish entry points. It re-exports util, assets and rules.
+- `vera20k-map` (`src/map/Cargo.toml`) contains maps, terrain, theaters, triggers,
+  the skirmish modes and the random map generator.
+- `vera20k-core` (`src/Cargo.toml`) contains the simulation, networking and the
+  headless/skirmish entry points. It re-exports util, assets, rules and map.
 - `vera20k-i18n` (`src/i18n/Cargo.toml`) contains VERA's localized text.
 - `vera20k-ui` (`src/ui/Cargo.toml`) contains the menus' and sidebar's layout
   and state.

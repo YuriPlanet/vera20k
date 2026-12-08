@@ -21,7 +21,7 @@ pub struct SharedCellDummySnapshot {
 /// Keeping the signed level and raw bridge subset in one value prevents callers
 /// from accidentally performing two dummy-stamping lookups for one native probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CellClassProjectionView {
+pub struct CellClassProjectionView {
     pub signed_level: i32,
     pub raw_flags_0x1180: u32,
 }
@@ -92,7 +92,7 @@ struct SharedCellDummyState {
 
 /// Exact continuation of the fallback Cell, independent of its process identity.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SavedSharedCellDummy {
+pub struct SavedSharedCellDummy {
     cell: u64,
     land_type: i32,
     raw_flags: u32,
@@ -110,7 +110,8 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
+// The engine's tests build this crate with `test-support`, not `cfg(test)`.
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Test builds: the Dummy, by its state's address, whose stamps this
     /// thread records, and the stamps so far; see
@@ -122,7 +123,7 @@ thread_local! {
 /// An open [`SharedCellDummy::detach`] run of this thread. Dropping it ends
 /// the run and resumes the enclosing one, if any.
 #[must_use = "dropping the run ends it at once"]
-pub(crate) struct DetachedRun {
+pub struct DetachedRun {
     enclosing: Option<DetachedWord>,
     /// The run is this thread's: it never moves to another.
     _thread: std::marker::PhantomData<*const ()>,
@@ -165,13 +166,13 @@ pub struct NativeCellQuery<'a> {
 /// Original reset578850 and next578710, called by RevealZone6E11C0.
 /// Executed controls: tools/spatial_oracle/trigger_reveal_zone.json.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct NativeLocalCellCursor {
+pub struct NativeLocalCellCursor {
     x: i32,
     y: i32,
 }
 
 impl NativeLocalCellCursor {
-    pub(crate) fn reset(bounds: PlayfieldBounds) -> Self {
+    pub fn reset(bounds: PlayfieldBounds) -> Self {
         Self {
             x: bounds.off_fc.wrapping_add(bounds.off_100).wrapping_add(1),
             y: bounds
@@ -185,7 +186,7 @@ impl NativeLocalCellCursor {
     /// lookup, including the canonical Dummy on null. Bounds are current for
     /// this synchronous next call; the caller reloads them after callbacks.
     /// Terminal null retains both words and the last Dummy stamp.
-    pub(crate) fn next_in_query(
+    pub fn next_in_query(
         &mut self,
         bounds: PlayfieldBounds,
         query: &NativeCellQuery<'_>,
@@ -243,14 +244,14 @@ impl NativeLocalCellCursor {
 /// Iterator adapter may fuse after null, but nested simulation users must
 /// share these live words and must not add a native terminal flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NativeAllocatedCellCursor {
+pub struct NativeAllocatedCellCursor {
     x: i32,
     y: i32,
     remaining: i32,
 }
 
 impl NativeAllocatedCellCursor {
-    pub(crate) fn reset(size_width: i32) -> Self {
+    pub fn reset(size_width: i32) -> Self {
         Self {
             x: 1,
             y: size_width,
@@ -263,7 +264,7 @@ impl NativeAllocatedCellCursor {
         Self { x, y, remaining }
     }
 
-    pub(crate) fn next_in_terrain(
+    pub fn next_in_terrain(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         size_width: i32,
@@ -378,7 +379,7 @@ impl<'a> NativeCellQuery<'a> {
     /// stamp its miss leaves: `None` where it would answer the Dummy. A
     /// caller learns here whether a lookup it repeats would stamp anything.
     #[inline]
-    pub(crate) fn find_world(&self, x: i32, y: i32) -> Option<usize> {
+    pub fn find_world(&self, x: i32, y: i32) -> Option<usize> {
         let width = self.terrain.width;
         let height = self.terrain.height;
         if x >= 0
@@ -460,7 +461,7 @@ impl<'a> NativeCellQuery<'a> {
     /// This query's fallback CellClass+44, without another lookup or dummy
     /// replacement. A real cell's identity belongs to the simulation's
     /// OverlayGrid.
-    pub(crate) fn dummy_overlay_identity(&self) -> i32 {
+    pub fn dummy_overlay_identity(&self) -> i32 {
         self.dummy.overlay_identity_state().0
     }
 
@@ -474,7 +475,7 @@ impl<'a> NativeCellQuery<'a> {
         }
     }
 
-    pub(crate) fn projection_view(&self, x: i32, y: i32) -> CellClassProjectionView {
+    pub fn projection_view(&self, x: i32, y: i32) -> CellClassProjectionView {
         let cell = self.lookup((x as i16, y as i16));
         CellClassProjectionView {
             signed_level: i32::from(self.ground_fields(cell).0 as i8),
@@ -513,7 +514,7 @@ impl SharedCellDummy {
     /// Input queries borrow bulk map state but must not mutate the simulation's
     /// retained fallback identity. Copy every modeled byte, not just the
     /// coordinate/height snapshot, and keep one identity for the whole query.
-    pub(crate) fn fork_query_identity(&self) -> Self {
+    pub fn fork_query_identity(&self) -> Self {
         Self {
             state: Arc::new(SharedCellDummyState {
                 cell: AtomicU64::new(self.cell_word()),
@@ -528,7 +529,7 @@ impl SharedCellDummy {
         }
     }
 
-    pub(crate) fn saved_continuation(&self) -> SavedSharedCellDummy {
+    pub fn saved_continuation(&self) -> SavedSharedCellDummy {
         SavedSharedCellDummy {
             cell: self.cell_word(),
             land_type: self.land_type(),
@@ -541,7 +542,7 @@ impl SharedCellDummy {
         }
     }
 
-    pub(crate) fn restore_saved_continuation(
+    pub fn restore_saved_continuation(
         &self,
         saved: SavedSharedCellDummy,
         terrain: &ResolvedTerrainGrid,
@@ -571,7 +572,7 @@ impl SharedCellDummy {
     /// Every modeled byte, as [`Self::fork_query_identity`] copies them: a test
     /// fixture keys a cache on the Dummy state its cached work starts from.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn state_words(&self) -> [u64; 8] {
+    pub fn state_words(&self) -> [u64; 8] {
         [
             self.cell_word(),
             u64::from(self.land_type() as u32),
@@ -627,7 +628,7 @@ impl SharedCellDummy {
         }
     }
 
-    pub(crate) fn neighbor_count(&self) -> u8 {
+    pub fn neighbor_count(&self) -> u8 {
         self.state.neighbor_count.load(Ordering::Relaxed)
     }
 
@@ -640,7 +641,7 @@ impl SharedCellDummy {
         self.state.land_type.store(land_type, Ordering::Relaxed);
     }
 
-    pub(crate) fn adjust_neighbor_count(&self, add: bool) {
+    pub fn adjust_neighbor_count(&self, add: bool) {
         self.state
             .neighbor_count
             .fetch_add(if add { 1 } else { u8::MAX }, Ordering::Relaxed);
@@ -650,7 +651,7 @@ impl SharedCellDummy {
         self.state.tube_index.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn write_raw_tube_index(&self, index: i16) {
+    pub fn write_raw_tube_index(&self, index: i16) {
         self.state.tube_index.store(index, Ordering::Relaxed);
     }
 
@@ -677,7 +678,7 @@ impl SharedCellDummy {
 
     /// Stamp only CellClass+0x24, preserving the live level and slope bytes.
     pub fn stamp_coord(&self, x: i32, y: i32) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             STAMP_TRACE.with_borrow_mut(|trace| {
                 if let Some((address, stamps)) = trace
@@ -694,8 +695,8 @@ impl SharedCellDummy {
     /// Test builds: `work`'s result and each coordinate it stamped on this
     /// Dummy from this thread, in order and with repeats, in a detached run
     /// or not.
-    #[cfg(test)]
-    pub(crate) fn trace_stamps<R>(&self, work: impl FnOnce() -> R) -> (R, Vec<(i16, i16)>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trace_stamps<R>(&self, work: impl FnOnce() -> R) -> (R, Vec<(i16, i16)>) {
         let enclosing = STAMP_TRACE.replace(Some((self.address(), Vec::new())));
         let result = work();
         let traced = STAMP_TRACE.replace(enclosing);
@@ -728,7 +729,7 @@ impl SharedCellDummy {
     /// private copy at any point, even when a later one restored it: work
     /// nested side by side in the run started from the shared word, where
     /// one by one it would have seen the change.
-    pub(crate) fn detached_stamps<R>(&self, work: impl FnOnce() -> R) -> (R, bool) {
+    pub fn detached_stamps<R>(&self, work: impl FnOnce() -> R) -> (R, bool) {
         let _run = self.detach();
         let result = work();
         let changed = DETACHED_CELL.get().is_some_and(|run| run.changed);
@@ -739,7 +740,7 @@ impl SharedCellDummy {
     /// word at all, even with the value its copy held: run one by one, from
     /// whatever word the work before it left, the same write could change
     /// the shared word.
-    pub(crate) fn detached_touches<R>(&self, work: impl FnOnce() -> R) -> (R, bool, bool) {
+    pub fn detached_touches<R>(&self, work: impl FnOnce() -> R) -> (R, bool, bool) {
         let _run = self.detach();
         let result = work();
         let run = DETACHED_CELL.get();
@@ -753,7 +754,7 @@ impl SharedCellDummy {
     /// A [`Self::detached`] run held open until the returned value drops,
     /// for work that is several steps rather than one closure. Runs end in
     /// the reverse of the order they began.
-    pub(crate) fn detach(&self) -> DetachedRun {
+    pub fn detach(&self) -> DetachedRun {
         let run = DetachedWord {
             address: self.address(),
             word: self.state.cell.load(Ordering::Relaxed),
@@ -803,15 +804,15 @@ impl SharedCellDummy {
         Arc::ptr_eq(&self.state, &other.state)
     }
 
-    pub(crate) fn raw_flags(&self) -> u32 {
+    pub fn raw_flags(&self) -> u32 {
         self.state.raw_flags.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn write_raw_flags(&self, flags: u32) {
+    pub fn write_raw_flags(&self, flags: u32) {
         self.state.raw_flags.store(flags, Ordering::Relaxed);
     }
 
-    pub(crate) fn native_anchor(&self) -> Option<NativeCellIdentity> {
+    pub fn native_anchor(&self) -> Option<NativeCellIdentity> {
         match self.state.native_anchor.load(Ordering::Relaxed) {
             0 => None,
             1 => Some(NativeCellIdentity::Dummy),
@@ -819,7 +820,7 @@ impl SharedCellDummy {
         }
     }
 
-    pub(crate) fn write_native_anchor(&self, anchor: Option<NativeCellIdentity>) {
+    pub fn write_native_anchor(&self, anchor: Option<NativeCellIdentity>) {
         let encoded = match anchor {
             None => 0,
             Some(NativeCellIdentity::Dummy) => 1,
@@ -834,7 +835,7 @@ impl SharedCellDummy {
         (packed as u32 as i32, (packed >> 32) as u8)
     }
 
-    pub(crate) fn write_overlay_identity(&self, identity: i32) {
+    pub fn write_overlay_identity(&self, identity: i32) {
         let identity = u64::from(identity as u32);
         let _ = self
             .state
@@ -844,7 +845,7 @@ impl SharedCellDummy {
             });
     }
 
-    pub(crate) fn write_overlay_state(&self, state: u8) {
+    pub fn write_overlay_state(&self, state: u8) {
         const STATE_MASK: u64 = 0xff << 32;
         let state = u64::from(state) << 32;
         let _ = self
@@ -864,13 +865,13 @@ impl SharedCellDummy {
 
     /// The fallback CellClass's signed SmudgeTypeIndex (+0x48) and SmudgeData
     /// (+0x11F), as smudge CanPlace reads them.
-    pub(crate) fn smudge_identity_data(&self) -> (i32, u8) {
+    pub fn smudge_identity_data(&self) -> (i32, u8) {
         let packed = self.state.smudge.load(Ordering::Relaxed);
         (packed as u32 as i32, (packed >> 32) as u8)
     }
 
     /// `SmudgeTypeClass::Place @ 0x006B6080` on the fallback cell.
-    pub(crate) fn write_smudge_identity_data(&self, identity: i32, data: u8) {
+    pub fn write_smudge_identity_data(&self, identity: i32, data: u8) {
         self.state.smudge.store(
             u64::from(identity as u32) | (u64::from(data) << 32),
             Ordering::Relaxed,
@@ -907,11 +908,11 @@ impl SharedCellDummy {
             });
     }
 
-    pub(crate) fn bridge_flags_0x1180(&self) -> u32 {
+    pub fn bridge_flags_0x1180(&self) -> u32 {
         self.snapshot().bridge_flags_0x1180
     }
 
-    pub(crate) fn retained_bridge_flags(&self) -> u32 {
+    pub fn retained_bridge_flags(&self) -> u32 {
         self.raw_flags() & RETAINED_CELLCLASS_BRIDGE_FLAG_MASK
     }
 
@@ -986,7 +987,7 @@ impl SharedCellDummy {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_bridge_flags_0x1180(&self, flags: u32) {
+    pub fn set_bridge_flags_0x1180(&self, flags: u32) {
         let _ = self
             .state
             .raw_flags
@@ -1005,7 +1006,7 @@ impl SharedCellDummy {
         self.update_cell_word(|current| (current & !LEVEL_SLOPE_MASK) | value);
     }
 
-    pub(crate) fn set_level(&self, level: i8) {
+    pub fn set_level(&self, level: i8) {
         const LEVEL_MASK: u64 = 0xff << 32;
         let value = u64::from(level as u8) << 32;
         self.update_cell_word(|current| (current & !LEVEL_MASK) | value);
@@ -1085,7 +1086,7 @@ impl ResolvedTerrainGrid {
 
     /// A [`SharedCellDummy::detach`] run on this grid's Dummy, without
     /// cloning its handle.
-    pub(crate) fn detach_cell_dummy(&self) -> DetachedRun {
+    pub fn detach_cell_dummy(&self) -> DetachedRun {
         self.shared_cell_dummy.detach()
     }
 
@@ -1130,7 +1131,7 @@ impl ResolvedTerrainGrid {
     }
 
     /// The real receiver's coordinate for a packed Map lookup, without stamping the Dummy.
-    pub(crate) fn allocated_cell_coord(&self, (x, y): (u16, u16)) -> Option<(u16, u16)> {
+    pub fn allocated_cell_coord(&self, (x, y): (u16, u16)) -> Option<(u16, u16)> {
         let index = self.native_fixed_cell_index(x as i16, y as i16)?;
         let (x, y) = self.native_cell_coord(NativeCellIdentity::Real(index));
         Some((x as u16, y as u16))
@@ -1153,14 +1154,14 @@ impl ResolvedTerrainGrid {
     /// coordinate, the one their index gives: a real cell is at `coord`
     /// exactly when it has this index. `None` on any other terrain, or when
     /// no real cell is at `coord`.
-    pub(crate) fn regular_cell_index(&self, (x, y): (i16, i16)) -> Option<usize> {
+    pub fn regular_cell_index(&self, (x, y): (i16, i16)) -> Option<usize> {
         let width = usize::from(self.width);
         let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
         let index = y * width + x;
         (x < width && index < self.cells.len() && self.is_regular()).then_some(index)
     }
 
-    pub(crate) fn native_cell_coord(&self, cell: NativeCellIdentity) -> (i16, i16) {
+    pub fn native_cell_coord(&self, cell: NativeCellIdentity) -> (i16, i16) {
         match cell {
             NativeCellIdentity::Real(index) if self.is_regular() => {
                 // A regular terrain's cells are stored row-major, so the
@@ -1196,7 +1197,7 @@ impl ResolvedTerrainGrid {
     /// Read retained CellClass+38 without another Map lookup. The shared
     /// fallback keeps the constructor's 0xFFFF tile, independently of its
     /// mutable coordinate, level, slope and overlay fields.
-    pub(crate) fn native_cell_tile_index(&self, cell: NativeCellIdentity) -> i32 {
+    pub fn native_cell_tile_index(&self, cell: NativeCellIdentity) -> i32 {
         match cell {
             NativeCellIdentity::Real(index) => self.cells[index].final_tile_index,
             NativeCellIdentity::Dummy => 0xFFFF,
@@ -1206,7 +1207,7 @@ impl ResolvedTerrainGrid {
     /// Read retained CellClass+11A, the iso sub-tile. Constructor 47BBF0
     /// gives the shared fallback 0; live dummy tile replacement is not
     /// modeled, so no malformed-map parity is claimed.
-    pub(crate) fn native_cell_sub_tile(&self, cell: NativeCellIdentity) -> u8 {
+    pub fn native_cell_sub_tile(&self, cell: NativeCellIdentity) -> u8 {
         match cell {
             NativeCellIdentity::Real(index) => self.cells[index].final_sub_tile,
             NativeCellIdentity::Dummy => 0,
@@ -1217,7 +1218,7 @@ impl ResolvedTerrainGrid {
     /// 47BBF0 gives the shared fallback 0 (`0x0047BC27`); a RecalcZoneType
     /// reaching the Dummy is not modeled.
     #[inline]
-    pub(crate) fn native_cell_zone_type(&self, cell: NativeCellIdentity) -> u8 {
+    pub fn native_cell_zone_type(&self, cell: NativeCellIdentity) -> u8 {
         match cell {
             NativeCellIdentity::Real(index) => self.cells.hot_cell(index).zone_type,
             NativeCellIdentity::Dummy => 0,
@@ -1227,7 +1228,7 @@ impl ResolvedTerrainGrid {
     /// Smudge CanPlace's Morphable read (`0x006B601A..0x006B603A`) on one
     /// resolved cell: a real cell's current-tile query; the shared dummy keeps
     /// the constructor's 0xFFFF tile, which reads theater tile 0.
-    pub(crate) fn native_cell_accepts_smudge(&self, cell: NativeCellIdentity) -> bool {
+    pub fn native_cell_accepts_smudge(&self, cell: NativeCellIdentity) -> bool {
         match cell {
             NativeCellIdentity::Real(index) => self.cells[index].accepts_smudge,
             NativeCellIdentity::Dummy => self.dummy_accepts_smudge,
@@ -1235,14 +1236,14 @@ impl ResolvedTerrainGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_set_dummy_accepts_smudge(&mut self, accepts: bool) {
+    pub fn test_set_dummy_accepts_smudge(&mut self, accepts: bool) {
         self.dummy_accepts_smudge = accepts;
     }
 
     /// Cell47B3A0 samples the receiver's own signed level and slope; unlike
     /// Map578080 it neither resolves a new cell nor restamps the shared Dummy.
     #[inline]
-    pub(crate) fn native_cell_ground_fields(&self, cell: NativeCellIdentity) -> (u8, u8) {
+    pub fn native_cell_ground_fields(&self, cell: NativeCellIdentity) -> (u8, u8) {
         match cell {
             NativeCellIdentity::Real(index) => {
                 let hot = self.cells.hot_cell(index);
@@ -1255,10 +1256,7 @@ impl ResolvedTerrainGrid {
         }
     }
 
-    pub(crate) fn native_cell_anchor(
-        &self,
-        cell: NativeCellIdentity,
-    ) -> Option<NativeCellIdentity> {
+    pub fn native_cell_anchor(&self, cell: NativeCellIdentity) -> Option<NativeCellIdentity> {
         match cell {
             NativeCellIdentity::Real(index) => self.cells[index].bridge_facts.native_anchor,
             NativeCellIdentity::Dummy => self.shared_cell_dummy.native_anchor(),
@@ -1267,7 +1265,7 @@ impl ResolvedTerrainGrid {
 
     /// Literal scalar writes do not dispatch Recalc, radar or fallout. The
     /// Simulation host publishes its serialized/read projections before effects.
-    pub(crate) fn write_native_cell_flags(&mut self, cell: NativeCellIdentity, flags: u32) {
+    pub fn write_native_cell_flags(&mut self, cell: NativeCellIdentity, flags: u32) {
         match cell {
             NativeCellIdentity::Real(index) => {
                 let previous = self.cells[index].bridge_facts.raw_flags;
@@ -1305,7 +1303,7 @@ impl ResolvedTerrainGrid {
     /// Native568E40/569760 raw Cell+11B write, without47D2B0 Recalc.
     /// Evidence: tools/spatial_oracle/bridge_repair.{py,json}. The world owns
     /// subsequent publication to current readers; retained zone inputs stay intact.
-    pub(crate) fn write_native_cell_level(&mut self, cell: NativeCellIdentity, level: u8) {
+    pub fn write_native_cell_level(&mut self, cell: NativeCellIdentity, level: u8) {
         match cell {
             NativeCellIdentity::Real(index) => {
                 self.set_cell_level(index, level);
@@ -1316,7 +1314,7 @@ impl ResolvedTerrainGrid {
         }
     }
 
-    pub(crate) fn write_native_cell_anchor(
+    pub fn write_native_cell_anchor(
         &mut self,
         cell: NativeCellIdentity,
         anchor: Option<NativeCellIdentity>,
@@ -1346,7 +1344,7 @@ impl ResolvedTerrainGrid {
     /// or stamps `+0x24` on the process-global dummy before returning that same
     /// live object (`0x005657C8..0x005657D5`). `FUN_006D6410` then reads signed
     /// level `+0x11B` and, conditionally, flags `+0x140` from that one result.
-    pub(crate) fn cellclass_projection_view(&self, x: i32, y: i32) -> CellClassProjectionView {
+    pub fn cellclass_projection_view(&self, x: i32, y: i32) -> CellClassProjectionView {
         let (x, y) = crate::map::cell_index::packed_cell_coord(x, y);
         if let Some(index) = native_resolved_cell_index(
             self.width,
@@ -1372,7 +1370,7 @@ impl ResolvedTerrainGrid {
 
     /// Stamping lookup view for later CellClass flag-only consumers.
     /// A miss updates the dummy coordinate before exposing its live `0x1180`.
-    pub(crate) fn cellclass_bridge_flags_0x1180(&self, x: i32, y: i32) -> u32 {
+    pub fn cellclass_bridge_flags_0x1180(&self, x: i32, y: i32) -> u32 {
         self.cellclass_projection_view(x, y).raw_flags_0x1180
     }
 
@@ -1401,7 +1399,7 @@ impl ResolvedTerrainGrid {
     /// EMP callers establish valid coordinates; Rust therefore returns `false`
     /// outside the fixed array instead of reproducing native out-of-array UB.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn cellclass_allocation_probe(&self, x: i32, y: i32) -> bool {
+    pub fn cellclass_allocation_probe(&self, x: i32, y: i32) -> bool {
         let Some((rx, ry)) = self.cell_grid().canonical_coord(x, y) else {
             return false;
         };
@@ -1411,12 +1409,12 @@ impl ResolvedTerrainGrid {
     /// Update the shared fallback level without exposing an unsupported runtime
     /// slope writer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_dummy_cell_level(&self, level: i8) {
+    pub fn set_dummy_cell_level(&self, level: i8) {
         self.shared_cell_dummy.set_level(level);
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_set_dummy_cell_level_slope(&self, level: i8, slope_type: u8) {
+    pub fn test_set_dummy_cell_level_slope(&self, level: i8, slope_type: u8) {
         self.shared_cell_dummy.set_level_slope(level, slope_type);
     }
 
@@ -1435,7 +1433,7 @@ impl ResolvedTerrainGrid {
     /// `CellIterator_Init @ 0x00578350` / `Next @ 0x00578290`: advance
     /// anti-diagonals and stop at the first null pointer, without dummy lookup.
     /// The signed Size width is independent of rectangular storage dimensions.
-    pub(crate) fn native_cell_iterator(
+    pub fn native_cell_iterator(
         &self,
         size_width: i32,
     ) -> impl Iterator<Item = &ResolvedTerrainCell> {

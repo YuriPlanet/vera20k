@@ -7,6 +7,10 @@
 use crate::assets::asset_manager::AssetManager;
 use crate::rules::ini_parser::{IniFile, IniSection};
 
+/// `MPModesMD.ini` `[Battle] 1=`, the mode every fixed developer and capture
+/// launch selects.
+pub const BATTLE_MODE_ID: i32 = 1;
+
 /// The mode class an `MPModesMD.ini` section builds. The loader `0x005D7CE0`
 /// reads the sections in this order, each through its own factory
 /// (`0x005D8170..0x005D82B0`), and inserts every mode by id (`0x005D7590`).
@@ -417,7 +421,7 @@ pub fn stock_skirmish_modes() -> Vec<SkirmishGameMode> {
 /// the loaded row at the usual id, then the first row the Skirmish menu admits.
 /// This never manufactures a stock mode for a custom catalog.
 pub fn default_skirmish_mode(modes: &[SkirmishGameMode]) -> Option<&SkirmishGameMode> {
-    mode_by_id(modes, crate::skirmish_launch::BATTLE_MODE_ID)
+    mode_by_id(modes, BATTLE_MODE_ID)
         .filter(|mode| mode.class.policy().lists_in_skirmish)
         .or_else(|| {
             modes
@@ -430,7 +434,7 @@ pub fn mode_by_id(modes: &[SkirmishGameMode], id: i32) -> Option<&SkirmishGameMo
     modes.iter().find(|mode| mode.id == id)
 }
 
-#[cfg(all(test, tests_scenario))]
+#[cfg(all(test, tests_map))]
 mod tests {
 
     #[test]

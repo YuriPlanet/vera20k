@@ -28,8 +28,8 @@ pub enum RmgConstructionOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RmgConstructionEvent {
     pub ordinal: usize,
-    pub(crate) phase: RmgConstructionPhase,
-    pub(crate) techno_type: String,
+    pub phase: RmgConstructionPhase,
+    pub techno_type: String,
     pub outcome: RmgConstructionOutcome,
 }
 

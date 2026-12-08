@@ -251,6 +251,7 @@ const SPLIT_CRATES: &[(&str, &str)] = &[
     ("vera20k_util::", "vera20k_core::"),
     ("vera20k_assets::", "vera20k_core::"),
     ("vera20k_rules::", "vera20k_core::"),
+    ("vera20k_map::", "vera20k_core::"),
     ("vera20k_i18n::", "vera20k::"),
     ("vera20k_ui::", "vera20k::"),
     ("vera20k_audio::", "vera20k::"),
@@ -609,6 +610,10 @@ mod tests {
         assert_eq!(
             canonical_target("vera20k_rules::rules::ruleset"),
             "vera20k_core::rules::ruleset"
+        );
+        assert_eq!(
+            canonical_target("vera20k_map::map::theater"),
+            "vera20k_core::map::theater"
         );
         assert_eq!(
             canonical_target("vera20k_ui::ui::shell"),

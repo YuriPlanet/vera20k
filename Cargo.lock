@@ -4011,6 +4011,7 @@ dependencies = [
  "typenum",
  "unicode-ident",
  "vera20k-assets",
+ "vera20k-map",
  "vera20k-relay-protocol",
  "vera20k-rules",
  "vera20k-util",
@@ -4039,6 +4040,23 @@ dependencies = [
  "sys-locale",
  "vera20k-assets",
  "vera20k-core",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-map"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "libc",
+ "libm",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "vera20k-rules",
  "vera20k-util",
 ]
 

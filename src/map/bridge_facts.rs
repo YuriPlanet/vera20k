@@ -15,7 +15,7 @@ pub const MODELED_CELLCLASS_BRIDGE_FLAG_MASK: u32 =
 
 /// Retained real/dummy flag authority includes the post-load gap writer586BF0.
 /// The older1180 projection remains a narrow query view, not the storage mask.
-pub(crate) const RETAINED_CELLCLASS_BRIDGE_FLAG_MASK: u32 =
+pub const RETAINED_CELLCLASS_BRIDGE_FLAG_MASK: u32 =
     MODELED_CELLCLASS_BRIDGE_FLAG_MASK | BRIDGE_FLAG_DESTROYED_OR_RAMP | BRIDGE_FLAG_DIRECTION_ZERO;
 
 /// The additional400/800 stores of SetBridgeDirection47E040/47E470.
@@ -41,7 +41,7 @@ pub fn near_bridge(own: u32, [south, north, east, west]: [Option<u32>; 4], mask:
         || span(west, false)
 }
 
-pub(crate) fn apply_retained_cellclass_bridge_slot(
+pub fn apply_retained_cellclass_bridge_slot(
     flags: &mut u32,
     slot: BridgeStampSlot,
     set: bool,
@@ -148,7 +148,7 @@ impl BridgeFlagStamp {
 
     /// Exact setter visitation order: anchor, three forward cells, opposite,
     /// then the direction-6 extra cell.
-    pub(crate) fn slots(self) -> Option<BridgeStampSlots> {
+    pub fn slots(self) -> Option<BridgeStampSlots> {
         let _ = crate::util::direction::direction_delta(self.direction)?;
         let anchor = self.anchor;
         let f1 = packed_step(anchor, self.direction)?;
@@ -247,7 +247,7 @@ pub struct BridgeCellFacts {
     pub native_anchor: Option<crate::map::cell_index::NativeCellIdentity>,
     /// Signed whole-level deck elevation established at the self-anchor.
     /// The terrain bridge publisher retains it through collapse and repair.
-    pub(crate) fixed_deck_level: Option<i16>,
+    pub fixed_deck_level: Option<i16>,
 }
 
 impl BridgeCellFacts {
@@ -267,7 +267,7 @@ impl BridgeCellFacts {
         self.has_flag(BRIDGE_FLAG_TRANSITION)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_anchor_self(self) -> bool {
         self.has_flag(BRIDGE_FLAG_ANCHOR_SELF)
     }
@@ -324,7 +324,7 @@ pub fn stamp_set_bridge_direction(
     }
 }
 
-pub(crate) fn apply_bridge_fact_slot(
+pub fn apply_bridge_fact_slot(
     cell: &mut BridgeCellFacts,
     slot: BridgeStampSlot,
     relation: BridgeAnchorRelation,

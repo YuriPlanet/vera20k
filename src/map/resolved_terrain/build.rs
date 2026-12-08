@@ -26,7 +26,7 @@ pub enum OverlayLoadSource {
 /// Terrain occupation, tile Anim construction, CliffBack, and Tube creation at
 /// their native later seams, so none of those effects belong in Fill itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TerrainBuildProjection {
+pub enum TerrainBuildProjection {
     EagerCompatibility,
     PendingAuthored,
 }
@@ -43,7 +43,7 @@ impl TerrainBuildProjection {
 pub struct AuthoredTerrainFill(ResolvedTerrainGrid);
 
 impl AuthoredTerrainFill {
-    pub(crate) fn into_pending_grid(self) -> ResolvedTerrainGrid {
+    pub fn into_pending_grid(self) -> ResolvedTerrainGrid {
         self.0
     }
 
@@ -1199,7 +1199,7 @@ pub(super) fn presentation_tile_parts(
 /// reclasses unconditionally and the valid-tile sparse/OOB-subtile fallback
 /// filters `Clear` only. An already-invalid/sentinel tile id reaches this
 /// final-normal filter, not the sparse-entry copy.
-pub(crate) fn cliff_back_normal_reclass_applies(land_type: u8) -> bool {
+pub fn cliff_back_normal_reclass_applies(land_type: u8) -> bool {
     use crate::rules::terrain_rules::LandType;
     land_type == LandType::Clear.as_index()
         || land_type == LandType::Water.as_index()
@@ -1722,7 +1722,43 @@ pub fn map_tiles_exist(
         .all(|tile| !seen.insert(tile) || lookup.filename(tile).is_some_and(&mut exists))
 }
 
-pub(super) fn materialize_map_load_cells(
+#[cfg(any(test, feature = "test-support"))]
+#[expect(clippy::too_many_arguments)]
+pub fn build_inner_for_test(
+    map: &MapFile,
+    theater_data: Option<&TheaterData>,
+    asset_manager: Option<&crate::assets::asset_manager::AssetManager>,
+    terrain_rules: Option<&TerrainRules>,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    terrain_object_types: Option<&HashMap<String, TerrainObjectType>>,
+    lat_enabled: bool,
+    cliff_back_impassability: u8,
+    overlay_load_source: OverlayLoadSource,
+    projection: TerrainBuildProjection,
+    scenario_fill_ranged: Option<&mut dyn FnMut(u32, u32) -> u32>,
+    variant_selector: Option<&mut TileVariantSelectionContext<'_, '_>>,
+    shared_cell_dummy: Option<SharedCellDummy>,
+    pixel_conversion_bounds: PixelConversionBounds,
+) -> ResolvedTerrainGrid {
+    ResolvedTerrainGrid::build_inner(
+        map,
+        theater_data,
+        asset_manager,
+        terrain_rules,
+        overlay_registry,
+        terrain_object_types,
+        lat_enabled,
+        cliff_back_impassability,
+        overlay_load_source,
+        projection,
+        scenario_fill_ranged,
+        variant_selector,
+        shared_cell_dummy,
+        pixel_conversion_bounds,
+    )
+}
+
+pub fn materialize_map_load_cells(
     map: &MapFile,
     lookup: Option<&TilesetLookup>,
     selector: &mut TileVariantSelectionContext<'_, '_>,

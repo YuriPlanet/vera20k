@@ -2,7 +2,20 @@
 //! projection, overlay-pack anchors, level prefill and the fill walk over
 //! Size and scenario bounds.
 
-use super::*;
+use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+use crate::map::bridge_facts::MODELED_CELLCLASS_BRIDGE_FLAG_MASK;
+use crate::map::map_file::MapCell;
+use crate::map::overlay::OverlayEntry;
+use crate::map::resolved_terrain::build::OverlayLoadSource;
+use crate::map::resolved_terrain::build::TerrainBuildProjection;
+use crate::map::resolved_terrain::build::materialize_map_load_cells;
+use crate::map::resolved_terrain::native_cell::SharedCellDummy;
+use crate::map::resolved_terrain::native_cell::SharedCellDummySnapshot;
+use crate::map::resolved_terrain::tests::*;
+use crate::map::resolved_terrain::*;
+use crate::map::theater;
+use crate::sim::rng::SimRng;
+use crate::util::pixel_conversion::PixelConversionBounds;
 
 #[test]
 fn gsi_04_02_last_tiles_does_not_translate_fill_or_dummy_only_pack_misses() {
@@ -139,7 +152,7 @@ fn gsi_04_12_generated_materialized_overlays_never_replay_fixed_map_mark() {
         Vec::new(),
     );
 
-    let authored = ResolvedTerrainGrid::build_inner(
+    let authored = crate::map::resolved_terrain::build::build_inner_for_test(
         &map,
         None,
         None,
@@ -155,7 +168,7 @@ fn gsi_04_12_generated_materialized_overlays_never_replay_fixed_map_mark() {
         None,
         PixelConversionBounds::default(),
     );
-    let generated = ResolvedTerrainGrid::build_inner(
+    let generated = crate::map::resolved_terrain::build::build_inner_for_test(
         &map,
         None,
         None,

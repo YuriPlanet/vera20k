@@ -1168,6 +1168,11 @@ pub enum LauncherCheckboxId {
     /// place of VERA AI, a rule switch the next offline scenario reads
     /// (`rules::personal_rules`, docs/en/vera-ai.md).
     OriginalAi,
+    /// Android experimental: in 6-tab mode, non-production Touch HUD drawers
+    /// keep the 4-tab width rules (`[VERA] TouchHudCompactDrawers=`), under
+    /// `ExperimentalMaster` and `SidebarSixTabs`.
+    #[cfg(target_os = "android")]
+    TouchHudCompactDrawers,
     /// VERA's switch over the experimental gameplay and UI features below
     /// it (`[VERA] ExperimentalMaster=`). Default off; while off the boxes
     /// under it grey out and keep their ticks
@@ -1183,6 +1188,10 @@ impl LauncherCheckboxId {
 
     /// Whether the box is an experimental feature under `ExperimentalMaster`.
     pub const fn is_experimental(self) -> bool {
+        #[cfg(target_os = "android")]
+        if matches!(self, Self::TouchHudCompactDrawers) {
+            return true;
+        }
         matches!(self, Self::SidebarSixTabs)
     }
 
@@ -1412,6 +1421,12 @@ pub const ROWS: &[Row] = {
             "ExperimentalMaster"
         ),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
+        #[cfg(target_os = "android")]
+        row!(
+            Experimental,
+            Checkbox(TouchHudCompactDrawers),
+            "TouchHudCompactDrawers"
+        ),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1635,6 +1650,8 @@ impl Default for LauncherOptionsValues {
             C::CommanderFeedback,
             #[cfg(target_os = "android")]
             C::TouchControls,
+            #[cfg(target_os = "android")]
+            C::TouchHudCompactDrawers,
         ] {
             checks[on as usize] = true;
         }
@@ -2066,8 +2083,13 @@ impl OptionsDialogState {
     }
 
     /// Whether a box takes clicks: an experimental feature's greys out while
-    /// the master switch is off and keeps its tick.
+    /// the master switch is off (or its prerequisite box is off) and keeps its tick.
     pub(crate) fn checkbox_enabled(&self, id: LauncherCheckboxId) -> bool {
+        #[cfg(target_os = "android")]
+        if id == LauncherCheckboxId::TouchHudCompactDrawers {
+            return self.values[LauncherCheckboxId::ExperimentalMaster]
+                && self.values[LauncherCheckboxId::SidebarSixTabs];
+        }
         !id.is_experimental() || self.values[LauncherCheckboxId::ExperimentalMaster]
     }
 
@@ -2409,7 +2431,17 @@ mod tests {
         state.set_checkbox(C::SidebarSixTabs, true);
         assert!(!state.shell_checkbox_checked(C::SidebarSixTabs), "greyed");
         state.set_checkbox(C::ExperimentalMaster, true);
+        #[cfg(target_os = "android")]
+        assert!(!state.checkbox_enabled(C::TouchHudCompactDrawers));
         state.set_checkbox(C::SidebarSixTabs, true);
+        #[cfg(target_os = "android")]
+        {
+            assert!(state.checkbox_enabled(C::TouchHudCompactDrawers));
+            state.set_checkbox(C::SidebarSixTabs, false);
+            assert!(!state.checkbox_enabled(C::TouchHudCompactDrawers));
+            assert!(state.shell_checkbox_checked(C::TouchHudCompactDrawers));
+            state.set_checkbox(C::SidebarSixTabs, true);
+        }
         state.set_checkbox(C::ExperimentalMaster, false);
         assert!(!state.checkbox_enabled(C::SidebarSixTabs));
         assert!(

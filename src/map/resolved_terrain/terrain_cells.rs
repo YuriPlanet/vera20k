@@ -21,12 +21,12 @@ use crate::util::synced::ChunkedVec;
 /// inside L2 cache (~320 KB on a 200x200 map) instead of striding across the
 /// ~256-byte `ResolvedTerrainCell` records (~10 MB).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct HotTerrainCell {
-    pub(crate) level: u8,
-    pub(crate) slope_type: u8,
-    pub(crate) land_type: u8,
-    pub(crate) zone_type: u8,
-    pub(crate) raw_flags: u32,
+pub struct HotTerrainCell {
+    pub level: u8,
+    pub slope_type: u8,
+    pub land_type: u8,
+    pub zone_type: u8,
+    pub raw_flags: u32,
 }
 
 const _: () = assert!(std::mem::size_of::<HotTerrainCell>() == 8);
@@ -45,7 +45,7 @@ impl HotTerrainCell {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct TerrainCells {
+pub struct TerrainCells {
     cells: ChunkedVec<ResolvedTerrainCell>,
     /// Dense 8-byte hot column kept in sync with `cells` outside active shadows.
     hot: Vec<HotTerrainCell>,
@@ -163,7 +163,7 @@ impl TerrainCells {
         self.cells.len()
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
 

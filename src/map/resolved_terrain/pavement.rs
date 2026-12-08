@@ -19,7 +19,7 @@ impl ResolvedTerrainGrid {
         }
     }
 
-    pub(crate) fn pavement_gate(&self, cell: NativeCellIdentity) -> bool {
+    pub fn pavement_gate(&self, cell: NativeCellIdentity) -> bool {
         let NativeCellIdentity::Real(index) = cell else {
             return false;
         };

@@ -112,8 +112,8 @@ const DIM_MAX: [i32; 7] = [80, 80, 80, 90, 100, 110, 120];
 /// The original's `NumPlayers` ceiling; the endpoint tables cover 2..=8.
 pub const NATIVE_MAX_PLAYERS: i32 = 8;
 /// VERA extension: random maps seat up to the offline Skirmish row count
-/// (`skirmish_launch::SKIRMISH_MAX_SLOT_COUNT`).
-pub const MAX_PLAYERS: i32 = crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as i32;
+/// (`rules::native_processing::SKIRMISH_MAX_SLOT_COUNT`).
+pub const MAX_PLAYERS: i32 = crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT as i32;
 
 /// The original's largest Width/Height option ("Very Large").
 pub const NATIVE_MAX_SIZE_OPTION: i32 = 3;

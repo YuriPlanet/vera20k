@@ -12,7 +12,7 @@ pub enum NativeTubeRegistryBindError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PathWalkError {
+pub enum PathWalkError {
     DirectionData { raw_token: i32, native_address: u32 },
     TubeIndex(i16),
 }
@@ -20,7 +20,7 @@ pub(crate) enum PathWalkError {
 impl ResolvedTerrainGrid {
     /// Path walk at 0x00429780: used by both Run_AStar (0x004CBC0C) and
     /// the tube hierarchy (0x00582D70). Direction 8 follows the tube exit.
-    pub(crate) fn walk_native_path(
+    pub fn walk_native_path(
         &self,
         mut coord: (u16, u16),
         steps: &[i32],
@@ -116,7 +116,7 @@ impl ResolvedTerrainGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn tube_native_id(&self, tube_id: TubeId) -> Option<i32> {
+    pub fn tube_native_id(&self, tube_id: TubeId) -> Option<i32> {
         self.tube_native_ids
             .get(tube_id.as_usize())
             .copied()
@@ -147,7 +147,7 @@ impl ResolvedTerrainGrid {
     }
 
     /// Get_CellClass5657A0 followed by the raw Cell+116 read used by429780.
-    pub(crate) fn raw_tube_index_at_native_coord(&self, coord: (u16, u16)) -> i16 {
+    pub fn raw_tube_index_at_native_coord(&self, coord: (u16, u16)) -> i16 {
         let (x, y) = (coord.0 as i16, coord.1 as i16);
         if let Some(index) = self.native_fixed_cell_index(x, y) {
             self.native_tube_indices[index].raw()
@@ -159,14 +159,14 @@ impl ResolvedTerrainGrid {
     }
 
     /// GetTube484F20 validates the signed registry index, without a Land gate.
-    pub(crate) fn tube_at_native_coord(&self, coord: (u16, u16)) -> Option<&TubeFact> {
+    pub fn tube_at_native_coord(&self, coord: (u16, u16)) -> Option<&TubeFact> {
         let index = NativeTubeCellIndex::from_raw(self.raw_tube_index_at_native_coord(coord));
         self.tube(index.validated_id(self.tube_facts.len())?)
     }
 
     /// Cell484F20 reads its retained receiver's signed index; unlike a map
     /// coordinate helper this performs no additional lookup or Dummy stamp.
-    pub(crate) fn tube_for_native_cell(&self, cell: NativeCellIdentity) -> Option<&TubeFact> {
+    pub fn tube_for_native_cell(&self, cell: NativeCellIdentity) -> Option<&TubeFact> {
         // No index validates against an empty registry.
         if self.tube_facts.is_empty() {
             return None;
@@ -209,14 +209,14 @@ impl ResolvedTerrainGrid {
 impl NativeCellQuery<'_> {
     /// CellClass::IsTubeCell (0x00484AB0) also tests land; the record alone
     /// is sufficient only for GetTubeAtCell (0x00484F20).
-    pub(crate) fn is_tube_cell(&self, cell: NativeCellIdentity) -> bool {
+    pub fn is_tube_cell(&self, cell: NativeCellIdentity) -> bool {
         self.land_type(cell) == i32::from(LandType::Tunnel.as_index())
             && self.terrain().tube_for_native_cell(cell).is_some()
     }
 
     /// CellClass::IsNearTubeNW (0x00484AE0). A run of mouths ends at the
     /// first or second cell north or west of the receiver.
-    pub(crate) fn is_near_tube_northwest(&self, cell: NativeCellIdentity) -> bool {
+    pub fn is_near_tube_northwest(&self, cell: NativeCellIdentity) -> bool {
         if self.is_tube_cell(cell) {
             return true;
         }
@@ -236,7 +236,7 @@ impl NativeCellQuery<'_> {
 
     /// CellClass::IsAtTubeEntrance (0x00484D60), the JumpJet infantry
     /// What_Action check at 0x0051F89D. The side cells branch from southeast.
-    pub(crate) fn is_at_tube_entrance(&self, cell: NativeCellIdentity) -> bool {
+    pub fn is_at_tube_entrance(&self, cell: NativeCellIdentity) -> bool {
         if self.is_tube_cell(cell) {
             return true;
         }
