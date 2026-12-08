@@ -23,7 +23,7 @@ const TEXT_LEN: usize = 0x1F;
 struct CampaignDefault {
     subline: &'static str,
     palette: &'static str,
-    image: &'static str,
+    pub image: &'static str,
     battle: &'static str,
 }
 
@@ -58,7 +58,7 @@ const DEFAULTS: [CampaignDefault; 4] = [
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CampaignButton {
     battle: String,
-    image: String,
+    pub image: String,
     palette: String,
     subline: String,
     tooltip: String,

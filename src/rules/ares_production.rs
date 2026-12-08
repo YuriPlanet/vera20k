@@ -15,7 +15,7 @@ use crate::util::native_x87::NativeF64Bits;
 /// TypeExt+2E4..+2F4 (cloning), +548 (FactoryPlant.Multiplier) and
 /// +5A8..+5F8 (BuildTime.*).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ProductionTypeRules {
+pub struct ProductionTypeRules {
     cloneable: bool,
     /// Ordered BuildingType IDs; ValidateThings drops any with `Factory=`.
     cloned_at: Vec<String>,
@@ -58,7 +58,7 @@ impl ProductionTypeRules {
     /// vector read (replaces), `cloned_as` a pointer read (`none` clears,
     /// unknown retains). The doubles are Valueable<double>1000EB00 and
     /// Nullable<double>10008CE0, BuildTime.Cost Nullable<int>10008CC0.
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         section: &IniSection,
         cloned_at: Option<Vec<String>>,
@@ -101,54 +101,54 @@ impl ProductionTypeRules {
     /// ValidateThings100677B0, once the INIs are read: a `ClonedAt` source
     /// with `Factory=` is dropped, and a `Factory=` building loses
     /// `CloningFacility`.
-    pub(crate) fn validate(&mut self, factory: bool, source_has_factory: impl Fn(&str) -> bool) {
+    pub fn validate(&mut self, factory: bool, source_has_factory: impl Fn(&str) -> bool) {
         self.cloned_at.retain(|source| !source_has_factory(source));
         if factory {
             self.cloning_facility = false;
         }
     }
 
-    pub(crate) fn cloning_facility(&self) -> bool {
+    pub fn cloning_facility(&self) -> bool {
         self.cloning_facility
     }
 
-    pub(crate) fn cloneable(&self) -> bool {
+    pub fn cloneable(&self) -> bool {
         self.cloneable
     }
 
-    pub(crate) fn cloned_at(&self) -> &[String] {
+    pub fn cloned_at(&self) -> &[String] {
         &self.cloned_at
     }
 
-    pub(crate) fn cloned_as(&self) -> Option<&TechnoTypeReference> {
+    pub fn cloned_as(&self) -> Option<&TechnoTypeReference> {
         self.cloned_as.as_ref()
     }
 
-    pub(crate) fn factory_plant_multiplier(&self) -> NativeF64Bits {
+    pub fn factory_plant_multiplier(&self) -> NativeF64Bits {
         self.factory_plant_multiplier
     }
 
-    pub(crate) fn build_time_speed(&self) -> Option<NativeF64Bits> {
+    pub fn build_time_speed(&self) -> Option<NativeF64Bits> {
         self.build_time_speed
     }
 
-    pub(crate) fn build_time_cost(&self) -> Option<i32> {
+    pub fn build_time_cost(&self) -> Option<i32> {
         self.build_time_cost
     }
 
-    pub(crate) fn build_time_low_power_penalty(&self) -> Option<NativeF64Bits> {
+    pub fn build_time_low_power_penalty(&self) -> Option<NativeF64Bits> {
         self.build_time_low_power_penalty
     }
 
-    pub(crate) fn build_time_min_low_power(&self) -> Option<NativeF64Bits> {
+    pub fn build_time_min_low_power(&self) -> Option<NativeF64Bits> {
         self.build_time_min_low_power
     }
 
-    pub(crate) fn build_time_max_low_power(&self) -> Option<NativeF64Bits> {
+    pub fn build_time_max_low_power(&self) -> Option<NativeF64Bits> {
         self.build_time_max_low_power
     }
 
-    pub(crate) fn build_time_multiple_factory(&self) -> Option<NativeF64Bits> {
+    pub fn build_time_multiple_factory(&self) -> Option<NativeF64Bits> {
         self.build_time_multiple_factory
     }
 }

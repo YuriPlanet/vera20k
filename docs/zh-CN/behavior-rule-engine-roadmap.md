@@ -29,7 +29,7 @@ lang: zh-CN
 
 | 所属层次 | 模块位置 | 职责 |
 |---|---|---|
-| `vera20k-core::rules` | `rules::behavior_catalog`<br>`rules::vera_behavior_switch`<br>`rules::phobos_ae_compiler` | 解析 7 张开放 INI 表，用 [ini_value.rs](../../src/rules/ini_value.rs) 读出 `BehaviorDef`、`RuleDef`、`EffectDef`、`ConditionDef`、`RecorderDef`、`OperatorDef`、`ButtonDef` 和 `ParamSlot`；把 Phobos AE 翻译成同套结构；向 `RuleSet` 提供只读目录和 `vera_behaviors()` 开关。 |
+| `vera20k-rules::rules` | `rules::behavior_catalog`<br>`rules::vera_behavior_switch`<br>`rules::phobos_ae_compiler` | 解析 7 张开放 INI 表，用 [ini_value.rs](../../src/rules/ini_value.rs) 读出 `BehaviorDef`、`RuleDef`、`EffectDef`、`ConditionDef`、`RecorderDef`、`OperatorDef`、`ButtonDef` 和 `ParamSlot`；把 Phobos AE 翻译成同套结构；向 `RuleSet` 提供只读目录和 `vera_behaviors()` 开关。 |
 | `vera20k-core::map` | `map::rule_bindings` | 解析地图节里的 `[VeraMapRules]`、`[VeraGroups]` 和 `[VeraSpatialRegions]`，做坐标和引用合法性检查后输出纯静态绑定数据。 |
 | `vera20k-core::sim` | `sim::behavior_engine`（`world.rs`、`bus.rs`、`wheel.rs`、`vars.rs`、`recorder.rs`、`operator.rs`、`slots.rs`、`impulse.rs`、`stat_block.rs`、`bridge.rs`） | 保存并推进所有权威运行态：`LiveBehavior`、`LiveRule`、组聚合状态、5 级变量池 `VarStore`、按需分配的 `RecorderStore`、互斥槽 `ExclusiveSlotTable`、三维受力 `ExternalImpulseTrack`；维护不进存档的缓存 `ComputedStatBlock`、事件索引和 `TimingWheel`；把 UI/音效请求写进只读 `PresentationEffect` 列表。 |
 | `sim::command` + `net` | [command.rs](../../src/sim/command.rs) 与 `net` | 定义主动技能按钮的网络命令 `VERA_BEHAVIOR_BUTTON_OPCODE`（分配在 `>= 0x34`，避开主干已经使用的 `0x33 TARGET_HOUSE_OPCODE`），接入 `ControlAuthority` 权限检查和房间版本协商。 |

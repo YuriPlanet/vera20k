@@ -19,7 +19,7 @@ use super::ini_parser::IniSection;
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
-pub(crate) struct FreezeRules {
+pub struct FreezeRules {
     /// `Wreck=yes` on a `[TechnoType]`: a wreck that is never usable.
     wreck: bool,
 }
@@ -27,14 +27,14 @@ pub(crate) struct FreezeRules {
 impl FreezeRules {
     /// Read the type's keys; `Wreck` is a Kratos key, so it can turn the
     /// per-game switch on.
-    pub(crate) fn read(section: &IniSection) -> Self {
+    pub fn read(section: &IniSection) -> Self {
         Self {
             wreck: crate::rules::kratos_switch::kratos_read(|| section.read_bool("Wreck", false)),
         }
     }
 
     /// Whether this type is frozen for its whole life.
-    pub(crate) fn frozen(&self) -> bool {
+    pub fn frozen(&self) -> bool {
         self.wreck
     }
 }

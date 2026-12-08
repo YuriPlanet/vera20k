@@ -22,6 +22,7 @@ const MAP_EXTENSIONS: [&str; 5] = ["mmx", "yro", "map", "mpr", "yrm"];
 pub(super) const CUSTOM_MAP_EXTENSIONS: &[&str] = &["map", "yrm", "mpr"];
 pub const MAX_TRANSFER_MAP_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) mod cache;
+pub use cache::OfficialRulesetCache;
 mod saved_path;
 pub use cache::CacheLease;
 
@@ -1362,37 +1363,9 @@ pub fn try_load_mmx(ra2_dir: &Path, names: &[&str]) -> Result<LoadedMap> {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
-
-    pub struct TestDirectory(PathBuf);
-
-    impl TestDirectory {
-        pub fn new(label: &str) -> Self {
-            let sequence = TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "vera20k-map-source-{label}-{}-{sequence}",
-                std::process::id()
-            ));
-            std::fs::create_dir(&path).expect("create test directory");
-            Self(path)
-        }
-
-        pub fn path(&self) -> &Path {
-            &self.0
-        }
-
-        pub fn write(&self, name: &str, bytes: &[u8]) {
-            std::fs::write(self.0.join(name), bytes).expect("write test file");
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    /// A fresh temporary directory, in `util::test_fixture`.
+    pub use crate::util::test_fixture::TestDirectory;
 
     /// [`install_received_asset`] for an authored map, with its INI.
     pub fn install_received_map(

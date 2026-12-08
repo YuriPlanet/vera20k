@@ -270,7 +270,7 @@ impl AffectedVeterancy {
     }
 
     /// `read<AffectedVeterancy>`: `None` keeps the caller's current value.
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         let mut parsed = Self::NONE;
         for part in raw.split(',') {
             let token = part.trim_matches(|c| matches!(c, ' ' | '\t' | '\r'));

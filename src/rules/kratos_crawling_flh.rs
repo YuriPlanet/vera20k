@@ -52,7 +52,7 @@ pub(super) fn read(art: &IniSection, base: &mut [[i32; 3]; 4], elite: &mut [[i32
 
 /// The two saved ranks, each ordered prone primary/secondary then standing
 /// primary/secondary. Both belong to the firing type's `WeaponOffsets`.
-pub(crate) struct CrawlingFlh<'a> {
+pub struct CrawlingFlh<'a> {
     pub(super) base: &'a [[i32; 3]; 4],
     pub(super) elite: &'a [[i32; 3]; 4],
 }
@@ -60,13 +60,13 @@ pub(crate) struct CrawlingFlh<'a> {
 impl<'a> CrawlingFlh<'a> {
     /// The coordinate `slot` (0 or 1) fires from at `elite` rank, prone or
     /// standing.
-    pub(crate) fn flh(&self, slot: usize, elite: bool, prone: bool) -> Flh {
+    pub fn flh(&self, slot: usize, elite: bool, prone: bool) -> Flh {
         let offsets = if elite { self.elite } else { self.base };
         offsets[if prone { slot } else { 2 + slot }].into()
     }
 
     /// Both ranks as Kratos stores them, for the rules hash.
-    pub(crate) fn arrays(&self) -> [&'a [[i32; 3]; 4]; 2] {
+    pub fn arrays(&self) -> [&'a [[i32; 3]; 4]; 2] {
         [self.base, self.elite]
     }
 }

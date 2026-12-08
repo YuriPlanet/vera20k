@@ -3,7 +3,7 @@
 
 use crate::util::native_x87::NativeF64Bits;
 
-pub(crate) const RETAIL_ARMOR_NAMES: [&str; 11] = [
+pub const RETAIL_ARMOR_NAMES: [&str; 11] = [
     "none",
     "flak",
     "plate",
@@ -32,7 +32,7 @@ impl ArmorId {
         self.0 as usize
     }
 
-    pub(crate) fn from_index(index: usize) -> Self {
+    pub fn from_index(index: usize) -> Self {
         Self(u32::try_from(index).expect("armor registry exceeds the native index domain"))
     }
 }
@@ -75,7 +75,7 @@ impl ArmorInteraction {
         self.passive_acquire
     }
 
-    pub(crate) fn retail(multiplier: NativeF64Bits) -> Self {
+    pub fn retail(multiplier: NativeF64Bits) -> Self {
         let value = f64::from_bits(multiplier.bits());
         Self {
             multiplier,
@@ -88,7 +88,7 @@ impl ArmorInteraction {
         }
     }
 
-    pub(crate) fn ares(
+    pub fn ares(
         multiplier: NativeF64Bits,
         force_fire: bool,
         retaliate: bool,

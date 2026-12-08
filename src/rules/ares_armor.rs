@@ -98,7 +98,7 @@ struct ArmorDefinition {
 /// Sole ordered armor catalog, retained by NativeRulesRegistryState's
 /// ordered armor state.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ArmorCatalog {
+pub struct ArmorCatalog {
     armors: Vec<ArmorDefinition>,
 }
 
@@ -118,11 +118,11 @@ impl Default for ArmorCatalog {
 }
 
 impl ArmorCatalog {
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.armors.len()
     }
 
-    pub(crate) fn contains(&self, armor: ArmorId) -> bool {
+    pub fn contains(&self, armor: ArmorId) -> bool {
         armor.index() < self.armors.len()
     }
 
@@ -146,7 +146,7 @@ impl ArmorCatalog {
     }
 
     ///679A15's hook allocates all keys before reading any defaults.
-    pub(crate) fn read_pass(&mut self, pass: &IniFile) {
+    pub fn read_pass(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         let section = pass.section_or_empty("ArmorTypes");
         for name in section.keys() {
@@ -207,7 +207,7 @@ impl AresWarheadVerses {
         self.entries.len() >= RETAIL_ARMOR_NAMES.len() && self.entries.len() <= catalog.len()
     }
 
-    pub(crate) fn read_pass(&mut self, section: Option<&IniSection>, catalog: &ArmorCatalog) {
+    pub fn read_pass(&mut self, section: Option<&IniSection>, catalog: &ArmorCatalog) {
         let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(tokens) = section.and_then(|section| section.read_list("Verses", 0x800)) {
             for (index, token) in tokens.into_iter().take(11).enumerate() {
@@ -238,7 +238,7 @@ impl AresWarheadVerses {
         }
     }
 
-    pub(crate) fn interaction(&self, armor: ArmorId) -> ArmorInteraction {
+    pub fn interaction(&self, armor: ArmorId) -> ArmorInteraction {
         self.entries
             .get(armor.index())
             .expect("armor interaction requires a reached Warhead read")

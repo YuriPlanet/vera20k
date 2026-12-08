@@ -8,11 +8,11 @@ use crate::rules::superweapon_type::TechnoTypeReference;
 /// Inhibitors/AnyInhibitor. Typed pointer vectors are resolved by the Rules
 /// registry, never by allocating missing TechnoTypes here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SuperWeaponInfluence {
-    pub(crate) designators: Vec<TechnoTypeReference>,
-    pub(crate) any_designator: bool,
-    pub(crate) inhibitors: Vec<TechnoTypeReference>,
-    pub(crate) any_inhibitor: bool,
+pub struct SuperWeaponInfluence {
+    pub designators: Vec<TechnoTypeReference>,
+    pub any_designator: bool,
+    pub inhibitors: Vec<TechnoTypeReference>,
+    pub any_inhibitor: bool,
 }
 
 /// TechnoTypeExt's nullable ranges are retained across reached INI passes:
@@ -21,10 +21,10 @@ pub(crate) struct SuperWeaponInfluence {
 pub(crate) struct TechnoSuperWeaponRules {
     /// TechnoTypeExt constructor: EAX=0 at1003CB80, byte store1003CC79.
     pub(crate) hunter_seeker_ignore: bool,
-    pub(crate) designator_range: Option<i32>,
-    pub(crate) inhibitor_range: Option<i32>,
+    pub designator_range: Option<i32>,
+    pub inhibitor_range: Option<i32>,
     #[serde(default)]
-    pub(crate) chronoshift: ChronoshiftRules,
+    pub chronoshift: ChronoshiftRules,
 }
 
 /// TechnoTypeExt `Chronoshift.Allow`, `.IsVehicle` and `.Crushable`
@@ -33,10 +33,10 @@ pub(crate) struct TechnoSuperWeaponRules {
 /// each with Valueable<bool>. SW_ChronoWarp's lambda (1006F4D0) reads Allow
 /// and IsVehicle, the Teleport make-room hook (718275, 1004B980) Crushable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ChronoshiftRules {
-    pub(crate) allow: bool,
-    pub(crate) is_vehicle: bool,
-    pub(crate) crushable: bool,
+pub struct ChronoshiftRules {
+    pub allow: bool,
+    pub is_vehicle: bool,
+    pub crushable: bool,
 }
 
 impl Default for ChronoshiftRules {
@@ -50,7 +50,7 @@ impl Default for ChronoshiftRules {
 }
 
 impl TechnoSuperWeaponRules {
-    pub(crate) fn read_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
+    pub fn read_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
         // Ares TechnoTypeExt::LoadFromINI1003DEC0: Ignore1003ED8F,
         // then nullable reads at
         //1003EE23/1003EE39 via10008CC0: presence is set only on success.

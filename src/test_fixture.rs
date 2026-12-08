@@ -1,5 +1,6 @@
-//! Library test fixtures of the engine crate: the checkout's fixture files
-//! (`util::test_fixture`) and the helpers that need the rules.
+//! Library test fixtures of the rules crate, which the engine and the client
+//! re-export: the checkout's fixture files (`util::test_fixture`) and the
+//! helpers that need the rules.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock, PoisonError};

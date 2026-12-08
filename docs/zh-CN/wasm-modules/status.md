@@ -281,7 +281,8 @@ python3 -m tools.cargo_run -- test -p vera20k-wasm-ext --lib
 RA2_DIR=<retail> VERA20K_REQUIRE_RETAIL_ASSETS=1 VERA20K_TEST_..._WASM=... \
   python3 -m tools.cargo_run -- test -p vera20k-core --lib -- sim::ext_modules:: sim::trigger_runtime::
 RA2_DIR=<retail> VERA20K_REQUIRE_RETAIL_ASSETS=1 python3 -m tools.cargo_run -- \
-  test -p vera20k-core --lib -- rules:: sim::combat:: sim::production:: sim::world:: \
+  test -p vera20k-rules -p vera20k-core --lib -- rules:: rules_in_core:: sim::combat:: \
+  sim::production:: sim::world:: \
   sim::anim_class:: sim::superweapon:: sim::ammo:: sim::cloak_disguise:: sim::economy:: \
   sim::passenger:: sim::movement::
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins

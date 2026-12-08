@@ -51,7 +51,7 @@ impl AffectedHouse {
 
     /// `Read<AffectedHouse>`: every token must match a known spelling, or the
     /// whole read fails and the caller retains its current value.
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         let mut parsed = Self::NONE;
         for part in raw.split(',') {
             let token = part.trim_matches(|c| matches!(c, ' ' | '\t' | '\r'));
@@ -168,7 +168,7 @@ impl ShieldType {
     }
 
     /// `InitialStrength.Get(Strength)`: the constructor's nullable default.
-    pub(crate) fn initial_strength(&self) -> i32 {
+    pub fn initial_strength(&self) -> i32 {
         self.initial_strength.unwrap_or(self.strength)
     }
 
@@ -188,43 +188,43 @@ impl ShieldType {
         self.tint_color.is_some() || self.tint_intensity != 0.0
     }
 
-    pub(crate) fn armor(&self) -> &str {
+    pub fn armor(&self) -> &str {
         &self.armor
     }
 
-    pub(crate) fn inherit_armor_from_techno(&self) -> bool {
+    pub fn inherit_armor_from_techno(&self) -> bool {
         self.inherit_armor_from_techno
     }
 
-    pub(crate) fn inherit_armor_allowed(&self) -> &[String] {
+    pub fn inherit_armor_allowed(&self) -> &[String] {
         &self.inherit_armor_allowed
     }
 
-    pub(crate) fn inherit_armor_disallowed(&self) -> &[String] {
+    pub fn inherit_armor_disallowed(&self) -> &[String] {
         &self.inherit_armor_disallowed
     }
 
-    pub(crate) fn apply_armor_mult(&self, global: bool) -> bool {
+    pub fn apply_armor_mult(&self, global: bool) -> bool {
         self.apply_armor_mult.unwrap_or(global)
     }
 
-    pub(crate) fn powered(&self) -> bool {
+    pub fn powered(&self) -> bool {
         self.powered
     }
 
-    pub(crate) fn respawn(&self) -> f64 {
+    pub fn respawn(&self) -> f64 {
         self.respawn
     }
 
-    pub(crate) fn respawn_rate(&self) -> i32 {
+    pub fn respawn_rate(&self) -> i32 {
         self.respawn_rate
     }
 
-    pub(crate) fn respawn_restart_in_combat(&self) -> bool {
+    pub fn respawn_restart_in_combat(&self) -> bool {
         self.respawn_restart_in_combat
     }
 
-    pub(crate) fn respawn_restart_in_combat_delay(&self) -> i32 {
+    pub fn respawn_restart_in_combat_delay(&self) -> i32 {
         self.respawn_restart_in_combat_delay
     }
 
@@ -232,48 +232,48 @@ impl ShieldType {
         self.respawn_weapon.as_deref()
     }
 
-    pub(crate) fn self_healing(&self) -> f64 {
+    pub fn self_healing(&self) -> f64 {
         self.self_healing
     }
 
-    pub(crate) fn self_healing_rate(&self) -> i32 {
+    pub fn self_healing_rate(&self) -> i32 {
         self.self_healing_rate
     }
 
-    pub(crate) fn self_healing_restart_in_combat(&self) -> bool {
+    pub fn self_healing_restart_in_combat(&self) -> bool {
         self.self_healing_restart_in_combat
     }
 
-    pub(crate) fn self_healing_restart_in_combat_delay(&self) -> i32 {
+    pub fn self_healing_restart_in_combat_delay(&self) -> i32 {
         self.self_healing_restart_in_combat_delay
     }
 
-    pub(crate) fn absorb_over_damage(&self) -> bool {
+    pub fn absorb_over_damage(&self) -> bool {
         self.absorb_over_damage
     }
 
-    pub(crate) fn immune_to_berserk(&self) -> bool {
+    pub fn immune_to_berserk(&self) -> bool {
         self.immune_to_berserk
     }
 
     /// Phobos `ShieldTypeClass::ImmuneToCrit`.
-    pub(crate) fn immune_to_crit(&self) -> bool {
+    pub fn immune_to_crit(&self) -> bool {
         self.immune_to_crit
     }
 
-    pub(crate) fn absorb_percent(&self) -> f64 {
+    pub fn absorb_percent(&self) -> f64 {
         self.absorb_percent
     }
 
-    pub(crate) fn pass_percent(&self) -> f64 {
+    pub fn pass_percent(&self) -> f64 {
         self.pass_percent
     }
 
-    pub(crate) fn received_damage_minimum(&self) -> i32 {
+    pub fn received_damage_minimum(&self) -> i32 {
         self.received_damage_minimum
     }
 
-    pub(crate) fn received_damage_maximum(&self) -> i32 {
+    pub fn received_damage_maximum(&self) -> i32 {
         self.received_damage_maximum
     }
 
@@ -379,11 +379,11 @@ pub struct ShieldTypeCatalog {
 }
 
 impl ShieldTypeCatalog {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.types.is_empty()
     }
 
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
 
@@ -395,7 +395,7 @@ impl ShieldTypeCatalog {
 
     /// Read one reached Rules pass: the pass's `[ShieldTypes]` list appends
     /// entries, then every retained entry re-reads its own section.
-    pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
+    pub fn apply_pass(&mut self, pass: &IniFile) {
         crate::rules::phobos_switch::phobos_read(|| {
             if let Some(list) = pass.section("ShieldTypes") {
                 // Phobos Enumerable::LoadFromINIList reads each physical key
@@ -544,18 +544,18 @@ impl ShieldTypeCatalog {
 /// `Nullable.Get(typeValue)` resolves them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShieldWarheadRules {
-    pub(crate) penetrate: bool,
+    pub penetrate: bool,
     /// `Shield.AffectTypes`: empty means every shield type.
-    pub(crate) affect_types: Vec<String>,
+    pub affect_types: Vec<String>,
     /// `Shield.Penetrate.Types`: when non-empty, a shield type outside it is
     /// never penetrated.
     pub(crate) penetrate_types: Vec<String>,
-    pub(crate) absorb_percent: Option<f64>,
-    pub(crate) pass_percent: Option<f64>,
-    pub(crate) received_minimum: Option<i32>,
-    pub(crate) received_maximum: Option<i32>,
-    pub(crate) received_min_multiplier: f64,
-    pub(crate) received_max_multiplier: f64,
+    pub absorb_percent: Option<f64>,
+    pub pass_percent: Option<f64>,
+    pub received_minimum: Option<i32>,
+    pub received_maximum: Option<i32>,
+    pub received_min_multiplier: f64,
+    pub received_max_multiplier: f64,
 }
 
 impl Default for ShieldWarheadRules {
@@ -624,7 +624,7 @@ impl ShieldWarheadRules {
 
     /// `Shield.AffectTypes`: whether this warhead reaches the given shield
     /// type. An empty list affects every type.
-    pub(crate) fn affects(&self, shield_type: &str) -> bool {
+    pub fn affects(&self, shield_type: &str) -> bool {
         self.affect_types.is_empty()
             || self
                 .affect_types
@@ -634,7 +634,7 @@ impl ShieldWarheadRules {
 
     /// `CanBePenetrated`'s shield-type gate: `Shield.Penetrate.Types` falls
     /// back to `Shield.AffectTypes` and restricts only when non-empty.
-    pub(crate) fn penetration_allowed(&self, shield_type: &str) -> bool {
+    pub fn penetration_allowed(&self, shield_type: &str) -> bool {
         let list = if self.penetrate_types.is_empty() {
             &self.affect_types
         } else {
@@ -673,13 +673,13 @@ fn read_pip_triplet(
 /// the ordinary `[AudioVisual] ConditionYellow`/`ConditionRed`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShieldGlobals {
-    pub(crate) apply_armor_mult: bool,
-    pub(crate) condition_yellow: f64,
-    pub(crate) condition_red: f64,
-    pub(crate) pips: [i32; 3],
+    pub apply_armor_mult: bool,
+    pub condition_yellow: f64,
+    pub condition_red: f64,
+    pub pips: [i32; 3],
     pub(crate) pips_building: [i32; 3],
     pub(crate) pips_background: Option<String>,
-    pub(crate) pips_building_empty: Option<i32>,
+    pub pips_building_empty: Option<i32>,
 }
 
 impl Default for ShieldGlobals {
@@ -697,7 +697,7 @@ impl Default for ShieldGlobals {
 }
 
 impl ShieldGlobals {
-    pub(crate) fn from_ini(ini: &crate::rules::ini_parser::IniFile) -> Self {
+    pub fn from_ini(ini: &crate::rules::ini_parser::IniFile) -> Self {
         let defaults = Self::default();
         let combat = ini.section_or_empty("CombatDamage");
         let audio = ini.section_or_empty("AudioVisual");

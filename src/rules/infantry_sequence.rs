@@ -26,9 +26,9 @@ use crate::rules::ini_parser::{IniFile, IniSection};
 /// Mission readiness, Scatter and DoAction have distinct caller bypasses;
 /// they share these records without borrowing each other's admission policy.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct InfantryActionRecord {
-    pub(crate) interruptible: bool,
-    pub(crate) frame_delay: u8,
+pub struct InfantryActionRecord {
+    pub interruptible: bool,
+    pub frame_delay: u8,
 }
 
 const INFANTRY_ACTIONS: [InfantryActionRecord; 42] = [
@@ -221,7 +221,7 @@ const STRUGGLE_ACTION: InfantryActionRecord = InfantryActionRecord {
     frame_delay: 3,
 };
 
-pub(crate) fn action_record(action: i32) -> Option<&'static InfantryActionRecord> {
+pub fn action_record(action: i32) -> Option<&'static InfantryActionRecord> {
     if action == DO_STRUGGLE {
         return Some(&STRUGGLE_ACTION);
     }
@@ -268,7 +268,7 @@ pub struct InfantrySequenceEntry {
 /// the signed frame fields/facing and empty sound slots; ReadSequenceData523D00
 /// mutates this bank in place. Save524C3C/Load524B10 retain it without an ART read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct InfantrySequenceBank {
+pub struct InfantrySequenceBank {
     records: Vec<InfantrySequenceEntry>,
     sounds: Vec<Vec<SequenceSoundIndex>>,
     /// Firestorm's `Struggle=` record ([`DO_STRUGGLE`]), which gamemd's bank
@@ -305,7 +305,7 @@ impl Default for InfantrySequenceBank {
 }
 
 impl InfantrySequenceBank {
-    pub(crate) fn read_pass(
+    pub fn read_pass(
         &mut self,
         art: &IniFile,
         image: &str,
@@ -341,7 +341,7 @@ impl InfantrySequenceBank {
         self.struggle = read_sequence(section, "Struggle", self.struggle);
     }
 
-    pub(crate) fn sequence_set(&self) -> SequenceSet {
+    pub fn sequence_set(&self) -> SequenceSet {
         let records: std::borrow::Cow<'_, [InfantrySequenceEntry]> =
             if self.struggle == InfantrySequenceEntry::default() {
                 self.records.as_slice().into()
@@ -395,7 +395,7 @@ impl InfantrySequenceBank {
 }
 
 /// Original action-name table8255C8..825670. Guard is its own action1.
-pub(crate) const NATIVE_SEQUENCE_NAMES: [&str; 42] = [
+pub const NATIVE_SEQUENCE_NAMES: [&str; 42] = [
     "Ready",
     "Guard",
     "Prone",
@@ -533,7 +533,7 @@ fn parse_facing_hint(s: &str) -> Option<FacingHint> {
     }
 }
 
-pub(crate) fn completion_facing(hint: Option<FacingHint>) -> Option<u8> {
+pub fn completion_facing(hint: Option<FacingHint>) -> Option<u8> {
     match hint {
         Some(FacingHint::N) => Some(0),
         Some(FacingHint::NE) => Some(32),
@@ -642,7 +642,7 @@ pub fn sequence_kind_from_ini_key(key: &str) -> Option<SequenceKind> {
 ///
 /// Ids 20/21 (WetDie1/WetDie2), 25 (Tumble) and 39 (Carry) have no
 /// `SequenceKind` yet and so are absent below.
-pub(crate) fn action_id(kind: SequenceKind) -> u8 {
+pub fn action_id(kind: SequenceKind) -> u8 {
     match kind {
         SequenceKind::Stand => 0,
         SequenceKind::Prone => 2,
@@ -686,7 +686,7 @@ pub(crate) fn action_id(kind: SequenceKind) -> u8 {
 
 /// The sequence a native action id plays: the inverse of [`action_id`], for
 /// the ids that have a `SequenceKind`.
-pub(crate) fn action_kind(action: i32) -> Option<SequenceKind> {
+pub fn action_kind(action: i32) -> Option<SequenceKind> {
     Some(match action {
         0 => SequenceKind::Stand,
         2 => SequenceKind::Prone,
@@ -874,7 +874,7 @@ mod tests;
 /// Infantry Scatter 0x51D1AA..0x51D1C3 reads byte 0 of the 42 Doing records
 /// at 0x007EAF7C. The -1 and 0x1F bypasses precede that lookup.
 /// This is only the immutable permission leaf; each caller owns Doing's producer.
-pub(crate) fn scatter_allowed_by_doing(doing: i32) -> Option<bool> {
+pub fn scatter_allowed_by_doing(doing: i32) -> Option<bool> {
     if doing == -1 || doing == 31 {
         return Some(true);
     }
