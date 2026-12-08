@@ -489,7 +489,7 @@ fn run_combat_death_handoff(
 
 /// A receiver-only visit does not advance the AI's absolute Stage clock.
 fn set_infantry_stage(store: &mut EntityStore, id: u64, stage: i32) {
-    store.get_mut(id).unwrap().set_native_stage_value(stage);
+    store.set_native_stage_value(id, stage);
 }
 
 use crate::rules::overlay_types::OverlayTypeRegistry;

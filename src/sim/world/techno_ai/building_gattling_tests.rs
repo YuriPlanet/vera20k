@@ -395,7 +395,7 @@ fn assert_gattling(sim: &Simulation, rules: &RuleSet, id: u64, row: &Value, stag
         "{name} latch"
     );
     assert_eq!(
-        i64::from(entity.mission.ai_counter()),
+        i64::from(sim.substrate.entities.mission_ai_counter(id).unwrap()),
         native["counter"].as_i64().unwrap(),
         "{name} +0xC4"
     );

@@ -2039,8 +2039,10 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         .seldom
         .type_facts
         .set_foundation_for_test(object.foundation.clone().into());
-    entity.begin_building_body(BuildingBodyMode::Idle, 0);
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .begin_building_body(1, BuildingBodyMode::Idle, 0);
     sim.add_entity_occupancy(1);
     crate::sim::world::Simulation::sample_building_health_for_house_update(
         &mut sim.substrate,

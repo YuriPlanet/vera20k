@@ -99,7 +99,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
             assert_eq!(before["burst"], 0);
             assert_eq!(before["scan"], 0);
             assert_eq!(before["nav_queue_count"], 0);
-            let actor = sim.substrate.entities.get_mut(id).unwrap();
+            let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
             actor
                 .position
                 .set_sub_x_for_test(SimFixed::from_num(integer(&xyz[0]) & 255));
@@ -164,13 +164,13 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
                     .set_infantry_doing_verified(integer(&before["doing"]))
                     .unwrap();
             }
-            actor.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
+            *stage = crate::sim::stage::StageClass::from_native_fixture(
                 integer(&before["frame_f8"]),
                 0,
                 timer(&before["sequence_timer"]),
                 integer(&before["sequence_timer"][3]),
                 1,
-            ));
+            );
             id
         })
         .collect::<Vec<_>>();
@@ -298,18 +298,15 @@ fn assert_boundary(
         if let Some(leaf) = actor.mission_leaf.as_infantry() {
             assert_eq!(leaf.doing(), integer(&after["doing"]), "{name}: Doing");
         }
+        let stage = sim.substrate.entities.stage(actor.stable_id()).unwrap();
+        assert_eq!(stage.value(), integer(&after["frame_f8"]), "{name}: Stage");
         assert_eq!(
-            actor.native_stage().value(),
-            integer(&after["frame_f8"]),
-            "{name}: Stage"
-        );
-        assert_eq!(
-            actor.native_stage().timer(),
+            stage.timer(),
             timer(&after["sequence_timer"]),
             "{name}: Stage timer"
         );
         assert_eq!(
-            actor.native_stage().rate(),
+            stage.rate(),
             integer(&after["sequence_timer"][3]),
             "{name}: Stage rate"
         );

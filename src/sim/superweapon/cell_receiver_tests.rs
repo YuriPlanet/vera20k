@@ -277,7 +277,10 @@ fn animated_mutation_victim_retires(explosion: bool) {
         .spawn_object_at_height("E1", "Americans", 5, 5, 0, 0, &rules)
         .unwrap();
     let object = sim.substrate.entities.get(victim).unwrap();
-    assert_eq!(object.infantry_sprite_pose(), Some((-1, 0)));
+    assert_eq!(
+        sim.substrate.entities.infantry_sprite_pose(victim),
+        Some((-1, 0))
+    );
     assert!(object.animation.is_none(), "Doing owns the Infantry pose");
     assert!(object.lifecycle.cell_marked() && object.seldom.in_logic_vector.is_member());
     launch_command(&mut sim, &rules, "GM", 5, 5);
@@ -360,16 +363,12 @@ fn retained_zero_count_death_retires_at_the_native_boundary() {
         .unwrap();
     // The original corpus supplies this retained Doing/Stage. This is not
     // a claim that Do_Action can admit a zero-count death from Ready.
-    let object = sim.substrate.entities.get_mut(victim).unwrap();
+    let (object, stage) = sim.substrate.entities.get_mut_with_stage(victim).unwrap();
     object.mission_leaf.set_infantry_doing_verified(11).unwrap();
-    object.set_native_stage_value(0);
+    stage.set_value(0);
     launch_command(&mut sim, &rules, "IC", 5, 5);
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(victim)
-            .unwrap()
-            .infantry_sprite_pose(),
+        sim.substrate.entities.infantry_sprite_pose(victim),
         Some((11, 0))
     );
     sim.advance_tick(&[], Some(&rules), None, None, 100);

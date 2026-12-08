@@ -412,7 +412,11 @@ fn admit_attacker_fire<'r>(
                     .infantry
                     .as_ref()
                     .is_some_and(|infantry| infantry.is_prone());
-                let stage = firer.native_stage().value();
+                let stage = world
+                    .substrate
+                    .entities
+                    .stage(snap.stable_id)
+                    .map_or(0, |s| s.value());
                 stage != infantry_fire_frame(obj, sequences, 0, prone)
                     && stage != infantry_fire_frame(obj, sequences, 1, prone)
             }
@@ -455,14 +459,15 @@ fn admit_attacker_fire<'r>(
             .get(snap.stable_id)
             .is_some_and(|entity| entity.mission_leaf.foot_firing_sequence_latch() != 0);
     if firing_at_entry {
-        let entity = world.substrate.entities.get(snap.stable_id)?;
+        let (slot, entity) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
         let prone = entity
             .infantry
             .as_ref()
             .is_some_and(|infantry| infantry.is_prone());
         //5206DE skips the first GetFireError.5209AF asks the second only
         // at exact equality, including signed/out-of-range retained stages.
-        if entity.native_stage().value() != infantry_fire_frame(obj, sequences, weapon_index, prone)
+        if world.substrate.entities.stage_at(slot).value()
+            != infantry_fire_frame(obj, sequences, weapon_index, prone)
         {
             return None;
         }
@@ -800,9 +805,7 @@ fn admit_attacker_fire<'r>(
             world
                 .substrate
                 .entities
-                .get_mut(snap.stable_id)
-                .unwrap()
-                .set_native_stage_value(0);
+                .set_native_stage_value(snap.stable_id, 0);
         } else {
             let answer = infantry_do_action(
                 world.playfield_bounds(),
@@ -876,12 +879,13 @@ fn admit_attacker_fire<'r>(
                 log::debug!("infantry {} firing Stop_Driver: {cause}", snap.stable_id);
             }
         }
-        let actor = world.substrate.entities.get(snap.stable_id)?;
+        let (slot, actor) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
         let prone = actor
             .infantry
             .as_ref()
             .is_some_and(|infantry| infantry.is_prone());
-        if actor.native_stage().value() != infantry_fire_frame(obj, sequences, weapon_index, prone)
+        if world.substrate.entities.stage_at(slot).value()
+            != infantry_fire_frame(obj, sequences, weapon_index, prone)
         {
             return None;
         }

@@ -1137,7 +1137,7 @@ pub(crate) fn sell_stage_one(
         spawned
     };
     let now = sim.session.binary_frame() as i32;
-    if let Some(building) = sim.substrate.entities.get_mut(id) {
+    if let Some((building, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
         let mut status = building.mission.handler_state();
         if building.building_down() {
             // Ares 3.0 BuildingClass_Mi_Selling_Crew (1005C530, hook
@@ -1146,7 +1146,7 @@ pub(crate) fn sell_stage_one(
             if rules.ares_form() {
                 building.building.no_survivor.mark();
             }
-            building.begin_building_pack_up_stage_two(&mut status, now);
+            building.begin_building_pack_up_stage_two(stage, &mut status, now);
         }
         building.mission.set_handler_state(status);
     }

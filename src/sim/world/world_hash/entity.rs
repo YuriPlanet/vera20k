@@ -219,7 +219,7 @@ pub(super) fn hash_entity_owed(
     // One retained native+F8/+FC/+100/+108/+10C/+110 clock, shared
     // by Infantry, harvest/unload and Building animation receivers.
     b"techno-stage-v264".hash(hasher);
-    entity.native_stage().hash(hasher);
+    hot.stage().hash(hasher);
     entity.native_crush_immunity().hash(hasher);
     b"building-body-v277".hash(hasher);
     entity.hash_building_body(hasher);

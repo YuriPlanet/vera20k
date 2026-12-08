@@ -115,16 +115,20 @@ fn ready_and_place(
 
 fn set_ticks_until_completion(sim: &mut Simulation, stable_id: u64, ticks: u16) {
     let now = sim.session.binary_frame() as i32;
-    let building = sim
+    let (building, stage) = sim
         .substrate
         .entities
-        .get_mut(stable_id)
+        .get_mut_with_stage(stable_id)
         .expect("placed building should have BuildingUp");
     assert!(
         building.building_up(),
         "placed building should have BuildingUp"
     );
-    building.install_building_up(BuildingUp::completing_in_ticks(i32::from(ticks), now), now);
+    building.install_building_up(
+        stage,
+        BuildingUp::completing_in_ticks(i32::from(ticks), now),
+        now,
+    );
 }
 
 fn block_building_foundation(

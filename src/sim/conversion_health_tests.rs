@@ -174,9 +174,7 @@ fn deploy(sim: &mut Simulation, rules: &RuleSet, source: u64, into: &str) -> u64
 fn undeploy(sim: &mut Simulation, rules: &RuleSet, building: u64, into: &str) -> u64 {
     sim.substrate
         .entities
-        .get_mut(building)
-        .unwrap()
-        .finish_building_construction_for_test();
+        .finish_building_construction_for_test(building);
     assert!(sim.undeploy_building(
         building,
         false,

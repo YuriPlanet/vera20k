@@ -177,12 +177,7 @@ fn web_left(sim: &Simulation, id: u64) -> i32 {
 }
 
 fn doing(sim: &Simulation, id: u64) -> i32 {
-    sim.entities()
-        .get(id)
-        .unwrap()
-        .infantry_sprite_pose()
-        .unwrap()
-        .0
+    sim.entities().infantry_sprite_pose(id).unwrap().0
 }
 
 /// The burst webs the man it hits without harming him and leaves one web

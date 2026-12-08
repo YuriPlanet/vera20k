@@ -366,8 +366,11 @@ fn assert_infantry_pose(
 ) {
     let actor = sim.substrate.entities.get(id).unwrap();
     assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), doing);
-    assert_eq!(actor.native_stage().value(), stage);
-    assert_eq!(actor.infantry_sprite_pose(), Some((doing, stage)));
+    assert_eq!(sim.substrate.entities.stage(id).unwrap().value(), stage);
+    assert_eq!(
+        sim.substrate.entities.infantry_sprite_pose(id),
+        Some((doing, stage))
+    );
     assert_eq!(
         crate::rules::infantry_sequence::action_kind(doing),
         Some(kind)

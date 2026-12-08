@@ -50,7 +50,7 @@ mod frame_effects;
 pub(crate) mod gated;
 mod ice;
 mod idle_sleep;
-pub(crate) use idle_sleep::infantry_sleep;
+pub(crate) use idle_sleep::infantry_sleep_at_slot;
 pub(crate) use object_turn::ground_building_in_cell;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod idle_sleep_tests;
@@ -144,7 +144,7 @@ mod move_sound;
 mod object_sound;
 pub use object_sound::{ambient_sound_owner, object_sound_object};
 mod turret_rotate_sound;
-pub(crate) use move_sound::{MoveSoundPlan, MoveSoundState, plan_move_sound};
+pub(crate) use move_sound::{MoveSoundPlan, MoveSoundState, plan_move_sound_with_facts};
 pub(crate) use playfield_membership::PlayfieldMembership;
 pub(crate) use selection_voice::DeployVoiceSuppression;
 pub(crate) use turret_rotate_sound::TurretRotateLatch;

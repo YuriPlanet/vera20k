@@ -31,8 +31,10 @@ fn pose(sim: &super::Simulation, id: u64) -> Pose {
         fraction: entity.foot_speed.applied_fraction().to_bits(),
         doing: entity.mission_leaf.as_infantry().expect("Infantry").doing(),
         // The Doing owns an infantryman's sequence (`infantry_sprite_pose`).
-        sequence: entity
-            .infantry_sprite_pose()
+        sequence: sim
+            .substrate
+            .entities
+            .infantry_sprite_pose(id)
             .and_then(|(doing, _)| crate::rules::infantry_sequence::action_kind(doing)),
         altitude: crate::sim::movement::air_movement::current_fly_height(
             entity,
@@ -588,7 +590,10 @@ fn a_grounded_rocketeer_fidgets_and_turns_to_the_fidgets_facing() {
         match (playing, doing) {
             (None, DO_IDLE1 | DO_IDLE2) => {
                 assert_eq!(
-                    entity.infantry_sprite_pose().map(|pose| pose.0),
+                    sim.substrate
+                        .entities
+                        .infantry_sprite_pose(1)
+                        .map(|pose| pose.0),
                     Some(doing)
                 );
                 playing = Some(doing);
@@ -1003,7 +1008,13 @@ fn a_shot_down_rocketeer_falls_like_the_native_crash() {
                 "{at}: Doing"
             );
             assert_eq!(
-                i64::from(entity.native_stage().value()),
+                i64::from(
+                    sim.substrate
+                        .entities
+                        .stage(entity.stable_id())
+                        .unwrap()
+                        .value()
+                ),
                 expected["stage"].as_i64().unwrap(),
                 "{at}: stage"
             );

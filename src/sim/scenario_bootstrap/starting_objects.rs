@@ -361,9 +361,7 @@ pub(super) fn ares_settle_starting_construction_yards(
         // Construction. BuildingClass::Begin_Mode (`0x00447780`) applies a new
         // mode at once inside this scope (`0x004477A2..0x004477B0`), so the
         // Idle body is current here, not only queued.
-        if let Some(entity) = entities.get_mut(id) {
-            entity.initialize_building_idle_body(binary_frame as i32);
-        }
+        entities.initialize_building_idle_body(id, binary_frame as i32);
     }
     let house = houses
         .get_mut(&owner_id)

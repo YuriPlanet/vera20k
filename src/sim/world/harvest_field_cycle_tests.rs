@@ -459,7 +459,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                 e.health.current(),
                 e.death.is_dying(),
                 e.is_object_alive(),
-                e.infantry_sprite_pose(),
+                s.sim.substrate.entities.infantry_sprite_pose(victim),
             )),
         );
         if on_ore {

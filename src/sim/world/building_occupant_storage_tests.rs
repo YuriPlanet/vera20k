@@ -373,6 +373,12 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     assert_eq!(
         crate::sim::building_art::current_body_frame(
             scene.actor(reactor),
+            scene
+                .0
+                .simulation
+                .entities()
+                .construction_stage_value(reactor)
+                .unwrap(),
             object,
             &scene.0.resources.rules,
             scene.0.simulation.object_tech_level(object),
@@ -442,6 +448,12 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     assert_eq!(
         crate::sim::building_art::current_body_frame(
             scene.actor(reactor),
+            scene
+                .0
+                .simulation
+                .entities()
+                .construction_stage_value(reactor)
+                .unwrap(),
             object,
             &scene.0.resources.rules,
             scene.0.simulation.object_tech_level(object),

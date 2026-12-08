@@ -322,12 +322,15 @@ impl Fixture {
             }
         }
         {
-            let entity = sim.substrate.entities.get_mut(building).unwrap();
-            entity.finish_building_construction_for_test();
+            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
+            entity.finish_building_construction_for_test(stage);
             // Native supplied BState1 receives BeginMode(1) before opening;
             // the equal queued request survives until its first AI visit.
-            entity
-                .begin_building_body(crate::sim::building_construction::BuildingBodyMode::Idle, 0);
+            entity.begin_building_body(
+                stage,
+                crate::sim::building_construction::BuildingBodyMode::Idle,
+                0,
+            );
             entity
                 .mission_leaf
                 .set_building_ready_latch(int(&prior["building"]["building"]["done"]) as u8);
@@ -527,7 +530,7 @@ impl Fixture {
     fn assert_live_frame(&self, route: &Value, native: &Value, boundary: &str) {
         self.assert_state(native, boundary);
         let building = self.sim.substrate.entities.get(self.building).unwrap();
-        let stage = building.native_stage();
+        let stage = self.sim.substrate.entities.stage(self.building).unwrap();
         assert_eq!(
             json!({
                 "bstate": building.building_body_state().unwrap(),
@@ -724,7 +727,11 @@ impl Fixture {
                 attacker.mission.current().raw(),
                 attacker.mission.queued().raw(),
                 attacker.mission.handler_state() as i32,
-                attacker.mission.ai_counter() as i32
+                self.sim
+                    .substrate
+                    .entities
+                    .mission_ai_counter(self.unit)
+                    .unwrap() as i32
             ],
             [
                 int(&expected["current_mission"]),

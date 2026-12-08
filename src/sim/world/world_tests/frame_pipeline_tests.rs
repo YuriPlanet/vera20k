@@ -488,7 +488,7 @@ fn mission_host_counter_changes_state_hash() {
         "the host counter tick must perturb the state hash (mission is folded)"
     );
     assert_eq!(
-        sim.substrate.entities.get(1).unwrap().mission.ai_counter(),
+        sim.substrate.entities.mission_ai_counter(1).unwrap(),
         1,
         "object_ai_stage actually ran (AI counter advanced)"
     );

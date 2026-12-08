@@ -19,6 +19,7 @@ use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::flashing::Flashing;
 use crate::sim::house_threat::SpatialThreat;
 use crate::sim::movement::foot_mark::OccupationEnable;
+use crate::sim::stage::StageClass;
 use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
 use crate::sim::world::unit_post::TurretRotationLatch;
 use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
@@ -86,6 +87,7 @@ pub struct HotRow {
     foot_occupation_enabled: OccupationEnable,
     ion_blast_lift: i8,
     flashing: Flashing,
+    stage: StageClass,
 }
 
 impl HotRow {
@@ -110,6 +112,7 @@ impl HotRow {
             foot_occupation_enabled: OccupationEnable::constructed(),
             ion_blast_lift: 0,
             flashing: Flashing::default(),
+            stage: StageClass::constructed(construction_frame as i32),
         }
     }
 
@@ -133,6 +136,7 @@ impl HotRow {
         foot_occupation_enabled: OccupationEnable,
         ion_blast_lift: i8,
         flashing: Flashing,
+        stage: StageClass,
     ) -> Self {
         Self {
             body_frame_counter,
@@ -152,6 +156,7 @@ impl HotRow {
             foot_occupation_enabled,
             ion_blast_lift,
             flashing,
+            stage,
         }
     }
 
@@ -245,6 +250,16 @@ impl HotRow {
         self.flashing
     }
 
+    #[inline]
+    pub const fn stage(self) -> StageClass {
+        self.stage
+    }
+
+    /// Advance the row's stage clock, as a counted steady visit leaves it.
+    pub(in crate::sim) fn advance_stage(&mut self, now: i32) -> bool {
+        self.stage.advance(now)
+    }
+
     /// Construction stamp for `MoverFacts` before insertion into `EntityStore`.
     pub(in crate::sim) fn stamp_mover_facts(&mut self, facts: MoverFacts) {
         self.mover_facts = facts;
@@ -290,6 +305,7 @@ pub(super) struct HotComponents {
     foot_occupation_enableds: Vec<OccupationEnable>,
     ion_blast_lifts: Vec<i8>,
     flashings: Vec<Flashing>,
+    stages: Vec<StageClass>,
 }
 
 impl HotComponents {
@@ -311,6 +327,7 @@ impl HotComponents {
         self.foot_occupation_enableds.reserve(additional);
         self.ion_blast_lifts.reserve(additional);
         self.flashings.reserve(additional);
+        self.stages.reserve(additional);
     }
 
     pub(super) fn push(&mut self, row: HotRow) {
@@ -332,6 +349,7 @@ impl HotComponents {
             .push(row.foot_occupation_enabled);
         self.ion_blast_lifts.push(row.ion_blast_lift);
         self.flashings.push(row.flashing);
+        self.stages.push(row.stage);
     }
 
     pub(super) fn insert(&mut self, slot: usize, row: HotRow) {
@@ -359,6 +377,7 @@ impl HotComponents {
             .insert(slot, row.foot_occupation_enabled);
         self.ion_blast_lifts.insert(slot, row.ion_blast_lift);
         self.flashings.insert(slot, row.flashing);
+        self.stages.insert(slot, row.stage);
     }
 
     #[inline]
@@ -380,6 +399,7 @@ impl HotComponents {
         self.foot_occupation_enableds[slot] = row.foot_occupation_enabled;
         self.ion_blast_lifts[slot] = row.ion_blast_lift;
         self.flashings[slot] = row.flashing;
+        self.stages[slot] = row.stage;
     }
 
     #[inline]
@@ -402,6 +422,7 @@ impl HotComponents {
             foot_occupation_enabled: self.foot_occupation_enableds[slot],
             ion_blast_lift: self.ion_blast_lifts[slot],
             flashing: self.flashings[slot],
+            stage: self.stages[slot],
         }
     }
 
@@ -423,6 +444,7 @@ impl HotComponents {
         self.foot_occupation_enableds.swap(a, b);
         self.ion_blast_lifts.swap(a, b);
         self.flashings.swap(a, b);
+        self.stages.swap(a, b);
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -443,6 +465,7 @@ impl HotComponents {
         self.foot_occupation_enableds.truncate(len);
         self.ion_blast_lifts.truncate(len);
         self.flashings.truncate(len);
+        self.stages.truncate(len);
     }
 
     #[inline]
@@ -600,5 +623,19 @@ impl HotComponents {
     #[inline]
     pub(super) fn flashing_mut(&mut self, slot: usize) -> &mut Flashing {
         &mut self.flashings[slot]
+    }
+
+    #[inline]
+    pub(super) fn stage(&self, slot: usize) -> StageClass {
+        self.stages[slot]
+    }
+    #[cfg(test)]
+    #[inline]
+    pub(super) fn stage_ref(&self, slot: usize) -> &StageClass {
+        &self.stages[slot]
+    }
+    #[inline]
+    pub(super) fn stage_mut(&mut self, slot: usize) -> &mut StageClass {
+        &mut self.stages[slot]
     }
 }

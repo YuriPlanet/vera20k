@@ -211,17 +211,16 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
         .radio_contacts
         .set_slot(0, miner);
     for (credits, remaining, score) in [(125, 5, 25), (250, 0, 50)] {
-        sim.substrate
-            .entities
-            .get_mut(miner)
-            .unwrap()
-            .install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
+        sim.substrate.entities.install_native_stage_fixture(
+            miner,
+            crate::sim::stage::StageClass::from_native_fixture(
                 i32::from(rules.general.harvester_dump_frames),
                 0,
                 crate::sim::timer::CdTimer::from_raw(-1, 0),
                 1,
                 1,
-            ));
+            ),
+        );
         crate::sim::miner::mission_unload(
             &mut sim,
             &rules,

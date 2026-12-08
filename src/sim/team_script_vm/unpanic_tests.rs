@@ -107,14 +107,14 @@ fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
         };
         // Callback controls supply existing fear/prone/clock state. In
         // particular, Panic cannot produce positive fear on a Fearless type.
-        let entity = sim.substrate.entities.get_mut(actor).unwrap();
+        let (entity, stage_slot) = sim.substrate.entities.get_mut_with_stage(actor).unwrap();
         entity.veterancy.set_rank_for_test(rank_percent);
         let infantry = entity.infantry.as_mut().unwrap();
         infantry.set_fear_level_for_test(77);
         infantry.set_is_prone_for_test(true);
         let mut expected = *infantry;
-        entity.restart_native_stage(7, 17, 92);
-        let stage = *entity.native_stage();
+        stage_slot.restart(7, 17, 92);
+        let stage = *stage_slot;
         let leaf = entity.mission_leaf;
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
@@ -126,7 +126,7 @@ fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
         let entity = sim.entities().get(actor).unwrap();
         assert_eq!(entity.infantry, Some(expected), "{patch}");
         assert_eq!(
-            *entity.native_stage(),
+            sim.entities().stage(actor).unwrap(),
             stage,
             "UnPanic does not restart Stage"
         );

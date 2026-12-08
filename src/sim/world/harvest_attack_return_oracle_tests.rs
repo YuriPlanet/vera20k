@@ -323,7 +323,8 @@ impl Replay {
                 "{context}: full MapGen RNG"
             );
         }
-        let stage = serde_json::to_value(e.native_stage()).unwrap();
+        let stage =
+            serde_json::to_value(s.sim.substrate.entities.stage(e.stable_id()).unwrap()).unwrap();
         assert_eq!(
             stage["changed"], native["stage_changed"],
             "{context}: Stage changed"
@@ -489,9 +490,7 @@ impl Replay {
                 s.sim
                     .substrate
                     .entities
-                    .get_mut(s.miner)
-                    .unwrap()
-                    .tick_native_stage(now as i32);
+                    .tick_native_stage(s.miner, now as i32);
             }
             "idle" => {
                 let skip_land = input["args"].as_array().is_some_and(|a| a[0] != 0);

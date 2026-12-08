@@ -114,7 +114,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
         crate::sim::building_art::body_frame(
             crate::sim::building_art::BodyFrameInput {
                 state: entity.building_body_state().unwrap_or(1),
-                base_frame: entity.construction_stage_value(),
+                base_frame: hot.stage().value(),
                 laser_frame: object.laser_fence.then_some(0),
                 firestorm_frame: object.firestorm_wall.then_some(0),
                 gate_stages: object

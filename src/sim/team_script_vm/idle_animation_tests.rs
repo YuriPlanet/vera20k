@@ -39,11 +39,11 @@ fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
     assert!(state.advance_pending());
     assert_eq!(doing(sim, member), DO_IDLE2);
     let actor = sim.entities().get(member).unwrap();
-    let stage = *actor.native_stage();
+    let stage = sim.entities().stage(member).unwrap();
     let idle_timer = actor.infantry.as_ref().unwrap().idle_action_timer();
     reload(&mut scene);
     let actor = scene.sim().entities().get(member).unwrap();
-    assert_eq!(*actor.native_stage(), stage);
+    assert_eq!(scene.sim().entities().stage(member).unwrap(), stage);
     assert_eq!(
         actor.infantry.as_ref().unwrap().idle_action_timer(),
         idle_timer
@@ -124,7 +124,11 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
         .unwrap()
     );
     let actor = sim.entities().get(member).unwrap();
-    let prior = (actor.mission_leaf, *actor.native_stage(), actor.infantry);
+    let prior = (
+        actor.mission_leaf,
+        sim.entities().stage(member).unwrap(),
+        actor.infantry,
+    );
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.team_run_action(
         team,
@@ -139,7 +143,11 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
     );
     let actor = sim.entities().get(member).unwrap();
     assert_eq!(
-        (actor.mission_leaf, *actor.native_stage(), actor.infantry),
+        (
+            actor.mission_leaf,
+            sim.entities().stage(member).unwrap(),
+            actor.infantry
+        ),
         prior
     );
     assert_eq!(
@@ -151,7 +159,7 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
     for (kind, x) in [("HTNK", 40), ("ORCA", 45)] {
         let id = sim.spawn_object(kind, &owner, x, 85, 0, rules).unwrap();
         let actor = sim.entities().get(id).unwrap();
-        let prior = (actor.mission_leaf, *actor.native_stage());
+        let prior = (actor.mission_leaf, sim.entities().stage(id).unwrap());
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         foot_play_idle_animation(
             sim.playfield_bounds(),
@@ -178,7 +186,10 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
         );
         sim.apply_call_follow_ups_for_test(rules);
         let actor = sim.entities().get(id).unwrap();
-        assert_eq!((actor.mission_leaf, *actor.native_stage()), prior);
+        assert_eq!(
+            (actor.mission_leaf, sim.entities().stage(id).unwrap()),
+            prior
+        );
         assert_eq!(
             rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng

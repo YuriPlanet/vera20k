@@ -98,8 +98,8 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     let id = prior_building(&mut sim, rules, name, 6, 9);
     let yard = prior_building(&mut sim, rules, "GACNST", 12, 12);
     {
-        let entity = sim.substrate.entities.get_mut(yard).unwrap();
-        entity.finish_building_construction_for_test();
+        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(yard).unwrap();
+        entity.finish_building_construction_for_test(stage);
         entity.building_art.set_actually_placed_for_test(true);
         entity.building.building_last_operational.set_for_test(true);
     }
@@ -151,9 +151,7 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     }
     sim.substrate
         .entities
-        .get_mut(id)
-        .unwrap()
-        .install_building_up(entry, 0);
+        .install_building_up_for_test(id, entry, 0);
     if route == "player" {
         transmit(
             &mut sim,
@@ -177,7 +175,7 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
 
 fn assert_joined_frame(sim: &Simulation, id: u64, frame: &Value, context: &str) {
     let entity = sim.substrate.entities.get(id).unwrap();
-    let stage = entity.native_stage();
+    let stage = sim.substrate.entities.stage(id).unwrap();
     let building = json!({
         "bstate": entity.building_body_state().unwrap(),
         "done": entity.building_ready_latch(),
@@ -644,9 +642,7 @@ fn place_selects_the_original_house_order_and_primary_factory() {
         for id in ids {
             sim.substrate
                 .entities
-                .get_mut(id)
-                .unwrap()
-                .finish_building_construction_for_test();
+                .finish_building_construction_for_test(id);
             sim.production.clear_primary_factory(id);
         }
         (sim, rules, owner, ids)

@@ -263,7 +263,11 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             // (`0x0073ACC2` Ready_To_Commence, `0x0073ACD1` Commence), the
             // Infantry one (`0x0051BA9B`) through its tail's Commence
             // (`0x0051A8C5`), which asks no Ready.
-            assert_eq!(entity.mission.ai_counter(), 0, "{category:?}");
+            assert_eq!(
+                sim.substrate.entities.mission_ai_counter(1).unwrap(),
+                0,
+                "{category:?}"
+            );
             assert_eq!(
                 entity.mission.current(),
                 MissionId::from_known(MissionType::Move),

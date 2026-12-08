@@ -169,7 +169,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, stage_slot) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(actor.category(), EntityCategory::Infantry);
     assert_eq!(
         actor.locomotor.as_ref().unwrap().active_kind(),
@@ -202,13 +202,13 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
     infantry.set_is_prone_for_test(signed(&before["actor"]["prone"]) != 0);
     infantry.set_cell_entry_blocked_for_test(signed(&before["actor"]["entry_blocked"]) != 0);
     let stage = &before["actor"]["stage"];
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
+    *stage_slot = StageClass::from_native_fixture(
         signed(&stage[0]),
         signed(&stage[1]) as u8,
         CdTimer::from_raw(signed(&stage[2]), signed(&stage[3])),
         signed(&stage[4]),
         signed(&stage[5]),
-    ));
+    );
     //123 is the corpus's opaque retained pointer token, never dereferenced by
     //the selected caller. Preserve identity through early-return controls.
     let aux = before["actor"]["aux"].as_u64().unwrap();
@@ -449,7 +449,7 @@ fn assert_state(sim: &Simulation, id: u64, owner: InternedId, native: &Value, co
         signed(&expected["entry_blocked"]) != 0,
         "{context}: entry blocked"
     );
-    let stage = actor.native_stage();
+    let stage = sim.substrate.entities.stage(actor.stable_id()).unwrap();
     let serialized = serde_json::to_value(stage).unwrap();
     assert_eq!(
         json!([

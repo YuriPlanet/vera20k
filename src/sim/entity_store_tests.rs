@@ -584,8 +584,8 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     assert_eq!(entity.stable_id(), 30);
 
     store.count_mission_ai_visit_at_slot(slot30_before, 30);
-    assert_eq!(store.get(30).unwrap().mission.ai_counter(), 1);
-    assert_eq!(store.get(40).unwrap().mission.ai_counter(), 0);
+    assert_eq!(store.mission_ai_counter(30), Some(1));
+    assert_eq!(store.mission_ai_counter(40), Some(0));
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
     assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
@@ -822,7 +822,9 @@ fn slot_hint_helpers_validate_removal_replacement_shift_and_compaction() {
     assert_eq!(store.resolve_slot(Some(s20), 20), Some(s20));
     assert_eq!(store.owner_with_slot_hint(Some(s20), 20), Some(owner20));
     assert_eq!(
-        store.get_with_slot_hint(Some(s20), 20).map(|(s, e)| (s, e.stable_id())),
+        store
+            .get_with_slot_hint(Some(s20), 20)
+            .map(|(s, e)| (s, e.stable_id())),
         Some((s20, 20))
     );
     // `None` hint falls back cleanly.
@@ -837,7 +839,9 @@ fn slot_hint_helpers_validate_removal_replacement_shift_and_compaction() {
     assert_eq!(store.resolve_slot(Some(s20), 20), Some(s20_shifted));
     assert_eq!(store.owner_with_slot_hint(Some(s20), 20), Some(owner20));
     assert_eq!(
-        store.get_with_slot_hint(Some(s20), 20).map(|(s, e)| (s, e.stable_id())),
+        store
+            .get_with_slot_hint(Some(s20), 20)
+            .map(|(s, e)| (s, e.stable_id())),
         Some((s20_shifted, 20))
     );
 
@@ -846,7 +850,10 @@ fn slot_hint_helpers_validate_removal_replacement_shift_and_compaction() {
     let s20_replaced = store.slot_of(20).unwrap();
     let new_owner20 = store.owner_of(20).unwrap();
     assert_ne!(s20_replaced, s20_shifted);
-    assert_eq!(store.resolve_slot(Some(s20_shifted), 20), Some(s20_replaced));
+    assert_eq!(
+        store.resolve_slot(Some(s20_shifted), 20),
+        Some(s20_replaced)
+    );
     assert_eq!(
         store.owner_with_slot_hint(Some(s20_shifted), 20),
         Some(new_owner20)
@@ -866,7 +873,80 @@ fn slot_hint_helpers_validate_removal_replacement_shift_and_compaction() {
     assert!(store.get_with_slot_hint(Some(s20_replaced), 20).is_none());
     assert_eq!(store.resolve_slot(Some(s30_before), 30), Some(s30_after));
     assert_eq!(
-        store.get_with_slot_hint(Some(s30_before), 30).map(|(s, e)| (s, e.stable_id())),
+        store
+            .get_with_slot_hint(Some(s30_before), 30)
+            .map(|(s, e)| (s, e.stable_id())),
         Some((s30_after, 30))
     );
+}
+
+#[test]
+fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
+    let mut store = store_of([10, 20, 30]);
+    store.restart_native_stage(20, 4, 12, 3);
+    let s20 = store.slot_of(20).unwrap();
+    let hand_outs_before = store.hand_outs();
+
+    // Pure dense steady commit increments owed visits and ticks stage without
+    // handing out or waking the cold GameEntity.
+    store.count_visit_and_tick_stage_at_slot(s20, 20, Some(15));
+    store.count_visit_and_tick_stage_at_slot(s20, 20, Some(18));
+    assert_eq!(store.hand_outs(), hand_outs_before);
+    assert_eq!(store.mission_ai_counter(20), Some(2));
+    assert_eq!(store.get(20).unwrap().mission.ai_counter(), 0);
+    assert_eq!(store.stage(20).unwrap().value(), 6);
+
+    // Reverting one visit decrements owed cleanly before any cold wake.
+    store.unowe_visit(20);
+    assert_eq!(store.mission_ai_counter(20), Some(1));
+
+    // Serialization preserves both the dense stage and settled ai_counter.
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.stage(20), store.stage(20));
+    assert_eq!(restored.mission_ai_counter(20), Some(1));
+    assert_eq!(restored.get(20).unwrap().mission.ai_counter(), 1);
+
+    // Compaction keeps the dense stage aligned with the shifted slot.
+    store.remove(10);
+    store.compact();
+    let s20_after = store.slot_of(20).unwrap();
+    assert_ne!(s20_after.index(), s20.index());
+    assert_eq!(store.stage_at(s20_after).value(), 6);
+
+    // Waking via get_mut settles awake owed visits into GameEntity::mission.
+    let entity = store.get_mut(20).unwrap();
+    assert_eq!(entity.mission.ai_counter(), 1);
+    assert_eq!(store.mission_ai_counter(20), Some(1));
+
+    // Direct-slot estimated health recovery works with valid and stale slots.
+    store.debit_estimated_health(20, 25);
+    assert_eq!(store.estimated_health(20).unwrap().get(), 75);
+    let moved = store.apply_estimated_health_recover_at_slot(s20, 20, 100, 4);
+    assert!(moved);
+    assert!(store.estimated_health(20).unwrap().get() > 75);
+
+    // Accumulate awake owed visits, enter sleep, accrue sleeping owed visits,
+    // then wake via a wake_marks_only hot mutator: sleep/fit marks clear while
+    // total owed visits survive untouched until a cold wake settles them.
+    let s30 = store.slot_of(30).unwrap();
+    store.count_visit_and_tick_stage_at_slot(s30, 30, None);
+    store.fit_to_sleep(30, 50);
+    assert_eq!(store.cell(30).unwrap().fit_until, 51);
+    store.sleep_until(30, 100, 7);
+    store.owe_visit(30);
+    store.owe_visit(30);
+    assert_eq!(store.sleeps_until_at(s30), Some((100, 7)));
+    assert_eq!(store.mission_ai_counter(30), Some(3));
+    store.tick_native_stage_at_slot(s30, 30, 10);
+    assert_eq!(store.sleeps_until_at(s30), None);
+    assert_eq!(store.cell(30).unwrap().fit_until, 0);
+    assert_eq!(store.mission_ai_counter(30), Some(3));
+    assert_eq!(store.get(30).unwrap().mission.ai_counter(), 0);
+    // While awake (wake_at == 0), fit_until is preserved when a cold wake
+    // settles owed visits.
+    store.fit_to_sleep(30, 120);
+    let entity30 = store.get_mut(30).unwrap();
+    assert_eq!(entity30.mission.ai_counter(), 3);
+    assert_eq!(store.cell(30).unwrap().fit_until, 121);
 }

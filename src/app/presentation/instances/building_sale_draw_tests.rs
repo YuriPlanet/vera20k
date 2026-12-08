@@ -102,9 +102,11 @@ fn retail_gate_make_body_uses_native_gate_and_selling_reflections() {
     let gate = sim
         .spawn_object("GAGATE_A", "Americans", 10, 10, 0, &rules)
         .expect("retail gate placement");
-    sim.entity_mut_for_test(gate)
-        .unwrap()
-        .install_building_up(BuildingUp::completing_in_ticks(control[1], 0), 0);
+    sim.entities_mut_for_test().install_building_up_for_test(
+        gate,
+        BuildingUp::completing_in_ticks(control[1], 0),
+        0,
+    );
 
     let keys = (0..make_count)
         .map(|frame| {
@@ -142,9 +144,8 @@ fn retail_gate_make_body_uses_native_gate_and_selling_reflections() {
     let initial_stage = runtime
         .simulation
         .entities()
-        .get(gate)
-        .unwrap()
-        .construction_stage_value();
+        .construction_stage_value(gate)
+        .unwrap();
     assert_eq!(initial_stage, 0);
     assert_eq!(
         gate_piece(&runtime, &atlas, gate, &house_colors, BuildupOrSpecial).0,
@@ -154,9 +155,8 @@ fn retail_gate_make_body_uses_native_gate_and_selling_reflections() {
 
     runtime
         .simulation
-        .entity_mut_for_test(gate)
-        .unwrap()
-        .finish_building_construction_for_test();
+        .entities_mut_for_test()
+        .finish_building_construction_for_test(gate);
     let owner = runtime.simulation.entities().get(gate).unwrap().owner();
     let order = CommandEnvelope::new(
         owner,
@@ -177,7 +177,11 @@ fn retail_gate_make_body_uses_native_gate_and_selling_reflections() {
     }
     let entity = runtime.simulation.entities().get(gate).unwrap();
     assert!(entity.building_down() && entity.in_construction_bstate());
-    let sale_stage = entity.construction_stage_value();
+    let sale_stage = runtime
+        .simulation
+        .entities()
+        .construction_stage_value(gate)
+        .unwrap();
     assert_eq!(
         gate_piece(&runtime, &atlas, gate, &house_colors, BuildupOrSpecial).0,
         u16::try_from(sale_stage).unwrap(),

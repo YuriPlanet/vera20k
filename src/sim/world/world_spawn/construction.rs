@@ -352,7 +352,10 @@ impl Simulation {
                 ge.bind_building_sell_rate(rules.buildup_sell_rate(&obj.id));
             }
             if matches!(origin, ComponentOrigin::Authored { .. }) {
-                ge.initialize_building_idle_body(session.binary_frame() as i32);
+                let now = session.binary_frame() as i32;
+                let mut stage = crate::sim::stage::StageClass::constructed(now);
+                ge.initialize_building_idle_body(&mut stage, now);
+                debug_assert_eq!(stage, crate::sim::stage::StageClass::constructed(now));
             }
         }
         ge.seldom

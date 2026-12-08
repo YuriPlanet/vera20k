@@ -13,7 +13,7 @@
 //! 2. [`apply_pure_movement_batch`]: deterministic direct-slot commit of pure
 //!    updates and deferred path-batch registrations, leaving only the deferred
 //!    movers for exclusive world commit in deterministic order.
-//! 3. [`compute_post_move_batch`] & [`apply_post_move_batch`]: parallel
+//! 3. [`evaluate_post_move_resolved`] & [`apply_post_move_batch`]: parallel
 //!    evaluation of `foot_body_frame_due` and `MoveSound` transitions followed
 //!    by direct-slot SoA counter commits.
 //!
@@ -70,7 +70,7 @@ use crate::sim::world::MoveSoundPlan;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter_with_facts;
 use crate::sim::world::gated::DebugTools;
-use crate::sim::world::plan_move_sound;
+use crate::sim::world::plan_move_sound_with_facts;
 use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
@@ -384,110 +384,93 @@ pub(crate) struct PostMovePlan {
     pub(crate) move_sound: MoveSoundPlan,
 }
 
-/// Read-only narrow view for parallel post-movement `foot_body_frame_due` and
-/// `MoveSound` evaluation.
-pub(crate) struct PostMoveView<'a> {
-    pub(crate) entities: &'a EntityStore,
-    pub(crate) interner: &'a StringInterner,
-    pub(crate) houses: &'a Houses,
-    pub(crate) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
-    pub(crate) dummy: &'a SharedCellDummy,
-    pub(crate) binary_frame: u32,
-    pub(crate) rules: &'a RuleSet,
-}
-
-/// Evaluate `foot_body_frame_due` and `MoveSound` transitions in parallel for
-/// every candidate whose movement finished alive.
-pub(crate) fn compute_post_move_batch(
-    view: &PostMoveView<'_>,
-    candidates: &[MoveCandidate],
-    admitted: &[bool],
-    ended: &[bool],
-) -> Vec<PostMovePlan> {
-    let speed_rules = SpeedRules::new(view.rules, view.interner, view.houses);
-    let air_enabled = view.rules.ares();
-    crate::sim::parallel::filter_map_indices(candidates.len(), |index| {
-        let candidate = candidates[index];
-        if ended[index] {
-            return Some(PostMovePlan {
-                slot: None,
-                body_frame_due: false,
-                move_sound: MoveSoundPlan::NoOp,
-            });
-        }
-        let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id) else {
-            return Some(PostMovePlan {
-                slot: None,
-                body_frame_due: false,
-                move_sound: MoveSoundPlan::NoOp,
-            });
-        };
-        if entity.death.is_dying() || !entity.lifecycle.object_alive() {
-            return Some(PostMovePlan {
-                slot: None,
-                body_frame_due: false,
-                move_sound: MoveSoundPlan::NoOp,
-            });
-        }
-        let quiet_now = candidate.entered_quiet && view.entities.is_quiet_at(slot);
-        let before = match candidate.body_frame_before_process {
-            Some(c) => Some(c),
-            None if !quiet_now => Some(view.entities.body_frame_counter_at(slot).get()),
-            None => None,
-        };
-        let Some(before_counter) = before else {
-            return Some(PostMovePlan {
+/// Evaluate post-movement `foot_body_frame_due` and `MoveSound` for an already
+/// resolved live, non-dying `entity` at `slot`, returning `(plan, quiet_after,
+/// move_sound_active_after)` so the fused Phase 2+3 pass evaluates Phase 3 on
+/// the same L1-resident entity without a second 20 MB sweep.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_post_move_resolved(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    dummy: &SharedCellDummy,
+    binary_frame: u32,
+    rules: &RuleSet,
+    speed_rules: SpeedRules<'_>,
+    air_enabled: bool,
+    candidate: MoveCandidate,
+    slot: EntitySlot,
+    entity: &GameEntity,
+    admitted: bool,
+) -> (PostMovePlan, bool, bool) {
+    let quiet_now = candidate.entered_quiet && entities.is_quiet_at(slot);
+    let before = match candidate.body_frame_before_process {
+        Some(c) => Some(c),
+        None if !quiet_now => Some(entities.body_frame_counter_at(slot).get()),
+        None => None,
+    };
+    let move_sound_before = entities.move_sound_at(slot);
+    let Some(before_counter) = before else {
+        return (
+            PostMovePlan {
                 slot: Some(slot),
                 body_frame_due: false,
                 move_sound: MoveSoundPlan::NoOp,
-            });
+            },
+            quiet_now,
+            move_sound_before.is_active(),
+        );
+    };
+    let (body_frame_due, move_sound, move_sound_active_after) = dummy.detached(|| {
+        let object = interner.object_type(entity.type_ref(), rules);
+        let (body_frame_due, cached_moving) = if admitted && entity.category().is_foot() {
+            object.map_or((false, None), |object| {
+                let air_rate = if air_enabled {
+                    object.techno_combat().movement().air_rate()
+                } else {
+                    0
+                };
+                crate::sim::animation::foot_body_frame_due_cached(
+                    entity,
+                    speed_rules,
+                    crate::sim::animation::FootBodyCadence {
+                        walk_rate: object.walk_rate,
+                        idle_rate: object.idle_rate,
+                    },
+                    object.hover_attack,
+                    object.deploy_to_land,
+                    air_rate,
+                    resolved_terrain,
+                    binary_frame,
+                )
+            })
+        } else {
+            (false, None)
         };
-        let (body_frame_due, move_sound) = view.dummy.detached(|| {
-            let body_frame_due = if admitted[index] && entity.category().is_foot() {
-                view.interner
-                    .object_type(entity.type_ref(), view.rules)
-                    .is_some_and(|object| {
-                        let air_rate = if air_enabled {
-                            object.techno_combat().movement().air_rate()
-                        } else {
-                            0
-                        };
-                        crate::sim::animation::foot_body_frame_due(
-                            entity,
-                            speed_rules,
-                            crate::sim::animation::FootBodyCadence {
-                                walk_rate: object.walk_rate,
-                                idle_rate: object.idle_rate,
-                            },
-                            object.hover_attack,
-                            object.deploy_to_land,
-                            air_rate,
-                            view.resolved_terrain,
-                            view.binary_frame,
-                        )
-                    })
-            } else {
-                false
-            };
-            let after_counter = before_counter.wrapping_add(u32::from(body_frame_due));
-            let move_sound = plan_move_sound(
-                entity,
-                view.entities.move_sound_at(slot),
-                before_counter,
-                after_counter,
-                speed_rules,
-                view.interner,
-                view.binary_frame,
-                view.rules,
-            );
-            (body_frame_due, move_sound)
-        });
-        Some(PostMovePlan {
+        let after_counter = before_counter.wrapping_add(u32::from(body_frame_due));
+        let (move_sound, active_after) = plan_move_sound_with_facts(
+            entity,
+            move_sound_before,
+            before_counter,
+            after_counter,
+            cached_moving,
+            object,
+            speed_rules,
+            binary_frame,
+            rules,
+        );
+        (body_frame_due, move_sound, active_after)
+    });
+    let quiet_after = quiet_now && !body_frame_due && matches!(move_sound, MoveSoundPlan::NoOp);
+    (
+        PostMovePlan {
             slot: Some(slot),
             body_frame_due,
             move_sound,
-        })
-    })
+        },
+        quiet_after,
+        move_sound_active_after,
+    )
 }
 
 /// Apply direct-slot `BodyFrameCounter` and pure `MoveSound` countdown updates
@@ -496,10 +479,11 @@ pub(crate) fn compute_post_move_batch(
 pub(crate) fn apply_post_move_batch(
     entities: &mut EntityStore,
     candidates: &[MoveCandidate],
-    plans: &[PostMovePlan],
+    plans: impl IntoIterator<Item = impl std::borrow::Borrow<PostMovePlan>>,
 ) -> Vec<(usize, u32)> {
     let mut full_sound = Vec::new();
-    for (idx, (candidate, plan)) in candidates.iter().zip(plans.iter()).enumerate() {
+    for (idx, (candidate, plan)) in candidates.iter().zip(plans).enumerate() {
+        let plan = *plan.borrow();
         let Some(slot) = plan.slot else {
             continue;
         };

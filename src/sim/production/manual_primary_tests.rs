@@ -396,7 +396,7 @@ fn assert_primary_native_state(
             ],
             "{context}: actor{id} mission clock (unused padding excluded)"
         );
-        let stage = entity.native_stage();
+        let stage = sim.entities().stage(id).unwrap();
         assert_eq!(
             [
                 stage.timer().start_frame(),
@@ -551,7 +551,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
                 }
                 let clocks: Vec<_> = ids
                     .iter()
-                    .map(|&id| *sim.substrate.entities.get(id).unwrap().native_stage())
+                    .map(|&id| sim.substrate.entities.stage(id).unwrap())
                     .collect();
                 let mut houses_before = sim.houses.clone();
                 let edges_before: Vec<_> = owners
@@ -639,7 +639,7 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
                 );
                 for (&id, clock) in ids.iter().zip(clocks) {
                     assert_eq!(
-                        *sim.substrate.entities.get(id).unwrap().native_stage(),
+                        sim.substrate.entities.stage(id).unwrap(),
                         clock,
                         "{context}: no Stage writes"
                     );

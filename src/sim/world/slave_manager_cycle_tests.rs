@@ -444,8 +444,8 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
 
     // Built up (`building_up` done), as `undeploy_building` requires, and
     // elite: the unit takes the refinery's VeterancyClass (`0x0044A058`).
-    let refinery = sim.substrate.entities.get_mut(yarefn).unwrap();
-    refinery.finish_building_construction_for_test();
+    let (refinery, stage) = sim.substrate.entities.get_mut_with_stage(yarefn).unwrap();
+    refinery.finish_building_construction_for_test(stage);
     refinery.veterancy.set_elite();
     assert!(
         sim.undeploy_building(
@@ -579,9 +579,7 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     let scan_timer = scan.timer();
     sim.substrate
         .entities
-        .get_mut(refinery)
-        .unwrap()
-        .finish_building_construction_for_test();
+        .finish_building_construction_for_test(refinery);
     let mut expected = SimRng::new(seed);
     while expected.logical_state() != sim.scenario_rng.logical_state() {
         let _ = expected.next_u32();

@@ -84,21 +84,21 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     row["rng_before"] = case["rng_initial"].clone();
     let mut fixture = SuppliedFootFixture::new(&row, rules);
     install_recorded_cell_coordinates(&mut fixture);
-    let actor = fixture
+    let (actor, stage) = fixture
         .sim
         .substrate
         .entities
-        .get_mut(fixture.actor)
+        .get_mut_with_stage(fixture.actor)
         .unwrap();
     let before = &case["actor_before"];
     let words = &before["stage_timer_words"];
-    actor.install_native_stage_fixture(StageClass::from_native_fixture(
+    *stage = StageClass::from_native_fixture(
         signed(&before["frame_f8"]),
         signed(&before["stage_changed_fc"]) as u8,
         CdTimer::from_raw(signed(&words[0]), signed(&words[2])),
         signed(&words[3]),
         signed(&words[4]),
-    ));
+    );
     actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
         signed(&before["rearm_timer_words"][0]),
         signed(&before["rearm_timer_words"][2]),
@@ -178,7 +178,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
 fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
     let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
     let leaf = actor.mission_leaf.as_infantry().unwrap();
-    let stage = actor.native_stage();
+    let stage = fixture.sim.substrate.entities.stage(fixture.actor).unwrap();
     let words = &expected["stage_timer_words"];
     let position = position_world_coord(&actor.position);
     assert_eq!(
@@ -235,7 +235,12 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: status"
     );
     assert_eq!(
-        actor.mission.ai_counter(),
+        fixture
+            .sim
+            .substrate
+            .entities
+            .mission_ai_counter(fixture.actor)
+            .unwrap(),
         signed(&expected["mission_visit"]) as u32,
         "{name}: visits"
     );

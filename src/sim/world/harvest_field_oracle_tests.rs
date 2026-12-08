@@ -377,7 +377,7 @@ pub(super) fn compare_state(s: &Scene, row: &Value, context: &str) {
         Some(other) => panic!("{context}: archive {other:?}"),
     };
     assert_eq!(archive, native["archive"], "{context}: ArchiveTarget");
-    let stage = entity.native_stage();
+    let stage = s.sim.substrate.entities.stage(entity.stable_id()).unwrap();
     assert_eq!(
         serde_json::json!([
             stage.value(),

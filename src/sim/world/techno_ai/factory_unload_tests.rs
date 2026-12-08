@@ -717,7 +717,7 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
                 entity.mission.queued().raw(),
                 entity.mission.handler_state(),
                 entity.mission.mission_start_frame(),
-                entity.mission.ai_counter(),
+                sim.substrate.entities.mission_ai_counter(yard).unwrap(),
             ]),
             json!([
                 producer["current"],
@@ -888,10 +888,10 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
             });
         }
         {
-            let entity = sim.substrate.entities.get_mut(yard).unwrap();
+            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(yard).unwrap();
             assert_eq!(before["bstate"], 1);
             assert_eq!(before["queued_bstate"], -1);
-            entity.initialize_building_idle_body(0);
+            entity.initialize_building_idle_body(stage, 0);
             entity
                 .mission_leaf
                 .set_building_ready_latch(int(&before["ready"]) as u8);
