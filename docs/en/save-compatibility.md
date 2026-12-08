@@ -196,6 +196,11 @@ how often each object took each upgrade crate under it. A `0xE22F31C7` save
 converts with the option off, gamemd's own, and no counts, as those games
 played.
 
+Layout `0xCC5E136F` stores VERA's Extra Upgrade Crates: the match option and
+how often each object took the Range, Rate of Fire, HP and Healing crates. A
+`0xECEBF24E` save converts with the option off and no counts, as those games
+played.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

@@ -584,6 +584,7 @@ pub(super) fn hash_entity_owed(
     if entity.seldom.crate_multipliers.has_levels() {
         b"upgrade-crate-levels-v1".hash(hasher);
         entity.seldom.crate_multipliers.levels().hash(hasher);
+        entity.seldom.crate_multipliers.extra_levels().hash(hasher);
     }
     entity.berserk.hash(hasher);
     entity
