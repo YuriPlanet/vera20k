@@ -729,14 +729,14 @@ pub(crate) fn foot_can_enter_with_facts(
     rules: &RuleSet,
     facts: Option<&EntryFacts>,
 ) -> Result<u8, String> {
-    if entities.get(id).is_none_or(|e| {
-        !matches!(
+    let Some(e) = entities.get(id).filter(|e| {
+        matches!(
             e.category(),
             EntityCategory::Infantry | EntityCategory::Unit
         )
-    }) {
+    }) else {
         return Err("Foot entry requires a live Infantry or Unit receiver".into());
-    }
+    };
     // An installed oracle seam answers before the receiver's type is
     // resolved, as it did before the search shared this receiver.
     #[cfg(test)]
@@ -749,7 +749,10 @@ pub(crate) fn foot_can_enter_with_facts(
     {
         return Ok(code);
     }
-    foot_entry_receiver(
+    if resolved_terrain.is_none() {
+        return Err("Foot entry requires map cells".into());
+    }
+    let live = EntryReadContext {
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -763,14 +766,17 @@ pub(crate) fn foot_can_enter_with_facts(
         alliances,
         teams,
         houses,
-        resolved_terrain,
+        terrain: resolved_terrain,
         overlays,
         ares_firestorm,
-        id,
         rules,
         facts,
-    )?
-    .can_enter(cell, args)
+    };
+    let obj = interner
+        .object_type_in_category(e.type_ref(), e.category().into(), rules)
+        .ok_or("repair admission missing ObjectType")?;
+    let mover = EntryMover::new(&live, id, e, obj);
+    classify_foot_entry_step(&live, &mover, cell, args, false)
 }
 
 /// `AircraftClass::Can_Enter_Cell` (`0x004196B0`) for a live aircraft,
@@ -1370,6 +1376,7 @@ impl FootEntryReceiver<'_> {
 /// The live Infantry or Unit receiver `id`, for repeated +1AC queries
 /// against one unchanged world (a Find_Path search), reading kept
 /// `facts` ([`EntryFacts`]) when it has them.
+#[inline]
 pub(crate) fn foot_entry_receiver<'a>(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     object_placement_scope_depth: u32,

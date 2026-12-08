@@ -188,6 +188,11 @@ pub(super) enum PreMovePlan {
     },
     /// Needs serial Phase 1 execution (`visit_live_object(PreMovement)`).
     Deferred,
+    /// Needs serial Phase 1 execution after parallel planning already proved
+    /// this steady object's AI visit must run in full (`mission_handler_due`,
+    /// `steady_visit_acts`, or `passive_block_due`), so the serial walk skips
+    /// re-running `steady_visit_acts`.
+    DeferredFullAi,
 }
 
 /// Evaluate all Phase 1 `LogicVector` slots in parallel without mutating any
@@ -356,12 +361,12 @@ fn compute_pre_move_one(
     // object to the serial walk.
     let due_handler = if entity.mission_handler_due(frame) {
         if serial_handler {
-            return PreMovePlan::Deferred;
+            return PreMovePlan::DeferredFullAi;
         }
         let Some(object) =
             cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
         else {
-            return PreMovePlan::Deferred;
+            return PreMovePlan::DeferredFullAi;
         };
         cached_object = Some(object);
         let Some(handler) = steady_due_handler(
@@ -388,7 +393,7 @@ fn compute_pre_move_one(
             observe_fire_visit,
             approach_oracle_active,
         ) else {
-            return PreMovePlan::Deferred;
+            return PreMovePlan::DeferredFullAi;
         };
         handler
     } else {
@@ -427,7 +432,7 @@ fn compute_pre_move_one(
         stable_id,
         view.rules,
     ) {
-        return PreMovePlan::Deferred;
+        return PreMovePlan::DeferredFullAi;
     }
     // A due passive block whose scan finds nothing is planned with the
     // visit; any other due block sends the object to the serial walk.
@@ -455,7 +460,7 @@ fn compute_pre_move_one(
     if passive_scan
         && (serial_scan || !passive_scan_finds_nothing(entity, view.scan_batch, view.rules))
     {
-        return PreMovePlan::Deferred;
+        return PreMovePlan::DeferredFullAi;
     }
     if view.rules.ares()
         && ares_foot_firestorm_could_apply(
@@ -896,11 +901,11 @@ pub(super) fn try_commit_pure_steady_foot(
     match due_handler {
         SteadyHandler::None => {}
         SteadyHandler::FixedDelay { delay, .. } => {
-            if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
+            entities.with_non_expiry_mut_at_slot(actual_slot, stable_id, |entity| {
                 entity
                     .mission
                     .write_dispatch_epilogue(binary_frame as i32, delay);
-            }
+            });
             idle_sleep.steady_move_handlers += 1;
         }
         SteadyHandler::Cadence {
@@ -911,11 +916,11 @@ pub(super) fn try_commit_pure_steady_foot(
             let cadence = rate_epilogue(rules, mission, scenario_rng);
             let delay = if half_cadence { cadence / 2 } else { cadence };
             // The slot was just read: the hand-out finds the object.
-            if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
+            entities.with_non_expiry_mut_at_slot(actual_slot, stable_id, |entity| {
                 entity
                     .mission
                     .write_dispatch_epilogue(binary_frame as i32, delay);
-            }
+            });
             idle_sleep.steady_move_handlers += 1;
         }
     }

@@ -16,9 +16,48 @@ use std::ops::{Index, IndexMut};
 use super::ResolvedTerrainCell;
 use crate::util::synced::ChunkedVec;
 
+/// Dense 8-byte per-cell hot terrain column (level, slope, land, zone, raw
+/// bridge flags). Keeps hot ground-height, bridge-flag, and `PlainCell` reads
+/// inside L2 cache (~320 KB on a 200x200 map) instead of striding across the
+/// ~256-byte `ResolvedTerrainCell` records (~10 MB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct HotTerrainCell {
+    pub(crate) level: u8,
+    pub(crate) slope_type: u8,
+    pub(crate) land_type: u8,
+    pub(crate) zone_type: u8,
+    pub(crate) raw_flags: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<HotTerrainCell>() == 8);
+
+impl HotTerrainCell {
+    #[inline]
+    pub(crate) fn of(cell: &ResolvedTerrainCell) -> Self {
+        Self {
+            level: cell.level,
+            slope_type: cell.slope_type,
+            land_type: cell.land_type,
+            zone_type: cell.zone_type,
+            raw_flags: cell.bridge_facts.raw_flags,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct TerrainCells {
     cells: ChunkedVec<ResolvedTerrainCell>,
+    /// Dense 8-byte hot column kept in sync with `cells` outside active shadows.
+    hot: Vec<HotTerrainCell>,
+    /// True when whole-grid mutable access or >16 single-cell mutable accesses
+    /// outside a shadow may have diverged `cells` from `hot` until `refresh_hot`.
+    hot_all_dirty: bool,
+    /// Single-cell indices handed out mutably outside a shadow and not yet
+    /// mirrored into `hot`.
+    hot_dirty_indices: Vec<usize>,
+    /// `cells.writes()` value last mirrored into `hot`, so `sync_into` avoids
+    /// copying `hot` on frames with zero terrain writes.
+    hot_synced_writes: u64,
     /// The recalc's private copy of one cell, by index.
     shadow: Option<(usize, ResolvedTerrainCell)>,
 }
@@ -27,6 +66,10 @@ impl Default for TerrainCells {
     fn default() -> Self {
         Self {
             cells: ChunkedVec::new(),
+            hot: Vec::new(),
+            hot_all_dirty: false,
+            hot_dirty_indices: Vec::new(),
+            hot_synced_writes: 0,
             shadow: None,
         }
     }
@@ -34,9 +77,83 @@ impl Default for TerrainCells {
 
 impl TerrainCells {
     pub(super) fn new(cells: Vec<ResolvedTerrainCell>) -> Self {
+        let hot = cells.iter().map(HotTerrainCell::of).collect();
         Self {
             cells: cells.into(),
+            hot,
+            hot_all_dirty: false,
+            hot_dirty_indices: Vec::new(),
+            hot_synced_writes: 0,
             shadow: None,
+        }
+    }
+
+    #[inline]
+    fn mark_hot_dirty(&mut self, index: usize) {
+        if self.hot_all_dirty {
+            return;
+        }
+        if self.hot_dirty_indices.len() >= 16 {
+            self.hot_all_dirty = true;
+            self.hot_dirty_indices.clear();
+        } else if !self.hot_dirty_indices.contains(&index) {
+            self.hot_dirty_indices.push(index);
+        }
+    }
+
+    /// Read the 8-byte hot projection of real cell `index`, falling back to
+    /// the cold cell only when shadowed or pending `refresh_hot`.
+    #[inline]
+    pub(super) fn hot_cell(&self, index: usize) -> HotTerrainCell {
+        if let Some((shadowed, cell)) = &self.shadow
+            && *shadowed == index
+        {
+            return HotTerrainCell::of(cell);
+        }
+        if !self.hot_all_dirty && self.hot_dirty_indices.is_empty() {
+            let entry = self.hot[index];
+            debug_assert_eq!(
+                entry,
+                HotTerrainCell::of(&self.cells[index]),
+                "hot terrain column out of sync at index {index}"
+            );
+            return entry;
+        }
+        if self.hot_all_dirty || self.hot_dirty_indices.contains(&index) {
+            return HotTerrainCell::of(&self.cells[index]);
+        }
+        let entry = self.hot[index];
+        debug_assert_eq!(
+            entry,
+            HotTerrainCell::of(&self.cells[index]),
+            "hot terrain column out of sync at index {index}"
+        );
+        entry
+    }
+
+    /// Re-mirror any cells mutated directly outside a shadow into `hot`.
+    pub(super) fn refresh_hot(&mut self) {
+        if self.hot_all_dirty {
+            if self.hot.len() == self.cells.len() {
+                for (dst, cell) in self.hot.iter_mut().zip(self.cells.iter()) {
+                    *dst = HotTerrainCell::of(cell);
+                }
+            } else {
+                self.hot = self.cells.iter().map(HotTerrainCell::of).collect();
+            }
+            self.hot_all_dirty = false;
+            self.hot_dirty_indices.clear();
+        } else if !self.hot_dirty_indices.is_empty() {
+            if self.hot.len() != self.cells.len() {
+                self.hot = self.cells.iter().map(HotTerrainCell::of).collect();
+                self.hot_dirty_indices.clear();
+            } else {
+                for index in self.hot_dirty_indices.drain(..) {
+                    if let Some(cell) = self.cells.get(index) {
+                        self.hot[index] = HotTerrainCell::of(cell);
+                    }
+                }
+            }
         }
     }
 
@@ -60,11 +177,10 @@ impl TerrainCells {
     }
 
     pub(super) fn get_mut(&mut self, index: usize) -> Option<&mut ResolvedTerrainCell> {
-        if let Some((shadowed, cell)) = &mut self.shadow
-            && *shadowed == index
-        {
-            return Some(cell);
+        if matches!(&self.shadow, Some((shadowed, _)) if *shadowed == index) {
+            return self.shadow.as_mut().map(|(_, cell)| cell);
         }
+        self.mark_hot_dirty(index);
         self.cells.get_mut(index)
     }
 
@@ -78,6 +194,8 @@ impl TerrainCells {
     /// A write still copies only the chunk it lands in.
     pub(super) fn all_mut(&mut self) -> &mut ChunkedVec<ResolvedTerrainCell> {
         debug_assert!(self.shadow.is_none(), "whole-grid write inside a recalc");
+        self.hot_all_dirty = true;
+        self.hot_dirty_indices.clear();
         &mut self.cells
     }
 
@@ -118,7 +236,11 @@ impl TerrainCells {
                 "a recalc wrote a field recalc_fields_eq does not compare"
             );
             if !unchanged {
+                let hot_entry = HotTerrainCell::of(&cell);
                 self.cells[index] = cell;
+                if let Some(dst) = self.hot.get_mut(index) {
+                    *dst = hot_entry;
+                }
             }
         }
     }
@@ -126,7 +248,19 @@ impl TerrainCells {
     /// Bring `mirror`, the presentation copy, up to these cells.
     pub(super) fn sync_into(&mut self, mirror: &mut Self) {
         debug_assert!(self.shadow.is_none(), "a sync inside a recalc");
+        self.refresh_hot();
+        let writes = self.cells.writes();
         self.cells.sync_into(&mut mirror.cells);
+        if mirror.hot_all_dirty || !mirror.hot_dirty_indices.is_empty() {
+            if mirror.hot_synced_writes != writes || mirror.hot.len() != self.hot.len() {
+                mirror.hot_all_dirty = true;
+            }
+            mirror.refresh_hot();
+            mirror.hot_synced_writes = writes;
+        } else if mirror.hot_synced_writes != writes || mirror.hot.len() != self.hot.len() {
+            mirror.hot.clone_from(&self.hot);
+            mirror.hot_synced_writes = writes;
+        }
         mirror.shadow = None;
     }
 }
@@ -340,5 +474,45 @@ mod tests {
         assert_eq!(copy[1].level, 3);
         assert_eq!(copy[599].level, 9, "another chunk was not copied");
         assert!(kept_after_sync(&mut live, 300));
+    }
+
+    #[test]
+    fn hot_terrain_column_tracks_shadow_direct_bulk_and_sync_writes() {
+        let mut live = cells();
+        assert_eq!(live.hot_cell(5), HotTerrainCell::of(&live[5]));
+
+        // Shadow write updates hot on end_shadow and reflects live write mid-shadow.
+        live.begin_shadow(5);
+        live[5].level = 4;
+        live[5].slope_type = 2;
+        assert_eq!(live.hot_cell(5).level, 4);
+        assert_eq!(live.hot_cell(5).slope_type, 2);
+        live.end_shadow();
+        assert_eq!(live.hot_cell(5).level, 4);
+        assert_eq!(live.hot_cell(5).slope_type, 2);
+
+        // Single-cell direct mutations stay accurate before and after refresh_hot,
+        // including overflow past 16 dirty indices.
+        for i in 10..30 {
+            live[i].bridge_facts.raw_flags = 0x100 + i as u32;
+            live[i].zone_type = (i % 7) as u8;
+            assert_eq!(live.hot_cell(i).raw_flags, 0x100 + i as u32);
+            assert_eq!(live.hot_cell(i).zone_type, (i % 7) as u8);
+        }
+        live.refresh_hot();
+        for i in 10..30 {
+            assert_eq!(live.hot_cell(i), HotTerrainCell::of(&live[i]));
+        }
+
+        // Presentation mirror sync preserves un-synced direct edits on mirror
+        // without leaving mirror's hot column stale.
+        let mut mirror = TerrainCells::default();
+        live.sync_into(&mut mirror);
+        assert_eq!(mirror.hot_cell(15), live.hot_cell(15));
+        mirror[500].level = 11;
+        assert_eq!(mirror.hot_cell(500).level, 11);
+        live.sync_into(&mut mirror);
+        assert_eq!(mirror.hot_cell(500).level, 11);
+        assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
     }
 }

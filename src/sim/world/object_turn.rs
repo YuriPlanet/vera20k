@@ -174,7 +174,7 @@ enum TurnStage {
     Full,
     /// Phase 1: pre-movement AI, Buildings, Tube Foots, and Foot prelude;
     /// suspends surviving non-tube Foots before their locomotor Process.
-    PreMovement,
+    PreMovement { skip_steady_recheck: bool },
     /// Phase 3: post-movement Foot/Class tail, firing, and class suffixes.
     PostMovement { entered_quiet: bool },
 }
@@ -190,7 +190,7 @@ struct SuspendedFoot {
 /// How [`visit_live_object`] executes an object slot.
 enum VisitStage {
     Full,
-    PreMovement,
+    PreMovement { skip_steady_recheck: bool },
     PostMovement {
         entered_quiet: bool,
         survived: bool,
@@ -1721,10 +1721,22 @@ impl Simulation {
                 .collect();
             self.fog.defer_plane_writes(kept);
         }
+        // Ensure the dense 8-byte hot terrain column reflects any direct
+        // mutations made before the object pass.
+        if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+            terrain.refresh_hot_cells();
+        }
         // The pass's sight walks ask the client maps once, and each owner's
         // viewers once until the ally graph changes (`vision::RevealViewers`).
         let clients = fog_viewers(&self.session, &self.houses, &self.reveal_viewers);
-        self.reveal_viewers.begin(clients);
+        let vision_config = super::shroud_refresh::read_sight_reveal_config(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.houses,
+            rules,
+        );
+        self.reveal_viewers
+            .begin_with_config(clients, self.houses.len(), vision_config);
         // Its garrisonable civilian buildings walk the Houses for the
         // Civilian-side one once between them (`CivilianSideHouse`).
         self.civilian_house_memo.begin();
@@ -1833,7 +1845,8 @@ impl Simulation {
             {
                 match plan {
                     super::parallel_ai::PreMovePlan::NonEntity => non_entities.push(stable_id),
-                    super::parallel_ai::PreMovePlan::Deferred => deferred_phase1.push(idx),
+                    super::parallel_ai::PreMovePlan::Deferred
+                    | super::parallel_ai::PreMovePlan::DeferredFullAi => deferred_phase1.push(idx),
                     super::parallel_ai::PreMovePlan::SteadyFoot {
                         slot,
                         newly_steady: true,
@@ -1894,7 +1907,12 @@ impl Simulation {
                 for (&stable_id, &plan) in initial_logic.iter().zip(pre_plans.iter()) {
                     match plan {
                         super::parallel_ai::PreMovePlan::NonEntity => {}
-                        super::parallel_ai::PreMovePlan::Deferred => {
+                        super::parallel_ai::PreMovePlan::Deferred
+                        | super::parallel_ai::PreMovePlan::DeferredFullAi => {
+                            let skip_steady_recheck = matches!(
+                                plan,
+                                super::parallel_ai::PreMovePlan::DeferredFullAi
+                            );
                             // VERA-only (sim-scale, results unchanged): ask for
                             // the record of the deferred turn a few on, as
                             // `next_live_object` does.
@@ -1917,7 +1935,9 @@ impl Simulation {
                             let visited = visit_live_object(
                                 self,
                                 stable_id,
-                                VisitStage::PreMovement,
+                                VisitStage::PreMovement {
+                                    skip_steady_recheck,
+                                },
                                 rules,
                                 &mut object_ctx,
                                 &mut outcome,
@@ -2010,7 +2030,9 @@ impl Simulation {
                                 let visited = visit_live_object(
                                     self,
                                     stable_id,
-                                    VisitStage::PreMovement,
+                                    VisitStage::PreMovement {
+                                        skip_steady_recheck: false,
+                                    },
                                     rules,
                                     &mut object_ctx,
                                     &mut outcome,
@@ -2169,7 +2191,9 @@ impl Simulation {
                                 let visited = visit_live_object(
                                     self,
                                     stable_id,
-                                    VisitStage::PreMovement,
+                                    VisitStage::PreMovement {
+                                        skip_steady_recheck: false,
+                                    },
                                     rules,
                                     &mut object_ctx,
                                     &mut outcome,
@@ -2832,7 +2856,7 @@ fn visit_live_object(
     outcome: &mut LiveObjectPassOutcome,
 ) -> Result<Option<SuspendedFoot>, super::FrameAdvanceError> {
     let (check, turn, debug_before) = match stage {
-        VisitStage::Full | VisitStage::PreMovement => {
+        VisitStage::Full | VisitStage::PreMovement { .. } => {
             #[cfg(feature = "debug-tools")]
             let debug_before = sim
                 .substrate
@@ -2846,7 +2870,7 @@ fn visit_live_object(
             // visit is not: his turn goes on in Phases 2 and 3, which a
             // count would skip, so he wakes and takes it
             // (`parallel_ai::counted_infantry_candidate`).
-            if matches!(stage, VisitStage::PreMovement)
+            if matches!(stage, VisitStage::PreMovement { .. })
                 && sim.substrate.entities.category_of(stable_id) == Some(EntityCategory::Infantry)
                 && sim.substrate.entities.sleeps_until(stable_id).is_some()
             {
@@ -2858,7 +2882,11 @@ fn visit_live_object(
                 super::idle_sleep::SleepVisit::Check(check) => Some(check),
             };
             let turn_stage = match stage {
-                VisitStage::PreMovement => TurnStage::PreMovement,
+                VisitStage::PreMovement {
+                    skip_steady_recheck,
+                } => TurnStage::PreMovement {
+                    skip_steady_recheck,
+                },
                 _ => TurnStage::Full,
             };
             let turn = sim.run_live_object_turn(stable_id, turn_stage, rules, object_ctx)?;
@@ -2996,7 +3024,7 @@ impl Simulation {
                 }
                 entered_quiet
             }
-            TurnStage::Full | TurnStage::PreMovement => {
+            TurnStage::Full | TurnStage::PreMovement { .. } => {
                 // UnitClass::AI / InfantryClass::AI give an active TubeMovement
                 // object the whole live-object turn.  Capture before the leaf:
                 // successful finalization clears the payload but must still skip
@@ -3031,8 +3059,19 @@ impl Simulation {
                 let _building_area = was_structure.then(|| {
                     crate::sim::frame_profile::area(crate::sim::frame_profile::phase::BUILDINGS)
                 });
-                // A steady object's visit may be counted (`world::steady_ai`).
-                let mut ai = sim.steady_ai_visit(stable_id, rules, object_ctx);
+                // A steady object's visit may be counted (`world::steady_ai`),
+                // unless Phase 1 parallel planning already proved it acts.
+                let mut ai = if matches!(
+                    stage,
+                    TurnStage::PreMovement {
+                        skip_steady_recheck: true
+                    }
+                ) && !sim.idle_sleep.check
+                {
+                    sim.object_ai_visit_one_with_effects(stable_id, rules, object_ctx)
+                } else {
+                    sim.steady_ai_visit(stable_id, rules, object_ctx)
+                };
                 if let Some(error) = ai.frame_error.take() {
                     return Err(error);
                 }
@@ -3267,7 +3306,7 @@ impl Simulation {
                 // In phased mode, non-tube Foots hand off to Phase 2 (parallel
                 // movement + parallel body-frame/move-sound). Entry-active tubes
                 // finish inline here because they bypass FootClass::AI.
-                if matches!(stage, TurnStage::PreMovement) && !tube_active_at_entry {
+                if matches!(stage, TurnStage::PreMovement { .. }) && !tube_active_at_entry {
                     if let Some(slot) = sim.substrate.entities.focused_slot(stable_id) {
                         outcome.suspended = Some(movement::parallel_pass::MoveCandidate {
                             id: stable_id,

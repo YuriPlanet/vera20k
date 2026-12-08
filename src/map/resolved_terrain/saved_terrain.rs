@@ -390,6 +390,7 @@ impl ResolvedTerrainGrid {
                 || cell.overlay_blocks;
             cell.zone_type = zone_class::GROUND;
         }
+        self.cells.refresh_hot();
         self.zone_types_cleared_by_user_load = true;
         Ok(())
     }

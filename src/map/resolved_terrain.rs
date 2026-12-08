@@ -101,6 +101,7 @@ pub use tests::{
     install_tunnel_repair_test_catalog, install_water_repair_test_catalog,
     install_water_repair_test_catalog_with_rules,
 };
+pub(crate) use terrain_cells::HotTerrainCell;
 pub(crate) use tubes::NativeTubeRegistryBindError;
 
 /// Exact overlay portion of RecalcZoneType. `Some(GROUND)` is the terminal
@@ -1632,6 +1633,26 @@ impl ResolvedTerrainGrid {
         self.index(rx, ry).and_then(|i| self.cells.get(i))
     }
 
+    /// Dense 8-byte hot terrain projection for real storage `index`.
+    #[inline]
+    pub(crate) fn hot_cell(&self, index: usize) -> HotTerrainCell {
+        self.cells.hot_cell(index)
+    }
+
+    /// Hot `(level, slope_type)` lookup for allocated `(rx, ry)` without
+    /// touching the cold ~256-byte `ResolvedTerrainCell` record.
+    #[inline]
+    pub(crate) fn ground_fields_at(&self, rx: u16, ry: u16) -> Option<(u8, u8)> {
+        let index = self.index(rx, ry)?;
+        let hot = self.cells.hot_cell(index);
+        Some((hot.level, hot.slope_type))
+    }
+
+    /// Flush any direct non-shadowed cell mutations into the dense hot column.
+    pub(crate) fn refresh_hot_cells(&mut self) {
+        self.cells.refresh_hot();
+    }
+
     pub fn radar_color_valid(&self, rx: u16, ry: u16) -> bool {
         self.index(rx, ry)
             .and_then(|index| self.radar_color_valid.get(index))
@@ -1800,6 +1821,7 @@ impl ResolvedTerrainGrid {
                 self.damaged_radar_metadata[index] = None;
             }
         }
+        self.cells.refresh_hot();
         true
     }
 

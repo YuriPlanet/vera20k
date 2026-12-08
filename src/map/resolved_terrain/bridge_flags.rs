@@ -425,6 +425,7 @@ impl ResolvedTerrainGrid {
                 refresh_runtime_bridge_projection(cell, false);
             }
         }
+        self.cells.refresh_hot();
         updates
     }
 
@@ -522,6 +523,7 @@ impl ResolvedTerrainGrid {
                     | u32::from(saved);
             }
         }
+        self.cells.refresh_hot();
         true
     }
 }
