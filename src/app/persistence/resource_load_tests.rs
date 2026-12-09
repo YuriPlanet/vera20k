@@ -441,6 +441,56 @@ fn bundled_ice_map_restores_its_tiles_without_the_source_file() {
     });
 }
 
+/// A save of a match that runs a simulation module loads through the real
+/// Load Saved Game route: `StagedPlayerSave::load` takes the drivers, so the
+/// restore re-creates the module instead of refusing the save.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_saved_simulation_module_restores_through_the_load_route() {
+    crate::test_fixture::on_game_stack(|| {
+        use crate::sim::ext_state::ModuleSource;
+        use vera20k_core::sim_ext::SimExtModulesExt;
+        // `(module (memory (export "memory") 1))`: a module with no handlers.
+        const MODULE: &[u8] = b"\0asm\x01\0\0\0\x05\x03\x01\x00\x01\x07\x0a\x01\x06memory\x02\x00";
+        let Some((root, mut assets)) = retail_assets() else {
+            return;
+        };
+        let directory = TestDirectory::new("module-save");
+        let stock =
+            crate::map::source::load_map_by_name_or_path_with_assets(&root, "XMP03T4.MAP", &assets)
+                .unwrap();
+        let mut owner = retail_rules_owner(&assets);
+        let mode = crate::rules::retail_sources::select_ini(&assets, "MPBattleMD.ini")
+            .unwrap()
+            .ini;
+        let mut cache = TileVariantSelectorCache::default();
+        let (mut runtime, map, _) = bound_saved_world(
+            stock,
+            "XMP03T4.MAP",
+            &mut assets,
+            &mut owner,
+            &mode,
+            &mut cache,
+        );
+        assert!(
+            runtime
+                .simulation
+                .rebuild_dynamic_navigation(&runtime.resources.rules)
+        );
+        runtime
+            .simulation
+            .install_ext_module(&runtime.resources.rules, ModuleSource::Map, MODULE)
+            .unwrap();
+        assert!(!runtime.simulation.ext_modules().is_empty());
+        let hash = runtime.resources.rules.simulation_config_hash();
+        let bytes = snapshot_bytes(&runtime, &owner, &map, None, hash);
+
+        let repository = SaveRepository::at(directory.path().join("saves"));
+        let restored = restore_map_save(&bytes, &repository, &mut assets, &owner, &cache);
+        assert!(!restored.world.simulation.ext_modules().is_empty());
+    });
+}
+
 fn restore_map_save(
     bytes: &[u8],
     repository: &SaveRepository,

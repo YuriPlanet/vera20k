@@ -187,7 +187,7 @@ impl Simulation {
 /// can turn off. Return the actual transition, not Execute61's receipt.
 /// Leaves any Ares sensor-array follow-ups, the EVA line (`0x4523DE`) and
 /// `Update_FactoriesQueues` (`0x509140`) in order for the caller to drain.
-pub(crate) fn set_building_offline(
+pub fn set_building_offline(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -292,7 +292,7 @@ impl Simulation {
 /// held by an EMP (`+0x504` nonzero, `0x00452271`) stays off; only Ares
 /// writes that counter. Leaves `Update_FactoriesQueues` (`0x509140`) and
 /// the EVA line in order for the caller to drain.
-pub(crate) fn set_building_online(
+pub fn set_building_online(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
     session: &ScenarioSession,

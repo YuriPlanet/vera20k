@@ -1261,7 +1261,7 @@ pub(crate) fn dispatch_foot_mission(
                             &sim.houses,
                             &sim.ext_modules,
                             actor.owner(),
-                            vera20k_wasm_ext::DOMAIN_ABILITIES,
+                            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
                         )
                 }) =>
         {
@@ -1600,7 +1600,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                                     houses,
                                     ext_modules,
                                     entity.owner(),
-                                    vera20k_wasm_ext::DOMAIN_ABILITIES,
+                                    vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
                                 )
                                 || (entity.mission.mission_start_frame() as i32).wrapping_add(
                                     house.difficulty_value(
@@ -1850,7 +1850,7 @@ fn infantry_automatic_guard_delay(
             houses,
             ext_modules,
             actor.owner(),
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
         || !object.deployer
         || !object.deploy_fire
@@ -2034,7 +2034,7 @@ fn infantry_idle_guard_pick(
         houses,
         ext_modules,
         entity.owner(),
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     );
     let area_guard = if !human && !teamed && !claimed {
         house.is_some_and(|house| house.current_iq() >= rules.general.iq_guard_area)
@@ -2541,7 +2541,7 @@ fn hunt_march_on_player(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_FORCES,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
         )
     }) {
         return;
@@ -2911,7 +2911,7 @@ fn computer_capture_building(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
     {
         return None;
@@ -3009,7 +3009,7 @@ fn area_guard_post_off_building(
         building_owner,
     ) || owner_is_human(session, houses, owner)
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
-        || module_claims(houses, ext_modules, owner, vera20k_wasm_ext::DOMAIN_FORCES)
+        || module_claims(houses, ext_modules, owner, vera20k_wasm_ext_abi::DOMAIN_FORCES)
         || houses
             .get(&owner)
             .is_some_and(|house| house.commander_controls_units(rules))
@@ -3745,7 +3745,7 @@ fn guard_queues_sabotage(
     if entity.category() != EntityCategory::Infantry
         || owner_is_human(session, houses, entity.owner())
         // A house whose `Abilities` a Wasm module claims (RFC 0001 6i).
-        || module_claims(houses, ext_modules, entity.owner(), vera20k_wasm_ext::DOMAIN_ABILITIES)
+        || module_claims(houses, ext_modules, entity.owner(), vera20k_wasm_ext_abi::DOMAIN_ABILITIES)
         || entity.mission.current().known() == Some(MissionType::Sabotage)
         || !interner.object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -3918,7 +3918,7 @@ fn harvester_guard_override_requeues_harvest(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_PRODUCTION,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         ) {
             return false;
         }

@@ -53,7 +53,7 @@
 //! - Aircraft and buildings ask nothing: their bodies have their own
 //!   dispatchers (`aircraft::dispatch_mission`, `building_missions`).
 
-use vera20k_wasm_ext::decide::{EVENT_IDLE_MISSION, EVENT_MISSION_STEP, MissionStepResult};
+use vera20k_wasm_ext_abi::decide::{EVENT_IDLE_MISSION, EVENT_MISSION_STEP, MissionStepResult};
 
 use super::control::{destination_ref, target_fields};
 use super::decide::DecideAsk;

@@ -30,6 +30,18 @@ pub use vera20k_play_cli::play_cli;
 pub use vera20k_rules::{GameAssetManager, assets};
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_rules::test_fixture;
-pub use vera20k_sim::sim;
+pub mod sim {
+    pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_ext::sim::ext_modules;
+}
+pub use vera20k_sim_commander as sim_commander;
+pub use vera20k_sim_ext as sim_ext;
 pub use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 pub use vera20k_util::util;
+
+/// The drivers of VERA AI's commanders and the simulation modules, for every
+/// match the client starts or loads (`SimHost::install`,
+/// `StagedPlayerSave::load`).
+pub use vera20k_headless::headless_scenario::{
+    attach_sim_drivers, attach_snapshot_drivers, sim_drivers,
+};

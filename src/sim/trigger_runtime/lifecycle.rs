@@ -441,7 +441,7 @@ pub fn initialize_trigger_definitions(
     };
 }
 
-pub(crate) fn trigger_difficulty(
+pub fn trigger_difficulty(
     session: &ScenarioSession,
     triggers: &crate::sim::trigger_runtime::TriggerRuntime,
 ) -> i32 {

@@ -938,6 +938,13 @@ impl GameSnapshot {
         self.sim.session()
     }
 
+    /// Plug in the drivers of the crates above (`vera20k_core::sim_drivers()`)
+    /// before restoring the saved simulation: the restore re-creates the
+    /// save's modules through the module driver.
+    pub fn attach_drivers(&mut self, drivers: crate::sim::drivers::SimDrivers) {
+        self.sim.attach_drivers(drivers);
+    }
+
     /// Whether an Options speed input was still queued when the player file was written.
     pub fn has_pending_game_speed_input(&self) -> bool {
         self.sim.pending_command_snapshot().iter().any(|command| {

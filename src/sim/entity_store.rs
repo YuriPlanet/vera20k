@@ -808,7 +808,7 @@ impl EntityStore {
 
     /// Note that an in-place write changed how `stable_id` draws: its type
     /// or a disguise it puts on.
-    pub(crate) fn note_look(&mut self, stable_id: u64) {
+    pub fn note_look(&mut self, stable_id: u64) {
         self.looks.note(stable_id, self.cols.slot_of.len());
     }
 
@@ -1234,14 +1234,16 @@ impl EntityStore {
 
     /// Direct-slot owner read without hashing `stable_id`.
     #[inline]
-    pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
+    #[doc(hidden)]
+    pub fn owner_at(&self, slot: EntitySlot) -> InternedId {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.owners[slot.index()]
     }
 
     /// Direct-slot category read without hashing `stable_id`.
     #[inline]
-    pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
+    #[doc(hidden)]
+    pub fn category_at(&self, slot: EntitySlot) -> EntityCategory {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.categories[slot.index()]
     }
@@ -1743,7 +1745,8 @@ impl EntityStore {
     /// if the slot currently holds a live entity. Avoids `slot_of(id)` hash
     /// lookups during full-store scans such as `mark_resting_after_pass`.
     #[inline]
-    pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
+    #[doc(hidden)]
+    pub fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
         let generation = (*self.cols.generations.get(index)?)?;
         let id = self.cols.ids[index];
         Some((EntitySlot::new(index as u32, generation), id))
@@ -1765,7 +1768,8 @@ impl EntityStore {
 
     /// Reuse-checked immutable lookup by generational [`EntitySlot`] alone.
     #[inline]
-    pub(crate) fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
+    #[doc(hidden)]
+    pub fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
         self.slot_matches(slot)
             .then(|| self.cols.entities[slot.index()].as_deref())
             .flatten()
@@ -3000,7 +3004,8 @@ impl EntityStore {
     }
 
     /// One more than the highest slot.
-    pub(crate) fn slot_count(&self) -> usize {
+    #[doc(hidden)]
+    pub fn slot_count(&self) -> usize {
         self.cols.entities.len()
     }
 
@@ -3629,7 +3634,7 @@ impl EntityStore {
 
     /// [`Self::iter_sorted`] from the first id not below `after`, reached
     /// without walking those before it.
-    pub(crate) fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
+    pub fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
         self.check_attached();
         let start = self.cols.ids.partition_point(|&id| id < after);
         self.cols.ids[start..]
@@ -3827,7 +3832,7 @@ impl EntityStore {
     /// a walk of every entity in stable_id order keeps for that owner and
     /// category, without loading the others. Debug builds check them against
     /// that walk (the live-read check).
-    pub(crate) fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
+    pub fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
         let ids = self
             .cols
             .owned

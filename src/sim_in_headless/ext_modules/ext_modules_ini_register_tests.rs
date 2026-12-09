@@ -9,6 +9,7 @@ use vera20k_wasm_ext::triggers::{EVENT_INI_ENTRY, EVENT_INI_KEY, EVENT_MODULE};
 use vera20k_wasm_ext::{EventRecord, NAME_TECHNO_TYPE};
 
 use super::ini_triggers::IniTriggers;
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use super::{ModuleSource, type_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::rules::ini_parser::IniFile;
@@ -117,7 +118,7 @@ fn i64_at(bytes: &[u8], at: usize) -> i64 {
 }
 
 fn string(scene: &HeadlessScenario, id: i32) -> Option<String> {
-    scene.sim().ext_modules.ini_for_test().string(id).map(str::to_owned)
+    scene.sim().ext_modules.ini().string(id).map(str::to_owned)
 }
 
 /// An E1 beside the map's first object, for that object's owner.
@@ -191,7 +192,7 @@ fn registered_names_reach_their_handlers_and_a_raised_event_fires_its_listener()
     assert_eq!(i32_at(&scene, 100), 0, "Test.Boom registers (Ok)");
     let event = i32_at(&scene, 96);
     assert_eq!(
-        scene.sim().ext_modules.ini_for_test().event_id("test.boom"),
+        scene.sim().ext_modules.ini().event_id("test.boom"),
         Some(event)
     );
 

@@ -17,7 +17,7 @@ pub(crate) mod ore_scan;
 mod refinery_dock;
 mod store;
 pub(crate) use refinery_dock::UnloadImage;
-pub(crate) use store::MinerStore;
+pub use store::MinerStore;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "outbound_drive_tests.rs"]

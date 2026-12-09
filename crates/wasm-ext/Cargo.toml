@@ -10,6 +10,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+vera20k-wasm-ext-abi = { path = "abi" }
 # Saved module state (memory pages, globals) travels in the game snapshot.
 serde = { workspace = true }
 # Load checks and the load-time rewrite (metering, call depth, NaN

@@ -548,7 +548,7 @@ pub(super) fn manage_siege_choppers(
             &sim.houses,
             &sim.ext_modules,
             view.owner,
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
     {
         return;
@@ -875,7 +875,7 @@ pub(super) fn manage_spies(
             &sim.houses,
             &sim.ext_modules,
             view.owner,
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
     {
         return;
@@ -1039,7 +1039,7 @@ pub(super) fn manage_c4(
             &sim.houses,
             &sim.ext_modules,
             view.owner,
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
     {
         return;

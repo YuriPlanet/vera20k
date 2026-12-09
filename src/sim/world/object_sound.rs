@@ -104,7 +104,7 @@ pub const fn object_sound_object(owner: u64) -> Option<u64> {
 
 /// Keep existing named requests, while numeric trigger slots reach the
 /// local playback owner without becoming a process-dependent name.
-pub(crate) fn emit_trigger_sound(
+pub fn emit_trigger_sound(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     reference: &SoundReference,
     target: TriggerSoundTarget,

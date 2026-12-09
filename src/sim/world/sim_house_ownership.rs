@@ -302,7 +302,7 @@ pub(crate) fn finish_house_removed_from_game(
 impl Simulation {
     /// Private retained House dirty bytes, shared by their represented native
     /// writers. An absent House cannot acquire derived state from a callback.
-    pub(crate) fn invalidate_house_power(
+    pub fn invalidate_house_power(
         houses: &Houses,
         power_states: &mut PowerStates,
         owner: InternedId,
@@ -620,7 +620,7 @@ impl Simulation {
 
 /// Original House502D30: first matching registration, not owner-name order.
 /// Country identity remains RuleSet-owned; duplicate-Country Houses are valid.
-pub(crate) fn house_by_country_index(
+pub fn house_by_country_index(
     interner: &StringInterner,
     houses: &Houses,
     country: crate::rules::ruleset::CountryIdx,

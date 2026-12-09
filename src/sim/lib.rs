@@ -31,7 +31,7 @@ compile_error!("browser builds require --features wasm");
 // Lower crates at the exact `crate::...` paths the simulation expects.
 use vera20k_map::{map, rng_continuation, rules, skirmish_modes};
 use vera20k_rules::assets;
-use vera20k_skirmish_launch::{bot_files, skirmish_launch};
+use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
 #[cfg(any(test, feature = "test-support"))]

@@ -367,7 +367,7 @@ fn tint_modifiers_compose_into_the_module_tint() {
             origin: super::ModuleSource::Map,
         };
         sim.ext_modules
-            .modifiers_mut_for_test()
+            .modifiers_mut()
             .insert(
                 &mut sim.substrate.entities,
                 &mut sim.houses,
@@ -433,16 +433,21 @@ fn a_world_copy_keeps_the_variable_declarations() {
         visibility: Visibility::Public,
         default: 0,
     };
-    modules.vars_mut_for_test().declare(std::iter::once((
+    modules.vars_mut().declare(std::iter::once((
         super::ModuleSource::Mod,
         std::slice::from_ref(&decl),
     )));
     let var = modules
-        .vars_for_test()
+        .vars()
         .find(super::ModuleSource::Mod, "Level")
         .expect("declared");
-    modules.vars_mut_for_test().set(var, super::vars::Holder::Object(7), 3);
+    modules
+        .vars_mut()
+        .set(var, super::vars::Holder::Object(7), 3);
     let copy = modules.clone();
-    assert_eq!(copy.vars_for_test().find(super::ModuleSource::Mod, "Level"), Some(var));
-    assert_eq!(copy.vars_for_test().object_values(7).count(), 0);
+    assert_eq!(
+        copy.vars().find(super::ModuleSource::Mod, "Level"),
+        Some(var)
+    );
+    assert_eq!(copy.vars().object_values(7).count(), 0);
 }

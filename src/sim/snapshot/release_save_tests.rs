@@ -9,6 +9,7 @@ use crate::map::tile_variant_selector::TileVariantSelectorCache;
 use crate::rules::asset_binding::{bind_rules_art_metadata, bind_rules_asset_closure};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::process_owner::NativeRulesProcessOwner;
+use crate::sim::drivers::SimDrivers;
 use crate::sim::rng::MainRng;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::scenario_session::ScenarioGameMode;
@@ -193,7 +194,7 @@ fn prepare(
     let bytes = repository.read(path).unwrap();
     assets
         .prepare_saved_load(|assets| {
-            StagedPlayerSave::load(&bytes)?.prepare_world(
+            StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
                 None,
                 main,
                 owner,
@@ -326,7 +327,7 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
             )
             .unwrap();
             assets.prepare_saved_load(|assets| {
-                StagedPlayerSave::load(&bytes)?.prepare_world(
+                StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
                     None,
                     &MainRng::new(1),
                     &owner,

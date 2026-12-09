@@ -169,13 +169,13 @@ impl Economy {
     /// The score's kill and capture awards: `TechnoClass::RecordKill @
     /// 0x0070300F` and `TechnoClass::ChangeOwner @ 0x007015D0` add to
     /// `+0x54E8`, wrapping.
-    pub(crate) fn add_score(&mut self, points: i32) {
+    pub fn add_score(&mut self, points: i32) {
         self.score = self.score.wrapping_add(points);
     }
 
     /// A Wasm module's `SetScore` action (RFC 0001 appendix 5.3; VERA's own,
     /// no native body): `+0x54E8` takes the value.
-    pub(crate) fn set_score(&mut self, score: i32) {
+    pub fn set_score(&mut self, score: i32) {
         self.score = score;
     }
 
@@ -214,7 +214,8 @@ impl Economy {
 
     /// A captured or authored spending statistic for a test.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_spent_for_test(&mut self, spent: i32) {
+    #[doc(hidden)]
+    pub fn set_spent_for_test(&mut self, spent: i32) {
         self.spent_credits = spent;
     }
 

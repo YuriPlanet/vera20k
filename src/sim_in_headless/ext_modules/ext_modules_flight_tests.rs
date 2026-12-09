@@ -10,6 +10,7 @@ use vera20k_wasm_ext::triggers::EVENT_FIRE;
 
 use super::ModuleSource;
 use super::projectiles::{MAX_STEP, tests_support};
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::world::trigger_chemical_strike;
 
@@ -295,7 +296,10 @@ fn a_projectile_frame_step_moves_the_bullet_and_keeps_its_data() {
     assert_eq!(i32_at(record, 4), EVENT_PROJECTILE_FRAME);
     assert_eq!(i64_at(record, 48), bullet as i64, "projectile");
     assert_eq!(i32_at(record, 152), ProjectileStep::SIZE as i32);
-    assert_eq!(scene.sim().ext_modules.projectiles_for_test().data(bullet, 0), 0x1234);
+    assert_eq!(
+        scene.sim().ext_modules.projectiles().data(bullet, 0),
+        0x1234
+    );
     // The bullet reads back its velocity in 16.16.
     let vz = property(&mut scene, bullet, "VZ");
     assert_eq!(vz, 64 << 16);
@@ -344,7 +348,7 @@ fn a_launch_path_steers_the_bullet_to_its_end() {
         scene.sim().projectiles.get(bullet).is_none(),
         "the path's end detonated it"
     );
-    assert!(scene.sim().ext_modules.projectiles_for_test().is_empty());
+    assert!(scene.sim().ext_modules.projectiles().is_empty());
     assert_eq!(requests(&scene), 1);
 }
 

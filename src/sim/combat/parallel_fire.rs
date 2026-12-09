@@ -917,7 +917,7 @@ fn compute_pure_unit(
                 view.houses,
                 view.ext_modules,
                 entity.owner(),
-                vera20k_wasm_ext::DOMAIN_FORCES,
+                vera20k_wasm_ext_abi::DOMAIN_FORCES,
             )
         {
             return PostTurnPlan::Deferred;

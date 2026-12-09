@@ -371,11 +371,15 @@ class CargoRunTests(unittest.TestCase):
         # Any feature difference gives `-p vera20k-core` its own core test
         # executable; src/Cargo.toml's dev-dependencies must then gain it, or
         # its build-dependencies for a crate only proc macros use.
+        # A deduplicated tree still prints every node, a repeat with ` (*)`
+        # and without its children, so it names the same package features;
+        # `--no-dedupe` repeats every shared subtree, which grows with each
+        # crate layer (hundreds of millions of lines).
         def tree(*selection):
             try:
                 listing = subprocess.run(
                     ['cargo', 'tree', '--locked', '--offline', *selection, '-e', 'normal,build,dev',
-                     '--prefix', 'none', '--no-dedupe', '-f', '{p} {f}'],
+                     '--prefix', 'none', '-f', '{p} {f}'],
                     cwd=REPOSITORY, check=True, capture_output=True, text=True).stdout
             except FileNotFoundError:
                 self.skipTest('needs cargo')
