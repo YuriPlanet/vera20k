@@ -2,14 +2,18 @@
 layout: default
 title: "Optional Phobos Shields"
 lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optional Phobos Shields
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-register `[ShieldTypes]`, bind a techno with `ShieldType=`, and read the
-warhead-side `Shield.*` overrides. Default builds have no shield state and keep
-gamemd's receiver untouched.
+This feature is in every build. A game plays it when its rules, mode or map
+hold a `[ShieldTypes]` entry, a TechnoType's `ShieldType=` or another shield
+key; with Phobos off `ShieldType=` resolves to no shield and no shield state is
+constructed.
 
 ```ini
 [ShieldTypes]
@@ -35,6 +39,9 @@ SelfHealing=0.0                     ; floating point value, percents or absolute
 SelfHealing.Rate=0.0                ; floating point value, ingame minutes
 SelfHealing.RestartInCombat=true    ; boolean
 SelfHealing.RestartInCombatDelay=0  ; integer, game frames
+SelfHealing.EnabledBy=              ; List of TechnoTypes
+AllowTransfer=true                  ; boolean, default attached
+AllowTransfer.Convert=              ; boolean, falls back to AllowTransfer
 ReceivedDamage.Minimum=-2147483648  ; integer
 ReceivedDamage.Maximum=2147483647   ; integer
 ImmuneToBerserk=false               ; boolean
@@ -106,6 +113,11 @@ receiver input.
   into health.
 - Real damage restarts the recovery timers, whether or not the shield absorbed
   it, through `Respawn.RestartInCombat*` and `SelfHealing.RestartInCombat*`.
+- A hit that stays inside the points plays `HitAnim` (the warhead's
+  `Shield.HitAnim` first, else the type's) and, when both the type and the
+  warhead set `HitFlash`, emits the doubled shield damage's spotlight. A break
+  plays `BreakAnim`/`Shield.BreakAnim` and fires `BreakWeapon`/`Shield.BreakWeapon`
+  at the shield owner.
 
 ## Shield bar
 
@@ -126,9 +138,9 @@ before the stock health fill. VERA's `ui_overlays` emits the same commands:
   count is `round(hp / Strength * length)` clamped to `[1,length]` while active
   and `0` while offline.
 
-Custom `Pips.Background` names and the per-type background are parsed but the
-draw still uses the stock PIPBRD strip; custom background loading remains
-open.
+Custom `Pips.Background` names, the per-type background and
+`Pips.Building.Empty` are loaded at match start and drawn by the shield bar;
+a missing strip falls back to the stock PIPBRD frames with a warning.
 
 ## Recovery
 
@@ -145,6 +157,18 @@ Rates are `* 900` frames. `Powered` shields go offline while their building is
 without power. Offlining or a temporal beam pauses the active recovery timer,
 resuming where it stopped. A Chronosphere warp suppresses recovery while the
 object is immobilized, but its countdown continues until warp-in resumes AI.
+
+A `Powered` shield also goes offline while the techno is deactivated or under
+an Ares EMP (`IsUnderEMP`), matching `ShieldClass::OnlineCheck`.
+
+## Type conversion
+
+`ShieldClass::ConvertCheck` runs when the same object changes type. A shield
+whose old type allows `AllowTransfer.Convert` (falling back to
+`AllowTransfer.Get(Attached)`) survives with its points, type and timers
+unchanged. Otherwise the shield adopts the destination's `ShieldType=` entry,
+scales its points by the two `Strength` values and rescales or restarts the
+recovery timer; a destination with no shield entry drops the shield.
 
 ## Where VERA20K owns it
 
@@ -170,34 +194,28 @@ shield-less.
 
 ## Residuals
 
-This chain owns damage, recovery, break/respawn state, the shield bar and the
-shield tint. The following Phobos shield behavior is not implemented yet and
-stays open:
+This chain owns damage, recovery, break/respawn state, the shield bar, the
+shield tint, the break/hit/respawn animations and weapons, the warhead
+`Shield.*` modifiers and type-conversion transfer. These parts are still open:
 
-- Custom `Pips.Background`/per-type background names: only the stock PIPBRD
-  strip is drawn.
-- A building slot anim whose type lacks `ShouldUseCellDrawer=` keeps its cell
-  light without the shield `Tint.Intensity`; its colour word still carries
-  `Tint.Color`.
-- `IsBrokenAndNonRespawning` gates the bar from the shield type's `Respawn=`
-  only; the warhead `Respawn` timer modifier that can override it is not read.
-- A negative hit on a shield does not remove the attacker's parasite
-  (`ShieldClass.cpp` `ParasiteEatingMe` arm).
-- `BreakAnim`, `HitAnim`, `HitFlash*`, `IdleAnim*`, `Respawn.Anim` and the
-  `BreakWeapon`/`Respawn.Weapon` detonations: no animation or self-fire is
-  spawned.
-- `SelfHealing.EnabledBy` and `AllowTransfer`/`AllowTransfer.Convert` are read
-  but not consumed.
-- Type conversion/deploy transfer (`SyncShieldToAnother`, `ConvertCheck`) and
-  the warhead `Shield.Break`, `Shield.BreakAnim`, `Shield.BreakWeapon`,
-  `Shield.HitAnim`, `Shield.SkipHitAnim`, `Shield.HitFlash`,
-  `Shield.AttachTypes`/`RemoveTypes` effects are not ported.
-- Ares EMP does not yet offline a shield (`IsUnderEMP` in native); only the
-  building power and warp paths gate it.
+- `IdleAnim*` (`IdleAnim`, `IdleAnim.Damaged`, the offline/temporal actions):
+  no idle animation is read or spawned, so the shield type has no persistent
+  visual while it is online.
+- `HitFlash.Red/Green/Blue/Black`: an absorbed hit emits the spotlight with the
+  stock white flags; the per-type channel masks are not applied.
+- The deploy/redeploy transfer (`SyncShieldToAnother`) is not wired into
+  `DeploysInto`/`UndeploysInto`; only plain `ChangeType` conversion runs
+  `ConvertCheck`. A deploying object starts from the destination's own shield
+  entry.
 - The shield-armour substitution in targeting/threat (`CanBeTargeted`,
   `TechnoClass_ReplaceArmorWithShields` at `0x70CF39`/`0x6F7D31`/`0x6FCB64`/
   `0x708AEB`) is not ported; acquisitions and threat still read the techno's
   own armour.
 
-These do not change the absorbed/recovered points; they change how the shield
-looks, sounds and reacts to type changes.
+The negative-damage parasite arm is already covered upstream in VERA: the
+`FootClass::ReceiveDamage` prefix removes the eater on any negative packet
+before the shield stage runs, so the Phobos `ParasiteEatingMe` branch adds no
+second removal.
+
+These do not change the absorbed or recovered points; they change how the
+shield looks and which armour the targeting checks read.

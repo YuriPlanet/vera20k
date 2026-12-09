@@ -33,3 +33,18 @@ fn a_shield_catalog_and_binding_are_the_runtime_switch() {
     assert_eq!(modded.shield_type("S").unwrap().strength, 100);
     assert_eq!(modded.object("TEST").unwrap().shield_type(), Some("S"));
 }
+
+/// `[General] Phobos=no` keeps a file with `[ShieldTypes]` and `ShieldType=`
+/// from binding or listing any shield, so the data alone is the switch.
+#[test]
+fn phobos_off_drops_shield_types_and_bindings() {
+    let off = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=no\n\
+         [ShieldTypes]\n0=S\n\n[S]\nStrength=100\n\n\
+         [VehicleTypes]\n0=TEST\n\n[TEST]\nStrength=200\nShieldType=S\n",
+    ))
+    .expect("shield rules with Phobos off");
+    assert!(!off.phobos());
+    assert!(off.shield_type("S").is_none());
+    assert_eq!(off.shield_type_names().count(), 0);
+}

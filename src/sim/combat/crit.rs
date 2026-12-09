@@ -145,9 +145,12 @@ pub(crate) fn detonate(
         warhead,
         source_id,
     );
-    // `PossibleCellSpreadDetonate`, of which VERA reads the AttachEffect lists.
+    // `PossibleCellSpreadDetonate` (`WarheadType/Body.cpp:495..516`), of which
+    // VERA reads the AttachEffect lists, the PenetratesTransport level and the
+    // shield attach/remove/break/respawn/self-healing members.
     let attach = !warhead.attach_effect.is_empty();
-    if !(attach || chance > 0.0) {
+    let shield_modifiers = warhead.shield.has_per_target_modifier();
+    if !(attach || chance > 0.0 || shield_modifiers) {
         return false;
     }
     let on_detonate = warhead
@@ -227,6 +230,23 @@ pub(crate) fn detonate(
             target_id,
         ) {
             continue;
+        }
+        // `DetonateOnOneUnit`'s `ApplyShieldModifiers(pTarget)`
+        // (`Detonate.cpp:240`): after the PenetratesTransport arm and before
+        // the attach-effect and crit blocks, so the receiver's damage hits
+        // the removed, replaced or reconfigured shield.
+        let shield_shots =
+            crate::sim::shield::apply_shield_modifiers(world, rules, warhead, target_id);
+        if !shield_shots.is_empty() {
+            // `FireWeaponAtSelf`'s `WeaponTypeExt::DetonateAt` shot: the break
+            // weapon detonates on the shield owner inside the per-target pass,
+            // committed through this run.
+            let detonations = world.shield_break_detonations(shield_shots, rules);
+            let commit = commit_projectiles(world, run, &detonations, rules, overlay_registry);
+            effects.append(commit.effects);
+            effects
+                .under_attack_events
+                .extend(commit.under_attack_events);
         }
         if attach {
             world.apply_warhead_attach_effects(

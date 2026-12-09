@@ -228,7 +228,8 @@ fn respond_to_base_attack(
         playfield_bounds,
         playfield_size_height,
         occupancy,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         bombs,
         call_follow_ups,
         voxel_anims,
@@ -1551,7 +1552,7 @@ fn commit_entity(
         // before gamemd's receiver body and replaces `args->Damage` with the
         // surviving damage. The stage owns the mutation here, before the
         // otherwise-immutable resolver is entered.
-        let shield_receipt = {
+        let mut shield_receipt = {
             let warhead = world.interner.warhead_type(event.warhead_ref, rules);
             let target = world.substrate.entities.get(target_id);
             match (target, warhead) {
@@ -1566,17 +1567,7 @@ fn commit_entity(
                         target.phobos_armor_multiplier(),
                     );
                     let input = event.damage;
-                    crate::sim::shield::pre_receive_damage(
-                        &mut world.substrate.entities,
-                        &world.interner,
-                        &world.session,
-                        &world.house_alliances,
-                        &world.houses,
-                        rules,
-                        event,
-                        input,
-                        &divisors,
-                    )
+                    crate::sim::shield::pre_receive_damage(world, rules, event, input, &divisors)
                 }
                 _ => None,
             }
@@ -1605,6 +1596,28 @@ fn commit_entity(
                 current_tick,
                 sound_enabled,
             );
+        }
+
+        if shield_receipt
+            .as_ref()
+            .is_some_and(|receipt| !receipt.break_shots.is_empty())
+        {
+            // `BreakShield`'s `TechnoExt::FireWeaponAtSelf`
+            // (`ShieldClass.cpp:858..859` -> `WeaponTypeExt::DetonateAt`):
+            // the break weapon detonates on the shield owner inside the
+            // receive stage, before the native receiver body. Commit through
+            // this run; a break weapon that hits its own carrier re-enters
+            // the shield stage on the already-broken state.
+            let shots = std::mem::take(
+                &mut shield_receipt
+                    .as_mut()
+                    .expect("the outer test holds a receipt")
+                    .break_shots,
+            );
+            let detonations = world.shield_break_detonations(shots, rules);
+            let commit = commit_projectiles(world, run, &detonations, rules, overlay_registry);
+            death.append(commit.effects);
+            under_attack_events.extend(commit.under_attack_events);
         }
 
         let ares_initially_positive = shield_receipt

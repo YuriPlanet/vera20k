@@ -286,11 +286,19 @@ impl Simulation {
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
-            ge.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+            let mut state = crate::sim::shield::ShieldState::new(
                 name.to_owned(),
                 ty.initial_strength(),
                 ty.strength(),
-            )));
+            );
+            let enabled_by = ty.self_healing_enabled_by();
+            state.set_self_healing_enabled(
+                enabled_by.is_empty()
+                    || enabled_by
+                        .iter()
+                        .any(|id| id.eq_ignore_ascii_case(&object.id)),
+            );
+            ge.seldom.shield = Some(Box::new(state));
         }
         // The class constructor's one `+0x388` rate write (`Set_ROT`): `ROT=`
         // for a unit (`0x00735579`), an aircraft (`0x00413FE7`) and a building
