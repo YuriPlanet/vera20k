@@ -53,9 +53,9 @@ lacks the field and would start the game for `--generate-map`, so check it first
 houses, with starts and teams 0 to 29. A build that lacks the field seats 30 in every launch.
 `"shared_starts": true` says the build reads [shared starts](#shared-starts); a build without it
 lacks the field and refuses a shared start. `"cooperative_shared_starts": true` says it reads them
-in Cooperative too; a build without that field refuses one there. `"single_player_spectators": true`
-says it starts a single-player launch whose one human [watches](#spectators); a build without it
-refuses one.
+in Cooperative too; a build without that field refuses one there. `"spectators_alone": true` says it
+starts a launch in which every human [watches](#spectators) two or more AI, with or without
+`[Relay]`; a build without it refuses such a single-player launch.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
 one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
@@ -208,7 +208,12 @@ one too, as Skirmish's Observer does: its one human watches while two or more AI
 The match runs until one AI, or one team of them, is left. The spectator sees no verdict, but its
 `spawn_result.json` reports its observer House's `lost`, and it names no winner. A build from
 before this refuses a single-player spectator, and says so: check the probe's
-`single_player_spectators` first.
+`spectators_alone` first.
+
+A launch whose humans all watch may carry `[Relay]` too. The relay then orders the one source,
+which the lobby's certificate must mark ordered alone, as for one human against AI
+([Watching](#watching)); without the mark the relay never starts the match. Pure watchers follow
+it from the spectator's seat: the observer's sidebar and the whole map.
 
 ```ini
 [Settings]

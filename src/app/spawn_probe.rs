@@ -78,10 +78,11 @@ pub(crate) struct ProbeReport {
     /// This build reads a shared start in Cooperative too. An older build's
     /// report lacks the field, and that build refuses one there.
     pub cooperative_shared_starts: bool,
-    /// This build starts a single-player launch whose one human watches two
-    /// or more AI (docs/en/spawn.md, "Spectators"). An older build's report
-    /// lacks the field, and that build refuses a single-player spectator.
-    pub single_player_spectators: bool,
+    /// This build starts a launch whose every human watches two or more AI,
+    /// single-player or with `[Relay]` (docs/en/spawn.md, "Spectators"). An
+    /// older build's report lacks the field, and that build refuses a
+    /// single-player spectator.
+    pub spectators_alone: bool,
     /// `--room`'s agreement (docs/en/spawn.md, "Online rooms"); absent
     /// without it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -461,7 +462,7 @@ pub(crate) fn probe(
         max_offline_houses: crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8,
         shared_starts: true,
         cooperative_shared_starts: true,
-        single_player_spectators: true,
+        spectators_alone: true,
         room,
     })
 }
@@ -1057,7 +1058,7 @@ mod tests {
             max_offline_houses: 120,
             shared_starts: true,
             cooperative_shared_starts: true,
-            single_player_spectators: true,
+            spectators_alone: true,
             room: None,
         };
         let value = serde_json::to_value(&report).unwrap();
@@ -1079,7 +1080,7 @@ mod tests {
                 "rules_digest",
                 "rules_parts",
                 "shared_starts",
-                "single_player_spectators",
+                "spectators_alone",
                 "version"
             ]
         );
@@ -1110,7 +1111,7 @@ mod tests {
         assert_eq!(value["generate_map"], true);
         assert_eq!(value["shared_starts"], true);
         assert_eq!(value["cooperative_shared_starts"], true);
-        assert_eq!(value["single_player_spectators"], true);
+        assert_eq!(value["spectators_alone"], true);
         // docs/en/spawn.md "Online rooms": a probe given `--room` adds what
         // its game reports to that room.
         let room = ProbeReport {
