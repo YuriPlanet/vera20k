@@ -458,7 +458,6 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
-            &sim.substrate.miners,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
