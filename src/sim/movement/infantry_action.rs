@@ -720,7 +720,8 @@ pub(crate) fn plan_pure_infantry_do_action(
 /// - A falling paradropper keeps its Paradrop (`0x0051D722..0x0051D733`).
 /// - A full slave's Walk becomes Carry (`0x0051D739..0x0051D773`),
 ///   before water, air and fear remaps.
-/// - Down needs `Crawls=` (`0x0051D77A..0x0051D78D`).
+/// - Down needs `Crawls=` (`0x0051D77A..0x0051D78D`) in YR mode; RA2's
+///   `Do_Action` (game.exe `0x00504740`) has no such test.
 /// - Water remap: an AmphibiousDestroyer type on a Water or Beach cell off
 ///   a bridge (`0x0051D793..0x0051D8B8`) remaps the raw action. It reads
 ///   the physical cell even on a bridge, requests a transition sound
@@ -807,9 +808,9 @@ pub(super) fn apply_infantry_do_action(
         return Ok(false);
     }
     // YR added the `Crawls=` gate at 0x0051D77A, which refuses Down for
-    // dogs/Flak troopers. Retail RA2 has no such gate: they still lie
-    // down and inherit the no-Crawls 1.5x prone speed from 0x00521DBC.
-    // ra2mode_fixes.asm skips the check only in RA2 mode; keep YR intact.
+    // dogs and Flak Troopers. RA2's InfantryClass::Do_Action (game.exe
+    // 0x00504740) has no such gate: they still lie down and get the
+    // no-Crawls 1.5x prone speed (YR 0x00521DBC, game.exe 0x005089BC).
     if requested == DO_DOWN && !facts.crawls && !rules.ra2() {
         return Ok(false);
     }

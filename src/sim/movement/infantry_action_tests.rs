@@ -947,9 +947,8 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
 #[test]
 fn ra2_admits_down_for_a_non_crawling_type_and_keeps_the_prone_speed_bonus() {
     for ra2 in [false, true] {
-        let Some((mut sim, rules, id)) = finished_loop_with(DO_READY, false, 0, false, ra2) else {
-            continue;
-        };
+        let (mut sim, rules, id) =
+            finished_loop_with(DO_READY, false, 0, false, ra2).expect("a ready infantryman");
         let before = sim.state_hash();
         let taken = sim
             .infantry_do_action(id, DO_DOWN, true, &rules)

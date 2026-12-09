@@ -5,8 +5,9 @@
 //! speed. When the target is gone it holds the aim for
 //! `GuardAreaTargetingDelay + 5` frames measured from the unit's OWN LAST SHOT
 //! (`TechnoClass+0x120`), then returns to the hull — or leads toward the move
-//! destination when one is set. The weapon-fire alignment gate lives in
-//! `sim/combat` and reads the same `FacingClass` animated value.
+//! destination when one is set. In RA2 mode it returns at once: game.exe's
+//! `Facing_Update @ 0x006FB890` has no hold. The weapon-fire alignment gate
+//! lives in `sim/combat` and reads the same `FacingClass` animated value.
 //!
 //! ## Dependency rules
 //! - Part of sim/ — depends on sim/components, sim/combat, rules/.
@@ -155,7 +156,8 @@ pub(crate) struct FacingUpdate {
 /// `frame - LastFireFrame(+0x120) >= GuardAreaTargetingDelay(Rules+0xE04) + 5`
 /// (41 frames in stock) and suppressed while the unit is bunkered (`+0x2E4`)
 /// or is a deployed (`+0x6E0`) `IsSimpleDeployer=` type (`0x00736B60..0x00736B78`),
-/// such as a deployed Siege Chopper, which holds its last aim.
+/// such as a deployed Siege Chopper, which holds its last aim. RA2 mode
+/// has none of these holds (game.exe `0x006FBA1F..0x006FBA7E`).
 /// The destination is the MOVE DESTINATION when a NavCom is set, else the hull
 /// heading. The latch VALUE is committed by `apply_unit_facing` rather than
 /// here, because native's store sits between this arm's two `Set` calls — see
@@ -337,11 +339,11 @@ fn facing_update_with_hot(
             // Native controls: turret_cadence.json idle_navcom_magnetron.
             let lifted_with_destination =
                 entity.lift.swap_active() && entity.navigation.nav_com().is_some();
-            // RA2's Facing_Update (game.exe 0x006FB890) has no counterpart to
-            // YR's 0x00736B2F..0x00736B7C gate: the dwell, bunker,
-            // deployed-simple-deployer and +0x6AD tests do not exist in the
-            // retail RA2 binary, so an idle turret returns on the first frame
-            // its target is gone. Verified against game.exe with Unicorn.
+            // RA2's Facing_Update (game.exe 0x006FB890) has none of these
+            // holds: its idle path (0x006FBA1F..0x006FBA7E) has no dwell,
+            // bunker or deployed-simple-deployer test (YR 0x00736B2F..
+            // 0x00736B7C) and no +0x6AD test (YR 0x00736BB1), so an idle
+            // turret turns back on the first frame its target is gone.
             let idle_return_allowed = rules.ra2()
                 || (dwell_elapsed
                     && !bunkered
@@ -369,7 +371,8 @@ fn facing_update_with_hot(
 /// value after arm A's optional Set. Native instructions at
 /// `UnitClass::Facing_Update @ 0x00736AB7`..`0x00736ACB` shift, increment,
 /// mask to one byte, add 8, then shift into the high byte before calling the
-/// shared `FacingClass::Set @ 0x004C9220` at `0x00736BDD`.
+/// shared `FacingClass::Set @ 0x004C9220` at `0x00736BDD`. RA2's game.exe
+/// calls `FacingClass::Snap` there instead (`0x006FB9D0`).
 pub(crate) fn turret_spin_destination(current: u16) -> u16 {
     u16::from(crate::util::direction_tables::round_facing16_to_8(current))
         .wrapping_add(8)

@@ -1827,7 +1827,12 @@ mod tests {
     use crate::sim::world::Simulation;
 
     fn combat_rules() -> RuleSet {
-        RuleSet::from_ini(&clear_ground_ini(
+        combat_rules_with("")
+    }
+
+    /// [`combat_rules`] with `patch`'s keys laid over its sections.
+    fn combat_rules_with(patch: &str) -> RuleSet {
+        let mut ini = clear_ground_ini(
             "[Warheads]\n0=AP\n\
              [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [Projectiles]\n0=Cannon\n\
@@ -1849,8 +1854,9 @@ mod tests {
              [FAST_HULL]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=10\nTurret=no\nPrimary=105mm\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
-        ))
-        .expect("parse combat rules")
+        );
+        ini.merge(&crate::rules::ini_parser::IniFile::from_str(patch));
+        RuleSet::from_ini(&ini).expect("parse combat rules")
     }
 
     #[test]
@@ -2097,11 +2103,17 @@ mod tests {
         assert!(!offered(&sim, victim), "a tank on a bridge deck");
     }
 
-    /// A turning turret must reach the same facing through the pure batch and
-    /// the serial fire visit, in both engine modes. RA2 is included because
-    /// `compute_pure_unit_facing` now threads `rules.ra2()` into `apply_steps`.
-    fn turret_turning_tank_parity(ra2: bool) {
-        let mut rules = combat_rules();
+    /// A turning turret must reach the same facing and latch through the pure
+    /// batch and the serial fire visit, in both engine modes. The
+    /// `TurretSpins` runs reach the mode-dependent step: YR's spin arm Sets at
+    /// `ROT=` (`0x00736BDD`) and RA2's Snaps (game.exe `0x006FB9D0`), so a
+    /// path that lost the mode would disagree with the other.
+    fn turret_turning_tank_parity(ra2: bool, spins: bool) {
+        let mut rules = combat_rules_with(if spins {
+            "[MTNK]\nTurretSpins=yes\n"
+        } else {
+            ""
+        });
         rules.set_ra2_for_test(ra2);
         let mut sim_par = rival_arena(&rules, 0x43);
         let mut sim_ser = rival_arena(&rules, 0x43);
@@ -2191,16 +2203,41 @@ mod tests {
             sim_par.substrate.entities.turret_rotation_latch(shooter),
             sim_ser.substrate.entities.turret_rotation_latch(shooter)
         );
+        if spins {
+            let barrel = sim_ser
+                .substrate
+                .entities
+                .get(shooter)
+                .unwrap()
+                .barrel_facing
+                .as_ref()
+                .expect("turret");
+            assert_eq!(
+                barrel.is_rotating(frame),
+                !ra2,
+                "YR turns the spin step at ROT=, RA2 snaps it"
+            );
+        }
     }
 
     #[test]
     fn turret_turning_tank_matches_serial_apply_unit_facing_yr() {
-        turret_turning_tank_parity(false);
+        turret_turning_tank_parity(false, false);
     }
 
     #[test]
     fn turret_turning_tank_matches_serial_apply_unit_facing_ra2() {
-        turret_turning_tank_parity(true);
+        turret_turning_tank_parity(true, false);
+    }
+
+    #[test]
+    fn spinning_turret_matches_serial_apply_unit_facing_yr() {
+        turret_turning_tank_parity(false, true);
+    }
+
+    #[test]
+    fn spinning_turret_matches_serial_apply_unit_facing_ra2() {
+        turret_turning_tank_parity(true, true);
     }
 
     #[test]
