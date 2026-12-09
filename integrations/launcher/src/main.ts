@@ -1768,10 +1768,14 @@ function normalizeBackdropMode(raw: string | undefined): BackdropMode {
   return 'full';
 }
 
+// Root font size at 100% UI scale: 1.3 × the 16px browser default.
+const UI_SCALE_BASE_FONT_PX = 20.8;
+
 function applyUiScale(scale: number): void {
   const clamped = normalizeUiScale(scale);
   state.engine.uiScale = clamped;
-  document.documentElement.style.fontSize = `${(clamped / 100) * 16}px`;
+  // Multiply before dividing so the sizes stay round (18.72px … 24.96px).
+  document.documentElement.style.fontSize = `${(clamped * UI_SCALE_BASE_FONT_PX) / 100}px`;
 }
 
 function syncEarthBackdropState(): void {

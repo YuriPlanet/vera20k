@@ -924,11 +924,12 @@ describe('Frontend regression suite', () => {
 
     document.querySelector<HTMLButtonElement>('[data-ui-scale="110"]')!.click();
     expect(app.state.engine.uiScale).toBe(110);
-    expect(document.documentElement.style.fontSize).toBe(`${(110 / 100) * 16}px`);
+    expect(document.documentElement.style.fontSize).toBe('22.88px');
 
-    // Restore 100% scale so other tests stay clean
+    // Restore 100% scale so other tests stay clean; 100% is 1.3 × the 16px browser default
     document.querySelector<HTMLButtonElement>('[data-ui-scale="100"]')!.click();
     expect(app.state.engine.uiScale).toBe(100);
+    expect(document.documentElement.style.fontSize).toBe('20.8px');
   });
 
   it('omits top-bar engine version pill clutter and tracks preflight status cleanly via stage banners and running bar', () => {
