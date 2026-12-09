@@ -880,20 +880,14 @@ pub(crate) fn render_game(
     let rules = sim_runtime
         .map(|runtime| &runtime.resources.rules)
         .or(state.shell_rules.rules());
-    let show_power_plant_enhancer_range = {
-        #[cfg(feature = "phobos")]
-        {
-            rules.is_some_and(|rules| rules.power_plant_enhancer.show_range)
-                && state
-                    .match_state
-                    .match_presentation
-                    .show_power_plant_enhancer_range
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
-    };
+    let show_power_plant_enhancer_range = rules.is_some_and(|rules| {
+        rules.phobos()
+            && rules.power_plant_enhancer.show_range
+            && state
+                .match_state
+                .match_presentation
+                .show_power_plant_enhancer_range
+    });
     let match_presentation = &mut state.match_state.match_presentation;
     let radials = crate::app::presentation::radial_indicators::build(
         simulation,

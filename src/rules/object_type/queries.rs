@@ -984,7 +984,6 @@ impl ObjectType {
     /// `PowerPlantEnhancer.PowerPlants` list is non-empty and its `Amount` or
     /// `Factor` actually changes the output (`src/Ext/Building/Hooks.cpp`:
     /// Unlimbo `0x441553`, SetOwningHouse `0x449197`).
-    #[cfg(feature = "phobos")]
     pub fn is_power_plant_enhancer(&self) -> bool {
         !self.power_plant_enhancer_power_plants.is_empty()
             && (self.power_plant_enhancer_amount != 0 || self.power_plant_enhancer_factor != 1.0)
@@ -992,7 +991,6 @@ impl ObjectType {
 
     /// Whether this enhancer's `PowerPlantEnhancer.PowerPlants` list names
     /// `building_type` (case-insensitive, like `BuildingTypeClass::Find`).
-    #[cfg(feature = "phobos")]
     pub fn power_plant_enhancer_enhances(&self, building_type: &str) -> bool {
         self.power_plant_enhancer_power_plants
             .iter()
@@ -1001,31 +999,26 @@ impl ObjectType {
 
     /// `PowerPlantEnhancer.Range` in leptons (`Valueable<Leptons>`); 0
     /// disables the ring.
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_enhancer_range(&self) -> i32 {
         self.power_plant_enhancer_range
     }
 
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_enhancer_amount(&self) -> i32 {
         self.power_plant_enhancer_amount
     }
 
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_enhancer_factor(&self) -> f32 {
         self.power_plant_enhancer_factor
     }
 
     /// Signed `PowerPlantEnhancer.MaxCount`; a non-positive value means no
     /// per-type limit.
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_enhancer_max_count(&self) -> i32 {
         self.power_plant_enhancer_max_count
     }
 
     /// `PowerPlant.DamageFactor`, the multiplier on the health-driven output
     /// loss; 1.0 is the stock curve.
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_damage_factor(&self) -> f64 {
         self.power_plant_damage_factor
     }

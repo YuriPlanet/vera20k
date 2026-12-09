@@ -233,7 +233,6 @@ pub(crate) struct MatchPresentationState {
     pub(crate) center_pause_menu_background: bool,
     /// Phobos `[Phobos] ShowPowerPlantEnhancerRange` (source default false):
     /// the client half of the placement-time enhancer ring switch.
-    #[cfg(feature = "phobos")]
     pub(crate) show_power_plant_enhancer_range: bool,
     /// Phobos placement preview SHP cache for the current placing type. A
     /// `RefCell`: the placement-preview draw fills it over the shared match.
