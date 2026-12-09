@@ -361,7 +361,6 @@ pub(crate) fn install_world_presentation(
     ));
     // Phobos placement preview strips embed the active theater's palette and
     // the local house colour; a map load invalidates them.
-    #[cfg(feature = "phobos")]
     match_state
         .match_presentation
         .placement_preview_art

@@ -6,8 +6,8 @@ lang: en
 
 # Optional Phobos placement preview
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-draw a building's artwork on the placement grid. The feature follows Phobos
+This Phobos feature is in every build. With its keys in the game's rules, it
+draws a building's artwork on the placement grid. The feature follows Phobos
 `BuildingTypeExt` placement fields and their two hooks:
 `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A`
 (`src/Ext/BuildingType/Hooks.cpp`) and
@@ -15,7 +15,7 @@ draw a building's artwork on the placement grid. The feature follows Phobos
 
 The preview needs three switches at once: the rules global
 `[AudioVisual] PlacementPreview=yes`, the client `[Phobos] ShowPlacementPreview=yes`, and the building type's own `PlacementPreview=yes`
-(default yes).
+(default yes), in a game where Phobos plays ([Phobos](phobos.md#the-phobos-switch)).
 
 ```ini
 [Phobos]                          ; RA2MD.INI, imported into VERA.INI
