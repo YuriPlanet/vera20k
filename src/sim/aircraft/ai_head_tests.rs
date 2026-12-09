@@ -90,6 +90,7 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
     assert!(!mission_ready_to_commence(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -107,6 +108,7 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
     assert!(mission_ready_to_commence(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),

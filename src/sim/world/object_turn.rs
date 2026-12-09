@@ -1374,6 +1374,7 @@ impl Simulation {
             }
             let continued = begin_track_end_continuation(
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
@@ -3600,6 +3601,7 @@ impl Simulation {
             try_end_piggyback(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),

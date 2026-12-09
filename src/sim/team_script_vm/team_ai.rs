@@ -1240,6 +1240,7 @@ impl Simulation {
             team_member_join_up(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -1283,6 +1284,7 @@ impl Simulation {
                 team_member_queue_mission(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -1324,6 +1326,7 @@ impl Simulation {
                 team_member_queue_mission(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -1751,6 +1754,7 @@ fn ares_team_retaliate(
 pub(super) fn team_member_join_up(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1794,6 +1798,7 @@ pub(super) fn team_member_join_up(
         team_member_queue_mission(
             occupancy,
             &mut *entities,
+            miners,
             interner,
             houses,
             map.resolved_terrain.as_ref(),

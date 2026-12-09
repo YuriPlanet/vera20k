@@ -168,6 +168,7 @@ pub trait ReadyInputProvider: ready_private::Sealed {
 #[derive(Clone, Copy)]
 pub struct ReadyWorld<'a> {
     pub(crate) entities: &'a EntityStore,
+    pub(crate) miners: &'a crate::sim::miner::MinerStore,
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     pub(crate) interner: &'a StringInterner,
@@ -332,7 +333,10 @@ fn evaluate_ready(
                     .ok_or(ReadyUnavailable::WorldLookup)?;
                 let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
                 let position = ReadyLeptonPoint::new(x, y);
-                let unload_active = entity.unload_active();
+                let unload_active = world
+                    .miners
+                    .get(receiver)
+                    .is_some_and(|miner| miner.unload_active());
                 unit_ready_to_commence(UnitReadyView {
                     mission,
                     leaf,
@@ -492,6 +496,7 @@ impl Simulation {
         mission_host_promote(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
@@ -516,6 +521,7 @@ impl Simulation {
 pub(crate) fn mission_host_promote(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -527,6 +533,7 @@ pub(crate) fn mission_host_promote(
     if queued_mission_commences(
         occupancy,
         &*entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -554,6 +561,7 @@ pub(crate) fn mission_host_promote(
 pub(crate) fn queued_mission_commences(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -567,6 +575,7 @@ pub(crate) fn queued_mission_commences(
         && mission_ready_to_commence(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             terrain,
@@ -582,6 +591,7 @@ pub(crate) fn queued_mission_commences(
 pub(crate) fn mission_ready_to_commence(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -594,6 +604,7 @@ pub(crate) fn mission_ready_to_commence(
     };
     let world = ReadyWorld {
         entities,
+        miners,
         occupancy,
         resolved_terrain: terrain,
         interner,
@@ -622,6 +633,7 @@ impl Simulation {
         mission_queue_exact(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
@@ -645,6 +657,7 @@ impl Simulation {
 pub(crate) fn mission_queue_exact(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -674,6 +687,7 @@ pub(crate) fn mission_queue_exact(
             .expect("receiver remains present during synchronous Queue");
         let world = ReadyWorld {
             entities: &*entities,
+            miners,
             occupancy,
             resolved_terrain: terrain,
             interner,
@@ -1114,6 +1128,7 @@ pub(crate) fn mission_override_movement_blocker(
 pub(crate) fn mission_jumpjet_move_to_completion_exact(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1125,6 +1140,7 @@ pub(crate) fn mission_jumpjet_move_to_completion_exact(
     mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -1147,6 +1163,7 @@ pub(crate) fn mission_jumpjet_move_to_completion_exact(
             .expect("receiver remains present for the second Jumpjet gate");
         let world = ReadyWorld {
             entities: &*entities,
+            miners,
             occupancy,
             resolved_terrain: terrain,
             interner,
@@ -1577,6 +1594,7 @@ mod tests {
         mission_queue_exact(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &mut sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),

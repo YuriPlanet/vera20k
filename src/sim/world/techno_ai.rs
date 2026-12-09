@@ -44,18 +44,18 @@ use common_body::techno_common_post;
 use common_body::techno_common_steps;
 use common_body::unit_techno_bracket;
 pub(super) use common_body::{
-    allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord,
-    combat_damage_heals, house_heal_frame, house_heals, illegal_target_drop_frame,
-    illegal_target_drops, off_mission_clear_drops, stage_step, target_reach_acts,
+    allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
+    house_heal_frame, house_heals, illegal_target_drop_frame, illegal_target_drops,
+    off_mission_clear_drops, stage_step, target_reach_acts,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
 mod scan_batch;
 mod target_scan;
+pub(in crate::sim::world) use mission_handlers::SteadyHandler;
 pub(crate) use mission_handlers::dispatch_foot_mission;
 pub(crate) use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
-pub(in crate::sim::world) use mission_handlers::SteadyHandler;
 pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
@@ -421,6 +421,7 @@ pub(crate) fn object_ai_post_movement_promote_one(
     mission_host_promote(
         &substrate.occupancy,
         &mut substrate.entities,
+        &substrate.miners,
         interner,
         houses,
         terrain,
@@ -1446,6 +1447,7 @@ fn techno_ai_shell(
             crate::sim::mcv_deploy::ai_queue_hunt(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,

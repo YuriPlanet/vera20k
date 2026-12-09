@@ -853,6 +853,7 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
         let status = super::claims::claim_for_test(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &mut sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -1015,6 +1016,7 @@ fn an_old_save_with_a_claim_gives_the_seat_its_map_on_load() {
         let status = super::claims::claim_for_test(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &mut sim.houses,
             sim.map.resolved_terrain.as_ref(),

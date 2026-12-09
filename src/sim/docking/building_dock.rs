@@ -1006,7 +1006,8 @@ pub(crate) fn building_dock_cell(
                 object_placement_scope_depth,
                 occupancy,
                 raw_occupation,
-                entities, slave_managers,
+                entities,
+                slave_managers,
                 interner,
                 terrain_objects,
                 session,
@@ -1309,6 +1310,7 @@ pub(crate) fn try_pending_entry(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             &*interner,
             houses,
             map.resolved_terrain.as_ref(),
@@ -1344,6 +1346,7 @@ pub(crate) fn try_pending_entry(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             &*interner,
             houses,
             map.resolved_terrain.as_ref(),
@@ -1740,7 +1743,8 @@ fn release_contact(
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
+            &sim.substrate.entities,
+            &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
@@ -1906,6 +1910,7 @@ fn construction_yard_repair(
             let _ = mission_queue_exact(
                 &substrate.occupancy,
                 &mut substrate.entities,
+                &mut substrate.miners,
                 &*interner,
                 houses,
                 resolved_terrain.as_ref(),
@@ -2085,6 +2090,7 @@ pub(crate) fn mission_repair(
             let _ = mission_queue_exact(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &mut sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),

@@ -88,6 +88,7 @@ impl Simulation {
                     let sent = team_member_join_up(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
+                        &self.substrate.miners,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,
                         &self.interner,
@@ -275,6 +276,7 @@ impl Simulation {
                         team_member_queue_mission(
                             &self.substrate.occupancy,
                             &mut self.substrate.entities,
+                            &self.substrate.miners,
                             &self.interner,
                             &self.houses,
                             self.map.resolved_terrain.as_ref(),

@@ -1405,6 +1405,7 @@ pub(crate) fn dispatch_foot_mission(
         let _ = mission_queue_exact(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &mut sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -2205,6 +2206,7 @@ pub(crate) fn enter_idle_mode(
         Some(EntityCategory::Structure) => building_enter_idle_mode(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             sim.object_placement_scope.depth(),
             sim.buildup_bypass,
@@ -2263,6 +2265,7 @@ pub fn techno_unlimbo_idle_mode(
             building_enter_idle_mode(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 sim.object_placement_scope.depth(),
                 sim.buildup_bypass,
@@ -2729,6 +2732,7 @@ fn hunt_infantry_arm(
     if mission_ready_to_commence(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),

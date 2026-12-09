@@ -8645,7 +8645,7 @@ describe('Frontend regression suite', () => {
     }
   });
 
-  it('wires the Orbital Credits Roll into empty Watch Live, Orbit View, Settings, and Command Palette', async () => {
+  it('hides Orbital Credits Roll UI entry points by default while keeping all wiring intact when enabled', async () => {
     const prevTauri = mocks.isTauriRuntime();
     const prevMatches = app.state.online.liveMatches;
     try {
@@ -8655,11 +8655,92 @@ describe('Frontend regression suite', () => {
       app.setUiLang('en');
       app.setTopSection('multiplayer', 'watch');
 
-      // 1. Empty Watch Live state renders the Orbital Credits Broadcast showcase & Replays shortcut
-      expect(document.getElementById('watch-credits-showcase')).not.toBeNull();
+      // 0. Default hidden state (CREDITS_UI_ENABLED = false): every visible credits entry point is hidden
+      expect(document.getElementById('watch-empty-panel')).not.toBeNull();
+      expect(document.getElementById('watch-credits-showcase')).toBeNull();
+      expect(document.getElementById('watch-header-credits-btn')).toBeNull();
+      const hiddenOrbitBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
+      expect(hiddenOrbitBtn).not.toBeNull();
+      expect(hiddenOrbitBtn!.classList.contains('hidden')).toBe(true);
+      expect(hiddenOrbitBtn!.classList.contains('inline-flex')).toBe(false);
+      expect(hiddenOrbitBtn!.innerHTML).toBe('');
+      expect(hiddenOrbitBtn!.onclick).toBeNull();
+      app.togglePlanetView();
+      expect(document.getElementById('orbit-view-actions')!.getAttribute('aria-hidden')).toBe('false');
+      (document.getElementById('orbit-show-ui-btn') as HTMLButtonElement).click();
+      expect(app.state.planetView).toBe(false);
+      app.openAccountModal('launcher');
+      expect(document.getElementById('ln-open-credits-btn')).toBeNull();
+      expect(document.getElementById('modal-root')?.textContent).not.toContain('VERA20K Credits & Contributors');
+      app.closeModal();
+      app.openCommandPalette();
+      const hiddenCmdBtns = [...document.querySelectorAll<HTMLButtonElement>('#cmd-list [data-cmd-pos]')];
+      expect(hiddenCmdBtns.some((b) => b.textContent?.includes('Orbital Credits Roll'))).toBe(false);
+      app.closeModal();
+
+      // Enable Credits UI to verify all wiring remains intact in code
+      app.setCreditsUiEnabled(true);
+      app.setTopSection('multiplayer', 'watch');
+
+      // 1. Empty Watch Live state embeds the Orbital Credits showcase & Replays shortcut inside the single empty panel box
+      const emptyPanel = document.getElementById('watch-empty-panel');
+      const creditsShowcase = document.getElementById('watch-credits-showcase');
+      expect(emptyPanel).not.toBeNull();
+      expect(emptyPanel!.classList.contains('floating-glass')).toBe(true);
+      expect(creditsShowcase).not.toBeNull();
+      expect(emptyPanel!.contains(creditsShowcase)).toBe(true);
+      expect(creditsShowcase!.classList.contains('floating-glass')).toBe(false);
+      expect(document.querySelectorAll('#main-stage .floating-glass').length).toBe(1);
       expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
       expect(document.getElementById('watch-open-replays-btn')).not.toBeNull();
       expect(document.getElementById('watch-header-credits-btn')).not.toBeNull();
+      assertNoDuplicateIds('empty watch live unified panel (connected)');
+
+      // Background renderAll() while staying on Watch Live keeps the current 6 spotlight cards steady,
+      // while clicking Refresh or leaving & returning to Watch Live draws a fresh random spotlight.
+      const readWatchSpotlight = () =>
+        Array.from(document.querySelectorAll('#watch-credits-showcase .grid > div > div:first-child')).map(
+          (el) => el.textContent?.trim() || ''
+        );
+      const spotlightBeforePoll = readWatchSpotlight();
+      expect(spotlightBeforePoll.length).toBe(6);
+      app.renderAll();
+      expect(readWatchSpotlight()).toEqual(spotlightBeforePoll);
+
+      let randSeed = 12345;
+      const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
+        randSeed = (Math.imul(1664525, randSeed) + 1013904223) >>> 0;
+        return randSeed / 0x100000000;
+      });
+      try {
+        document.getElementById('watch-empty-refresh')!.click();
+        const spotlightAfterRefresh = readWatchSpotlight();
+        expect(spotlightAfterRefresh.length).toBe(6);
+        expect(spotlightAfterRefresh).not.toEqual(spotlightBeforePoll);
+        // Controls stay wired after Refresh re-render
+        expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
+
+        app.setTopSection('replays', 'replays');
+        app.setTopSection('multiplayer', 'watch');
+        const spotlightAfterRevisit = readWatchSpotlight();
+        expect(spotlightAfterRevisit.length).toBe(6);
+        expect(spotlightAfterRevisit).not.toEqual(spotlightAfterRefresh);
+      } finally {
+        randomSpy.mockRestore();
+      }
+
+      // Signed-out empty Watch Live also keeps sign-in/guest actions and credits inside the single panel
+      app.state.online.connected = false;
+      app.setTopSection('multiplayer', 'watch');
+      const signedOutPanel = document.getElementById('watch-empty-panel');
+      expect(signedOutPanel).not.toBeNull();
+      expect(signedOutPanel!.contains(document.getElementById('watch-empty-signin'))).toBe(true);
+      expect(signedOutPanel!.contains(document.getElementById('watch-empty-guest'))).toBe(true);
+      expect(signedOutPanel!.contains(document.getElementById('watch-credits-showcase'))).toBe(true);
+      expect(document.querySelectorAll('#main-stage .floating-glass').length).toBe(1);
+      assertNoDuplicateIds('empty watch live unified panel (signed out)');
+      app.state.online.connected = true;
+      app.setTopSection('multiplayer', 'watch');
 
       document.getElementById('watch-open-credits-btn')!.click();
       expect(app.creditsRollController.isOpen()).toBe(true);
@@ -8734,6 +8815,7 @@ describe('Frontend regression suite', () => {
         } as any,
       ];
       app.setTopSection('multiplayer', 'watch');
+      expect(document.getElementById('watch-empty-panel')).toBeNull();
       expect(document.getElementById('watch-credits-showcase')).toBeNull();
       const headerCreditsBtn = document.getElementById('watch-header-credits-btn') as HTMLButtonElement | null;
       expect(headerCreditsBtn).not.toBeNull();
@@ -8741,6 +8823,7 @@ describe('Frontend regression suite', () => {
       expect(app.creditsRollController.isOpen()).toBe(true);
       app.closeCreditsRoll();
     } finally {
+      app.setCreditsUiEnabled(false);
       app.closeCreditsRoll();
       app.closeModal();
       if (app.state.planetView) app.togglePlanetView();

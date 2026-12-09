@@ -241,6 +241,7 @@ impl Simulation {
             && mission_ready_to_commence(
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.substrate.miners,
                 &self.interner,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
@@ -311,6 +312,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &mut self.interner,
@@ -427,12 +429,7 @@ fn fly_update_flight_motion(
         .and_then(|locomotor| locomotor.fly_runtime())
         .is_some_and(crate::sim::movement::fly_height::FlyRuntime::is_moving_now);
     if cell != entity.air_tracker_cell() && moving_now {
-        crate::sim::world::Simulation::aircraft_tracker_update_cell(
-            session,
-            substrate,
-            id,
-            cell,
-        );
+        crate::sim::world::Simulation::aircraft_tracker_update_cell(session, substrate, id, cell);
     }
     let entity = substrate.entities.get_mut(id).unwrap();
     let mission = entity.mission.effective();
@@ -658,6 +655,7 @@ fn fly_flight_step(
         && begin_fly_landing(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &mut substrate.call_follow_ups,
             interner,
             session,
@@ -936,6 +934,7 @@ fn fly_horizontal_step(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &mut StringInterner,
@@ -1195,6 +1194,7 @@ fn fly_horizontal_step(
         let _ = begin_fly_landing(
             occupancy,
             entities,
+            miners,
             call_follow_ups,
             &*interner,
             scenario_session,

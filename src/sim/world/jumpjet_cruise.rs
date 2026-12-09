@@ -482,6 +482,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         planning_start_actor(
             &self.sim.substrate.occupancy,
             &mut self.sim.substrate.entities,
+            &self.sim.substrate.miners,
             &self.sim.interner,
             &self.sim.session,
             &self.sim.houses,
@@ -595,7 +596,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             self.sim.object_placement_scope_depth(),
             &self.sim.substrate.occupancy,
             &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities, &self.sim.substrate.slave_managers,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.slave_managers,
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.session,

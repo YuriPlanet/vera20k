@@ -719,6 +719,7 @@ fn mission_unload(
     let _ = mission_queue_exact(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &mut sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -865,6 +866,7 @@ fn mission_factory_unload(
                 let _ = mission_queue_exact(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
+                    &mut sim.substrate.miners,
                     &sim.interner,
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),
@@ -970,6 +972,7 @@ fn mission_factory_unload(
             building_enter_idle_mode(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 sim.object_placement_scope.depth(),
                 sim.buildup_bypass,
@@ -1117,6 +1120,7 @@ pub(crate) fn queue_and_commence(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         terrain,
@@ -1296,6 +1300,7 @@ pub fn mission_guard(
                 let _ = mission_queue_exact(
                     &substrate.occupancy,
                     &mut substrate.entities,
+                    &mut substrate.miners,
                     interner,
                     houses,
                     map.resolved_terrain.as_ref(),
@@ -1408,6 +1413,7 @@ pub fn mission_guard_rate_tail(
             let _ = mission_queue_exact(
                 &substrate.occupancy,
                 &mut substrate.entities,
+                &mut substrate.miners,
                 interner,
                 houses,
                 map.resolved_terrain.as_ref(),
@@ -1546,6 +1552,7 @@ pub fn attack_prelude(
         planning_enter_idle(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             interner,
             session,
             houses,
@@ -1659,6 +1666,7 @@ pub fn attack_arm(
             planning_enter_idle(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,

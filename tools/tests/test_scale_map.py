@@ -86,6 +86,21 @@ class ScaleMapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_map(size, starts)
 
+    def test_sidebar_scene_places_four_superweapons_and_six_engineers(self):
+        ini = parse_ini(build_map(80, 2, sw_sidebar=True))
+        structures = [
+            value.split(',') for value in ini['Structures'].values()
+        ]
+        self.assertEqual(
+            [fields[1] for fields in structures],
+            ['GACSPH', 'GAWEAT', 'NAIRON', 'YAGNTC', 'GAPOWR', 'GAPOWR'],
+        )
+        self.assertEqual(len(ini['Infantry']), 6)
+        self.assertEqual(ini['Basic']['HomeCell'], '0')
+        self.assertEqual(ini['General']['Phobos'], 'yes')
+        self.assertEqual(ini['GlobalControls']['SuperWeaponSidebarKeysEnabled'], 'yes')
+        self.assertEqual(ini['AudioVisual']['SuperWeaponSidebar.AllowByDefault'], 'yes')
+
 
 if __name__ == '__main__':
     unittest.main()

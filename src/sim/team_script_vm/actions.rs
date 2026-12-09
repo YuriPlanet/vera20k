@@ -64,7 +64,6 @@ use crate::sim::movement::ground_pose::{object_get_coords, position_world_coord}
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
-
 use super::super_actions::ChronoshiftTarget;
 
 #[path = "actions/phobos_attack.rs"]
@@ -300,7 +299,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -333,7 +332,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -498,7 +497,7 @@ impl Simulation {
                     team_assign_mission_target(
                         self.playfield_bounds(),
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,
                         &self.interner,
@@ -555,7 +554,7 @@ impl Simulation {
                     team_assign_mission_target(
                         self.playfield_bounds(),
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,
                         &self.interner,
@@ -681,7 +680,7 @@ impl Simulation {
             14 => {
                 team_action_load_onto_transport(
                     &self.substrate.occupancy,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &self.substrate.miners,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -1894,7 +1893,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -1923,7 +1922,8 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
+                    &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1981,7 +1981,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -2114,7 +2114,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -2144,7 +2144,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -2220,7 +2220,7 @@ impl Simulation {
                         team_assign_mission_target(
                             self.playfield_bounds(),
                             &self.substrate.occupancy,
-                            &mut self.substrate.entities,
+                            &mut self.substrate.entities, &self.substrate.miners,
                             &mut self.substrate.call_follow_ups,
                             &self.substrate.voxel_anims,
                             &self.interner,
@@ -2340,7 +2340,7 @@ impl Simulation {
             }
             team_member_join_up(
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -2382,7 +2382,7 @@ impl Simulation {
                 {
                     team_member_queue_mission(
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &self.interner,
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
@@ -2409,7 +2409,7 @@ impl Simulation {
                     self.apply_call_follow_ups(rules, frame_effects);
                     team_member_queue_mission(
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &self.interner,
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
@@ -2461,7 +2461,7 @@ impl Simulation {
             self.substrate.team_member_clear_archive_target(member);
             team_member_queue_mission_id(
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &self.interner,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
@@ -2564,7 +2564,7 @@ pub(super) fn team_air_transports(
 /// changes no mission) after the walk's Enter order instead of before.
 fn team_action_load_onto_transport(
     occupancy: &OccupancyGrid,
-    entities: &mut EntityStore,
+    entities: &mut EntityStore, miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -2623,7 +2623,7 @@ fn team_action_load_onto_transport(
             }
             team_member_join_up(
                 occupancy,
-                entities,
+                entities, miners,
                 call_follow_ups,
                 voxel_anims,
                 interner,
@@ -2655,7 +2655,7 @@ fn team_action_load_onto_transport(
             if entity.mission.effective() != MissionId::from_known(MissionType::Enter) {
                 team_member_queue_mission(
                     occupancy,
-                    &mut *entities,
+                    &mut *entities, miners,
                     interner,
                     houses,
                     map.resolved_terrain.as_ref(),
@@ -2797,7 +2797,7 @@ impl Simulation {
             for (position, &member) in members.iter().enumerate() {
                 team_member_join_up(
                     &self.substrate.occupancy,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &self.substrate.miners,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -2874,7 +2874,7 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, frame_effects);
                 team_member_queue_mission(
                     &self.substrate.occupancy,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -2960,7 +2960,7 @@ impl Simulation {
                     self.apply_call_follow_ups(rules, frame_effects);
                     team_member_queue_mission(
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &self.interner,
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
@@ -3072,7 +3072,7 @@ impl Simulation {
         for (position, &member) in members.iter().enumerate() {
             team_member_join_up(
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -3225,7 +3225,7 @@ impl Simulation {
                     self.apply_call_follow_ups(rules, frame_effects);
                     team_member_queue_mission(
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &self.interner,
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
@@ -3238,7 +3238,7 @@ impl Simulation {
             } else if deployer && !unloading {
                 team_member_queue_mission(
                     &self.substrate.occupancy,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -3360,7 +3360,7 @@ impl Simulation {
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -3454,7 +3454,7 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
+            &mut self.substrate.entities, &self.substrate.miners,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -3483,7 +3483,7 @@ fn team_assign_gather_cell(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
-    entities: &mut EntityStore,
+    entities: &mut EntityStore, miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -3533,7 +3533,7 @@ fn team_assign_gather_cell(
     team_assign_mission_target(
         playfield_bounds,
         occupancy,
-        &mut *entities,
+        &mut *entities, miners,
         &mut *call_follow_ups,
         voxel_anims,
         interner,
@@ -3614,7 +3614,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -3783,7 +3783,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -3815,7 +3815,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -3861,7 +3861,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -3901,7 +3901,7 @@ impl Simulation {
                 team_assign_mission_target(
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &self.substrate.miners,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -3923,7 +3923,7 @@ impl Simulation {
                 team_assign_mission_target(
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &self.substrate.miners,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -4024,7 +4024,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -4059,7 +4059,7 @@ impl Simulation {
         team_assign_mission_target(
             self.playfield_bounds(),
             &self.substrate.occupancy,
-            &mut self.substrate.entities,
+            &mut self.substrate.entities, &self.substrate.miners,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -4139,7 +4139,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -4252,7 +4252,7 @@ impl Simulation {
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -4288,7 +4288,7 @@ impl Simulation {
         team_assign_mission_target(
             self.playfield_bounds(),
             &self.substrate.occupancy,
-            &mut self.substrate.entities,
+            &mut self.substrate.entities, &self.substrate.miners,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -4369,7 +4369,7 @@ impl Simulation {
                 team_assign_mission_target(
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &self.substrate.miners,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -4598,7 +4598,7 @@ impl Simulation {
                 if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
                     team_member_join_up(
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,
                         &self.interner,
@@ -4635,7 +4635,7 @@ impl Simulation {
                 if infiltrates {
                     team_member_queue_mission(
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &self.interner,
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
@@ -4689,7 +4689,7 @@ impl Simulation {
                     );
                     team_member_queue_mission(
                         &self.substrate.occupancy,
-                        &mut self.substrate.entities,
+                        &mut self.substrate.entities, &self.substrate.miners,
                         &self.interner,
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),

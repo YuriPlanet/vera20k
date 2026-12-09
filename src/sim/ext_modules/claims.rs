@@ -298,6 +298,7 @@ pub(crate) fn module_claims(
 fn write_claim(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -316,6 +317,7 @@ fn write_claim(
         crate::sim::mcv_deploy::yield_base_hunts(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             terrain,
@@ -333,6 +335,7 @@ fn write_claim(
 pub fn claim_for_test(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &mut Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -347,6 +350,7 @@ pub fn claim_for_test(
     let status = write_claim(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -523,6 +527,7 @@ impl Host<'_, '_> {
         let status = write_claim(
             &self.sim.substrate.occupancy,
             &mut self.sim.substrate.entities,
+            &self.sim.substrate.miners,
             &self.sim.interner,
             &self.sim.houses,
             self.sim.map.resolved_terrain.as_ref(),

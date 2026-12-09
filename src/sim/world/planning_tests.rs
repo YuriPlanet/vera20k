@@ -1379,6 +1379,7 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
     assert!(!apply_planning_record(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1433,6 +1434,7 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
     assert!(!apply_planning_record(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1644,6 +1646,7 @@ fn cell_attack_and_area_guard_tails_are_terminal_for_append() {
         assert!(!apply_planning_record(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -2016,6 +2019,7 @@ fn overlapping_connect_consumption_preserves_occurrences_and_loop_first_record()
             assert!(planning_start_actor(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+            &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,

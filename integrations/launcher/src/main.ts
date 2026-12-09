@@ -123,9 +123,12 @@ import {
   type QuickMatchPoolItem,
 } from './features/liveHudAndQm';
 import {
+  CREDITS_UI_ENABLED,
   createCreditsRollController,
+  pickWatchLiveCreditsSpotlight,
   renderWatchLiveCreditsShowcaseHtml,
 } from './features/creditsRoll';
+import type { ContributorCredit } from './features/creditsData';
 import {
   buildDropOverlayModel,
   classifyDroppedPaths,
@@ -2394,6 +2397,15 @@ const creditsRollController = createCreditsRollController({
     syncOrbitViewActionsVisibility();
   },
 });
+
+let creditsUiEnabled = CREDITS_UI_ENABLED;
+
+function setCreditsUiEnabled(enabled: boolean): void {
+  creditsUiEnabled = enabled;
+  if (!enabled) {
+    watchLiveCreditsSpotlight = null;
+  }
+}
 
 function syncOrbitViewActionsVisibility(): void {
   const el = document.getElementById('orbit-view-actions');
@@ -10571,10 +10583,17 @@ function renderChrome(): void {
   }
   const orbitCreditsBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
   if (orbitCreditsBtn) {
-    orbitCreditsBtn.innerHTML = `<span aria-hidden="true">▶</span><span>${esc(
-      L('Roll Credits', '播放制作人员名单', 'Abspann starten', 'เล่นเครดิต', 'Chạy Danh Sách Đóng Góp')
-    )}</span>`;
-    orbitCreditsBtn.onclick = () => openCreditsRoll();
+    orbitCreditsBtn.classList.toggle('hidden', !creditsUiEnabled);
+    orbitCreditsBtn.classList.toggle('inline-flex', creditsUiEnabled);
+    if (creditsUiEnabled) {
+      orbitCreditsBtn.innerHTML = `<span aria-hidden="true">▶</span><span>${esc(
+        L('Roll Credits', '播放制作人员名单', 'Abspann starten', 'เล่นเครดิต', 'Chạy Danh Sách Đóng Góp')
+      )}</span>`;
+      orbitCreditsBtn.onclick = () => openCreditsRoll();
+    } else {
+      orbitCreditsBtn.innerHTML = '';
+      orbitCreditsBtn.onclick = null;
+    }
   }
   const orbitShowUiBtn = document.getElementById('orbit-show-ui-btn') as HTMLButtonElement | null;
   if (orbitShowUiBtn) {
@@ -13149,6 +13168,8 @@ function renderQuickMatch(stage: HTMLElement): void {
   });
 }
 
+let watchLiveCreditsSpotlight: ContributorCredit[] | null = null;
+
 function renderWatchLive(stage: HTMLElement): void {
   const t = tr().watch;
   const ou = tr().onlineUi;
@@ -13156,61 +13177,82 @@ function renderWatchLive(stage: HTMLElement): void {
     ? state.online.liveMatches.map((m) => mapLiveMatchToRoom(m, 'watch'))
     : state.rooms.filter((r) => r.status === 'watch');
   const watchPreviewIdx = buildCurrentMapPreviewIndex();
+  if (creditsUiEnabled && liveRooms.length === 0) {
+    if (!watchLiveCreditsSpotlight) {
+      watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
+    }
+  } else {
+    watchLiveCreditsSpotlight = null;
+  }
 
   setHtmlPreservingImages(
     stage,
     `
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-      <div class="flex items-center gap-2">
-        <button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
-          <span aria-hidden="true">▶</span>
-          <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
-        </button>
-        ${
-          isLiveOnline()
-            ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
-               <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
-            : ''
-        }
-      </div>
+      ${
+        creditsUiEnabled || isLiveOnline()
+          ? `<div class="flex items-center gap-2">
+              ${
+                creditsUiEnabled
+                  ? `<button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
+                      <span aria-hidden="true">▶</span>
+                      <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
+                    </button>`
+                  : ''
+              }
+              ${
+                isLiveOnline()
+                  ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
+                     <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                  : ''
+              }
+            </div>`
+          : ''
+      }
     </div>
     ${
       liveRooms.length === 0
-        ? `<div class="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
-            <div class="floating-glass rounded-[4px] p-6 sm:p-7 flex flex-col items-center justify-center text-center gap-3.5">
-              <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
-              <p class="text-xs text-[#92b8e2] max-w-md">
-                ${esc(
-                  !state.online.connected && isLiveOnline()
-                    ? L(
-                        'Sign in with a VERA 20 000 Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
-                        '请先登录 VERA 20 000 Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
-                        'Melde dich mit einem Konto für VERA 20 000 Online an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
-                      ,
-                        'ลงชื่อเข้าใช้บัญชี VERA 20 000 Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
-                        'Đăng nhập tài khoản VERA 20 000 Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
-                      )
-                    : L(
-                        'Whenever a watchable multiplayer match is running on VERA 20 000 Online, it will appear here with one-click VERA20k relay spectating.',
-                        '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
-                        'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA 20 000 Online läuft, erscheint es hier zum direkten Zuschauen.'
-                      ,
-                        'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
-                        'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA 20 000 Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
-                      )
-                )}
-              </p>
-              <div class="flex items-center gap-2">
-                ${
-                  !state.online.connected && isLiveOnline()
-                    ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
-                       <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
-                    : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
-                }
+        ? `<div class="flex-1 min-h-0 overflow-y-auto pr-1">
+            <div id="watch-empty-panel" class="floating-glass rounded-[4px] overflow-hidden">
+              <div class="p-6 sm:p-7 flex flex-col items-center justify-center text-center gap-3.5">
+                <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
+                <p class="text-xs text-[#92b8e2] max-w-md">
+                  ${esc(
+                    !state.online.connected && isLiveOnline()
+                      ? L(
+                          'Sign in with a VERA 20 000 Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
+                          '请先登录 VERA 20 000 Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
+                          'Melde dich mit einem Konto für VERA 20 000 Online an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
+                        ,
+                          'ลงชื่อเข้าใช้บัญชี VERA 20 000 Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
+                          'Đăng nhập tài khoản VERA 20 000 Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
+                        )
+                      : L(
+                          'Whenever a watchable multiplayer match is running on VERA 20 000 Online, it will appear here with one-click VERA20k relay spectating.',
+                          '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
+                          'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA 20 000 Online läuft, erscheint es hier zum direkten Zuschauen.'
+                        ,
+                          'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
+                          'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA 20 000 Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
+                        )
+                  )}
+                </p>
+                <div class="flex flex-wrap items-center justify-center gap-2">
+                  ${
+                    !state.online.connected && isLiveOnline()
+                      ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
+                         <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
+                      : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                  }
+                </div>
               </div>
+              ${
+                creditsUiEnabled
+                  ? renderWatchLiveCreditsShowcaseHtml(state.lang, { spotlight: watchLiveCreditsSpotlight ?? undefined })
+                  : ''
+              }
             </div>
-            ${renderWatchLiveCreditsShowcaseHtml(state.lang)}
           </div>`
         : `<div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 overflow-y-auto flex-1 min-h-0 lg:max-h-[860px] pr-1 content-start">
             ${liveRooms
@@ -13313,6 +13355,10 @@ function renderWatchLive(stage: HTMLElement): void {
     void performSignIn({ mode: 'guest', nickname: state.user.name });
   });
   const doRefresh = () => {
+    if (creditsUiEnabled && liveRooms.length === 0) {
+      watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
+      renderWatchLive(stage);
+    }
     if (state.online.connected) {
       if (!state.online.catalog) {
         state.online.catalogLastFailedMs = 0;
@@ -20778,9 +20824,11 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
           showToast(String(err), 'warning');
         }
       },
-      onOpenCredits: () => {
-        openCreditsRoll();
-      },
+      onOpenCredits: creditsUiEnabled
+        ? () => {
+            openCreditsRoll();
+          }
+        : undefined,
       onAfterSave: () => {
         if (!state.engine.ra2Dir) {
           state.engine.ra2Valid = false;
@@ -21072,17 +21120,21 @@ function openCommandPalette(): void {
       hint: L('Visual', '视图', 'Ansicht', 'มุมมอง', 'Hiển thị'),
       fn: () => { closeModal(); togglePlanetView(); },
     },
-    {
-      label: L(
-        'Watch VERA20K Orbital Credits Roll',
-        '观看 VERA20K 轨道制作人员滚动名单',
-        'VERA20K Orbitalen Abspann ansehen',
-        'ชมเครดิตผู้พัฒนา VERA20K เหนือวงโคจร',
-        'Xem Danh Sách Đóng Góp Quỹ Đạo VERA20K'
-      ),
-      hint: L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'),
-      fn: () => { openCreditsRoll(); },
-    },
+    ...(creditsUiEnabled
+      ? [
+          {
+            label: L(
+              'Watch VERA20K Orbital Credits Roll',
+              '观看 VERA20K 轨道制作人员滚动名单',
+              'VERA20K Orbitalen Abspann ansehen',
+              'ชมเครดิตผู้พัฒนา VERA20K เหนือวงโคจร',
+              'Xem Danh Sách Đóng Góp Quỹ Đạo VERA20K'
+            ),
+            hint: L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'),
+            fn: () => { openCreditsRoll(); },
+          },
+        ]
+      : []),
     {
       label: L(
         'Cycle Language (中文 / EN / DE / ไทย / VI)',
@@ -21310,6 +21362,9 @@ function renderAll(): void {
   }
   if (state.subTab !== 'quickmatch') {
     cleanupQuickMatchObservers();
+  }
+  if (state.subTab !== 'watch') {
+    watchLiveCreditsSpotlight = null;
   }
   renderChrome();
   const stage = document.getElementById('main-stage')!;
@@ -22050,6 +22105,7 @@ export const __test = {
   creditsRollController,
   openCreditsRoll,
   closeCreditsRoll,
+  setCreditsUiEnabled,
   stopQuickMatchSearchTimer,
   cleanupQuickMatchObservers,
   renderLiveActivityHud,

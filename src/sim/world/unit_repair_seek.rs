@@ -146,6 +146,7 @@ pub(crate) fn unit_mission_repair(
             let _ = mission_queue_exact(
                 &substrate.occupancy,
                 &mut substrate.entities,
+                &mut substrate.miners,
                 interner,
                 houses,
                 terrain,
@@ -264,6 +265,7 @@ pub(crate) fn unit_ai_seek_repair(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         map.resolved_terrain.as_ref(),

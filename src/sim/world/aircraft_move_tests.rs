@@ -479,6 +479,7 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
     mission_host_promote(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -502,6 +503,7 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
     mission_host_promote(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
