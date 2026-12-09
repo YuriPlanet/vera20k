@@ -43,8 +43,99 @@ import {
 /** Chart window: the ring keeps the last N samples. */
 const CHART_WINDOW = 240;
 
-/** The four views the header tabs pick between. */
-type AppView = "wall" | "detail" | "report" | "logs";
+/** The header tabs pick between the data walls and the live whole-map picture. */
+type AppView = "wall" | "detail" | "report" | "logs" | "screen";
+
+/** Live whole-map picture frames: "VMAP" + full size + tile rect + RGBA.
+ *  The engine sends one tile per binary WebSocket frame; the canvas keeps the
+ *  full picture's intrinsic size and CSS scales it into the stage. */
+const SCREEN_MAGIC = 0x50414d56;
+const SCREEN_HEADER_BYTES = 28;
+/** Transport-only subscription requests. They never reach the match state. */
+const SCREEN_ON = "vera-screen.on";
+const SCREEN_OFF = "vera-screen.off";
+
+/** Live game audio blocks: "AMAG" + sample rate + channels + frames +
+ *  sequence + PCM16LE. Small (40 ms ≈ 7.7 KB), so the listener hears the
+ *  match without waiting behind a multi-megabyte picture frame. */
+const AUDIO_MAGIC = 0x47414d41;
+const AUDIO_HEADER_BYTES = 16;
+const AUDIO_ON = "vera-audio.on";
+const AUDIO_OFF = "vera-audio.off";
+/** Release a match a dashboard launch holds at its first frame. A match that
+ *  is not held ignores it, so the button that sends it is also the plain
+ *  "record" button. */
+const MATCH_START = "vera-match.start";
+/** The same pause the game's own menu takes; the stream keeps flowing. */
+const MATCH_PAUSE = "vera-match.pause";
+const MATCH_RESUME = "vera-match.resume";
+/** Leave the match through the outcome the game's own Abort box confirms to. */
+const MATCH_END = "vera-match.end";
+/** Playback lead over the audio clock. Absorbs a block that arrives late
+ *  without letting sound drift away from the picture. */
+const AUDIO_LEAD_SECONDS = 0.12;
+/** Default and ceiling of the live-audio gain. */
+const AUDIO_DEFAULT_VOLUME = 0.8;
+let screenCtx: CanvasRenderingContext2D | null = null;
+/** Tiles land in an offscreen buffer; the visible canvas is composited from
+ *  it at most once per animation frame (60 Hz), so a map scan never shows a
+ *  half-updated, row-by-row picture. */
+let screenBack: HTMLCanvasElement | null = null;
+let screenBackCtx: CanvasRenderingContext2D | null = null;
+let screenDirty = false;
+let screenFullW = 0;
+let screenFullH = 0;
+let screenTiles = 0;
+let screenTilesHz = 0;
+let screenSubscribed = false;
+/** Repeats the idempotent subscription while the view is open. */
+let screenSubscribeTimer: number | null = null;
+
+/** Live audio. The context is created on the click that opens the view, which
+ *  is the user gesture browsers require before sound may start. */
+let audioCtx: AudioContext | null = null;
+/** Splits the mix before the volume control, so a recording keeps the level
+ *  the engine produced even when the viewer has turned the speakers down. */
+let audioMaster: GainNode | null = null;
+let audioGain: GainNode | null = null;
+/** Recording taps the same mix the speakers get, so a capture carries exactly
+ *  what the viewer heard. */
+let audioCapture: MediaStreamAudioDestinationNode | null = null;
+/** Where the next block starts on the audio clock. */
+let audioCursor = 0;
+let audioSubscribed = false;
+/** Repeats the idempotent audio subscription while the view is open. */
+let audioSubscribeTimer: number | null = null;
+let audioLevel = AUDIO_DEFAULT_VOLUME;
+
+/** One whole match, recorded from the visible canvas plus the live mix. */
+let recorder: MediaRecorder | null = null;
+/** Where the recorder's chunks go. A match is minutes long and 12 Mbit/s
+ *  video is about 90 MB a minute, so the file goes to disk as it plays and
+ *  only a browser without the File System Access API keeps it in memory. */
+let recordSink: RecordSink | null = null;
+/** The sink an arm click opened, waiting for the match's first frame. */
+let armedSink: RecordSink | null = null;
+let recordStartedAt = 0;
+let recordTimer: number | null = null;
+/** When this page last asked for the start, so a snapshot published before
+ *  the request cannot re-arm the button and undo the click. */
+let startRequestedAt = 0;
+/** The same window for the pause button: the label flips on the click and
+ *  only then on the snapshot, which is what the engine actually accepted. */
+let pauseRequestedAt = 0;
+let pauseShown = false;
+/** When the end button's first press armed it; `0` when it is not armed.
+ *  Ending a match is the one irreversible thing on this bar, so it takes two
+ *  presses inside the same short window. */
+let endArmedAt = 0;
+/** The engine reports a loaded-but-waiting match; the bar says so instead of
+ *  leaving a still picture with no explanation. */
+let matchHeld = false;
+/** Whether a match is on screen at all. The engine's retained runtime keeps
+ *  the session readable after the score page, so `live` is what tells the bar
+ *  the match is over; `null` until a session is seen. */
+let matchLive: boolean | null = null;
 
 let map3d: Map3D | null = null;
 /** Latest snapshot, kept so a language switch can re-render every panel. */
@@ -220,6 +311,35 @@ function updateHeader(snapshot: TelemetrySnapshot): void {
   document.getElementById("mapsize")!.textContent =
     `${snapshot.map_width}x${snapshot.map_height}`;
   const session = snapshot.session;
+  const wasHeld = matchHeld;
+  matchHeld = session?.held === true;
+  matchLive = session ? session.live === true : null;
+  // A match that is gone takes its file with it: the recording is one match,
+  // and the score page or the shell is not part of it. `live` is the engine's
+  // own answer — the map name outlives the match in its retained runtime.
+  if (session?.live !== true && recorder) {
+    stopRecording();
+  }
+  if (session?.live !== true) endArmedAt = 0;
+  if (wasHeld && !matchHeld && recordArmed) {
+    // The held match just started, so this frame is the match's first: open
+    // the file here rather than minutes earlier on a frozen picture. The file
+    // itself was picked on the arm click, which is the only place a browser
+    // lets the page open a picker.
+    recordArmed = false;
+    const sink = armedSink ?? memorySink();
+    armedSink = null;
+    startRecording(sink);
+  }
+  updateStartButton(session ? session.held : null);
+  updatePauseButton(session ? session.held : null, session ? session.paused : null);
+  updateEndButton(session?.live === true);
+  updateRecordUi();
+  // The file follows the match: a paused world — this console's pause, the
+  // game's own menu, a network hold — is one still frame, and the recording
+  // has nothing to show until it runs again.
+  followMatchPause(session?.world_paused === true);
+  updateScreenMeta();
   const meta = document.getElementById("session-meta");
   if (meta) meta.hidden = session === null;
   const reading = document.getElementById("session");
@@ -2506,6 +2626,652 @@ function renderDetail(snapshot: TelemetrySnapshot): void {
 }
 
 
+// ------------------------------------------------- live whole-map picture
+
+/** The picture stream is opt-in per socket. Entering the view subscribes;
+ *  leaving, disconnecting or closing the page unsubscribes, so the engine
+ *  stops its extra render pass as soon as nobody is watching. */
+function setScreenSubscription(on: boolean): void {
+  if (screenSubscribed === on) return;
+  screenSubscribed = on;
+  if (screenSubscribeTimer !== null) {
+    window.clearInterval(screenSubscribeTimer);
+    screenSubscribeTimer = null;
+  }
+  if (on) {
+    // Inside the click that opened the view, so the browser may start audio.
+    ensureAudio();
+    setAudioSubscription(true);
+    if (socket?.readyState === WebSocket.OPEN) socket.send(SCREEN_ON);
+    // The first control frame can be lost in the upgrade/handshake read race:
+    // the server keeps no subscription state beyond the live socket and never
+    // acknowledges it. Repeating the idempotent "on" once a second makes the
+    // view self-healing, and also re-arms the subscription after a reconnect.
+    // One frame a second is far below the server's control-frame limit.
+    screenSubscribeTimer = window.setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(SCREEN_ON);
+    }, 1000);
+    // A fresh view may be attached to a match that is still held at tick zero.
+    updateStartButton(matchHeld);
+    updatePauseButton(matchHeld, lastSnapshot?.session?.paused ?? null);
+    updateEndButton(lastSnapshot?.session?.live === true);
+  } else {
+    // A capture needs both live streams; leaving the view would record a frozen
+    // canvas and a silent track, so finish and save the file here.
+    if (recordArmed) {
+      recordArmed = false;
+      armedSink?.discard();
+      armedSink = null;
+      updateRecordUi();
+    }
+    if (recorder) stopRecording();
+    setAudioSubscription(false);
+    if (socket?.readyState === WebSocket.OPEN) socket.send(SCREEN_OFF);
+    resetScreenPicture();
+  }
+}
+
+function resetScreenPicture(): void {
+  screenCtx = null;
+  screenFullW = 0;
+  screenFullH = 0;
+  screenTiles = 0;
+  screenTilesHz = 0;
+  screenDirty = false;
+  if (screenBack && screenBackCtx) {
+    screenBackCtx.fillStyle = "#000";
+    screenBackCtx.fillRect(0, 0, screenBack.width, screenBack.height);
+  }
+  const empty = document.getElementById("screen-empty");
+  if (empty) empty.hidden = false;
+  const meta = document.getElementById("screen-meta");
+  if (meta) meta.textContent = t("screen.waiting");
+}
+
+// ------------------------------------------------------- live game audio
+
+/** Open (or resume) the audio context. Reached from the click that opens the
+ *  view, which is the gesture browsers require before sound may start. */
+function ensureAudio(): AudioContext {
+  if (!audioCtx) {
+    audioCtx = new AudioContext();
+    audioMaster = audioCtx.createGain();
+    audioMaster.gain.value = 1;
+    audioGain = audioCtx.createGain();
+    audioGain.gain.value = audioLevel;
+    audioMaster.connect(audioGain);
+    audioGain.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === "suspended") void audioCtx.resume();
+  return audioCtx;
+}
+
+/** Audio follows the picture view: the engine only mixes for a listener that
+ *  asked. The idempotent request repeats once a second for the same reason the
+ *  picture subscription does — the first control frame can be lost in the
+ *  upgrade read race. */
+function setAudioSubscription(on: boolean): void {
+  if (audioSubscribed === on) return;
+  audioSubscribed = on;
+  if (audioSubscribeTimer !== null) {
+    window.clearInterval(audioSubscribeTimer);
+    audioSubscribeTimer = null;
+  }
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  if (on) {
+    socket.send(AUDIO_ON);
+    audioSubscribeTimer = window.setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(AUDIO_ON);
+    }, 1000);
+  } else {
+    socket.send(AUDIO_OFF);
+    audioCursor = 0;
+  }
+}
+
+function setAudioLevel(level: number): void {
+  audioLevel = Math.min(1, Math.max(0, level));
+  if (audioGain) audioGain.gain.value = audioLevel;
+}
+
+/** One `AMAG` block. Blocks are scheduled back to back on the audio clock; a
+ *  late block restarts the cursor just ahead of now, which leaves a gap rather
+ *  than drifting the sound away from the picture. */
+function queueAudioBlock(bytes: ArrayBuffer): void {
+  if (bytes.byteLength <= AUDIO_HEADER_BYTES) return;
+  const view = new DataView(bytes);
+  if (view.getUint32(0, true) !== AUDIO_MAGIC) return;
+  const rate = view.getUint32(4, true);
+  const channels = view.getUint16(8, true);
+  const frames = view.getUint16(10, true);
+  if (rate < 8000 || rate > 192000 || channels < 1 || channels > 2 || frames === 0) return;
+  if (AUDIO_HEADER_BYTES + frames * channels * 2 > bytes.byteLength) return;
+  const ctx = ensureAudio();
+  const pcm = new Int16Array(bytes, AUDIO_HEADER_BYTES, frames * channels);
+  const buffer = ctx.createBuffer(channels, frames, rate);
+  for (let channel = 0; channel < channels; channel += 1) {
+    const data = buffer.getChannelData(channel);
+    for (let frame = 0; frame < frames; frame += 1) {
+      data[frame] = pcm[frame * channels + channel] / 32768;
+    }
+  }
+  if (!audioMaster) return;
+  const node = ctx.createBufferSource();
+  node.buffer = buffer;
+  node.connect(audioMaster);
+  const now = ctx.currentTime;
+  if (audioCursor < now + 0.01) audioCursor = now + AUDIO_LEAD_SECONDS;
+  node.start(audioCursor);
+  audioCursor += frames / rate;
+}
+
+// ------------------------------------------------------ whole-match capture
+
+function recordButton(): HTMLButtonElement | null {
+  return document.getElementById("screen-record") as HTMLButtonElement | null;
+}
+
+/** The container the browser will actually write. VP9 first, then VP8, then
+ *  whatever the implementation prefers. */
+function recordMimeType(): string {
+  const candidates = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+  ];
+  for (const candidate of candidates) {
+    if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+  }
+  return "";
+}
+
+/** Where a running recording's chunks go. */
+interface RecordSink {
+  /** `true` when the browser writes straight to a file the operator picked. */
+  readonly toDisk: boolean;
+  /** Bytes handed to the sink so far. */
+  readonly bytes: number;
+  write(chunk: Blob): void;
+  /** Finish the file; resolves once every queued chunk has landed. The
+   *  container type is the recorder's, which is gone by the time `stop`
+   *  returns, so the caller passes the copy it took. */
+  finish(mimeType: string): Promise<void>;
+  /** Give up without producing a file (an arm the operator cancelled). */
+  discard(): void;
+}
+
+/** A browser without the File System Access API can only keep the file in
+ *  memory, and a long match would end in an out-of-memory tab. Cap the
+ *  fallback: at 12 Mbit/s this is about five and a half minutes of match. */
+const RECORD_MEMORY_LIMIT = 512 * 1024 * 1024;
+
+export interface FileWritable {
+  write(data: Blob): Promise<void>;
+  close(): Promise<void>;
+  abort?(): Promise<void>;
+}
+
+/** The shape of what Chromium's picker returns, declared here so the page
+ *  compiles against any TypeScript lib and any browser. */
+interface SaveFilePicker {
+  (options: {
+    suggestedName?: string;
+    types?: { description: string; accept: Record<string, string[]> }[];
+  }): Promise<{ createWritable(): Promise<FileWritable> }>;
+}
+
+function recordFileName(startedAt: number): string {
+  const stamp = new Date(startedAt || Date.now())
+    .toISOString()
+    .replace(/[:.]/g, "-")
+    .slice(0, 19);
+  return `vera-spectate-${stamp}.webm`;
+}
+
+/** The whole file, in the tab's memory. Used when the browser has no file
+ *  picker; stops the recording at the cap instead of letting the tab die. */
+function memorySink(): RecordSink {
+  const chunks: BlobPart[] = [];
+  let bytes = 0;
+  let over = false;
+  return {
+    toDisk: false,
+    get bytes() {
+      return bytes;
+    },
+    write(chunk: Blob) {
+      if (over) return;
+      chunks.push(chunk);
+      bytes += chunk.size;
+      if (bytes >= RECORD_MEMORY_LIMIT) {
+        over = true;
+        recordNotice = t("screen.capped");
+        console.warn("vera dashboard: recording hit the in-memory cap");
+        stopRecording();
+      }
+    },
+    async finish(mimeType: string) {
+      if (chunks.length > 0) saveRecording(new Blob(chunks, { type: mimeType }));
+    },
+    discard() {
+      chunks.length = 0;
+    },
+  };
+}
+
+/** Ask for a file and stream into it; falls back to memory when the browser
+ *  has no picker, and reports a cancelled picker so the click does nothing
+ *  instead of silently starting a recording somewhere else. Must be called
+ *  from a click: browsers refuse a picker without a user gesture. */
+async function chooseRecordSink(): Promise<
+  { kind: "disk"; sink: RecordSink } | { kind: "memory"; sink: RecordSink } | { kind: "cancelled" }
+> {
+  const picker = (window as unknown as { showSaveFilePicker?: SaveFilePicker })
+    .showSaveFilePicker;
+  if (typeof picker !== "function") {
+    recordNotice = t("screen.memory");
+    return { kind: "memory", sink: memorySink() };
+  }
+  let writable: FileWritable;
+  try {
+    const handle = await picker.call(window, {
+      suggestedName: recordFileName(Date.now()),
+      types: [{ description: "WebM video", accept: { "video/webm": [".webm"] } }],
+    });
+    writable = await handle.createWritable();
+  } catch (error) {
+    // A cancelled picker is the operator's decision; anything else (a denied
+    // permission, a full disk) still leaves the match recordable in memory.
+    if ((error as DOMException | undefined)?.name === "AbortError") {
+      return { kind: "cancelled" };
+    }
+    recordNotice = t("screen.memory");
+    return { kind: "memory", sink: memorySink() };
+  }
+  let bytes = 0;
+  // One write at a time, in recorder order: the file is a stream, not a set.
+  let chain: Promise<void> = Promise.resolve();
+  return {
+    kind: "disk",
+    sink: {
+      toDisk: true,
+      get bytes() {
+        return bytes;
+      },
+      write(chunk: Blob) {
+        bytes += chunk.size;
+        chain = chain.then(() => writable.write(chunk)).catch((error: unknown) => {
+          console.warn("vera dashboard: writing the recording failed", error);
+        });
+      },
+      finish(mimeType: string) {
+        void mimeType;
+        return chain.then(() => writable.close()).catch((error: unknown) => {
+          console.warn("vera dashboard: closing the recording failed", error);
+        });
+      },
+      discard() {
+        chain = chain.then(() => writable.abort?.()).catch(() => {});
+      },
+    },
+  };
+}
+
+/** Record the match the way it is being watched: the composited canvas plus
+ *  the same mix the speakers get, so the file needs no post-processing. */
+function startRecording(sink: RecordSink): void {
+  if (recorder) return;
+  const canvas = document.getElementById("screen-canvas") as HTMLCanvasElement | null;
+  if (!canvas || typeof canvas.captureStream !== "function") {
+    sink.discard();
+    return;
+  }
+  const ctx = ensureAudio();
+  if (!audioCapture) {
+    audioCapture = ctx.createMediaStreamDestination();
+    // Before the volume control: muting the speakers must not mute the file.
+    if (audioMaster) audioMaster.connect(audioCapture);
+  }
+  const stream = canvas.captureStream(30);
+  for (const track of audioCapture.stream.getAudioTracks()) stream.addTrack(track);
+  const mimeType = recordMimeType();
+  try {
+    recorder = new MediaRecorder(stream, {
+      ...(mimeType ? { mimeType } : {}),
+      videoBitsPerSecond: 12_000_000,
+      audioBitsPerSecond: 128_000,
+    });
+  } catch {
+    recorder = null;
+    sink.discard();
+    return;
+  }
+  recordSink = sink;
+  recordNotice = "";
+  recordPausedMs = 0;
+  recordPausedAt = 0;
+  recorder.ondataavailable = (event: BlobEvent) => {
+    if (event.data.size > 0) recordSink?.write(event.data);
+  };
+  recorder.onstop = () => {
+    const finished = recordSink;
+    const type = recorder?.mimeType || "video/webm";
+    recordSink = null;
+    recorder = null;
+    updateRecordUi();
+    void finished?.finish(type);
+  };
+  // A timeslice keeps each chunk small, so the file grows as the match plays
+  // instead of the whole recording arriving at the end.
+  recorder.start(2000);
+  recordStartedAt = Date.now();
+  if (recordTimer !== null) window.clearInterval(recordTimer);
+  recordTimer = window.setInterval(updateRecordUi, 1000);
+  updateRecordUi();
+}
+
+/** A record request made while the match is still held. The file has to open
+ *  on the match's first frame, so the recorder waits for the start instead of
+ *  filming a frozen picture. */
+let recordArmed = false;
+
+/** Why the current file is smaller than asked for, shown on the button. */
+let recordNotice = "";
+
+/** Time the file has spent paused with the match, so its clock counts the
+ *  match's own time rather than the wall clock. */
+let recordPausedMs = 0;
+/** When the file was paused, `0` while it is not. */
+let recordPausedAt = 0;
+
+/** Couple the file to the match's own pause: a paused match is a frozen
+ *  picture, and filming it would spend minutes of bitrate on one still frame.
+ *  The container simply skips the span, so the file's timeline is the match's
+ *  timeline. */
+function followMatchPause(paused: boolean): void {
+  if (!recorder) return;
+  if (paused && recorder.state === "recording") {
+    recorder.pause();
+    recordPausedAt = Date.now();
+    updateRecordUi();
+    return;
+  }
+  if (!paused && recorder.state === "paused") {
+    if (recordPausedAt !== 0) recordPausedMs += Date.now() - recordPausedAt;
+    recordPausedAt = 0;
+    recorder.resume();
+    updateRecordUi();
+  }
+}
+
+function stopRecording(): void {
+  if (recorder && recorder.state !== "inactive") recorder.stop();
+}
+
+/** One button, three states: idle, armed (waiting for a held match), and
+ *  recording. Pressing it while armed cancels; pressing it while held picks
+ *  the file now and arms it, so the match's start opens that file. */
+async function toggleRecording(): Promise<void> {
+  if (recordArmed) {
+    recordArmed = false;
+    armedSink?.discard();
+    armedSink = null;
+    updateRecordUi();
+    return;
+  }
+  if (recorder) {
+    stopRecording();
+    return;
+  }
+  const choice = await chooseRecordSink();
+  if (choice.kind === "cancelled") return;
+  if (matchHeld) {
+    recordArmed = true;
+    armedSink = choice.sink;
+    updateRecordUi();
+    return;
+  }
+  startRecording(choice.sink);
+}
+
+/** Ask the engine to release its pre-match hold. Recording is a separate
+ *  button on purpose: a file that starts with the match is one click, and so
+ *  is a file that starts mid-match, without a combined action deciding for
+ *  the operator. A match that is already running ignores the request and
+ *  this is simply a no-op. */
+function startMatch(): void {
+  startRequestedAt = Date.now();
+  // An armed request opens the file on this click, before the engine is even
+  // asked: no snapshot round trip stands between frame zero and the file.
+  if (recordArmed && !recorder) {
+    recordArmed = false;
+    const sink = armedSink ?? memorySink();
+    armedSink = null;
+    startRecording(sink);
+  }
+  if (socket?.readyState === WebSocket.OPEN) socket.send(MATCH_START);
+  updateStartButton(matchHeld);
+}
+
+/** The start button follows the engine's own hold flag, so it appears
+ *  exactly while a match is loaded and waiting and disappears the moment the
+ *  world runs — including matches started from the game's own menu. */
+function updateStartButton(held: boolean | null): void {
+  const button = document.getElementById("screen-start") as HTMLButtonElement | null;
+  if (!button) return;
+  const pending = Date.now() - startRequestedAt < 2000;
+  // `null` is no session at all: nothing is loaded, so there is nothing to
+  // start — the score page and the shell must not offer it either.
+  button.hidden = held !== true || pending;
+}
+
+/** Ask the engine to pause the running match and repaint once so the frozen
+ *  frame is the one the stream carries. The engine reports the result in the
+ *  next snapshot, and the button follows that rather than the click: a request
+ *  can land while the match is still held and be dropped. */
+function togglePause(paused: boolean): void {
+  if (socket?.readyState !== WebSocket.OPEN) return;
+  socket.send(paused ? MATCH_RESUME : MATCH_PAUSE);
+  pauseRequestedAt = Date.now();
+  pauseShown = !paused;
+  updatePauseButton(matchHeld, !paused);
+}
+
+/** The pause button follows the snapshot's own `paused`, with a short window
+ *  after a click in which the click wins, so the label flips on the press
+ *  instead of up to a second later. */
+function updatePauseButton(held: boolean | null, paused: boolean | null): void {
+  const button = document.getElementById("screen-pause") as HTMLButtonElement | null;
+  if (!button) return;
+  const pending = Date.now() - pauseRequestedAt < 1500;
+  const shown = pending ? pauseShown : paused === true;
+  // Pausing needs a match that is running: a held match has no world to stop
+  // and a score page has none left.
+  button.hidden = held !== false || matchLive !== true;
+  button.classList.toggle("paused", shown);
+  button.textContent = shown ? t("screen.resume") : t("screen.pause");
+}
+
+/** The end button exists only while a match does, and arms itself rather than
+ *  ending the match on one press: four seconds to press again, otherwise the
+ *  next press starts over. */
+function updateEndButton(hasSession: boolean): void {
+  const button = document.getElementById("screen-end") as HTMLButtonElement | null;
+  if (!button) return;
+  const armed = Date.now() - endArmedAt < 4000;
+  button.hidden = !hasSession;
+  button.classList.toggle("armed", armed);
+  button.textContent = armed ? t("screen.endConfirm") : t("screen.end");
+}
+
+/** Leave the match the way its own Abort box does when confirmed. The file
+ *  ends here too: the score page is not part of the match. */
+function endMatch(): void {
+  const live = lastSnapshot?.session?.live === true;
+  if (Date.now() - endArmedAt >= 4000) {
+    endArmedAt = Date.now();
+    updateEndButton(live);
+    // The armed label has to fall back on its own if the second press never
+    // comes.
+    window.setTimeout(() => updateEndButton(lastSnapshot?.session?.live === true), 4100);
+    return;
+  }
+  endArmedAt = 0;
+  if (socket?.readyState === WebSocket.OPEN) socket.send(MATCH_END);
+  // The score page is not part of the match, so the file closes now rather
+  // than a snapshot later.
+  if (recorder) stopRecording();
+  updateEndButton(live);
+}
+
+function saveRecording(blob: Blob): void {
+  // The download owns the blob once the click returns.
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = recordFileName(recordStartedAt);
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function updateRecordUi(): void {
+  const button = recordButton();
+  if (!button) return;
+  // Nothing left to film once the score page is up; a file armed before the
+  // match loaded still shows, since that is a match yet to start.
+  button.hidden = matchLive === false && recorder === null && !recordArmed;
+  button.classList.toggle("recording", recorder !== null);
+  button.classList.toggle("armed", recordArmed && recorder === null);
+  if (recordArmed && recorder === null) {
+    if (recordTimer !== null) {
+      window.clearInterval(recordTimer);
+      recordTimer = null;
+    }
+    button.textContent = t("screen.armed");
+    return;
+  }
+  if (recorder === null) {
+    if (recordTimer !== null) {
+      window.clearInterval(recordTimer);
+      recordTimer = null;
+    }
+    button.textContent = t("screen.record");
+    button.title = recordNotice || t("screen.recordHint");
+    return;
+  }
+  const pausedNow = recordPausedAt !== 0 ? Date.now() - recordPausedAt : 0;
+  const seconds = Math.floor(
+    (Date.now() - recordStartedAt - recordPausedMs - pausedNow) / 1000,
+  );
+  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
+  const ss = String(seconds % 60).padStart(2, "0");
+  button.textContent = t(recordPausedAt !== 0 ? "screen.recordingPaused" : "screen.recording", {
+    time: `${mm}:${ss}`,
+  });
+  // Where the bytes are going, and how many so far: the difference between a
+  // file that grows on disk and a tab that is filling with video.
+  const size = formatBytes(recordSink?.bytes ?? 0);
+  const place = recordSink?.toDisk ? "screen.toDisk" : "screen.toMemory";
+  button.title = t(place, { size });
+}
+
+/** Bytes as `840 MB`, the way a file manager writes them. */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} kB`;
+  if (bytes < 1024 * 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function updateScreenMeta(): void {
+  const meta = document.getElementById("screen-meta");
+  if (!meta) return;
+  // A held match has a picture but no passing time; the size reading would
+  // look like a frozen stream instead of a waiting one.
+  if (matchHeld) {
+    meta.textContent = t("screen.held");
+    return;
+  }
+  // Score page and shell keep the session readable, and neither is the match.
+  if (matchLive === false) {
+    meta.textContent = t("screen.ended");
+    return;
+  }
+  if (screenFullW === 0) return;
+  meta.textContent = t("screen.live", {
+    w: String(screenFullW),
+    h: String(screenFullH),
+    n: String(screenTilesHz),
+  });
+}
+
+/** The offscreen buffer that holds the whole picture at its intrinsic size. */
+function ensureScreenBack(w: number, h: number): CanvasRenderingContext2D | null {
+  if (!screenBack) {
+    screenBack = document.createElement("canvas");
+    screenBackCtx = screenBack.getContext("2d", { alpha: false });
+  }
+  if (screenBack.width !== w || screenBack.height !== h) {
+    screenBack.width = w;
+    screenBack.height = h;
+    screenBackCtx = screenBack.getContext("2d", { alpha: false });
+  }
+  return screenBackCtx;
+}
+
+/** Composite the whole picture once per animation frame. rAF is already
+ *  capped at the display refresh rate, so a stream faster than the display
+ *  still produces at most one paint per refresh. */
+function screenPresentLoop(): void {
+  if (screenDirty && screenCtx && screenBack) {
+    screenCtx.drawImage(screenBack, 0, 0);
+    screenDirty = false;
+  }
+  window.requestAnimationFrame(screenPresentLoop);
+}
+
+/** One binary frame is one complete, coherent picture of the whole map. Its
+ *  header carries the full picture size and a rectangle (the engine sends the
+ *  whole canvas as one rectangle); the rest is tight RGBA pixels. */
+function drawScreenTile(buffer: ArrayBuffer): void {
+  if (buffer.byteLength < SCREEN_HEADER_BYTES) return;
+  const head = new DataView(buffer);
+  if (head.getUint32(0, true) !== SCREEN_MAGIC) return;
+  const fullW = head.getUint32(4, true);
+  const fullH = head.getUint32(8, true);
+  const x = head.getUint32(12, true);
+  const y = head.getUint32(16, true);
+  const w = head.getUint32(20, true);
+  const h = head.getUint32(24, true);
+  // Bounds are checked before any allocation: a malformed or truncated frame
+  // must not resize the canvas or throw from ImageData.
+  if (!fullW || !fullH || !w || !h || fullW > 16384 || fullH > 16384) return;
+  const pixels = w * h * 4;
+  if (x + w > fullW || y + h > fullH) return;
+  if (buffer.byteLength !== SCREEN_HEADER_BYTES + pixels) return;
+  const canvas = document.getElementById("screen-canvas") as HTMLCanvasElement | null;
+  if (!canvas) return;
+  if (canvas.width !== fullW || canvas.height !== fullH) {
+    canvas.width = fullW;
+    canvas.height = fullH;
+    screenCtx = canvas.getContext("2d", { alpha: false });
+    screenFullW = fullW;
+    screenFullH = fullH;
+  }
+  if (!screenCtx) screenCtx = canvas.getContext("2d", { alpha: false });
+  const backCtx = ensureScreenBack(fullW, fullH);
+  if (!backCtx || !screenCtx) return;
+  const image = new ImageData(
+    new Uint8ClampedArray(buffer, SCREEN_HEADER_BYTES, pixels),
+    w,
+    h,
+  );
+  backCtx.putImageData(image, x, y);
+  screenDirty = true;
+  const empty = document.getElementById("screen-empty");
+  if (empty) empty.hidden = true;
+  screenTiles += 1;
+}
+
 /** Header tabs: show one view, hide the others. A switch into the detail view
  *  redraws immediately because its canvases were zero-sized while hidden. */
 function setupViews(): void {
@@ -2516,6 +3282,9 @@ function setupViews(): void {
     document.getElementById("view-detail")?.classList.toggle("on", view === "detail");
     document.getElementById("view-report")?.classList.toggle("on", view === "report");
     document.getElementById("view-logs")?.classList.toggle("on", view === "logs");
+    document.getElementById("view-screen")?.classList.toggle("on", view === "screen");
+    // The engine only renders the extra whole-map pass while a viewer is here.
+    setScreenSubscription(view === "screen");
     if (view === "detail" && lastSnapshot) renderDetail(lastSnapshot);
     if (view === "report") renderReport();
     if (view === "logs") rebuildLogView();
@@ -2524,6 +3293,40 @@ function setupViews(): void {
   document.getElementById("view-detail")?.addEventListener("click", () => show("detail"));
   document.getElementById("view-report")?.addEventListener("click", () => show("report"));
   document.getElementById("view-logs")?.addEventListener("click", () => show("logs"));
+  document.getElementById("view-screen")?.addEventListener("click", () => show("screen"));
+  document.getElementById("screen-back")?.addEventListener("click", () => show("wall"));
+  document.getElementById("screen-record")?.addEventListener("click", toggleRecording);
+  document.getElementById("screen-start")?.addEventListener("click", startMatch);
+  document.getElementById("screen-pause")?.addEventListener("click", () => {
+    const paused = lastSnapshot?.session?.paused === true;
+    togglePause(paused);
+  });
+  document.getElementById("screen-end")?.addEventListener("click", endMatch);
+  document.getElementById("screen-audio-on")?.addEventListener("change", (event) => {
+    const enabled = (event.target as HTMLInputElement).checked;
+    setAudioLevel(enabled ? AUDIO_DEFAULT_VOLUME : 0);
+    const slider = document.getElementById("screen-volume") as HTMLInputElement | null;
+    if (slider) slider.value = String(Math.round((enabled ? AUDIO_DEFAULT_VOLUME : 0) * 100));
+    if (enabled) ensureAudio();
+    // Unsubscribing is what hands the game's own speakers back: the engine
+    // mutes them only while a dashboard plays the mix.
+    setAudioSubscription(enabled);
+  });
+  document.getElementById("screen-volume")?.addEventListener("input", (event) => {
+    const value = Number((event.target as HTMLInputElement).value);
+    setAudioLevel(value / 100);
+    const toggle = document.getElementById("screen-audio-on") as HTMLInputElement | null;
+    if (toggle) toggle.checked = value > 0;
+  });
+  document.getElementById("screen-full")?.addEventListener("click", () => {
+    const stage = document.getElementById("screen-stage");
+    if (!stage) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void stage.requestFullscreen().catch(() => {});
+    }
+  });
   document.getElementById("log-pause")?.addEventListener("click", toggleLogPause);
   document.getElementById("log-clear")?.addEventListener("click", clearLogs);
   document.getElementById("log-follow")?.addEventListener("change", (event) => {
@@ -3249,6 +4052,9 @@ function connect(): void {
     return;
   }
   socket = next;
+  // Picture tiles arrive as binary frames; JSON snapshots keep arriving as
+  // strings on the same socket.
+  next.binaryType = "arraybuffer";
   let terminalFailure = false;
   connectionTimer = window.setTimeout(() => {
     connectionTimer = null;
@@ -3263,6 +4069,10 @@ function connect(): void {
       next.close(1002, "Unexpected protocol");
       return;
     }
+    // A reconnect must re-arm the subscription: the server keeps no state
+    // beyond a single socket.
+    if (screenSubscribed) next.send(SCREEN_ON);
+    if (audioSubscribed) next.send(AUDIO_ON);
     setStatus(true);
   };
   next.onclose = (event) => {
@@ -3270,6 +4080,7 @@ function connect(): void {
     clearConnectionTimer();
     socket = null;
     updateDebugTools(null, false);
+    resetScreenPicture();
     if (disposed) return;
     if (terminalFailure || event.code === 1008 || event.code === 1002) {
       setStatus(false, "status.sessionRejected");
@@ -3281,7 +4092,21 @@ function connect(): void {
     if (socket === next && !disposed) next.close();
   };
   next.onmessage = (event) => {
-    if (disposed || socket !== next || typeof event.data !== "string") return;
+    if (disposed || socket !== next) return;
+    if (event.data instanceof ArrayBuffer) {
+      // Both streams are binary and small enough to tell apart by magic: the
+      // picture is megabytes, the audio a few kilobytes, so test audio first.
+      if (
+        event.data.byteLength >= AUDIO_HEADER_BYTES &&
+        new DataView(event.data).getUint32(0, true) === AUDIO_MAGIC
+      ) {
+        queueAudioBlock(event.data);
+        return;
+      }
+      if (currentView === "screen") drawScreenTile(event.data);
+      return;
+    }
+    if (typeof event.data !== "string") return;
     let snapshot: TelemetrySnapshot;
     try {
       snapshot = JSON.parse(event.data) as TelemetrySnapshot;
@@ -3345,6 +4170,7 @@ function connect(): void {
 // ------------------------------------------------------------ bootstrap
 
 applyStaticTranslations();
+window.requestAnimationFrame(screenPresentLoop);
 syncSwitcher();
 renderStatus();
 setupViews();
@@ -3370,6 +4196,9 @@ onLocaleChange(() => {
   if (currentView === "detail" && lastSnapshot) renderDetailCards(lastSnapshot);
   renderHouseModal();
   if (currentView === "report") renderReportSoon();
+  // Static translation just rewrote the picture's status label; put the live
+  // size and tile rate back if a picture is already on screen.
+  if (currentView === "screen") updateScreenMeta();
   if (!lastSnapshot) return;
   updateTerrain(lastSnapshot.debug);
   updatePopulation(lastSnapshot);
@@ -3387,6 +4216,9 @@ window.addEventListener("resize", () => {
 const statusTimer = window.setInterval(() => {
   snapHz = snapTicks;
   snapTicks = 0;
+  screenTilesHz = screenTiles;
+  screenTiles = 0;
+  if (currentView === "screen") updateScreenMeta();
   renderStatus();
   // A second without a snapshot is the same evidence the pill uses: the stream
   // is not carrying this match any more, so nothing the chips say is current.
@@ -3401,6 +4233,8 @@ window.addEventListener("pagehide", () => {
   updateDebugTools(null, false);
   sessionToken = null;
   window.clearInterval(statusTimer);
+  if (screenSubscribeTimer !== null) window.clearInterval(screenSubscribeTimer);
+  screenSubscribeTimer = null;
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   reconnectTimer = null;
   clearConnectionTimer();

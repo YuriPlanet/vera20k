@@ -227,6 +227,7 @@ pub fn capture_snapshot(
     renderer: &crate::app::renderer_state::RendererState,
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    screen: &crate::ui::game_screen::GameScreen,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<TelemetrySnapshot> {
     let runtime = match_state.sim_runtime.runtime()?;
@@ -296,6 +297,13 @@ pub fn capture_snapshot(
             .and_then(|owner| sim.ready_outcome_for_owner(owner))
             .map(|outcome| outcome.kind),
         build_stamp: BUILD_STAMP.to_owned(),
+        held: match_state.spectate_hold,
+        paused: match_state.spectate_pause,
+        world_paused: match_state.paused(),
+        // InGame is the match on screen. `started` alone outlives the match:
+        // the runtime is retained past the score page, so the screen is what
+        // answers whether the match is still here.
+        live: matches!(screen, crate::ui::game_screen::GameScreen::InGame),
     });
     snapshot.debug = Some(capture_debug(
         &diag.overlays,
@@ -413,6 +421,117 @@ fn unit_atlas_bytes(presentation: &crate::app::presentation::state::MatchPresent
         .unwrap_or(0)
 }
 
+/// Release a pre-match hold when the dashboard presses "start".
+///
+/// The request is a latch on the server, so this is the only place it is
+/// consumed. A start that arrives with no hold (the usual auto-starting
+/// match) is dropped rather than acted on: the dashboard's button must never
+/// change a match that is already running.
+pub(crate) fn service_match_start(state: &mut crate::app::state::AppState) {
+    let requested = state
+        .diag
+        .telemetry_server
+        .as_ref()
+        .is_some_and(crate::app::telemetry_server::TelemetryServer::take_match_start);
+    if !requested {
+        return;
+    }
+    if !state.match_state.spectate_hold {
+        log::info!("Dashboard start ignored: the match is not held");
+        return;
+    }
+    state.match_state.spectate_hold = false;
+    // The held span must not buy a catch-up frame or a burst of ticks.
+    state.platform.frame_pacer.reset_for_immediate_frame();
+    state.platform.window.request_redraw();
+    log::info!("Spectator start: the held match is running from tick zero");
+}
+
+/// Apply a dashboard's pause or resume request.
+///
+/// This is the same pause the game's own menu takes: the simulation, the
+/// credit clock and the audio pump all read [`MatchState::local_paused`], and
+/// the picture keeps being streamed so the dashboard shows the frozen frame
+/// instead of a stalled canvas. A request against a match that never got
+/// started is dropped — pausing a held match cannot tell "waiting for start"
+/// from "paused", and the console's start button is the control there.
+pub(crate) fn service_match_pause(state: &mut crate::app::state::AppState) {
+    let Some(pause) = state
+        .diag
+        .telemetry_server
+        .as_ref()
+        .and_then(crate::app::telemetry_server::TelemetryServer::take_match_pause)
+    else {
+        return;
+    };
+    if state.match_state.spectate_hold {
+        log::info!("Dashboard pause ignored: the match is still waiting to start");
+        return;
+    }
+    if state.match_state.spectate_pause == pause {
+        return;
+    }
+    state.match_state.spectate_pause = pause;
+    // Neither edge may buy a catch-up frame or a burst of ticks on resume.
+    state.platform.frame_pacer.reset_for_immediate_frame();
+    state.platform.window.request_redraw();
+    log::info!(
+        "Dashboard {}: the match {}",
+        if pause { "pause" } else { "resume" },
+        if state.match_state.paused() {
+            "is paused"
+        } else {
+            "is running"
+        }
+    );
+}
+
+/// End the match a dashboard asked to end.
+///
+/// This is the outcome the game's own Abort box resolves to when its Leave
+/// button is confirmed ([`crate::ui::pause_menu::ModalOutcome::LeaveMatch`]):
+/// the result is staged, the score page follows, and the shell is where the
+/// operator lands. The console confirms before it sends, so the box is not
+/// opened again here.
+pub(crate) fn service_match_end(state: &mut crate::app::state::AppState) {
+    let requested = state
+        .diag
+        .telemetry_server
+        .as_ref()
+        .is_some_and(crate::app::telemetry_server::TelemetryServer::take_match_end);
+    if !requested {
+        return;
+    }
+    if state.match_state.sim_runtime.runtime().is_none() {
+        log::info!("Dashboard end ignored: no match is loaded");
+        return;
+    }
+    log::info!("Dashboard end: leaving the match through the Abort outcome");
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    crate::app::App::apply_in_game_modal_outcome(
+        &mut state.platform,
+        &state.config,
+        &state.renderer,
+        &state.diag,
+        &mut state.shell_art,
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
+        &state.process_assets,
+        &state.strings,
+        &mut state.audio,
+        &state.persistence,
+        &mut state.settings,
+        crate::ui::pause_menu::ModalOutcome::LeaveMatch { destruct: false },
+    );
+}
+
 /// Render-loop cadence also publishes paused worlds. No snapshot work or
 /// process queries occur without an authenticated subscriber.
 pub fn publish_if_due(
@@ -420,6 +539,7 @@ pub fn publish_if_due(
     renderer: &crate::app::renderer_state::RendererState,
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    screen: &crate::ui::game_screen::GameScreen,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
@@ -435,6 +555,7 @@ pub fn publish_if_due(
         renderer,
         diag,
         match_state,
+        screen,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
     ) else {
         return;
