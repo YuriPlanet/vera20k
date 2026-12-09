@@ -531,43 +531,6 @@ impl AreaDamageApply {
     }
 }
 
-impl Simulation {
-    /// A Wasm module's `DetonateWarhead`: `damage` of `warhead` around
-    /// `impact` as [`apply_area_damage`] deals it outside a damage
-    /// transaction, crediting `source` and its house; a bridge it breaks
-    /// or mends publishes `BridgeStateChanged`, as a trigger action's
-    /// damage does.
-    pub fn detonate_warhead_at(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-        impact: ProjectileCoord,
-        damage: i32,
-        warhead: &WarheadType,
-        source: Option<u64>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let source_house = source.and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()));
-        let warhead_ref = self.interner.intern(&warhead.id);
-        let applied = apply_area_damage(
-            self,
-            rules,
-            overlay_registry,
-            impact,
-            damage,
-            warhead,
-            true,
-            (source.unwrap_or(RAD_NO_ATTACKER), source_house, warhead_ref),
-            frame_effects,
-        );
-        if applied.bridge_state_changed() {
-            self.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
-        }
-    }
-}
-
 /// [`apply_area_damage`] inside a damage transaction (a TerrainClass death's
 /// C4 at `0x0071BABF`, a dying carrier's bomb at `0x0070267F`): the receivers
 /// commit in `run`, then area rocking and bridge damage. Their effects go

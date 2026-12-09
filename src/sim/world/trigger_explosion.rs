@@ -4,9 +4,12 @@
 use super::DamageNote;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::warhead_type::WarheadType;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::anim_class::EffectAnims;
+use crate::sim::combat::world_receiver::apply_area_damage;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
@@ -258,5 +261,40 @@ impl super::Simulation {
         );
         self.apply_call_follow_ups(rules, frame_effects);
         detonated.is_some()
+    }
+
+    /// A Wasm module's `DetonateWarhead`: `damage` of `warhead` around
+    /// `impact` as [`apply_area_damage`] deals it outside a damage
+    /// transaction, crediting `source` and its house; a bridge it breaks
+    /// or mends publishes `BridgeStateChanged`, as a trigger action's
+    /// damage does.
+    pub fn detonate_warhead_at(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        impact: ProjectileCoord,
+        damage: i32,
+        warhead: &WarheadType,
+        source: Option<u64>,
+        frame_effects: &mut super::FrameEffects<'_>,
+    ) {
+        let source_house = source.and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()));
+        let warhead_ref = self.interner.intern(&warhead.id);
+        let applied = apply_area_damage(
+            self,
+            rules,
+            overlay_registry,
+            impact,
+            damage,
+            warhead,
+            true,
+            (source.unwrap_or(RAD_NO_ATTACKER), source_house, warhead_ref),
+            frame_effects,
+        );
+        if applied.bridge_state_changed() {
+            self.publish_trigger_effects([
+                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
+            ]);
+        }
     }
 }
