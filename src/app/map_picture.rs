@@ -12,7 +12,8 @@
 //! previews do, and writes a PNG to `MapPreviews/<generation>/<sha256>.png`
 //! in the settings folder ([`pictures`]). The picture is kept by the map's
 //! SHA-256, so every map with the same bytes, under any name, shares it; one
-//! that does not decode is removed and drawn again ([`read_kept_png`]).
+//! that does not decode is removed ([`read_kept_png`]), so a run can draw it
+//! again.
 //! Every later build shows it until the pictures' version changes, so a new
 //! build never waits for it; each game folder keeps its own
 //! ([`generation_folder`]). Showing the
@@ -426,17 +427,18 @@ fn read_png(path: &Path) -> Option<crate::map::preview::DecodedPreview> {
 }
 
 /// [`read_png`] for the menus' look at a map's kept picture, which removes a
-/// file that does not decode: the run the menus then ask for starts without
-/// it, so neither the Android helper's polls nor the menus after a failed run
-/// read it again, each time with a warning. Runs write whole pictures or none
+/// file that does not decode, so it is read, and warned about, once: a run the
+/// menus ask for next starts without it, and neither the Android helper's
+/// polls nor the menus' later looks find it. Runs write whole pictures or none
 /// ([`write_png`]), so such a file is never one a run is writing.
 fn read_kept_png(path: &Path) -> Option<crate::map::preview::DecodedPreview> {
     let bytes = std::fs::read(path).ok()?;
     let picture = decode_png(path, &bytes);
-    if picture.is_none()
-        && let Err(error) = std::fs::remove_file(path)
-    {
-        log::debug!("Could not remove {}: {error}", path.display());
+    if picture.is_none() {
+        match std::fs::remove_file(path) {
+            Ok(()) => log::info!("Removed the unreadable map picture {}", path.display()),
+            Err(error) => log::debug!("Could not remove {}: {error}", path.display()),
+        }
     }
     picture
 }

@@ -256,8 +256,9 @@ impl MapPictures {
         if let Some((request, started)) = &self.pending {
             // The end first: a helper that has ended wrote its PNG before.
             let ended = super::helper_done_with_request();
-            // Decode it: a corrupt picture left by an earlier run is not a
-            // result, and must not keep a map from being drawn again.
+            // Decode it: a corrupt picture that could not be removed
+            // (`read_kept_png`) is not a result, and must not keep a map from
+            // being drawn again.
             let drawn = super::read_png(&request.output).is_some();
             if !drawn && !ended && started.elapsed() < RUN_TIMEOUT {
                 return (Some(Instant::now() + POLL_INTERVAL), false);
