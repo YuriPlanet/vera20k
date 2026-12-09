@@ -8211,18 +8211,15 @@ describe('Frontend regression suite', () => {
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
       app.setUiLang('en');
 
-      // Once signed in (even with 0 open lobbies), the signed-out login cover disappears and empty-lobby controls appear
+      // Once signed in with 0 real open lobbies, the signed-out login cover disappears and 1 standing VeraBOT lobby appears
       app.state.online.connected = true;
       app.renderAll();
       expect(document.getElementById('vera-online-login-screen')).toBeNull();
       expect(document.getElementById('online-login-cover-art')).toBeNull();
-      expect(document.getElementById('empty-lobby-refresh')).not.toBeNull();
-      expect(document.getElementById('empty-lobby-chat')).not.toBeNull();
-      expect(document.getElementById('empty-lobby-create')).not.toBeNull();
-      expect(document.getElementById('empty-lobby-qm')).not.toBeNull();
-      expect(document.getElementById('empty-lobby-skirmish')).not.toBeNull();
-      expect(document.getElementById('empty-lobby-direct')).not.toBeNull();
-      expect(document.getElementById('main-stage')?.textContent).toContain('VERA 20 000 Online');
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).not.toBeNull();
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Join & Take Over');
+      expect(document.getElementById('cta-create-lobby')).not.toBeNull();
+      expect(document.getElementById('cta-spectate-lobby')).toBeNull();
     } finally {
       app.closeModal();
       app.setUiLang('en');
@@ -8231,6 +8228,408 @@ describe('Frontend regression suite', () => {
       app.state.online.maintenanceMessage = null;
       app.state.online.liveChannels = [];
       app.state.online.liveMatches = [];
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('shows 1 standing VeraBOT open lobby when signed in with no games and lets a player join to take over as Host', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevLocalMaps = [...app.state.localMaps];
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = true;
+      app.state.online.nickname = 'Commander';
+      app.state.online.room.inRoom = false;
+      app.state.online.liveChannels = [];
+      app.state.online.liveMatches = [];
+      app.state.online.liveRunning = [];
+      app.state.localMaps = [
+        {
+          path: '/Games/RA2/heck.map',
+          filename: 'heck.map',
+          name: 'Heck Freeze Over',
+          maxPlayers: 8,
+          theater: 'SNOW',
+          sizeBytes: 123456,
+          modifiedEpochMs: 1700000000000,
+          source: 'retail-loose',
+        },
+      ];
+      app.setUiLang('en');
+      app.setTopSection('multiplayer', 'lobbies');
+
+      // 1. Standing VeraBOT lobby renders with BOT badge, Join & Take Over CTA, no Spectate button, and non-clickable VeraBOT roster entry
+      const botRow = document.querySelector<HTMLElement>('[data-lobby-row="__verabot-open-lobby__"]');
+      expect(botRow).not.toBeNull();
+      expect(botRow?.textContent).toContain('VeraBOT');
+      expect(botRow?.textContent).toContain('BOT');
+      expect(botRow?.textContent).toContain('Heck Freeze Over');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Join & Take Over');
+      expect(document.getElementById('cta-spectate-lobby')).toBeNull();
+      expect(document.querySelector('[data-lobby-player-card="VeraBOT"]')).toBeNull();
+
+      // Localizes cleanly across all 5 languages
+      app.setUiLang('zh-CN');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('加入并接管房主');
+      app.setUiLang('de');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Beitreten & Host übernehmen');
+      app.setUiLang('th');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('เข้าร่วมและรับช่วงโฮสต์');
+      app.setUiLang('vi');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Vào phòng & Làm chủ');
+      app.setUiLang('en');
+
+      // 2. Arriving real room, watchable match, or running match removes the standing bot lobby automatically
+      app.state.online.liveChannels = [
+        {
+          id: 'real-ch-1',
+          name: "Alice's_game",
+          kind: 41,
+          users: 1,
+          max_users: 8,
+          flags: 0,
+          game_flags: 0,
+          ex_info: '',
+          tournament: 1,
+          ping: 24,
+          room_summary: { map: 'Bay of Pigs', teams: [1, 0], observers: 0, computers: 0, forming: false },
+        },
+      ];
+      app.renderAll();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+      expect(document.querySelector('[data-lobby-row="real-ch-1"]')).not.toBeNull();
+      app.state.online.liveChannels = [];
+
+      app.state.online.liveMatches = [
+        {
+          match_id: 'live-watch-1',
+          name: "Bob's_game",
+          map: 'Bay of Pigs',
+          players: 2,
+          names: ['Bob', 'Eve'],
+          watchers: 0,
+          max_watchers: 20,
+        },
+      ];
+      app.renderAll();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+      app.state.online.liveMatches = [];
+
+      app.state.online.liveRunning = [
+        {
+          match_id: 'live-run-1',
+          name: "Carl's_game",
+          map: 'Heck Freeze Over',
+          players: 2,
+          names: ['Carl', 'Dan'],
+        },
+      ];
+      app.renderAll();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+      app.state.online.liveRunning = [];
+      app.renderAll();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).not.toBeNull();
+
+      // joinAsSpectator ignores the standing bot lobby
+      mocks.joinLobbyRoom.mockClear();
+      app.joinAsSpectator('__verabot-open-lobby__');
+      expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+
+      // 3a. Rejection during takeover rolls back room state, preserves Quick Match queue, and re-enables CTAs
+      app.state.online.qm.inQueue = true;
+      app.state.online.room.localMapPath = '/prev/saved.map';
+      app.state.activeRoom.mapId = 'bay';
+      app.state.activeRoom.ranked = false;
+      mocks.cancelQuickMatchQueue.mockClear();
+      mocks.createLobbyRoom.mockRejectedValueOnce(new Error('Rate limited'));
+      document.getElementById('cta-primary-lobby')!.click();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(false);
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.localMapPath).toBe('/prev/saved.map');
+      expect(app.state.activeRoom.mapId).toBe('bay');
+      expect(app.state.activeRoom.ranked).toBe(false);
+      expect(app.state.online.qm.inQueue).toBe(true);
+      expect(mocks.cancelQuickMatchQueue).not.toHaveBeenCalled();
+      expect((document.getElementById('cta-primary-lobby') as HTMLButtonElement).disabled).toBe(false);
+      expect((document.getElementById('cta-create-lobby') as HTMLButtonElement).disabled).toBe(false);
+
+      // 3b. Non-created error payload also rolls back cleanly and preserves Quick Match queue
+      mocks.createLobbyRoom.mockResolvedValueOnce({
+        cursor: 11,
+        events: [{ sequence: 11, kind: 'error', payload: { message: 'Room name already in use' } }],
+      } as any);
+      document.getElementById('cta-primary-lobby')!.click();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(false);
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.localMapPath).toBe('/prev/saved.map');
+      expect(app.state.activeRoom.mapId).toBe('bay');
+      expect(app.state.activeRoom.ranked).toBe(false);
+      expect(app.state.online.qm.inQueue).toBe(true);
+      expect(mocks.cancelQuickMatchQueue).not.toHaveBeenCalled();
+
+      // 3c. Empty events payload also rolls back cleanly
+      mocks.createLobbyRoom.mockResolvedValueOnce({ cursor: 12, events: [] } as any);
+      document.getElementById('cta-primary-lobby')!.click();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(false);
+      expect(app.state.online.room.localMapPath).toBe('/prev/saved.map');
+      expect(app.state.online.qm.inQueue).toBe(true);
+      app.state.online.qm.inQueue = false;
+      app.state.online.room.localMapPath = null;
+
+      // 3d. Disconnect + re-sign-in while takeover is pending invalidates stale settlement and unlocks CTA
+      let resolveStaleCreate!: (val: any) => void;
+      mocks.createLobbyRoom.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStaleCreate = resolve;
+          })
+      );
+      app.state.online.playerId = 'p-alpha';
+      app.state.online.nickname = 'Alpha';
+      document.getElementById('cta-primary-lobby')!.click();
+      expect(app.state.online.botTakeoverPending).toBe(true);
+      expect((document.getElementById('cta-create-lobby') as HTMLButtonElement).disabled).toBe(true);
+      app.openCreateRoomModal();
+      expect(document.getElementById('cr-form')).toBeNull();
+
+      app.applyLobbyStatus({
+        connected: false,
+        streamMode: 'offline',
+        lobbyUrl: 'https://lobby.vera20k.org',
+        playerId: null,
+        nickname: null,
+        account: false,
+        features: [],
+        motd: null,
+        error: null,
+      });
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.localMapPath).toBeNull();
+
+      // Re-sign in as Session B and start a fresh takeover before Session A settles
+      app.applyLobbyStatus({
+        connected: true,
+        streamMode: 'ws',
+        lobbyUrl: 'https://lobby.vera20k.org',
+        playerId: 'p-beta',
+        nickname: 'Beta',
+        account: false,
+        features: [],
+        motd: null,
+        error: null,
+      });
+      let resolveSessionB!: (val: any) => void;
+      mocks.createLobbyRoom.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSessionB = resolve;
+          })
+      );
+      document.getElementById('cta-primary-lobby')!.click();
+      expect(app.state.online.botTakeoverPending).toBe(true);
+
+      // Late resolution from Session A must NOT enter Alpha's room or clear Session B's pending flag
+      resolveStaleCreate({
+        cursor: 20,
+        events: [
+          {
+            sequence: 20,
+            kind: 'created',
+            payload: {
+              channel: { id: 'room-stale-alpha', name: "Alpha's_game", kind: 41, max_users: 30 },
+              members: [{ player_id: 'p-alpha', name: 'Alpha', flags: 1 }],
+            },
+          },
+        ],
+      });
+      await flushAsync();
+      expect(app.state.online.botTakeoverPending).toBe(true);
+      expect(app.state.online.room.inRoom).toBe(false);
+
+      // Cancel Session B cleanly via empty response before main happy-path check
+      resolveSessionB({ cursor: 21, events: [] });
+      await flushAsync();
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.inRoom).toBe(false);
+
+      // 4. Stale prior-room RA2 ruleset/edition/hostOptions/roomProbe are cleared on takeover before publishHostOptions
+      const prevBin = app.state.engine.veraBin;
+      const prevRa2 = app.state.engine.ra2Dir;
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/Games/RA2';
+      app.state.online.playerId = 'p-cmd';
+      app.state.online.nickname = 'Commander';
+      app.state.online.room.roomEdition = 'ra2';
+      app.state.online.room.officialRuleset = { version: 'ra2-1.006-v1', files: [{ name: 'rules.ini' }] };
+      app.state.online.room.hostOptions = {
+        launch: { mode: { id: 1, class: 'Battle', override_file: 'MPBattle.ini' }, selected_map_file: 'BayOPigs.mmx' },
+      };
+      app.state.online.room.roomProbe = { key: 'stale', result: null, error: 'stale' };
+      mocks.probeRoomMap.mockClear();
+      mocks.probeRoomMap.mockResolvedValueOnce({
+        version: '0.4.8:abc',
+        rulesDigest: 'a'.repeat(64),
+        sourceSha256: 'b'.repeat(64),
+        effectiveDigest: 'c'.repeat(64),
+        mapDigest: 'd'.repeat(64),
+        byteLength: 1000,
+        maxStartWaypoints: 8,
+        displayName: 'Heck Freeze Over',
+        mapFileName: 'heck.map',
+      });
+
+      // Clicking Join & Take Over creates a real live room as Host (and ignores duplicate clicks while pending)
+      let resolveCreate!: (val: any) => void;
+      mocks.createLobbyRoom.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveCreate = resolve;
+          })
+      );
+      mocks.createLobbyRoom.mockClear();
+      mocks.joinLobbyRoom.mockClear();
+
+      const cta = document.getElementById('cta-primary-lobby') as HTMLButtonElement;
+      cta.click();
+      expect(app.state.online.botTakeoverPending).toBe(true);
+      expect((document.getElementById('cta-primary-lobby') as HTMLButtonElement).disabled).toBe(true);
+      expect((document.getElementById('cta-create-lobby') as HTMLButtonElement).disabled).toBe(true);
+      // Duplicate trigger while pending must be ignored
+      document.querySelector<HTMLElement>('[data-lobby-row="__verabot-open-lobby__"]')!.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true })
+      );
+      expect(mocks.createLobbyRoom).toHaveBeenCalledTimes(1);
+      expect(mocks.createLobbyRoom).toHaveBeenCalledWith("Commander's_game", 30, '', true, 0);
+      expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+
+      resolveCreate({
+        cursor: 10,
+        events: [
+          {
+            sequence: 10,
+            kind: 'created',
+            payload: {
+              channel: { id: 'room-takeover-1', name: "Commander's_game", kind: 41, max_users: 30 },
+              members: [{ player_id: 'p-cmd', name: 'Commander', flags: 1 }],
+            },
+          },
+        ],
+      });
+      await flushAsync();
+
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.inRoom).toBe(true);
+      expect(app.state.online.room.isHost).toBe(true);
+      expect(app.state.online.room.channelName).toBe("Commander's_game");
+      expect(app.state.online.room.localMapPath).toBe('/Games/RA2/heck.map');
+      expect(app.state.online.room.roomEdition).toBe('yr');
+      expect(app.state.online.room.officialRuleset).toBeNull();
+      expect(app.state.online.room.roomProbe).toBeNull();
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/Games/RA2',
+        app.state.user.activeMod,
+        '/Games/RA2/heck.map',
+        1
+      );
+      expect(app.state.subTab).toBe('room');
+      expect(
+        app.state.online.room.roomChatLines.some((l) => l.text.includes("You took over VeraBOT's lobby"))
+      ).toBe(true);
+
+      // Once in-room, switching back to Open Lobbies does not show the standing bot lobby
+      app.setTopSection('multiplayer', 'lobbies');
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+
+      // 5. Leaving the room restores the standing bot lobby; empty localMaps falls back cleanly
+      mocks.leaveLobbyRoom.mockResolvedValueOnce({ cursor: 30, events: [] } as any);
+      app.leaveActiveRoom();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(false);
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).not.toBeNull();
+
+      app.state.localMaps = [];
+      app.renderAll();
+      const fallbackRow = document.querySelector<HTMLElement>('[data-lobby-row="__verabot-open-lobby__"]');
+      expect(fallbackRow).not.toBeNull();
+      expect(fallbackRow?.textContent).toContain('4v4');
+      mocks.createLobbyRoom.mockResolvedValueOnce({
+        cursor: 31,
+        events: [
+          {
+            sequence: 31,
+            kind: 'created',
+            payload: {
+              channel: { id: 'room-takeover-2', name: "Commander's_game", kind: 41, max_users: 30 },
+              members: [{ player_id: 'p-cmd', name: 'Commander', flags: 1 }],
+            },
+          },
+        ],
+      } as any);
+      document.getElementById('cta-primary-lobby')!.click();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(true);
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(app.state.activeRoom.mapId).toBe('heck');
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+
+      // 6. Sign-in suppresses the standing bot lobby while initial snapshot is pending, then shows real games or bot lobby
+      mocks.signOutLobby.mockResolvedValueOnce(undefined);
+      await app.performSignOut();
+      let resolveSnap!: (val: any) => void;
+      mocks.signInLobby.mockResolvedValueOnce({
+        connected: true,
+        streamMode: 'ws',
+        lobbyUrl: 'https://lobby.vera20k.org',
+        playerId: 'p-snap',
+        nickname: 'SnapCmd',
+        account: false,
+        features: [],
+        motd: null,
+        error: null,
+      });
+      mocks.refreshLobbySnapshot.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSnap = resolve;
+          })
+      );
+      app.setTopSection('multiplayer', 'lobbies');
+      await app.performSignIn({ mode: 'guest', nickname: 'SnapCmd' });
+      expect(app.state.online.initialSnapshotPending).toBe(true);
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+      expect(document.getElementById('main-stage')?.textContent).toContain('Loading open lobbies…');
+      resolveSnap({ channels: [], matches: [], running: [] });
+      await flushAsync();
+      expect(app.state.online.initialSnapshotPending).toBe(false);
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).not.toBeNull();
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      app.state.online.connected = false;
+      app.state.online.playerId = null;
+      app.state.online.nickname = null;
+      app.state.online.initialSnapshotPending = false;
+      app.state.online.botTakeoverPending = false;
+      app.state.online.qm.inQueue = false;
+      app.state.online.liveChannels = [];
+      app.state.online.liveMatches = [];
+      app.state.online.liveRunning = [];
+      app.state.online.room.inRoom = false;
+      app.state.online.room.isHost = false;
+      app.state.online.room.channelId = '';
+      app.state.online.room.channelName = '';
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialRuleset = null;
+      app.state.online.room.hostOptions = null;
+      app.state.online.room.roomProbe = null;
+      app.state.online.room.roomEdition = 'yr';
+      app.state.activeRoom.joined = false;
+      app.state.localMaps = prevLocalMaps;
+      app.setUiLang('en');
       mocks.isTauriRuntime.mockReturnValue(prevTauri);
     }
   });
