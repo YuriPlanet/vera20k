@@ -341,7 +341,9 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> damage_consequences::DamageCommitReceipt {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
-        #[cfg(test)]
+        // The stand-in module's gate: the Gattling oracle tests in
+        // vera20k-headless install it through test-support, not cfg(test).
+        #[cfg(any(test, feature = "test-support"))]
         if let crate::sim::combat::world_fire::FireVisit::Building { id, shot } = &visit
             && crate::sim::combat::receiver_fixture::substitute_building_fire(
                 &self.session,
