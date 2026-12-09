@@ -1333,8 +1333,8 @@ pub(crate) fn return_after_match(state: &mut AppState) {
     if dialog.wol() {
         crate::app::shell_wol::reenter_after_match(state);
     } else {
-        // PrepareSession plays INTRO (gamemd.exe 0x0052DCB6..0x0052DCCB,
-        // init.cpp:1023-1025) before the LAN lobby call at 0x0052E418.
+        // PrepareSession plays INTRO (gamemd.exe 0x0052DCB6..0x0052DCCB)
+        // before the LAN lobby call at 0x0052E418.
         if let Some(assets) = state.process_assets.manager() {
             let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
             state.audio.maintain_main_menu_theme(assets, now_ms);
