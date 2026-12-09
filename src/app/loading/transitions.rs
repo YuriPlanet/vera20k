@@ -471,6 +471,23 @@ pub(crate) fn build_selection_overlay(
             rules,
         );
     }
+    // Phobos shield-board SHPs named by the type or global `Pips.Background`,
+    // retained once per match like the ShieldTypeClass's SHP pointers.
+    if let Some(assets) = process_assets.manager()
+        && let Some(rules) = match_state
+            .sim_runtime
+            .runtime()
+            .map(|runtime| &runtime.resources.rules)
+        && rules.phobos()
+    {
+        selection_overlay.load_shield_backgrounds(
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
+            &renderer.batch_renderer,
+            assets,
+            rules,
+        );
+    }
     // Ares `IvanBomb.Image` SHPs, retained once per match like the
     // WeaponTypeExt's SHPStruct pointers, when the Rules were read the Ares
     // way: the bomb clock draws them then (`techno_extras_for_parent`).

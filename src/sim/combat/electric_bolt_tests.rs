@@ -479,6 +479,7 @@ fn delayed_building_fire_skips_spark_after_bullet_compaction_until_the_next_pass
                     Some(json!({"position": [coord.x, coord.y, coord.z], "size": base_size}))
                 }
                 super::CombatLightRequest::Impact { .. } => None,
+                super::CombatLightRequest::ShieldHitFlash { .. } => None,
             })
             .collect::<Vec<_>>()
     };
@@ -815,6 +816,7 @@ fn natural_charge_expiry_preserves_native_bullet_and_spark_visit_order() {
                         "position": [coord.x, coord.y, coord.z], "size": base_size,
                     })),
                     super::CombatLightRequest::Impact { .. } => None,
+                super::CombatLightRequest::ShieldHitFlash { .. } => None,
                 })
                 .collect();
             let native_lights: Vec<_> = expected["lights"].as_array().unwrap()

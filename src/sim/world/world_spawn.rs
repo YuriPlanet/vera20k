@@ -4438,6 +4438,9 @@ impl Simulation {
         self.raise_module_event(rules, frame_effects, deployed);
         let birth = ModuleEvent::birth(new_sid, Some(stable_id));
         self.raise_module_event(rules, frame_effects, birth);
+        // Phobos `ShieldClass::SyncShieldToAnother` moves the MCV's shield
+        // onto the yard before the source unit is uninitialized.
+        self.sync_shield_to_another(self.session.binary_frame() as i32, stable_id, new_sid, rules);
         self.uninit_with_context(
             stable_id,
             super::UninitContext::new(rules).with_effects(frame_effects),
@@ -4642,6 +4645,9 @@ impl Simulation {
             })
             .map(|(id, _)| id)
             .collect();
+        // Phobos `ShieldClass::SyncShieldToAnother` moves the yard's shield
+        // onto the unit before the building is limbod.
+        self.sync_shield_to_another(self.session.binary_frame() as i32, sid, new_sid, rules);
         let _ = self.techno_limbo_with_context(
             sid,
             super::UninitContext::new(rules).with_effects(frame_effects),
