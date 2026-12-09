@@ -146,6 +146,56 @@ class CargoRunTests(unittest.TestCase):
         self.assertEqual(reads, ['source.rs'])
         self.assertNotEqual(second['source_sha256'], first['source_sha256'])
 
+    def test_an_unlabelled_run_reads_only_sources_changed_since_the_last(self):
+        settled = time.time() - 60
+        for name in ('.gitignore', 'source.rs'):
+            os.utime(self.root / name, (settled, settled))
+        self.assertEqual(self.invoke(None), 0)
+        reads = []
+        original = Path.read_bytes
+        def counting(target):
+            if target.is_relative_to(self.root) and 'target' not in target.parts:
+                reads.append(target.name)
+            return original(target)
+        with patch.object(Path, 'read_bytes', counting):
+            self.assertEqual(self.invoke(None), 0)
+        self.assertEqual(reads, [])
+        (self.root / 'source.rs').write_text('other')  # Same length, new timestamp.
+        with patch.object(Path, 'read_bytes', counting):
+            self.assertEqual(self.invoke(None), 0)
+        # Written just now, it is read again by each later fingerprint of the run.
+        self.assertEqual(set(reads), {'source.rs'})
+
+    def test_source_table_keeps_the_listed_files_digests(self):
+        settled = time.time() - 60
+        for name in ('.gitignore', 'source.rs'):
+            os.utime(self.root / name, (settled, settled))
+        hashes, seen = {}, set()
+        first = cargo_run.source_identity(self.root, hashes, seen)
+        self.assertEqual(seen, {b'.gitignore', b'source.rs'})
+        hashes[b'gone.rs'] = hashes[b'source.rs']
+        table = self.root / 'target' / 'sources.json'
+        table.parent.mkdir()
+        cargo_run.save_source_hashes(table, hashes, seen)
+        loaded = cargo_run.load_source_hashes(table)
+        self.assertEqual(loaded, {name: hashes[name] for name in seen})
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('unchanged file was read again')):
+            self.assertEqual(cargo_run.source_identity(self.root, loaded), first)
+
+    def test_a_damaged_or_older_source_table_is_empty(self):
+        table = self.root / 'sources.json'
+        self.assertEqual(cargo_run.load_source_hashes(table), {})
+        for text in ('not json', '[]', '{"version": 0, "files": {}}',
+                     '{"version": 1, "files": {"source.rs": [1, 2]}}'):
+            with self.subTest(text=text):
+                table.write_text(text)
+                self.assertEqual(cargo_run.load_source_hashes(table), {})
+
+    def test_background_work_returns_its_value_or_raises_its_error(self):
+        self.assertEqual(cargo_run.in_background(sorted, [2, 1])(), [1, 2])
+        with self.assertRaises(ZeroDivisionError):
+            cargo_run.in_background(divmod, 1, 0)()
+
     def test_lock_excludes_other_process_and_releases_after_owner_exit(self):
         lock = self.root / 'build.lock'
         code = "from pathlib import Path; from tools.cargo_run import build_lock; " \

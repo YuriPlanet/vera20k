@@ -229,7 +229,7 @@ names to repair the group.
 A new `#[cfg(test)] mod tests` works without a group: it compiles in every test
 build. `python -m tools.group_tests tag` writes each test module's group, `check`
 lists the modules that are out of step, and a focused run prints the first of
-them. To add or split a group, edit the table and the features in the crate's
+them once Cargo finishes (it checks while Cargo builds). To add or split a group, edit the table and the features in the crate's
 Cargo.toml, then run `tag` and build the new groups once.
 
 ## Cargo ownership and labeled builds
@@ -329,6 +329,10 @@ replaced. This supports builds of selected binaries and `test --lib --no-run`;
 labels are not attached to checks or executed tests. A preserved test binary reads
 its fixtures from the checkout that built it when it runs (`src/test_fixture.rs`),
 so run it from that checkout while it still matches the manifest's source hash.
+
+A label hashes every source file again. An unlabelled run instead keeps each
+file's digest in the checkout's own Git directory (`cargo-run-sources.json`), and
+its next run reads only the files whose size, timestamps or file ID changed.
 
 The manifest identifies source and executable bytes; it is **not** a hermetic
 reproducibility claim. Ignored/local retail inputs, external dependencies, Cargo
