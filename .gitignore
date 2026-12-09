@@ -53,8 +53,11 @@ Thumbs.db
 !/docs/_config.yml
 !/docs/index.md
 !/docs/atlas/
-# The Atlas's old address, now a redirect to atlas/.
-!/docs/docs-atlas.html
+# The Atlas is built by .github/workflows/docs-pages.yml. Keep its two input
+# files; every other output is generated.
+/docs/atlas/*
+!/docs/atlas/review-state.json
+!/docs/atlas/translation-baseline.json
 !/docs/examples/
 !/docs/readme/
 !/docs/ar/
