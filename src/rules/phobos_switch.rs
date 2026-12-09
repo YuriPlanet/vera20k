@@ -40,7 +40,14 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), and the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
-//! a SuperWeaponType's sidebar keys).
+//! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
+//! the `[AudioVisual] DrawInsignia.*` and `[General]
+//! DisguiseBlinkingVisibility` globals, and a TechnoType's `InsigniaFrames`,
+//! `Insignia.WeaponN`/`InsigniaFrame.WeaponN`/`InsigniaFrames.WeaponN`,
+//! `Insignia.PassengersN`/`InsigniaFrame.PassengersN`/`InsigniaFrames.PassengersN`
+//! and `InsigniaType`/`InsigniaType.WeaponN`/`InsigniaType.PassengersN`; the
+//! Ares-compatible base `Insignia`/`InsigniaFrame` keys and
+//! `Insignia.ShowEnemy` turn neither switch on).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

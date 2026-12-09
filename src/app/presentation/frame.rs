@@ -270,7 +270,6 @@ struct Answers {
     is_fully_deployed: bool,
     unit_deploying: bool,
     current_turret_index: i32,
-    #[cfg(feature = "phobos")]
     current_weapon_number: i32,
     is_falling_down: bool,
     is_warped_out: bool,
@@ -310,7 +309,6 @@ impl Answers {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
             current_turret_index: entity.current_turret_index(),
-            #[cfg(feature = "phobos")]
             current_weapon_number: entity.current_weapon_number(),
             is_falling_down: entity.is_falling_down(),
             is_warped_out: entity.is_warped_out(),
@@ -943,7 +941,6 @@ impl ObjectRecord {
         self.answers.current_turret_index
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn current_weapon_number(&self) -> i32 {
         self.answers.current_weapon_number
     }
@@ -1252,7 +1249,6 @@ impl Tether {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PassengerRole {
     inside_transport: bool,
-    #[cfg(feature = "phobos")]
     cargo: Option<Cargo>,
 }
 
@@ -1260,7 +1256,6 @@ impl PassengerRole {
     fn of(role: &crate::sim::passenger::PassengerRole) -> Self {
         Self {
             inside_transport: role.is_inside_transport(),
-            #[cfg(feature = "phobos")]
             cargo: role.cargo().map(|cargo| Cargo {
                 count: cargo.count(),
                 total_size: cargo.total_size(),
@@ -1272,21 +1267,18 @@ impl PassengerRole {
         self.inside_transport
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn cargo(&self) -> Option<&Cargo> {
         self.cargo.as_ref()
     }
 }
 
 /// A transport's `PassengerCargo` as drawing reads it.
-#[cfg(feature = "phobos")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Cargo {
     count: u32,
     total_size: i32,
 }
 
-#[cfg(feature = "phobos")]
 impl Cargo {
     pub(crate) fn count(&self) -> u32 {
         self.count

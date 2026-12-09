@@ -2087,7 +2087,6 @@ fn shield_bar_instances(
 /// `isObserver` is `HouseClass::IsCurrentPlayerObserver()`, the player being
 /// an observer house, and `pOwner->IsAlliedWith(HouseClass::CurrentPlayer)`
 /// asks the owner's ally mask for the player, as the Ares insignia gate does.
-#[cfg(feature = "phobos")]
 fn phobos_insignia_type<'r>(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
@@ -2149,9 +2148,8 @@ fn phobos_insignia_type<'r>(
 /// Phobos `TechnoExt::DrawInsignia`: the custom/stock rank shape, frame,
 /// screen position and custom SHP name for one Techno, or `None` when the
 /// draw is refused ([`phobos_insignia_type`]). The
-/// hook replaces the native rank block whenever the Phobos capability is
-/// compiled in, so the stock negative-rank frame19 arm is not reached.
-#[cfg(feature = "phobos")]
+/// hook replaces the native rank block whenever the Phobos switch is on, so
+/// the stock negative-rank frame19 arm is not reached.
 fn phobos_insignia_draw<'a>(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
@@ -2248,7 +2246,6 @@ fn phobos_insignia_draw<'a>(
 
 /// Ares.dll 0x1004E0F1..0x1004E149 checks the owner's ally mask for the
 /// viewer and compares the viewer to the observer house (0xAC1198).
-#[cfg(not(feature = "phobos"))]
 fn ares_insignia_visible(
     sim: &crate::sim::world::Simulation,
     owner: crate::sim::intern::InternedId,
@@ -2271,7 +2268,6 @@ fn ares_insignia_visible(
 /// strips: RA2 13=single star, 14=three stars, 18=negative marker (YR puts
 /// them at 14, 15 and 19). Drawing YR's numbers over RA2's strip shows one
 /// star as three stars and three stars as the green ammo pip.
-#[cfg(not(feature = "phobos"))]
 fn stock_rank_frames() -> (usize, usize, usize) {
     if crate::util::ra2_launch::enabled() {
         (13, 14, 18)
@@ -2312,7 +2308,6 @@ fn ammo_pip_frame_for(ra2: bool) -> u8 {
 /// The caller keeps the stock offsets, PALETTE.PAL, E00 and Z -2 it draws
 /// with (1004E1D7..1004E228). Its TechnoTypeExt and RulesExt keys are read
 /// only the Ares way, so the caller asks [`RuleSet::ares_form`].
-#[cfg(not(feature = "phobos"))]
 fn ares_insignia_draw<'a>(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
@@ -2638,56 +2633,57 @@ pub(crate) fn techno_extras_for_parent(
     let disguised = observer_id.is_some() && entity.seen.disguised_to_observer;
     let character = entity.seen.visual_character;
     // Ares replaces this leaf (hook 0x70A990) when the Rules were read the
-    // Ares way ([`ares_insignia_draw`]).
-    #[cfg(not(feature = "phobos"))]
-    if !ares_form && !disguised && character != 5 {
-        use crate::sim::combat::veterancy::{raw_is_elite, raw_is_negative, raw_is_veteran};
-        //70A999's +88 getter is discarded (Unit741490, Building459EE0);
-        // there is no Trainable gate.70A9B2/C2/D2 tests the raw accumulator,
-        // not the cached/quantized rank. A negative value selects frame19.
-        let raw = entity.veterancy.raw();
-        let (veteran_frame, elite_frame, negative_frame) = stock_rank_frames();
-        let frame = if raw_is_veteran(raw) {
-            Some(veteran_frame)
-        } else if raw_is_elite(raw) {
-            Some(elite_frame)
-        } else if raw_is_negative(raw) {
-            Some(negative_frame)
-        } else {
-            None
-        };
-        if let (Some(frame), Some(shape)) = (frame, overlay.pips()) {
-            strip.rank = rank(shape, frame, (sx, sy));
+    // Ares way; Phobos's DrawInsignia replaces both while its switch is on.
+    let phobos = rules.is_some_and(|rules| rules.phobos());
+    if phobos {
+        if character != 5
+            && let Some(rules) = rules
+            && let Some((shape, frame, point, insignia)) = phobos_insignia_draw(
+                sim,
+                entity,
+                rules,
+                overlay,
+                observer_id,
+                disguised,
+                hovered_id,
+                sx,
+                sy,
+            )
+        {
+            strip.rank = rank(shape, frame, point);
+            strip.rank_insignia = strip.rank.is_some().then_some(insignia).flatten();
         }
-    }
-    #[cfg(feature = "phobos")]
-    if character != 5
-        && let Some(rules) = rules
-        && let Some((shape, frame, point, insignia)) = phobos_insignia_draw(
-            sim,
-            entity,
-            rules,
-            overlay,
-            observer_id,
-            disguised,
-            hovered_id,
-            sx,
-            sy,
-        )
-    {
-        strip.rank = rank(shape, frame, point);
-        strip.rank_insignia = strip.rank.is_some().then_some(insignia).flatten();
-    }
-    #[cfg(not(feature = "phobos"))]
-    if ares_form
-        && !disguised
-        && character != 5
-        && let (Some(rules), Some(object)) = (rules, object)
-        && let Some((shape, frame, insignia)) =
-            ares_insignia_draw(sim, entity, object, rules, overlay, observer_id)
-    {
-        strip.rank = rank(shape, frame, (sx, sy));
-        strip.rank_insignia = strip.rank.is_some().then_some(insignia).flatten();
+    } else {
+        if !ares_form && !disguised && character != 5 {
+            use crate::sim::combat::veterancy::{raw_is_elite, raw_is_negative, raw_is_veteran};
+            //70A999's +88 getter is discarded (Unit741490, Building459EE0);
+            // there is no Trainable gate.70A9B2/C2/D2 tests the raw accumulator,
+            // not the cached/quantized rank. A negative value selects frame19.
+            let raw = entity.veterancy.raw();
+            let (veteran_frame, elite_frame, negative_frame) = stock_rank_frames();
+            let frame = if raw_is_veteran(raw) {
+                Some(veteran_frame)
+            } else if raw_is_elite(raw) {
+                Some(elite_frame)
+            } else if raw_is_negative(raw) {
+                Some(negative_frame)
+            } else {
+                None
+            };
+            if let (Some(frame), Some(shape)) = (frame, overlay.pips()) {
+                strip.rank = rank(shape, frame, (sx, sy));
+            }
+        }
+        if ares_form
+            && !disguised
+            && character != 5
+            && let (Some(rules), Some(object)) = (rules, object)
+            && let Some((shape, frame, insignia)) =
+                ares_insignia_draw(sim, entity, object, rules, overlay, observer_id)
+        {
+            strip.rank = rank(shape, frame, (sx, sy));
+            strip.rank_insignia = strip.rank.is_some().then_some(insignia).flatten();
+        }
     }
     let widened = health_strip_widened(
         sim,
@@ -3807,14 +3803,18 @@ mod tests {
     /// Phobos `TechnoExt::DrawInsignia` (Body.Visuals.cpp L150-L151): under
     /// `EnemyInsignia=no` an enemy's rank shows only to a player its owner
     /// counts as an ally, or to an observer house.
-    #[cfg(feature = "phobos")]
     #[test]
     fn phobos_enemy_insignia_checks_the_owners_allies_and_the_observer_house() {
         use crate::rules::ruleset::RuleSet;
         let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[General]\nEnemyInsignia=no\n[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\n",
+            "[General]\nEnemyInsignia=no\n[AudioVisual]\nDrawInsignia.OnlyOnSelected=no\n\
+             [BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\n",
         ))
         .unwrap();
+        assert!(
+            rules.phobos(),
+            "an exclusive DrawInsignia key turns Phobos on"
+        );
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
         let id = sim
             .spawn_object("POWR", "Russians", 8, 8, 0, &rules)

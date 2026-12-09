@@ -18,7 +18,6 @@ use crate::rules::ini_value::parse_ares_int;
 use crate::rules::ini_value::truncate_native_bytes;
 
 /// `Enumerable` stores `Name[32]` with `_TRUNCATE`.
-#[cfg(feature = "phobos")]
 const NAME_PAYLOAD_BYTES: usize = 0x1F;
 
 /// `Promotable<T>` rank order: Rookie, Veteran, Elite.
@@ -37,7 +36,6 @@ pub struct InsigniaType {
 }
 
 impl InsigniaType {
-    #[cfg(feature = "phobos")]
     fn named(name: &str) -> Self {
         Self {
             name: name.to_owned(),
@@ -66,37 +64,38 @@ impl InsigniaTypeCatalog {
 
     /// Read one reached Rules pass: the pass's `[InsigniaTypes]` list appends
     /// entries, then every retained entry re-reads its own section.
-    #[cfg(feature = "phobos")]
     pub fn apply_pass(&mut self, pass: &IniFile) {
-        if let Some(list) = pass.section("InsigniaTypes") {
-            // Phobos Enumerable::LoadFromINIList reads each physical key
-            // through ReadString with Phobos::readBuffer[2048] before lookup.
-            for key in list.physical_keys() {
-                let Some(name) = list.read_name(key, 2048) else {
-                    continue;
-                };
-                if self.entry(name).is_none() {
-                    self.types.push(InsigniaType::named(&truncate_native_bytes(
-                        name,
-                        NAME_PAYLOAD_BYTES,
-                    )));
+        crate::rules::phobos_switch::phobos_read(|| {
+            if let Some(list) = pass.section("InsigniaTypes") {
+                // Phobos Enumerable::LoadFromINIList reads each physical key
+                // through ReadString with Phobos::readBuffer[2048] before lookup.
+                for key in list.physical_keys() {
+                    let Some(name) = list.read_name(key, 2048) else {
+                        continue;
+                    };
+                    if self.entry(name).is_none() {
+                        self.types.push(InsigniaType::named(&truncate_native_bytes(
+                            name,
+                            NAME_PAYLOAD_BYTES,
+                        )));
+                    }
                 }
             }
-        }
-        for index in 0..self.types.len() {
-            let name = self.types[index].name.clone();
-            let Some(section) = pass.section(&name) else {
-                continue;
-            };
-            let entry = &mut self.types[index];
-            read_insignia_images(
-                section,
-                &mut entry.images,
-                "Insignia",
-                normalize_insignia_image,
-            );
-            entry.frames = read_insignia_frames(section, entry.frames, "InsigniaFrame");
-        }
+            for index in 0..self.types.len() {
+                let name = self.types[index].name.clone();
+                let Some(section) = pass.section(&name) else {
+                    continue;
+                };
+                let entry = &mut self.types[index];
+                read_insignia_images(
+                    section,
+                    &mut entry.images,
+                    "Insignia",
+                    normalize_insignia_image,
+                );
+                entry.frames = read_insignia_frames(section, entry.frames, "InsigniaFrame");
+            }
+        });
     }
 }
 
@@ -141,36 +140,39 @@ impl Default for PhobosDrawGlobals {
 
 impl PhobosDrawGlobals {
     pub fn from_ini(ini: &IniFile) -> Self {
-        let _phobos = crate::rules::ares_switch::not_ares_reads();
         let mut globals = Self::default();
         let general = ini.section_or_empty("General");
+        // Ares owns the same `[General] EnemyInsignia` key, so read it as
+        // Ares' rather than letting this Phobos reader claim it.
         globals.enemy_insignia = general.read_ares_bool("EnemyInsignia", globals.enemy_insignia);
-        globals.disguise_blinking_visibility = general.read_string_with(
-            "DisguiseBlinkingVisibility",
-            0x40,
-            globals.disguise_blinking_visibility,
-            |current, raw| {
-                crate::rules::phobos_shields::AffectedHouse::parse(raw).unwrap_or(current)
-            },
-        );
-        let audio_visual = ini.section_or_empty("AudioVisual");
-        globals.only_on_selected =
-            audio_visual.read_ares_bool("DrawInsignia.OnlyOnSelected", globals.only_on_selected);
-        globals.use_pixel_selection_bracket_delta = audio_visual.read_ares_bool(
-            "DrawInsignia.UsePixelSelectionBracketDelta",
-            globals.use_pixel_selection_bracket_delta,
-        );
-        globals.adjust_infantry = audio_visual
-            .read_phobos_int_pair("DrawInsignia.AdjustPos.Infantry", globals.adjust_infantry);
-        globals.adjust_units =
-            audio_visual.read_phobos_int_pair("DrawInsignia.AdjustPos.Units", globals.adjust_units);
-        globals.adjust_buildings = audio_visual
-            .read_phobos_int_pair("DrawInsignia.AdjustPos.Buildings", globals.adjust_buildings);
-        globals.buildings_anchor = audio_visual.read_phobos_nullable_with(
-            "DrawInsignia.AdjustPos.BuildingsAnchor",
-            globals.buildings_anchor,
-            crate::rules::building_select_bracket::BuildingSelectBracketPosition::parse,
-        );
+        crate::rules::phobos_switch::phobos_read(|| {
+            globals.disguise_blinking_visibility = general.read_string_with(
+                "DisguiseBlinkingVisibility",
+                0x40,
+                globals.disguise_blinking_visibility,
+                |current, raw| {
+                    crate::rules::phobos_shields::AffectedHouse::parse(raw).unwrap_or(current)
+                },
+            );
+            let audio_visual = ini.section_or_empty("AudioVisual");
+            globals.only_on_selected =
+                audio_visual.read_bool("DrawInsignia.OnlyOnSelected", globals.only_on_selected);
+            globals.use_pixel_selection_bracket_delta = audio_visual.read_bool(
+                "DrawInsignia.UsePixelSelectionBracketDelta",
+                globals.use_pixel_selection_bracket_delta,
+            );
+            globals.adjust_infantry = audio_visual
+                .read_phobos_int_pair("DrawInsignia.AdjustPos.Infantry", globals.adjust_infantry);
+            globals.adjust_units = audio_visual
+                .read_phobos_int_pair("DrawInsignia.AdjustPos.Units", globals.adjust_units);
+            globals.adjust_buildings = audio_visual
+                .read_phobos_int_pair("DrawInsignia.AdjustPos.Buildings", globals.adjust_buildings);
+            globals.buildings_anchor = audio_visual.read_phobos_nullable_with(
+                "DrawInsignia.AdjustPos.BuildingsAnchor",
+                globals.buildings_anchor,
+                crate::rules::building_select_bracket::BuildingSelectBracketPosition::parse,
+            );
+        });
         globals
     }
 }
@@ -197,21 +199,37 @@ impl Default for InsigniaVariant {
     }
 }
 
-#[cfg(feature = "phobos")]
 impl InsigniaVariant {
     /// One Rules pass of the directly authored keys, in Phobos'
     /// `Promotable::Read` order: the common key appends to all three ranks,
-    /// then each rank key appends to one.
+    /// then each rank key appends to one. `shared` marks the base
+    /// `Insignia`/`InsigniaFrame` keys, which Ares reads too: they are stock
+    /// reads here so neither extension's switch claims them; the shorthand
+    /// `InsigniaFrames` remains a Phobos input.
     fn apply_direct_pass(
         &mut self,
         raw: &IniSection,
         image_base: &str,
         frame_base: &str,
         list_base: &str,
+        shared: bool,
     ) {
-        read_insignia_images(raw, &mut self.images, image_base, normalize_insignia_image);
-        self.frames = read_insignia_frames(raw, self.frames, frame_base);
-        self.frame_lists = raw.read_int_fields::<3>(list_base, 2048, self.frame_lists);
+        if shared {
+            {
+                let _stock = crate::rules::ares_switch::not_ares_reads();
+                read_insignia_images(raw, &mut self.images, image_base, normalize_insignia_image);
+                self.frames = read_insignia_frames(raw, self.frames, frame_base);
+            }
+            crate::rules::phobos_switch::phobos_read(|| {
+                self.frame_lists = raw.read_int_fields::<3>(list_base, 2048, self.frame_lists);
+            });
+        } else {
+            crate::rules::phobos_switch::phobos_read(|| {
+                read_insignia_images(raw, &mut self.images, image_base, normalize_insignia_image);
+                self.frames = read_insignia_frames(raw, self.frames, frame_base);
+                self.frame_lists = raw.read_int_fields::<3>(list_base, 2048, self.frame_lists);
+            });
+        }
     }
 
     /// A resolved `InsigniaType` assigns the entry's Promotable verbatim and
@@ -227,7 +245,6 @@ impl InsigniaVariant {
 /// Phobos reads one per count up to `Passengers=` with no upper bound, so a
 /// value near `i32::MAX` exhausts memory there. A transport holding more
 /// passengers draws its base insignia. Far above any mod's transport.
-#[cfg(feature = "phobos")]
 const PASSENGER_INSIGNIA_LIMIT: i32 = 1024;
 
 /// Phobos `TechnoTypeExt`'s insignia block, accumulated pass by pass like
@@ -262,7 +279,6 @@ impl PhobosInsignia {
     /// `TechnoTypeExt::LoadFromINIFile` sees it; `weapon_count` and `gunner`
     /// are the type's `WeaponCount=` and `Gunner=` after the native reads on
     /// this pass.
-    #[cfg(feature = "phobos")]
     pub fn apply_pass(
         &mut self,
         raw: &IniSection,
@@ -270,54 +286,76 @@ impl PhobosInsignia {
         weapon_count: i32,
         gunner: bool,
     ) {
-        self.show_enemy = raw.read_phobos_nullable_bool("Insignia.ShowEnemy", self.show_enemy);
-        // Nullable<InsigniaTypeClass*>::Read: a blank value resets, and any
-        // other value is an `Enumerable::Find` (plain case-insensitive name
-        // match, so an entry actually named `none` still resolves). Anything
-        // unresolved falls back to the direct keys this pass.
-        let type_name = |key: &str| {
-            raw.read_name(key, 2048)
-                .and_then(|name| catalog.and_then(|catalog| catalog.entry(name)))
-        };
-        match type_name("InsigniaType") {
-            Some(entry) => self.base.apply_type(entry),
-            None => self
-                .base
-                .apply_direct_pass(raw, "Insignia", "InsigniaFrame", "InsigniaFrames"),
-        }
-        if gunner {
-            let count = weapon_count.max(0) as usize;
-            self.weapons.resize(count, InsigniaVariant::default());
-            for index in 0..count {
-                let number = index + 1;
-                match type_name(&format!("InsigniaType.Weapon{number}")) {
-                    Some(entry) => self.weapons[index].apply_type(entry),
-                    None => self.weapons[index].apply_direct_pass(
+        // Ares owns the same `Insignia.ShowEnemy` key; read it with Ares'
+        // nullable reader outside the Phobos scope so this feature does not
+        // claim a shared key for the switch.
+        self.show_enemy = raw.read_ares_nullable_bool("Insignia.ShowEnemy", self.show_enemy);
+        crate::rules::phobos_switch::phobos_read(|| {
+            // Nullable<InsigniaTypeClass*>::Read: a blank value resets, and any
+            // other value is an `Enumerable::Find` (plain case-insensitive name
+            // match, so an entry actually named `none` still resolves). Anything
+            // unresolved falls back to the direct keys this pass.
+            match resolved_insignia_type(raw, catalog, "InsigniaType") {
+                Some(entry) => self.base.apply_type(entry),
+                None => self.base.apply_direct_pass(
+                    raw,
+                    "Insignia",
+                    "InsigniaFrame",
+                    "InsigniaFrames",
+                    true,
+                ),
+            }
+            if gunner {
+                let count = weapon_count.max(0) as usize;
+                self.weapons.resize(count, InsigniaVariant::default());
+                for index in 0..count {
+                    // The direct `Insignia(.Frame/.Frames).WeaponN` keys are
+                    // 1-based; `InsigniaType.WeaponN` is the documented
+                    // 0-based weapon index.
+                    let direct_number = index + 1;
+                    match resolved_insignia_type(
                         raw,
-                        &format!("Insignia.Weapon{number}"),
-                        &format!("InsigniaFrame.Weapon{number}"),
-                        &format!("InsigniaFrames.Weapon{number}"),
-                    ),
+                        catalog,
+                        &format!("InsigniaType.Weapon{index}"),
+                    ) {
+                        Some(entry) => self.weapons[index].apply_type(entry),
+                        None => self.weapons[index].apply_direct_pass(
+                            raw,
+                            &format!("Insignia.Weapon{direct_number}"),
+                            &format!("InsigniaFrame.Weapon{direct_number}"),
+                            &format!("InsigniaFrames.Weapon{direct_number}"),
+                            false,
+                        ),
+                    }
                 }
             }
-        }
+        });
+        // `Passengers=` is a native key, not a Phobos input; read it outside
+        // the Phobos scope so an ordinary transport cannot turn Phobos on.
         self.passengers_capacity = raw.read_int("Passengers", self.passengers_capacity);
         if self.passengers_capacity > 0 {
             // Phobos sizes the vector by the raw `Passengers + 1`
             // (`TechnoTypeExt::LoadFromINIFile`); the clamp is VERA's.
             let count = self.passengers_capacity.min(PASSENGER_INSIGNIA_LIMIT) as usize + 1;
             self.passengers.resize(count, InsigniaVariant::default());
-            for slot in 0..count {
-                match type_name(&format!("InsigniaType.Passengers{slot}")) {
-                    Some(entry) => self.passengers[slot].apply_type(entry),
-                    None => self.passengers[slot].apply_direct_pass(
+            crate::rules::phobos_switch::phobos_read(|| {
+                for slot in 0..count {
+                    match resolved_insignia_type(
                         raw,
-                        &format!("Insignia.Passengers{slot}"),
-                        &format!("InsigniaFrame.Passengers{slot}"),
-                        &format!("InsigniaFrames.Passengers{slot}"),
-                    ),
+                        catalog,
+                        &format!("InsigniaType.Passengers{slot}"),
+                    ) {
+                        Some(entry) => self.passengers[slot].apply_type(entry),
+                        None => self.passengers[slot].apply_direct_pass(
+                            raw,
+                            &format!("Insignia.Passengers{slot}"),
+                            &format!("InsigniaFrame.Passengers{slot}"),
+                            &format!("InsigniaFrames.Passengers{slot}"),
+                            false,
+                        ),
+                    }
                 }
-            }
+            });
         }
     }
 
@@ -438,7 +476,6 @@ pub(crate) fn read_insignia_frames(
 
 /// Phobos' SHP name rule: append `.shp` unless the name already ends with it,
 /// case-insensitively (`TemplateDef.h`'s `read<SHPStruct*>`).
-#[cfg(feature = "phobos")]
 pub(crate) fn normalize_insignia_image(name: &str) -> String {
     if name.to_ascii_lowercase().ends_with(".shp") {
         name.to_owned()
@@ -455,6 +492,17 @@ pub(crate) fn ares_insignia_image(name: &str) -> String {
 
 fn read_int_key(section: &IniSection, key: &str) -> Option<i32> {
     section.read_name(key, 2048).and_then(parse_ares_int)
+}
+
+/// A resolved `InsigniaType=`/`.WeaponN`/`.PassengersN` entry. A blank or
+/// unknown name is not a resolution, so the caller reads the direct keys.
+fn resolved_insignia_type<'a>(
+    raw: &IniSection,
+    catalog: Option<&'a InsigniaTypeCatalog>,
+    key: &str,
+) -> Option<&'a InsigniaType> {
+    raw.read_name(key, 2048)
+        .and_then(|name| catalog.and_then(|catalog| catalog.entry(name)))
 }
 
 /// Ares `TechnoTypeExt`'s insignia, read on every reached pass (Ares.dll
@@ -489,7 +537,7 @@ impl AresInsignia {
     }
 }
 
-#[cfg(all(test, tests_rules_a_n, feature = "phobos"))]
+#[cfg(all(test, tests_rules_a_n))]
 #[path = "insignia_type_tests.rs"]
 mod tests;
 

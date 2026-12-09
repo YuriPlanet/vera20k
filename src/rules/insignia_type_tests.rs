@@ -1,4 +1,5 @@
-use super::{InsigniaTypeCatalog, PhobosInsignia};
+use super::{InsigniaTypeCatalog, PhobosDrawGlobals, PhobosInsignia};
+use crate::rules::building_select_bracket::BuildingSelectBracketPosition;
 use crate::rules::ini_parser::{IniFile, IniSection};
 
 fn catalog(text: &str) -> InsigniaTypeCatalog {
@@ -168,6 +169,28 @@ fn weapon_variants_exist_only_for_gunner_types() {
 }
 
 #[test]
+fn weapon_type_keys_are_zero_based_while_direct_weapon_keys_are_one_based() {
+    let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n");
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section(
+            "[TEST]\nWeaponCount=2\nInsigniaType.Weapon0=TYPE\n\
+             Insignia.Weapon1=direct\nInsignia.Weapon2=second\n",
+        ),
+        Some(&catalog),
+        2,
+        true,
+    );
+    assert_eq!(insignia.weapons[0].images[0], ["typed.shp"]);
+    assert_eq!(
+        insignia.weapons[1].images[0],
+        ["second.shp"],
+        "the second direct slot keeps the 1-based weapon number"
+    );
+}
+
+#[test]
 fn selection_merges_passengers_then_weapons() {
     let mut insignia = PhobosInsignia::default();
     apply(
@@ -303,6 +326,38 @@ mod layered_rules {
         );
         assert_eq!(insignia.base.frames, [6, 6, 6]);
     }
+}
+
+#[test]
+fn draw_globals_start_at_the_phobos_defaults_and_read_their_adjustments() {
+    let defaults = PhobosDrawGlobals::default();
+    assert!(defaults.enemy_insignia);
+    assert!(!defaults.only_on_selected);
+    assert!(!defaults.use_pixel_selection_bracket_delta);
+    assert_eq!(defaults.adjust_infantry, [5, 2]);
+    assert_eq!(defaults.adjust_units, [10, 6]);
+    assert_eq!(defaults.adjust_buildings, [10, 6]);
+    assert_eq!(defaults.buildings_anchor, None);
+
+    let globals = PhobosDrawGlobals::from_ini(&IniFile::from_str(
+        "[General]\nEnemyInsignia=no\n\
+         [AudioVisual]\nDrawInsignia.OnlyOnSelected=yes\n\
+         DrawInsignia.UsePixelSelectionBracketDelta=yes\n\
+         DrawInsignia.AdjustPos.Infantry=1,2\n\
+         DrawInsignia.AdjustPos.Units=3,4\n\
+         DrawInsignia.AdjustPos.Buildings=5,6\n\
+         DrawInsignia.AdjustPos.BuildingsAnchor=leftbottom\n",
+    ));
+    assert!(!globals.enemy_insignia);
+    assert!(globals.only_on_selected);
+    assert!(globals.use_pixel_selection_bracket_delta);
+    assert_eq!(globals.adjust_infantry, [1, 2]);
+    assert_eq!(globals.adjust_units, [3, 4]);
+    assert_eq!(globals.adjust_buildings, [5, 6]);
+    assert_eq!(
+        globals.buildings_anchor,
+        Some(BuildingSelectBracketPosition::LeftBottom)
+    );
 }
 
 #[test]
