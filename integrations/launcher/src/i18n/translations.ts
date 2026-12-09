@@ -1932,7 +1932,7 @@ export const I18N: Record<UiLang, Translations> = {
       add4Ai: '+4 名 AI（自动点位）',
       add8Ai: '+8 名 AI（自动点位）',
       closeAllOpen: '关闭所有空位',
-      openClosed: '重新开放已关闭席位',
+      openClosed: '打开已关闭的位置',
       removeAllAi: '移除全部 AI',
       closedSeatsBadge: (n) => `已关 ${n} 位`,
       refusals: {

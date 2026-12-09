@@ -7499,6 +7499,12 @@ function renderSeatMenuOptionsHtml(
   `;
 }
 
+// The team bar's lists always show their name, so each is as wide as that name rather than its
+// longest action (see .name-sized-select): the bar keeps its size as seats fill, close and open.
+function renderNameSizedSelectHtml(id: string, name: string, optionsHtml: string): string {
+  return `<span class="name-sized-select"><span class="name-sized-select-name text-xs" aria-hidden="true">${esc(name)}</span><select id="${id}" class="inline-select h-7 pl-2 text-xs text-[#9ac4ec] cursor-pointer" title="${esc(name)}">${optionsHtml}</select></span>`;
+}
+
 function nextAiNumber(existingNames: readonly string[]): number {
   let maxNum = 0;
   for (const name of existingNames) {
@@ -11838,13 +11844,14 @@ function renderRoomStudio(stage: HTMLElement): void {
             <button id="room-colors-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
             ${
               isHost
-                ? `<span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
-                  <select id="room-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-                    ${renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false)}
-                  </select>
-                  <select id="room-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-                    ${renderSeatMenuOptionsHtml(roomSeatCounts)}
-                  </select>`
+                ? `<div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
+                  ${renderNameSizedSelectHtml(
+                    'room-team-menu',
+                    tr().teamTools.quickTeamSetup,
+                    renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false)
+                  )}
+                  ${renderNameSizedSelectHtml('room-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(roomSeatCounts))}
+                </div>`
                 : ''
             }
           </div>
@@ -16749,13 +16756,14 @@ function renderSkirmishPreview(stage: HTMLElement): void {
             <button id="sk-balance-btn" ${sk.seats.length < 2 || isFfaMode ? 'disabled' : ''} title="${esc(tr().teamTools.balanceTeams)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 || isFfaMode ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="sk-starts-btn" ${sk.seats.length < 2 ? 'disabled' : ''} title="${esc(rTr.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="sk-colors-btn" ${teamsInUse(skSeatViews).length < 2 ? 'disabled' : ''} title="${esc(rTr.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${teamsInUse(skSeatViews).length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
-            <span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
-            <select id="sk-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-              ${renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)}
-            </select>
-            <select id="sk-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-              ${renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions)}
-            </select>
+            <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
+              ${renderNameSizedSelectHtml(
+                'sk-team-menu',
+                tr().teamTools.quickTeamSetup,
+                renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)
+              )}
+              ${renderNameSizedSelectHtml('sk-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions))}
+            </div>
           </div>
         </div>
 

@@ -158,9 +158,11 @@ function positionMenu(select: HTMLSelectElement, el: HTMLDivElement): void {
   const pad = 8;
 
   const isInline = select.classList.contains('inline-select');
+  // A list sized to its name (.name-sized-select) opens as wide as its longest item.
+  const fitsItems = select.parentElement?.classList.contains('name-sized-select') ?? false;
   const minW = Math.min(vw - pad * 2, Math.max(Math.ceil(rect.width), isInline ? 112 : Math.ceil(rect.width)));
   el.style.minWidth = `${minW}px`;
-  el.style.maxWidth = `${Math.min(280, vw - pad * 2)}px`;
+  el.style.maxWidth = `${fitsItems ? vw - pad * 2 : Math.min(280, vw - pad * 2)}px`;
   const maxCap = Math.max(120, Math.min(360, Number(select.dataset.dropdownMaxHeight) || 280));
   el.style.left = '0px';
   el.style.top = '0px';

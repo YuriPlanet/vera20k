@@ -190,7 +190,9 @@ describe('VERA20k team & bulk seat tools parity', () => {
   });
 
   it('names Quick Team Setup, Bulk Seat Actions and the quick teams heading as VERA online does', () => {
-    // VERA's own names for these lists are in the engine's src/i18n/vera20k.<lang>.ini.
+    // VERA's own names for these lists are in the engine's src/i18n/vera20k.<lang>.ini. The
+    // launcher's CI runs only for launcher changes, so if these three engine strings change, this
+    // fails on the next launcher PR: copy the new words into teamTools in translations.ts.
     const engineI18n = path.resolve(__dirname, '../../../../src/i18n');
     const keys = {
       quickTeamSetup: 'VERA:QuickTeamSetup',

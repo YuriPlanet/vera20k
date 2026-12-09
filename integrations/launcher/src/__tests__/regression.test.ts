@@ -1569,6 +1569,12 @@ describe('Frontend regression suite', () => {
     expect(skBar.contains(seatMenu)).toBe(true);
     expect(skBar.classList.contains('flex-wrap')).toBe(true);
     expect(skBar.classList.contains('overflow-x-auto')).toBe(false);
+    // Each list is as wide as its name, not its longest action, so the bar keeps its size as seats change
+    for (const [id, name] of [['sk-team-menu', 'Quick Team Setup'], ['sk-seat-menu', 'Bulk Seat Actions']]) {
+      const sizer = document.getElementById(id)!.parentElement!;
+      expect(sizer.classList.contains('name-sized-select')).toBe(true);
+      expect(sizer.querySelector('.name-sized-select-name')!.textContent).toBe(name);
+    }
     seatMenu.value = 'fill-hard';
     seatMenu.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.seats.length).toBe(12);
@@ -1711,6 +1717,12 @@ describe('Frontend regression suite', () => {
     expect(roomBar.contains(roomSeatMenu)).toBe(true);
     expect(roomBar.classList.contains('flex-wrap')).toBe(true);
     expect(roomBar.classList.contains('overflow-x-auto')).toBe(false);
+    // Each list is as wide as its name, not its longest action, so the bar keeps its size as seats change
+    for (const [id, name] of [['room-team-menu', 'Quick Team Setup'], ['room-seat-menu', 'Bulk Seat Actions']]) {
+      const sizer = document.getElementById(id)!.parentElement!;
+      expect(sizer.classList.contains('name-sized-select')).toBe(true);
+      expect(sizer.querySelector('.name-sized-select-name')!.textContent).toBe(name);
+    }
     roomSeatMenu.value = 'close-all';
     roomSeatMenu.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.closedSeats).toBe(app.state.activeRoom.maxUsers - initialHumans);
@@ -4530,6 +4542,7 @@ describe('Frontend regression suite', () => {
     const menuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('#vera-select-menu [data-select-opt-idx]')).map(
       (b) => b.textContent?.trim()
     );
+    expect(menuItems.length).toBeGreaterThan(0);
     expect(menuItems).not.toContain('Quick Team Setup');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
