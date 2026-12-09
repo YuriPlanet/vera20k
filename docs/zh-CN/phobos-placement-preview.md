@@ -34,6 +34,10 @@ PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
 
 上面的 b36 名称取代了旧的 `BuildingPlacementGrid.TranslucentLevel`、`BuildingPlacementPreview.DefaultTranslucentLevel`、`PlacementPreview.Show` 与 `PlacementPreview.TranslucentLevel`。只读取 b36 键。`ShowBuildingPlacementPreview` 同样被 `ShowPlacementPreview` 取代。
 
+## 测试场景
+
+`tests/maps/phobos-placement-preview.map` 是一张交互场景地图：玩家有 MCV，`GAPOWR` 通过 `PlacementPreview.Translucency=25` 覆盖全局值。展开 MCV 后放置 `GAPOWR`，应看到 75% 不透明度的建筑虚影（全局为 50%），客户端开关打开时网格为 75% 不透明度。地图由 tint 场景派生，不由 `tools.scale_map` 生成；详见 `tests/maps/phobos-placement-preview.md`。
+
 ## 图像与调色板
 
 `PlacementPreview.Shape` 指定一个 SHP；名称中的 `~~~` 会替换为当前地形扩展名，缺少 `.shp` 时自动补上，与 `TheaterSpecificSHP::Read` 一致。没有可用的 Shape 时，改用建筑的 `Buildup=` SHP 的 `Frames / 2 - 1` 帧（阴影半部分之前的最后一个建造帧）；没有建造动画则用主体 SHP 的第 0 帧。`PlacementPreview.ShapeFrame=` 可覆盖该帧。

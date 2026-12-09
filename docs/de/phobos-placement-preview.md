@@ -36,6 +36,10 @@ PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
 
 Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.TranslucentLevel`, `BuildingPlacementPreview.DefaultTranslucentLevel`, `PlacementPreview.Show` und `PlacementPreview.TranslucentLevel`. Es werden nur die b36-Schlüssel gelesen. `ShowBuildingPlacementPreview` wird ebenfalls durch `ShowPlacementPreview` ersetzt.
 
+## Testszenario
+
+`tests/maps/phobos-placement-preview.map` ist eine interaktive Szene mit einem menschlichen MCV und einer `GAPOWR`-Ausnahme `PlacementPreview.Translucency=25`. MCV entfalten, dann einen `GAPOWR` platzieren: Der Geist hat 75 % Deckkraft (global 50 %), und das Raster hat bei aktivem Client-Schalter 75 % Deckkraft. Die Karte stammt aus der Tint-Szene und wird nicht von `tools.scale_map` erzeugt; siehe `tests/maps/phobos-placement-preview.md`.
+
 ## Bild und Palette
 
 `PlacementPreview.Shape` benennt ein SHP; `~~~` im Namen wird durch die aktive Theatererweiterung ersetzt und `.shp` wird angehängt, wenn es fehlt, passend zu `TheaterSpecificSHP::Read`. Ohne eine nutzbare Form wird das `Buildup=` SHP des Gebäudes bei `Frames / 2 - 1` (dem letzten Aufbaurahmen vor seiner Schattenhälfte) verwendet; ohne Aufbau wird der Frame 0 der Karosserie-SHP verwendet. `PlacementPreview.ShapeFrame=` überschreibt diesen Frame.
