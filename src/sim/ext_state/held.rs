@@ -143,7 +143,7 @@ struct HeldAnim {
 }
 
 impl ActionHeld {
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.conversions.is_empty()
             && self.forbidden.is_empty()
             && self.doors.is_empty()
@@ -174,7 +174,7 @@ impl ActionHeld {
 
     /// The production controls as checksum bytes, `None` when no house
     /// holds any.
-    pub fn house_controls_bytes(&self) -> Option<impl Iterator<Item = u8> + '_> {
+    pub(super) fn house_controls_bytes(&self) -> Option<impl Iterator<Item = u8> + '_> {
         (!self.houses.is_empty()).then(|| {
             self.houses.iter().flat_map(|(house, c)| {
                 house
@@ -275,7 +275,7 @@ impl ActionHeld {
         }
     }
 
-    pub fn forget_object(&mut self, object: u64) {
+    pub(super) fn forget_object(&mut self, object: u64) {
         self.images.remove(&object);
         self.doors.remove(&object);
         self.conversions.remove(&object);
@@ -596,7 +596,7 @@ pub(crate) fn destroy_held_anim(
 }
 
 /// Whether a module's `IgnorePrerequisites` holds for `owner`.
-pub fn ext_module_ignores_prerequisites(
+pub(crate) fn ext_module_ignores_prerequisites(
     houses: &Houses,
     ext_modules: &ExtModules,
     owner: InternedId,
@@ -622,7 +622,7 @@ impl ExtModules {
 }
 
 /// Whether a module's `AllowType` forbade `obj` to `owner`.
-pub fn ext_module_forbids(
+pub(crate) fn ext_module_forbids(
     houses: &Houses,
     ext_modules: &ExtModules,
     rules: &RuleSet,

@@ -1202,10 +1202,7 @@ impl Run<'_, '_, '_, '_> {
             self.ctx.frame_effects,
         );
         match warped {
-            Ok(true) => {
-                self.sim.ext_modules.motions_mut().end_push(id);
-                Ok(0)
-            }
+            Ok(true) => Ok(0),
             Ok(false) => status(Status::Refused),
             Err(why) => {
                 log::info!(target: "ext_module", "Teleport of {id} refused: {why}");

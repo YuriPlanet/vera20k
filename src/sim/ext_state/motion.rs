@@ -146,7 +146,7 @@ const PUSH_LEPTONS_PER_FRAME: u64 = 64;
 
 /// The pushes in progress (module docs), by object creation serial.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct ModuleMotions {
+pub(crate) struct ModuleMotions {
     pushes: BTreeMap<u64, Push>,
 }
 
@@ -166,7 +166,7 @@ impl ModuleMotions {
     }
 
     /// Ends `id`'s module push, if it has one.
-    pub fn end_push(&mut self, id: u64) {
+    pub(crate) fn end_push(&mut self, id: u64) {
         if !self.pushes.is_empty() {
             self.pushes.remove(&id);
         }

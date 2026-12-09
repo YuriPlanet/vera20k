@@ -25,7 +25,8 @@ pub struct SimDrivers {
 
 impl SimDrivers {
     /// No drivers, for `vera20k-sim`'s own tests.
-    pub const NONE: Self = Self {
+    #[cfg(test)]
+    pub(crate) const NONE: Self = Self {
         commander: None,
         ext: None,
     };

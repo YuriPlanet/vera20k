@@ -83,20 +83,15 @@ use vera20k_wasm_ext::{
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::ext_state::claim_for_test;
 pub use crate::sim::ext_state::{
-    BOT_FRAME_BUDGET, CLIENT_FORWARDED_EVENTS, ClientNotify, ClientOutbox, ClientSimEvent,
-    CommandAdmission, CommandSerial, DecideAsk, Decided, DynHasher, ExtDriverSlot, ExtDriverVTable,
-    ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR, FRAME_BUDGET, HOUSE_REF_BIT,
-    LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME, MAX_UNITS_PER_FRAME, MIN_BUDGET, Modifier,
-    ModifierOp, ModifierStore, ModuleEvent, ModuleOffer, ModuleSource, ONCE_BUDGET, PageDigests,
-    PendingOrder, REF_CELL, REF_GLOBAL, REF_KIND_SHIFT, REF_TYPE, REF_WAYPOINT, Ref, SEAT_BUDGET,
-    SUPER_REF_BIT, SavedSlot, Stat, VarStore, VarValues, cell_ref, client_cell, client_cell_ref,
-    client_object, command_admission, command_allowed_asks, control, decode_ref, defeat_ask,
-    ext_module_door, ext_module_forbids, ext_module_ignores_prerequisites, ext_module_image,
-    ext_module_images, fnv1a, forget_ext_module_object, house_ref, ini_names,
-    maintain_ext_module_anims, modifiers, module_claims, module_grants_production,
-    module_refuses_production, motion, page_digest, paths, production_queued_ask,
-    raise_module_global_stock_event, raise_module_line_events, raise_module_super_weapon_launched,
-    seat_bot_houses, seat_mod_ai_houses, super_ref, type_ref, unit_ai, vars,
+    BOT_FRAME_BUDGET, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided, DynHasher,
+    ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
+    FRAME_BUDGET, HOUSE_REF_BIT, LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME,
+    MAX_UNITS_PER_FRAME, MIN_BUDGET, Modifier, ModifierOp, ModifierStore, ModuleEvent, ModuleOffer,
+    ModuleSource, ONCE_BUDGET, PageDigests, PendingOrder, REF_GLOBAL, REF_KIND_SHIFT, REF_WAYPOINT,
+    Ref, SEAT_BUDGET, SavedSlot, Stat, VarStore, VarValues, cell_ref, client_cell, client_cell_ref,
+    client_object, control, decode_ref, ext_module_door, ext_module_image, ext_module_images,
+    fnv1a, house_ref, ini_names, maintain_ext_module_anims, modifiers, module_claims, motion,
+    page_digest, paths, seat_bot_houses, seat_mod_ai_houses, super_ref, type_ref, unit_ai, vars,
 };
 
 pub mod actions;
@@ -417,7 +412,7 @@ pub(crate) fn declare_vars(ext_modules: &mut ExtModules) {
         .iter()
         .map(|slot| (slot.source, slot.module.vars().to_vec()))
         .collect();
-    ext_modules.vars_mut().declare(
+    ext_modules.declare_vars(
         decls
             .iter()
             .map(|(source, vars)| (*source, vars.as_slice())),

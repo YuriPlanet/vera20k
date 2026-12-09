@@ -37,12 +37,13 @@
 //!   Infantry, Vehicle, Naval or Aircraft (kinds 2..5 of `FACTORY_KINDS`).
 //!
 //! Results (RFC 6i "Order results"), for player commands and module orders
-//! alike, raised after the receiver ran ([`Simulation::raise_module_command_outcome`]):
+//! alike, raised after the receiver ran (vera20k-sim's
+//! `raise_module_command_outcome`):
 //! - `Commanded` on each actor of an applied command: `value` the command's
 //!   appendix 8.3 number, `other` and `cell` its target, `value2` a serial
 //!   the commands of one module order share, and the consecutive commands
 //!   of one house with the same number and target (a player's click) share
-//!   ([`CommandSerial`]);
+//!   (vera20k-sim's `CommandSerial`);
 //! - `OrderRefused` (global) for a refused command: once per actor, or
 //!   once with subject 0 and `id` the type (TechnoType, or superweapon
 //!   index) for a house-wide one; `house` the issuing house, `value` the

@@ -109,7 +109,7 @@ fn replace_live_type<'w>(
 impl Simulation {
     /// Ares ConvertTechno: object `id` becomes `target` in place, keeping
     /// its team, cargo and identity. Whether it converted.
-    pub fn convert_techno_type(
+    pub(crate) fn convert_techno_type(
         &mut self,
         id: u64,
         target: &DeliveryType,

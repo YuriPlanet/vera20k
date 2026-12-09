@@ -251,11 +251,6 @@ impl DeferredFiring {
         self.trigger
     }
 
-    /// The instance's holder: the bound object, or 0 for a global trigger.
-    pub const fn holder(&self) -> u64 {
-        self.holder
-    }
-
     /// The record as raised.
     pub const fn record(&self) -> EventRecord {
         self.record
@@ -313,6 +308,47 @@ pub struct ModuleTriggers {
     production_grants: BTreeSet<(u32, u32)>,
 }
 
+/// A `ProductionAllowed` step's answers, by (house array index, TechnoType
+/// ID): 0 refused, 2 granted past the technology gates.
+#[derive(Debug, Default)]
+pub struct ProductionAnswers {
+    refusals: BTreeSet<(u32, u32)>,
+    grants: BTreeSet<(u32, u32)>,
+}
+
+impl ProductionAnswers {
+    /// Keeps `answer` for `house`'s `type_id`: 0 refuses, 2 grants, any
+    /// other answer keeps nothing.
+    pub fn keep(&mut self, house: u32, type_id: u32, answer: i64) {
+        match answer {
+            0 => {
+                self.refusals.insert((house, type_id));
+            }
+            2 => {
+                self.grants.insert((house, type_id));
+            }
+            _ => {}
+        }
+    }
+
+    /// The kept answer for `house`'s `type_id`: 0 refused, 2 granted.
+    pub fn answer(&self, house: u32, type_id: u32) -> Option<i64> {
+        if self.refusals.contains(&(house, type_id)) {
+            Some(0)
+        } else {
+            self.grants.contains(&(house, type_id)).then_some(2)
+        }
+    }
+
+    /// The houses whose answers differ between `self` and `other`,
+    /// ascending.
+    pub(crate) fn changed_houses(&self, other: &Self) -> BTreeSet<u32> {
+        let refusals = self.refusals.symmetric_difference(&other.refusals);
+        let grants = self.grants.symmetric_difference(&other.grants);
+        refusals.chain(grants).map(|&(house, _)| house).collect()
+    }
+}
+
 impl ModuleTriggers {
     pub(crate) fn is_empty(&self) -> bool {
         self.triggers.is_empty()
@@ -327,7 +363,7 @@ impl ModuleTriggers {
 
     /// Whether the latest `ProductionAllowed` step refused anything: the
     /// buildability check asks this before looking a pair up.
-    pub fn refuses_any_production(&self) -> bool {
+    pub(crate) fn refuses_any_production(&self) -> bool {
         !self.production_refusals.is_empty()
     }
 
@@ -337,14 +373,18 @@ impl ModuleTriggers {
         self.production_refusals.contains(&(house, type_id))
     }
 
-    /// Takes the `ProductionAllowed` refusals out for the next step.
-    pub fn take_production_refusals(&mut self) -> BTreeSet<(u32, u32)> {
-        std::mem::take(&mut self.production_refusals)
+    /// Takes the kept `ProductionAllowed` answers out while a step asks.
+    pub(crate) fn take_production_answers(&mut self) -> ProductionAnswers {
+        ProductionAnswers {
+            refusals: std::mem::take(&mut self.production_refusals),
+            grants: std::mem::take(&mut self.production_grants),
+        }
     }
 
-    /// Replaces the `ProductionAllowed` refusals with a step's answers.
-    pub fn set_production_refusals(&mut self, refusals: BTreeSet<(u32, u32)>) {
-        self.production_refusals = refusals;
+    /// Keeps a `ProductionAllowed` step's answers until the next step.
+    pub(crate) fn keep_production_answers(&mut self, answers: ProductionAnswers) {
+        self.production_refusals = answers.refusals;
+        self.production_grants = answers.grants;
     }
 
     /// Whether the latest `ProductionAllowed` step granted `type_id` to the
@@ -355,19 +395,10 @@ impl ModuleTriggers {
 
     /// Whether the latest `ProductionAllowed` step granted anything: CanBuild
     /// asks this before looking a pair up.
-    pub fn grants_any_production(&self) -> bool {
+    pub(crate) fn grants_any_production(&self) -> bool {
         !self.production_grants.is_empty()
     }
 
-    /// Takes the `ProductionAllowed` grants out for the next step.
-    pub fn take_production_grants(&mut self) -> BTreeSet<(u32, u32)> {
-        std::mem::take(&mut self.production_grants)
-    }
-
-    /// Replaces the `ProductionAllowed` grants with a step's answers.
-    pub fn set_production_grants(&mut self, grants: BTreeSet<(u32, u32)>) {
-        self.production_grants = grants;
-    }
 
     /// The TechnoType IDs bound to a trigger with a decision handler for
     /// `kind`, ascending.
@@ -480,7 +511,7 @@ impl ModuleTriggers {
     /// Removes every trigger `source` made and its queue: a disabled module
     /// keeps no triggers. An INI trigger addressing it loses only its module
     /// actions, and goes when no action is left.
-    pub fn remove_source(&mut self, source: ModuleSource) {
+    pub(crate) fn remove_source(&mut self, source: ModuleSource) {
         let mut handles = Vec::new();
         for (&handle, trigger) in self.triggers.iter_mut().filter(|(_, t)| t.source == source) {
             if trigger.ini {
@@ -639,7 +670,7 @@ impl ModuleTriggers {
 
     /// A write to variable `var`: the polling intervals of every trigger
     /// with a `VariablePoll` of it count from `frame` (appendix 4.4).
-    pub fn reset_variable_polls(&mut self, var: i32, frame: u32) {
+    pub(crate) fn reset_variable_polls(&mut self, var: i32, frame: u32) {
         use vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL;
         for trigger in self.triggers.values_mut() {
             if trigger

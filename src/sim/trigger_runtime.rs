@@ -377,14 +377,14 @@ mod untriggered;
 
 pub use untriggered::{StockActionCall, StockReference, StockReferenceKind};
 
+pub use module_events::StockInput;
 pub use module_events::value_names_house;
 pub use module_events::{
     StockClass, StockReading, stock_class, stock_poll_due, value_filters_actor_house,
 };
-pub use module_events::StockInput;
 pub use module_triggers::{
     DeferredFiring, MAX_BACKLOG_RECORDS, MAX_DEFERRED, MAX_QUEUED_RECORDS, MAX_RECORDS_PER_FRAME,
-    ModuleTrigger, ModuleTriggers, TriggerScope,
+    ModuleTrigger, ModuleTriggers, ProductionAnswers, TriggerScope,
 };
 
 use crate::sim::entity_store::EntityStore;

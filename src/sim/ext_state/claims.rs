@@ -304,7 +304,7 @@ impl DomainClaims {
     }
 
     /// Releases every bit `source` holds; the seats stay seats.
-    pub fn release(&mut self, source: ModuleSource) {
+    pub(crate) fn release(&mut self, source: ModuleSource) {
         for claim in self
             .houses
             .values_mut()

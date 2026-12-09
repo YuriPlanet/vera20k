@@ -3,11 +3,11 @@
 //! table (parameter texts, the start-of-match records' names and values).
 //!
 //! A module registers from `vera_init` only ([`IniNames::register`]): during
-//! the rules stage for a module that exports `on_rules`
-//! ([`super::PreparedExtModules`] holds the store until the simulation
-//! exists), at install for the others. Both run before the INI triggers are
-//! resolved and before the module phase hands out the start records
-//! ([`crate::sim::world::Simulation::deliver_ini_start_records`]).
+//! the rules stage for a module that exports `on_rules` (vera20k-sim-ext's
+//! `PreparedExtModules` holds the store until the simulation exists), at
+//! install for the others. Both run before the INI triggers are resolved and
+//! before the module phase hands out the start records (vera20k-sim-ext's
+//! `deliver_ini_start_records`).
 //!
 //! The store is simulation state: saved and in the state hash, since a
 //! loaded game runs no `vera_init` and resolves module events and strings
@@ -35,16 +35,6 @@ pub struct Registration {
 }
 
 impl Registration {
-    /// The module that registered it.
-    pub const fn source(&self) -> ModuleSource {
-        self.source
-    }
-
-    /// `IniKind`.
-    pub const fn kind(&self) -> i32 {
-        self.kind
-    }
-
     /// `IniSection` for a key; 0 object, 1 global for an event; 0 for a
     /// registry.
     pub const fn section(&self) -> i32 {

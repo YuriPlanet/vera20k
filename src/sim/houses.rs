@@ -187,7 +187,7 @@ impl Houses {
     }
 
     /// Request the House+0x1FC tech-tree recheck for a registered house.
-    pub fn request_house_tech_tree_recheck(&mut self, owner: InternedId) {
+    pub(super) fn request_house_tech_tree_recheck(&mut self, owner: InternedId) {
         if let Some(house) = self.get_mut(&owner) {
             house.request_tech_recheck();
         }

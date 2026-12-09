@@ -156,8 +156,8 @@ pub(crate) fn chrono_warp_coord(
 impl Simulation {
     /// A module `Teleport` of foot object `id` to `cell`: the coordinate
     /// House50D6D0 hands WarpTo ([`chrono_warp_coord`]), the warp
-    /// ([`Self::foot_chrono_warp_to`]) and the call follow-ups it leaves.
-    /// Whether it warped.
+    /// ([`Self::foot_chrono_warp_to`]) and the call follow-ups it leaves; a
+    /// module `Push` on the object ends with the warp. Whether it warped.
     pub fn chrono_warp_to_cell(
         &mut self,
         id: u64,
@@ -178,6 +178,9 @@ impl Simulation {
         )?;
         let warped = self.foot_chrono_warp_to(id, coord, rules, registry, effects);
         self.apply_call_follow_ups(rules, effects);
+        if matches!(warped, Ok(true)) {
+            self.ext_modules.motions_mut().end_push(id);
+        }
         warped
     }
 }

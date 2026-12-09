@@ -313,25 +313,24 @@ fn find_clauses_read_through_the_gate() {
 /// Declared variables 1000.. in order: house private, house allies, object
 /// in sight, global public, global private, object private.
 fn declare_vars(scene: &mut Scene) {
-    let decl = |name: &str, scope, visibility, default| {
-        (
-            ModuleSource::Mod,
-            VarDecl {
-                name: name.to_owned(),
-                scope,
-                visibility,
-                default,
-            },
-        )
+    let decl = |name: &str, scope, visibility, default| VarDecl {
+        name: name.to_owned(),
+        scope,
+        visibility,
+        default,
     };
-    scene.sim_mut().ext_modules_mut().declare_vars_for_test(&[
+    let decls = [
         decl("HousePrivate", VarScope::House, Visibility::Private, 7),
         decl("HouseAllies", VarScope::House, Visibility::Allies, 8),
         decl("ObjectInSight", VarScope::Object, Visibility::InSight, 9),
         decl("GlobalPublic", VarScope::Global, Visibility::Public, 10),
         decl("GlobalPrivate", VarScope::Global, Visibility::Private, 11),
         decl("ObjectPrivate", VarScope::Object, Visibility::Private, 12),
-    ]);
+    ];
+    scene
+        .sim_mut()
+        .ext_modules_mut()
+        .declare_vars(std::iter::once((ModuleSource::Mod, decls.as_slice())));
 }
 
 #[test]

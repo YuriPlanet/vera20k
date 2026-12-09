@@ -38,7 +38,7 @@ pub type CommanderTickFn = fn(&mut Simulation, &RuleSet, &mut FrameEffects<'_>) 
 /// Owner slot holding the attached VERA AI commander driver. Never serialized
 /// or hashed; `Clone` preserves the attached driver function pointer.
 #[derive(Clone, Copy, Default)]
-pub struct CommanderDriverSlot {
+pub(crate) struct CommanderDriverSlot {
     tick: Option<CommanderTickFn>,
     /// A commander without a driver was reported for this world.
     reported: bool,
@@ -46,13 +46,13 @@ pub struct CommanderDriverSlot {
 
 impl CommanderDriverSlot {
     /// Attach the VERA AI commander tick driver.
-    pub fn attach(&mut self, tick: CommanderTickFn) {
+    pub(crate) fn attach(&mut self, tick: CommanderTickFn) {
         self.tick = Some(tick);
     }
 
     /// Return the attached tick driver, if any.
     #[inline]
-    pub fn tick_fn(&self) -> Option<CommanderTickFn> {
+    pub(crate) fn tick_fn(&self) -> Option<CommanderTickFn> {
         self.tick
     }
 
@@ -273,9 +273,10 @@ impl Simulation {
     }
 
     /// VERA AI's commander has `owner`'s base plan build BuildingType
-    /// `wanted` next: its first node of that type not standing moves ahead
-    /// of the first open node (neither filled nor standing), or a new node
-    /// goes there. Nothing changes without an open node.
+    /// `wanted` next: the first node of that type not standing, at or after
+    /// the first open node (neither filled nor standing), moves to that open
+    /// node's place, or a new node goes there. Nothing changes without an
+    /// open node.
     pub fn bring_base_building_forward(&mut self, owner: InternedId, wanted: i32) {
         let view: &Simulation = self;
         let Some(house) = view.houses.get(&owner) else {

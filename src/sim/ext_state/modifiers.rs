@@ -1274,7 +1274,10 @@ impl ModuleEvent {
     /// replaced (`Simulation::raise_module_event`), then
     /// [`Self::modifier_stacks`] for the same modifier.
     #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub fn modifier_started(modifiers: &ModifierStore, handle: u64) -> Option<(Modifier, Self)> {
+    pub(super) fn modifier_started(
+        modifiers: &ModifierStore,
+        handle: u64,
+    ) -> Option<(Modifier, Self)> {
         let modifier = modifiers.get(handle).cloned()?;
         let event = modifier.event(EVENT_MODIFIER_START, handle);
         Some((modifier, event))
