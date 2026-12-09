@@ -2,6 +2,10 @@
 layout: default
 title: "Optional Phobos placement preview"
 lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optional Phobos placement preview
