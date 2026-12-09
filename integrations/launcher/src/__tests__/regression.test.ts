@@ -4968,12 +4968,14 @@ describe('Frontend regression suite', () => {
     expect(app.state.topSection).toBe('multiplayer');
     expect(app.state.subTab).toBe('profile');
 
-    // 2. Commander Profile renders the 6 streamlined launcher rank badges and interactive badge inspector + portrait picker
-    const badgeCards = document.querySelectorAll<HTMLButtonElement>('[data-profile-badge-idx]');
-    expect(badgeCards.length).toBe(6);
-    badgeCards[5].click(); // Five-Star General
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('Five-Star General');
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('OS 46+');
+    // 2. Commander Profile renders the player's current rank badge & progress without a static rank legend chart
+    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(0);
+    expect(document.getElementById('prof-badge-inspector')).toBeNull();
+    const heroRankBadge = document.querySelector('#main-stage .rank-badge-hero[data-rank-badge="5"]');
+    expect(heroRankBadge).not.toBeNull();
+    expect(heroRankBadge!.querySelector('title')?.textContent).toBe('Colonel · OS 32+');
+    expect(document.getElementById('main-stage')!.textContent).toContain('Colonel');
+    expect(document.getElementById('main-stage')!.textContent).toContain('General');
 
     document.getElementById('prof-avatar-toggle')!.click();
     const prismBtn = document.querySelector<HTMLButtonElement>('[data-profile-avatar="prism-tank"]')!;
@@ -5152,7 +5154,8 @@ describe('Frontend regression suite', () => {
     // Unranked fast response won; slow stale Brigadier response was ignored
     expect(app.state.user.badge).toBe('');
     expect(document.querySelector('#top-player-badge [data-rank-badge]')).toBeNull();
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('UNRANKED');
+    expect(document.querySelector('#main-stage .rank-badge-hero')).toBeNull();
+    expect(document.getElementById('main-stage')!.textContent).toContain('Unranked');
 
     // Sign-out clears online ladder/profile state cleanly; signed-out Commander Profile stays uncluttered
     await app.performSignOut();
@@ -5163,8 +5166,9 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('prof-signin-btn')).not.toBeNull();
     expect(document.getElementById('prof-empty-signin')).toBeNull();
     expect(document.getElementById('prof-settings-btn')).toBeNull();
-    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(6);
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('UNRANKED');
+    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(0);
+    expect(document.getElementById('prof-badge-inspector')).toBeNull();
+    expect(document.querySelector('#main-stage .rank-badge-hero')).toBeNull();
     document.getElementById('prof-signin-btn')!.click();
     expect(document.querySelector('#modal-root #auth-cover-art')).not.toBeNull();
     app.closeModal();
@@ -9137,7 +9141,7 @@ describe('Frontend regression suite', () => {
     }
   });
 
-  it('showcases 6 accomplishment medallions ahead of Rank Insignia on Commander Profile', () => {
+  it('showcases 6 accomplishment medallions ahead of Service Record on Commander Profile', () => {
     const prevTauri = mocks.isTauriRuntime();
     const prevAch = app.state.achievements.record;
     const prevCampaignMedals = app.state.campaign.medals;
@@ -9183,11 +9187,13 @@ describe('Frontend regression suite', () => {
       expect(showcase!.textContent).toContain('Skirmish 2W');
       expect(showcase!.textContent).toContain('1 Map');
 
-      // Appears above the Rank Insignia inspector in document order
-      const rankInspector = document.getElementById('prof-badge-inspector');
-      expect(rankInspector).not.toBeNull();
+      // Appears above Service Record in document order without any static Rank Insignia legend chart
+      expect(document.getElementById('prof-badge-inspector')).toBeNull();
+      expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(0);
+      const openLbBtn = document.getElementById('prof-open-lb-btn');
+      expect(openLbBtn).not.toBeNull();
       expect(
-        Boolean(showcase!.compareDocumentPosition(rankInspector!) & Node.DOCUMENT_POSITION_FOLLOWING)
+        Boolean(showcase!.compareDocumentPosition(openLbBtn!) & Node.DOCUMENT_POSITION_FOLLOWING)
       ).toBe(true);
 
       // 6 visual medallion tiles rendered; pinned badge comes first and resets stale Collection filters on click

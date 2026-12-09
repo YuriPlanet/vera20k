@@ -1171,42 +1171,6 @@ body.planet-view #main-stage {
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 12px rgba(100, 190, 255, 0.28));
 }
 
-.rank-tier-card {
-  background: rgba(7, 19, 39, 0.62);
-  border: 1px solid rgba(82, 160, 242, 0.18);
-  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
-}
-
-.rank-tier-card:hover {
-  border-color: rgba(120, 198, 255, 0.55);
-  background: rgba(13, 34, 68, 0.78);
-  transform: translateY(-1px);
-}
-
-.rank-tier-card.earned {
-  border-color: rgba(82, 160, 242, 0.34);
-  background: linear-gradient(180deg, rgba(14, 38, 74, 0.72), rgba(7, 20, 42, 0.78));
-}
-
-.rank-tier-card.current {
-  border-color: rgba(114, 206, 255, 0.85);
-  background: linear-gradient(180deg, rgba(22, 62, 118, 0.82), rgba(10, 28, 58, 0.88));
-  box-shadow: 0 0 18px rgba(72, 168, 255, 0.26), inset 0 1px 0 rgba(190, 232, 255, 0.25);
-}
-
-.rank-tier-card.selected {
-  outline: 1.5px solid rgba(251, 191, 36, 0.85);
-  outline-offset: -1px;
-}
-
-.rank-tier-card.locked {
-  opacity: 0.56;
-}
-
-.rank-tier-card.locked:hover {
-  opacity: 0.92;
-}
-
 /* Orbital Glass Achievement Medallion Cards */
 .achievement-badge-svg {
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.72));
