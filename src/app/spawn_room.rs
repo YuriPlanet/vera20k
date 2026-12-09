@@ -32,12 +32,23 @@ pub(crate) struct SpawnRoom {
     pub(crate) official_ruleset: OfficialRuleset,
     /// The room's launch, which every in-game player's game plays.
     pub(crate) launch: SkirmishLaunchSession,
+    /// The room's WOL start terms (`tournament` and `quick_coop`), matching
+    /// `watch_started` and in-game WOL's `start_terms` so spawned players and
+    /// watchers hash the same world state as in-game WOL players.
+    pub(crate) wol_start: crate::app::match_runtime::session::WolStartTerms,
 }
 
 #[derive(Deserialize)]
 struct RoomFile {
     official_ruleset: OfficialRuleset,
     options: RoomOptions,
+    /// Optional room tournament value (`channel.tournament` /
+    /// `watch_started.tournament`; 1 for Quick Match / tournament rooms).
+    #[serde(default)]
+    tournament: i32,
+    /// Optional Quick Co-op flag (`watch_started.quick_coop`).
+    #[serde(default)]
+    quick_coop: bool,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +97,11 @@ impl SpawnRoom {
         Ok(Self {
             official_ruleset: room.official_ruleset,
             launch,
+            wol_start: crate::app::match_runtime::session::WolStartTerms {
+                tournament: room.tournament,
+                squad_lists: Default::default(),
+                quick_coop: room.quick_coop,
+            },
         })
     }
 
@@ -777,5 +793,27 @@ mod tests {
         assert_eq!(launch.mode.override_file, "MPBattleMD.ini");
         room.apply(&mut launch).unwrap();
         assert_eq!(launch.mode.override_file, "MPBattle.ini");
+    }
+
+    #[test]
+    fn room_file_defaults_and_reads_wol_start_terms() {
+        let base = SpawnRoom::parse(room_json().to_string().as_bytes()).unwrap();
+        assert_eq!(
+            base.wol_start,
+            crate::app::match_runtime::session::WolStartTerms::default()
+        );
+
+        let mut qm = room_json();
+        qm["tournament"] = 1.into();
+        let qm_room = SpawnRoom::parse(qm.to_string().as_bytes()).unwrap();
+        assert_eq!(qm_room.wol_start.tournament, 1);
+        assert!(!qm_room.wol_start.quick_coop);
+        assert_eq!(qm_room.wol_start.squad_lists, [Vec::<String>::new(), Vec::new()]);
+
+        let mut coop = room_json();
+        coop["quick_coop"] = true.into();
+        let coop_room = SpawnRoom::parse(coop.to_string().as_bytes()).unwrap();
+        assert_eq!(coop_room.wol_start.tournament, 0);
+        assert!(coop_room.wol_start.quick_coop);
     }
 }
