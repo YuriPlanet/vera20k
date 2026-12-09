@@ -8645,7 +8645,7 @@ describe('Frontend regression suite', () => {
     }
   });
 
-  it('wires the Orbital Credits Roll into empty Watch Live, Orbit View, Settings, and Command Palette', async () => {
+  it('hides Orbital Credits Roll UI entry points by default while keeping all wiring intact when enabled', async () => {
     const prevTauri = mocks.isTauriRuntime();
     const prevMatches = app.state.online.liveMatches;
     try {
@@ -8653,6 +8653,26 @@ describe('Frontend regression suite', () => {
       app.state.online.connected = true;
       app.state.online.liveMatches = [];
       app.setUiLang('en');
+      app.setTopSection('multiplayer', 'watch');
+
+      // 0. Default hidden state (CREDITS_UI_ENABLED = false): every visible credits entry point is hidden
+      expect(document.getElementById('watch-empty-panel')).not.toBeNull();
+      expect(document.getElementById('watch-credits-showcase')).toBeNull();
+      expect(document.getElementById('watch-header-credits-btn')).toBeNull();
+      const hiddenOrbitBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
+      expect(hiddenOrbitBtn).not.toBeNull();
+      expect(hiddenOrbitBtn!.classList.contains('hidden')).toBe(true);
+      expect(hiddenOrbitBtn!.classList.contains('inline-flex')).toBe(false);
+      app.openAccountModal('launcher');
+      expect(document.getElementById('ln-open-credits-btn')).toBeNull();
+      app.closeModal();
+      app.openCommandPalette();
+      const hiddenCmdBtns = [...document.querySelectorAll<HTMLButtonElement>('#cmd-list [data-cmd-pos]')];
+      expect(hiddenCmdBtns.some((b) => b.textContent?.includes('Orbital Credits Roll'))).toBe(false);
+      app.closeModal();
+
+      // Enable Credits UI to verify all wiring remains intact in code
+      app.setCreditsUiEnabled(true);
       app.setTopSection('multiplayer', 'watch');
 
       // 1. Empty Watch Live state embeds the Orbital Credits showcase & Replays shortcut inside the single empty panel box
@@ -8796,6 +8816,7 @@ describe('Frontend regression suite', () => {
       expect(app.creditsRollController.isOpen()).toBe(true);
       app.closeCreditsRoll();
     } finally {
+      app.setCreditsUiEnabled(false);
       app.closeCreditsRoll();
       app.closeModal();
       if (app.state.planetView) app.togglePlanetView();

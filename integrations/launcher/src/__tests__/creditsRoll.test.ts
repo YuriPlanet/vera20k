@@ -13,6 +13,7 @@ import {
   CREDITS_CONTRIBUTOR_POOL,
   CREDITS_MAX_FRAME_DT_SEC,
   CREDITS_SPEED_OPTIONS,
+  CREDITS_UI_ENABLED,
   WATCH_LIVE_SPOTLIGHT_COUNT,
   buildCreditsTrackHtml,
   clampCreditsOffset,
@@ -30,6 +31,7 @@ import { UI_LANG_OPTIONS, type UiLang } from '../i18n/translations';
 
 describe('VERA20K orbital credits data integrity', () => {
   it('matches contributor metadata count, has unique handles, and never exposes commit emails', () => {
+    expect(CREDITS_UI_ENABLED).toBe(false);
     expect(ALL_VERA_CONTRIBUTORS.length).toBe(CREDITS_METADATA.contributorCount);
     expect(ALL_VERA_CONTRIBUTORS.length).toBe(1 + CORE_CONTRIBUTORS.length + COMMUNITY_CONTRIBUTORS.length);
     expect(PROJECT_LEAD.handle).toBe('hrusten');

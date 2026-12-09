@@ -123,6 +123,7 @@ import {
   type QuickMatchPoolItem,
 } from './features/liveHudAndQm';
 import {
+  CREDITS_UI_ENABLED,
   createCreditsRollController,
   pickWatchLiveCreditsSpotlight,
   renderWatchLiveCreditsShowcaseHtml,
@@ -2396,6 +2397,15 @@ const creditsRollController = createCreditsRollController({
     syncOrbitViewActionsVisibility();
   },
 });
+
+let creditsUiEnabled = CREDITS_UI_ENABLED;
+
+function setCreditsUiEnabled(enabled: boolean): void {
+  creditsUiEnabled = enabled;
+  if (!enabled) {
+    watchLiveCreditsSpotlight = null;
+  }
+}
 
 function syncOrbitViewActionsVisibility(): void {
   const el = document.getElementById('orbit-view-actions');
@@ -10573,10 +10583,17 @@ function renderChrome(): void {
   }
   const orbitCreditsBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
   if (orbitCreditsBtn) {
-    orbitCreditsBtn.innerHTML = `<span aria-hidden="true">▶</span><span>${esc(
-      L('Roll Credits', '播放制作人员名单', 'Abspann starten', 'เล่นเครดิต', 'Chạy Danh Sách Đóng Góp')
-    )}</span>`;
-    orbitCreditsBtn.onclick = () => openCreditsRoll();
+    orbitCreditsBtn.classList.toggle('hidden', !creditsUiEnabled);
+    orbitCreditsBtn.classList.toggle('inline-flex', creditsUiEnabled);
+    if (creditsUiEnabled) {
+      orbitCreditsBtn.innerHTML = `<span aria-hidden="true">▶</span><span>${esc(
+        L('Roll Credits', '播放制作人员名单', 'Abspann starten', 'เล่นเครดิต', 'Chạy Danh Sách Đóng Góp')
+      )}</span>`;
+      orbitCreditsBtn.onclick = () => openCreditsRoll();
+    } else {
+      orbitCreditsBtn.innerHTML = '';
+      orbitCreditsBtn.onclick = null;
+    }
   }
   const orbitShowUiBtn = document.getElementById('orbit-show-ui-btn') as HTMLButtonElement | null;
   if (orbitShowUiBtn) {
@@ -13160,7 +13177,7 @@ function renderWatchLive(stage: HTMLElement): void {
     ? state.online.liveMatches.map((m) => mapLiveMatchToRoom(m, 'watch'))
     : state.rooms.filter((r) => r.status === 'watch');
   const watchPreviewIdx = buildCurrentMapPreviewIndex();
-  if (liveRooms.length === 0) {
+  if (creditsUiEnabled && liveRooms.length === 0) {
     if (!watchLiveCreditsSpotlight) {
       watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
     }
@@ -13174,10 +13191,14 @@ function renderWatchLive(stage: HTMLElement): void {
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
       <div class="flex items-center gap-2">
-        <button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
-          <span aria-hidden="true">▶</span>
-          <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
-        </button>
+        ${
+          creditsUiEnabled
+            ? `<button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
+                <span aria-hidden="true">▶</span>
+                <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
+              </button>`
+            : ''
+        }
         ${
           isLiveOnline()
             ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
@@ -13222,7 +13243,11 @@ function renderWatchLive(stage: HTMLElement): void {
                   }
                 </div>
               </div>
-              ${renderWatchLiveCreditsShowcaseHtml(state.lang, { spotlight: watchLiveCreditsSpotlight ?? undefined })}
+              ${
+                creditsUiEnabled
+                  ? renderWatchLiveCreditsShowcaseHtml(state.lang, { spotlight: watchLiveCreditsSpotlight ?? undefined })
+                  : ''
+              }
             </div>
           </div>`
         : `<div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 overflow-y-auto flex-1 min-h-0 lg:max-h-[860px] pr-1 content-start">
@@ -13326,7 +13351,7 @@ function renderWatchLive(stage: HTMLElement): void {
     void performSignIn({ mode: 'guest', nickname: state.user.name });
   });
   const doRefresh = () => {
-    if (liveRooms.length === 0) {
+    if (creditsUiEnabled && liveRooms.length === 0) {
       watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
       renderWatchLive(stage);
     }
@@ -20795,9 +20820,11 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
           showToast(String(err), 'warning');
         }
       },
-      onOpenCredits: () => {
-        openCreditsRoll();
-      },
+      onOpenCredits: creditsUiEnabled
+        ? () => {
+            openCreditsRoll();
+          }
+        : undefined,
       onAfterSave: () => {
         if (!state.engine.ra2Dir) {
           state.engine.ra2Valid = false;
@@ -21089,17 +21116,21 @@ function openCommandPalette(): void {
       hint: L('Visual', '视图', 'Ansicht', 'มุมมอง', 'Hiển thị'),
       fn: () => { closeModal(); togglePlanetView(); },
     },
-    {
-      label: L(
-        'Watch VERA20K Orbital Credits Roll',
-        '观看 VERA20K 轨道制作人员滚动名单',
-        'VERA20K Orbitalen Abspann ansehen',
-        'ชมเครดิตผู้พัฒนา VERA20K เหนือวงโคจร',
-        'Xem Danh Sách Đóng Góp Quỹ Đạo VERA20K'
-      ),
-      hint: L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'),
-      fn: () => { openCreditsRoll(); },
-    },
+    ...(creditsUiEnabled
+      ? [
+          {
+            label: L(
+              'Watch VERA20K Orbital Credits Roll',
+              '观看 VERA20K 轨道制作人员滚动名单',
+              'VERA20K Orbitalen Abspann ansehen',
+              'ชมเครดิตผู้พัฒนา VERA20K เหนือวงโคจร',
+              'Xem Danh Sách Đóng Góp Quỹ Đạo VERA20K'
+            ),
+            hint: L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'),
+            fn: () => { openCreditsRoll(); },
+          },
+        ]
+      : []),
     {
       label: L(
         'Cycle Language (中文 / EN / DE / ไทย / VI)',
@@ -22070,6 +22101,7 @@ export const __test = {
   creditsRollController,
   openCreditsRoll,
   closeCreditsRoll,
+  setCreditsUiEnabled,
   stopQuickMatchSearchTimer,
   cleanupQuickMatchObservers,
   renderLiveActivityHud,

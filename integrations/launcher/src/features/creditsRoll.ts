@@ -20,6 +20,13 @@ export const CREDITS_KEY_STEP_PX = 96;
 export const CREDITS_LOOP_PAUSE_MS = 1400;
 export const CREDITS_DRAG_CLICK_THRESHOLD_PX = 6;
 
+/**
+ * Feature toggle for user-facing Credits Roll UI entry points across the launcher
+ * (Watch Live, Orbit View, Settings, and Command Palette). Kept false while hidden
+ * so the implementation and randomized contributor data remain intact in code.
+ */
+export const CREDITS_UI_ENABLED = false;
+
 export const CREDITS_CONTRIBUTOR_POOL: readonly ContributorCredit[] = [
   ...CORE_CONTRIBUTORS,
   ...COMMUNITY_CONTRIBUTORS,
