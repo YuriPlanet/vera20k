@@ -144,6 +144,17 @@ class SeedTests(unittest.TestCase):
         (linked / 'debug').symlink_to(elsewhere, target_is_directory=True)
         self.assertIsNone(seeding.seed_source(self.root, self.store, self.target, 'debug'))
 
+    @unittest.skipIf(os.name == 'nt', 'symlink privilege varies on Windows')
+    def test_a_cache_registered_before_its_root_became_a_link_is_a_source(self):
+        other = self.warm('other')
+        disk = self.base / 'disk'
+        disk.mkdir()
+        (self.root / 'target').rename(disk / 'target')
+        (self.root / 'target').symlink_to(disk / 'target', target_is_directory=True)
+        target = cargo_run.owned_target(self.root, self.target.name)
+        self.assertEqual(seeding.seed_source(self.root, self.store, target, 'debug'),
+                         disk / 'target' / 'owned-worktrees' / other.name)
+
     def run_cargo(self, seed=None):
         """One successful runner invocation of `cargo check`, without Cargo."""
         child = MagicMock()

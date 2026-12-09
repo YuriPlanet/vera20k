@@ -175,7 +175,8 @@ class CacheTests(unittest.TestCase):
         orphan = self.write('debug/deps/orphan.rcgu.o')
         link = self.root / 'linked'
         link.symlink_to(self.root / 'gone', target_is_directory=True)
-        result = self.trim(dependencies=lambda _: {link / 'missing.o'})
+        # Also where the link is a cache root, as on an unmounted disk (_canonical).
+        result = self.trim(dependencies=lambda _: {link / 'owned-worktrees' / self.namespace / 'missing.o'})
         self.assert_blocked(result, orphan)
 
     def test_cached_failure_retries_after_binary_or_inspector_changes(self):

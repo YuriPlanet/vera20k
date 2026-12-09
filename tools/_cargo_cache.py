@@ -122,13 +122,18 @@ def _canonical(path: Path) -> Path:
     a link to an external disk on 2026-11-28, and every pass then blocked on such an
     entry until 2026-12-09, when about 70 GiB of removed worktrees' caches had to be
     deleted by hand. Links from `owned-worktrees` down stay unresolved, for _plain to
-    reject; any other path is returned as it is.
+    reject; so does a root that does not resolve (a dangling link to an unmounted
+    disk, a loop), and any other path is returned as it is.
     """
     parts = path.parts
     if not path.is_absolute() or '..' in parts or 'owned-worktrees' not in parts[1:]:
         return path
     index = parts.index('owned-worktrees', 1)
-    return Path(*parts[:index]).resolve().joinpath(*parts[index:])
+    try:
+        root = Path(*parts[:index]).resolve(strict=True)
+    except (OSError, RuntimeError):  # Python 3.12 raises RuntimeError for a loop.
+        return path
+    return root.joinpath(*parts[index:])
 
 
 def _regular(path: Path):

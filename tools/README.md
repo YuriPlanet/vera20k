@@ -289,9 +289,12 @@ A checkout therefore has one cache whichever session builds it, as long as every
 session either leaves the variable unset or points it at that same directory; the
 runner notes on stderr when the registry holds another cache for the checkout.
 The cache root may be a link, such as a `target/` moved to another disk. The runner
-resolves it once, so the registry, saved and latest builds and debug maps that name a
-cache through the link, written before it became one, name the same cache as those
-written since; links from `owned-worktrees` down are never followed and stop a pass.
+resolves it once, and so do retention and seeding: registry entries, saved and latest
+builds and debug maps written while the root was still a directory name the same
+cache as those written since. Links beneath the root are never followed. One at
+`owned-worktrees` or at a live cache's own directory, in a debug reference, or a root
+link that no longer resolves stops a pass; one inside a cache protects what holds it.
+`--retire-export-plan` (below) still refuses debug maps that name the old spelling.
 The first build of a profile (`debug`, `fast` or `release`) in a checkout's cache,
 also the first after retention cleared that profile (below), starts from the registry and git dependency units of another live checkout's cache,
 preferring one built from the same `Cargo.lock`, then the most recently used. The

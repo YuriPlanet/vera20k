@@ -67,7 +67,7 @@ def seed_source(root: Path, store: Path, target: Path, profile: str) -> Path | N
 
     A cache built from the same lockfile comes first, then the most recently used.
     """
-    from tools._cargo_cache import _json, _plain
+    from tools._cargo_cache import _canonical, _json, _plain
     registry = store / 'cache-roots.json'
     if not registry.exists():
         return None
@@ -80,7 +80,8 @@ def seed_source(root: Path, store: Path, target: Path, profile: str) -> Path | N
         raise ValueError('Malformed owned cache registry')
     candidates = []
     for name, entry in roots.items():
-        cache, checkout = Path(name), entry.get('checkout') if isinstance(entry, dict) else None
+        # An entry may name its cache through a cache root that has since become a link.
+        cache, checkout = _canonical(Path(name)), entry.get('checkout') if isinstance(entry, dict) else None
         used = entry.get('last_use_unix') if isinstance(entry, dict) else None
         if (cache == target or cache.parent != target.parent or not isinstance(checkout, str)
                 or type(used) not in (int, float)
