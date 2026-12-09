@@ -368,6 +368,13 @@ Every player knows where they are, and waypoints 0 to 7 hold them:
 let start = get(Waypoint::number(n), Prop::Cell).map(Cell);
 ```
 
+Keep one start as the target until the army gets there. An attack order every few seconds
+that always picks the next start sends the army on before it arrives, and on a large map it
+walks back and forth between starts without ever seeing the enemy. The complete bot keeps
+its scouting target until a unit of the army is within a few cells of it (`ARRIVED`), or
+until `SCOUT_TIMEOUT` frames pass for a start it cannot reach, and only then picks the next
+one. An enemy building in sight still comes first.
+
 Agree on fair play with the other bots' authors before a match; the engine does not
 enforce it.
 
@@ -493,6 +500,11 @@ const GIVE_BACK_SUPER_WEAPONS: bool = false;
 /// Units an attack waits for, and frames between attack orders.
 const ATTACK_SIZE: usize = 6;
 const ATTACK_EVERY: i64 = 450;
+/// A scouted start counts as reached once a unit of the army is this many
+/// cells from it; the army tries the next start only then, or after
+/// `SCOUT_TIMEOUT` frames (a start it cannot reach).
+const ARRIVED: i64 = 6;
+const SCOUT_TIMEOUT: i64 = 3000;
 /// `RefuseReason` "cannot place" (appendix 8.3, enum 26).
 const REASON_CANNOT_PLACE: i64 = 7;
 /// `Factory.<Kind>` indices `TakeProduct` takes.
@@ -526,6 +538,10 @@ static PLACE_FAILS: AtomicI64 = AtomicI64::new(0);
 static ATTACK_FRAME: AtomicI64 = AtomicI64::new(0);
 /// The start position the army scouts next.
 static SCOUT: AtomicI64 = AtomicI64::new(0);
+/// The start the army is scouting now (a `Cell`, 0 for none), and the frame
+/// it was chosen.
+static SCOUT_TARGET: AtomicI64 = AtomicI64::new(0);
+static SCOUT_SINCE: AtomicI64 = AtomicI64::new(0);
 
 fn me() -> House {
     House(ld(&ME))
@@ -809,7 +825,7 @@ fn train() {
 }
 
 /// Sends the army at the nearest enemy building the bot's house can see,
-/// else at the next start position, once it is big enough.
+/// else at a start position to scout, once it is big enough.
 fn attack(yard_cell: Cell) {
     let frame = i64::from(frame());
     let last = ld(&ATTACK_FRAME);
@@ -823,8 +839,13 @@ fn attack(yard_cell: Cell) {
         return;
     }
     let target = match visible_enemy(yard_cell) {
-        Some(cell) => cell,
-        None => match next_start(yard_cell) {
+        Some(cell) => {
+            // A building in sight comes first; scouting starts afresh once
+            // no enemy building is in sight.
+            st(&SCOUT_TARGET, 0);
+            cell
+        }
+        None => match scout_target(&army[..len], yard_cell, frame) {
             Some(cell) => cell,
             None => return,
         },
@@ -872,6 +893,28 @@ fn visible_enemy(from: Cell) -> Option<Cell> {
         }
     }
     best
+}
+
+/// The start the army scouts: the same one until a unit of the army is
+/// within `ARRIVED` cells of it, or `SCOUT_TIMEOUT` frames have passed, so
+/// the army is not sent on before it gets there; then the next one.
+fn scout_target(army: &[Techno], own: Cell, frame: i64) -> Option<Cell> {
+    let current = ld(&SCOUT_TARGET);
+    if current != 0 {
+        let cell = Cell(current);
+        let reached = army.iter().any(|&unit| {
+            get(unit, Prop::Cell)
+                .map(Cell)
+                .is_ok_and(|at| distance2(at, cell) <= ARRIVED * ARRIVED)
+        });
+        if !reached && frame - ld(&SCOUT_SINCE) < SCOUT_TIMEOUT {
+            return Some(cell);
+        }
+    }
+    let next = next_start(own)?;
+    st(&SCOUT_TARGET, next.0);
+    st(&SCOUT_SINCE, frame);
+    Some(next)
 }
 
 /// The next of the map's start positions (waypoints 0 to 7) away from the
