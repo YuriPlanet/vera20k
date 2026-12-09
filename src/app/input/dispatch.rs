@@ -377,6 +377,54 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if super::chat::skirmish_spawn_mouse(state, button, pressed) {
         return;
     }
+    // VERA `PerFactoryQueues=yes`: the bottom production bar lies over the
+    // command bar and takes its own clicks.
+    let cursor = (
+        state.match_state.input.cursor_x,
+        state.match_state.input.cursor_y,
+    );
+    let shift = is_shift_held(&state.match_state.input);
+    let tab = state.match_state.match_presentation.active_sidebar_tab;
+    if let Some(action) = state.match_state.match_presentation.per_factory_bar.press(
+        cursor,
+        button == MouseButton::Left && pressed,
+        shift,
+        tab,
+        state.settings.effective_six_tabs(),
+        crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+    ) {
+        if let Some(action) = action {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            let mut sounds = UiSounds::default();
+            per_factory_bar_action(
+                &state.platform,
+                &mut state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.strings,
+                &mut sounds,
+                &state.settings,
+                action,
+            );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+        }
+        return;
+    }
     match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
         ChromeRoute::Tactical => {
             let mut sounds = UiSounds::default();
@@ -499,6 +547,197 @@ enum SelectionActionLinePolicy {
 }
 
 const ORDINARY_SELECTION_VOICE_POLICY: SelectionVoicePolicy = SelectionVoicePolicy::FirstAdded;
+
+/// VERA `PerFactoryQueues=yes`: a click on the bottom production bar changes
+/// the map selection, the only owner of what the bar shows, centres the
+/// camera on a factory, or places a ready structure from its yard.
+fn per_factory_bar_action(
+    platform: &PlatformState,
+    renderer: &mut RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    action: crate::ui::per_factory::BarAction,
+) {
+    use crate::ui::per_factory::BarAction;
+    let select = |clear: bool, deselect: Vec<u64>, select: Vec<u64>| SelectionMutation {
+        clear,
+        deselect,
+        select,
+    };
+    let (mutation, jump) = match action {
+        BarAction::BackToAll(factories) => (select(false, factories, Vec::new()), false),
+        BarAction::SelectOnly(building) => (select(true, Vec::new(), vec![building]), false),
+        BarAction::Add(building) => (select(false, Vec::new(), vec![building]), false),
+        BarAction::Deselect(building) => (select(false, vec![building], Vec::new()), false),
+        BarAction::Jump(building) => (select(true, Vec::new(), vec![building]), true),
+        BarAction::Place(yard, category) => {
+            place_ready_at_factory(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                sounds,
+                settings,
+                yard,
+                category,
+            );
+            return;
+        }
+    };
+    apply_selection_mutation(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
+        mutation,
+        ORDINARY_SELECTION_VOICE_POLICY,
+    );
+    // A double click: the CenterView move onto the one factory now selected.
+    if jump {
+        crate::app::input::camera::center_view_on_selection(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+    }
+}
+
+/// Enter placement of `held`, a finished `held_type` building `owner_id`
+/// holds, from `builder`: the ready cameo's arm after its builder search
+/// (`sidebar::sidebar_cameo_press`), which the per-factory bar's ready tile
+/// takes too ([`place_ready_at_factory`]).
+pub(super) fn begin_ready_placement(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    held_type: &str,
+    held: u64,
+    owner_id: crate::sim::intern::InternedId,
+    builder: u64,
+) {
+    // ManualPlace4FB852 refuses while any building placement is pending.
+    if match_state
+        .input
+        .begin_building_placement(held_type, held, owner_id)
+    {
+        centre_placement_on_factory(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+            builder,
+        );
+        // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
+        // This existing owner clears immediate selection/follow and
+        // schedules the authoritative membership commit. A clear has
+        // no additions, so its effects do not depend on cursor mode.
+        queue_selection_snapshot_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            Vec::new(),
+            false,
+        );
+        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
+        gadgets.disable_cursor_modes();
+    }
+}
+
+/// VERA `PerFactoryQueues=yes`: a click on the bottom bar's ready tile places
+/// the building `yard` holds in its `category` slot, as a click on its ready
+/// cameo does. Nothing happens where that cameo's builder search finds no
+/// builder.
+fn place_ready_at_factory(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    yard: u64,
+    category: crate::sim::production::ProductionCategory,
+) {
+    let target =
+        super::commands::preferred_command_owner(&match_state.sim_runtime).and_then(|owner| {
+            let runtime = match_state.sim_runtime.runtime()?;
+            let sim = &runtime.simulation;
+            let rules = &runtime.resources.rules;
+            let owner_id = sim.interner().get(&owner)?;
+            let view = sim
+                .production()
+                .factories()
+                .player_building_view(yard, category)?;
+            let object = view.complete_object()?;
+            let held = object.entity_id?;
+            let builder =
+                crate::sim::production::ready_cameo_factory(sim, rules, held).flatten()?;
+            Some((
+                owner_id,
+                held,
+                sim.interner().resolve(object.type_id).to_string(),
+                builder,
+            ))
+        });
+    if let Some((owner_id, held, held_type, builder)) = target {
+        begin_ready_placement(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            &held_type,
+            held,
+            owner_id,
+            builder,
+        );
+    }
+}
 const TYPE_SELECT_TAP_VOICE_POLICY: SelectionVoicePolicy = SelectionVoicePolicy::EveryAdded;
 const TEAM_SELECTION_VOICE_POLICY: SelectionVoicePolicy = SelectionVoicePolicy::FirstAttempted;
 const HELD_TYPE_SELECT_VOICE_POLICY: SelectionVoicePolicy = SelectionVoicePolicy::Suppressed;

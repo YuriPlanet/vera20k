@@ -1815,7 +1815,7 @@ impl ObjectType {
 
     /// [`Self::band_selectable`], where VERA's `PerFactoryQueues=yes` makes a
     /// factory (`Factory=`) mass selectable unless `MassSelectable=no` says
-    /// otherwise (docs/multi-factory-production-spec.md 2.3).
+    /// otherwise (docs/en/multi-factory-production.md).
     pub fn band_selectable_in(&self, per_factory_queues: bool) -> bool {
         self.building_type_ext.mass_selectable(
             self.is_1x1_with_undeploy() || (per_factory_queues && self.has_factory()),

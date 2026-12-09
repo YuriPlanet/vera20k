@@ -153,6 +153,9 @@ pub(super) struct SidebarInstances {
     pub sw_sidebar_hover: Vec<SpriteInstance>,
     pub sw_sidebar_overlay: Vec<SpriteInstance>,
     pub sw_sidebar_text: Vec<SpriteInstance>,
+    /// VERA experimental `PerFactoryQueues=yes`: the bottom production bar's
+    /// screen-fixed lanes (`presentation::per_factory_bar`).
+    pub per_factory: crate::app::presentation::per_factory_bar::PerFactoryBarInstances,
     pub minimap: Vec<SpriteInstance>,
     pub viewport_rect: Vec<SpriteInstance>,
     pub content_boundary: Vec<SpriteInstance>,
@@ -1831,6 +1834,48 @@ pub(super) fn build_sidebar_instances(
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> SidebarInstances {
+    let per_factory = {
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        );
+        let six_tabs = settings.effective_six_tabs();
+        let chrome =
+            crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules);
+        let tab_arts = crate::ui::sidebar::SidebarTab::all_six()
+            .map(|tab| crate::app::presentation::per_factory_bar::tab_art(chrome, tab, six_tabs));
+        let frame = crate::app::state::sidebar_frame(
+            platform,
+            settings,
+            renderer,
+            &frontend.screen,
+            &match_state.match_presentation.sidebar_layout_spec,
+        );
+        let command_bar = crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules,
+            settings,
+        );
+        let screen = renderer.render_size(&frontend.screen);
+        crate::app::presentation::per_factory_bar::build_instances(
+            renderer,
+            crate::app::presentation::per_factory_bar::BarParts {
+                presentation: &mut match_state.match_presentation,
+                sim: &mut match_state.sim_runtime,
+                input: &match_state.input,
+                frame,
+                command_bar,
+                screen: (screen.0 as f32, screen.1 as f32),
+                six_tabs,
+                tab_arts,
+            },
+            strings.table(),
+        )
+    };
     // Nothing below changes the retained view; the minimap build and the
     // font raster switches write other fields, so the view is read again
     // after each instead of being copied.
@@ -2250,6 +2295,7 @@ pub(super) fn build_sidebar_instances(
         sw_sidebar_hover: sw_sidebar.hover,
         sw_sidebar_overlay: sw_sidebar.overlay,
         sw_sidebar_text: sw_sidebar.text,
+        per_factory,
         minimap,
         viewport_rect,
         content_boundary,

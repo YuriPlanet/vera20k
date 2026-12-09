@@ -1449,7 +1449,7 @@ fn entities_in_rect(
     units_over_buildings(covered, entities, rules)
 }
 
-/// VERA `PerFactoryQueues=yes` (docs/multi-factory-production-spec.md 2.3):
+/// VERA `PerFactoryQueues=yes` (docs/en/multi-factory-production.md):
 /// a box that covers any unit selects only the units, so dragging over an
 /// army near the base never picks up the factories.
 fn units_over_buildings(

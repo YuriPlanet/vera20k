@@ -919,6 +919,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
     state.match_state.input.reset_targeting_for_new_world();
     state.match_state.match_presentation.active_sidebar_tab = SidebarTab::default_active_tab();
+    state.match_state.match_presentation.per_factory_bar.reset();
     // The match's chrome: the sidebar's and the command bar's nodes, which
     // take their clicks and draw them, until the match ends.
     crate::app::input::chrome_input::build_for_match(&mut state.match_state.match_presentation);

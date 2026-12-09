@@ -12,7 +12,7 @@
 //!   one demand queue (`Demand`, owned by `ProductionState`), bound to the
 //!   factories selected when they were given or to any (ALL), and an idle
 //!   factory takes the oldest one it can build
-//!   (docs/multi-factory-production-spec.md 3).
+//!   (docs/en/multi-factory-production.md).
 //! - Completed mobile units exit directly from the specific factory building
 //!   that built them.
 //! - Destroying, selling, or capturing a factory building abandons and refunds
@@ -59,7 +59,7 @@ use super::production_tech::{factory_category_for_building, production_category_
 use super::production_types::ProductionCategory;
 
 /// Read-only projection of one player factory building's queue slot for the
-/// client's ①＋② Type-Grouped Bar & Floating Factory Drawer UI.
+/// client's bottom production bar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerFactorySlotView {
     pub building_id: u64,
@@ -86,7 +86,7 @@ pub struct PlayerFactorySlotView {
     pub own_waiting: usize,
     pub world_cell: (u16, u16),
     /// The building is online: not EMPed, powered off or cut from its
-    /// `PoweredBy=` source, so it takes orders (spec 3.3).
+    /// `PoweredBy=` source, so it takes orders.
     pub online: bool,
     /// Frames left on a running build: the steps left times the current step
     /// rate. None when idle, held or finished.
@@ -214,7 +214,7 @@ pub fn player_factory_slots_for_owner(
 }
 
 /// One per-factory order waiting for a factory
-/// (docs/multi-factory-production-spec.md 3.1). `scope` lists the factories
+/// (docs/en/multi-factory-production.md). `scope` lists the factories
 /// it is bound to, sorted and without repeats; empty means any factory (ALL).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Demand {
@@ -309,7 +309,7 @@ fn normalized(scope: &[u64]) -> Vec<u64> {
 
 /// Every factory of `owner` that may take `obj` now: the shared factory scan
 /// (`available_factories`) with a free dock required, offline factories
-/// (EMP, TogglePower, PoweredBy) left out and CanBuild asked (spec 3.3).
+/// (EMP, TogglePower, PoweredBy) left out and CanBuild asked.
 fn available_for(
     sim: &Simulation,
     rules: &RuleSet,
@@ -361,7 +361,7 @@ fn factory_idle(sim: &Simulation, building: u64, category: ProductionCategory) -
 }
 
 /// Arm `type_id` in `building`'s idle `category` slot at single-factory speed
-/// (spec 3.2). False when BuildLimit refuses it.
+///. False when BuildLimit refuses it.
 fn start_at(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -395,7 +395,7 @@ fn start_at(
 }
 
 /// Resume the first of `candidates` whose `category` slot holds `type_id` on
-/// hold (spec 3.4: a click on a held cameo resumes it rather than ordering
+/// hold (a click on a held cameo resumes it rather than ordering
 /// another).
 fn resume_held(
     sim: &mut Simulation,
@@ -433,7 +433,7 @@ fn resume_held(
         .resume(holder, time_to_build, frame, false, money)
 }
 
-/// The QUEUE order of `PerFactoryQueues=yes` (spec 3.4): resume a held copy
+/// The QUEUE order of `PerFactoryQueues=yes`: resume a held copy
 /// in `scope`, else start `type_id` at an idle factory or leave it waiting in
 /// the demand queue. `scope` lists the selected factories; empty means ALL.
 /// A `repeat` order (Ctrl+click build repeat topping up) is refused quietly.
@@ -470,7 +470,7 @@ pub fn queue_demand<'k>(
     };
     let scope = normalized(scope);
     let available = available_for(sim, rules, owner_id, obj);
-    // No fallback: a selection none of which can build it refuses (spec 2.2).
+    // No fallback: a selection none of which can build it refuses.
     let candidates: Vec<u64> = available
         .iter()
         .copied()
@@ -496,7 +496,7 @@ pub fn queue_demand<'k>(
         return Err(CommandRefusal::Vetoed);
     }
     // Without `[General] BuildingProductionQueue=yes` a yard builds without a
-    // queue: start now at an idle one in scope, or refuse (spec 3.1).
+    // queue: start now at an idle one in scope, or refuse.
     if matches!(
         category,
         ProductionCategory::Building | ProductionCategory::Defense
@@ -537,7 +537,7 @@ pub fn queue_demand<'k>(
     Ok(())
 }
 
-/// Idle factories take waiting orders (spec 3.2): each order of `owner`'s
+/// Idle factories take waiting orders: each order of `owner`'s
 /// `category`, oldest first, goes to the lowest-id idle factory in its scope
 /// that can build it. The order leaves the queue before BuildLimit and
 /// CanBuild are asked, so it does not count against itself, and goes back to
@@ -624,7 +624,7 @@ pub fn next_taker(
     )
 }
 
-/// Every factory of `owner` that may take `type_id` now, sorted (spec 3.3):
+/// Every factory of `owner` that may take `type_id` now, sorted:
 /// the bottom bar asks whether a whole group can build a waiting order.
 pub fn factories_able_to_take(
     sim: &Simulation,
@@ -643,7 +643,7 @@ pub fn factories_able_to_take(
 /// Every tick after the factory sweep and the deliveries: each House and
 /// category with waiting orders runs [`pull`], so a new, repowered or
 /// reactivated factory, a placed building or a cancelled build is taken up
-/// within the tick (spec 3.2).
+/// within the tick.
 pub(crate) fn pull_waiting_demands(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -697,7 +697,7 @@ pub(crate) fn suspend_at_factory<'k>(
     changed
 }
 
-/// The cancel order of `PerFactoryQueues=yes` (spec 3.4): the newest waiting
+/// The cancel order of `PerFactoryQueues=yes`: the newest waiting
 /// order of `type_id` that `scope` shows goes first, at no cost; with none,
 /// the build of `type_id` with the least progress at a factory in `scope`
 /// (lowest id on a tie), refunded as stock refunds it. `all` cancels every
@@ -791,7 +791,7 @@ pub fn cancel_demand<'k>(
 
 /// After a slot's product left (delivered, placed or cancelled): drop the
 /// slot when its building is gone or the slot is empty, then let the idle
-/// factories take waiting orders at once (spec 3.2).
+/// factories take waiting orders at once.
 pub(super) fn promote_or_remove_holder(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -1074,7 +1074,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
 /// destroyed, sold, or captured, only its own products are abandoned and
 /// refunded, as the caller's last acts. The waiting orders bound to it drop
 /// it from their scope at the next [`pull`], and one left without a factory
-/// goes back to ALL (spec 3.5).
+/// goes back to ALL.
 pub(super) fn detach_building(
     call_follow_ups: &mut CallFollowUps,
     production: &ProductionState,

@@ -1403,6 +1403,7 @@ impl App {
                                     ..Default::default()
                                 },
                                 sw_sidebar_art: None,
+                                per_factory_bar: Default::default(),
                                 beacon_art: None,
                                 shroud_buffer: None,
                                 theater_name: "TEMPERATE".to_string(),

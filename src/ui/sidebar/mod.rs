@@ -36,7 +36,7 @@ pub use sidebar_view::{
     CameoFactoryStatus, ObjectCameoDrawInputs, draw_object_cameo, six_tab_unit_counts,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
     pub x: f32,
     pub y: f32,

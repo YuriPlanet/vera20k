@@ -1238,7 +1238,7 @@ pub(crate) fn build_building_status_render_instances(
         let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
             continue;
         };
-        // VERA `PerFactoryQueues=yes` has no primary factory (spec 2.5).
+        // VERA `PerFactoryQueues=yes` has no primary factory.
         let primary = !rules.general.per_factory_queues
             && sim.production().is_primary_factory(entity.stable_id());
         // VERA's Super Weapon Building Timers (the hotkey switch): one line

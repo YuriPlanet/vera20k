@@ -2,8 +2,8 @@
 //! sidebar actions, plus the local production-queue and EVA helpers they use.
 
 use super::{
-    centre_placement_on_factory, is_alt_held, is_ctrl_held, is_shift_held, open_pause_menu,
-    press_super_weapon, queue_deploy_undeploy_for_selected, queue_selection_snapshot_command,
+    is_alt_held, is_ctrl_held, is_shift_held, open_pause_menu, press_super_weapon,
+    queue_deploy_undeploy_for_selected, queue_selection_snapshot_command,
 };
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
@@ -84,6 +84,15 @@ pub(crate) fn sidebar_scroll_command(
     action: WheelAction,
 ) {
     if crate::app::input::campaign_input::is_locked(match_state) {
+        return;
+    }
+    // VERA `PerFactoryQueues=yes`: a notch over the bottom bar scrolls it.
+    let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
+    if match_state
+        .match_presentation
+        .per_factory_bar
+        .wheel(cursor, action == WheelAction::SidebarDown)
+    {
         return;
     }
     let Some(visible_rows) = current_sidebar_view(&match_state.match_presentation)
@@ -430,13 +439,58 @@ fn sidebar_cameo_press(
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
     );
     let type_iid = local_interned(&match_state.sim_runtime, type_id);
+    let per_factory_queues = crate::app::input::per_factory::is_enabled(&match_state.sim_runtime);
     let linked_factory = preferred_command_owner(&match_state.sim_runtime).and_then(|owner| {
         let sim = &match_state.sim_runtime.runtime()?.simulation;
+        let owner_id = sim.interner().get(&owner)?;
+        let tid = type_iid?;
+        if per_factory_queues {
+            let scope = crate::app::input::per_factory::command_scope(
+                &match_state.sim_runtime,
+                &match_state.input,
+                category,
+            );
+            let mut best: Option<(
+                crate::sim::production::BuildQueueState,
+                Option<(crate::sim::intern::InternedId, u64)>,
+                u16,
+            )> = None;
+            for (bid, factory) in sim
+                .production()
+                .factories()
+                .player_building_factories(owner_id, category)
+            {
+                if !scope.is_empty() && scope.binary_search(&bid).is_err() {
+                    continue;
+                }
+                let view = factory.view();
+                if view.object.is_none_or(|o| o.type_id != tid) {
+                    continue;
+                }
+                let state = view.cameo_state();
+                let complete = view
+                    .complete_object()
+                    .and_then(|object| object.entity_id.map(|held| (object.type_id, held)));
+                let rank = match state {
+                    crate::sim::production::BuildQueueState::Done => 10_000,
+                    crate::sim::production::BuildQueueState::Building => 5_000 + view.progress,
+                    crate::sim::production::BuildQueueState::Paused => 1_000 + view.progress,
+                    crate::sim::production::BuildQueueState::Queued => view.progress,
+                };
+                if best
+                    .as_ref()
+                    .is_none_or(|(_, _, prev_rank)| rank > *prev_rank)
+                {
+                    best = Some((state, complete, rank));
+                }
+            }
+            return best.map(|(s, c, _)| (s, c));
+        }
         match_state
             .match_presentation
             .sidebar_projection
             .model
-            .cameo_factory(sim, sim.interner().get(&owner)?, type_iid?)
+            .cameo_factory(sim, owner_id, tid)
             .map(|factory| {
                 (
                     factory.cameo_state(),
@@ -454,6 +508,22 @@ fn sidebar_cameo_press(
     let building_production_queue =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
             .is_some_and(|rules| rules.general.building_production_queue);
+    // VERA `PerFactoryQueues=yes`: a structure click stays allowed while a
+    // Construction Yard in the order's scope is idle.
+    let per_factory_has_idle_structure =
+        per_factory_queues && sidebar_eva::is_structure_strip(category) && {
+            let slots = crate::app::input::per_factory::factory_slots(&match_state.sim_runtime);
+            let scope = crate::app::input::per_factory::command_scope(
+                &match_state.sim_runtime,
+                &match_state.input,
+                category,
+            );
+            slots.iter().any(|slot| {
+                slot.queue_category == category
+                    && slot.active_type_id.is_none()
+                    && (scope.is_empty() || scope.binary_search(&slot.building_id).is_ok())
+            })
+        };
     let click = sidebar_eva::cameo_click_with_queue(
         &queue,
         category,
@@ -468,7 +538,7 @@ fn sidebar_cameo_press(
         }),
         press,
         at_build_limit,
-        building_production_queue,
+        building_production_queue || per_factory_has_idle_structure,
     );
     // VERA's own modifiers, all behind the Options page's Shift-Click Batch
     // Queue (`[VERA] ShiftQueue=`): Shift + right cancels a running build and
@@ -484,6 +554,14 @@ fn sidebar_cameo_press(
         && press == sidebar_eva::CameoPress::Left
         && is_ctrl_held(&match_state.input)
         && super::build_repeat::repeats(category);
+    // VERA `PerFactoryQueues=yes`: a repeat keeps the scope selected now.
+    let repeat_scope = per_factory_queues.then(|| {
+        crate::app::input::per_factory::command_scope(
+            &match_state.sim_runtime,
+            &match_state.input,
+            category,
+        )
+    });
     let repeat = &mut match_state.input.build_repeat;
     if ctrl_repeat && repeat.stop(type_id) {
         sounds.push(UiSound::GuiBuild);
@@ -491,7 +569,7 @@ fn sidebar_cameo_press(
     }
     match click.order {
         Some(sidebar_eva::CameoOrder::Produce) if ctrl_repeat => {
-            repeat.toggle(type_id);
+            repeat.toggle(type_id, repeat_scope);
         }
         Some(sidebar_eva::CameoOrder::Abandon { .. }) => {
             repeat.stop(type_id);
@@ -829,42 +907,22 @@ fn sidebar_cameo_press(
                 }
                 return;
             }
-            // ManualPlace4FB852 refuses while any building placement is pending.
-            if match_state
-                .input
-                .begin_building_placement(&held_type, held, owner_id)
-            {
-                centre_placement_on_factory(
-                    platform,
-                    renderer,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    settings,
-                    builder,
-                );
-                // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
-                // This existing owner clears immediate selection/follow and
-                // schedules the authoritative membership commit. A clear has
-                // no additions, so its effects do not depend on cursor mode.
-                queue_selection_snapshot_command(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
-                    Vec::new(),
-                    false,
-                );
-                let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
-                gadgets.disable_cursor_modes();
-            }
+            super::begin_ready_placement(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                sounds,
+                settings,
+                &held_type,
+                held,
+                owner_id,
+                builder,
+            );
         }
     }
 }
