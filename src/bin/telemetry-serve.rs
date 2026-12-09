@@ -463,6 +463,15 @@ fn main() -> Result<(), String> {
                     .map(|outcome| outcome.kind),
                 // Mirrors the app's `BUILD_STAMP`; the crate path is private.
                 build_stamp: concat!("VERA20K ", env!("CARGO_PKG_VERSION")).to_owned(),
+                // The demo server owns no waiting match.
+                held: false,
+                // ... and nothing a dashboard could pause: its clock runs on
+                // its own.
+                paused: false,
+                // Its own world always advances.
+                world_paused: false,
+                // The demo server owns no loadable match either.
+                live: false,
             });
             snapshot.profile = runtime.simulation.frame_profile().report();
             // A client that attached since the last publish needs the elevation

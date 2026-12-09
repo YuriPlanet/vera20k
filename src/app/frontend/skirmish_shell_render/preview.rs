@@ -638,8 +638,8 @@ pub(super) fn ensure_zoom_texture(
     let area = RectPx::new(
         margin,
         margin,
-        renderer.render_width(&frontend.screen) as i32 - 2 * margin,
-        renderer.render_height(&frontend.screen) as i32 - 2 * margin,
+        renderer.window_chrome_width(&frontend.screen) as i32 - 2 * margin,
+        renderer.window_chrome_height(&frontend.screen) as i32 - 2 * margin,
     );
     // The briefing is read the first time the enlarged preview shows it.
     if shown {
@@ -737,8 +737,8 @@ pub(super) fn zoom_draws(
         RectPx::new(
             0,
             0,
-            renderer.render_width(screen) as i32,
-            renderer.render_height(screen) as i32,
+            renderer.window_chrome_width(screen) as i32,
+            renderer.window_chrome_height(screen) as i32,
         ),
     );
     frame(&mut backdrop, fitted);

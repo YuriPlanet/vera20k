@@ -322,8 +322,8 @@ pub(crate) fn push_skirmish_box(
 /// The window a Skirmish-family box centres in: the render size.
 pub(crate) fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32, i32) {
     (
-        renderer.render_width(screen) as i32,
-        renderer.render_height(screen) as i32,
+        renderer.window_chrome_width(screen) as i32,
+        renderer.window_chrome_height(screen) as i32,
     )
 }
 
