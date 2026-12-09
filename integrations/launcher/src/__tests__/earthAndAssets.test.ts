@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/translations';
 import { UI_CLICK_SOUND_URL } from '../features/uiClickSound';
 import { MENU_MUSIC_PLAYLIST } from '../features/menuMusic';
-import { CAMPAIGN_FACTION_BANNERS, CAMPAIGN_THEATER_BACKDROPS } from '../features/campaignMeta';
+import {
+  CAMPAIGN_FACTION_BANNERS,
+  CAMPAIGN_MISSION_ART,
+  CAMPAIGN_THEATER_BACKDROPS,
+} from '../features/campaignMeta';
 import {
   applyAtmoVioletDom,
   ATMO_PULSE_DURATION_SEC,
@@ -101,6 +105,7 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     for (const [key, src] of [
       ...Object.entries(CAMPAIGN_FACTION_BANNERS),
       ...Object.entries(CAMPAIGN_THEATER_BACKDROPS),
+      ...Object.entries(CAMPAIGN_MISSION_ART),
     ]) {
       const p = path.join(repoRoot, 'public', src.replace(/^\/+/, ''));
       expect(fs.existsSync(p), `${key} (${src}) must exist`).toBe(true);
@@ -137,6 +142,7 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(noticesText).toContain('Modifications:');
     expect(noticesText).toContain('public/assets/campaign/factions/');
     expect(noticesText).toContain('public/assets/campaign/theaters/');
+    expect(noticesText).toContain('public/assets/campaign/missions/');
 
     const wavPath = path.join(repoRoot, 'public', UI_CLICK_SOUND_URL.replace(/^\/+/, ''));
     expect(fs.existsSync(wavPath), `${UI_CLICK_SOUND_URL} must exist`).toBe(true);

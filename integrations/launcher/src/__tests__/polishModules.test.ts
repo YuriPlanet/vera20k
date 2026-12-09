@@ -217,6 +217,10 @@ describe('campaignMeta', () => {
     expect(sydney.theater).toBe('Urban');
     expect(sydney.art).toBe('/assets/campaign/theaters/urban.webp');
 
+    const seattle = getMissionFlavor('ALL03UMD.MAP');
+    expect(seattle.theater).toBe('Urban');
+    expect(seattle.art).toBe('/assets/campaign/missions/all03umd.webp');
+
     // Directory-prefixed mod scenarios still resolve cleanly
     const prefixed = getMissionFlavor('campaigns/mod/ALL04DMD.MAP');
     expect(prefixed.locationEn).toContain('Egypt');

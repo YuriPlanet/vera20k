@@ -22,6 +22,10 @@ export const CAMPAIGN_THEATER_BACKDROPS: Readonly<Record<CampaignTheater, string
   Temperate: '/assets/campaign/theaters/temperate.webp',
 };
 
+export const CAMPAIGN_MISSION_ART: Readonly<Record<string, string>> = {
+  ALL03UMD: '/assets/campaign/missions/all03umd.webp',
+};
+
 /** Neutral orbital bottom-left scrim so theater backdrops keep true color fidelity while titles stay high-contrast. */
 export const CAMPAIGN_THEATER_SCRIM_CSS =
   'linear-gradient(96deg, rgba(4, 10, 22, 0.84) 0%, rgba(5, 12, 26, 0.34) 44%, rgba(5, 12, 26, 0.04) 100%), linear-gradient(180deg, rgba(4, 10, 22, 0.24) 0%, rgba(4, 10, 22, 0.02) 45%, rgba(4, 10, 22, 0.84) 100%)';
@@ -262,7 +266,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ซีแอตเทิล, สหรัฐอเมริกา',
     locationVi: 'Seattle, Hoa Kỳ',
     theater: 'Urban',
-    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
+    art: CAMPAIGN_MISSION_ART.ALL03UMD,
     briefingEn:
       "Protect Massivesoft headquarters and destroy Yuri's forward Psychic Beacon before he drains Allied funding.",
     briefingZh:
