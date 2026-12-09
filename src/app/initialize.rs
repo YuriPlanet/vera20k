@@ -1397,13 +1397,11 @@ impl App {
                                     .show_power_plant_enhancer_range,
                                 #[cfg(feature = "phobos")]
                                 placement_preview_art: Default::default(),
-                                #[cfg(feature = "phobos")]
                                 sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState {
                                     required_significance: phobos_client
                                         .superweapon_sidebar_required_significance,
                                     ..Default::default()
                                 },
-                                #[cfg(feature = "phobos")]
                                 sw_sidebar_art: None,
                                 beacon_art: None,
                                 shroud_buffer: None,

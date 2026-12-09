@@ -115,7 +115,6 @@ pub mod sprite_atlas;
 )]
 pub mod sprite_atlas_demand;
 pub mod surface_line;
-#[cfg(feature = "phobos")]
 pub mod sw_sidebar_art;
 pub mod tactical_compat;
 pub mod tactical_draw_plan;

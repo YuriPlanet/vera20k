@@ -1147,7 +1147,6 @@ pub(crate) struct SidebarHuds {
     /// The Ready and superweapon labels, drawn before the clock.
     pub(crate) label: TextHud,
     /// Phobos's superweapon column.
-    #[cfg(feature = "phobos")]
     pub(crate) sw: crate::app::presentation::sw_sidebar_build::SwSidebarHuds,
 }
 

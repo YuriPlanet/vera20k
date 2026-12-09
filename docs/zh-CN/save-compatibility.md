@@ -24,6 +24,8 @@ lang: zh-CN
 
 布局 `0xE22F31C7` 保存 Phobos 的阵营强制与队伍移动参数：每个阵营的 `OnlyTargetHouseEnemy` 覆盖（禁用、强制关或开，或已保存的随机抽取结果），以及每个队伍脚本的 `CloseEnough` 距离与 `MoveMissionEndStatus`（0 队长、1 任一成员、2 全部成员）。`0x84A0D500` 存档转换时该覆盖为禁用、距离未设置，因此这些对局仍由队伍级 `OnlyTargetHouseEnemy=` 决定阵营强制、由 `[General] CloseEnough=` 决定距离，并保留仅队长到达的判定。其已有对象、阵营和队伍脚本保留存档状态。
 
+布局 `0xB868EF26` 将 Phobos AttachEffect 列表与 Extra Upgrade Crates 写入器合并。布局 `0xE0D664DC` 增加 Phobos 超级武器侧边栏的折叠标志（`SavedSidebarOrder::sw_sidebar_expanded`）。`0xB868EF26` 或任何保存了侧边栏顺序的更旧布局转换时，侧边栏均为展开；转换器会插入缺失的标志，而不是猜测折叠状态。没有保留侧边栏顺序的存档也仍以展开状态开始新场景。
+
 用以下命令运行菜单和兼容性测试。
 
 ```sh
