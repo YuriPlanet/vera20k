@@ -55,6 +55,7 @@ impl Simulation {
 pub(super) fn quiet_candidate(
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     slot: crate::sim::entity_store::EntitySlot,
     entity: &GameEntity,
     object: &ObjectType,
@@ -77,6 +78,7 @@ pub(super) fn quiet_candidate(
         entity,
         entities,
         slave_managers,
+        miners,
         slot,
         object,
         speed,
@@ -100,6 +102,7 @@ pub(super) fn quiet_impossible(
     object: &ObjectType,
     rules: &RuleSet,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
 ) -> bool {
     object.is_gattling
         || object.turret_spins
@@ -118,7 +121,9 @@ pub(super) fn quiet_impossible(
         || entity.cloak().is_some()
         || entity.pending_entry().is_some()
         || entity.parasite.eater().is_some()
-        || entity.miner().is_some_and(|miner| miner.harvesting())
+        || miners
+            .get(entity.stable_id())
+            .is_some_and(|miner| miner.harvesting())
         || extension_ai_acts(entity, object, rules)
 }
 
@@ -127,6 +132,7 @@ pub(super) fn quiet_impossible(
 pub(super) fn check_quiet(
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     houses: &Houses,
@@ -150,6 +156,7 @@ pub(super) fn check_quiet(
             entity,
             entities,
             slave_managers,
+            miners,
             slot,
             object,
             speed,
@@ -173,6 +180,7 @@ pub(crate) fn rests(
     entity: &GameEntity,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     speed: SpeedRules<'_>,
@@ -244,7 +252,9 @@ pub(crate) fn rests(
         && entity.pending_entry().is_none()
         && entity.parasite.eater().is_none()
         // UnitClass::AI's harvesting clear.
-        && entity.miner().is_none_or(|miner| !miner.harvesting())
+        && miners
+            .get(entity.stable_id())
+            .is_none_or(|miner| !miner.harvesting())
         // The fire visit's Facing slot has nothing to do.
         && super::unit_post::facing_rests(
             entity,

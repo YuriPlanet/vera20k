@@ -238,7 +238,7 @@ impl Reader<'_> {
                 let raw = f32::from_bits(entity.veterancy.raw().bits());
                 (f64::from(raw) * 100.0) as i64
             }
-            "Storage" => match entity.miner() {
+            "Storage" => match self.miners.get(entity.stable_id()) {
                 Some(miner) => miner.cargo().len() as i64,
                 None => entity.seldom.slave.cargo().len() as i64,
             },

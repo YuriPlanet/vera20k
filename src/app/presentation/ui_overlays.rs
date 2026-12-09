@@ -3332,7 +3332,7 @@ fn scale_pip_rows(
             return rows;
         }
         let filled = entity
-            .techno_pip_fill_level(object, rules, None)
+            .techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, None)
             .clamp(0, object.pip_max(rules).max(0))
             .min(PIP_ROW_LIMIT as i32);
         //70A3B7 resets this arm three pixels above the ordinary Y anchor,
@@ -3354,7 +3354,8 @@ fn scale_pip_rows(
         // Phobos `GetControlledCount` may sum `MindControlSize=` instead of
         // the node count; the fill and overload read that effective count.
         let effective = sim.capture_effective_count(entity.stable_id(), rules);
-        let count = entity.techno_pip_fill_level(object, rules, effective);
+        let count =
+            entity.techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, effective);
         //Canonical708C30 owns count/max rounding, including signed numeric
         //boundaries. Draw70A0B5 uses frame1 below fill, frame0 afterward.
         pips.extend(
@@ -3376,7 +3377,7 @@ fn scale_pip_rows(
     //70A1E9..70A340 reads the Techno's Storage (+0x33C) for every
     //PipScale=Tiberium type, with no harvester or slave test: a Yuri Slave
     //shows the load it digs as a War Miner does.
-    let bales = entity.storage_bales();
+    let bales = entity.storage_bales(sim.miner(entity.stable_id()));
     let gems = bales
         .iter()
         .filter(|bale| bale.resource_type == crate::sim::miner::ResourceType::Gem)

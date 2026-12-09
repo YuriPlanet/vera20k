@@ -127,26 +127,8 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
             ));
         }
     }
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(miner)
-            .unwrap()
-            .miner()
-            .unwrap()
-            .cargo()
-            .len(),
-        10
-    );
-    let source_cargo = sim
-        .substrate
-        .entities
-        .get(miner)
-        .unwrap()
-        .miner()
-        .unwrap()
-        .cargo()
-        .to_vec();
+    assert_eq!(sim.miner(miner).unwrap().cargo().len(), 10);
+    let source_cargo = sim.miner(miner).unwrap().cargo().to_vec();
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "mixed native cargo", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&saved)
         .unwrap()
@@ -180,13 +162,7 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
         .unwrap();
     sim = restored;
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(miner)
-            .unwrap()
-            .miner()
-            .unwrap()
-            .cargo(),
+        sim.miner(miner).unwrap().cargo(),
         source_cargo,
         "mixed hold survives save/load"
     );
@@ -236,23 +212,9 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
         if !rules.ares() {
             assert_eq!(sim.houses[&owner].economy().score(), score);
         }
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(miner)
-                .unwrap()
-                .miner()
-                .unwrap()
-                .cargo()
-                .len(),
-            remaining
-        );
+        assert_eq!(sim.miner(miner).unwrap().cargo().len(), remaining);
         assert!(
-            sim.substrate
-                .entities
-                .get(miner)
-                .unwrap()
-                .miner()
+            sim.miner(miner)
                 .unwrap()
                 .cargo()
                 .iter()

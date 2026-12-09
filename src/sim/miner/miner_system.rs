@@ -269,7 +269,11 @@ impl HarvestCellThen {
 
 /// Build the dispatch snapshot for one live, non-dying, non-slave miner.
 /// Returns `None` when the object is not a dispatchable miner.
-pub(super) fn build_miner_snapshot(entities: &EntityStore, id: u64) -> Option<MinerSnapshot> {
+pub(super) fn build_miner_snapshot(
+    entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
+    id: u64,
+) -> Option<MinerSnapshot> {
     let entity = entities.get(id)?;
     // A Dying miner corpse (sold/captured this tick, awaiting the end-of-tick
     // drain) must not move, harvest, or deposit.
@@ -278,10 +282,10 @@ pub(super) fn build_miner_snapshot(entities: &EntityStore, id: u64) -> Option<Mi
     }
     // A Slave Miner's own Mission_Harvest is HandleReturnedSlaves
     // (`0x0073E5E9`, chain 6); its slaves harvest through `slave_manager`.
-    if !entity.is_harvester() {
+    if !entity.is_harvester(miners.get(id)) {
         return None;
     }
-    let miner = entity.miner()?;
+    let miner = miners.get(id)?;
     let cursor = MinerState::from_cursor(entity.mission.handler_state());
     debug_assert!(
         cursor.is_some(),
@@ -310,7 +314,7 @@ pub(super) fn commit_miner_snapshot(substrate: &mut ObjectSubstrate, snap: Miner
     if substrate.entities.get(snap.entity_id).is_none() {
         return;
     }
-    // The owner takes the working copy back onto its record and cache.
+    // The owner takes the working copy back onto its record.
     substrate.install_miner_record(snap.entity_id, snap.miner);
     if let Some(entity) = substrate.entities.get_mut(snap.entity_id) {
         entity.mission.set_handler_state(snap.state.cursor());
@@ -338,7 +342,10 @@ pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64)
         !entity.death.is_dying()
             && entity.category() == EntityCategory::Unit
             && !native_mission_is_harvest(entity)
-            && entity.miner().is_some_and(|miner| miner.harvesting)
+            && substrate
+                .miners
+                .get(id)
+                .is_some_and(|miner| miner.harvesting)
     });
     if clears {
         substrate.update_miner(id, |miner| miner.harvesting = false);
@@ -863,7 +870,8 @@ fn harvest_looking(
                     playfield_size_height,
                     &substrate.occupancy,
                     &substrate.raw_cell_occupation,
-                    &substrate.entities, &substrate.slave_managers,
+                    &substrate.entities,
+                    &substrate.slave_managers,
                     &*interner,
                     terrain_objects,
                     session,
@@ -1184,7 +1192,8 @@ fn harvest_cutting(
                         playfield_size_height,
                         &substrate.occupancy,
                         &substrate.raw_cell_occupation,
-                        &substrate.entities, &substrate.slave_managers,
+                        &substrate.entities,
+                        &substrate.slave_managers,
                         interner,
                         terrain_objects,
                         session,
@@ -1211,7 +1220,8 @@ fn harvest_cutting(
                     playfield_size_height,
                     &substrate.occupancy,
                     &substrate.raw_cell_occupation,
-                    &substrate.entities, &substrate.slave_managers,
+                    &substrate.entities,
+                    &substrate.slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -1304,7 +1314,8 @@ pub(crate) fn harvest_ore_tick_for_test(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     id: u64,
 ) -> bool {
-    let mut snap = build_miner_snapshot(&substrate.entities, id).expect("a dispatchable miner");
+    let mut snap = build_miner_snapshot(&substrate.entities, &substrate.miners, id)
+        .expect("a dispatchable miner");
     let result = harvest_ore_tick(
         substrate,
         interner,
@@ -1320,7 +1331,7 @@ pub(crate) fn harvest_ore_tick_for_test(
         overlay_registry,
         &mut snap,
     );
-    // The owner takes the working copy back onto its record and cache.
+    // The owner takes the working copy back onto its record.
     substrate.install_miner_record(id, snap.miner);
     result.expect("valid Tiberium image in harvest fixture")
 }

@@ -276,7 +276,7 @@ fn a_slave_shows_the_load_it_carries() {
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     let slave = sim.spawn_object("SLAV", OWNER, 16, 16, 64, rules).unwrap();
-    assert!(sim.entities().get(slave).unwrap().miner().is_none());
+    assert!(sim.miner(slave).is_none());
     assert!(sim.apply_command(
         OWNER,
         &Command::Select {
@@ -341,13 +341,14 @@ fn shared_harvester_scale_matches_native_independent_ore_and_gem_counts() {
         if actor["type_name"] != "HARV" {
             continue;
         }
-        crate::sim::arena_fixture::install_status_miner_cargo(
+        let status_miner = crate::sim::arena_fixture::install_status_miner_cargo(
             sim.entity_mut_for_test(miner).unwrap(),
             rules.object("HARV").unwrap(),
             rules,
             actor["ore_bales"].as_u64().unwrap() as usize,
             actor["gem_bales"].as_u64().unwrap() as usize,
         );
+        sim.install_miner_record_for_test(miner, status_miner);
         let expected: Vec<_> = row["draws"]
             .as_array()
             .unwrap()

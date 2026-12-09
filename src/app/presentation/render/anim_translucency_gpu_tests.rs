@@ -128,6 +128,7 @@ fn retail_smkpuff_effect_builder_matches_original_translucency() {
             &gpu.queue,
             &batch,
             empty.entities(),
+            false,
             &assets,
             &palette,
             "tem",

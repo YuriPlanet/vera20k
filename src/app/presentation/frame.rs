@@ -328,13 +328,14 @@ impl Answers {
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
-            phobos: (entity.shield().is_some() || !entity.phobos_attach_effects().is_empty())
-                .then(|| {
+            phobos: (entity.shield().is_some() || !entity.phobos_attach_effects().is_empty()).then(
+                || {
                     Box::new(PhobosAnswers {
                         shield: entity.shield().cloned(),
                         attach_effects: entity.phobos_attach_effects().clone(),
                     })
-                }),
+                },
+            ),
         }
     }
 }
@@ -824,7 +825,7 @@ impl ObjectRecord {
             // the frame reaches the screen. Only a Structure holds art.
             building_art: entity.building_art.clone(),
             animation: entity.animation,
-            miner: entity.miner().map(|miner| Miner {
+            miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
                 harvesting_at_rest: miner.harvesting()
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
@@ -1178,7 +1179,7 @@ impl Mission {
     }
 }
 
-/// `GameEntity::miner` as drawing reads it.
+/// The miner record as drawing reads it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Miner {
     harvesting_at_rest: bool,

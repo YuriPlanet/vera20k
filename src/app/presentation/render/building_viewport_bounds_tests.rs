@@ -68,6 +68,7 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
         &gpu.queue,
         &batch,
         &crate::sim::entity_store::EntityStore::new(),
+        false,
         &assets,
         &theater.unit_palette,
         "ubn",
