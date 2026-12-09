@@ -1846,15 +1846,6 @@ body.credits-roll-active #orbital-scrim {
   margin: 0 auto;
 }
 
-.credits-core-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  max-width: 48rem;
-  width: 100%;
-  margin: 0 auto;
-}
-
 .credits-community-grid {
   display: grid;
   grid-template-columns: repeat(1, minmax(0, 1fr));
