@@ -9,6 +9,11 @@ name: Docs site
 # Pages must use this workflow as its source:
 # Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
 # The old legacy `main:/docs` build does not run this generator.
+#
+# A pull request that touches the docs builds the site without publishing it.
+# The daily run refreshes the Atlas's drift report, which checks the paths and
+# Rust names a page cites against `src/` and the rest of the tree: the path
+# filters leave code changes out.
 on:
   push:
     branches: [main]
@@ -17,46 +22,73 @@ on:
       - "tools/build_docs_atlas.py"
       - "tools/docs_atlas_shell.json"
       - ".github/workflows/docs-pages.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "tools/build_docs_atlas.py"
+      - "tools/docs_atlas_shell.json"
+      - ".github/workflows/docs-pages.yml"
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  # Deploys queue in one group. A pull request's build replaces only its own
+  # older build, so it never cancels a pending deploy.
+  group: ${{ github.event_name == 'pull_request' && format('docs-pages-pr-{0}', github.event.pull_request.number) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      # configure-pages reads the Pages site.
+      pages: read
+    env:
+      # Pull requests and forks build only.
+      PUBLISH: ${{ github.repository == 'YuriPlanet/vera20k' && github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # The Atlas reads git history for document dates and review metadata.
+          # The Atlas reads every commit's changed paths for document dates.
+          # A blob-less clone carries that history without old file contents
+          # (about 25 MB instead of the whole repository); the checkout then
+          # fetches only the current files. The output is byte-identical.
           fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
       - name: Build the Atlas
         run: python -m tools.build_docs_atlas
-      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - if: env.PUBLISH == 'true'
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1
         with:
           source: ./docs
           destination: ./_site
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: ./_site
 
   deploy:
+    if: github.repository == 'YuriPlanet/vera20k' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
     steps:
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
