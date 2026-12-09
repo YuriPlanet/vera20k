@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 mod manager_stores;
 pub mod migration;
 mod object_references;
+pub mod player_restore;
+pub mod repository;
 pub(super) mod retired_driver;
 mod saved_ids;
 #[path = "snapshot/saved_local_view.rs"]
@@ -1491,3 +1493,12 @@ impl GameSnapshotHeader {
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests;
+
+// These files were written by the stock desktop release configurations.
+#[cfg(all(
+    test,
+    tests_release_save_tests,
+    not(any(feature = "phobos", feature = "verax"))
+))]
+#[path = "snapshot/release_save_tests.rs"]
+mod release_save_tests;

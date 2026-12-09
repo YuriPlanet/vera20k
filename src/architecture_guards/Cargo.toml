@@ -1,0 +1,31 @@
+[package]
+name = "vera20k-arch-guards"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Source-level architecture, layering, ownership and determinism guards for VERA20k"
+publish = false
+# The manifest sits in `src/architecture_guards/` and the library root declares
+# `#[path = "mod.rs"] mod architecture_guards;`, so every test keeps its
+# `architecture_guards::...` path and compiles without `app`, `sim` or `net`.
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+architecture-guards = ["architecture_guards"]
+
+[features]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-architecture-guards = []
+
+[lints]
+workspace = true

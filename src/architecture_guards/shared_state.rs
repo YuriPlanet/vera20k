@@ -9,7 +9,6 @@
 //! compiles those seams. Items gated otherwise stay scanned.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use super::{
     ENGINE, blank_comments_and_literals, closing, count_identifier, engine_production_files,
@@ -597,7 +596,7 @@ const DEREF_TYPES: &[(&str, &str, &str)] = &[
 
 #[test]
 fn deref_impls_are_smart_pointers_or_guards() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let files = source_files(&src_root);
     let gated = test_gated_files(files);
     let found: BTreeSet<(String, &str)> = files

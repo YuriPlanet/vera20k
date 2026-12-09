@@ -25,6 +25,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// Workspace root (`CARGO_MANIFEST_DIR` is `src/architecture_guards`).
+fn repo_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("src/architecture_guards sits inside src/")
+        .parent()
+        .expect("src/ sits inside the workspace root")
+}
+
+/// Workspace `src/` directory.
+fn src_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("src/architecture_guards sits inside src/")
+}
+
 /// Directory under `src/` -> reference roots its production code must not
 /// name. The simulation direction contract is in AGENTS.md; the remaining
 /// rules preserve the established lower-layer boundaries.
@@ -45,7 +61,7 @@ const FROZEN_EXCEPTIONS: &[(&str, &str)] = &[];
 
 #[test]
 fn production_dependency_edges_match_frozen_ledger_inventory() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let found = scan_forbidden_edges(&src_root);
     let expected: BTreeSet<(String, String)> = FROZEN_EXCEPTIONS
         .iter()
@@ -116,7 +132,7 @@ fn production_scenario_mode_reads_stay_behind_admission() {
     ];
     const LEGACY_READ_COUNT: usize = 15;
 
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let mut forbidden = Vec::new();
     let mut remaining = Vec::new();
     for file in source_files(&src_root) {
@@ -174,7 +190,7 @@ fn raw_scenario_mode_reads(production: &str) -> impl Iterator<Item = (usize, &'s
 /// production call sites so new callers go through the bound runtime.
 #[test]
 fn master_frame_adapters_have_pinned_production_callers() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let allowed: &[(&str, &[&str])] = &[
         ("advance_master_frame", &["sim/world/master_frame.rs"]),
         (
@@ -208,7 +224,7 @@ fn master_frame_adapters_have_pinned_production_callers() {
 /// pinned by file and count; a new caller reads through a reader instead.
 #[test]
 fn raw_ini_walks_have_pinned_production_callers() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let pinned: &[(&str, &[(&str, usize)])] = &[
         (
             "raw_entries",
@@ -274,7 +290,7 @@ fn raw_ini_walks_have_pinned_production_callers() {
 /// House identity remains inside the engine and cannot authorize input.
 #[test]
 fn command_input_and_radar_do_not_read_raw_house_permissions() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let files = source_files(&src_root);
     let tests = test_gated_files(files);
     let input_and_radar = [
@@ -379,7 +395,7 @@ fn engine_production_files() -> Vec<(&'static str, &'static str)> {
 }
 
 fn production_files_in(roots: &[&str]) -> Vec<(&'static str, &'static str)> {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let files = source_files(&src_root);
     let gated = test_gated_files(files);
     files
@@ -498,6 +514,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "sim/world/hash_profile.rs",
                 "sim/world/per_cell_profile.rs",
                 "sim/world/unit_ai_profile.rs",
+                // Player save-file timestamps and conversion backup ids; never
+                // read by simulation state, hashes or multiplayer checksums.
+                "sim/snapshot/repository.rs",
             ],
         ),
         (
@@ -544,6 +563,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
                 "util/mod_package.rs",
+                // Player save browser listing (`SaveRepository`); never read by
+                // simulation state, hashes or multiplayer checksums.
+                "sim/snapshot/repository.rs",
             ],
         ),
         (
@@ -1435,7 +1457,7 @@ fn bare_and_aliased_app_imports_cannot_evade_the_scan() {
 /// AppState holds exactly its named owners; unrelated flat state must not return.
 #[test]
 fn app_state_contains_only_named_owners() {
-    let state_rs = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/state.rs");
+    let state_rs = src_root().join("app/state.rs");
     let source = fs::read_to_string(&state_rs).expect("read src/app/state.rs");
     let body_start = source
         .find("pub(crate) struct AppState {")
@@ -1513,7 +1535,7 @@ fn app_state_contains_only_named_owners() {
 /// `src/lib.rs` declares no root `app_*` module.
 #[test]
 fn no_root_app_modules_remain() {
-    let lib_rs = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
+    let lib_rs = src_root().join("lib.rs");
     let source = fs::read_to_string(&lib_rs).expect("read src/lib.rs");
     let offenders: Vec<&str> = source
         .lines()
@@ -1539,7 +1561,7 @@ fn no_root_app_modules_remain() {
 /// tree at zero so a new sim-side test cannot quietly reintroduce the edge.
 #[test]
 fn sim_names_no_upper_layer_root_even_in_tests() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let mut offenders: Vec<String> = Vec::new();
     for file in source_files(&src_root) {
         if !file.rel.starts_with("sim/") {
@@ -2350,7 +2372,7 @@ fn object_pass_functions_take_the_owners_they_use() {
             "simple-deploy unit conversion orchestration",
         ),
     ];
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let files = source_files(&src_root);
     let fns = world_fns(files);
     // A call names the functions its form can reach: free, method or associated.
@@ -2667,7 +2689,7 @@ const MAX_SOURCE_LINES: usize = 5_000;
 
 #[test]
 fn no_source_file_is_over_the_line_limit() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let over: Vec<String> = source_files(&src_root)
         .iter()
         .map(|file| (file.source.lines().count(), &file.rel))
@@ -2689,7 +2711,7 @@ fn no_source_file_is_over_the_line_limit() {
 /// removed fixture fails here even when only ignored tests read it.
 #[test]
 fn test_fixtures_are_read_at_run_time_from_existing_files() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
     let (mut embedded, mut missing) = (Vec::new(), Vec::new());
     for file in source_files(&root.join("src")) {
         let rel = file
@@ -2719,7 +2741,7 @@ fn test_fixtures_are_read_at_run_time_from_existing_files() {
 
 #[test]
 fn fixture_scan_flags_embeds_and_missing_paths_but_not_program_data() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
     let source = r#"
         const SHADER: &str = include_str!("batch_shader.wgsl");
         // include_str!("../../tools/commented_out.json")
@@ -2882,7 +2904,7 @@ fn composition_root_slots_are_owner_types() {
              separate files: `pub(super)` reaches only that module",
         ),
     ];
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let files = source_files(&src_root);
     // Parsed from the blanked source: `strip_test_items` works per line and
     // does not end a gated struct field, so `cfg(test)` items and fields are
@@ -3728,7 +3750,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              64/67 (dispatcher 0x1003A110)",
         ),
     ];
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = src_root();
     let files = source_files(&src_root);
     let gated = test_gated_files(files);
     let production = || {
@@ -4170,29 +4192,94 @@ fn closing(text: &str, open: usize, open_byte: u8, close_byte: u8) -> Option<usi
     None
 }
 
+/// A `#[cfg(test)]` `mod` declaration: optional explicit `#[path = "..."]`
+/// target plus the module name.
+struct GatedModDecl {
+    path: Option<String>,
+    name: String,
+}
+
+/// Extract `#[path = "..."]` from a raw source slice of one `mod` item.
+fn extract_path_attr(raw_item: &str) -> Option<String> {
+    let mut rest = raw_item;
+    while let Some(pos) = rest.find("#[") {
+        let after = rest[pos + 2..].trim_start();
+        if let Some(after_path) = after.strip_prefix("path") {
+            let after_path = after_path.trim_start();
+            if let Some(after_eq) = after_path.strip_prefix('=') {
+                let after_eq = after_eq.trim_start();
+                if let Some(after_quote) = after_eq.strip_prefix('"')
+                    && let Some(end_quote) = after_quote.find('"')
+                {
+                    return Some(after_quote[..end_quote].replace('\\', "/"));
+                }
+            }
+        }
+        rest = &rest[pos + 2..];
+    }
+    None
+}
+
 /// Modules declared by a `mod name;` item gated on tests in blanked `code`.
 fn gated_module_names(code: &str) -> Vec<String> {
-    cfg_test_items(code)
+    gated_module_decls(code, code)
+        .into_iter()
+        .map(|decl| decl.name)
+        .collect()
+}
+
+/// Modules declared by a `mod name;` item gated on tests in `source`/`blanked`.
+fn gated_module_decls(source: &str, blanked: &str) -> Vec<GatedModDecl> {
+    cfg_test_items(blanked)
         .into_iter()
         .filter_map(|(start, stop)| {
-            let item = code[start..=stop.min(code.len() - 1)].trim_end();
+            let end = stop.min(blanked.len() - 1);
+            let item = blanked[start..=end].trim_end();
             let item = item.strip_suffix(';')?;
             let after = item.split("mod").nth(1)?;
             let name = after.trim();
-            (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-                .then(|| name.to_string())
+            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                return None;
+            }
+            let raw = source.get(start..=stop.min(source.len().saturating_sub(1)))?;
+            Some(GatedModDecl {
+                path: extract_path_attr(raw),
+                name: name.to_string(),
+            })
         })
         .collect()
 }
 
+/// Join a relative path against a `/` directory prefix, collapsing `.` and `..`.
+fn join_rel_path(dir: &str, rel: &str) -> String {
+    let mut parts: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').filter(|p| !p.is_empty()).collect()
+    };
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
 /// Files of modules declared under a test gate, with their submodules: a
-/// `#[cfg(test)] mod x;` makes `x.rs` and everything under `x/` test code.
+/// `#[cfg(test)] mod x;` makes `x.rs` and everything under `x/` test code, and
+/// `#[cfg(test)] #[path = "..."] mod x;` gates the target file and its submodule
+/// directory (including `#[path = "mod.rs"]` in split crate roots like
+/// `architecture_guards/lib.rs`).
 fn test_gated_files(files: &[SourceFile]) -> BTreeSet<String> {
     let mut gated_dirs = Vec::new();
     let mut gated = BTreeSet::new();
     for file in files {
-        let names = gated_module_names(&file.blanked);
-        if names.is_empty() {
+        let decls = gated_module_decls(&file.source, &file.blanked);
+        if decls.is_empty() {
             continue;
         }
         let stem = file.rel.strip_suffix(".rs").unwrap_or(&file.rel);
@@ -4204,15 +4291,31 @@ fn test_gated_files(files: &[SourceFile]) -> BTreeSet<String> {
         } else {
             stem.to_string()
         };
-        for name in names {
-            let base = if dir.is_empty() {
-                name
+        let parent_dir = file.rel.rsplit_once('/').map_or("", |(d, _)| d);
+        for decl in decls {
+            if let Some(explicit) = decl.path {
+                // Rust resolves `#[path = "..."]` on a `mod` item in a non-root
+                // file relative to the parent file's directory (or the crate/mod
+                // directory for `lib.rs`/`mod.rs`/`main.rs`, which is identical).
+                let target = join_rel_path(parent_dir, &explicit);
+                gated.insert(target.clone());
+                if let Some(mod_dir) = target.strip_suffix("/mod.rs") {
+                    gated_dirs.push(format!("{mod_dir}/"));
+                } else if target == "mod.rs" {
+                    // Unlikely at src/mod.rs, do not gate all of src/.
+                } else if let Some(stem) = target.strip_suffix(".rs") {
+                    gated_dirs.push(format!("{stem}/"));
+                }
             } else {
-                format!("{dir}/{name}")
-            };
-            gated.insert(format!("{base}.rs"));
-            gated.insert(format!("{base}/mod.rs"));
-            gated_dirs.push(format!("{base}/"));
+                let base = if dir.is_empty() {
+                    decl.name
+                } else {
+                    format!("{dir}/{}", decl.name)
+                };
+                gated.insert(format!("{base}.rs"));
+                gated.insert(format!("{base}/mod.rs"));
+                gated_dirs.push(format!("{base}/"));
+            }
         }
     }
     for file in files {
@@ -4224,6 +4327,23 @@ fn test_gated_files(files: &[SourceFile]) -> BTreeSet<String> {
         }
     }
     gated
+}
+
+#[test]
+fn test_gated_files_excludes_architecture_guards_crate_and_path_modules() {
+    let gated = test_gated_files(source_files(&src_root()));
+    assert!(
+        gated.contains("architecture_guards/mod.rs"),
+        "split architecture_guards/mod.rs must remain test-gated"
+    );
+    assert!(
+        gated.contains("architecture_guards/client_layers.rs"),
+        "split architecture_guards submodules must remain test-gated"
+    );
+    assert!(
+        gated.contains("architecture_guards/shared_state.rs"),
+        "split architecture_guards/shared_state.rs must remain test-gated"
+    );
 }
 
 // Shared-state, worker-pool and Deref guards.
