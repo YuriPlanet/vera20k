@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack, contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -148,7 +149,11 @@ def source_identity(root: Path, hashes: dict | None = None, seen: set | None = N
         # One stat per entry: the listing is tens of thousands of files.
         try:
             info = os.stat(full)
-        except (OSError, ValueError):
+        except OSError as error:
+            if not missing(error):
+                raise
+            info = None
+        except ValueError:
             info = None
         if info is not None and stat.S_ISREG(info.st_mode):
             stamp = (info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_dev, info.st_ino)
@@ -313,6 +318,12 @@ def checkout_git_dir(root: Path) -> Path:
 SOURCE_TABLE_VERSION = 1
 
 
+def missing(error: OSError) -> bool:
+    """Whether a stat error means the entry is not there, as `Path.is_file()` reads it."""
+    return (error.errno in {errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP}
+            or getattr(error, 'winerror', None) in {21, 123, 1921})
+
+
 def load_source_hashes(path: Path) -> dict:
     """The digest table the checkout's last unlabelled run left (save_source_hashes).
 
@@ -325,9 +336,15 @@ def load_source_hashes(path: Path) -> dict:
         saved = json.loads(path.read_text(encoding='utf-8'))
         if saved['version'] != SOURCE_TABLE_VERSION:
             return {}
-        return {os.fsencode(name): (tuple(entry[:5]), bytes.fromhex(entry[5]), entry[6])
-                for name, entry in saved['files'].items()}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        table = {}
+        for name, entry in saved['files'].items():
+            numbers = [*entry[:5], entry[6]]
+            if (len(entry) != 7 or any(type(number) is not int for number in numbers)
+                    or not re.fullmatch(r'[0-9a-f]{64}', entry[5])):
+                return {}
+            table[os.fsencode(name)] = (tuple(entry[:5]), bytes.fromhex(entry[5]), entry[6])
+        return table
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
         return {}
 
 
@@ -336,9 +353,27 @@ def save_source_hashes(path: Path, hashes: dict, seen: set) -> None:
     files = {os.fsdecode(name): [*known[0], known[1].hex(), known[2]]
              for name, known in hashes.items() if name in seen}
     pending = path.with_name(path.name + '.pending')
-    pending.write_text(json.dumps({'version': SOURCE_TABLE_VERSION, 'files': files}),
-                       encoding='utf-8')
-    os.replace(pending, path)
+    try:
+        pending.write_text(json.dumps({'version': SOURCE_TABLE_VERSION, 'files': files}),
+                           encoding='utf-8')
+        os.replace(pending, path)
+    except OSError as error:
+        print(f'Source table not saved ({error}); the next run keeps the old one',
+              file=sys.stderr, flush=True)
+
+
+def report_stale_groups(wait) -> None:
+    """Print what the advisory group check found; a check that fails only advises too."""
+    if wait is None:
+        return
+    try:
+        stale = wait()
+    except Exception as error:
+        print(f'Test groups: not checked ({error})', file=sys.stderr, flush=True)
+        return
+    if stale:
+        print(f'Test groups: {len(stale)} out of step (python -m tools.group_tests check), first: {stale[0]}',
+              file=sys.stderr, flush=True)
 
 
 def in_background(function, *args):
@@ -776,7 +811,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
             if focus:
                 # The group check reads every test module (about a second) and
                 # only advises: it runs while Cargo builds, which leaves this
-                # thread waiting, and reports when Cargo is done.
+                # thread waiting, and reports once the build lock is free.
                 from tools.group_tests import problems
                 stale_groups = in_background(problems, root)
             env = dict(os.environ, CARGO_TARGET_DIR=str(target))
@@ -803,10 +838,8 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                     elif message.get('reason') not in {'compiler-artifact', 'build-script-executed', 'build-finished'}:
                         print(line, end='', flush=True)
                 result = child.wait()
-            if stale_groups and (stale := stale_groups()):
-                print(f'Test groups: {len(stale)} out of step (python -m tools.group_tests check), first: {stale[0]}',
-                      file=sys.stderr, flush=True)
             if result:
+                report_stale_groups(stale_groups)
                 return FOCUS_OUTGROWN if focus and configured_out else result
             # A label's manifest records this identity: compare contents exactly
             # there. Elsewhere the stat table is enough; see source_identity.
@@ -856,6 +889,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                 with times.timing('cache retention'):
                     automatic_locked(root, store, policy, volumes)
         shared.close()
+        report_stale_groups(stale_groups)
         if record:
             with times.timing('tests'):
                 failed = run_recorded_tests(record)

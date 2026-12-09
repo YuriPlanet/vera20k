@@ -229,7 +229,8 @@ names to repair the group.
 A new `#[cfg(test)] mod tests` works without a group: it compiles in every test
 build. `python -m tools.group_tests tag` writes each test module's group, `check`
 lists the modules that are out of step, and a focused run prints the first of
-them once Cargo finishes (it checks while Cargo builds). To add or split a group, edit the table and the features in the crate's
+them once Cargo finishes (it checks while Cargo builds; the check only advises).
+To add or split a group, edit the table and the features in the crate's
 Cargo.toml, then run `tag` and build the new groups once.
 
 ## Cargo ownership and labeled builds
