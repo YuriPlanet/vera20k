@@ -479,6 +479,7 @@ pub struct PowerStates {
 }
 
 impl PowerStates {
+    /// House `house`'s power state.
     pub fn get(&self, house: &InternedId) -> Option<&PowerState> {
         self.by_house.get(house)
     }

@@ -797,7 +797,7 @@ fn cell_to_u16(cell: (i32, i32)) -> Option<(u16, u16)> {
 
 /// What a caller of `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20`
 /// pushes besides the seed. Every static caller loads `g_Map` as ECX, so
-/// [`Simulation::nearby_passable_cell`] supplies the map itself.
+/// `Simulation::nearby_passable_cell` supplies the map itself.
 #[derive(Debug, Clone, Copy)]
 pub struct NearbyArgs {
     pub passability: PassabilityArgs,
@@ -814,7 +814,7 @@ impl NearbyArgs {
     /// The shape most callers push: bridge cells allowed; no overlay,
     /// height, obstacle or occupancy test; no target cell, so the pick is
     /// the frame-counter modulo and draws no RNG; no quadrant skip.
-    pub const fn plain(passability: PassabilityArgs, footprint: NearbyFootprint) -> Self {
+    pub(crate) const fn plain(passability: PassabilityArgs, footprint: NearbyFootprint) -> Self {
         Self {
             passability,
             footprint,
@@ -973,7 +973,7 @@ pub(crate) fn foot_nearby_location(
 /// zone grids, the playfield, the radius cap from the map's Size
 /// ([`map_owned_radius_cap`]) and the current frame for the no-target
 /// pick. `None` when nothing passes or the map size is unknown.
-pub fn nearby_passable_cell(
+pub(crate) fn nearby_passable_cell(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,

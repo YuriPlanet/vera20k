@@ -51,7 +51,8 @@ pub mod hash_profile;
 pub mod per_cell_profile;
 #[cfg(feature = "unit-ai-split")]
 pub mod unit_ai_profile;
-pub mod gated;
+pub(crate) mod gated;
+pub use gated::DebugTools;
 pub mod ice;
 mod idle_sleep;
 pub(crate) use idle_sleep::infantry_sleep_at_slot;
@@ -654,11 +655,9 @@ pub(crate) use house_base::house_random_cell_in_zone;
 pub(crate) use house_base::house_return_cell;
 #[cfg(test)]
 pub(crate) use house_base::trigger_auto_base_building;
-pub use house_defeat::civilian_side_house;
+pub(crate) use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
-pub use house_defeat::flag_house_to_lose;
-pub use house_defeat::flag_house_to_win;
 pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
 pub(crate) use house_defeat::last_civilian_side_house;
@@ -694,8 +693,8 @@ pub(crate) use object_entry::foot_can_enter_with_facts;
 pub use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
 pub(crate) use object_entry::infantry_mission_tests_targets;
-pub use object_entry::mover_can_enter;
-pub use object_sound::emit_trigger_sound;
+pub(crate) use object_entry::mover_can_enter;
+pub(crate) use object_sound::emit_trigger_sound;
 pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
 pub(crate) use planning::encode_planning_order_record;
@@ -877,7 +876,7 @@ pub use techno_ai::infantry_idle_guard_pick_for_test;
 pub(crate) use techno_ai::note_disguise_blink_started;
 pub(crate) use techno_ai::object_ai_post_movement_promote_one;
 pub use techno_ai::object_seen_by;
-pub use techno_ai::object_visible_on_known_cell;
+pub(crate) use techno_ai::object_visible_on_known_cell;
 pub use techno_ai::selected_weapon_fire_error;
 pub use techno_ai::target_check;
 pub(crate) use terrain_deformation::dig_meteor_craters;
@@ -888,8 +887,6 @@ pub(crate) use track_cell_recalc::{
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub use trigger_camera::trigger_waypoint_location;
-pub use trigger_chrono::chrono_warp_coord;
-pub use trigger_explosion::trigger_explosion_at_cell;
 pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
 pub(crate) use trigger_strikes::launch_nuke_payload_at_cell;
 pub use trigger_strikes::trigger_chemical_strike;
@@ -1304,7 +1301,7 @@ pub struct Simulation {
     #[doc(hidden)]
     pub pass_scratch: object_turn::PassScratch,
     /// The deaths the object pass leaves for its end, for the VERA
-    /// commanders that saw them (`vera_commander::KillWitnesses`); never
+    /// commanders that saw them (`commander_bridge::KillWitnesses`); never
     /// serialized or hashed.
     #[serde(skip)]
     #[doc(hidden)]

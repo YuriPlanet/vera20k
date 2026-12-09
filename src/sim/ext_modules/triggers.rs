@@ -44,8 +44,8 @@
 use super::client_outbox::SimExtClientOutbox;
 use super::{SimExtModulesExt, SimExtRuntime, ext_runtime_mut, ext_slots, ext_slots_mut};
 use vera20k_wasm_ext::triggers::{
-    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_TIMER, EventDef,
-    FLAG_STARTS_DISABLED, FilterClause, FilterSubject, VarTarget,
+    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_TIMER, EventDef, FilterClause,
+    FilterSubject, VarTarget,
 };
 use vera20k_wasm_ext::{
     EventRecord, Fault, Invalid, NAME_PROJECTILE, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON,
@@ -213,21 +213,8 @@ impl Host<'_, '_> {
             action.params.value = i64::from(self.sim.ext_modules.ini_mut().intern(&action.text));
         }
         let handle = self.sim.substrate.allocate_stable_id();
-        let trigger = ModuleTrigger {
-            source: self.source,
-            house,
-            repeat: def.repeat,
-            difficulty: def.difficulty,
-            flags: def.flags,
-            enabled: def.flags & FLAG_STARTS_DISABLED == 0,
-            created: self.sim.session.binary_frame(),
-            poll_start: self.sim.session.binary_frame(),
-            scope,
-            events: def.events.clone(),
-            actions,
-            ini: false,
-            decide_key: def.decide_key,
-        };
+        let frame = self.sim.session.binary_frame();
+        let trigger = ModuleTrigger::new(self.source, def, house, scope, actions, frame);
         self.sim
             .trigger_runtime
             .module_triggers_mut()
@@ -288,7 +275,7 @@ impl Host<'_, '_> {
             .trigger_runtime
             .module_triggers()
             .get(handle)
-            .map(|trigger| trigger.scope);
+            .map(|trigger| trigger.scope());
         let refuse = |what: &str| {
             Err(Invalid(format!(
                 "trigger {reference:#x} ({scope:?}) takes no {what} binding"
@@ -396,16 +383,16 @@ impl Host<'_, '_> {
         let trigger = triggers.get(handle)?;
         let name = property_name(prop).unwrap_or_default();
         Some(match (name, write) {
-            ("Enabled", None) => (i64::from(trigger.enabled), Status::Ok),
+            ("Enabled", None) => (i64::from(trigger.enabled()), Status::Ok),
             ("Enabled", Some(value)) => {
                 triggers.set_enabled(handle, value != 0);
                 (0, Status::Ok)
             }
             ("House", None) => (
-                trigger.house.map_or(0, |index| house_ref(index as usize)),
+                trigger.house().map_or(0, |index| house_ref(index as usize)),
                 Status::Ok,
             ),
-            ("Repeat", None) => (trigger.repeat as i64, Status::Ok),
+            ("Repeat", None) => (trigger.repeat() as i64, Status::Ok),
             ("House" | "Repeat", Some(_)) => (0, Status::Refused),
             _ => (0, Status::Unsupported),
         })
@@ -584,13 +571,15 @@ impl SimExtTriggers for Simulation {
             let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
                 continue;
             };
-            if !trigger.enabled {
+            if !trigger.enabled() {
                 continue;
             }
             let Some(interval) = trigger
-                .events
+                .events()
                 .iter()
-                .find(|event| event.kind == EVENT_TIMER && timer_due(event, trigger.created, frame))
+                .find(|event| {
+                    event.kind == EVENT_TIMER && timer_due(event, trigger.created(), frame)
+                })
                 .map(|event| event.interval)
             else {
                 continue;
@@ -633,13 +622,14 @@ impl SimExtTriggers for Simulation {
         let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
             return;
         };
-        if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
+        if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
             return;
         }
-        let (source, created, poll_start) = (trigger.source, trigger.created, trigger.poll_start);
-        let fixed_house = trigger.house;
+        let (source, created, poll_start) =
+            (trigger.source(), trigger.created(), trigger.poll_start());
+        let fixed_house = trigger.house();
         let events: Vec<(usize, EventDef)> = trigger
-            .events
+            .events()
             .iter()
             .enumerate()
             .filter(|(_, def)| {
@@ -778,7 +768,7 @@ impl SimExtTriggersExtra for Simulation {
             .trigger_runtime
             .module_triggers()
             .get(handle)
-            .map(|trigger| trigger.source)
+            .map(|trigger| trigger.source())
         else {
             return;
         };
@@ -810,7 +800,7 @@ impl SimExtTriggersExtra for Simulation {
         let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
             return;
         };
-        let (source, actions) = (trigger.source, trigger.actions.clone());
+        let (source, actions) = (trigger.source(), trigger.actions().to_vec());
         let trigger_house =
             house.and_then(|index| self.houses.order().get(index as usize).copied());
         let record = EventRecord {

@@ -3752,16 +3752,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "the module ROTMultiplier writes the scaled body rate and restores the native rate word when it expires",
         ),
         (
-            "sim/trigger_runtime/module_triggers.rs",
-            "set_production_refusals",
-            "the ProductionAllowed step installs all its vetoes together after asking every decider",
-        ),
-        (
-            "sim/trigger_runtime/module_triggers.rs",
-            "set_production_grants",
-            "the ProductionAllowed step installs all its grants together after asking every decider",
-        ),
-        (
             "sim/vehicle_theft.rs",
             "set_killed_from_owner",
             "Ares copies the new owner's MultiplayPassive into the driver-killed flag \

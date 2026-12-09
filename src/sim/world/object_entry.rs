@@ -1002,7 +1002,6 @@ impl Simulation {
     /// (`0x006EAEE0`), Jumpjet State 4 (`0x0054C66D`) and Teleport's Unit arm
     /// (`0x0071911D`). Each decides what an answer VERA cannot read (`Err`)
     /// means for it; native has no such state. Teleport refuses the request.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn mover_can_enter(
         &self,
         id: u64,
@@ -1061,7 +1060,7 @@ impl Simulation {
 /// (`0x006EAEE0`), Jumpjet State 4 (`0x0054C66D`) and Teleport's Unit arm
 /// (`0x0071911D`). Each decides what an answer VERA cannot read (`Err`)
 /// means for it; native has no such state. Teleport refuses the request.
-pub fn mover_can_enter(
+pub(crate) fn mover_can_enter(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,

@@ -1,4 +1,5 @@
-//! Pure decision-request types and builders for `ExtModules`.
+//! Decision-request types and builders for `ExtModules`, and the
+//! `ProductionAllowed` step's kept answers.
 
 use vera20k_wasm_ext_abi::decide::{
     EVENT_COMMAND_ALLOWED, EVENT_DEFEAT, EVENT_PRODUCTION_QUEUED, ResultArea,
@@ -14,7 +15,8 @@ use crate::sim::command::Command;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::{ProductionAnswers, TriggerRuntime};
+use crate::sim::world::Simulation;
 
 /// One decision (module docs), asked where the engine commits a result.
 /// The point builds it from the owners it holds, and nothing without a
@@ -83,14 +85,14 @@ impl<'r> DecideAsk<'r> {
     /// A kind with a result area (`Fire`, `Launch`, `ProjectileFrame`,
     /// `MissionStep`, `MoveFrame`, `PathFound`) going in holding `native`,
     /// the native result's bytes (or none).
-    pub fn with_area(mut self, native: Vec<u8>) -> Self {
+    pub(crate) fn with_area(mut self, native: Vec<u8>) -> Self {
         self.0.area = ResultArea::of(self.0.event.kind, native);
         self
     }
 
     /// Each link's record `value` and `value2` from `shape`, given the
     /// link's trigger event and its `previous` (`DamageIncoming`).
-    pub fn shaped(mut self, shape: impl Fn(&EventDef, i64) -> (i64, i64) + 'r) -> Self {
+    pub(crate) fn shaped(mut self, shape: impl Fn(&EventDef, i64) -> (i64, i64) + 'r) -> Self {
         self.0.shape = Some(Box::new(shape));
         self
     }
@@ -110,25 +112,25 @@ pub struct Decided {
 
 impl Decided {
     /// A yes/no kind's refusal: an answer of 0.
-    pub fn refuses(&self) -> bool {
+    pub(crate) fn refuses(&self) -> bool {
         self.answer == Some(0)
     }
 
     /// `Defeat`'s outcome: false when a decider vetoes or could not be
     /// asked; the gate asks again next frame.
-    pub fn defeats(&self) -> bool {
+    pub(crate) fn defeats(&self) -> bool {
         !self.unasked && !self.refuses()
     }
 }
 
 /// A link's record `value` and `value2` from its trigger's event and its
-/// `previous` ([`DecideAsk::shaped`]).
+/// `previous` (`DecideAsk::shaped`).
 pub type LinkShape<'s> = dyn Fn(&EventDef, i64) -> (i64, i64) + 's;
 
 /// `ProductionQueued` for `owner` adding `object` (module docs): the
 /// request, `None` without a decider or for a type or house it cannot name.
 /// A refusal ([`Decided::refuses`]) fails the request.
-pub fn production_queued_ask(
+pub(crate) fn production_queued_ask(
     trigger_runtime: &TriggerRuntime,
     houses: &Houses,
     rules: &RuleSet,
@@ -157,7 +159,7 @@ pub fn production_queued_ask(
 
 /// `Defeat` for `owner` (module docs): the request, `None` without a
 /// decider or for a house it cannot name ([`Decided::defeats`]).
-pub fn defeat_ask(
+pub(crate) fn defeat_ask(
     trigger_runtime: &TriggerRuntime,
     houses: &Houses,
     owner: InternedId,
@@ -169,10 +171,38 @@ pub fn defeat_ask(
     Some(DecideAsk::new(ModuleEvent::new(EVENT_DEFEAT, 0), 1, allow).for_house(house as u32))
 }
 
+impl Simulation {
+    /// A `ProductionAllowed` step (module docs). The kept answers come out
+    /// while `step` asks, so CanBuild's own answer, the step's input, reads
+    /// none; `step` gets them as the previous step's answers. The answers it
+    /// gives are kept until the next step, and each house whose answers
+    /// changed rechecks its tech tree (House+0x1FC), so its sidebar gains or
+    /// drops the type at the late house step, as after any other change to
+    /// what it may build.
+    pub fn production_allowed_step(
+        &mut self,
+        step: impl FnOnce(&mut Simulation, &ProductionAnswers) -> ProductionAnswers,
+    ) {
+        let previous = self
+            .trigger_runtime
+            .module_triggers_mut()
+            .take_production_answers();
+        let answers = step(self, &previous);
+        for house in previous.changed_houses(&answers) {
+            if let Some(owner) = self.houses.order().get(house as usize).copied() {
+                self.houses.request_house_tech_tree_recheck(owner);
+            }
+        }
+        self.trigger_runtime
+            .module_triggers_mut()
+            .keep_production_answers(answers);
+    }
+}
+
 /// Whether the latest `ProductionAllowed` step disallowed `object` to
 /// `owner`: CanBuild's entry check (module docs). One branch without a
 /// refusal kept.
-pub fn module_refuses_production(
+pub(crate) fn module_refuses_production(
     houses: &Houses,
     trigger_runtime: &TriggerRuntime,
     rules: &RuleSet,
@@ -196,7 +226,7 @@ pub fn module_refuses_production(
 
 /// Whether the latest `ProductionAllowed` step answered 2 for `object` and
 /// `owner`: CanBuild then skips the technology gates (module docs).
-pub fn module_grants_production(
+pub(crate) fn module_grants_production(
     houses: &Houses,
     trigger_runtime: &TriggerRuntime,
     rules: &RuleSet,
@@ -225,7 +255,7 @@ pub fn module_grants_production(
     clippy::too_many_arguments,
     reason = "narrow owner inputs for command_allowed_asks"
 )]
-pub fn command_allowed_asks(
+pub(crate) fn command_allowed_asks(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     interner: &StringInterner,
@@ -268,7 +298,11 @@ pub fn command_allowed_asks(
 
 /// What `CommandAllowed` leaves of `command`, when `asked` of its actors
 /// were asked and `allowed` were not refused.
-pub fn command_admission(command: &Command, asked: usize, allowed: Vec<u64>) -> CommandAdmission {
+pub(crate) fn command_admission(
+    command: &Command,
+    asked: usize,
+    allowed: Vec<u64>,
+) -> CommandAdmission {
     match command {
         _ if allowed.len() == asked => CommandAdmission::Allowed,
         Command::SetRally { rx, ry, .. } if !allowed.is_empty() => {
@@ -283,7 +317,7 @@ pub fn command_admission(command: &Command, asked: usize, allowed: Vec<u64>) -> 
 }
 
 /// What `CommandAllowed` leaves of a command.
-pub enum CommandAdmission {
+pub(crate) enum CommandAdmission {
     /// The command as sent.
     Allowed,
     /// Every actor was refused: the receiver does nothing.

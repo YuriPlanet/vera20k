@@ -62,7 +62,7 @@ pub struct WorldMap {
     /// cells. This is value state, never a setter/replay log.
     #[serde(default)]
     #[doc(hidden)]
-    pub real_cell_bridge_flags_0x1180: RealCellBridgeFlags0x1180,
+    pub(crate) real_cell_bridge_flags_0x1180: RealCellBridgeFlags0x1180,
     /// Exact value projection of runtime isometric-tile replacement. The
     /// parsed terrain grid is derived/skipped and receives these values before
     /// overlay/bridge/navigation reconstruction on restore.
@@ -90,7 +90,7 @@ pub struct WorldMap {
     /// Persistent MapClass scenario-crate slots, including accepted ghosts and
     /// their native timer words. This is authoritative save/hash state.
     #[doc(hidden)]
-    pub crate_authority: crate::sim::crates::CrateAuthority,
+    pub(crate) crate_authority: crate::sim::crates::CrateAuthority,
     /// Per-cell smudge state (craters, scorches). Seeded from map [Smudge]
     /// entries at init, mutated by combat death-handling at runtime.
     #[doc(hidden)]

@@ -1023,17 +1023,8 @@ fn man_bunkers(
                 profiles
                     .part(Part::Rider(bunker.type_ref(), unit.type_id))
                     .is_some()
-                    && crate::sim::passenger::building_can_be_occupied_by(
-                        sim.playfield_bounds(),
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &sim.type_tech_levels,
-                        &sim.house_alliances,
-                        &sim.houses,
-                        sim.map.resolved_terrain.as_ref(),
-                        rules,
-                        bunker_id,
-                        unit.id,
+                    && crate::sim::commander_bridge::occupant_can_enter(
+                        sim, rules, bunker_id, unit.id,
                     )
                     && reach_of(sim, profiles, unit)
                         .is_none_or(|reach| reaches(sim, reach, cell, 2))

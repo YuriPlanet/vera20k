@@ -192,7 +192,7 @@ impl<'r> CoverBuilding<'r> {
 /// left, top, width, height), zeroed for each choice
 /// (`0x00506F65..0x00506FDD`).
 #[doc(hidden)]
-pub struct CoverageGrid {
+pub(crate) struct CoverageGrid {
     left: i32,
     top: i32,
     width: i32,

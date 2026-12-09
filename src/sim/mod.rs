@@ -22,9 +22,9 @@
 
 // --- Core types: entity storage, components, commands, RNG, interning ---
 pub(crate) mod abduction; // Ares Abductor= weapons (conductAbduction 10054A80)
-pub mod ai_base_building;
+pub(crate) mod ai_base_building;
 pub(crate) mod ai_base_defense;
-pub mod ai_base_site;
+pub(crate) mod ai_base_site;
 pub mod ammo;
 pub mod anim_class;
 #[cfg(any(test, feature = "test-support"))]
@@ -41,11 +41,11 @@ pub(crate) mod ares_transports; // Ares InitialPayload (10043C10), Hospital evic
 pub(crate) mod ares_tunnel; // Ares building tunnels (TunnelTypes.cpp, 100097D0)
 pub(crate) mod ares_veterancy; // Ares UpdateVeterancy 10046AF0 and academies
 pub use vera20k_sim_base::sim::{
-    StageClass, Touched, ai_buildable, base_plan, dirty_cells, game_options, intern,
+    StageClass, Touched, ai_buildable, base_plan, dirty_cells, door, game_options, intern,
     ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
 };
-pub use vera20k_sim_base::sim::{
-    cell_map, door, estimated_health, object_fall, sim_geo, stage, state_hasher, touch_log,
+pub(crate) use vera20k_sim_base::sim::{
+    cell_map, estimated_health, object_fall, sim_geo, stage, state_hasher, touch_log,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_sim_base::sim::health_ratio_fixture;
@@ -60,7 +60,7 @@ pub mod build_site;
 pub mod building_art;
 pub mod building_construction;
 pub(crate) mod building_entry;
-pub mod building_power;
+pub(crate) mod building_power;
 pub(crate) mod building_upgrades;
 pub(crate) mod c4_plant;
 pub mod campaign_carry_over; // the record 0x008A38E0 one campaign mission hands to the next start
@@ -159,7 +159,7 @@ pub mod deploy;
 pub mod gate_runtime;
 pub mod infantry;
 pub(crate) mod mcv_deploy;
-pub mod unit_simple_deploy;
+pub(crate) mod unit_simple_deploy;
 pub(crate) mod visceroid; // UnitClass::UpdateVisceroid
 
 // --- Persistent cell occupancy ---
@@ -210,7 +210,7 @@ mod tiberium_germinate;
 // --- Per-match settings, per-player state ---
 pub mod house_diplomacy; // ally graph: install, MakeAlly/MakeEnemy, Computer_Paranoid
 pub mod house_state;
-pub mod house_strategy;
+pub(crate) mod house_strategy;
 pub mod house_tracking;
 pub mod houses;
 pub mod self_heal; // Phobos GainedSelfHeal shared house counts
@@ -232,7 +232,7 @@ pub mod ai_unit_choice;
 pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;
 pub mod drivers;
-pub mod naval_base_placement;
+pub(crate) mod naval_base_placement;
 pub mod replay;
 #[cfg(all(test, tests_sim_p_s))]
 mod replay_determinism_tests;

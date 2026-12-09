@@ -304,7 +304,7 @@ impl DomainClaims {
     }
 
     /// Releases every bit `source` holds; the seats stay seats.
-    pub fn release(&mut self, source: ModuleSource) {
+    pub(crate) fn release(&mut self, source: ModuleSource) {
         for claim in self
             .houses
             .values_mut()
@@ -376,7 +376,7 @@ pub fn module_claims(
 /// [`DomainClaims::write`]). A claim that newly covers `Production`
 /// turns the house AI's MCV Hunt into Guard
 /// ([`crate::sim::mcv_deploy::yield_base_hunts`]).
-pub fn write_claim(
+pub(crate) fn write_claim(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
@@ -544,8 +544,41 @@ pub fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<Inte
 }
 
 impl Simulation {
+    /// A module's `ControlDomains` write: `source` claims `bits` of house
+    /// `owner`, the house at `index` (`write_claim`). A house that becomes
+    /// a seat takes its sight now; inside the object pass, whose sight walks
+    /// keep their viewers, the pass seats it at its end.
+    pub fn write_module_claim(
+        &mut self,
+        owner: InternedId,
+        index: u32,
+        source: ModuleSource,
+        bits: u8,
+        rules: &RuleSet,
+    ) -> Status {
+        let status = write_claim(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.miners,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.ext_modules,
+            self.session.binary_frame(),
+            owner,
+            index,
+            source,
+            bits,
+            rules,
+        );
+        if !self.reveal_viewers.in_pass() {
+            self.settle_module_seats(rules);
+        }
+        status
+    }
+
     /// [`settle_module_seats`] on the world's owners.
-    pub fn settle_module_seats(&mut self, rules: &RuleSet) {
+    pub(crate) fn settle_module_seats(&mut self, rules: &RuleSet) {
         settle_module_seats(
             self.playfield_bounds(),
             self.playfield_size_height(),

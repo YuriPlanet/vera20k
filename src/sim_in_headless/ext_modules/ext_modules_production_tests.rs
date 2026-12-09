@@ -158,9 +158,11 @@ fn a_production_grant_opens_one_type() {
     let americans = sim.interner.get("Americans").expect("Americans");
     let index = sim.houses.index_of(americans).expect("index");
     let e1 = rules.type_handle("E1").expect("E1").0;
-    sim.trigger_runtime
-        .module_triggers_mut()
-        .set_production_grants([(index as u32, e1)].into());
+    sim.production_allowed_step(|_, _| {
+        let mut grants = crate::sim::trigger_runtime::ProductionAnswers::default();
+        grants.keep(index as u32, e1, 2);
+        grants
+    });
     assert!(buildable(sim, rules, americans, "E1"));
     assert!(!buildable(sim, rules, americans, "E2"));
     assert_eq!(super::decide::allow_or_grant(2), Some(2));

@@ -63,7 +63,7 @@
 //! mission stay, and its locomotor carries on from where the push left it.
 //! A new `Push` replaces the object's push; a refused step, a `Teleport`,
 //! a `Convert` or the object leaving ends it. A push is kept per object in
-//! [`ModuleMotions`] (saved and hashed while one runs) and waits while the
+//! `ModuleMotions` (saved and hashed while one runs) and waits while the
 //! object is not a mover here (in a transport, warping, a step in flight).
 //!
 //! `SetFacing` (100045, code 1045): `value` the body facing 0..255; the
@@ -146,7 +146,7 @@ const PUSH_LEPTONS_PER_FRAME: u64 = 64;
 
 /// The pushes in progress (module docs), by object creation serial.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct ModuleMotions {
+pub(crate) struct ModuleMotions {
     pushes: BTreeMap<u64, Push>,
 }
 
@@ -165,7 +165,8 @@ impl ModuleMotions {
         self.pushes.is_empty()
     }
 
-    pub fn end_push(&mut self, id: u64) {
+    /// Ends `id`'s module push, if it has one.
+    pub(crate) fn end_push(&mut self, id: u64) {
         if !self.pushes.is_empty() {
             self.pushes.remove(&id);
         }

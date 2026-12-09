@@ -118,7 +118,7 @@ pub(crate) trait SiteWorld {
 /// argument `FindBaseBuildingSite` receives.
 #[derive(Clone, Copy)]
 #[doc(hidden)]
-pub enum SiteKey<'a> {
+pub(crate) enum SiteKey<'a> {
     /// `0x00505F80`, the building exit's.
     Ordinary,
     /// `0x00505FD0` with its argument, the base defense choice's
@@ -170,7 +170,7 @@ pub(crate) struct SiteSearch<'a> {
 /// `HouseClass::FindBaseBuildingSite @ 0x005060B0` for BuildingType `ty` of
 /// house `owner` with `key`: the site's top-left cell, or (0, 0).
 #[doc(hidden)]
-pub fn find_base_building_site(
+pub(crate) fn find_base_building_site(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,

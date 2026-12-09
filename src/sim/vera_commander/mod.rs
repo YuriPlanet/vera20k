@@ -215,9 +215,7 @@ pub fn run_vera_commanders(
             (tuning, reopen_naval)
         };
         if reopen_naval {
-            if let Some(house) = sim.houses.get_mut(&owner) {
-                house.ai_production_mut().allow_naval();
-            }
+            sim.allow_naval_production(owner);
             forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
         }
         let Some(house) = sim.houses.get_mut(&owner) else {
@@ -325,19 +323,15 @@ fn forgive_failed_sites(
             }
         }
     }
-    if let Some(house) = sim.houses.get_mut(&owner) {
-        house
-            .base_plan_mut()
-            .forgive_failed_sites(FAILED_SITES, |index| wanted.contains(&index));
-    }
+    sim.forgive_failed_base_sites(owner, FAILED_SITES, |index| wanted.contains(&index));
 }
 
-/// `owner`'s base plan builds a `wanted` BuildingType next: its first
-/// node of that type not standing moves ahead of the first open node, or
-/// a new one goes there.
+/// `owner`'s base plan builds a `wanted` BuildingType next
+/// ([`Simulation::bring_base_building_forward`]), unless it is naval while
+/// the house chooses no naval buildings, or a node of it twice found no
+/// place to stand.
 fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, wanted: i32) {
-    let substrate = &sim.substrate;
-    let Some(house) = sim.houses.get_mut(&owner) else {
+    let Some(house) = sim.houses.get(&owner) else {
         return;
     };
     if rules.building_type_at(wanted).is_some_and(|ty| ty.naval)
@@ -345,39 +339,16 @@ fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId,
     {
         return;
     }
-    let stands = |node: &crate::sim::base_plan::BasePlanNode| {
-        crate::sim::ai_base_building::node_building(substrate, owner, node).is_some()
-    };
-    let nodes = house.base_plan().nodes();
     // A building that twice found no place to stand waits its turn.
-    if nodes
+    if house
+        .base_plan()
+        .nodes()
         .iter()
         .any(|node| node.type_or_control == wanted && node.retry_count >= FAILED_SITES)
     {
         return;
     }
-    let Some(open) = nodes.iter().position(|node| !node.filled && !stands(node)) else {
-        return;
-    };
-    let at = nodes
-        .iter()
-        .enumerate()
-        .skip(open)
-        .find(|(_, node)| node.type_or_control == wanted && !stands(node))
-        .map(|(index, _)| index);
-    match at {
-        Some(at) if at == open => {}
-        Some(at) => house.base_plan_mut().move_ahead(at, open),
-        None => house.base_plan_mut().insert(
-            open,
-            crate::sim::base_plan::BasePlanNode {
-                type_or_control: wanted,
-                packed_cell: 0,
-                filled: false,
-                retry_count: 0,
-            },
-        ),
-    }
+    sim.bring_base_building_forward(owner, wanted);
 }
 
 /// One think of `owner`'s commander: reads, remembers, plans and orders.
@@ -995,8 +966,7 @@ fn think(
             let open: Vec<String> = nodes
                 .iter()
                 .filter(|node| {
-                    crate::sim::ai_base_building::node_building(&sim.substrate, owner, node)
-                        .is_none()
+                    crate::sim::commander_bridge::base_node_building(sim, owner, node).is_none()
                 })
                 .take(3)
                 .map(|node| format!("{}x{}", building(node.type_or_control), node.retry_count))
