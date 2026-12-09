@@ -772,7 +772,8 @@ describe('Startup reveal', () => {
     await expect(initSpinningEarth('full').whenFirstFrame()).resolves.toBeUndefined();
   });
 
-  it('reports the globe as drawn only after its textures are decoded, uploaded and finished on the GPU', async () => {
+  /** Starts the real globe on a fake WebGL context with fake texture images the test controls. */
+  function startFakeGlobe(opts: { decode?: boolean } = {}) {
     const calls: string[] = [];
     const fakeGl = new Proxy({} as Record<string, unknown>, {
       get(_target, prop) {
@@ -789,8 +790,8 @@ describe('Startup reveal', () => {
         };
       },
     });
+    const images: FakeImage[] = [];
     class FakeImage {
-      static made: FakeImage[] = [];
       onload: (() => void) | null = null;
       onerror: (() => void) | null = null;
       src = '';
@@ -801,7 +802,8 @@ describe('Startup reveal', () => {
         this.finishDecode = (ok) => (ok ? resolve() : reject(new Error('decode failed')));
       });
       constructor() {
-        FakeImage.made.push(this);
+        images.push(this);
+        if (opts.decode === false) (this as { decode?: unknown }).decode = undefined;
       }
       decode(): Promise<void> {
         return this.decoding;
@@ -811,37 +813,106 @@ describe('Startup reveal', () => {
     document.body.innerHTML = '<div id="earth-backdrop"></div><canvas id="earth-canvas"></canvas>';
     const canvas = document.getElementById('earth-canvas') as HTMLCanvasElement;
     canvas.getContext = (() => fakeGl) as unknown as HTMLCanvasElement['getContext'];
-    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const ctrl = initSpinningEarth('full');
+    ctrl.setPaused('test', true);
+    let drawn = false;
+    void ctrl.whenFirstFrame().then(() => {
+      drawn = true;
+    });
+    expect(images.map((img) => img.src)).toEqual(['/assets/earth/8k_day.webp', '/assets/earth/4k_clouds.webp']);
+    return {
+      calls,
+      uploads: () => calls.filter((c) => c === 'texImage2D').length,
+      day: images[0],
+      clouds: images[1],
+      canvas,
+      drawn: () => drawn,
+    };
+  }
+
+  function stopFakeGlobe(): void {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+  }
+
+  it('reports the globe as drawn only after its textures are decoded, uploaded and finished on the GPU', async () => {
+    vi.useFakeTimers();
     try {
-      const ctrl = initSpinningEarth('full');
-      ctrl.setPaused('test', true);
-      let drawn = false;
-      void ctrl.whenFirstFrame().then(() => {
-        drawn = true;
-      });
-      expect(FakeImage.made.map((img) => img.src)).toEqual(['/assets/earth/8k_day.webp', '/assets/earth/4k_clouds.webp']);
-      const [day, clouds] = FakeImage.made;
+      const globe = startFakeGlobe();
+      globe.day.onload?.();
+      globe.clouds.onload?.();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(globe.uploads(), 'nothing is uploaded before the textures are decoded').toBe(0);
 
-      day.onload?.();
-      clouds.onload?.();
-      await settle();
-      expect(calls, 'nothing is uploaded before the textures are decoded').not.toContain('texImage2D');
-
-      day.finishDecode(true);
-      await settle();
-      expect(calls.filter((c) => c === 'texImage2D')).toHaveLength(1);
-      expect(drawn).toBe(false);
+      globe.day.finishDecode(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(globe.uploads()).toBe(1);
+      expect(globe.drawn()).toBe(false);
 
       // A texture that fails to decode ahead of time is still uploaded the old way.
-      clouds.finishDecode(false);
-      await settle();
-      expect(calls.filter((c) => c === 'texImage2D')).toHaveLength(2);
-      expect(calls.lastIndexOf('readPixels')).toBeGreaterThan(calls.lastIndexOf('texImage2D'));
-      expect(drawn).toBe(true);
-      expect(canvas.classList.contains('ready')).toBe(true);
+      globe.clouds.finishDecode(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(globe.uploads()).toBe(2);
+      expect(globe.calls.lastIndexOf('readPixels')).toBeGreaterThan(globe.calls.lastIndexOf('texImage2D'));
+      expect(globe.drawn()).toBe(true);
+      expect(globe.canvas.classList.contains('ready')).toBe(true);
+
+      // The decode timers that are left do not upload anything again.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(globe.uploads()).toBe(2);
     } finally {
-      vi.unstubAllGlobals();
-      document.body.innerHTML = '';
+      stopFakeGlobe();
+    }
+  });
+
+  it('uploads a texture whose decode does not finish after a short wait, and only once', async () => {
+    vi.useFakeTimers();
+    try {
+      const globe = startFakeGlobe();
+      globe.day.onload?.();
+      globe.clouds.onload?.();
+      globe.clouds.finishDecode(true);
+      await vi.advanceTimersByTimeAsync(450);
+      expect(globe.uploads()).toBe(1);
+      expect(globe.drawn()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(globe.uploads()).toBe(2);
+      expect(globe.drawn()).toBe(true);
+
+      globe.day.finishDecode(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(globe.uploads()).toBe(2);
+    } finally {
+      stopFakeGlobe();
+    }
+  });
+
+  it('uploads at once where images cannot be decoded ahead, and settles if a texture fails to load', async () => {
+    vi.useFakeTimers();
+    try {
+      const globe = startFakeGlobe({ decode: false });
+      globe.day.onload?.();
+      globe.clouds.onload?.();
+      expect(globe.uploads()).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(globe.drawn()).toBe(true);
+    } finally {
+      stopFakeGlobe();
+    }
+
+    vi.useFakeTimers();
+    try {
+      const globe = startFakeGlobe();
+      globe.clouds.onerror?.();
+      await vi.advanceTimersByTimeAsync(1);
+      // The globe stays hidden behind its backdrop, and startup stops waiting for it.
+      expect(globe.drawn()).toBe(true);
+      expect(globe.uploads()).toBe(0);
+      expect(globe.canvas.classList.contains('ready')).toBe(false);
+    } finally {
+      stopFakeGlobe();
     }
   });
 });

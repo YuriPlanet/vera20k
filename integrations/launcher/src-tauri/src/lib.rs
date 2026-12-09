@@ -995,12 +995,14 @@ fn request_window_attention(app: AppHandle, critical: Option<bool>) -> Result<bo
 }
 
 /// The main window starts hidden (tauri.conf.json), so the page can draw its first full frame
-/// before anyone sees it. The page shows it with `reveal_main_window`; if the page never gets that
-/// far, startup shows it after `MAIN_WINDOW_REVEAL_FALLBACK` anyway.
+/// before anyone sees it. The page shows it with `reveal_main_window`. On a slow start (a first
+/// launch, a busy machine) startup shows it after `MAIN_WINDOW_REVEAL_FALLBACK` anyway: the page
+/// is still under its cover then, which has the window's own background colour, and fades in when
+/// it is ready.
 #[derive(Default)]
 struct MainWindowReveal(AtomicBool);
 
-const MAIN_WINDOW_REVEAL_FALLBACK: Duration = Duration::from_secs(10);
+const MAIN_WINDOW_REVEAL_FALLBACK: Duration = Duration::from_secs(3);
 
 impl MainWindowReveal {
     /// True for the first caller only, so the startup reveal never shows a window that something

@@ -21776,8 +21776,13 @@ function stopTelemetryPoll(): void {
 // Startup reveal. index.html starts as <html class="app-booting">, which covers the page
 // (styles.css), and the window starts hidden (tauri.conf.json). Boot shows both at once when the
 // first full frame is ready: the saved settings applied and rendered, the pictures in view decoded
-// and the globe drawn. The waits are capped, so a slow picture or texture never holds startup up.
+// and the globe drawn. Every wait is capped, so nothing slow holds the launcher back for long.
 const APP_REVEAL_MEDIA_WAIT_MS = 1500;
+/** Some engines decode pictures only for a page on screen; those then appear with the fade. */
+const APP_REVEAL_PICTURE_WAIT_MS = 400;
+/** A saved, valid game folder is confirmed in milliseconds; a first-run search can take long. */
+const APP_REVEAL_INSTALL_WAIT_MS = 800;
+const APP_REVEAL_WINDOW_WAIT_MS = 500;
 const APP_REVEAL_FAILSAFE_MS = 10_000;
 const APP_REVEAL_FADE_MS = 220;
 let appRevealState: 'booting' | 'revealing' | 'revealed' = 'booting';
@@ -21825,8 +21830,9 @@ async function revealApp(): Promise<void> {
   if (appRevealState !== 'booting') return;
   appRevealState = 'revealing';
   performance.mark?.('vera:reveal');
-  // The page reveal goes ahead even if the window call fails; the window then shows by itself.
-  await revealMainWindow().catch(() => undefined);
+  // The page reveal goes ahead even if the window call fails or never answers; the app then shows
+  // the window by itself.
+  await Promise.race([revealMainWindow().catch(() => undefined), waitMs(APP_REVEAL_WINDOW_WAIT_MS)]);
   // Let the shown window draw the still covered page once, so the fade starts from a finished frame.
   await afterFrames(2, 150);
   const root = document.documentElement;
@@ -21844,7 +21850,11 @@ async function revealWhenReady(): Promise<void> {
   if (appRevealState !== 'booting') return;
   performance.mark?.('vera:ui-ready');
   try {
-    const media = Promise.all([document.fonts?.ready, earthCtrl?.whenFirstFrame(), decodeVisibleImages()]);
+    const media = Promise.all([
+      document.fonts?.ready,
+      earthCtrl?.whenFirstFrame(),
+      Promise.race([decodeVisibleImages(), waitMs(APP_REVEAL_PICTURE_WAIT_MS)]),
+    ]);
     await Promise.race([media.catch(() => undefined), waitMs(APP_REVEAL_MEDIA_WAIT_MS)]);
   } catch {
     // Showing the launcher matters more than waiting for its pictures.
@@ -22077,7 +22087,18 @@ async function boot(): Promise<void> {
     creditsRollController.syncMusicDisplay();
   }
 
-  const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+  const detecting = detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+  // Without a valid saved game folder, detection searches the disk (on macOS it may also wait for
+  // a folder-access prompt). The launcher then shows itself with the saved settings meanwhile, and
+  // fills the install in when the search ends.
+  let installKnown = false;
+  window.setTimeout(() => {
+    if (installKnown) return;
+    renderAll();
+    void revealWhenReady();
+  }, APP_REVEAL_INSTALL_WAIT_MS);
+  const det = await detecting;
+  installKnown = true;
   if (det) {
     if (!state.engine.veraBin && det.veraBin) state.engine.veraBin = det.veraBin;
     if (!state.engine.ra2Dir && det.ra2Dir) state.engine.ra2Dir = det.ra2Dir;
@@ -22151,8 +22172,8 @@ export const __test = {
   revealApp,
   revealWhenReady,
   appRevealState: () => appRevealState,
-  resetAppReveal: () => {
-    appRevealState = 'booting';
+  setAppRevealState: (next: typeof appRevealState) => {
+    appRevealState = next;
   },
   stopTelemetryPoll,
   renderAll,

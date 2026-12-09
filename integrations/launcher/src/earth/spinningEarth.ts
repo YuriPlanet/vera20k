@@ -16,6 +16,8 @@ export const ATMO_PULSE_PERIOD_SEC = 60.0; // Repeats once every 60 seconds
 export const ATMO_PULSE_DURATION_SEC = 32.0; // Smooth ~32s bloom, sweep, and fade (28s pure classic blue)
 export const ATMO_PULSE_LEAD_IN_SEC = 12.0; // Calm classic-blue lead-in after launch before first sweep
 const GOLDEN_ANGLE_RAD = 2.39996323;
+/** How long a loaded texture waits for its off-thread decode before it is uploaded anyway. */
+const TEXTURE_DECODE_WAIT_MS = 500;
 
 export interface AtmoPulseState {
   /** Smooth C³ bell envelope in [0, 1] (0 during the 28s calm blue phase, 1 at crest). */
@@ -1357,10 +1359,21 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
       }
     };
     // Decoding the large textures off the main thread first leaves the upload only copying pixels,
-    // so it no longer holds the rest of startup up while texImage2D decodes them.
+    // so it no longer holds the rest of startup up while texImage2D decodes them. Some engines only
+    // decode for a page on screen, so the globe waits for that a short while at most.
     img.onload = () => {
-      if (typeof img.decode === 'function') img.decode().then(upload, upload);
-      else upload();
+      let uploaded = false;
+      const uploadOnce = () => {
+        if (uploaded) return;
+        uploaded = true;
+        upload();
+      };
+      if (typeof img.decode !== 'function') {
+        uploadOnce();
+        return;
+      }
+      img.decode().then(uploadOnce, uploadOnce);
+      window.setTimeout(uploadOnce, TEXTURE_DECODE_WAIT_MS);
     };
     // Without both textures the globe stays hidden behind the #earth-backdrop gradient.
     img.onerror = () => settleFirstFrame();

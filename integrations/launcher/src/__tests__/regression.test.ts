@@ -280,6 +280,10 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   mountFreshDom();
+  // The startup reveal runs once per page; tests start from a launcher that has shown itself.
+  app.setAppRevealState('revealed');
+  document.documentElement.classList.remove('app-booting', 'app-revealing');
+  app.menuMusicController.setPaused('booting', false);
   app.closeModal();
   app.state.lang = 'en';
   app.state.topSection = 'multiplayer';
@@ -6381,8 +6385,6 @@ describe('Frontend regression suite', () => {
       menuMusicVolume: 45,
     });
     await app.boot();
-    // The menu music starts with the startup reveal, just after boot.
-    await vi.waitFor(() => expect(app.menuMusicController.shouldPlay()).toBe(true));
     mocks.saveConfig.mockClear();
     expect(app.state.engine.menuMusicEnabled).toBe(true);
     expect(app.state.engine.menuMusicVolume).toBe(45);
@@ -10180,7 +10182,9 @@ describe('Frontend regression suite', () => {
 
 describe('Startup reveal', () => {
   beforeAll(async () => {
-    // Boot creates the globe controller (the mock here) that the reveal waits for.
+    // Boot creates the globe controller (the mock here) that the reveal waits for. It boots as an
+    // already revealed launcher, so no reveal of its own runs on into the tests.
+    app.setAppRevealState('revealed');
     mocks.isTauriRuntime.mockReturnValue(false);
     await app.boot();
   });
@@ -10188,7 +10192,7 @@ describe('Startup reveal', () => {
   /** Puts the page back in its startup state, once any reveal an earlier boot started has ended. */
   async function startCovered(): Promise<HTMLElement> {
     await vi.waitFor(() => expect(app.appRevealState()).not.toBe('revealing'), { timeout: 2000 });
-    app.resetAppReveal();
+    app.setAppRevealState('booting');
     const root = document.documentElement;
     root.classList.remove('app-revealing');
     root.classList.add('app-booting');
@@ -10208,9 +10212,9 @@ describe('Startup reveal', () => {
     vi.useFakeTimers();
     try {
       const reveal = app.revealWhenReady();
-      await vi.advanceTimersByTimeAsync(400);
+      await vi.advanceTimersByTimeAsync(200);
       globeDrawn();
-      await vi.advanceTimersByTimeAsync(400);
+      await vi.advanceTimersByTimeAsync(150);
       expect(mocks.revealMainWindow, 'still waiting for the picture').not.toHaveBeenCalled();
       expect(root.classList.contains('app-booting')).toBe(true);
 
@@ -10283,6 +10287,95 @@ describe('Startup reveal', () => {
     expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
     expect(langAtReveal).toBe('en');
     expect(root.classList.contains('app-booting')).toBe(false);
+  });
+
+  it('waits only briefly for a picture whose decode never finishes', async () => {
+    const root = await startCovered();
+    const art = document.createElement('img');
+    art.setAttribute('src', '/assets/art/lobby.webp');
+    art.getBoundingClientRect = () => ({ top: 10, left: 10, bottom: 210, right: 310, width: 300, height: 200 }) as DOMRect;
+    art.decode = () => new Promise<void>(() => {});
+    document.body.appendChild(art);
+    vi.useFakeTimers();
+    try {
+      void app.revealWhenReady();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(mocks.revealMainWindow).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(root.classList.contains('app-booting')).toBe(false);
+      expect(app.appRevealState()).toBe('revealed');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lifts the cover even if the window call never answers', async () => {
+    const root = await startCovered();
+    mocks.revealMainWindow.mockReturnValueOnce(new Promise<void>(() => {}));
+    vi.useFakeTimers();
+    try {
+      void app.revealApp();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(root.classList.contains('app-booting')).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(root.classList.contains('app-booting')).toBe(false);
+      expect(app.appRevealState()).toBe('revealed');
+      expect(app.menuMusicController.shouldPlay() || !app.state.engine.menuMusicEnabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the launcher with the saved settings while a slow game folder search runs', async () => {
+    const root = await startCovered();
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.lang = 'zh-CN';
+    app.state.engine.ra2Valid = false;
+    let langAtReveal = '';
+    mocks.revealMainWindow.mockImplementationOnce(async () => {
+      langAtReveal = document.documentElement.lang;
+    });
+    mocks.loadConfig.mockResolvedValue({
+      veraBin: null,
+      ra2Dir: null,
+      playerName: 'Halvor',
+      uiLang: 'en',
+      translateLang: 'EN',
+      activeMod: null,
+      customMapsDir: null,
+      hideOnLaunch: false,
+    });
+    let finishSearch!: (found: unknown) => void;
+    mocks.detectInstall.mockReturnValueOnce(new Promise((resolve) => (finishSearch = resolve)));
+    vi.useFakeTimers();
+    try {
+      const booting = app.boot();
+      await vi.advanceTimersByTimeAsync(700);
+      expect(mocks.revealMainWindow, 'still within the short wait for the search').not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+      expect(langAtReveal).toBe('en');
+      expect(app.state.engine.ra2Valid).toBe(false);
+
+      finishSearch({
+        veraBin: '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+        ra2Dir: '/games/ra2',
+        ra2Valid: true,
+        platform: 'macos',
+        isAppBundle: true,
+        veraDataDir: '/opt/vera20k',
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      await booting;
+      expect(app.state.engine.ra2Dir).toBe('/games/ra2');
+      expect(app.state.engine.ra2Valid).toBe(true);
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+      expect(root.classList.contains('app-booting')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('still shows the launcher when boot fails or stalls', async () => {
