@@ -28,6 +28,8 @@ impl crate::sim::world::Simulation {
     /// The live rules' one writer, a Wasm module's `rules_set` during a
     /// match: `value` (INI text) to an allowlisted production `key` of
     /// `section` ([`crate::sim::production::LiveProductionRules::write`]).
+    /// Every house's builds take the new rate at the end of the module
+    /// phase, once however many writes there were.
     pub fn write_live_rule(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
@@ -35,7 +37,11 @@ impl crate::sim::world::Simulation {
         key: &str,
         value: &str,
     ) -> crate::sim::production::LiveWrite {
-        self.production.live_rules.write(rules, section, key, value)
+        let written = self.production.live_rules.write(rules, section, key, value);
+        if matches!(written, crate::sim::production::LiveWrite::Written) {
+            self.ext_modules.note_live_rule_write();
+        }
+        written
     }
 }
 

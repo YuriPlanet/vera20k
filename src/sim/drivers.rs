@@ -12,7 +12,7 @@ use crate::sim::ext_state::ExtDriverVTable;
 /// loads passes them on: the headless scenario loader, the client's
 /// `SimHost::install`, and [`StagedPlayerSave::load`], which takes them so
 /// the restore can re-create the save's modules. Only `vera20k-sim`'s own
-/// tests, which cannot link those crates, use [`SimDrivers::NONE`].
+/// tests, which cannot link those crates, use `SimDrivers::NONE`.
 ///
 /// [`StagedPlayerSave::load`]: crate::sim::snapshot::player_restore::StagedPlayerSave::load
 #[derive(Clone, Copy)]

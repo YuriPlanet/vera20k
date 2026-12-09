@@ -594,6 +594,10 @@ pub struct ExtModules {
     /// (appendix 7.8, RFC 6i): from the room's settings
     /// (`PersonalRules::automation_allowed`), saved with the match.
     automation_allowed: bool,
+    /// A module wrote a live production rule this module phase
+    /// (`Simulation::write_live_rule`): the phase's end gives every house's
+    /// builds the new rate once. Never saved: a save falls between phases.
+    live_rates_pending: bool,
 }
 
 /// What a save holds: the modules, the modifiers and the variable values
@@ -761,8 +765,10 @@ impl ExtModules {
         &self.projectiles
     }
 
-    pub fn projectiles_mut(&mut self) -> &mut projectiles::ModuleProjectiles {
-        &mut self.projectiles
+    /// A live production rule was written (`Simulation::write_live_rule`):
+    /// the module phase's end refreshes every house's build rates.
+    pub(crate) fn note_live_rule_write(&mut self) {
+        self.live_rates_pending = true;
     }
 
     /// The `Push`es in progress ([`motion`]).
@@ -1068,7 +1074,9 @@ impl Simulation {
         &mut self.ext_modules
     }
 
-    /// Run the Wasm extension module phase when modules are installed.
+    /// Run the Wasm extension module phase when modules are installed. The
+    /// live production rules the modules wrote in it give every house's
+    /// builds their new rate once at its end, however many writes there were.
     #[inline]
     pub(crate) fn run_ext_module_phase(
         &mut self,
@@ -1078,6 +1086,9 @@ impl Simulation {
     ) {
         if let Some(vtable) = self.ext_driver.vtable() {
             (vtable.run_phase)(self, rules, overlay_registry, frame_effects);
+        }
+        if std::mem::take(&mut self.ext_modules.live_rates_pending) {
+            self.refresh_house_build_rates(rules);
         }
     }
 

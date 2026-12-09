@@ -1272,7 +1272,7 @@ impl HouseState {
     /// Harness Houses that sit the match out (the benchmark and synthetic
     /// digest worlds) take `MultiplayPassive`, which the defeat gate and the
     /// game-over alive scan skip. A native House takes it only from its
-    /// country at construction ([`Self::resolve_multiplay_passive`]); no
+    /// country at construction (`Self::resolve_multiplay_passive`); no
     /// native write changes it later.
     pub fn make_multiplay_passive(&mut self) {
         self.multiplay_passive = true;

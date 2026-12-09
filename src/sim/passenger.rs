@@ -1058,7 +1058,7 @@ impl PassengerRole {
 }
 
 impl Simulation {
-    /// [`can_enter_transport`] for the client, which holds the world.
+    /// `can_enter_transport` for the client, which holds the world.
     pub fn can_enter_transport(
         &self,
         rules: &RuleSet,

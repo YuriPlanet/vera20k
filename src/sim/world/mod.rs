@@ -1301,7 +1301,7 @@ pub struct Simulation {
     #[doc(hidden)]
     pub pass_scratch: object_turn::PassScratch,
     /// The deaths the object pass leaves for its end, for the VERA
-    /// commanders that saw them (`vera_commander::KillWitnesses`); never
+    /// commanders that saw them (`commander_bridge::KillWitnesses`); never
     /// serialized or hashed.
     #[serde(skip)]
     #[doc(hidden)]

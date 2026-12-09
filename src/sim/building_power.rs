@@ -151,7 +151,7 @@ impl GameEntity {
 
 impl Simulation {
     /// GoOffline452360 with its follow-ups: building `id` turns off when it
-    /// can ([`set_building_offline`]), then the follow-ups it leaves drain
+    /// can (`set_building_offline`), then the follow-ups it leaves drain
     /// (`apply_call_follow_ups`). Whether it turned off.
     pub fn go_building_offline(
         &mut self,
@@ -253,7 +253,7 @@ pub(crate) fn set_building_offline(
 
 impl Simulation {
     /// GoOnline452260 with its follow-ups: building `id` turns on when it
-    /// can ([`set_building_online`]), then the follow-ups it leaves drain
+    /// can (`set_building_online`), then the follow-ups it leaves drain
     /// (`apply_call_follow_ups`). Whether it turned on.
     pub fn go_building_online(
         &mut self,

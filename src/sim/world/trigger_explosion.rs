@@ -218,7 +218,7 @@ fn trigger_explosion_at_cell(
 
 impl super::Simulation {
     /// A Wasm module's `DetonateWeapon`: the trigger explosion of `weapon` at
-    /// `cell` ([`trigger_explosion_at_cell`]), crediting `source` and its
+    /// `cell` (`trigger_explosion_at_cell`), crediting `source` and its
     /// house with the kills, then the damage's follow-ups, so the module
     /// reads the result at once. `false` when nothing detonates there.
     pub fn detonate_weapon_at_cell(

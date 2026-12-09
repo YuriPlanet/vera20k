@@ -569,7 +569,7 @@ impl crate::sim::world::Simulation {
     /// crush, a Temporal erase, a crash's live prefix, a passenger or slave
     /// dying inside, a Magnetron drop, a warp sink) or a callback that
     /// leaves the victim alive; the receiver's kill takes
-    /// [`Self::record_the_kill_by_warhead`] and a sale passes it as well,
+    /// `Self::record_the_kill_by_warhead` and a sale passes it as well,
     /// as a sale is no death. A terminal one first raises the Wasm module
     /// `FatalDamage` (RFC 0001 appendix 4.3) on a victim that still has
     /// Strength: `value` that Strength, `id` −1, `other` the killer.

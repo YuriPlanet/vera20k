@@ -438,16 +438,16 @@ pub(crate) fn raise_module_super_weapon_launched(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModuleOffer {
     /// A global raised stock event
-    /// ([`Simulation::raise_module_global_stock_event`]).
+    /// (`Simulation::raise_module_global_stock_event`).
     Global {
         kind: i32,
         house: Option<u32>,
         stock: StockInput,
     },
-    /// Event 25 or 26 for `actor` ([`raise_module_line_events`]).
+    /// Event 25 or 26 for `actor` (`raise_module_line_events`).
     Line { kind: i32, actor: u64 },
     /// `SuperWeaponLaunched`
-    /// ([`raise_module_super_weapon_launched`]).
+    /// (`raise_module_super_weapon_launched`).
     SuperWeaponLaunched {
         id: i32,
         cell: (u16, u16),

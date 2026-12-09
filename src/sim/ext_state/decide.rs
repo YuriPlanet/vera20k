@@ -124,7 +124,7 @@ impl Decided {
 }
 
 /// A link's record `value` and `value2` from its trigger's event and its
-/// `previous` ([`DecideAsk::shaped`]).
+/// `previous` (`DecideAsk::shaped`).
 pub type LinkShape<'s> = dyn Fn(&EventDef, i64) -> (i64, i64) + 's;
 
 /// `ProductionQueued` for `owner` adding `object` (module docs): the

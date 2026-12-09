@@ -220,7 +220,7 @@ impl TechnoAmmo {
 impl crate::sim::world::Simulation {
     /// A Wasm module's `Ammo` write and `AddAmmo` action: object `id`'s
     /// count through its ammo owner, clamped to the type's `Ammo=`
-    /// ([`TechnoAmmo::set_clamped`]), then StartReloading (`0x006FB080`).
+    /// (`TechnoAmmo::set_clamped`), then StartReloading (`0x006FB080`).
     /// `Refused` for an object without ammo or a positive `Ammo=`.
     pub fn set_ammo(
         &mut self,

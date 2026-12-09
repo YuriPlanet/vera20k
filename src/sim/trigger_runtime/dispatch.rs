@@ -1215,7 +1215,7 @@ pub fn dev_set_scenario_global(
 
 impl Simulation {
     /// Sets scenario global or local variable `index` (`set`) as a map
-    /// trigger's action does ([`Self::set_trigger_variable`]), resetting
+    /// trigger's action does (`Self::set_trigger_variable`), resetting
     /// the Tag timers waiting on it. `false` for an index out of range.
     pub fn set_scenario_variable(&mut self, global: bool, index: i32, set: bool) -> bool {
         Self::set_trigger_variable(

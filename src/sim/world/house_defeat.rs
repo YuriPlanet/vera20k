@@ -1918,7 +1918,7 @@ fn take_blowup_trace() -> Vec<EntityDamageEvent> {
 mod tests;
 
 impl super::Simulation {
-    /// [`flag_house_to_win`] on the world's owners.
+    /// `flag_house_to_win` on the world's owners.
     pub fn flag_house_to_win(
         &mut self,
         owner: InternedId,
@@ -1944,7 +1944,7 @@ impl super::Simulation {
         )
     }
 
-    /// [`flag_house_to_lose`] on the world's owners.
+    /// `flag_house_to_lose` on the world's owners.
     pub fn flag_house_to_lose(
         &mut self,
         owner: InternedId,

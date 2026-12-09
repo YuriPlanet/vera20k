@@ -1462,7 +1462,7 @@ impl TeamScriptVm {
     }
 
     /// `entity_id`'s team (`FootClass+0x5D4`) and whether its TeamType is
-    /// `IsBaseDefense=` (`+0xF6`). [`Self::team_of`] answers the team alone
+    /// `IsBaseDefense=` (`+0xF6`). `Self::team_of` answers the team alone
     /// without reading the TeamType.
     pub fn team_for_member(&self, entity_id: u64) -> Option<(u64, bool)> {
         let team_id = self.team_of(entity_id)?;

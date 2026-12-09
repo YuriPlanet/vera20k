@@ -297,7 +297,7 @@ fn ini_triggers_survive_a_save() {
             .module_triggers()
             .get(trigger)
             .expect("kept")
-            .is_ini()
+            .is_ini_for_test()
     );
     resumed.tick();
     assert_eq!(received(&resumed), 1, "the queued record");

@@ -126,7 +126,7 @@
 //! Its composed factor goes to the house's `HouseState` (the cache the
 //! production owner reads, `module_build_time_factor`, Q16.16), and a change asks
 //! the factory rate pass for that house again
-//! ([`refresh_module_house_rates`]), as a power change does.
+//! (`refresh_module_house_rates`), as a power change does.
 //! Its events are global, with the house in `house` and no subject.
 //!
 //! Residuals: `PowerOutage` takes no modifiers (it would have to compose
@@ -1217,7 +1217,7 @@ impl Simulation {
 
     /// Every house's builds take the rates the live production rules and the
     /// module modifiers now give, once after the phase's live rule writes.
-    pub fn refresh_house_build_rates(&mut self, rules: &RuleSet) {
+    pub(super) fn refresh_house_build_rates(&mut self, rules: &RuleSet) {
         for index in 0..self.houses.order().len() {
             refresh_module_house_rates(
                 &self.substrate.entities,

@@ -1103,7 +1103,7 @@ impl DisguiseRuntime {
 }
 
 impl crate::sim::world::Simulation {
-    /// The class ClearDisguise of object `id` ([`DisguiseRuntime::clear`]),
+    /// The class ClearDisguise of object `id` (`DisguiseRuntime::clear`),
     /// with the worn look's end noted for the atlas check. Whether `id` was
     /// disguised.
     pub fn clear_disguise(&mut self, id: u64) -> bool {

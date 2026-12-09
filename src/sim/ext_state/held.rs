@@ -707,9 +707,9 @@ impl Simulation {
     }
 
     /// A Wasm module's `Convert`: object `id` becomes TechnoType
-    /// `destination` through [`Simulation::convert_techno_type`] and stops
+    /// `destination` through `Simulation::convert_techno_type` and stops
     /// any module push; `frames` > 0 converts it back that many frames
-    /// later ([`ActionHeld::note_conversion`]). `false` when it has no type
+    /// later (`ActionHeld::note_conversion`). `false` when it has no type
     /// or does not convert.
     pub fn convert_for_module(
         &mut self,
@@ -744,7 +744,7 @@ impl Simulation {
 
     /// A Wasm module's `AllowType`: forbids TechnoType `type_id` to the
     /// house at array index `house`, or lifts this forbid, which CanBuild
-    /// reads ([`ext_module_forbids`]).
+    /// reads (`ext_module_forbids`).
     pub fn set_module_type_allowed(&mut self, house: u32, type_id: u32, allow: bool) {
         self.ext_modules.held.allow_type(house, type_id, allow);
     }
@@ -807,7 +807,7 @@ impl Simulation {
     }
 
     /// `ImageOverride` as a whole: object `id` draws as TechnoType `image`,
-    /// or as itself with `None` ([`ActionHeld::set_image`]); the draw finds
+    /// or as itself with `None` (`ActionHeld::set_image`); the draw finds
     /// the type by its interned name, and the atlas checks the new look.
     pub fn set_module_image(&mut self, id: u64, image: Option<String>) {
         if let Some(image) = image.as_deref() {
@@ -856,7 +856,7 @@ impl Simulation {
 
     /// `DetachAnim`: destroys the animations `origin` keeps on object `id`,
     /// those of AnimType `anim_type` only unless it is -1
-    /// ([`ActionHeld::take_anims_of`]).
+    /// (`ActionHeld::take_anims_of`).
     pub fn detach_module_anims(
         &mut self,
         id: u64,

@@ -545,7 +545,7 @@ pub fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<Inte
 
 impl Simulation {
     /// A module's `ControlDomains` write: `source` claims `bits` of house
-    /// `owner`, the house at `index` ([`write_claim`]). A house that becomes
+    /// `owner`, the house at `index` (`write_claim`). A house that becomes
     /// a seat takes its sight now; inside the object pass, whose sight walks
     /// keep their viewers, the pass seats it at its end.
     pub fn write_module_claim(

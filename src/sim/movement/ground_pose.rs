@@ -45,7 +45,7 @@ use crate::util::lepton::{
 ///
 /// It is an object's Location (`ObjectClass+0x9C..+0xA4`), owned by this
 /// module. Its writers are the gamemd Location writes: SetLocation
-/// ([`Self::put_location`], [`Self::put_world_xy`]), the in-cell offset
+/// ([`Self::put_location`], `Self::put_world_xy`), the in-cell offset
 /// ([`Self::put_cell_offset`]), the Z store ([`Self::put_z`]), SetHeight
 /// ([`Self::set_height`]), VERA's level cache ([`Self::store_cell_level`],
 /// [`Self::put_location_with_level`], [`Self::copy_level_from`]) and the
@@ -535,7 +535,7 @@ fn adjacent_matching_bridge_decks(
 }
 
 /// The world XY of an object's Location (`ObjectClass+0x9C`, `+0xA0`) from
-/// the cell and sub-cell [`Position::put_world_xy`] stores.
+/// the cell and sub-cell `Position::put_world_xy` stores.
 pub fn position_world_xy(position: &Position) -> [i32; 2] {
     [
         i32::from(position.rx())

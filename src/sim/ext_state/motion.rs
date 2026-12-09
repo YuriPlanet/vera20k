@@ -63,7 +63,7 @@
 //! mission stay, and its locomotor carries on from where the push left it.
 //! A new `Push` replaces the object's push; a refused step, a `Teleport`,
 //! a `Convert` or the object leaving ends it. A push is kept per object in
-//! [`ModuleMotions`] (saved and hashed while one runs) and waits while the
+//! `ModuleMotions` (saved and hashed while one runs) and waits while the
 //! object is not a mover here (in a transport, warping, a step in flight).
 //!
 //! `SetFacing` (100045, code 1045): `value` the body facing 0..255; the

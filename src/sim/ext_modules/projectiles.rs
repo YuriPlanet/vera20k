@@ -62,11 +62,7 @@ impl Host<'_, '_> {
             "Data1" => 1,
             _ => return Status::Refused,
         };
-        let now = self.sim.session.binary_frame();
-        self.sim
-            .ext_modules
-            .projectiles_mut()
-            .set_data(id, now, half, value);
+        self.sim.set_module_projectile_data(id, half, value);
         Status::Ok
     }
 }

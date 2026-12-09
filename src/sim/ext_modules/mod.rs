@@ -283,9 +283,6 @@ fn module_label(source: ModuleSource, name: Option<&str>) -> String {
 #[derive(Default)]
 pub(crate) struct ExtRuntime {
     pub(crate) slots: Vec<Slot>,
-    /// A `rules_set` changed the live production rules this module phase:
-    /// the phase's end runs every house's rate pass once.
-    pub(crate) live_rates_pending: bool,
     /// (frame, lines shown) for [`MAX_SHOWN_LOG_LINES`]; it only limits
     /// what the players see.
     pub(crate) shown_log: (u32, u32),
@@ -1264,10 +1261,7 @@ impl SimHost for Host<'_, '_> {
         }
         Ok(
             match self.sim.write_live_rule(self.rules, section, key, value) {
-                LiveWrite::Written => {
-                    ext_runtime_mut(&mut self.sim.ext_modules).live_rates_pending = true;
-                    Status::Ok
-                }
+                LiveWrite::Written => Status::Ok,
                 LiveWrite::NotAllowed => Status::Refused,
                 LiveWrite::NoSuchType => Status::NotFound,
             },
@@ -2460,11 +2454,6 @@ impl SimExtRuntime for Simulation {
                     fault,
                 ),
             }
-        }
-        // The live production rules written this phase: every house's
-        // builds take their new rate once, however many writes there were.
-        if std::mem::take(&mut ext_runtime_mut(&mut self.ext_modules).live_rates_pending) {
-            self.refresh_house_build_rates(rules);
         }
         // This frame's share of every module's memory digests, a stopped
         // module's frozen memory included (RFC 15.1, item 7).

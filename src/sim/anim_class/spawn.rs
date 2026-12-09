@@ -2335,7 +2335,7 @@ pub(super) fn anim_random_rate(
 }
 
 impl crate::sim::world::Simulation {
-    /// [`trigger_play_anim_at_cell`] on the world's owners: animation
+    /// `trigger_play_anim_at_cell` on the world's owners: animation
     /// `anim_type_index` at `cell`, for `house`. Whether it played.
     pub fn play_anim_at_cell(
         &mut self,

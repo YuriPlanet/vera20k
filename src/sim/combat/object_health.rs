@@ -7,7 +7,7 @@ use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF
 /// Signed actual ObjectClass health (`ObjectClass+0x6C`, Strength), owned by
 /// this module: constructors start it with [`Health::new`], ReceiveDamage's
 /// commit below writes it, and every other writer goes through
-/// [`Health::set`] or [`Health::heal`]. The live ObjectType's `strength` is
+/// `Health::set` or [`Health::heal`]. The live ObjectType's `strength` is
 /// the cap and ratio denominator; EstimatedHealth (`+0x70`) is independent
 /// state these writes never update.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

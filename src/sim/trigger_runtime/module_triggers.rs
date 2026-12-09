@@ -188,7 +188,8 @@ impl ModuleTrigger {
     }
 
     /// Whether the mod's INI trigger sections built it.
-    pub const fn is_ini(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_ini_for_test(&self) -> bool {
         self.ini
     }
 

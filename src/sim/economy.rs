@@ -228,7 +228,7 @@ impl Economy {
 
 impl crate::sim::world::Simulation {
     /// A Wasm module's `SetScore` action: house `owner`'s score takes
-    /// `score` ([`Economy::set_score`]). A house that is gone keeps none.
+    /// `score` (`Economy::set_score`). A house that is gone keeps none.
     pub fn set_house_score(&mut self, owner: crate::sim::intern::InternedId, score: i32) {
         if let Some(house) = self.houses.get_mut(&owner) {
             house.economy_mut().set_score(score);
@@ -237,7 +237,7 @@ impl crate::sim::world::Simulation {
 
     /// A Wasm module's `AddScore` action: `points` more on house `owner`'s
     /// score, wrapping as the kill and capture awards add
-    /// ([`Economy::add_score`]).
+    /// (`Economy::add_score`).
     pub fn add_house_score(&mut self, owner: crate::sim::intern::InternedId, points: i32) {
         if let Some(house) = self.houses.get_mut(&owner) {
             house.economy_mut().add_score(points);
