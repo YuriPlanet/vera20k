@@ -17,12 +17,14 @@ python -m tools.cargo_run -- build --locked --profile fast -p vera20k --features
 VERA_TELEMETRY_ADDR=127.0.0.1:9741 "$(python -m tools.cargo_run --resolve vera20k --profile fast)"
 ```
 
-Open the local URL printed to stderr. Its fragment contains a fresh session
-credential. The page consumes and removes that fragment; reloading needs the
-original printed URL again. Treat the URL as access to the current match and its
-logs. The server requires the matching local Host, Origin and credential, serves
-only fixed dashboard assets, and the dashboard-only build accepts no game commands. Non-loopback binding
-is rejected. Close the game to revoke the session.
+Open the local URL printed to stderr, or read it from `logs/dashboard-url.txt`,
+where every launch writes it too (a windowed launch has no terminal to read). Its
+fragment contains a fresh session credential. The page consumes and removes that
+fragment; reloading needs the original URL again. Treat the URL as access to the
+current match and its logs. The server requires the matching local Host, Origin
+and credential, serves only fixed dashboard assets, and the dashboard-only build
+accepts no game commands. Non-loopback binding is rejected. Close the game to
+revoke the session.
 
 The feature is off by default and absent from ordinary release builds. Without
 `VERA_TELEMETRY_ADDR`, it starts no server. `VERA_TELEMETRY_WEB` can select the

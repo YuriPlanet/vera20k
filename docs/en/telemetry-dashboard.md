@@ -23,10 +23,14 @@ On PowerShell, after the build:
 ```powershell
 $env:VERA_TELEMETRY_ADDR = "127.0.0.1:9741"
 & (python -m tools.cargo_run --resolve vera20k --profile fast)
+Start-Process (Get-Content logs\dashboard-url.txt)   # once the run has started
 ```
 
-Open the local URL the launch prints. Its fragment is a fresh session
-credential: the page consumes it, so a reload needs the printed URL again. The
+The launch prints `Read-only telemetry dashboard: <url>` to its terminal, and
+every launch also writes that URL to `logs/dashboard-url.txt` — the place to
+look when the game was started without a terminal to read, such as a
+double-click or a windowed launch. Its fragment is a fresh session
+credential: the page consumes it, so a reload needs the URL again. The
 server answers only the matching loopback Host, Origin and credential, serves
 fixed assets, and refuses a non-loopback bind. The URL is access to the running
 match and its logs; closing the game revokes it.

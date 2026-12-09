@@ -18,9 +18,10 @@ PowerShell 下，构建之后：
 ```powershell
 $env:VERA_TELEMETRY_ADDR = "127.0.0.1:9741"
 & (python -m tools.cargo_run --resolve vera20k --profile fast)
+Start-Process (Get-Content logs\dashboard-url.txt)   # 启动之后
 ```
 
-打开启动时打印的本地地址。地址片段里是本次会话的凭证：页面会消费掉它，所以刷新要重新用打印出的完整地址。服务只回应匹配的本机 Host、Origin 与凭证，只提供固定页面资源，并拒绝绑定到非回环地址。这个地址等于当前对局及其日志的访问权；关掉游戏即失效。
+启动时终端会打印 `Read-only telemetry dashboard: <url>`，每次启动也会把同一个地址写进 `logs/dashboard-url.txt`——双击启动、窗口化启动这类没有终端可读的场合，就看这个文件。地址片段里是本次会话的凭证：页面会消费掉它，所以刷新要重新用完整地址。服务只回应匹配的本机 Host、Origin 与凭证，只提供固定页面资源，并拒绝绑定到非回环地址。这个地址等于当前对局及其日志的访问权；关掉游戏即失效。
 
 ## 看 AI 互打
 
