@@ -254,11 +254,13 @@ impl JumpjetRuntime {
         climb_ignore_building: bool,
         rotate_on_crash: bool,
         allow_layer_deviation: bool,
+        crash_rot: i32,
     ) {
         self.params.set_type_flags(
             climb_ignore_building,
             rotate_on_crash,
             allow_layer_deviation,
+            crash_rot,
         );
     }
 

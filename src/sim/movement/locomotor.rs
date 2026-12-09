@@ -168,6 +168,7 @@ impl LocomotorState {
                     obj.jumpjet_climb_ignore_building,
                     obj.jumpjet_rotate_on_crash,
                     obj.jumpjet_allow_layer_deviation,
+                    obj.jumpjet_crash_rot,
                 );
             }
             LocomotorRuntimePayload::Hover(runtime) => runtime.link(obj.turret_rot),

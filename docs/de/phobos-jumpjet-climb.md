@@ -19,9 +19,10 @@ solcher Schlüssel schaltet Phobos für diese Partie ein
 ([der Schalter](phobos.md#the-phobos-switch)). Retail-Daten enthalten keinen,
 eine Retail-Partie spielt daher wie das Original. Es lässt einen Jumpjet
 mehrere Zellen vorausschauen, beim Steigen weiterfliegen, Gebäude als
-Höhenhindernis ignorieren, beim Absturz nicht mehr rotieren, seine
-Voreinstellungen wieder aus `[JumpjetControls]` nehmen, in der Air-Ebene
-bleiben und sich bei einer `OmniFire=yes`-Waffe zum Ziel drehen.
+Höhenhindernis ignorieren, beim Absturz nicht mehr rotieren (oder ein eigenes
+Absturz-ROT nutzen), seine Voreinstellungen wieder aus `[JumpjetControls]`
+nehmen, in der Air-Ebene bleiben und sich bei einer `OmniFire=yes`-Waffe zum
+Ziel drehen.
 
 ```ini
 [General]                          ; rulesmd.ini
@@ -29,13 +30,16 @@ JumpjetClimbPredictHeight=false    ; bis zu fünf Zellen vorausschauen
 JumpjetClimbWithoutCutOut=false    ; horizontale Geschwindigkeit beim Steigen halten
 JumpjetClimbIgnoreBuilding=false   ; Geländeboden statt Gebäudedach messen
 OmniFire.TurnToTarget=false        ; OmniFire-Einheiten drehen beim Feuern den Rumpf
+NoTurret.TrackTarget=false         ; auch REARM dreht einen turmlosen/OmniFire-Rumpf
 
 [SOMETECHNO]                       ; TechnoType
 JumpjetClimbIgnoreBuilding=        ; Boolean, Vorgabe aus [General]
 JumpjetRotateOnCrash=true          ; beim Absturz rotieren
 JumpjetAllowLayerDeviation=        ; Boolean, Vorgabe aus [JumpjetControls]
+CrashROT=-1                        ; Rotation pro Frame, -1 behält 0x2D00
+NoTurret.TrackTarget=              ; Boolean, Vorgabe aus [General]
 
-[JumpjetControls]                  ; rulesmd.ini
+[JumpjetControls]                  ; rulesmd.ini, nur mit Phobos
 TurnRate=4                         ; Vorgabe für JumpjetTurnRate
 Speed=14                           ; Vorgabe für JumpjetSpeed
 Climb=5.0                          ; Vorgabe für JumpjetClimb
@@ -56,9 +60,12 @@ OmniFire.TurnToTarget=             ; Boolean, Vorgabe aus [General]
 
 `JumpjetClimbPredictHeight=yes` ersetzt die ursprüngliche Ein-Zellen-Referenzhöhe
 durch das Maximum über die nächsten fünf Zellen (1280 Leptons) entlang der
-Locomotor-Ausrichtung. Bei einem diagonalen Schritt misst ein kleiner erster
-Schritt auch die Nachbarzelle, mit Phobos' `getSideHeight` (Zellenebene plus
-Gebäude- oder Techno-Höhe).
+Locomotor-Ausrichtung. Jede Probe ist `GetFloorHeight` an genau diesem Punkt
+plus der Belegungshöhe der Zelle: `Dimension2.Z` eines Gebäudes, sonst 85
+Leptons für einen Techno plus `CellClass::BridgeHeight`, wenn die Zelle eine
+Brücke trägt. Bei einem diagonalen Schritt misst ein kleiner erster Schritt
+auch die Nachbarzelle, mit Phobos' `getSideHeight` (Zellenebene plus
+derselben Belegungshöhe, Brücke eingeschlossen).
 
 Die Vorausschau setzt ein `Skip`-Byte, wenn die aktuelle Höhe bereits
 `JumpjetHeight=` über diesem Maximum liegt. `Skip` überspringt in diesem Frame
@@ -80,6 +87,13 @@ Schlüssel `no` fällt der Absturz gerade nach unten, ohne unkontrollierte
 Drehung. Der Schlüssel ist auch aus `[JumpjetControls]` als Vorgabe je Typ
 lesbar.
 
+`CrashROT=` ersetzt diese Rotation pro Frame für einen Typ. `-1`, der
+Konstruktorwert, behält `0x2D00`; `0` stoppt die Drehung, ohne den Rest von
+State 5 abzuschalten; ein positiver Wert dreht pro Frame um so viele
+Ausrichtungseinheiten. Phobos ruft `LocomotionFacing.SetROT` nur bei
+`CrashROT >= 0` auf, daher gewinnt `JumpjetRotateOnCrash=no` weiterhin und
+unterdrückt jede Drehung.
+
 `JumpjetAllowLayerDeviation=no` sperrt einen luftgestützten Jumpjet in die
 Air-Anzeigeeebene. Das Original wechselt zwischen Air und Top, indem es die
 aktuelle Höhe mit `JumpjetHeight=` vergleicht; Phobos übergibt stattdessen
@@ -95,17 +109,29 @@ der Abschnitt fehlt. `Crash` und `NoWobbles` sind neue Labels, die das Original
 dort nie las, und `RotateOnCrash` sowie `AllowLayerDeviation` speisen die beiden
 Typ-Flags.
 
+Der Abschnitt prägt die Typvorgaben nur, wenn der Phobos-Schalter der Partie
+an ist. Bei ausgeschaltetem Schalter gelten gamemd-Konstruktorwerte; ein
+geändertes `[JumpjetControls]` ändert nur den separat gelesenen
+`CruiseHeight`-Anzeigeschwellwert des Originals.
+
 ## OmniFire
 
 `OmniFire.TurnToTarget=yes` lässt eine stehende Einheit mit `OmniFire=yes` in
-der gewählten Waffe den Rumpf zum Ziel drehen, wenn `GetFireError` `OK` oder
-`REARM` antwortet. Der Waffenschlüssel gewinnt gegen `[General]`; beide
-standardmäßig `no`. Die Drehung wird in die Jumpjet-Locomotor-Ausrichtung
-geschrieben, sodass die normale Ausrichtungsaktualisierung den Rumpf mitnimmt.
+der gewählten Waffe den Rumpf zum Ziel drehen, wenn `GetFireError` `OK`
+antwortet, oder `REARM`, wenn `NoTurret.TrackTarget=yes` gilt. Der
+Waffenschlüssel gewinnt gegen `[General]`; beide standardmäßig `no`. Der
+Typschlüssel `NoTurret.TrackTarget=` gewinnt gegen `[General]`; sein
+Standardwert `no` hält den Rumpf einer nachladenden OmniFire-Einheit still,
+während `OK` immer dreht. Bei einem Jumpjet wird die Drehung in die
+Locomotor-Ausrichtung geschrieben, sodass die normale Ausrichtungsaktualisierung
+den Rumpf mitnimmt; ein Nicht-Jumpjet-Rumpf wird direkt geschrieben, und ein
+bereits passendes `GetRealFacing` bleibt unangetastet.
 
 Ein Jumpjet ohne `OmniFire` ist getrennt: Wenn `GetFireError` `Facing` antwortet,
-dreht er jetzt immer seinen Locomotor zum Ziel, wie Phobos' entfernte B36-
-Korrektur, ohne einen Schlüssel.
+dreht er seinen Locomotor zum Ziel, wie Phobos' entfernte B36-Korrektur, ohne
+einen Schlüssel. Im Zustand `Ground` setzt er außerdem `PrimaryFacing`; eine
+Einheit mit Turm setzt `SecondaryFacing`; während `Cruising` dreht nur der
+Locomotor.
 
 ## Wo VERA20K es besitzt
 
@@ -114,10 +140,12 @@ Korrektur, ohne einen Schlüssel.
 - `src/rules/ruleset/general.rs`: die `[General]`-Schalter und der
   `[JumpjetControls]`-Block.
 - `src/rules/object_type.rs` und `src/rules/object_type/reader.rs`: die
-  `TechnoType`-Flags und ihr Rückfall auf die globalen Werte.
+  `TechnoType`-Flags (`CrashROT=`, `NoTurret.TrackTarget=`) und ihr Rückfall
+  auf die globalen Werte, plus die Stock-/Phobos-Jumpjet-Blöcke.
 - `src/rules/weapon_type.rs`: `OmniFire.TurnToTarget=`.
-- `src/sim/movement/jumpjet_flight.rs`: die Fünf-Zellen-Vorausschau, `Skip`,
-  das Abschalt-Gate, das Absturzrotations-Gate und die ursprüngliche
+- `src/sim/movement/jumpjet_flight.rs`: die Fünf-Zellen-Vorausschau (Punkt-
+  Boden plus Gebäude-/Techno-/Brücken-Belegungshöhe), `Skip`, das
+  Abschalt-Gate, Absturzrotation und `CrashROT=`, sowie die ursprüngliche
   Referenzhöhe mit Gebäude-Ignorieren.
 - `src/sim/movement/jumpjet_movement.rs` und `src/sim/movement/locomotor.rs`:
   die beim Link kopierten Typ-Flags und der Zielausrichtungs-Schreiber.
@@ -137,9 +165,5 @@ Korrektur, ohne einen Schlüssel.
   dokumentiert.
 - `JumpjetRotateOnCrash=` ist in Phobos als später eventuell anzupassen
   markiert; VERA folgt dem aktuellen `develop`-Verhalten.
-- `[JumpjetControls]` wird aus den Regeln jeder Szene gelesen, daher prägt
-  ein geänderter Originalabschnitt die Typvorgaben auch ohne einen anderen
-  Phobos-Schlüssel. Retail-Werte entsprechen den Konstruktorwerten, eine
-  Retail-Partie bleibt unverändert.
 - `JumpjetAllowLayerDeviation=` ändert nur die Anzeigeeebene; Objektsortierung
   und Zielregeln nutzen weiterhin die ursprünglichen Höhenvergleiche.

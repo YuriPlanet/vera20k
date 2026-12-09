@@ -15,9 +15,9 @@ support:
 此 Phobos 功能存在于每个构建（包括发布构建），并在规则含有关键字时启用；
 该关键字会为那局游戏打开 Phobos（[开关](phobos.md#the-phobos-switch)）。
 零售数据不含这些键，因此零售局仍按原版运行。它让 Jumpjet 在爬升前预判数
-格、边爬升边前进、把建筑当作可穿越高度、坠毁时不再旋转、重新从
-`[JumpjetControls]` 取得默认值、锁定在 Air 图层，并让 `OmniFire=yes` 武器
-开火时转向目标。
+格、边爬升边前进、把建筑当作可穿越高度、坠毁时停止旋转（或使用自定义坠毁
+ROT）、重新从 `[JumpjetControls]` 取得默认值、锁定在 Air 图层，并让
+`OmniFire=yes` 武器开火时转向目标。
 
 ```ini
 [General]                          ; rulesmd.ini
@@ -25,13 +25,16 @@ JumpjetClimbPredictHeight=false    ; 向前预判至多五格
 JumpjetClimbWithoutCutOut=false    ; 爬升时保留水平速度
 JumpjetClimbIgnoreBuilding=false   ; 只测地形地面，不测建筑顶
 OmniFire.TurnToTarget=false        ; OmniFire 单位开火时转车身
+NoTurret.TrackTarget=false         ; 允许 REARM 也转动无炮塔/OmniFire 车身
 
 [SOMETECHNO]                       ; TechnoType
 JumpjetClimbIgnoreBuilding=        ; 布尔值，默认继承 [General]
 JumpjetRotateOnCrash=true          ; 坠毁下落时旋转
 JumpjetAllowLayerDeviation=        ; 布尔值，默认继承 [JumpjetControls]
+CrashROT=-1                        ; 逐帧坠毁旋转，-1 保持原版 0x2D00
+NoTurret.TrackTarget=              ; 布尔值，默认继承 [General]
 
-[JumpjetControls]                  ; rulesmd.ini
+[JumpjetControls]                  ; rulesmd.ini，仅 Phobos 开启时
 TurnRate=4                         ; JumpjetTurnRate 默认值
 Speed=14                           ; JumpjetSpeed 默认值
 Climb=5.0                          ; JumpjetClimb 默认值
@@ -51,9 +54,11 @@ OmniFire.TurnToTarget=             ; 布尔值，默认继承 [General]
 ## 爬升预判
 
 `JumpjetClimbPredictHeight=yes` 把原版的一格参考高度替换为沿 locomotor 朝向
-的接下来五格（1280 leptons）内的最大高度。对于对角线步进，较小的首步还会
-测量旁边的格子，使用 Phobos 的 `getSideHeight`（格层高加上建筑或 techno
-高度）。
+的接下来五格（1280 leptons）内的最大高度。每个采样点用该精确点的
+`GetFloorHeight` 加上所在格的占用高度：建筑取 `Dimension2.Z`，否则任意
+techno 加 85 leptons，若该格含桥再相加 `CellClass::BridgeHeight`。对于
+对角线步进，较小的首步还会测量旁边的格子，使用 Phobos 的
+`getSideHeight`（格层高加上同一占用高度，含桥面）。
 
 当当前高度已经比该最大高度高出 `JumpjetHeight=` 时，预判会设置 `Skip`
 字节。`Skip` 在该帧跳过原版 `0x0054D4FD..D52D` 的水平速度清零。若前方仍
@@ -70,6 +75,11 @@ OmniFire.TurnToTarget=             ; 布尔值，默认继承 [General]
 Phobos 开启且该键为 `no` 时，坠毁会直落，不再发生不可控旋转。该键也可从
 `[JumpjetControls]` 读取，作为逐类型默认值。
 
+`CrashROT=` 可覆盖该类型的逐帧旋转。构造器默认值 `-1` 保持 `0x2D00`；
+`0` 停止旋转但不关闭 State 5 的其余行为；正数表示每帧旋转这么多朝向单位。
+Phobos 仅在 `CrashROT >= 0` 时调用 `LocomotionFacing.SetROT`，因此
+`JumpjetRotateOnCrash=no` 仍然优先，完全禁止旋转。
+
 `JumpjetAllowLayerDeviation=no` 会把空中的 Jumpjet 锁定在 Air 显示图层。
 原版通过比较当前高度与 `JumpjetHeight=` 在 Air 和 Top 间切换；Phobos 改为
 向 `In_Which_Layer` 传入 `INT32_MAX` 作为巡航高度。已落地的 Jumpjet 仍画在
@@ -82,16 +92,24 @@ Phobos 重新启用这个废弃配置段，并把其中的值作为 `TechnoTypeC
 构造器自身值。`Crash` 和 `NoWobbles` 是原版从未在此读取的新标签，
 `RotateOnCrash` 和 `AllowLayerDeviation` 则供给两个类型标志。
 
+只有游戏的 Phobos 开关打开时，该段才作为类型默认值。开关关闭时，gamemd 的
+构造器种子继续生效；修改过的 `[JumpjetControls]` 只影响原版单独读取的
+`CruiseHeight` 显示阈值。
+
 ## OmniFire
 
 `OmniFire.TurnToTarget=yes` 让静止单位在所选武器带 `OmniFire=yes` 且
-`GetFireError` 返回 `OK` 或 `REARM` 时，把车身转向目标。武器键优先于
-`[General]`，两者默认均为 `no`。转向写入 Jumpjet locomotor 朝向，正常的
-朝向更新会带着车身一起转。
+`GetFireError` 返回 `OK` 时把车身转向目标；返回 `REARM` 时，只有
+`NoTurret.TrackTarget=yes` 才转向。武器键优先于 `[General]`，两者默认均为
+`no`。类型键 `NoTurret.TrackTarget=` 优先于 `[General]`；其默认 `no` 让装填
+中的 OmniFire 单位车身保持不动，而 `OK` 总会转向。Jumpjet 的转向写入
+locomotor 朝向，正常朝向更新会带着车身一起转；非 Jumpjet 直接写车身，且
+`GetRealFacing` 已与目标一致时不再写入。
 
 非 `OmniFire` 的 Jumpjet 是另一条路径：当 `GetFireError` 返回 `Facing` 时，
-它现在总是把 locomotor 转向目标，相当于 Phobos 已移除的 B36 修复，且无需
-任何键。
+它会把 locomotor 转向目标，相当于 Phobos 已移除的 B36 修复，且无需任何键。
+Jumpjet 处于 `Ground` 时还会同时设置 `PrimaryFacing`；有炮塔的单位设置
+`SecondaryFacing`；处于 `Cruising` 时只转 locomotor。
 
 ## VERA20K 中的归属
 
@@ -99,10 +117,12 @@ Phobos 重新启用这个废弃配置段，并把其中的值作为 `TechnoTypeC
   读取器。
 - `src/rules/ruleset/general.rs`：`[General]` 开关与 `[JumpjetControls]` 块。
 - `src/rules/object_type.rs` 与 `src/rules/object_type/reader.rs`：`TechnoType`
-  标志及其对全局值的回退。
+  标志（`CrashROT=`、`NoTurret.TrackTarget=`）及其对全局值的回退，以及
+  原版/Phobos 两套 jumpjet 参数块。
 - `src/rules/weapon_type.rs`：`OmniFire.TurnToTarget=`。
-- `src/sim/movement/jumpjet_flight.rs`：五格预判、`Skip`、速度清零门、坠毁
-  旋转门，以及支持忽略建筑的原版参考高度。
+- `src/sim/movement/jumpjet_flight.rs`：五格预判（精确点地面加建筑/techno/
+  桥面占用高度）、`Skip`、速度清零门、坠毁旋转与 `CrashROT=`，以及支持
+  忽略建筑的原版参考高度。
 - `src/sim/movement/jumpjet_movement.rs` 与 `src/sim/movement/locomotor.rs`：
   link 时复制的类型标志与目标朝向写入。
 - `src/sim/world/jumpjet_cruise.rs`：世界单元格高度与两个全局开关。
@@ -118,7 +138,5 @@ Phobos 重新启用这个废弃配置段，并把其中的值作为 `TechnoTypeC
   过建筑，Phobos 文档也是这样描述的。
 - `JumpjetRotateOnCrash=` 在 Phobos 中标注为后续可能调整；VERA 跟随当前
   `develop` 行为。
-- `[JumpjetControls]` 从每个场景的规则读取，因此即使没有其他 Phobos 键，
-  改过的原版配置段也会作为类型默认值。零售值等于构造器种子，零售局不变。
 - `JumpjetAllowLayerDeviation=` 只改显示图层；对象排序与目标规则仍用原版
   高度比较。

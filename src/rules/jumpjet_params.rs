@@ -405,7 +405,9 @@ mod tests {
     fn jumpjet_type_flags_inherit_the_section_defaults() {
         use crate::rules::object_type::{ObjectCategory, ObjectType};
 
-        let ini = IniFile::from_str("[ZEP]\nStrength=100\nJumpJet=yes\n");
+        let ini = IniFile::from_str(
+            "[ZEP]\nStrength=100\nJumpJet=yes\nCrashROT=256\nNoTurret.TrackTarget=yes\n",
+        );
         let mut defaults = JumpjetDefaults::default();
         defaults.params.speed = SimFixed::from_num(20);
         defaults.rotate_on_crash = false;
@@ -418,9 +420,16 @@ mod tests {
             &defaults,
         );
         assert_eq!(object.jumpjet_params.speed, SimFixed::from_num(20));
+        assert_eq!(
+            object.jumpjet_params_stock.speed,
+            SimFixed::from_num(14),
+            "the stock block keeps the constructor seed"
+        );
         assert!(!object.jumpjet_rotate_on_crash);
         assert!(!object.jumpjet_allow_layer_deviation);
         assert!(object.jumpjet_climb_ignore_building);
+        assert_eq!(object.jumpjet_crash_rot, 256);
+        assert_eq!(object.no_turret_track_target, Some(true));
     }
 
     #[cfg(feature = "phobos")]

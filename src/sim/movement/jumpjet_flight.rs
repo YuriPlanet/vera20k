@@ -74,7 +74,7 @@ use crate::util::retail_trig::TrigTable;
 const ARRIVAL_RADIUS: i32 = 20;
 /// Extra reference height for a non-building techno in a cell (`ADD EBP,0x55`
 /// at `0x004850EF`).
-const CELL_OBJECT_LIFT: i32 = 0x55;
+pub(crate) const CELL_OBJECT_LIFT: i32 = 0x55;
 /// `0x007E3CC0`: 2pi.
 const TWO_PI: u64 = 0x4019_21FB_5444_2D18;
 /// `0x007ECE60`: 15.0.
@@ -114,6 +114,11 @@ fn serde_true() -> bool {
     true
 }
 
+/// Old saves predate `CrashROT`; `-1` is its constructor default.
+fn serde_neg_one() -> i32 {
+    -1
+}
+
 /// The type block `Link_To_Object @ 0x0054AD30` copies into the locomotor
 /// (receiver `+0x1C..+0x3C`). Floats keep their binary32 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -147,6 +152,10 @@ pub struct JumpjetFlightParams {
     /// Top by height. False locks an airborne jumpjet to Air.
     #[serde(default = "serde_true")]
     allow_layer_deviation: bool,
+    /// Phobos `CrashROT=`: per-frame facing rotation during the crash fall.
+    /// `-1` keeps the stock `0x2D00` spin.
+    #[serde(default = "serde_neg_one")]
+    crash_rot: i32,
 }
 
 impl JumpjetFlightParams {
@@ -241,7 +250,7 @@ impl JumpjetFlightParams {
     /// `JumpjetSpeed=` is an int natively; VERA's rules keep a fraction, which
     /// truncates here (the reader residual is recorded in `jumpjet_params.rs`).
     pub fn link(params: &JumpjetParams) -> Self {
-        Self::link_with_flags(params, false, true, true)
+        Self::link_with_flags(params, false, true, true, -1)
     }
 
     /// [`Self::link`] with the type's Phobos jumpjet flags.
@@ -250,6 +259,7 @@ impl JumpjetFlightParams {
         climb_ignore_building: bool,
         rotate_on_crash: bool,
         allow_layer_deviation: bool,
+        crash_rot: i32,
     ) -> Self {
         Self {
             turn_rate: params.turn_rate,
@@ -264,6 +274,7 @@ impl JumpjetFlightParams {
             climb_ignore_building,
             rotate_on_crash,
             allow_layer_deviation,
+            crash_rot,
         }
     }
 
@@ -273,10 +284,12 @@ impl JumpjetFlightParams {
         climb_ignore_building: bool,
         rotate_on_crash: bool,
         allow_layer_deviation: bool,
+        crash_rot: i32,
     ) {
         self.climb_ignore_building = climb_ignore_building;
         self.rotate_on_crash = rotate_on_crash;
         self.allow_layer_deviation = allow_layer_deviation;
+        self.crash_rot = crash_rot;
     }
 
     pub(crate) const fn climb_ignore_building(&self) -> bool {
@@ -496,6 +509,11 @@ pub(crate) trait JumpjetFlightHost {
     }
     /// `CellClass @ 0x00485080` for the cell holding `xy`.
     fn cell_top_height(&self, xy: [i32; 2]) -> i32;
+    /// Phobos `GetJumpjetHeightWithOccupyTechno`: the building or techno
+    /// height above the floor, including a bridge's deck height. No ground.
+    fn cell_occupy_height(&self, xy: [i32; 2]) -> i32 {
+        self.cell_top_height(xy).wrapping_sub(self.floor_height(xy))
+    }
     /// Phobos `JumpjetClimbPredictHeight=`, already gated by the game's
     /// extension switch.
     fn climb_predict_height(&self) -> bool {
@@ -711,7 +729,7 @@ fn reference_height_with_ignore(
     ignore_building: bool,
 ) -> i32 {
     let here_xy = [location[0], location[1]];
-    let mut here = predictor_cell_height(host, here_xy, ignore_building);
+    let mut here = reference_cell_height(host, here_xy, ignore_building);
     let here_bridge = host.high_bridge_deck(here_xy);
     match here_bridge {
         Some(JumpjetBridgeDeck::Fixed(deck)) => here = here.max(deck),
@@ -725,7 +743,7 @@ fn reference_height_with_ignore(
     let direction = dir_from_facing16(flight.facing.current(host.binary_frame()));
     let (dx, dy) = LEPTON_DELTAS[usize::from(direction)];
     let ahead_xy = [location[0].wrapping_add(dx), location[1].wrapping_add(dy)];
-    let mut ahead = predictor_cell_height(host, ahead_xy, ignore_building);
+    let mut ahead = reference_cell_height(host, ahead_xy, ignore_building);
     match host.high_bridge_deck(ahead_xy) {
         Some(JumpjetBridgeDeck::Fixed(deck)) => ahead = ahead.max(deck),
         Some(JumpjetBridgeDeck::Legacy)
@@ -743,8 +761,8 @@ fn reference_height_with_ignore(
     }
 }
 
-/// One cell's height for the stock reference and Phobos predictor.
-fn predictor_cell_height(
+/// One cell's height for the stock reference.
+fn reference_cell_height(
     host: &impl JumpjetFlightHost,
     xy: [i32; 2],
     ignore_building: bool,
@@ -753,6 +771,17 @@ fn predictor_cell_height(
         host.floor_height(xy)
     } else {
         host.cell_top_height(xy)
+    }
+}
+
+/// Phobos `GetJumpjetHeight(point)`: the floor at the sampled point, plus
+/// the cell's occupy height (building, techno lift and bridge deck).
+fn phobos_cell_height(host: &impl JumpjetFlightHost, xy: [i32; 2], ignore_building: bool) -> i32 {
+    if ignore_building {
+        host.floor_height(xy)
+    } else {
+        host.floor_height(xy)
+            .wrapping_add(host.cell_occupy_height(xy))
     }
 }
 
@@ -801,7 +830,7 @@ fn predicted_reference_height(
     let ignore = params.climb_ignore_building() && host.phobos();
     let mut coord = [location[0], location[1]];
     let mut cell = host.cell_of(coord);
-    let mut max_height = predictor_cell_height(host, coord, ignore);
+    let mut max_height = phobos_cell_height(host, coord, ignore);
     let mut skip = false;
 
     let advance = |coord: &mut [i32; 2], cell: &mut (i16, i16)| {
@@ -811,7 +840,7 @@ fn predicted_reference_height(
         if !host.in_bounds(next) {
             return None;
         }
-        let mut height = predictor_cell_height(host, *coord, ignore);
+        let mut height = phobos_cell_height(host, *coord, ignore);
         if let Some(side) = predictor_side_height(host, *coord, from, next, step_x, step_y, ignore)
         {
             height = height.max(side);
@@ -1818,12 +1847,15 @@ pub(crate) fn state5_crash(runtime: &mut JumpjetRuntime, host: &mut impl Jumpjet
         ))
         .bits();
     } else if runtime.params.rotate_on_crash || !host.phobos() {
-        let spin = runtime
-            .flight
-            .facing
-            .current(frame)
-            .wrapping_add(CRASH_SPIN);
-        runtime.flight.facing.set(spin, frame);
+        // Phobos `CrashROT=`: SetROT decides the per-frame spin. `-1`
+        // leaves the stock `0x2D00` rotation.
+        let spin = if runtime.params.crash_rot >= 0 {
+            runtime.params.crash_rot as u16
+        } else {
+            CRASH_SPIN
+        };
+        let facing = runtime.flight.facing.current(frame).wrapping_add(spin);
+        runtime.flight.facing.set(facing, frame);
     }
 
     // `CMP EBP,ESI` / `CMP EAX,ESI`, both signed: from on or above the deck to
@@ -1925,6 +1957,7 @@ mod tests {
             "climb_ignore_building",
             "rotate_on_crash",
             "allow_layer_deviation",
+            "crash_rot",
         ] {
             value.as_object_mut().expect("object").remove(key);
         }
@@ -1932,6 +1965,7 @@ mod tests {
         assert!(!parsed.climb_ignore_building);
         assert!(parsed.rotate_on_crash);
         assert!(parsed.allow_layer_deviation);
+        assert_eq!(parsed.crash_rot, -1);
     }
     use crate::util::fixed_math::SimFixed;
     use serde_json::{Value, json};
@@ -2056,6 +2090,21 @@ mod tests {
                 .expect("fixture slope is supported");
             cell_top_height(centre, None, false)
         }
+        fn cell_occupy_height(&self, xy: [i32; 2]) -> i32 {
+            let cell = (native_cell(xy[0]), native_cell(xy[1]));
+            let (level, slope) = Self::cell_terrain(xy);
+            let centre = crate::util::lepton::ground_height_leptons(level, slope, 128, 128)
+                .expect("fixture slope is supported");
+            let mut height = self
+                .tops
+                .iter()
+                .find(|(key, _)| *key == cell)
+                .map_or(0, |(_, top)| top.wrapping_sub(centre));
+            if height == 0 && self.bridges.contains(&cell) {
+                height = height.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS);
+            }
+            height
+        }
         fn climb_predict_height(&self) -> bool {
             self.predict_height
         }
@@ -2066,11 +2115,12 @@ mod tests {
             self.phobos
         }
         fn cell_side_height(&self, xy: [i32; 2], ignore_building: bool) -> i32 {
+            let level = i32::from(Self::cell_terrain(xy).0);
+            let level_height = level.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS);
             if ignore_building {
-                self.floor_height(xy)
-            } else {
-                self.cell_top_height(xy)
+                return level_height;
             }
+            level_height.wrapping_add(self.cell_occupy_height(xy))
         }
         fn cell_land_type(&self, xy: [i32; 2]) -> u8 {
             if (native_cell(xy[0]), native_cell(xy[1])) == (10, 10) {
@@ -3289,7 +3339,7 @@ mod tests {
         host.phobos = true;
         host.predict_height = true;
         let params =
-            JumpjetFlightParams::link_with_flags(&JumpjetParams::default(), true, true, true);
+            JumpjetFlightParams::link_with_flags(&JumpjetParams::default(), true, true, true, -1);
         let mut flight = eastbound_flight(4.0);
         flight.facing.snap(0x4000, 0);
         flight.target_height = 500;
@@ -3374,6 +3424,67 @@ mod tests {
         rotating.flight.facing.snap(0x4000, 0);
         state5_crash(&mut rotating, &mut host);
         assert_ne!(rotating.flight.facing.current(host.frame), 0x4000);
+    }
+
+    /// Phobos `GetFloorHeight(point)` samples the point, not the cell centre.
+    #[test]
+    fn phobos_predictor_samples_the_exact_point_floor() {
+        let trig = TrigTable::embedded();
+        let host = edge_host(trig, Vec::new(), Vec::new());
+        let point = [9 * 256 + 32, 10 * 256 + 32];
+        let exact = JumpjetFlightHost::floor_height(&host, point);
+        let centre = host.cell_top_height(point);
+        assert_ne!(exact, centre, "the fixture's sloped cell is off-centre");
+        assert_eq!(phobos_cell_height(&host, point, false), exact);
+    }
+
+    /// Phobos `GetJumpjetHeight(point)` samples the floor at the point and
+    /// adds the cell's occupy height, including `ContainsBridge`'s deck.
+    #[test]
+    fn phobos_predictor_counts_a_bridge_deck_at_the_point() {
+        let trig = TrigTable::embedded();
+        let host = edge_host(trig, Vec::new(), vec![(8, 3)]);
+        let point = [8 * 256 + 128, 3 * 256 + 128];
+        assert_eq!(JumpjetFlightHost::floor_height(&host, point), 0);
+        assert_eq!(
+            phobos_cell_height(&host, point, false),
+            BRIDGE_DECK_HEIGHT_LEPTONS
+        );
+
+        let params = JumpjetFlightParams::default();
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x4000, 0);
+        flight.target_speed_bits = 4.0_f64.to_bits();
+        let destination = [896 + 1280, 896, 0];
+        let predicted =
+            predicted_reference_height(&params, &flight, destination, &host, host.location);
+        assert_eq!(predicted.0, BRIDGE_DECK_HEIGHT_LEPTONS);
+    }
+
+    /// Phobos `CrashROT=` replaces the stock `0x2D00` per-frame spin.
+    #[test]
+    fn crash_rot_replaces_the_stock_spin() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, Vec::new(), Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        let mut params = JumpjetFlightParams::default();
+        params.crash_rot = 0x100;
+        let mut flight = eastbound_flight(0.0);
+        flight.facing.snap(0x4000, 0);
+        let mut runtime = JumpjetRuntime {
+            destination: DriveCoord { x: 0, y: 0, z: 0 },
+            moving: true,
+            phase: STATE_CRASH,
+            params,
+            flight,
+            landing_latched: false,
+        };
+        state5_crash(&mut runtime, &mut host);
+        assert_eq!(
+            runtime.flight.facing.current(host.frame),
+            0x4000u16.wrapping_add(0x100)
+        );
     }
 
     /// `0x0054D820`: both bridge tests add the deck to the *current* cell's

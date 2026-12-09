@@ -61,6 +61,7 @@ use crate::sim::movement::infantry_action::{
     in_death_sequence, is_prone, plan_pure_infantry_do_action, sequencer_takes_default_arm,
     uses_jumpjet_locomotor,
 };
+use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
 use crate::sim::movement::motion_query::{is_moving, is_moving_now, is_really_moving_now};
 use crate::sim::movement::navcom::nav_target_coordinate;
@@ -456,7 +457,11 @@ pub(crate) fn omni_fire_turn(
     if !matches!(code, FireError::Ok | FireError::Rearm) {
         return None;
     }
-    if code == FireError::Rearm && !rules.general.no_turret_track_target {
+    if code == FireError::Rearm
+        && !obj
+            .no_turret_track_target
+            .unwrap_or(rules.general.no_turret_track_target)
+    {
         return None;
     }
     let weapon = selected?.weapon;
@@ -480,19 +485,23 @@ pub(crate) fn omni_fire_turn(
         .locomotor
         .as_ref()
         .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Jumpjet);
-    Some((
-        jumpjet,
-        facing_toward_lepton(
-            entity.position.rx(),
-            entity.position.ry(),
-            entity.position.sub_x(),
-            entity.position.sub_y(),
-            target.0,
-            target.1,
-            target.2,
-            target.3,
-        ),
-    ))
+    let facing = facing_toward_lepton(
+        entity.position.rx(),
+        entity.position.ry(),
+        entity.position.sub_x(),
+        entity.position.sub_y(),
+        target.0,
+        target.1,
+        target.2,
+        target.3,
+    );
+    // Native compares `GetRealFacing()` before writing the facing. `set`
+    // is already a no-op for an equal desired word; this keeps the
+    // non-Jumpjet answer from being reported as a turn at all.
+    if !jumpjet && entity.body_facing.current(binary_frame) == facing {
+        return None;
+    }
+    Some((jumpjet, facing))
 }
 
 /// Evaluate all Phase 3 `MoveCandidate` entries in parallel inside
@@ -1172,13 +1181,33 @@ fn compute_pure_unit(
                         target_sub_y,
                     );
                     if jumpjet_loco {
-                        // Phobos: a non-OmniFire jumpjet turns its locomotor
-                        // toward the target instead of only its hull.
-                        jumpjet_facing = Some(dir);
-                    }
-                    if entity.barrel_facing.is_some() {
+                        // Phobos `UnitClass_UpdateFiring_FireErrorIsFACING
+                        // @ 0x00736F78`: `Turret && !HasTurret` writes only
+                        // SecondaryFacing and returns; otherwise off
+                        // Cruising the locomotor turns, Grounded also turns
+                        // the body, and any turret turns its secondary
+                        // facing.
+                        let secondary_only = obj.has_turret && entity.barrel_facing.is_none();
+                        if !secondary_only {
+                            let phase = entity
+                                .locomotor
+                                .as_ref()
+                                .and_then(|locomotor| locomotor.jumpjet_runtime())
+                                .map(|runtime| runtime.phase());
+                            if phase != Some(STATE_TRANSLATE) {
+                                jumpjet_facing = Some(dir);
+                            }
+                            if phase == Some(STATE_GROUND) {
+                                fire_hull = Some(dir);
+                            }
+                        }
+                        if entity.barrel_facing.is_some() {
+                            pre_barrel_dest = Some(dir);
+                        }
+                    } else if entity.barrel_facing.is_some() {
                         pre_barrel_dest = Some(dir);
-                    } else if entity.navigation.nav_com().is_none()
+                    } else if !obj.has_turret
+                        && entity.navigation.nav_com().is_none()
                         && is_moving(entity) != Some(true)
                     {
                         fire_hull = Some(dir);
@@ -1964,7 +1993,7 @@ mod tests {
              [Cannon]\nSpeed=40\n\
              [Weapons]\n0=105mm\n\
              [105mm]\nDamage=50\nROF=60\nRange=6\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
-             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n3=INVIS\n4=FAST_HULL\n\
+             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n3=INVIS\n4=FAST_HULL\n5=JET\n\
              [InfantryTypes]\n0=E1\n\
              [BuildingTypes]\n0=GAPOWR\n\
              [GAPOWR]\nStrength=750\nArmor=wood\nFoundation=2x2\nPower=100\n\
@@ -1978,6 +2007,8 @@ mod tests {
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [FAST_HULL]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=10\nTurret=no\nPrimary=105mm\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [JET]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=no\nPrimary=105mm\n\
+             SpeedType=Hover\nMovementZone=Normal\nLocomotor={92612C46-F71F-11D1-AC9F-006008055BB5}\n\
              [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
         );
         ini.merge(&crate::rules::ini_parser::IniFile::from_str(patch));
@@ -2030,6 +2061,74 @@ mod tests {
                 speed_rules,
                 sim.session.binary_frame(),
                 FireError::Ok,
+                to
+            ),
+            Some((false, dir))
+        );
+    }
+
+    /// Phobos `NoTurret.TrackTarget=` is a UnitType override of the global
+    /// `[General]` default; only a Rearm answer uses it.
+    #[test]
+    fn omni_fire_rearm_uses_the_type_no_turret_override() {
+        let rules = combat_rules_with(
+            "[105mm]\nOmniFire=yes\nOmniFire.TurnToTarget=yes\n\
+             [NO_TURR]\nNoTurret.TrackTarget=yes\n",
+        );
+        let default_rules = combat_rules_with("[105mm]\nOmniFire=yes\nOmniFire.TurnToTarget=yes\n");
+        assert!(!default_rules.general.no_turret_track_target);
+        assert_eq!(
+            default_rules
+                .object("NO_TURR")
+                .expect("NO_TURR")
+                .no_turret_track_target,
+            None
+        );
+        let mut sim = rival_arena(&rules, 0x43);
+        let shooter = sim
+            .spawn_object("NO_TURR", "Americans", 10, 10, 0, &rules)
+            .expect("spawn shooter");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let entity = sim.substrate.entities.get(shooter).expect("shooter entity");
+        let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
+        let weapon = rules.weapon("105mm").expect("105mm");
+        let obj = rules.object("NO_TURR").expect("NO_TURR");
+        let selected = SelectedWeapon {
+            weapon_id: "105mm",
+            weapon,
+            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
+            slot: combat_weapon::WeaponSlot::Primary,
+            index: 0,
+            air_garrison: None,
+        };
+        let to = (
+            target_entity.position.rx(),
+            target_entity.position.ry(),
+            target_entity.position.sub_x(),
+            target_entity.position.sub_y(),
+        );
+        let dir = facing_toward_lepton(
+            entity.position.rx(),
+            entity.position.ry(),
+            entity.position.sub_x(),
+            entity.position.sub_y(),
+            to.0,
+            to.1,
+            to.2,
+            to.3,
+        );
+        let speed_rules = crate::sim::movement::SpeedRules::new(&rules, &sim.interner, &sim.houses);
+        assert_eq!(
+            omni_fire_turn(
+                entity,
+                obj,
+                Some(&selected),
+                &rules,
+                speed_rules,
+                sim.session.binary_frame(),
+                FireError::Rearm,
                 to
             ),
             Some((false, dir))
@@ -2848,6 +2947,64 @@ mod tests {
                 .destination(),
             0,
             "turretless unit on FireError::Facing must turn hull toward target"
+        );
+    }
+
+    /// Phobos `0x00736F78`: a grounded Jumpjet on `FireError::Facing` turns
+    /// both its locomotor and its body (PrimaryFacing); a cruising one turns
+    /// only the locomotor.
+    #[test]
+    fn grounded_jumpjet_on_facing_turns_its_body() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x4A);
+        let shooter = sim
+            .spawn_object("JET", "Americans", 10, 10, 0, &rules)
+            .expect("spawn jumpjet");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity
+                .attack_target
+                .set_for_test(Some(TargetKind::Entity(victim)));
+            entity.body_facing = FacingClass::new(0, 5);
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+        let candidate = MoveCandidate {
+            id: shooter,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &[candidate], &[true])
+        };
+        assert!(matches!(plans[0], PostTurnPlan::PureUnit { .. }));
+        let (deferred, _sound_updates, _) = apply_pure_post_turn_batch(
+            &mut sim.substrate.entities,
+            sim.session.binary_frame(),
+            false,
+            true,
+            &[candidate],
+            &plans,
+        );
+        assert!(deferred.is_empty());
+        assert_ne!(
+            sim.substrate
+                .entities
+                .get(shooter)
+                .unwrap()
+                .body_facing
+                .destination(),
+            0,
+            "a grounded jumpjet on FireError::Facing must turn its body"
         );
     }
 

@@ -937,6 +937,7 @@ impl ObjectType {
                 section,
                 &jumpjet_defaults.params,
             ),
+            jumpjet_params_stock: JumpjetParams::from_ini_section(section),
             jumpjet_climb_ignore_building: phobos_read(|| {
                 section
                     .read_phobos_nullable_bool("JumpjetClimbIgnoreBuilding", None)
@@ -951,6 +952,14 @@ impl ObjectType {
                 section
                     .read_phobos_nullable_bool("JumpjetAllowLayerDeviation", None)
                     .unwrap_or(jumpjet_defaults.allow_layer_deviation)
+            }),
+            jumpjet_crash_rot: phobos_read(|| {
+                section
+                    .read_phobos_nullable_int("CrashROT", None)
+                    .unwrap_or(-1)
+            }),
+            no_turret_track_target: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoTurret.TrackTarget", None)
             }),
 
             // Crush properties. `Crushable=` is the one key whose default is

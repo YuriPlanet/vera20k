@@ -15,9 +15,9 @@ game whose rules hold one of its keys; such a key turns Phobos on for that game
 ([the switch](phobos.md#the-phobos-switch)). Retail data holds none, so a retail
 game plays as the original. It lets a Jumpjet look several cells ahead before
 climbing, keep moving while it climbs, ignore buildings as obstacles, stop
-spinning when it crashes, take its defaults from `[JumpjetControls]` again,
-stay in the Air layer, and turn toward a target when an `OmniFire=yes` weapon
-fires.
+spinning (or use its own crash ROT) when it crashes, take its defaults from
+`[JumpjetControls]` again, stay in the Air layer, and turn toward a target when
+an `OmniFire=yes` weapon fires.
 
 ```ini
 [General]                          ; rulesmd.ini
@@ -25,13 +25,16 @@ JumpjetClimbPredictHeight=false    ; look up to five cells ahead
 JumpjetClimbWithoutCutOut=false    ; keep horizontal speed while climbing
 JumpjetClimbIgnoreBuilding=false   ; measure the terrain floor, not building tops
 OmniFire.TurnToTarget=false        ; OmniFire units turn their hull when firing
+NoTurret.TrackTarget=false         ; let REARM turn a turretless/OmniFire hull too
 
 [SOMETECHNO]                       ; TechnoType
 JumpjetClimbIgnoreBuilding=        ; boolean, defaults to [General]
 JumpjetRotateOnCrash=true          ; spin during the crash fall
 JumpjetAllowLayerDeviation=        ; boolean, defaults to [JumpjetControls]
+CrashROT=-1                        ; per-frame crash spin, -1 keeps stock 0x2D00
+NoTurret.TrackTarget=              ; boolean, defaults to [General]
 
-[JumpjetControls]                  ; rulesmd.ini
+[JumpjetControls]                  ; rulesmd.ini, Phobos only
 TurnRate=4                         ; JumpjetTurnRate default
 Speed=14                           ; JumpjetSpeed default
 Climb=5.0                          ; JumpjetClimb default
@@ -52,8 +55,11 @@ OmniFire.TurnToTarget=             ; boolean, defaults to [General]
 
 `JumpjetClimbPredictHeight=yes` replaces the stock one-cell reference height
 with the maximum over the next five cells (1280 leptons) along the locomotor
-facing. A small first step also measures the cell beside a diagonal step,
-using Phobos's `getSideHeight` (cell level plus a building or techno height).
+facing. Each sample is `GetFloorHeight` at that exact point plus the cell's
+occupy height: a building's `Dimension2.Z`, otherwise 85 leptons for any
+techno plus `CellClass::BridgeHeight` when the cell carries a bridge. A small
+first step also measures the cell beside a diagonal step, using Phobos's
+`getSideHeight` (cell level plus the same occupy height, bridge included).
 
 The predictor sets a `Skip` byte when the current height is already
 `JumpjetHeight=` above that maximum. `Skip` suppresses the stock
@@ -74,6 +80,12 @@ animated facing every frame. With Phobos on and the key `no`, the crash falls
 straight down without the uncontrolled spin. The key is also readable from
 `[JumpjetControls]` as the per-type default.
 
+`CrashROT=` overrides that per-frame spin for a type. `-1`, the constructor
+default, keeps `0x2D00`; `0` stops rotation without disabling the rest of State
+5; a positive value rotates by that many facing units per frame. Phobos calls
+`LocomotionFacing.SetROT` only when `CrashROT >= 0`, so `JumpjetRotateOnCrash=no`
+still wins and suppresses all rotation.
+
 `JumpjetAllowLayerDeviation=no` locks an airborne Jumpjet to the Air display
 layer. Stock switches between Air and Top by comparing the current height with
 `JumpjetHeight=`; Phobos passes `INT32_MAX` as the cruise height to
@@ -88,17 +100,28 @@ section is absent. `Crash` and `NoWobbles` are new labels the original never
 read there, and `RotateOnCrash` and `AllowLayerDeviation` feed the two type
 flags.
 
+The section seeds type defaults only when the game's Phobos switch is on. With
+the switch off, gamemd's constructor seeds stay in force and an edited
+`[JumpjetControls]` changes only the separate stock `CruiseHeight` display
+threshold, as the original does.
+
 ## OmniFire
 
 `OmniFire.TurnToTarget=yes` lets a stationary unit whose selected weapon has
 `OmniFire=yes` turn its hull toward the target when `GetFireError` answers
-`OK` or `REARM`. The weapon key wins over `[General]`; both default to `no`.
-The turn is written to the Jumpjet locomotor facing, so the normal facing
-update carries the body with it.
+`OK`, or `REARM` when `NoTurret.TrackTarget=yes`. The weapon key wins over
+`[General]`; both default to `no`. The type key `NoTurret.TrackTarget=` wins
+over `[General]`; its default `no` keeps a reloading OmniFire unit's hull still,
+while an `OK` answer always turns. A Jumpjet turn is written to the locomotor
+facing, so the normal facing update carries the body with it; a non-Jumpjet
+body is written directly, and an already matching `GetRealFacing` is left
+alone.
 
 A non-`OmniFire` Jumpjet is separate: when `GetFireError` answers
-`Facing`, it now always turns its locomotor toward the target, as Phobos's
-removed B36 fix did, without any key.
+`Facing`, it turns its locomotor toward the target, as Phobos's removed B36 fix
+did, without any key. When the Jumpjet is `Ground` it also turns
+`PrimaryFacing`, and a unit with a turret turns `SecondaryFacing`; while
+`Cruising` only the locomotor turns.
 
 ## Where VERA20K owns it
 
@@ -107,10 +130,12 @@ removed B36 fix did, without any key.
 - `src/rules/ruleset/general.rs`: the `[General]` switches and the
   `[JumpjetControls]` block.
 - `src/rules/object_type.rs` and `src/rules/object_type/reader.rs`: the
-  `TechnoType` flags and their fallback to the globals.
+  `TechnoType` flags (`CrashROT=`, `NoTurret.TrackTarget=`) and their fallback
+  to the globals, plus the stock/Phobos jumpjet blocks.
 - `src/rules/weapon_type.rs`: `OmniFire.TurnToTarget=`.
-- `src/sim/movement/jumpjet_flight.rs`: the five-cell predictor, `Skip`,
-  cutout gate, crash spin gate and the stock reference with building ignore.
+- `src/sim/movement/jumpjet_flight.rs`: the five-cell predictor (point floor
+  plus building/techno/bridge occupy height), `Skip`, cutout gate, crash spin
+  and `CrashROT=`, and the stock reference with building ignore.
 - `src/sim/movement/jumpjet_movement.rs` and `src/sim/movement/locomotor.rs`:
   the type flags copied at link and the target-facing writer.
 - `src/sim/world/jumpjet_cruise.rs`: the world's cell heights and the two
@@ -128,8 +153,5 @@ removed B36 fix did, without any key.
   Jumpjet can visibly pass through a building, as Phobos documents.
 - `JumpjetRotateOnCrash=` is marked for later adjustment in Phobos; VERA
   follows the current `develop` behaviour.
-- `[JumpjetControls]` is read from every scenario's rules, so an edited stock
-  section seeds type defaults even where no other Phobos key appears. Retail
-  values equal the constructor seeds, so a retail game is unchanged.
 - `JumpjetAllowLayerDeviation=` changes only the display layer; the object's
   sorting and targeting rules still use the stock height comparisons.
