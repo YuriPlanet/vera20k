@@ -3,6 +3,8 @@ import {
   ACHIEVEMENT_DEFS,
   ACHIEVEMENTS_STORAGE_KEY,
   MAX_PINNED_BADGES,
+  PROFILE_SHOWCASE_BADGE_COUNT,
+  TOTAL_RETAIL_CAMPAIGN_MISSIONS,
   achievementCategoryLabel,
   achievementDesc,
   achievementName,
@@ -11,6 +13,7 @@ import {
   evaluateAchievements,
   formatAchievementProgressText,
   loadAchievementRecord,
+  lookupCampaignScenarioMedal,
   lookupMapMastery,
   normalizeMapMasteryKey,
   normalizeMapNameKey,
@@ -22,6 +25,7 @@ import {
   renderAchievementBadgeSvg,
   renderMapMasteryPipsHtml,
   saveAchievementRecord,
+  selectProfileShowcaseBadges,
   summarizeAchievements,
   syncAchievementUnlocks,
   togglePinnedAchievement,
@@ -380,5 +384,81 @@ describe('achievementBadges feature module', () => {
       emptyCtx({ onlineOs: 22.3 })
     ).find((b) => b.def.id === 'officer_commission')!;
     expect(formatAchievementProgressText(osItem)).toBe('22.3 / 25.0 OS');
+  });
+
+  it('selects 6 accomplishment-focused profile showcase badges in priority order', () => {
+    expect(TOTAL_RETAIL_CAMPAIGN_MISSIONS).toBe(14);
+    expect(PROFILE_SHOWCASE_BADGE_COUNT).toBe(6);
+
+    // 1. Fresh offline player (0 unlocked, 0 progress): curated single-player milestones, zero multiplayer
+    const emptyRec = createEmptyAchievementRecord();
+    const emptyEval = evaluateAchievements(emptyRec, emptyCtx());
+    const freshPick = selectProfileShowcaseBadges(emptyEval, emptyRec.pinnedIds);
+    expect(freshPick.map((b) => b.def.id)).toEqual([
+      'first_blood',
+      'campaign_first',
+      'cartographer_3',
+      'brutal_slayer',
+      'allied_liberator',
+      'soviet_conqueror',
+    ]);
+    expect(freshPick.every((b) => b.def.category !== 'multiplayer')).toBe(true);
+
+    // 2. Preview / online-only player: unlocked badges first, remaining slots filled with non-multiplayer goals
+    //    (locked multiplayer progress like high_command does not crowd out single-player milestones)
+    const onlineOnlyEval = evaluateAchievements(
+      emptyRec,
+      emptyCtx({ onlineWins: 31, onlineOs: 34.8 })
+    );
+    const onlinePick = selectProfileShowcaseBadges(onlineOnlyEval, []);
+    expect(onlinePick.map((b) => b.def.id)).toEqual([
+      'officer_commission',
+      'online_veteran',
+      'online_debut',
+      'first_blood',
+      'campaign_first',
+      'cartographer_3',
+    ]);
+
+    // 3. Pinned unlocked badges lead in pin order, followed by highest-tier unlocked (non-MP winning ties)
+    //    and non-MP in-progress badges ahead of 0% defaults
+    let mixedRec = recordSkirmishVictory(emptyRec, {
+      mapPath: '/maps/heck.yrm',
+      mapName: 'Heck',
+      durationSeconds: 300,
+      enemyBrutalCount: 1,
+      nowMs: 1700000001000,
+    });
+    mixedRec = recordSkirmishVictory(mixedRec, {
+      mapPath: '/maps/egypt.yrm',
+      mapName: 'Tour of Egypt',
+      durationSeconds: 600,
+      nowMs: 1700000002000,
+    });
+    mixedRec = { ...mixedRec, pinnedIds: ['first_blood'] };
+    const mixedEval = evaluateAchievements(mixedRec, emptyCtx());
+    const mixedPick = selectProfileShowcaseBadges(mixedEval, mixedRec.pinnedIds);
+    expect(mixedPick[0].def.id).toBe('first_blood');
+    expect(mixedPick[0].pinned).toBe(true);
+    // Remaining unlocked gold badges (brutal_slayer, blitzkrieg) precede in-progress cartographer_3 (2/3 = 67%)
+    expect(mixedPick.slice(1, 3).map((b) => b.def.id)).toEqual(['brutal_slayer', 'blitzkrieg']);
+    expect(mixedPick[3].def.id).toBe('cartographer_3');
+    expect(mixedPick[3].progressPct).toBe(67);
+    expect(mixedPick).toHaveLength(6);
+
+    // 4. Stale pinned online badge IDs do not leak when signed out / guest (locked)
+    const signedOutWithOnlinePin = selectProfileShowcaseBadges(emptyEval, ['officer_commission', 'high_command']);
+    expect(signedOutWithOnlinePin.every((b) => b.def.category !== 'multiplayer')).toBe(true);
+    expect(signedOutWithOnlinePin.some((b) => b.def.id === 'officer_commission')).toBe(false);
+
+    // 5. lookupCampaignScenarioMedal normalizes path/.MAP extensions and returns highest difficulty
+    expect(
+      lookupCampaignScenarioMedal(
+        { 'all01umd.map': 1, 'maps/ALL01UMD.MAP': 2, SOV02SMD: 0 },
+        'ALL01UMD'
+      )
+    ).toBe(2);
+    expect(lookupCampaignScenarioMedal({ SOV02SMD: 0 }, 'SOV02SMD')).toBe(0);
+    expect(lookupCampaignScenarioMedal({ SOV02SMD: 0 }, 'SOV03UMD')).toBeUndefined();
   });
 });

@@ -9,7 +9,7 @@ use crate::util::time::{Duration, Instant};
 
 use crate::ui::game_screen::GameScreen;
 
-pub(crate) const FILE_NAME: &str = "autosave.sav";
+pub(crate) const FILE_NAME: &str = crate::sim::snapshot::repository::AUTOSAVE_FILE_NAME;
 
 /// The autosave schedule, held by [`super::PersistenceState`].
 #[derive(Debug, Default)]

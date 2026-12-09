@@ -1,0 +1,56 @@
+[package]
+name = "vera20k-sim-base"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Cycle-free simulation substrates: RNG, interner, timers, parallel pool, game options and value primitives"
+publish = false
+# The manifest sits in `src/sim/base/` and declares each leaf module at its
+# original `src/sim/<name>.rs` path inside `pub mod sim`, so backtraces, RNG
+# draw traces and `sim::...` test paths stay unchanged.
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+sim-base = ["sim"]
+
+[features]
+# Browser builds; forwarded by the crates above.
+wasm = ["vera20k-util/wasm", "vera20k-rules/wasm", "vera20k-map/wasm"]
+wasm-threads = ["wasm", "vera20k-util/wasm-threads", "dep:rayon"]
+telemetry = ["vera20k-util/telemetry"]
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-map/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-sim-base = []
+
+[dependencies]
+vera20k-util = { path = "../../util" }
+vera20k-rules = { path = "../../rules" }
+vera20k-map = { path = "../../map" }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+rayon = "1.11"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
+
+[dev-dependencies]
+vera20k-util = { path = "../../util", features = ["test-support"] }
+vera20k-rules = { path = "../../rules", features = ["test-support"] }
+vera20k-map = { path = "../../map", features = ["test-support"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

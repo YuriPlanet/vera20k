@@ -75,7 +75,7 @@ use serde::{Deserialize, Serialize};
 use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED};
 use vera20k_wasm_ext::{Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, Status};
 
-use super::{Host, ModuleEvent, Reader, Ref, decode_ref};
+use super::{Host, ModuleEvent, ModuleSource, Reader, Ref, decode_ref};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -100,7 +100,7 @@ pub const MAX_UNITS_PER_FRAME: usize = 4096;
 
 /// An order waiting for the command step (RFC 6g "Timing").
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) struct PendingOrder {
+pub struct PendingOrder {
     /// The house array index.
     house: usize,
     /// The frame it was issued in; it executes in the next command step.
@@ -210,6 +210,16 @@ impl Host<'_, '_> {
         // `is_human` covers the local player's house; the local house
         // itself is per-client and never decides lockstep state.
         if state.is_human() || state.is_defeated() {
+            return Ok(Status::Refused);
+        }
+        // RFC 0001 6j: a bot orders its own house only, and no other
+        // module orders a bot's house.
+        let target = self.sim.houses.index_of(owner);
+        let allowed = match self.source {
+            ModuleSource::Bot(_) => target.is_some() && target == self.seat_house(),
+            _ => !target.is_some_and(|index| self.sim.ext_modules.claims.is_bot_house(index)),
+        };
+        if !allowed {
             return Ok(Status::Refused);
         }
         if command_spec(order.kind).is_none() {

@@ -309,6 +309,7 @@ pub(super) fn ares_settle_starting_construction_yards(
     buildup_bypass: bool,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     object_placement_scope: &mut ObjectPlacementScope,
     houses: &mut Houses,
@@ -330,6 +331,7 @@ pub(super) fn ares_settle_starting_construction_yards(
         let _ = mission_queue_exact(
             occupancy,
             &mut *entities,
+            miners,
             interner,
             &*houses,
             map.resolved_terrain.as_ref(),
@@ -344,6 +346,7 @@ pub(super) fn ares_settle_starting_construction_yards(
         building_enter_idle_mode(
             occupancy,
             &mut *entities,
+            miners,
             interner,
             object_placement_scope.depth(),
             buildup_bypass,

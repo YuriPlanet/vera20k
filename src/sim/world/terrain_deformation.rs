@@ -942,6 +942,9 @@ fn stamp_terrain_dent(
         return;
     };
     let changed = terrain.stamp_deformation(finals);
+    if !changed.is_empty() {
+        substrate.entities.wake_all();
+    }
     publish_cell_lighting_levels(
         &mut *lighting_sources,
         resolved_terrain.as_ref(),

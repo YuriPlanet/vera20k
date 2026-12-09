@@ -124,6 +124,17 @@ impl PathsConfig {
         self.settings_dir.join("wasm-storage")
     }
 
+    /// Bot modules players seat on computer seats (RFC 0001 6j,
+    /// `bot_files`).
+    pub fn bots_dir(&self) -> PathBuf {
+        // As the mods: the browser page imports the bots it has (web.rs
+        // `import_bot_file`) and never stores them back.
+        if cfg!(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")) {
+            return PathBuf::from(WEB_BOTS_DIR);
+        }
+        self.settings_dir.join("Bots")
+    }
+
     /// VERA's own pictures of maps for the setup screens' previews, by each
     /// map's SHA-256 (`app::map_picture`).
     pub fn map_pictures_dir(&self) -> PathBuf {
@@ -152,6 +163,9 @@ impl PathsConfig {
 
 /// The browser build's Mods folder in its in-memory file system.
 pub const WEB_MODS_DIR: &str = "/mods";
+
+/// The browser build's Bots folder (`PathsConfig::bots_dir`).
+pub const WEB_BOTS_DIR: &str = "/bots";
 
 /// Shared by packaged and direct launches. No writable setting defaults to
 /// the retail installation, even when VERA's executable is installed there.
@@ -403,6 +417,18 @@ impl GameConfig {
             crate::util::ra2_launch::set(true);
         }
         self.apply_ra2_launch();
+    }
+
+    /// VERA: select original Red Alert 2 (`true`) or Yuri's Revenge (`false`)
+    /// for an online room launch (`--probe --room` or `-SPAWN` with `[Relay]
+    /// Room`), overriding both `-ra2` and VERA.INI's saved `[VERA] RA2Mode=`.
+    pub fn force_ra2_mode(&mut self, ra2: bool) {
+        crate::util::ra2_launch::set(ra2);
+        if ra2 {
+            self.apply_ra2_launch();
+        } else if self.ini.profile == crate::util::ini_roots::IniProfile::Ra2 {
+            self.ini = crate::util::ini_roots::IniRootConfig::default();
+        }
     }
 
     /// RA2 mode replaces the whole `[ini]` policy with the fixed non-md roots.
@@ -915,5 +941,50 @@ mod tests {
             retail_asset_root_from_executable(&executable).expect("volume root"),
             root
         );
+    }
+
+    #[test]
+    fn force_ra2_mode_switches_both_directions_and_preserves_custom_profile() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "util::config::tests::force_ra2_mode_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("VERA20K_FORCE_RA2_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("VERA20K_FORCE_RA2_CHILD=done"),
+            "{output:?}"
+        );
+    }
+
+    #[test]
+    fn force_ra2_mode_child() {
+        if std::env::var_os("VERA20K_FORCE_RA2_CHILD").is_none() {
+            return;
+        }
+        use crate::util::ini_roots::IniProfile;
+
+        let mut cfg = GameConfig::from_retail_asset_root(PathBuf::from("/tmp/ra2")).unwrap();
+        assert_eq!(cfg.ini.profile, IniProfile::Yr);
+
+        cfg.force_ra2_mode(true);
+        assert!(crate::util::ra2_launch::enabled());
+        assert_eq!(cfg.ini.profile, IniProfile::Ra2);
+
+        cfg.force_ra2_mode(false);
+        assert!(!crate::util::ra2_launch::enabled());
+        assert_eq!(cfg.ini.profile, IniProfile::Yr);
+
+        cfg.ini.profile = IniProfile::Custom;
+        cfg.force_ra2_mode(false);
+        assert!(!crate::util::ra2_launch::enabled());
+        assert_eq!(cfg.ini.profile, IniProfile::Custom);
+
+        println!("VERA20K_FORCE_RA2_CHILD=done");
     }
 }

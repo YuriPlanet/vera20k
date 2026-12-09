@@ -130,7 +130,7 @@ fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
     });
     ship.body_facing.snap(0x2000, 0);
     ship.barrel_facing.as_mut().unwrap().snap(0x1000, 0);
-    ship.rocking = Some(crate::sim::rocking::RockingState::default());
+    ship.rocking = Some(Box::default());
     ship.rocking
         .as_mut()
         .unwrap()

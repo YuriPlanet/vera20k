@@ -42,7 +42,6 @@
 //! since some build compiles them.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::OnceLock;
 
 use super::shared_state::std_cell_uses;
@@ -91,8 +90,6 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/sim_bench_match.rs",
     "bin/snapshot-layout.rs",
     "bin/vera20k-play.rs",
-    "core_build.rs",
-    "headless_scenario/",
     "i18n_build.rs",
     "ice_build.rs",
     "play_cli/",
@@ -100,6 +97,7 @@ const OTHER_SOURCES: &[&str] = &[
     "render_build.rs",
     "retail_battle_fixture.rs",
     "rules_in_core/",
+    "sim_in_headless/",
     "test_fixture.rs",
     "test_group_cfgs.rs",
     "test_groups_build.rs",
@@ -110,7 +108,7 @@ const OTHER_SOURCES: &[&str] = &[
 /// Fails when a source file is in no listed root, so a new client module
 /// cannot fall outside the scans.
 pub(super) fn client_files() -> Vec<(&'static str, &'static str)> {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let unlisted: Vec<&str> = source_files(&src_root)
         .iter()
         .map(|file| file.rel.as_str())
@@ -677,7 +675,6 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/match_runtime/frame_pacer.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/match_runtime/sim_host.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/match_runtime/sim_tick.rs", "Atomic*", 1, LOG_ONCE),
-    ("app/persistence/mod.rs", "Atomic*", 1, SERIAL),
     ("app/persistence/startup_backend.rs", "Atomic*", 1, PANIC_HOOK),
     ("app/persistence/startup_backend.rs", "OnceLock", 2, PANIC_HOOK),
     ("app/presentation/health_templates.rs", "LazyLock", 1, BUILT_ONCE),
@@ -828,7 +825,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
 /// as for the simulation's composition roots.
 #[test]
 fn client_owner_slots_are_owner_types_or_pinned_open() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let files = source_files(&src_root);
     let gated = test_gated_files(files);
     let mut structs: BTreeMap<String, Vec<Vec<FieldDecl>>> = BTreeMap::new();
@@ -1080,6 +1077,7 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("SkirmishShellState", "player_color_index"),
     ("SkirmishShellState", "player_country_random"),
     ("SkirmishShellState", "player_name"),
+    ("SkirmishShellState", "player_observer"),
     ("SkirmishShellState", "player_start_position"),
     ("SkirmishShellState", "player_team"),
     ("SkirmishShellState", "random_map_setup_modal"),
@@ -1088,6 +1086,7 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("SkirmishShellState", "selected_mode"),
     ("SkirmishShellState", "selected_mode_allies_allowed"),
     ("SkirmishShellState", "selected_mode_must_ally"),
+    ("SkirmishShellState", "selected_mode_observers_allowed"),
     ("SkirmishShellState", "session"),
     ("SkirmishShellState", "setups_browser"),
     ("SkirmishShellState", "short_game"),

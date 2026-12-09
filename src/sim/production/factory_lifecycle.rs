@@ -416,7 +416,7 @@ pub(crate) fn enqueue_selected<'k>(
 
 /// The SUSPEND event: `HouseClass::Suspend_Production @ 0x004FA910` puts the
 /// category's running build on hold.
-pub(crate) fn suspend_production<'k>(
+pub fn suspend_production<'k>(
     interner: &StringInterner,
     production: &mut ProductionState,
     session: &ScenarioSession,
@@ -1808,7 +1808,7 @@ pub(in crate::sim) fn detach_building_category_cancel(
 /// VERA-only instant production follows the sweep: the trainer's Instant
 /// Build for its house, then each house a Wasm module gave
 /// `InstantProduction` (RFC 0001 appendix 7.5), in house array order.
-pub(in crate::sim) fn step_factories(
+pub fn step_factories(
     production: &mut ProductionState,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
@@ -2036,7 +2036,7 @@ pub struct FactoryRestoreError {
 /// limbo objects remain supported; manager pointers are not globally reciprocal.
 /// VERA-only: checks each held object's InLimbo, Marked and LogicVector facts and its
 /// spawn/slave links against the loaded store, their source of truth.
-pub(crate) fn validate_restored_factory_state(
+pub fn validate_restored_factory_state(
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,

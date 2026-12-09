@@ -47,7 +47,7 @@ impl crate::sim::game_entity::GameEntity {
     /// construction; sparse Rust storage creates them only when a producer
     /// first needs them.
     pub(crate) fn rocking_mut(&mut self) -> &mut RockingState {
-        self.rocking.get_or_insert_with(RockingState::default)
+        self.rocking.get_or_insert_with(Box::default)
     }
 }
 
@@ -103,11 +103,11 @@ impl RockingState {
     }
 
     pub(crate) fn spin_for_crash(
-        rocking: &mut Option<Self>,
+        rocking: &mut Option<Box<Self>>,
         sideways: SimFixed,
         forwards: SimFixed,
     ) {
-        let state = rocking.get_or_insert_with(Self::default);
+        let state = rocking.get_or_insert_with(Box::default);
         state.vel_sideways = fixed_word(sideways);
         state.vel_forwards = fixed_word(forwards);
     }

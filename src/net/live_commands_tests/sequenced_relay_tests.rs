@@ -39,7 +39,8 @@ fn sequenced_unsent_batch_retries_when_the_relay_route_recovers() {
         wire.service(now >> 4);
     };
     let mut sim = Simulation::new();
-    sim.session.set_game_mode(ScenarioGameMode::Wol);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Wol);
     assert_eq!(
         session
             .poll(
@@ -244,7 +245,8 @@ fn sequenced_pair_paced(
     let (second, _, _) = stop_scene();
     let mut worlds = [first, second];
     for sim in &mut worlds {
-        sim.session.set_game_mode(ScenarioGameMode::Wol);
+        sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Wol);
         sim.network_command_queues()
             .install_timing(0, NonZeroU8::new(1).unwrap(), [0, 1]);
         sim.network_command_queues().configure_sequenced_clock(30);
@@ -584,7 +586,7 @@ fn sequenced_pause_stops_at_one_boundary_and_recovers_a_lost_resume() {
         ]
     );
 
-    let owner = worlds[0].interner.get("Alpha").unwrap();
+    let owner = worlds[0].interner().get("Alpha").unwrap();
     let record = worlds[0]
         .encode_megamission_record(
             owner,
@@ -770,7 +772,7 @@ fn sequenced_player_input_passes_an_unacknowledged_checksum_batch() {
         let checksum_already_held = hold_receipts;
         hold_receipts |= worlds[0].session().binary_frame() >= 15;
         if checksum_already_held && !issued {
-            let owner = worlds[0].interner.get("Alpha").unwrap();
+            let owner = worlds[0].interner().get("Alpha").unwrap();
             let record = worlds[0]
                 .encode_megamission_record(
                     owner,

@@ -197,7 +197,14 @@ impl Host<'_, '_> {
 
     /// `trigger_create`: checks every event, clause and action, then adds
     /// the trigger to the trigger runtime.
-    pub(super) fn create_trigger(&mut self, def: &TriggerDef) -> Result<(i64, Status), Invalid> {
+    pub fn create_trigger(&mut self, def: &TriggerDef) -> Result<(i64, Status), Invalid> {
+        // A bot's triggers only tell it what happened: every action a
+        // `Module` delivery, and no decision (RFC 0001 6j).
+        if self.source.is_bot()
+            && (def.decide_key != -1 || def.actions.iter().any(|a| a.kind != ACTION_MODULE))
+        {
+            return Ok((0, Status::Refused));
+        }
         if let Some(status) = super::decide::check_decide_key(def, self.rules)? {
             return Ok((0, status));
         }
@@ -313,7 +320,7 @@ impl Host<'_, '_> {
         }
     }
 
-    pub(super) fn remove_trigger(&mut self, reference: i64) -> Result<Status, Invalid> {
+    pub fn remove_trigger(&mut self, reference: i64) -> Result<Status, Invalid> {
         let Some(handle) = self.trigger_handle(reference)? else {
             return Ok(Status::Gone);
         };
@@ -470,7 +477,7 @@ impl Simulation {
     /// call its slot is out of the list, and a placeholder stream serves:
     /// reads draw nothing. Reads reach no lent owner, so no frame effects
     /// are lent.
-    pub(super) fn with_module_host<R>(
+    pub fn with_module_host<R>(
         &mut self,
         rules: &RuleSet,
         source: ModuleSource,
@@ -496,6 +503,7 @@ impl Simulation {
                 frame_effects: &mut effects,
                 rng: &mut SimRng::new(0),
                 source,
+                name: None,
                 orders: &mut Vec::new(),
                 rules_ini: None,
             }),

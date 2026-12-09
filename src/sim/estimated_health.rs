@@ -10,41 +10,48 @@
 pub struct EstimatedHealth(i32);
 
 impl EstimatedHealth {
-    pub(crate) const fn from_raw(value: i32) -> Self {
+    #[inline]
+    pub const fn from_raw(value: i32) -> Self {
         Self(value)
     }
 
+    #[inline]
     pub const fn get(self) -> i32 {
         self.0
     }
 
     /// Full-strength repair/reload and constructor/map/conversion initializers
     /// assign this field explicitly; ordinary actual damage does not.
+    #[inline]
     pub fn reset(&mut self, actual_health: i32) {
         self.0 = actual_health;
     }
 
     /// Radio6F4D4D..5C and Building4508A8..CD add the repair amount to both
     /// retained values. The caller owns any full-strength clamp/reset branch.
-    pub(crate) fn add_repair(&mut self, amount: i32) {
+    #[inline]
+    pub fn add_repair(&mut self, amount: i32) {
         self.0 = self.0.wrapping_add(amount);
     }
 
     /// `SUB [target+0x70], estimate`: the target scan (`0x007099B5`) and
     /// FireAt (`0x006FE622`) reserve the damage a shot is expected to deal.
-    pub(crate) fn debit(&mut self, estimate: i32) {
+    #[inline]
+    pub fn debit(&mut self, estimate: i32) {
         self.0 = self.0.wrapping_sub(estimate);
     }
 
     /// Whether [`Self::recover`] changes the estimate: it is above the actual
     /// health, or below it on a recovery frame.
-    pub(crate) fn recovers(&self, actual_health: i32, binary_frame: u32) -> bool {
+    #[inline]
+    pub fn recovers(&self, actual_health: i32, binary_frame: u32) -> bool {
         self.0 > actual_health || (binary_frame & 4 != 0 && self.0 < actual_health)
     }
 
     /// Original TechnoAI6F9F6E: signed clamp, then frame-mask recovery. This is
     /// an actor visit, not a once-per-global-tick sweep or a modulo-four pulse.
-    pub(crate) fn recover(&mut self, actual_health: i32, binary_frame: u32) {
+    #[inline]
+    pub fn recover(&mut self, actual_health: i32, binary_frame: u32) {
         if !self.recovers(actual_health, binary_frame) {
             return;
         }
@@ -57,7 +64,3 @@ impl EstimatedHealth {
         }
     }
 }
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "estimated_health_tests.rs"]
-mod tests;

@@ -25,7 +25,7 @@ VERA 快照和 JSON 诊断回放采用各自的版本化格式。快照直接保
 结算、AI 和工厂通过 `HouseClass::IsControlledByHuman` 对应的规则读取 House 自身的 `Human` 和 `PlayerControl`。锁步接纳固定只采用同步的 `Human` 字段。发令授权由 Phase 2 的来源授权表裁决。单人战役的本地迷雾用于飞机准入和发现回调，要求本地执行且采用战役视角。离线遭遇战保留原有视野路径。休眠还须满足触发器、自动修理和本地发现的唤醒条件。
 
 R07 守卫禁止 `rules/`、`map/` 和已迁移的玩法链读取原始模式，并锁住其余 `sim/` 原始读取总数。迁移调用时同步收紧总额度。原版模式仍用于原版格式解码、启动预设和对应兼容路径。
-[架构守卫](../../src/architecture_guards.rs)
+[架构守卫](../../src/architecture_guards/mod.rs)
 
 ## Phase 2 发令来源与阵营权限
 

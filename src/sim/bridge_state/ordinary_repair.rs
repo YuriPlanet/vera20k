@@ -7,7 +7,7 @@ use super::ramp_repair::{Family, Rect};
 
 use super::ordinary::{OrdinaryBridgeHost, centered, member, offset};
 
-pub(crate) trait OrdinaryRepairHost: OrdinaryBridgeHost {
+pub trait OrdinaryRepairHost: OrdinaryBridgeHost {
     fn variant(&mut self) -> u8;
 }
 
@@ -37,7 +37,7 @@ fn extend_rectangle(old: Rect, new: Rect) -> Rect {
 
 /// Family selector chooses the middle row/column, then scans backwards along
 /// the span. Missing cells retain the native shared dummy identity.
-pub(crate) fn repair<H: OrdinaryRepairHost>(
+pub fn repair<H: OrdinaryRepairHost>(
     host: &mut H,
     input: CellCoord,
     family: Family,
@@ -134,6 +134,6 @@ pub(crate) fn repair<H: OrdinaryRepairHost>(
     Ok(())
 }
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "ordinary_repair_tests.rs"]
 mod tests;

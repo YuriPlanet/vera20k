@@ -84,7 +84,7 @@
 //! - Part of sim/ — depends on sim/zone_map, sim/pathfinding, sim/locomotor.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-pub(crate) mod native_path_entry;
+pub mod native_path_entry;
 mod precheck_retry;
 
 use super::{BlockerNeighborCounts, MoverSearchFacts, RouteProgress, SearchMarkerOverlay};
@@ -93,17 +93,13 @@ use super::zone_hierarchy::{
     ThreatPrecheckMemo, ZoneHierarchy, ZoneLevelGraph, ZonePrecheckExclusions, ZonePrecheckOutcome,
     ZonePrecheckResult, ZonePrecheckThreat, zone_precheck_flat_with_memo,
 };
-#[cfg(test)]
-use super::zone_hierarchy::zone_precheck_flat;
 use super::zone_map::{ZoneGrid, ZoneId};
-#[cfg(test)]
-use super::find_layered_path_marker;
 use super::{HierarchyGate, LayeredPathStep, PathGrid, find_layered_path_marker_with};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tube_facts::TubeSource;
 use crate::rules::locomotor_type::MovementZone;
-use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::sim_geo::PlayfieldBounds;
+use crate::sim::sim_geo::MovementLayer;
 use crate::util::native_x87::NativeF64Bits;
 use native_path_entry::{NativePathEntry, prepare_native_path_entry};
 
@@ -387,7 +383,7 @@ fn admit_zone_search<'a>(
 
 /// [`find_layered_path_zoned_marker_detailed`] asking [`super::WalkableEntry`].
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn find_layered_path_zoned_marker(
+pub fn find_layered_path_zoned_marker(
     grid: &PathGrid,
     start: (u16, u16),
     start_layer: MovementLayer,
@@ -422,8 +418,8 @@ pub(crate) fn find_layered_path_zoned_marker(
     .ok()
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn find_layered_path_zoned_marker_detailed(
+#[cfg(any(test, feature = "test-support"))]
+pub fn find_layered_path_zoned_marker_detailed(
     grid: &PathGrid,
     start: (u16, u16),
     start_layer: MovementLayer,
@@ -457,8 +453,11 @@ pub(crate) fn find_layered_path_zoned_marker_detailed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn find_layered_path_zoned_marker_detailed_with<
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native zoned pathfinder entry signature"
+)]
+pub fn find_layered_path_zoned_marker_detailed_with<
     E: super::SearchFootEntry + ?Sized,
 >(
     grid: &PathGrid,
@@ -524,9 +523,12 @@ pub(crate) fn find_layered_path_zoned_marker_detailed_with<
 /// each update (`0x0042CC80`) gives the next precheck and cell search fresh
 /// marks, as each run here builds its own. The debug logs at `0x0042CBDE`
 /// and `0x0042CC65` are not ported.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-fn find_layered_path_after_entry(
+#[cfg(any(test, feature = "test-support"))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native zoned pathfinder entry signature"
+)]
+pub fn find_layered_path_after_entry(
     grid: &PathGrid,
     start: (u16, u16),
     start_layer: MovementLayer,
@@ -560,7 +562,10 @@ fn find_layered_path_after_entry(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native zoned pathfinder entry signature"
+)]
 fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
     grid: &PathGrid,
     start: (u16, u16),
@@ -656,6 +661,4 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
     }
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
-#[path = "zone_search_tests.rs"]
-mod zone_search_tests;
+

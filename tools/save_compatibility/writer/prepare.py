@@ -63,21 +63,30 @@ def main():
     commits["2fa56e65bf4c326eaf4edca735c5bf4587a7028f"] = "main-2fa56e65b"
     commits["ccccbcf1d3f08fb2113e16feb81e25d2de94d451"] = "main-ccccbcf1d"
     commits["26715e34eadf4c5208c984889543874c96f15e32"] = "main-26715e34e"
+    commits["05756bb86518e32593226bae5eed36f3e841c4eb"] = "bot-seats-05756bb86"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")
 
     staged = ROOT / "target" / "save-fixture-writer"
     staged.mkdir(parents=True, exist_ok=True)
-    helpers = (ROOT / "src/app/loading/init_helpers.rs").read_text(encoding="utf-8")
-    begin = helpers.index("pub(crate) fn bind_rules_art_metadata(")
-    end = helpers.index("/// Palette variants", helpers.index("pub(crate) fn bind_rules_asset_closure("))
-    imports = (
-        "use vera20k_core::assets::asset_manager::AssetManager;\n"
-        "use vera20k_core::rules::{ini_parser::IniFile, ruleset::RuleSet,"
-        "effect_asset_catalog::tolerant_anim_class_roots};\n"
-    )
-    (staged / "bindings.rs").write_text(imports + helpers[begin:end], encoding="utf-8")
+    if (ROOT / "src/rules/asset_binding.rs").is_file():
+        (staged / "bindings.rs").write_text(
+            "pub(crate) use vera20k_core::rules::asset_binding::{\n"
+            "    bind_rules_art_metadata, bind_rules_asset_closure,\n"
+            "};\n",
+            encoding="utf-8",
+        )
+    else:
+        helpers = (ROOT / "src/app/loading/init_helpers.rs").read_text(encoding="utf-8")
+        begin = helpers.index("pub(crate) fn bind_rules_art_metadata(")
+        end = helpers.index("/// Palette variants", helpers.index("pub(crate) fn bind_rules_asset_closure("))
+        imports = (
+            "use vera20k_core::assets::asset_manager::AssetManager;\n"
+            "use vera20k_core::rules::{ini_parser::IniFile, ruleset::RuleSet,"
+            "effect_asset_catalog::tolerant_anim_class_roots};\n"
+        )
+        (staged / "bindings.rs").write_text(imports + helpers[begin:end], encoding="utf-8")
     (staged / "scenario.rs").write_bytes((HERE / "scenario.rs").read_bytes())
     assets = staged / "assets"
     assets.mkdir(exist_ok=True)

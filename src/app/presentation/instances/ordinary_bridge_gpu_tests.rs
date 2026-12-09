@@ -884,7 +884,7 @@ impl Probe {
 #[ignore = "requires physical Anytown, retail assets and an offscreen GPU"]
 fn retail_concrete_bridge_publication_reaches_gpu_pixels() {
     let mut probe = None;
-    crate::sim::world::bridge_test_evidence::visit_anytown_concrete_stages(|phase, scene| {
+    crate::headless_scenario::bridge_test_evidence::visit_anytown_concrete_stages(|phase, scene| {
         probe
             .get_or_insert_with(|| Probe::new(scene, Fixture::AnytownConcrete))
             .observe(phase, scene);
@@ -896,7 +896,7 @@ fn retail_concrete_bridge_publication_reaches_gpu_pixels() {
 #[ignore = "requires physical Shrapnel, retail assets and an offscreen GPU"]
 fn retail_wood_bridge_publication_reaches_gpu_pixels() {
     let mut probe = None;
-    crate::sim::world::bridge_test_evidence::visit_shrapnel_wood_stages(|phase, scene| {
+    crate::headless_scenario::bridge_test_evidence::visit_shrapnel_wood_stages(|phase, scene| {
         probe
             .get_or_insert_with(|| Probe::new(scene, Fixture::ShrapnelWood))
             .observe(phase, scene);
@@ -922,7 +922,7 @@ fn retail_starting_mtnk_low_concrete_bridge_matches_native_raster() {
     let mut index = OverlayRenderIndex::default();
     let mut probes: Option<Vec<Probe>> = None;
     let mut seen = std::collections::BTreeSet::new();
-    crate::sim::world::bridge_test_evidence::visit_starting_mtnk_concrete_attack(
+    crate::headless_scenario::bridge_test_evidence::visit_starting_mtnk_concrete_attack(
         |phase, scene, output| {
             if let Some(output) = output {
                 index.remove_cells(&output.overlay_removals);

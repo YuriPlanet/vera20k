@@ -49,14 +49,21 @@ pub(crate) fn shows_observer_sidebar(sim: &Simulation, local: InternedId) -> boo
 /// The observer strip lists participating Houses in House order. Live LAN
 /// and online matches list up to eight human players (`SidebarClass::Init`
 /// at `0x006A5310`, with the list at `0x006A55B7..`). Replay playback lists
-/// the full roster, including computer players in skirmish.
+/// the full roster, including computer players in skirmish. VERA: so does a
+/// match where only AI play, which gamemd never starts (VERA's rooms, and
+/// Skirmish's Observer offline): its strip lists the computers.
 pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec<ObserverHouse>> {
     let session = sim.session();
     let replay = session.replay_observer();
     if !shows_observer_sidebar(sim, local) {
         return None;
     }
-    if !replay
+    let only_ai = !sim.houses().order().iter().any(|&id| {
+        !session.is_observer_house(id)
+            && sim.houses().get(&id).is_some_and(|house| house.is_human())
+    });
+    let roster = replay || only_ai;
+    if !roster
         && !matches!(
             session.game_mode(),
             ScenarioGameMode::Lan | ScenarioGameMode::Wol
@@ -64,7 +71,7 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
     {
         return Some(Vec::new());
     }
-    let limit = if replay {
+    let limit = if roster {
         sim.houses().order().len()
     } else {
         OBSERVER_HOUSES
@@ -75,7 +82,7 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
             .iter()
             .filter_map(|&id| {
                 let house = sim.houses().get(&id)?;
-                ((replay || house.is_human())
+                ((roster || house.is_human())
                     && !house.multiplay_passive()
                     && !session.is_observer_house(id))
                     .then(|| ObserverHouse {

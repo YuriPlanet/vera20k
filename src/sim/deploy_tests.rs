@@ -837,6 +837,7 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
     mission_host_promote(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),

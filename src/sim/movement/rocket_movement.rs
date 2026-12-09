@@ -194,7 +194,7 @@ impl RocketRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn mission_state_for_test(&self) -> i32 {
+    pub fn mission_state_for_test(&self) -> i32 {
         self.mission_state
     }
 

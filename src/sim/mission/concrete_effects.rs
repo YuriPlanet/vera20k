@@ -826,7 +826,7 @@ impl Simulation {
 /// surface-ship producer is Unit ReceiveDamage737E51, owned by world::sinking.
 /// Both borrowed stores are authoritative; the split permits synchronous wall
 /// expiry to use this same admission while other World fields are borrowed.
-pub(crate) fn assign_target_commits(
+pub fn assign_target_commits(
     entities: &EntityStore,
     terrain_objects: &BTreeMap<u64, TerrainObjectState>,
     requested: Option<TargetKind>,

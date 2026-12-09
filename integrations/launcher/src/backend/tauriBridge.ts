@@ -317,6 +317,7 @@ export interface ProbeResult {
   countries?: ProbeCountry[];
   colors?: ProbeColor[];
   campaigns?: ProbeCampaign[];
+  quick_match_maps?: { file: string; name: string }[];
   generate_map?: boolean;
   max_offline_houses?: number;
   shared_starts?: boolean;
@@ -332,6 +333,7 @@ export interface LocalMapEntry {
   sizeBytes: number;
   modifiedEpochMs: number;
   source: 'generated' | 'vera-maps' | 'network-maps' | 'retail-loose' | 'custom' | string;
+  quickMatchEligible?: boolean;
 }
 
 export interface LocalMapCatalog {
@@ -1161,7 +1163,8 @@ export async function createLobbyRoom(
   maxUsers: number,
   password = '',
   ranked = true,
-  tournament = 0
+  tournament = 0,
+  quickMatch = false
 ): Promise<LobbyEventsPayload> {
   return invoke<LobbyEventsPayload>('lobby_create_room', {
     name,
@@ -1169,6 +1172,7 @@ export async function createLobbyRoom(
     password,
     ranked,
     tournament,
+    quickMatch,
   });
 }
 
@@ -1242,7 +1246,9 @@ export async function launchOnlineMatch(
   modFolder: string | null,
   gameStarted: Record<string, unknown>,
   hostOptions: Record<string, unknown>,
-  mapPath: string | null
+  mapPath: string | null,
+  backToRoom = true,
+  tournament?: number
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('lobby_launch_online_match', {
     veraBin,
@@ -1251,6 +1257,8 @@ export async function launchOnlineMatch(
     gameStarted,
     hostOptions,
     mapPath,
+    backToRoom,
+    tournament: typeof tournament === 'number' ? tournament : null,
   });
 }
 
@@ -1262,7 +1270,9 @@ export async function resumeOnlineMatch(
   gameStarted: Record<string, unknown>,
   hostOptions: Record<string, unknown>,
   pings: number[],
-  mapPath: string | null
+  mapPath: string | null,
+  backToRoom = true,
+  tournament?: number
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('lobby_resume_online_match', {
     veraBin,
@@ -1273,6 +1283,8 @@ export async function resumeOnlineMatch(
     hostOptions,
     pings,
     mapPath,
+    backToRoom,
+    tournament: typeof tournament === 'number' ? tournament : null,
   });
 }
 

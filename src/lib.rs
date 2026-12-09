@@ -27,7 +27,8 @@
 compile_error!("browser builds require --features wasm");
 
 pub use vera20k_core::{
-    assets, headless_scenario, map, net, rules, sim, skirmish_launch, skirmish_modes, util,
+    assets, bot_files, headless_scenario, map, net, rules, sim, skirmish_launch, skirmish_modes,
+    util,
 };
 
 // Opaque process-RNG cursor receipt shared by map generation and simulation.
@@ -70,10 +71,6 @@ pub mod subtitle_preview;
 // has neither the system dialogs nor the spawn-launch result this module uses.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod entry;
-
-// Source-level dependency guards for the domain-boundaries ledger.
-#[cfg(all(test, tests_root))]
-mod architecture_guards;
 
 // Fixture files that library tests read from the checkout.
 #[cfg(test)]

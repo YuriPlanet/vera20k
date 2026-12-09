@@ -301,7 +301,7 @@ impl Clone for SpawnManagerState {
 /// World-owned parent spawn pools. The entity's manager box is a derived
 /// read/save cache; this table is the only gameplay writer.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SpawnManagerStore {
+pub struct SpawnManagerStore {
     records: BTreeMap<u64, SpawnManagerState>,
 }
 

@@ -29,22 +29,47 @@ render-s-z = ["render"]
 
 [features]
 # Browser builds; the client forwards its own features of the same names.
-wasm = ["vera20k-core/wasm", "vera20k-i18n/wasm", "vera20k-ui/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+wasm = [
+    "vera20k-util/wasm",
+    "vera20k-rules/wasm",
+    "vera20k-map/wasm",
+    "vera20k-sim/wasm",
+    "vera20k-headless?/wasm",
+    "vera20k-i18n/wasm",
+    "vera20k-ui/wasm",
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:js-sys",
+    "dep:web-sys",
+]
 # Picture decoding on the browser's worker pool.
-wasm-threads = ["wasm", "vera20k-core/wasm-threads", "dep:rayon"]
+wasm-threads = ["wasm", "vera20k-sim/wasm-threads", "vera20k-headless?/wasm-threads", "dep:rayon"]
 # The offline performance recorder's GPU and phase counters (the client's `perf`).
 perf = []
 # The Noto/Unifont fallback fonts on Android (the client's `ui-fonts`).
 ui-fonts = []
 # Test helpers other crates' tests use; their dev-dependencies enable it.
-test-support = ["vera20k-core/test-support", "vera20k-ui/test-support", "vera20k-i18n/test-support"]
+test-support = [
+    "vera20k-util/test-support",
+    "vera20k-rules/test-support",
+    "vera20k-map/test-support",
+    "vera20k-sim/test-support",
+    "dep:vera20k-headless",
+    "vera20k-headless/test-support",
+    "vera20k-ui/test-support",
+    "vera20k-i18n/test-support",
+]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-render-a-r = []
 tests-render-s-z = []
 
 [dependencies]
-vera20k-core = { path = ".." }
+vera20k-util = { path = "../util" }
+vera20k-rules = { path = "../rules" }
+vera20k-map = { path = "../map" }
+vera20k-sim = { path = "../sim" }
+vera20k-headless = { path = "../headless_scenario", optional = true }
 vera20k-i18n = { path = "../i18n" }
 vera20k-ui = { path = "../ui" }
 vera20k-gui = { path = "../../crates/gui" }
@@ -92,9 +117,11 @@ version = "0.62"
 features = ["Win32_Foundation", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi"]
 
 [dev-dependencies]
-# The features the workspace's test build enables on core, so this crate's own
-# test run shares that build of it; ui's and i18n's helpers for its tests.
-vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+vera20k-util = { path = "../util", features = ["test-support"] }
+vera20k-rules = { path = "../rules", features = ["test-support"] }
+vera20k-map = { path = "../map", features = ["test-support"] }
+vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+vera20k-headless = { path = "../headless_scenario", features = ["dev-overlays", "test-support"] }
 vera20k-ui = { path = "../ui", features = ["test-support"] }
 vera20k-i18n = { path = "../i18n", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the

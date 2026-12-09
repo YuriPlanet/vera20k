@@ -80,7 +80,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 /// The largest per-axis velocity, path speed and frame displacement, in
 /// leptons per frame (RFC 15.4).
-pub(crate) const MAX_STEP: i32 = 2048;
+pub const MAX_STEP: i32 = 2048;
 /// One in 16.16 fixed point.
 const ONE: i64 = 1 << 16;
 
@@ -92,7 +92,7 @@ const PATH_WAYPOINTS: u8 = 3;
 
 /// The side table (module docs), by bullet creation serial.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ModuleProjectiles {
+pub struct ModuleProjectiles {
     entries: BTreeMap<u64, ModuleProjectile>,
 }
 
@@ -139,7 +139,7 @@ impl ExtModules {
 }
 
 impl ModuleProjectiles {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
@@ -159,7 +159,7 @@ impl ModuleProjectiles {
     }
 
     /// `Data0` (`half` 0) or `Data1` (1); 0 without an entry.
-    pub(crate) fn data(&self, id: u64, half: usize) -> i64 {
+    pub fn data(&self, id: u64, half: usize) -> i64 {
         self.entries.get(&id).map_or(0, |entry| {
             i64::from_le_bytes(entry.data[half * 8..half * 8 + 8].try_into().unwrap())
         })
@@ -736,13 +736,13 @@ impl Host<'_, '_> {
 }
 
 /// Path arithmetic the flight tests (`ext_modules_flight_tests`) check.
-#[cfg(all(test, tests_sim_c_g))]
-pub(crate) mod tests_support {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests_support {
     use super::*;
 
     /// The first point of a one-point `Waypoints` path from `start` to
     /// `end` at `speed` leptons a frame.
-    pub(crate) fn waypoint_step(start: [i32; 3], end: [i32; 3], speed: i64) -> [i32; 3] {
+    pub fn waypoint_step(start: [i32; 3], end: [i32; 3], speed: i64) -> [i32; 3] {
         let spec = PathSpec {
             kind: i32::from(PATH_WAYPOINTS),
             speed: speed << 16,
@@ -753,7 +753,7 @@ pub(crate) mod tests_support {
         Path::new(&spec, start, 0).expect("a path").advance().0
     }
 
-    pub(crate) fn check_arithmetic() {
+    pub fn check_arithmetic() {
         assert_eq!(isqrt(0), 0);
         assert_eq!(isqrt(15), 3);
         assert_eq!(isqrt(16), 4);

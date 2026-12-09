@@ -342,7 +342,7 @@ pub fn ext_module_image(ext_modules: &ExtModules, id: u64) -> Option<&str> {
 /// is up or whose object left the game is destroyed and dropped; one
 /// whose object is in limbo or fully cloaked is destroyed and kept; one
 /// that is gone or no longer the object's while it shows is made again.
-pub(super) fn maintain_ext_module_anims(
+pub fn maintain_ext_module_anims(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,

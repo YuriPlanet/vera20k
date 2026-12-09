@@ -114,9 +114,9 @@ impl HouseSpatialThreat {
         self.0 = resized.into_boxed_slice();
     }
 
+    #[inline]
     pub(crate) fn index_for_grid(grid: crate::map::cell_index::CellGrid, cell: (i16, i16)) -> i32 {
-        let side = i32::from(grid.side()) / 4 + 2;
-        side + 1 + i32::from(cell.0) / 4 + side * (i32::from(cell.1) / 4)
+        crate::sim::sim_geo::spatial_threat_index_for_grid(grid, cell)
     }
 
     /// The padded index `0x0056BC50` answers its callers: Cell UpdateThreat

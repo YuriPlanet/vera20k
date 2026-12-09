@@ -20,12 +20,59 @@ publish = false
 # sits in `src/` or a module folder under it, so rustc still names every source
 # file `src/...`.
 [workspace]
-members = ["src", "src/util", "src/assets", "src/rules", "src/map", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+members = [
+    "src",
+    "src/architecture_guards",
+    "src/util",
+    "src/assets",
+    "src/rules",
+    "src/map",
+    "src/sim/base",
+    "src/sim/pathfinding",
+    "src/sim/bridge_state",
+    "src/skirmish_launch",
+    "src/sim",
+    "src/net",
+    "src/headless_scenario",
+    "src/play_cli",
+    "src/i18n",
+    "src/ui",
+    "src/audio",
+    "src/render",
+    "src/asset_tools",
+    "crates/gui",
+    "crates/wasm-ext",
+    "services/relay-protocol",
+    "services/relay",
+    "android/lib_main",
+    "android/lib_mappic",
+]
 # The Tauri desktop launcher keeps its own Cargo workspace and lockfile under
 # integrations/launcher/src-tauri so engine builds and CI do not pull in Tauri/WebKitGTK.
 exclude = ["integrations/launcher/src-tauri"]
 # Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
-default-members = [".", "src", "src/util", "src/assets", "src/rules", "src/map", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools"]
+default-members = [
+    ".",
+    "src",
+    "src/architecture_guards",
+    "src/util",
+    "src/assets",
+    "src/rules",
+    "src/map",
+    "src/sim/base",
+    "src/sim/pathfinding",
+    "src/sim/bridge_state",
+    "src/skirmish_launch",
+    "src/sim",
+    "src/net",
+    "src/headless_scenario",
+    "src/play_cli",
+    "src/i18n",
+    "src/ui",
+    "src/audio",
+    "src/render",
+    "src/asset_tools",
+]
 
 [workspace.package]
 # Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
@@ -67,7 +114,7 @@ app-match = ["app::match_runtime"]
 app-presentation = ["app::presentation"]
 app-presentation-instances = ["app::presentation::instances"]
 app-presentation-render = ["app::presentation::render"]
-root = ["web", "entry", "architecture_guards", "browser_", "touch_hud"]
+root = ["web", "entry", "browser_", "touch_hud"]
 
 [features]
 # Browser host support; target selection still controls every platform implementation.
@@ -225,8 +272,6 @@ image = { version = "0.25", default-features = false, features = ["png", "ico"] 
 rodio = { version = "0.22", default-features = false, features = ["playback"] }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-# Identify a selected save even through a hard link or symlink.
-same-file = "1.0.6"
 # Stage a replay and its map before publishing the directory.
 tempfile = "=3.27.0"
 # platform-verifier: the updater trusts the system's certificates first
@@ -435,6 +480,18 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-asset-tools]
+debug = false
+
+[profile.test.package.vera20k-arch-guards]
+debug = false
+
+[profile.test.package.vera20k-skirmish-launch]
+debug = false
+
+[profile.test.package.vera20k-net]
+debug = false
+
+[profile.test.package.vera20k-play-cli]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

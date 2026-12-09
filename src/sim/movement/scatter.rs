@@ -432,7 +432,9 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                    &mut self.substrate.entities,
+                    &self.substrate.miners,
+                    &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.terrain_objects,
@@ -543,7 +545,7 @@ fn unit_scatter_null(
 /// order it refuses:
 /// - the current mission's MissionControl `Paralyzed=` (`+7`,
 ///   `0x00743CA7`; no mission reads it clear);
-/// - a harvester docked for unload (`+0x6D1`, `miner.unload_active`,
+/// - a harvester docked for unload (`miner.unload_active`,
 ///   `0x00743CD7`);
 /// - a NavCom (`+0x5A4`) with the turret rotation latch (`+0x6AF`,
 ///   `0x00743CFD`); a NavCom without no-kidding was refused before;
@@ -563,6 +565,7 @@ pub(super) fn unit_scatter_from(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
@@ -589,7 +592,7 @@ pub(super) fn unit_scatter_from(
     if !unit_scatter_admitted(interner, unit, flags, rules, session.binary_frame())
         || crate::sim::mission::control::current_control(rules, &unit.mission)
             .is_some_and(|entry| entry.paralyzed)
-        || unit.miner().is_some_and(|miner| miner.unload_active())
+        || miners.get(id).is_some_and(|miner| miner.unload_active())
         || (unit.navigation.nav_com().is_some() && turret_latched)
     {
         return Ok(());

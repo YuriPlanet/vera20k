@@ -142,7 +142,7 @@ impl CommanderState {
 /// play keeps it. Never saved or hashed. A copy of the world starts without
 /// one.
 #[derive(Default)]
-pub(crate) struct ProfilesCache {
+pub struct ProfilesCache {
     kept: Option<KeptProfiles>,
     #[cfg(test)]
     builds: usize,
@@ -247,7 +247,7 @@ pub(crate) struct FallenSight {
 /// as itself is still decided as it dies. Outside the pass a death is
 /// credited as it happens. Never saved or hashed: the pass ends with none.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct KillWitnesses {
+pub struct KillWitnesses {
     batching: bool,
     kills: Vec<WitnessedKill>,
     fallen: Vec<FallenSight>,
@@ -700,7 +700,7 @@ fn witnesses_with_sight(
 impl Simulation {
     /// Every VERA AI commander due this frame thinks and gives its orders.
     /// Returns whether an order spawned an object.
-    pub(crate) fn run_vera_commanders(
+    pub fn run_vera_commanders(
         &mut self,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
@@ -1285,6 +1285,7 @@ fn think(
         repair_engineer,
         repair_carrier,
         lift_wanted: state.army.lift_wanted,
+        lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
         siege_pressure,
         wants_spy,

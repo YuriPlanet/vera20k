@@ -439,6 +439,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -476,6 +477,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -513,6 +515,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -572,6 +575,7 @@ pub(super) fn drop_unfireable_target(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -612,6 +616,7 @@ pub(super) fn drop_unfireable_target(
             playfield_bounds,
             occupancy,
             &mut *entities,
+            miners,
             &mut *call_follow_ups,
             voxel_anims,
             interner,
@@ -650,6 +655,7 @@ fn finish_track_path_tail(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -669,6 +675,7 @@ fn finish_track_path_tail(
             playfield_bounds,
             occupancy,
             entities,
+            miners,
             call_follow_ups,
             voxel_anims,
             interner,
@@ -738,7 +745,8 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1368,7 +1376,7 @@ impl Simulation {
     /// [`teleport_move_to`]: super::teleport_movement::teleport_move_to
     /// [`hover_move_to`]: super::hover::hover_move_to
     /// [`set_walk_destination_coord`]: super::navcom::set_walk_destination_coord
-    pub(crate) fn set_unit_destination(
+    pub fn set_unit_destination(
         &mut self,
         id: u64,
         requested: NavTargetRef,
@@ -2334,6 +2342,7 @@ fn unit_dock_arm(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             houses,
             terrain,
@@ -2561,6 +2570,7 @@ pub(crate) fn unit_teleporter_arm(
         if try_end_piggyback(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -2606,6 +2616,7 @@ pub(crate) fn unit_teleporter_arm(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),

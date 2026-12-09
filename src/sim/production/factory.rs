@@ -1189,7 +1189,7 @@ impl FactoryRegistry {
     /// `FactoryClass::CountTotal @ 0x004CA670` on `owner`'s factory for
     /// `category`: one for its object if that is `type_id`, finished or not,
     /// and one per queued copy; zero without that factory.
-    pub(crate) fn count_total(
+    pub fn count_total(
         &self,
         owner: InternedId,
         category: ProductionCategory,
@@ -1225,7 +1225,7 @@ impl FactoryRegistry {
 
     /// [`Self::iter_insertion_ordered`] with each factory's holder, read from
     /// the stored construction order.
-    pub(crate) fn holders_insertion_ordered(
+    pub fn holders_insertion_ordered(
         &self,
     ) -> impl DoubleEndedIterator<Item = (FactoryHolder, &Factory)> {
         debug_assert_eq!(self.construction_order.len(), self.factories.len());
@@ -1258,7 +1258,7 @@ impl FactoryRegistry {
             })
     }
 
-    pub(super) fn factory(&self, holder: FactoryHolder) -> Option<&Factory> {
+    pub fn factory(&self, holder: FactoryHolder) -> Option<&Factory> {
         self.factories.get(&holder)
     }
 

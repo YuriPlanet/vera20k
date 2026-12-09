@@ -286,6 +286,7 @@ pub(crate) fn foot_continue_mega_mission(
         foot_queue_mission_now(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             interner,
             houses,
             map.resolved_terrain.as_ref(),
@@ -318,6 +319,7 @@ pub(crate) fn foot_continue_mega_mission(
         foot_queue_mission_now(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             interner,
             houses,
             map.resolved_terrain.as_ref(),
@@ -482,6 +484,7 @@ impl Simulation {
         foot_queue_mission_now(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
@@ -570,6 +573,7 @@ pub(crate) fn foot_arrival_step(
 fn foot_queue_mission_now(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -583,6 +587,7 @@ fn foot_queue_mission_now(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,

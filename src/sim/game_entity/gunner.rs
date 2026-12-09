@@ -57,7 +57,7 @@ impl GameEntity {
     /// Charge types retain both words; out-of-range signed modes select mode0.
     /// This changes no timer, attachment or RNG state.
     /// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
-    pub(crate) fn set_gunner_weapon(&mut self, mode: i32, object: &ObjectType, ares: bool) {
+    pub fn set_gunner_weapon(&mut self, mode: i32, object: &ObjectType, ares: bool) {
         if object.gunner_turrets.is_charge_turret() {
             return;
         }

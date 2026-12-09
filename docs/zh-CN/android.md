@@ -12,7 +12,9 @@ lang: zh-CN
 
 ## 目录结构
 
-Android 的 Activity、Java/Kotlin 桥接层与原生库位于 `android/` 下：它既是 `vera20k-android` 这个 Cargo 包，也是 Gradle 工程根目录。它们写入的平台无关队列（`src/util/android_*`）位于共享 crate 中，桌面构建在不安装钩子的情况下即可正常编译。
+Android 移植分布在两个仓库。本仓库（引擎）只保留 Rust 一侧：`android/lib_main/` 与 `android/lib_mappic/` 两个原生库，以及它们写入的平台无关队列（`src/util/android_*`），后者位于共享 crate 中，桌面构建在不安装钩子的情况下即可正常编译。[Android 壳仓库](https://github.com/YuriPlanet/vera20k-shell)的 `android/` 是 Gradle 工程：原生代码调用的 Kotlin 运行时（`android/vera-activity/`）、独立 APK（`android/app/`）、资源与品牌素材，以及 APK 的构建与发布。下表及后文中 `android/vera-activity/`、`android/app/`、`android/tools/` 下的路径都在壳仓库里。
+
+两边靠名字约定衔接：原生库导出绑定到 `org.vera20k.VeraActivity`、`MapPictureService`、`VeraHeadless` 的 JNI 方法，并按名字回调 Kotlin 方法。修改这座桥要先改本仓库，再改壳仓库，以及其他自带一份 Kotlin 运行时的应用（VERA20K 启动器的 Android 版就是这样）。
 
 | 路径 | 是什么 |
 |---|---|
@@ -37,46 +39,27 @@ Android 的 Activity、Java/Kotlin 桥接层与原生库位于 `android/` 下：
 
 ## 构建
 
-测试构建可运行 GitHub Actions 里的 **Android ARM64 APK**，从运行产物中下载 `vera20k-android-arm64-debug.apk`。每次运行都用新的调试签名密钥。在这些构建之间切换需要先卸载旧副本，这会连同应用数据（含已导入的游戏文件）一起删除。
+本仓库只构建两个原生库，由 [Android 壳仓库](https://github.com/YuriPlanet/vera20k-shell)打包成 APK。完整步骤见壳仓库的 `android/README.md`；它的 **Android ARM64 APK** 工作流可针对引擎任意分支、标签或提交构建测试 APK，`android/scripts/build-native.sh` 会在 `VERA_ENGINE_DIR` 指定的引擎检出中执行下面两条命令。
 
-前置条件：`platforms;android-36`、`build-tools;36.1.0`、`ndk;28.2.13676358`、`cargo-ndk`，以及 `JAVA_HOME` 与 `PATH` 一致的 JDK 17+。Gradle wrapper 已提交，无需另装 Gradle——首次 `gradlew` 会下载它固定的发行版。
+前置条件：`ndk;28.2.13676358`、`cargo-ndk` 与 Rust 目标 `aarch64-linux-android`。在本仓库根目录执行，`ANDROID_NDK_HOME` 指向该 NDK，`<jniLibs>` 为库的输出目录（壳仓库的 `android/vera-activity/src/main/jniLibs`）：
 
-以下命令都在仓库根目录执行。
-
-```powershell
-# 0. Once per checkout. AGP only auto-generates a debug keystore at
-#    %USERPROFILE%\.android, and build.gradle.kts points it into the checkout
-#    instead, so it has to be created here. android/.android/ is git-ignored.
-New-Item -ItemType Directory -Force android\.android | Out-Null
-keytool -genkeypair -keystore android\.android\debug.keystore `
-  -storepass android -alias androiddebugkey -keypass android `
-  -keyalg RSA -keysize 2048 -validity 10000 `
-  -dname "CN=Android Debug,O=Android,C=US"
-rustup target add aarch64-linux-android
-
-# 1. Native library for one ABI. Shipping strips symbols: an unstripped Rust
-#    .so is commonly 100 MB+.
+```bash
+# 1. The game's library for one ABI. Shipping strips symbols (an unstripped
+#    Rust .so is commonly 100 MB+) and leaves the dev overlays out.
 #    --platform 26 is required, not cosmetic: cpal's AAudio backend links
 #    -laaudio, which only exists in the NDK sysroot from API 26, and
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
-$env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features
+CARGO_PROFILE_SHIPPING_STRIP=symbols cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-android --no-default-features
 
-# 1b. The map-picture helper library, in a Cargo run of its own: in one with
-#     the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-mappic
-
-# 2. Package. Point android\local.properties at the SDK first:
-#    sdk.dir=D\:\\Programming\\android-sdk
-android\gradlew.bat -p android :app:assembleDebug
+# 2. The map-picture helper library, in a Cargo run of its own: in one with
+#    the game's library it would get that library's 27 MB of fallback fonts.
+cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-mappic
 ```
 
-迭代时用 `--profile fast` 加 `:app:assembleDebug`；上面的配方（shipping 加符号剥离）用于发布。需要重新打包原生库时，先删 `android/app/build/outputs/apk` 与 `android/app/build/intermediates/merged_native_libs`：否则 Gradle 会保留旧的 `.so`。若 `cargo check` 在一秒内打印 `Finished`，说明 Cargo 没看到改动——碰一下文件再查，然后才可相信设备构建。
-
-`x86_64` 仅供模拟器；需要时用 `rustup` 安装 `x86_64-linux-android` 并加 `-t x86_64`，发布时去掉。macOS/Linux 上用 `mkdir -p android/.android`、正斜杠路径、shell 环境变量赋值给 `CARGO_PROFILE_SHIPPING_STRIP`，以及 `./android/gradlew -p android :app:assembleDebug`。
+本地迭代可改用 `--profile fast`（并保留默认 feature）。`cargo check` 不到一秒就打印 `Finished`，说明 Cargo 没看到改动——先 touch 文件再检查，然后才相信设备构建。`x86_64` 仅供模拟器；需要时用 `rustup` 安装 `x86_64-linux-android` 并加 `-t x86_64`。
 
 ### 跨检出的构建缓存
 
@@ -203,7 +186,7 @@ python android/tools/make_launcher_icons.py
 - **系统选择器。** 导入器只读玩家选中的树或 ZIP，只写应用私有存储，不需要全文件访问权限。
 - **先导入再切换安装。** 每份副本进入新的应用私有目录。只有成功副本才通过 Rust 配置所有者更新游戏路径，保留其他设置与上一个安装。取消会等工作线程停止并清理后才允许再次尝试。被杀进程漏掉的清理发生在下次导入而非启动时：启动时清扫必须持有导入准入，而期间开始的导入反而无法启动。
 
-用 `./android/gradlew -p android :app:testDebugUnitTest` 跑导入回归测试（Windows 上为 `android\gradlew.bat -p android :app:testDebugUnitTest`）。
+在 Android 壳仓库中用 `./android/gradlew -p android :vera-activity:testDebugUnitTest` 跑导入回归测试（Windows 上为 `android\gradlew.bat -p android :vera-activity:testDebugUnitTest`）。
 
 ## 仍未完成的事项
 

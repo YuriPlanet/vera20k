@@ -89,7 +89,7 @@ impl ClientOutbox {
         self.notifies.is_empty() && self.sim_events.is_empty()
     }
 
-    pub(super) fn push_notify(&mut self, notify: ClientNotify) {
+    pub fn push_notify(&mut self, notify: ClientNotify) {
         push_bounded(&mut self.notifies, notify);
     }
 
@@ -105,15 +105,6 @@ fn push_bounded<T>(list: &mut Vec<T>, item: T) {
     if list.len() > MAX_KEPT + MAX_KEPT / 4 {
         let excess = list.len() - MAX_KEPT;
         list.drain(..excess);
-    }
-}
-
-impl From<ModuleSource> for Source {
-    fn from(source: ModuleSource) -> Self {
-        match source {
-            ModuleSource::Mod => Self::Mod,
-            ModuleSource::Map => Self::Map,
-        }
     }
 }
 

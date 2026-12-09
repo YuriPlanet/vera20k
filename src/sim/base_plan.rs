@@ -31,12 +31,12 @@ pub struct BasePlanState {
 }
 
 /// Pack the native `CellStruct` words after signed-16 narrowing.
-pub(crate) const fn pack_base_plan_cell(x: i32, y: i32) -> u32 {
+pub const fn pack_base_plan_cell(x: i32, y: i32) -> u32 {
     (x as i16 as u16 as u32) | ((y as i16 as u16 as u32) << 16)
 }
 
 /// Recover the two signed `CellStruct` words.
-pub(crate) const fn unpack_base_plan_cell(packed: u32) -> (i16, i16) {
+pub const fn unpack_base_plan_cell(packed: u32) -> (i16, i16) {
     (packed as u16 as i16, (packed >> 16) as u16 as i16)
 }
 
@@ -53,7 +53,7 @@ impl BasePlanState {
 
     /// `BaseClass::Read_INI` from `HouseClass::Read_Scenario_INI`: the House
     /// section's `PercentBuilt=` and its authored nodes, in order.
-    pub(crate) fn read_scenario(
+    pub fn read_scenario(
         &mut self,
         percent_built: i32,
         nodes: impl IntoIterator<Item = BasePlanNode>,
@@ -65,7 +65,7 @@ impl BasePlanState {
     /// `AI_RecalcBuildOptions` empties the vector and appends one unplaced
     /// node per chosen type or control, in order
     /// ([`crate::sim::base_plan_generation::recalc_base_plan`]).
-    pub(crate) fn rebuild(&mut self, types_or_controls: impl IntoIterator<Item = i32>) {
+    pub fn rebuild(&mut self, types_or_controls: impl IntoIterator<Item = i32>) {
         self.nodes.clear();
         self.nodes.extend(
             types_or_controls
@@ -82,20 +82,20 @@ impl BasePlanState {
     /// Node zero takes the base anchor's cell, before the BasePlan center
     /// (`0x0050C2F5..` after a BuildConst pick, `0x00739926..` after an MCV
     /// deploy). An empty plan has no node to take it.
-    pub(crate) fn anchor_first_node(&mut self, packed_cell: u32) {
+    pub fn anchor_first_node(&mut self, packed_cell: u32) {
         if let Some(node) = self.nodes.first_mut() {
             node.packed_cell = packed_cell;
         }
     }
 
     /// The ordered insert at `index`: the node there and the rest shift up.
-    pub(crate) fn insert(&mut self, index: usize, node: BasePlanNode) {
+    pub fn insert(&mut self, index: usize, node: BasePlanNode) {
         self.nodes.insert(index, node);
     }
 
     /// The site search stores its cell in node `index`; a node that may
     /// replan forgets its cell (zero). Nothing past the end.
-    pub(crate) fn assign_site(&mut self, index: usize, packed_cell: u32) {
+    pub fn assign_site(&mut self, index: usize, packed_cell: u32) {
         if let Some(node) = self.nodes.get_mut(index) {
             node.packed_cell = packed_cell;
         }
@@ -105,7 +105,7 @@ impl BasePlanState {
     /// (`0x00507A4C..0x00507B7B`): a placeholder node (negative) becomes the
     /// defense at the cell; a WallTower node takes the cell, and hands the
     /// defense and the cell to the next node when that is `-1`.
-    pub(crate) fn place_defense(&mut self, index: usize, defense_type: i32, packed_cell: u32) {
+    pub fn place_defense(&mut self, index: usize, defense_type: i32, packed_cell: u32) {
         let Some(node) = self.nodes.get_mut(index) else {
             return;
         };
@@ -128,7 +128,7 @@ impl BasePlanState {
     /// native writes the slot past the count, which grows to take in slot 0:
     /// `slot_zero`, the node last removed, returns instead. With
     /// `drop_later_same_type`, later nodes of `node`'s type go.
-    pub(crate) fn insert_rebuild_node(
+    pub fn insert_rebuild_node(
         &mut self,
         index: usize,
         node: BasePlanNode,
@@ -172,7 +172,7 @@ impl BasePlanState {
     /// part of this native compatibility helper. Rust's authoritative world
     /// hash covers them separately.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn hash_native_checksum_fields(&self, hasher: &mut impl Hasher) {
+    pub fn hash_native_checksum_fields(&self, hasher: &mut impl Hasher) {
         (self.nodes.len() as i32).hash(hasher);
         for node in &self.nodes {
             node.type_or_control.hash(hasher);
@@ -188,7 +188,7 @@ impl BasePlanState {
     /// the undeploy fallback at `0x0042F2DE..0x0042F31F`; the selected node's
     /// filled/retry writes are `0x0042F321..0x0042F325`. Its active caller is
     /// `BuildingClass::Unlimbo @ 0x00440580`, `0x0044159D..0x004415B3`.
-    pub(crate) fn fill_successful_building(
+    pub fn fill_successful_building(
         &mut self,
         building_type_index: i32,
         packed_cell: u32,
@@ -216,7 +216,7 @@ impl BasePlanState {
     /// Native authority is `FUN_0050A490 @ 0x0050A490`, called by
     /// `BuildingClass__Limbo @ 0x00445880` before `TechnoClass__Limbo`.
     /// The nonzero mode arm converts the matched defense at `0x0050A582`.
-    pub(crate) fn invalidate_limbo_building(
+    pub fn invalidate_limbo_building(
         &mut self,
         building_type_index: i32,
         packed_cell: u32,
@@ -243,7 +243,7 @@ impl BasePlanState {
     /// Forget a site the Construction Yard's exit could not use: every node
     /// whose cell is the failed one loses it
     /// (`BuildingClass::Exit_Object @ 0x00443C60`, `0x0044552D..0x004455A2`).
-    pub(crate) fn clear_failed_site(&mut self, packed_cell: u32) {
+    pub fn clear_failed_site(&mut self, packed_cell: u32) {
         for node in &mut self.nodes {
             if node.packed_cell == packed_cell {
                 node.packed_cell = 0;
@@ -254,7 +254,7 @@ impl BasePlanState {
     /// VERA improvement: node `index` found no place to stand; VERA AI's
     /// commander counts it, so it stops asking for that building sooner
     /// (docs/en/vera-ai.md).
-    pub(crate) fn count_failed_site(&mut self, index: usize) {
+    pub fn count_failed_site(&mut self, index: usize) {
         if let Some(node) = self.nodes.get_mut(index) {
             node.retry_count = node.retry_count.saturating_add(1);
         }
@@ -264,7 +264,7 @@ impl BasePlanState {
     /// incremented signed count); a nonzero mode drops the node once the count
     /// exceeds `maximum_failures` (`0x00445249..0x004452C3`, the ordered
     /// shift-left removal). Returns whether the node was dropped.
-    pub(crate) fn count_placement_failure(
+    pub fn count_placement_failure(
         &mut self,
         index: usize,
         policy: AiBasePolicy,
@@ -284,13 +284,13 @@ impl BasePlanState {
     /// `DynamicVector<BaseNodeClass>::InsertAfter @ 0x0050EB70`: `node` goes
     /// right after node `index`. The vector grows by 10 (`0x0042E709`), so
     /// the insert never fails.
-    pub(crate) fn insert_after(&mut self, index: usize, node: BasePlanNode) {
+    pub fn insert_after(&mut self, index: usize, node: BasePlanNode) {
         self.nodes.insert(index + 1, node);
     }
 
     /// The ordered shift-left removal every caller inlines (`DynamicVector`
     /// `Delete` of one 16-byte node); nothing past the end.
-    pub(crate) fn remove(&mut self, index: usize) {
+    pub fn remove(&mut self, index: usize) {
         if index < self.nodes.len() {
             self.nodes.remove(index);
         }
@@ -300,7 +300,7 @@ impl BasePlanState {
     /// shifting down; nothing past the end. A VERA AI house's extra war
     /// factory that found no site waits there
     /// (`ai_base_building::forget_failed_site`).
-    pub(crate) fn move_to_end(&mut self, index: usize) {
+    pub fn move_to_end(&mut self, index: usize) {
         if index < self.nodes.len() {
             let node = self.nodes.remove(index);
             self.nodes.push(node);
@@ -310,7 +310,7 @@ impl BasePlanState {
     /// VERA improvement: the unbuilt nodes of the types `wanted` admits whose
     /// sites failed `tries` times or more start counting again, so VERA AI's
     /// commander gives them another try (docs/en/vera-ai.md).
-    pub(crate) fn forgive_failed_sites(&mut self, tries: i32, wanted: impl Fn(i32) -> bool) {
+    pub fn forgive_failed_sites(&mut self, tries: i32, wanted: impl Fn(i32) -> bool) {
         for node in &mut self.nodes {
             if !node.filled && node.retry_count >= tries && wanted(node.type_or_control) {
                 node.retry_count = 0;
@@ -321,7 +321,7 @@ impl BasePlanState {
     /// VERA improvement: node `from` moves to `to` (before it), the nodes
     /// between shifting up; VERA AI's commander moves a building it needs
     /// sooner ahead (docs/en/vera-ai.md). Nothing past the end.
-    pub(crate) fn move_ahead(&mut self, from: usize, to: usize) {
+    pub fn move_ahead(&mut self, from: usize, to: usize) {
         if to < from && from < self.nodes.len() {
             let node = self.nodes.remove(from);
             self.nodes.insert(to, node);
@@ -331,7 +331,7 @@ impl BasePlanState {
     /// `DynamicVector<BaseNodeClass>::FindIndex @ 0x0042F5E0`, then the
     /// ordered removal: the first node whose type and both cell words equal
     /// `copy`'s goes.
-    pub(crate) fn remove_equal(&mut self, copy: BasePlanNode) {
+    pub fn remove_equal(&mut self, copy: BasePlanNode) {
         if let Some(index) = self.nodes.iter().position(|node| {
             node.type_or_control == copy.type_or_control && node.packed_cell == copy.packed_cell
         }) {
@@ -340,7 +340,7 @@ impl BasePlanState {
     }
 }
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use std::hash::Hasher;
 

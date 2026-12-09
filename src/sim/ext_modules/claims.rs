@@ -19,6 +19,13 @@
 //! (`Simulation::disable_ext_module`); the native AI takes the domain back
 //! at its next entry.
 //!
+//! Bot seats (RFC 0001 6j): a house a bot module plays records its seat
+//! (`HouseClaim::bot_seat`), so this store is the one owner of which house
+//! each bot plays ([`DomainClaims::bot_house`]). The bot holds its bits in
+//! `by_bot`; only that bot may claim on the house, and it claims on no other
+//! house. [`seat_bot_houses`] gives each bot its house's four bits once the
+//! launch houses exist. A bot that stops keeps them (`disable_ext_module`).
+//!
 //! "Mod AI" seats: the launch session marks computer seats
 //! (`SkirmishLaunchSession::mod_ai_slots`). Once the launch houses exist
 //! (`initialize_skirmish_launch_houses`, which runs after
@@ -131,14 +138,31 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::Simulation;
 
 /// One house's claimed bits, by owner.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct HouseClaim {
     /// Bits the mod module holds; [`SEAT_SIGHT`] beside them.
     by_mod: u8,
     /// Bits the map module holds.
     by_map: u8,
+    /// Bits the bot module of [`Self::bot_seat`] holds (RFC 0001 6j).
+    #[serde(default)]
+    by_bot: u8,
+    /// The bot seat (`raw_slot_index` + 1) that plays this house; 0 for a
+    /// house no bot plays.
+    #[serde(default)]
+    bot_seat: u8,
+}
+
+/// A house no bot plays hashes as before bots existed.
+impl std::hash::Hash for HouseClaim {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.by_mod.hash(state);
+        self.by_map.hash(state);
+        if self.bot_seat != 0 {
+            self.by_bot.hash(state);
+            self.bot_seat.hash(state);
+        }
+    }
 }
 
 /// Kept in `by_mod` above the `Domain` bits: a module has claimed this house
@@ -152,6 +176,22 @@ impl HouseClaim {
         match source {
             ModuleSource::Mod => self.by_mod & DOMAIN_ALL as u8,
             ModuleSource::Map => self.by_map,
+            ModuleSource::Bot(seat) if self.is_bot(seat) => self.by_bot,
+            ModuleSource::Bot(_) => 0,
+        }
+    }
+
+    /// Whether the bot of seat `seat` plays this house.
+    const fn is_bot(self, seat: u8) -> bool {
+        self.bot_seat != 0 && self.bot_seat - 1 == seat
+    }
+
+    /// Whether `source` may claim here: a bot only on its own house, and
+    /// the mod's and the map's modules on no bot's house (RFC 0001 6j).
+    const fn admits(self, source: ModuleSource) -> bool {
+        match source {
+            ModuleSource::Bot(seat) => self.is_bot(seat),
+            _ => self.bot_seat == 0,
         }
     }
 
@@ -163,6 +203,7 @@ impl HouseClaim {
         match source {
             ModuleSource::Mod => self.by_mod = (self.by_mod & SEAT_SIGHT) | bits,
             ModuleSource::Map => self.by_map = bits,
+            ModuleSource::Bot(_) => self.by_bot = bits,
         }
         if self.mask() != 0 {
             self.by_mod &= !SEAT_SIGHT;
@@ -173,19 +214,19 @@ impl HouseClaim {
 
     /// Every claimed `Domain` bit.
     const fn mask(self) -> u8 {
-        (self.by_mod | self.by_map) & DOMAIN_ALL as u8
+        (self.by_mod | self.by_map | self.by_bot) & DOMAIN_ALL as u8
     }
 
-    /// Whether the house is a seat: claimed now or before.
+    /// Whether the house is a seat: claimed now or before, or a bot's.
     const fn seat(self) -> bool {
-        self.mask() != 0 || self.by_mod & SEAT_SIGHT != 0
+        self.mask() != 0 || self.by_mod & SEAT_SIGHT != 0 || self.bot_seat != 0
     }
 }
 
 /// The claim store (module docs). A house never claimed has no entry; one
 /// whose claims were all released keeps an entry with [`SEAT_SIGHT`] alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DomainClaims {
+pub struct DomainClaims {
     /// By house array index.
     houses: BTreeMap<u32, HouseClaim>,
 }
@@ -196,7 +237,7 @@ impl DomainClaims {
     }
 
     /// House `index`'s `ControlDomains`: every claimed bit, whoever holds it.
-    pub(crate) fn mask(&self, index: usize) -> i64 {
+    pub fn mask(&self, index: usize) -> i64 {
         u32::try_from(index)
             .ok()
             .and_then(|index| self.houses.get(&index))
@@ -213,13 +254,15 @@ impl DomainClaims {
     }
 
     /// `source` holds exactly `bits` (within `DOMAIN_ALL`) on house `index`;
-    /// `Refused`, changing nothing, when the other source holds one of them.
+    /// `Refused`, changing nothing, when another source holds one of them,
+    /// or when the house is a bot's and `source` is not that bot, or
+    /// `source` is a bot and the house is not its own (RFC 0001 6j).
     fn write(&mut self, index: u32, source: ModuleSource, bits: u8) -> Status {
         let mut claim = self.houses.get(&index).copied().unwrap_or_default();
-        let other = match source {
-            ModuleSource::Mod => claim.of(ModuleSource::Map),
-            ModuleSource::Map => claim.of(ModuleSource::Mod),
-        };
+        if !claim.admits(source) {
+            return Status::Refused;
+        }
+        let other = claim.mask() & !claim.of(source);
         if bits & other != 0 {
             return Status::Refused;
         }
@@ -230,9 +273,43 @@ impl DomainClaims {
         Status::Ok
     }
 
+    /// The house the bot of seat `seat` plays, by array index (RFC 0001 6j).
+    pub fn bot_house(&self, seat: u8) -> Option<usize> {
+        self.houses
+            .iter()
+            .find(|(_, claim)| claim.is_bot(seat))
+            .map(|(&index, _)| index as usize)
+    }
+
+    /// Whether a bot plays house `index`.
+    pub(crate) fn is_bot_house(&self, index: usize) -> bool {
+        u32::try_from(index)
+            .ok()
+            .and_then(|index| self.houses.get(&index))
+            .is_some_and(|claim| claim.bot_seat != 0)
+    }
+
+    /// Makes house `index` the bot of seat `seat`'s, with every domain its
+    /// own; `false`, changing nothing, when another source claims there or
+    /// another bot plays it.
+    fn seat_bot(&mut self, index: u32, seat: u8) -> bool {
+        let mut claim = self.houses.get(&index).copied().unwrap_or_default();
+        if claim.mask() != 0 || claim.bot_seat != 0 || seat == u8::MAX {
+            return false;
+        }
+        claim.bot_seat = seat + 1;
+        claim.set(ModuleSource::Bot(seat), DOMAIN_ALL as u8);
+        self.houses.insert(index, claim);
+        true
+    }
+
     /// Releases every bit `source` holds; the seats stay seats.
     pub(crate) fn release(&mut self, source: ModuleSource) {
-        for claim in self.houses.values_mut() {
+        for claim in self
+            .houses
+            .values_mut()
+            .filter(|claim| claim.admits(source))
+        {
             claim.set(source, 0);
         }
     }
@@ -246,13 +323,16 @@ impl DomainClaims {
             .map(|(&index, _)| index as usize)
     }
 
-    /// The store as checksum bytes, in house order.
+    /// The store as checksum bytes, in house order; a bot's house adds its
+    /// bits and seat, so one without bots reads as before.
     pub(crate) fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
         self.houses.iter().flat_map(|(index, claim)| {
+            let bot = (claim.bot_seat != 0).then_some([claim.by_bot, claim.bot_seat]);
             index
                 .to_le_bytes()
                 .into_iter()
                 .chain([claim.by_mod, claim.by_map])
+                .chain(bot.into_iter().flatten())
         })
     }
 }
@@ -269,8 +349,8 @@ impl Simulation {
     /// Whether a module claimed `domain` (a `Domain` bit, e.g.
     /// `vera20k_wasm_ext::DOMAIN_PRODUCTION`) of house `house`, so the native
     /// AI yields that decision (module docs).
-    #[cfg(test)]
-    pub(crate) fn module_claims(&self, house: InternedId, domain: i64) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn module_claims(&self, house: InternedId, domain: i64) -> bool {
         module_claims(&self.houses, &self.ext_modules, house, domain)
     }
 }
@@ -298,6 +378,7 @@ pub(crate) fn module_claims(
 fn write_claim(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -316,6 +397,7 @@ fn write_claim(
         crate::sim::mcv_deploy::yield_base_hunts(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             terrain,
@@ -329,10 +411,11 @@ fn write_claim(
 
 /// The mod module claims `bits` of house `name`, as its `ControlDomains`
 /// write does.
-#[cfg(test)]
-pub(crate) fn claim_for_test(
+#[cfg(any(test, feature = "test-support"))]
+pub fn claim_for_test(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &mut Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -347,6 +430,7 @@ pub(crate) fn claim_for_test(
     let status = write_claim(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -403,6 +487,47 @@ pub fn seat_mod_ai_houses(
         ext_modules.keep_log(notice);
     }
     sync_module_seats(houses_owner, &ext_modules.claims);
+}
+
+/// Bot seats (module docs): each (seat, house name) pair's house becomes
+/// that seat's bot's, with every domain claimed. The loader installs a
+/// launch's bots before the houses exist and refuses the match when one
+/// cannot load, so each seat finds its module here. A seat that still
+/// cannot be given is logged and returned, for the caller to tell the
+/// players; its bot then plays no house (`SeatHouse` reads 0).
+pub fn seat_bot_houses(
+    interner: &StringInterner,
+    houses_owner: &mut Houses,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    seats: &[(u8, String)],
+) -> Vec<String> {
+    let mut notices = Vec::new();
+    if seats.is_empty() {
+        return notices;
+    }
+    for (seat, name) in seats {
+        let number = u16::from(*seat) + 1;
+        let loaded = ext_modules
+            .slots
+            .iter()
+            .any(|slot| slot.source == ModuleSource::Bot(*seat));
+        let index = interner
+            .get(name)
+            .filter(|id| houses_owner.get(id).is_some_and(|house| !house.is_human()))
+            .and_then(|id| houses_owner.index_of(id))
+            .and_then(|index| u32::try_from(index).ok());
+        let notice = match index {
+            _ if !loaded => format!("bot seat {number}: its bot module was not loaded"),
+            None => format!("bot seat {number}: no computer house {name}"),
+            Some(index) if ext_modules.claims.seat_bot(index, *seat) => continue,
+            Some(_) => format!("bot seat {number}: {name} is already claimed"),
+        };
+        log::warn!(target: "ext_module", "{notice}");
+        ext_modules.keep_log(notice.clone());
+        notices.push(notice);
+    }
+    sync_module_seats(houses_owner, &ext_modules.claims);
+    notices
 }
 
 /// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
@@ -523,6 +648,7 @@ impl Host<'_, '_> {
         let status = write_claim(
             &self.sim.substrate.occupancy,
             &mut self.sim.substrate.entities,
+            &self.sim.substrate.miners,
             &self.sim.interner,
             &self.sim.houses,
             self.sim.map.resolved_terrain.as_ref(),

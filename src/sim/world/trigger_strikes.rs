@@ -43,7 +43,7 @@ use crate::util::native_x87::NativeF64Bits;
 /// Fire's return is ignored; failed Bullet construction returns false.
 /// Missing safe prerequisites return false instead of native unchecked
 /// dereferences. All flight/RNG/damage/timer/cleanup use combat owners.
-pub(crate) fn trigger_chemical_strike(
+pub fn trigger_chemical_strike(
     playfield_bounds: Option<PlayfieldBounds>,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,

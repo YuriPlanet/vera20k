@@ -171,6 +171,7 @@ fn ground_transport_deploy_event_and_empty_unload_match_native_state_and_rng() {
         mission_host_promote(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),

@@ -279,7 +279,7 @@ pub(crate) fn compute_retail_multiplayer_checksum(
 /// [`TriggerRuntime::fold_match_checksum`](crate::sim::trigger_runtime::TriggerRuntime::fold_match_checksum).
 /// A world without Houses, Technos, triggers or set variables folds
 /// nothing more.
-pub(crate) fn compute_multiplayer_frame_checksum(
+pub fn compute_multiplayer_frame_checksum(
     logic: &LogicVector,
     display: &DisplayLayers,
     entities: &EntityStore,
@@ -413,7 +413,7 @@ fn fold_checksum_objects(
             &particles,
         )?);
     }
-    for &stable_id in logic.as_slice() {
+    for stable_id in logic.iter() {
         checksum.fold_object(checksum_object(
             logic,
             entities,

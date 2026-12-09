@@ -30,14 +30,14 @@ impl InfantryEntryClass {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct InfantryEntryArgs {
-    pub(crate) direction: i32,
-    pub(crate) height: i32,
-    pub(crate) previous_cell: Option<Cell>,
+pub struct InfantryEntryArgs {
+    pub direction: i32,
+    pub height: i32,
+    pub previous_cell: Option<Cell>,
 }
 
 impl InfantryEntryArgs {
-    pub(crate) const REPAIR: Self = Self {
+    pub const REPAIR: Self = Self {
         direction: -1,
         height: -1,
         previous_cell: None,
@@ -50,7 +50,7 @@ impl InfantryEntryArgs {
 /// therefore seed the same class result without changing any simulation state.
 /// Original48-call comparison: tools/spatial_oracle/foot_locomotor_entry.*.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EntryQueryMode {
+pub enum EntryQueryMode {
     SkipLocomotor,
     CheckLocomotor,
 }

@@ -567,6 +567,7 @@ async fn lobby_create_room(
     password: Option<String>,
     ranked: Option<bool>,
     tournament: Option<u32>,
+    quick_match: Option<bool>,
 ) -> Result<LobbyEventsPayload, String> {
     lobby
         .create_room(
@@ -576,6 +577,7 @@ async fn lobby_create_room(
             password.as_deref().unwrap_or(""),
             ranked.unwrap_or(true),
             tournament.unwrap_or(0),
+            quick_match.unwrap_or(false),
         )
         .await
 }
@@ -693,6 +695,8 @@ async fn lobby_launch_online_match(
     game_started: Value,
     host_options: Value,
     map_path: Option<String>,
+    back_to_room: Option<bool>,
+    tournament: Option<i32>,
 ) -> Result<LaunchResponse, String> {
     lobby
         .launch_online_match(
@@ -704,6 +708,8 @@ async fn lobby_launch_online_match(
             &game_started,
             &host_options,
             map_path.as_deref(),
+            back_to_room,
+            tournament,
         )
         .await
 }
@@ -722,6 +728,8 @@ async fn lobby_resume_online_match(
     host_options: Value,
     pings: Vec<u32>,
     map_path: Option<String>,
+    back_to_room: Option<bool>,
+    tournament: Option<i32>,
 ) -> Result<LaunchResponse, String> {
     lobby
         .resume_online_match(
@@ -735,6 +743,8 @@ async fn lobby_resume_online_match(
             &host_options,
             &pings,
             map_path.as_deref(),
+            back_to_room,
+            tournament,
         )
         .await
 }

@@ -295,11 +295,11 @@ impl HouseAiProduction {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn mode(&self) -> i32 {
+    pub const fn mode(&self) -> i32 {
         self.mode
     }
 
-    pub(crate) const fn building_choice(&self) -> i32 {
+    pub const fn building_choice(&self) -> i32 {
         self.building_choice
     }
 

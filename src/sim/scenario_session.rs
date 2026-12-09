@@ -1138,7 +1138,7 @@ pub(crate) enum NativePlayerIdentity {
 /// Process-local House identity, shared-House sender and observer presentation.
 /// The session owns these fields and excludes them from the shared hash.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct LocalViewIdentity {
+pub struct LocalViewIdentity {
     /// Native A83D4C: this process's current HouseClass identity. Campaign
     /// Basic.Player and multiplayer participant index0 choose it at creation;
     /// 67F802/67F9F3 save/load the pointer and 67FA0E swizzles it. It is not
@@ -1148,7 +1148,7 @@ pub(crate) struct LocalViewIdentity {
     /// This process's own sender while players share Houses; `None`
     /// otherwise, when its sender is its current House's index. Local
     /// identity, like `current_house`.
-    pub(crate) shared_house_source: Option<i8>,
+    pub shared_house_source: Option<i8>,
     /// VERA watching (docs/en/Networking.md "Watching"): this process watches
     /// the match and sends no command records, so no record's sender is its
     /// own, not even the followed player's. Local identity, like
@@ -1606,7 +1606,7 @@ impl ScenarioSession {
             || (self.multiplayer_mode_class.is_none()
                 && !self.rule_policy.bootstrap().uses_multiplayer_rules())
     }
-    pub(crate) const fn local_view_identity(&self) -> &LocalViewIdentity {
+    pub const fn local_view_identity(&self) -> &LocalViewIdentity {
         &self.view
     }
 
@@ -1626,7 +1626,7 @@ impl ScenarioSession {
         self.install_admission(mode, class, mode.stock_rule_policy(class));
     }
 
-    pub(crate) fn install_admission(
+    pub fn install_admission(
         &mut self,
         mode: ScenarioGameMode,
         class: Option<crate::skirmish_modes::MpModeClass>,
@@ -1649,7 +1649,7 @@ impl ScenarioSession {
         }
     }
 
-    pub(crate) fn has_stock_rule_policy(&self) -> bool {
+    pub fn has_stock_rule_policy(&self) -> bool {
         // Both generations of the Brutal commander can play a stock session.
         self.rule_policy
             == self
@@ -1704,7 +1704,7 @@ impl ScenarioSession {
             .wrapping_mul(rate)
     }
 
-    pub(crate) fn configure_sequenced_clock(&mut self, frames_per_second: u16) {
+    pub fn configure_sequenced_clock(&mut self, frames_per_second: u16) {
         let ahead = self.network_max_ahead_frames.expect("installed timing") as u16;
         let timing = self
             .network_command_timing
@@ -1722,7 +1722,7 @@ impl ScenarioSession {
         );
     }
 
-    pub(crate) fn install_shared_house_sources(
+    pub fn install_shared_house_sources(
         &mut self,
         source_houses: Vec<u8>,
         local_source: Option<i8>,
@@ -2025,7 +2025,7 @@ impl ScenarioSession {
     /// The lowest defined waypoint ([`Self::waypoint_is_valid`]) on `cell`,
     /// from an index of the waypoint table built on first use, so a read
     /// costs one lookup however many waypoint slots there are.
-    pub(crate) fn waypoint_at(&self, cell: (i16, i16)) -> Option<u32> {
+    pub fn waypoint_at(&self, cell: (i16, i16)) -> Option<u32> {
         self.waypoint_cells
             .get_or_init(|| {
                 let mut cells = BTreeMap::new();
@@ -2052,7 +2052,7 @@ impl ScenarioSession {
 
     /// Scenario IsWaypointValid68BD80: a bounded slot whose packed pair is
     /// different from the initialized empty cell B05458=(0,0).
-    pub(crate) fn waypoint_is_valid(&self, index: i32) -> bool {
+    pub fn waypoint_is_valid(&self, index: i32) -> bool {
         crate::map::waypoints::waypoint_is_defined(index, |index| {
             self.waypoints.get(&index).copied()
         })
@@ -2136,7 +2136,7 @@ impl ScenarioSession {
         self.input_locked = locked;
     }
 
-    pub(crate) fn chrono_screen(
+    pub fn chrono_screen(
         &self,
     ) -> &crate::sim::superweapon::chrono_screen::ChronoScreenState {
         &self.chrono_screen
@@ -2181,7 +2181,7 @@ impl ScenarioSession {
         self.started = false;
     }
 
-    pub(super) fn initialize_campaign_startup(
+    pub fn initialize_campaign_startup(
         &mut self,
         difficulty: i32,
         mission_counter: i32,
@@ -2270,7 +2270,7 @@ impl ScenarioSession {
         self.view.current_house
     }
 
-    pub(crate) const fn outcome_request(
+    pub const fn outcome_request(
         &self,
     ) -> Option<crate::sim::house_state::HouseOutcomeKind> {
         use crate::sim::house_state::HouseOutcomeKind;
@@ -2334,7 +2334,7 @@ impl ScenarioSession {
         // observer_houses, like current_house, selects process-local presentation
         // and accepted outcome, and skips the observer's terminal score draw
         // (every peer holds the same node data, and the RNG state is hashed).
-        // VERA's network_ai_alone also asks it of every House for the shared
+        // VERA's only_ai_play also asks it of every House for the shared
         // MPlayer_Defeated and Computer_Paranoid decisions; every peer holds
         // the same list, built from the room's roster.
         // It is saved and reference-validated, not shared CRC input.
@@ -2590,7 +2590,7 @@ impl ScenarioSession {
     }
 
     /// Execute87@6DDBD5 and6E0290: no clamp or truth normalization.
-    pub(crate) fn set_ice_growth(&mut self, value: i32) {
+    pub fn set_ice_growth(&mut self, value: i32) {
         self.ice_growth = value as u8;
     }
 

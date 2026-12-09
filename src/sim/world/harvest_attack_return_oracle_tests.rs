@@ -347,7 +347,7 @@ impl Replay {
             assert_eq!(contact, native[field], "{context}: {field}");
         }
         compare_state(s, &json!({"input": input, "state": native}), context);
-        if let Some(miner) = e.miner() {
+        if let Some(miner) = s.sim.miner_of(e) {
             assert_eq!(
                 u8::from(miner.unload_active()),
                 int(&native["unloading"]) as u8,
@@ -413,6 +413,7 @@ impl Replay {
             "promote" => mission_host_promote(
                 &s.sim.substrate.occupancy,
                 &mut s.sim.substrate.entities,
+            &s.sim.substrate.miners,
                 &s.sim.interner,
                 &s.sim.houses,
                 s.sim.map.resolved_terrain.as_ref(),
@@ -425,6 +426,7 @@ impl Replay {
                 u8::from(mission_ready_to_commence(
                     &s.sim.substrate.occupancy,
                     &s.sim.substrate.entities,
+                    &s.sim.substrate.miners,
                     &s.sim.interner,
                     &s.sim.houses,
                     s.sim.map.resolved_terrain.as_ref(),

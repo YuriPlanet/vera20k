@@ -18,28 +18,32 @@ pub(crate) mod phobos_settings;
 pub(crate) mod profile_file;
 mod resource_load;
 pub(crate) mod rules_profile;
-mod save_migration;
+pub(crate) mod save_migration {
+    pub(crate) use crate::sim::snapshot::repository::SaveMigrationError;
+}
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) mod startup_backend;
 pub(crate) mod wol_profile;
+pub(crate) use crate::sim::snapshot::repository::{SaveEntry, SaveRepository, SaveWriteError};
+#[cfg(any(feature = "dev-overlays", test))]
+pub(crate) use crate::sim::snapshot::repository::SaveWriteStage;
 pub(crate) use resource_load::{PreparedSavedGame, SavedGamePreparationView};
 
-#[cfg(any(feature = "dev-overlays", test))]
+#[cfg(test)]
 use crate::util::time::SystemTime;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
+#[cfg(test)]
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+#[cfg(test)]
 use crate::rules::ruleset::RuleSet;
-use crate::sim::snapshot::{
-    GameSnapshot, GameSnapshotHeader, SnapshotError, SnapshotMapRestoreOutput, SnapshotRestoreError,
-};
+#[cfg(test)]
+use crate::sim::snapshot::{GameSnapshot, GameSnapshotHeader};
+use crate::sim::snapshot::{SnapshotError, SnapshotMapRestoreOutput, SnapshotRestoreError};
 use crate::sim::world::Simulation;
 use crate::sim::snapshot::storage as save_storage;
-
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-const DEFAULT_SAVES_DIRECTORY: &str = "saves";
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-const DEFAULT_SAVES_DIRECTORY: &str = "/saves";
 
 /// Process-lifetime save-game state owned by the app persistence domain.
 pub(crate) struct PersistenceState {
@@ -97,13 +101,13 @@ impl PersistenceState {
     /// A one-shot production capture uses its own new directory, so the
     /// ordinary save command cannot replace a player's existing saves.
     pub(crate) fn isolate_capture_saves(&mut self, directory: &Path) -> std::io::Result<()> {
-        if self.repository.directory == directory {
+        if self.repository.directory() == directory {
             return Ok(());
         }
         std::fs::create_dir(directory)?;
         // A capture keeps the player's chosen storage form, as it keeps the
         // rest of the retained profile.
-        self.repository = SaveRepository::at(directory).with_storage(self.repository.storage);
+        self.repository = SaveRepository::at(directory).with_storage(self.repository.storage());
         Ok(())
     }
 }
@@ -155,6 +159,20 @@ impl From<SnapshotRestoreError> for PreparedLoadError {
         match error {
             SnapshotRestoreError::Factory(source) => Self::FactoryState(source),
             other => Self::Restore(other),
+        }
+    }
+}
+
+impl From<crate::sim::snapshot::player_restore::PlayerSavePrepareError> for PreparedLoadError {
+    fn from(error: crate::sim::snapshot::player_restore::PlayerSavePrepareError) -> Self {
+        use crate::sim::snapshot::player_restore::PlayerSavePrepareError;
+        match error {
+            PlayerSavePrepareError::Snapshot(source) => Self::Snapshot(source),
+            PlayerSavePrepareError::Restore(source) => Self::Restore(source),
+            PlayerSavePrepareError::FactoryState(source) => Self::FactoryState(source),
+            PlayerSavePrepareError::Resources(message) => Self::Resources(message),
+            PlayerSavePrepareError::Rules(source) => Self::Rules(source),
+            PlayerSavePrepareError::Terrain(source) => Self::Terrain(source),
         }
     }
 }
@@ -268,9 +286,10 @@ impl PreparedLoad {
         )
     }
 
-    /// One world restore for production resource loads and headless fixtures.
+    /// One world restore for headless fixtures.
     /// The caller supplies the incoming bound resources and only lends the
     /// current process RNG owners; no fresh scenario construction is replayed.
+    #[cfg(test)]
     fn prepare_snapshot(
         mut snapshot: GameSnapshot,
         process: crate::sim::world::SnapshotProcessState<'_>,
@@ -328,21 +347,17 @@ impl PreparedLoad {
     /// Publish prepared dummy fields onto the retained process identity. Both
     /// fixture and production commits pass through this single world handoff.
     fn into_committed(
-        mut self,
+        self,
         live_dummy: crate::map::resolved_terrain::SharedCellDummy,
         process_main: &crate::sim::rng::MainRng,
     ) -> (Simulation, CommittedLoadPresentation) {
-        live_dummy.adopt_prepared_load_state(&self.simulation.effective_shared_cell_dummy());
-        self.simulation.bind_shared_cell_dummy(live_dummy);
-        self.simulation.install_fresh_process_main(process_main);
-        // Original successful LoadGame67E6C4 publishes A8ED5C=1 after the
-        // fallible content/read tail. Failed preparation never changes it.
-        self.simulation.publish_scenario_started();
-        // A loaded match draws its turns as a new match does
-        // (`world::turn_streams`): a save does not carry the switch.
-        self.simulation.separate_turn_streams(true);
-        (
+        let simulation = crate::sim::snapshot::player_restore::commit_restored_simulation(
             self.simulation,
+            live_dummy,
+            process_main,
+        );
+        (
+            simulation,
             CommittedLoadPresentation {
                 occupied_overlays: self.map_restore.occupied_overlays,
                 sinking_waterlines: self.sinking_waterlines,
@@ -367,424 +382,6 @@ impl PreparedLoad {
         runtime.replace_simulation(simulation);
         presentation
     }
-}
-
-/// One valid row in the save-game list.
-pub(crate) struct SaveEntry {
-    pub(crate) path: PathBuf,
-    pub(crate) header: GameSnapshotHeader,
-}
-
-/// Filesystem stage that failed while writing a named save. Only the
-/// `dev-overlays` save log reads it.
-#[cfg(any(feature = "dev-overlays", test))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SaveWriteStage {
-    CreateDirectory,
-    WriteFile,
-}
-
-/// Save write failure retaining the old caller-visible stage distinction.
-#[derive(Debug)]
-pub(crate) struct SaveWriteError {
-    #[cfg(any(feature = "dev-overlays", test))]
-    stage: SaveWriteStage,
-    source: std::io::Error,
-}
-
-impl SaveWriteError {
-    fn write_file(source: std::io::Error) -> Self {
-        Self {
-            #[cfg(any(feature = "dev-overlays", test))]
-            stage: SaveWriteStage::WriteFile,
-            source,
-        }
-    }
-
-    #[cfg(any(feature = "dev-overlays", test))]
-    pub(crate) fn stage(&self) -> SaveWriteStage {
-        self.stage
-    }
-}
-
-impl std::fmt::Display for SaveWriteError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.source.fmt(formatter)
-    }
-}
-
-impl std::error::Error for SaveWriteError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
-    }
-}
-
-/// Concrete owner of the save directory and every operation performed in it.
-pub(crate) struct SaveRepository {
-    directory: PathBuf,
-    storage: save_storage::StorageMode,
-}
-
-impl SaveRepository {
-    fn new() -> Self {
-        Self {
-            directory: PathBuf::from(DEFAULT_SAVES_DIRECTORY),
-            storage: save_storage::StorageMode::Plain,
-        }
-    }
-
-    pub(crate) fn at(directory: impl Into<PathBuf>) -> Self {
-        Self {
-            directory: directory.into(),
-            storage: save_storage::StorageMode::Plain,
-        }
-    }
-
-    /// Choose how newly written saves are stored. Plain is the original
-    /// byte-for-byte form; Zlib keeps the header clear and compresses the body.
-    pub(crate) fn with_storage(mut self, storage: save_storage::StorageMode) -> Self {
-        self.storage = storage;
-        self
-    }
-
-    #[cfg(any(feature = "dev-overlays", test))]
-    pub(crate) fn directory(&self) -> &Path {
-        &self.directory
-    }
-
-    /// Read a save as the bincode stream the loader expects, decoding a
-    /// compressed body when present. Plain and older saves pass through.
-    pub(crate) fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-        let bytes = crate::util::file_system::read(path)?;
-        save_storage::decode(&bytes).map_err(|error| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error)
-        })
-    }
-
-    /// Encode bytes for the configured storage form before they reach disk.
-    fn stored(&self, bytes: &[u8]) -> Result<Vec<u8>, SaveWriteError> {
-        save_storage::encode(bytes, self.storage)
-            .map_err(|error| SaveWriteError::write_file(std::io::Error::other(error)))
-    }
-
-    /// A slot's display description is stored verbatim. Only its generated
-    /// filename trims whitespace, replaces reserved characters and caps length.
-    fn filename_part(description: &str) -> Option<String> {
-        let trimmed = description.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        Some(
-            trimmed
-                .chars()
-                .take(64)
-                .map(|ch| match ch {
-                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-                    ch if ch.is_control() => '_',
-                    ch => ch,
-                })
-                .collect(),
-        )
-    }
-
-    /// Shared destination policy for ordinary saves and converted saves.
-    fn write_player_slot(
-        &self,
-        overwrite: Option<&Path>,
-        filename_part: Option<&str>,
-        tick: u64,
-        timestamp: u64,
-        bytes: &[u8],
-    ) -> Result<PathBuf, SaveWriteError> {
-        if let Some(path) = overwrite {
-            self.overwrite_existing(path, bytes)?;
-            return Ok(path.to_owned());
-        }
-        let filename = match filename_part {
-            Some(name) => format!("save_{name}_tick{tick}_{timestamp}.bin"),
-            None => format!("save_tick{tick}_{timestamp}.bin"),
-        };
-        self.write_named(&filename, bytes)
-    }
-
-    pub(crate) fn write_named(
-        &self,
-        file_name: &str,
-        bytes: &[u8],
-    ) -> Result<PathBuf, SaveWriteError> {
-        crate::util::file_system::create_dir_all(&self.directory).map_err(|source| {
-            SaveWriteError {
-                #[cfg(any(feature = "dev-overlays", test))]
-                stage: SaveWriteStage::CreateDirectory,
-                source,
-            }
-        })?;
-        let path = self.directory.join(file_name);
-        crate::util::file_system::write_new(&path, &self.stored(bytes)?)
-            .map_err(SaveWriteError::write_file)?;
-        Ok(path)
-    }
-
-    /// The autosave slot (`autosave::FILE_NAME`): created on the first
-    /// autosave, then replaced through [`Self::overwrite_existing`]'s staged
-    /// rename, so a failed write leaves the previous autosave.
-    pub(crate) fn write_autosave(&self, bytes: &[u8]) -> Result<PathBuf, SaveWriteError> {
-        let path = self.directory.join(autosave::FILE_NAME);
-        if crate::util::file_system::exists(&path) {
-            self.overwrite_existing(&path, bytes)?;
-            Ok(path)
-        } else {
-            self.write_named(autosave::FILE_NAME, bytes)
-        }
-    }
-
-    /// New saves may not silently replace a timestamp-name collision. Remove
-    /// only our newly created partial file if writing fails.
-    fn create_new_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveWriteError> {
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        {
-            crate::util::file_system::write_new(path, &self.stored(bytes)?)
-                .map_err(SaveWriteError::write_file)
-        }
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        {
-            use std::io::Write;
-            let stored = self.stored(bytes)?;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-                .map_err(SaveWriteError::write_file)?;
-            let result = file.write_all(&stored).and_then(|()| file.sync_all());
-            drop(file);
-            if let Err(source) = result {
-                let _ = crate::util::file_system::remove_file(path);
-                return Err(SaveWriteError::write_file(source));
-            }
-            Ok(())
-        }
-    }
-
-    /// Only an explicit existing repository row can be replaced. Stage the
-    /// complete snapshot beside it, then publish with same-directory rename;
-    /// failure leaves the previous save intact.
-    pub(crate) fn overwrite_existing(
-        &self,
-        path: &Path,
-        bytes: &[u8],
-    ) -> Result<(), SaveWriteError> {
-        if !self.contains_save_path(path) {
-            return Err(SaveWriteError::write_file(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "overwrite target is not a save in this repository",
-            )));
-        }
-        self.replace_file(path, bytes, GameSnapshotHeader::is_compatible)
-    }
-
-    fn replace_file(
-        &self,
-        path: &Path,
-        bytes: &[u8],
-        eligible: impl FnOnce(&GameSnapshotHeader) -> bool,
-    ) -> Result<(), SaveWriteError> {
-        // Re-read the selected row immediately before publishing. It may
-        // have changed while the dialog was open or the snapshot was staged.
-        let validate = || {
-            if eligible(&Self::file_header(path)?) {
-                Ok(())
-            } else {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "the selected save is no longer compatible",
-                ))
-            }
-        };
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        {
-            validate().map_err(SaveWriteError::write_file)?;
-            crate::util::file_system::write(path, &self.stored(bytes)?)
-                .map_err(SaveWriteError::write_file)
-        }
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        {
-            // A process-unique serial for staging file names.
-            static NEXT_STAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let directory = path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            let stage = loop {
-                let id = NEXT_STAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let stage = directory.join(format!(".save-{}-{id}.tmp", std::process::id()));
-                match self.create_new_file(&stage, bytes) {
-                    Ok(()) => break stage,
-                    Err(error) if error.source.kind() == std::io::ErrorKind::AlreadyExists => {
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                }
-            };
-            let result = validate().and_then(|()| std::fs::rename(&stage, path));
-            if result.is_err() {
-                let _ = crate::util::file_system::remove_file(&stage);
-            }
-            result.map_err(SaveWriteError::write_file)
-        }
-    }
-
-    /// The game's one retained initial save per mission. Native67CF13..67CF42
-    /// forwards the entire filename to StgCreateDocfile(CREATE), wherever it
-    /// points. VERA: the name is the mission's map name, which a mod, a map or
-    /// a saved game supplies, so only a logical name is written, under the save
-    /// root; a name that would leave it (a drive, a root, `..`) is refused.
-    /// Missing subdirectories fail, and an existing VERA automatic slot is replaced.
-    /// The Rust-format boundary preserves foreign/native SAV files rather than
-    /// replacing them with an incompatible snapshot. The attempt still consumes
-    /// the native latch; this does not claim native SAV compatibility.
-    /// User saves keep their separate create-new/explicit-overwrite policy.
-    pub(crate) fn write_initial_campaign(
-        &self,
-        filename: &str,
-        bytes: &[u8],
-    ) -> Result<PathBuf, SaveWriteError> {
-        let file = Path::new(filename);
-        if !crate::map::source::is_logical_name(filename)
-            || file.extension().and_then(|ext| ext.to_str()) != Some("sav")
-        {
-            return Err(SaveWriteError::write_file(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "initial campaign save must name a .sav file in the save folder",
-            )));
-        }
-        crate::util::file_system::create_dir_all(&self.directory).map_err(|source| {
-            SaveWriteError {
-                #[cfg(any(feature = "dev-overlays", test))]
-                stage: SaveWriteStage::CreateDirectory,
-                source,
-            }
-        })?;
-        let path = self.directory.join(file);
-        if crate::util::file_system::exists(&path) {
-            // SaveGame67CF42 can replace this mission's own older VERA slot.
-            self.replace_file(&path, bytes, |_| true)?;
-        } else {
-            self.create_new_file(&path, bytes)?;
-        }
-        Ok(path)
-    }
-
-    fn is_save_file(path: &Path) -> bool {
-        matches!(
-            path.extension().and_then(|ext| ext.to_str()),
-            Some("bin" | "sav")
-        )
-    }
-
-    fn contains_save_path(&self, path: &Path) -> bool {
-        path.parent() == Some(self.directory.as_path()) && Self::is_save_file(path)
-    }
-
-    pub(crate) fn delete(&self, path: &Path) -> std::io::Result<()> {
-        crate::util::file_system::remove_file(path)
-    }
-
-    pub(crate) fn exists(&self, path: &Path) -> bool {
-        crate::util::file_system::exists(&path)
-    }
-
-    /// Native5596A0 browser metadata with each file's write time. The shared
-    /// browser sorts these records with the established retail comparator after
-    /// adding New.
-    pub(crate) fn browser_entries(&self) -> Vec<(SaveEntry, u64)> {
-        self.readable_entries().collect()
-    }
-
-    /// Whether any save reads: the scan stops at the first one, like
-    /// `LoadOptionsClass__HasLoadableSave` `0x00559C20`. VERA-only: a save
-    /// another build wrote counts too, because Load lists it (marked, not
-    /// loadable) where gamemd hides it.
-    pub(crate) fn has_browser_entry(&self) -> bool {
-        self.readable_entries().next().is_some()
-    }
-
-    fn file_header(path: &Path) -> std::io::Result<GameSnapshotHeader> {
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let reader = std::fs::File::open(path)?;
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let reader = std::io::Cursor::new(crate::util::file_system::read_shared(path)?);
-        Self::read_browser_metadata(reader)
-    }
-
-    /// SaveInfo681840/559ED0 needs metadata, not the simulation body. Reuse
-    /// the one snapshot parser with a growing prefix: strings can exceed a
-    /// fixed page, but ordinary headers must not read a 200 MB saved world.
-    fn read_browser_metadata(
-        mut reader: impl std::io::Read,
-    ) -> std::io::Result<GameSnapshotHeader> {
-        use std::io::Read;
-        let mut prefix = Vec::new();
-        let mut next = 64;
-        loop {
-            let added = reader.by_ref().take(next).read_to_end(&mut prefix)?;
-            match GameSnapshot::read_metadata(&prefix) {
-                Ok(header) => return Ok(header),
-                Err(SnapshotError::DeserializeFailed(
-                    crate::util::save_codec::Error::UnexpectedEnd,
-                )) if added != 0 => next = prefix.len() as u64,
-                Err(error) => {
-                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error));
-                }
-            }
-        }
-    }
-
-    /// Saves whose header reads, with their file time, in directory order.
-    fn readable_entries(&self) -> impl Iterator<Item = (SaveEntry, u64)> + '_ {
-        crate::util::file_system::read_dir(&self.directory)
-            .into_iter()
-            .flatten()
-            .filter_map(|item| {
-                let item = item.ok()?;
-                let path = item.path();
-                if !Self::is_save_file(&path) {
-                    return None;
-                }
-                let metadata = item.metadata().ok()?;
-                if !metadata.is_file() {
-                    return None;
-                }
-                let header = Self::file_header(&path).ok()?;
-                let ticks = crate::map::rmg::saved_seeds::system_time_to_file_time(
-                    metadata.modified().ok()?,
-                );
-                Some((SaveEntry { path, header }, ticks))
-            })
-    }
-
-    /// Quickload policy: select the `.bin` file with the newest filesystem
-    /// modification time without reading or validating its snapshot header.
-    #[cfg(any(feature = "dev-overlays", test))]
-    pub(crate) fn quickload_path_by_modified_time(&self) -> Option<PathBuf> {
-        let directory = crate::util::file_system::read_dir(&self.directory).ok()?;
-        newest_modified_path(directory.filter_map(|item| {
-            let item = item.ok()?;
-            let path = item.path();
-            if !Self::is_save_file(&path) {
-                return None;
-            }
-            Some((path, item.metadata().ok()?.modified().ok()?))
-        }))
-    }
-}
-
-#[cfg(any(feature = "dev-overlays", test))]
-fn newest_modified_path(
-    candidates: impl Iterator<Item = (PathBuf, SystemTime)>,
-) -> Option<PathBuf> {
-    candidates
-        .max_by_key(|(_, modified)| *modified)
-        .map(|(path, _)| path)
 }
 
 #[cfg(all(test, tests_app))]

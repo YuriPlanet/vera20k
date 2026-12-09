@@ -148,7 +148,7 @@ pub fn foot_navigation_coordinate(
 
 /// The object's own coordinate ([`current_coordinate`]), altitude
 /// included.
-pub(crate) fn foot_current_coordinate(
+pub fn foot_current_coordinate(
     entities: &EntityStore,
     id: u64,
 ) -> Result<DriveCoord, String> {

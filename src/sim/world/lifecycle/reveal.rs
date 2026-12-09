@@ -309,7 +309,7 @@ impl Simulation {
     /// receiver authorities, as `board_passenger`'s recovery makes it in
     /// production.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn reveal_entity_with_context(
+    pub fn reveal_entity_with_context(
         &mut self,
         stable_id: u64,
         context: UninitContext<'_>,
@@ -351,7 +351,7 @@ impl Simulation {
     /// ObjectClass::Reveal: clear limbo for the attempt, commit coordinates,
     /// Mark(PUT), expose display, then append eligible LogicClass membership.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn try_reveal_entity(
+    pub fn try_reveal_entity(
         &mut self,
         stable_id: u64,
         request: RevealRequest,

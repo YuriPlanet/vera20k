@@ -94,8 +94,10 @@ struct AoEWallDamageHost<'borrow, 'prelude> {
 }
 
 impl WallDamageTransactionHost for AoEWallDamageHost<'_, '_> {
-    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
+    fn wall_buildings(&self) -> Option<&dyn crate::sim::sim_geo::WallBuildingConnect> {
         self.buildings
+            .as_ref()
+            .map(|b| b as &dyn crate::sim::sim_geo::WallBuildingConnect)
     }
 
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16)) {
@@ -359,7 +361,7 @@ fn air_impact_from_layer_z(
 
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CellTargetDetach {
+pub struct CellTargetDetach {
     pub listener_id: u64,
     pub restored: bool,
     pub cleared: bool,
@@ -382,13 +384,13 @@ pub(crate) struct AoEDamageResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AreaDamageReceiver {
+pub enum AreaDamageReceiver {
     Entity(EntityDamageEvent),
     Terrain(TerrainDamageEvent),
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct TerrainCollectionView<'a> {
+pub struct TerrainCollectionView<'a> {
     pub store: &'a crate::sim::terrain_object::TerrainObjectStore,
 }
 

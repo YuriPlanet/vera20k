@@ -24,7 +24,10 @@ pub struct RockerImpulse {
     pub has_loaded_voxel: bool,
 }
 
-pub fn apply_rocker_impulse(state: &mut Option<RockingState>, request: RockerImpulse) -> bool {
+pub fn apply_rocker_impulse(
+    state: &mut Option<Box<RockingState>>,
+    request: RockerImpulse,
+) -> bool {
     //70B290..70B2B7 is the same loaded-main-VXL predicate as6F9E10.
     if !request.has_loaded_voxel {
         return false;
@@ -130,7 +133,7 @@ pub fn apply_rocker_impulse(state: &mut Option<RockingState>, request: RockerImp
     if !request.no_dampen {
         forwards = X::mul(forwards, double(0x3fe0_0000_0000_0000));
     }
-    let state = state.get_or_insert_with(RockingState::default);
+    let state = state.get_or_insert_with(Box::default);
     state.vel_forwards = store(forwards);
     state.vel_sideways = store(X::neg(X::mul(sideways, load(scaled))));
     true

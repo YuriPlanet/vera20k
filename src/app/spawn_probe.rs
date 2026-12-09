@@ -62,6 +62,11 @@ pub(crate) struct ProbeReport {
     /// The campaign catalog (`[Battles]` of the BATTLEMD file the INI roots
     /// name), in list order.
     pub campaigns: Vec<ProbeCampaign>,
+    /// Official 2-player Yuri's Revenge maps from `missionsmd.pkt` admitted by
+    /// the default Skirmish mode, in catalog order (empty in classic RA2 mode
+    /// and on standalone client installs). Guaranteed present on every YR 1.001
+    /// installation; matches in-game `official_duel` on stock installs.
+    pub quick_match_maps: Vec<ProbeQuickMatchMap>,
     /// This build makes random-map files: `--generate-map` on the desktop,
     /// `generate_map()` in the browser (docs/en/spawn.md, "Random maps"). An
     /// older build's report lacks the field, and that build would start the
@@ -78,10 +83,29 @@ pub(crate) struct ProbeReport {
     /// This build reads a shared start in Cooperative too. An older build's
     /// report lacks the field, and that build refuses one there.
     pub cooperative_shared_starts: bool,
+    /// This build starts a launch whose every human watches two or more AI,
+    /// single-player or with `[Relay]` (docs/en/spawn.md, "Spectators"). An
+    /// older build's report lacks the field, and that build refuses a
+    /// single-player spectator.
+    pub spectators_alone: bool,
+    /// This build seats bot modules from `[HouseBots]` (docs/en/spawn.md,
+    /// "Bot seats"). An older build's report lacks the field, and that build
+    /// refuses the section.
+    pub house_bots: bool,
+    /// The bots in this installation's Bots folder, with the digests a
+    /// launch writes in `[HouseBotDigests]`.
+    pub bots: Vec<ProbeBot>,
     /// `--room`'s agreement (docs/en/spawn.md, "Online rooms"); absent
     /// without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room: Option<ProbeRoom>,
+}
+
+/// One bot file of the Bots folder (RFC 0001 6j).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ProbeBot {
+    pub file: String,
+    pub sha256: String,
 }
 
 /// What an in-game player of a room reports to the lobby, which a launcher's
@@ -178,10 +202,22 @@ pub(crate) struct ProbeMap {
     /// Logical name every participant shares (the file name).
     pub file: String,
     pub byte_length: usize,
+    /// Legacy INI `[Digest]` `1=` value (or `"No digest here mate. Nope."`),
+    /// which `map_metadata.digest` carries for in-game clients.
+    pub digest: String,
     /// SHA-256 of the physical map bytes. `ExpectedMapDigest`.
     pub source_sha256: String,
     /// Digest of the expanded map content the network agreement compares.
     pub effective_digest: String,
+}
+
+/// One official 2-player retail map eligible for Quick Match in catalog order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ProbeQuickMatchMap {
+    /// Bare logical retail map filename (e.g. `XMP29U2.MAP`).
+    pub file: String,
+    /// Localized display name from the catalog's PKT/CSF entries.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -235,6 +271,7 @@ pub(crate) fn spawn_map_identity(
         map: ProbeMap {
             file,
             byte_length,
+            digest: crate::app::scenario_catalog::network_map_digest(&loaded.ini),
             source_sha256: source_sha256.to_owned(),
             effective_digest: crate::map::source::effective_network_map_digest(
                 &loaded.ini,
@@ -324,8 +361,15 @@ pub(crate) fn load_process_sources(
     }
     .map_err(anyhow::Error::msg)
     .context("could not load the retail rules")?;
-    // Startup registers these before any match computes its agreement.
+    // Startup registers neutral archives and (in YR mode) loose .yro map packs
+    // before any match computes its agreement or resolves official retail maps.
     let _ = assets.register_neutral_archives();
+    if !crate::util::ra2_launch::enabled() {
+        let _ = crate::map::scenario_sources::register_loose_yro_archives(
+            &config.paths.ra2_dir,
+            &mut assets,
+        );
+    }
     process.return_from_loading(assets);
     Ok((process, startup_rules, projection))
 }
@@ -345,6 +389,16 @@ pub(crate) fn probe(
     room: Option<ProbeRoomInput<'_>>,
 ) -> Result<ProbeReport> {
     let root = &config.paths.ra2_dir;
+    // The installation's bots, with the digests a launch names them by
+    // (RFC 0001 6j).
+    crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
+    let bots = crate::bot_files::list()
+        .into_iter()
+        .map(|bot| ProbeBot {
+            file: bot.file,
+            sha256: bot.sha256,
+        })
+        .collect();
     let (mut process, mut startup_rules, projection) = load_process_sources(
         config,
         personal_rules,
@@ -364,7 +418,8 @@ pub(crate) fn probe(
         }
         Err(error) => return Err(error.into()),
     };
-    let default_mode = match crate::skirmish_modes::default_skirmish_mode(&modes) {
+    let default_skirmish_mode = crate::skirmish_modes::default_skirmish_mode(&modes);
+    let default_mode = match default_skirmish_mode {
         Some(mode) => mode.override_file.as_str(),
         None if assets.client_install().is_some() => "",
         None => anyhow::bail!("the selected mode catalog has no Skirmish game mode"),
@@ -438,6 +493,21 @@ pub(crate) fn probe(
         })
         .unwrap_or_default();
     let campaigns = campaign_catalog(root, &process, &sides, &csf)?;
+    let quick_match_maps = default_skirmish_mode
+        .map(|mode| {
+            crate::map::scenario_sources::official_duel_pkt_maps(
+                process.manager().expect("retail sources present"),
+                mode,
+                Some(&csf),
+            )
+            .into_iter()
+            .map(|(file, name)| {
+                let name = crate::app::scenario_catalog::network_map_title(&name, &file);
+                ProbeQuickMatchMap { file, name }
+            })
+            .collect()
+        })
+        .unwrap_or_default();
     // Last: the room's official rules replace the sources read above.
     let room = room
         .map(|input| room_agreement(config, &mut process, input))
@@ -453,10 +523,14 @@ pub(crate) fn probe(
         countries,
         colors,
         campaigns,
+        quick_match_maps,
         generate_map: true,
         max_offline_houses: crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8,
         shared_starts: true,
         cooperative_shared_starts: true,
+        spectators_alone: true,
+        house_bots: true,
+        bots,
         room,
     })
 }
@@ -801,18 +875,14 @@ pub(crate) fn run_desktop(
     // language file over retail strings.
     let profile = existing_profile(config.paths.settings_dir());
     init_probe_language(config.paths.settings_dir(), &profile, lang);
-    config.use_ra2_mode(profile.ra2_mode());
+    if let Some(room) = room.as_ref() {
+        config.force_ra2_mode(room.official_ruleset.is_ra2());
+    } else {
+        config.use_ra2_mode(profile.ra2_mode());
+    }
     let personal_rules = existing_personal_rules(&profile);
     let ares = ares.unwrap_or(profile.ares());
-    let map = map
-        .map(|path| {
-            ensure_file(path)?;
-            std::path::absolute(path)?
-                .to_str()
-                .map(str::to_owned)
-                .context("map path is not UTF-8")
-        })
-        .transpose()?;
+    let map = map.map(resolve_probe_map_arg).transpose()?;
     probe(
         &config,
         personal_rules,
@@ -829,13 +899,24 @@ pub(crate) fn run_desktop(
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn ensure_file(path: &Path) -> Result<()> {
-    anyhow::ensure!(
-        crate::util::file_system::is_file(path),
-        "map not found: {}",
-        path.display()
-    );
-    Ok(())
+fn resolve_probe_map_arg(path: &Path) -> Result<String> {
+    if crate::util::file_system::is_file(path) {
+        return std::path::absolute(path)?
+            .to_str()
+            .map(str::to_owned)
+            .context("map path is not UTF-8");
+    }
+    // A bare logical map name (e.g. a retail MIX map such as `XMP03T4.MAP`)
+    // resolves from the retail folder and MIX archives once assets open. Never
+    // fall back for `spawnmap.ini`, which is always a client-staged file.
+    if let Some(name) = path.to_str()
+        && !name.contains(['/', '\\'])
+        && !name.eq_ignore_ascii_case("spawnmap.ini")
+        && crate::map::source::is_logical_name(name)
+    {
+        return Ok(name.to_owned());
+    }
+    anyhow::bail!("map not found: {}", path.display());
 }
 
 /// Initialize the i18n catalog for a probe using an explicit `--lang` tag
@@ -1017,6 +1098,7 @@ mod tests {
             map: Some(ProbeMap {
                 file: "spawnmap.ini".into(),
                 byte_length: 3,
+                digest: "d".into(),
                 source_sha256: "s".into(),
                 effective_digest: "e".into(),
             }),
@@ -1041,10 +1123,20 @@ mod tests {
                     briefing: "Commander, ...".into(),
                 }],
             }],
+            quick_match_maps: vec![ProbeQuickMatchMap {
+                file: "XMP29U2.MAP".into(),
+                name: "Urban Rush (2)".into(),
+            }],
             generate_map: true,
             max_offline_houses: 120,
             shared_starts: true,
             cooperative_shared_starts: true,
+            spectators_alone: true,
+            house_bots: true,
+            bots: vec![ProbeBot {
+                file: "alpha.wasm".into(),
+                sha256: "0".repeat(64),
+            }],
             room: None,
         };
         let value = serde_json::to_value(&report).unwrap();
@@ -1053,6 +1145,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "bots",
                 "build_identity",
                 "campaigns",
                 "colors",
@@ -1060,12 +1153,15 @@ mod tests {
                 "countries",
                 "game_modes",
                 "generate_map",
+                "house_bots",
                 "map",
                 "max_offline_houses",
                 "max_start_waypoints",
+                "quick_match_maps",
                 "rules_digest",
                 "rules_parts",
                 "shared_starts",
+                "spectators_alone",
                 "version"
             ]
         );
@@ -1074,7 +1170,11 @@ mod tests {
         let map: Vec<_> = value["map"].as_object().unwrap().keys().cloned().collect();
         assert_eq!(
             map,
-            ["byte_length", "effective_digest", "file", "source_sha256"]
+            ["byte_length", "digest", "effective_digest", "file", "source_sha256"]
+        );
+        assert_eq!(
+            value["quick_match_maps"][0],
+            serde_json::json!({"file":"XMP29U2.MAP","name":"Urban Rush (2)"})
         );
         assert_eq!(
             value["countries"][0],
@@ -1096,6 +1196,12 @@ mod tests {
         assert_eq!(value["generate_map"], true);
         assert_eq!(value["shared_starts"], true);
         assert_eq!(value["cooperative_shared_starts"], true);
+        assert_eq!(value["spectators_alone"], true);
+        assert_eq!(value["house_bots"], true);
+        assert_eq!(
+            value["bots"][0],
+            serde_json::json!({"file":"alpha.wasm","sha256":"0".repeat(64)})
+        );
         // docs/en/spawn.md "Online rooms": a probe given `--room` adds what
         // its game reports to that room.
         let room = ProbeReport {
@@ -1248,5 +1354,92 @@ mod tests {
         assert_eq!(csf.get("Name:Americans"), Some("America"));
 
         println!("VERA20K_PROBE_LANG_CHILD=done");
+    }
+
+    #[test]
+    fn resolve_probe_map_arg_keeps_loose_files_and_bare_retail_names() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("probe-map-arg");
+        let file = dir.path().join("custom.map");
+        dir.write("custom.map", b"[Basic]\nName=Custom\n");
+        let resolved = resolve_probe_map_arg(&file).unwrap();
+        assert!(resolved.ends_with("custom.map"), "{resolved}");
+
+        assert_eq!(
+            resolve_probe_map_arg(Path::new("HECK.MAP")).unwrap(),
+            "HECK.MAP"
+        );
+        assert_eq!(
+            resolve_probe_map_arg(Path::new("TN02T2.MAP")).unwrap(),
+            "TN02T2.MAP"
+        );
+
+        let missing_dir_path = dir.path().join("missing.map");
+        let err = resolve_probe_map_arg(&missing_dir_path)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("map not found"), "{err}");
+
+        for bad in [
+            "../escape.map",
+            "sub/HECK.MAP",
+            "C:HECK.MAP",
+            "spawnmap.ini",
+            "SPAWNMAP.INI",
+            "",
+        ] {
+            assert!(
+                resolve_probe_map_arg(Path::new(bad)).is_err(),
+                "expected refusal for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spawn_map_identity_reports_legacy_digest_for_maps_with_and_without_digest_section() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("probe-map-digest");
+        dir.write(
+            "with_digest.map",
+            b"[Basic]\nName=With Digest\n[Waypoints]\n0=100\n1=200\n[Digest]\n1=oq62Q/p53TRlELkqP5Vwc/W87kk=\n",
+        );
+        dir.write(
+            "no_digest.map",
+            b"[Basic]\nName=No Digest\n[Waypoints]\n0=100\n1=200\n",
+        );
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+
+        let with_digest = spawn_map_identity(dir.path(), "with_digest.map", &assets).unwrap();
+        assert_eq!(with_digest.map.digest, "oq62Q/p53TRlELkqP5Vwc/W87kk=");
+        assert_eq!(with_digest.start_waypoints, 2);
+
+        let without_digest = spawn_map_identity(dir.path(), "no_digest.map", &assets).unwrap();
+        assert_eq!(without_digest.map.digest, "No digest here mate. Nope.");
+        assert_eq!(without_digest.start_waypoints, 2);
+    }
+
+    #[test]
+    fn spawn_map_identity_resolves_registered_loose_yro_map() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("probe-yro-map");
+        let yro_map = b"[Basic]\nName=River Rampage\n[Waypoints]\n0=100\n1=200\n[Digest]\n1=yroDigest12345=\n";
+        let mix_bytes = crate::map::source::test_support::make_new_format_mix_bytes(&[(
+            "RiverRam.MAP",
+            yro_map.as_slice(),
+        )]);
+        dir.write("RiverRam.yro", &mix_bytes);
+
+        let mut assets = AssetManager::from_loose_root_for_test(dir.path());
+        crate::map::scenario_sources::register_loose_yro_archives(dir.path(), &mut assets)
+            .unwrap();
+
+        let resolved = spawn_map_identity(dir.path(), "RiverRam.MAP", &assets).unwrap();
+        assert_eq!(resolved.map.file, "RiverRam.MAP");
+        assert_eq!(resolved.map.digest, "yroDigest12345=");
+        assert_eq!(resolved.start_waypoints, 2);
+        assert_eq!(resolved.map.byte_length, yro_map.len());
     }
 }

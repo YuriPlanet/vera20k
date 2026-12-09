@@ -325,7 +325,7 @@ impl Veterancy {
 impl Veterancy {
     /// Seed the accumulator at a rank's threshold, as `set_elite`,
     /// `set_veteran` and `set_rookie` do.
-    pub(crate) fn set_rank_for_test(&mut self, rank_u16: u16) {
+    pub fn set_rank_for_test(&mut self, rank_u16: u16) {
         self.raw = raw_for_rank(rank_u16);
     }
 

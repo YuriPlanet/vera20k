@@ -1335,6 +1335,7 @@ mod receiver {
         recover_ares_emp_foot_mission(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             interner,
             session,
             houses,
@@ -1356,6 +1357,7 @@ mod receiver {
     pub(crate) fn recover_ares_emp_foot_mission(
         occupancy: &OccupancyGrid,
         entities: &mut EntityStore,
+        miners: &crate::sim::miner::MinerStore,
         interner: &StringInterner,
         session: &ScenarioSession,
         houses: &Houses,
@@ -1396,6 +1398,7 @@ mod receiver {
         let _ = crate::sim::mission::authority::mission_queue_exact(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             terrain,
@@ -2354,6 +2357,7 @@ mod receiver {
                 recover_ares_emp_foot_mission(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
+            &sim.substrate.miners,
                     &sim.interner,
                     &sim.session,
                     &sim.houses,
@@ -2519,6 +2523,7 @@ mod receiver {
             crate::sim::mission::authority::mission_queue_exact(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &mut sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),

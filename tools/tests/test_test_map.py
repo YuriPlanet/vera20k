@@ -20,6 +20,7 @@ def regenerate(entry) -> bytes:
     """Run the entry's recorded regeneration command in-process."""
     command = list(entry.regenerate)
     size, starts, battle, airstrike, radiation = 250, None, None, False, False
+    sw_sidebar = False
     index = 0
     while index < len(command):
         if command[index] == "--size":
@@ -37,10 +38,14 @@ def regenerate(entry) -> bytes:
         elif command[index] == "--radiation":
             radiation = True
             index += 1
+        elif command[index] == "--sw-sidebar":
+            sw_sidebar = True
+            index += 1
         else:
             index += 1
     return build_map(
-        size, starts, battle=battle, airstrike=airstrike, radiation=radiation
+        size, starts, battle=battle, airstrike=airstrike, radiation=radiation,
+        sw_sidebar=sw_sidebar,
     ).encode("ascii")
 
 
@@ -116,6 +121,11 @@ class TestMapRegistryTests(unittest.TestCase):
 
     def test_radiation_scene_keeps_its_force_and_fills_both_starts_headlessly(self):
         entry = run_test_map.BY_NAME["radiation"]
+        self.assertEqual(entry.spawn_units, "")
+        self.assertEqual(entry.extra, ("--houses", "2", "--units", "0"))
+
+    def test_sidebar_scene_keeps_its_force_and_fills_both_starts_headlessly(self):
+        entry = run_test_map.BY_NAME["sw-sidebar"]
         self.assertEqual(entry.spawn_units, "")
         self.assertEqual(entry.extra, ("--houses", "2", "--units", "0"))
 

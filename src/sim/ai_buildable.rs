@@ -8,13 +8,15 @@
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::{CountryIdx, RuleSet};
 
-pub(crate) fn country_bit(index: CountryIdx) -> u32 {
+#[inline]
+pub fn country_bit(index: CountryIdx) -> u32 {
     1u32.wrapping_shl(u32::from(index.0 & 31))
 }
 
 /// Actual HouseType array index (`+B8`) for RequiredHouses/ForbiddenHouses,
 /// e.g. CanBuild4F79F3/4F7A82. This is an identity, not a Trigger token or
 /// the distinct ParentCountry lookup used by Owner gates.
+#[inline]
 pub fn house_country_bit(rules: &RuleSet, country_name: &str) -> u32 {
     rules
         .country_index(country_name)
@@ -31,6 +33,7 @@ pub struct CountryBuildMasks {
 }
 
 impl CountryBuildMasks {
+    #[inline]
     pub fn for_country(rules: &RuleSet, country: &str) -> Self {
         Self {
             owner: rules.country_owner_mask(country),
@@ -38,7 +41,8 @@ impl CountryBuildMasks {
         }
     }
 
-    pub(crate) fn owner_bit(self) -> u32 {
+    #[inline]
+    pub fn owner_bit(self) -> u32 {
         self.owner
     }
 }
@@ -47,7 +51,8 @@ impl CountryBuildMasks {
 /// (`OwnerFlags`, `TechnoType+0x6CC`) holds `country_bit`: the loops of
 /// BasePlan Recalc, `AI_Choose_Unit @ 0x004FEA60` and the house's chooser
 /// dispatch (`0x004F90F7..0x004F913F`).
-pub(crate) fn first_owner_compatible_harvester(
+#[inline]
+pub fn first_owner_compatible_harvester(
     rules: &RuleSet,
     country_bit: u32,
 ) -> Option<&ObjectType> {
@@ -67,7 +72,8 @@ pub(crate) fn first_owner_compatible_harvester(
 /// (`Rules+0xB3C`), the multiplayer base-unit spawn for `BaseUnit=`
 /// (`0x005D7059`); null when no entry is ownable. The AI's harvester and
 /// base-unit checks inline the same loop (e.g. `0x004F6540`, `0x004FEA60`).
-pub(crate) fn first_owner_compatible<'a>(
+#[inline]
+pub fn first_owner_compatible<'a>(
     rules: &'a RuleSet,
     type_ids: &[String],
     category: ObjectCategory,
@@ -79,7 +85,8 @@ pub(crate) fn first_owner_compatible<'a>(
     })
 }
 
-pub(crate) fn owner_allows(candidate: &ObjectType, country_bit: u32, rules: &RuleSet) -> bool {
+#[inline]
+pub fn owner_allows(candidate: &ObjectType, country_bit: u32, rules: &RuleSet) -> bool {
     !candidate.owner.is_empty() && candidate.owner_mask(rules) & country_bit != 0
 }
 
@@ -89,6 +96,7 @@ pub(crate) fn owner_allows(candidate: &ObjectType, country_bit: u32, rules: &Rul
 /// `TechnoTypeClass` construction at `0x00711193` initializes Owner to zero;
 /// reader block `0x007149E1..0x007149F5` preserves that missing-key default.
 /// sim-bench also asks it which of a side's types a country may own.
+#[inline]
 pub fn candidate_allowed(
     candidate: &ObjectType,
     country: CountryBuildMasks,
@@ -133,7 +141,8 @@ pub fn candidate_allowed(
 /// replaces the body with HouseExt::FindBuildable: CanExpectToBuild with
 /// the parent country's Owner bit and the shell-disabled test, the same
 /// [`candidate_allowed`] gates.
-pub(crate) fn first_buildable_from_array<'a>(
+#[inline]
+pub fn first_buildable_from_array<'a>(
     rules: &'a RuleSet,
     type_ids: &[String],
     country_name: &str,
@@ -149,7 +158,3 @@ pub(crate) fn first_buildable_from_array<'a>(
         candidate_allowed(candidate, country, side_index, super_weapons, rules).then_some(candidate)
     })
 }
-
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "ai_buildable_parent_tests.rs"]
-mod parent_tests;

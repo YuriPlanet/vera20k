@@ -16,7 +16,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::{GameEntity, TechnoConstructorInit};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
-use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -436,11 +435,6 @@ impl Simulation {
         }
         install_authored_bridge(ge, origin);
 
-        if let Some(kind) = miner_kind_for_object(obj) {
-            let mcfg = MinerConfig::default();
-            let storage = obj.storage.max(0) as u16;
-            ge.install_miner(Box::new(Miner::new(kind, &mcfg, storage)));
-        }
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
         if obj.passengers > 0 {
             ge.passenger_role_mut()

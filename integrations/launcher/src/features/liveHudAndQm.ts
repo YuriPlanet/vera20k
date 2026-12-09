@@ -186,16 +186,30 @@ export interface QuickMatchPoolItem {
 
 export const QM_SHOWCASE_MAX_ITEMS = 8;
 
-export function buildQuickMatchPoolItems(opts: {
+/**
+ * Selects the deterministic 1v1 (2-player) Quick Match local map pool shared by
+ * both the Quick Match showcase and paired match setup (`seed % count`).
+ *
+ * Excludes non-2P maps, ephemeral locally generated RMG maps, and any map whose
+ * rendered spawn markers contradict a 2-player layout (e.g. a 5-spawn map whose
+ * metadata claimed 2P).
+ */
+export function selectQuickMatchLocalMaps(opts: {
   localMaps: readonly LocalMapEntry[];
-  hdPreviews: Record<string, HdMapPreview | undefined>;
-  cardPreviews: Record<string, MapCardPreview | undefined>;
-  featuredSeeds: readonly FeaturedPoolSeed[];
-  formatBytesFn: (bytes: number) => string;
-  theaterFallbackFn: (theater: string) => string | null;
-}): { items: QuickMatchPoolItem[]; totalPoolCount: number; source: 'local' | 'featured' } {
-  const local2p = opts.localMaps
-    .filter((m) => m.maxPlayers === 2)
+  hdPreviews?: Record<string, HdMapPreview | undefined>;
+  cardPreviews?: Record<string, MapCardPreview | undefined>;
+}): LocalMapEntry[] {
+  return opts.localMaps
+    .filter((m) => {
+      if (m.quickMatchEligible === false) return false;
+      if (m.maxPlayers !== 2) return false;
+      if (m.source === 'generated' || m.source === 'network-maps') return false;
+      const hdMarkers = opts.hdPreviews?.[m.path]?.markers;
+      const cardMarkers = opts.cardPreviews?.[m.path]?.markers;
+      const markers = hdMarkers && hdMarkers.length > 0 ? hdMarkers : cardMarkers;
+      if (markers && markers.length > 0 && markers.length !== 2) return false;
+      return true;
+    })
     .slice()
     .sort((a, b) => {
       const nameDiff = (a.name || a.filename).localeCompare(b.name || b.filename, undefined, {
@@ -205,6 +219,21 @@ export function buildQuickMatchPoolItems(opts: {
       if (nameDiff !== 0) return nameDiff;
       return a.path.localeCompare(b.path);
     });
+}
+
+export function buildQuickMatchPoolItems(opts: {
+  localMaps: readonly LocalMapEntry[];
+  hdPreviews: Record<string, HdMapPreview | undefined>;
+  cardPreviews: Record<string, MapCardPreview | undefined>;
+  featuredSeeds: readonly FeaturedPoolSeed[];
+  formatBytesFn: (bytes: number) => string;
+  theaterFallbackFn: (theater: string) => string | null;
+}): { items: QuickMatchPoolItem[]; totalPoolCount: number; source: 'local' | 'featured' } {
+  const local2p = selectQuickMatchLocalMaps({
+    localMaps: opts.localMaps,
+    hdPreviews: opts.hdPreviews,
+    cardPreviews: opts.cardPreviews,
+  });
 
   if (local2p.length > 0) {
     const slice = local2p.slice(0, QM_SHOWCASE_MAX_ITEMS);

@@ -12,14 +12,14 @@
 
 use crate::map::bridge_rim_tiles::HighBridgeRimTiles;
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "rim_tests.rs"]
 mod tests;
 
-pub(crate) type RimCoord = (i16, i16);
+pub type RimCoord = (i16, i16);
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct RimCell {
+pub struct RimCell {
     pub coord: RimCoord,
     pub flags: u32,
     pub tile: i32,
@@ -29,7 +29,7 @@ pub(crate) struct RimCell {
     pub anchor: Option<RimCoord>,
 }
 
-pub(crate) trait HighBridgeRimHost {
+pub trait HighBridgeRimHost {
     /// Stable real-cell identity or the one shared dummy identity.
     type Cell: Copy;
     fn tiles(&self) -> HighBridgeRimTiles;
@@ -58,13 +58,13 @@ pub(crate) trait HighBridgeRimHost {
 
 /// The selector's search bound, tested before each cursor's lookup.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum RimBounds {
+pub enum RimBounds {
     /// 576770: the Size diamond, from MapClass Size width and height.
     /// 576770 inlines `MapClass::In_Bounds @ 0x00568300`.
     Diamond { width: i32, height: i32 },
     /// 571050: the inclusive MapClass+0x124..+0x130 rectangle
     /// (0x005711D8..0x00571227 and the step test at 0x00571384).
-    Rect(crate::sim::scenario_bootstrap::NativeStartBounds),
+    Rect(crate::sim::sim_geo::NativeStartBounds),
 }
 
 impl RimBounds {
@@ -78,7 +78,7 @@ impl RimBounds {
     }
 }
 
-pub(crate) fn step(coord: RimCoord, direction: u8) -> RimCoord {
+pub fn step(coord: RimCoord, direction: u8) -> RimCoord {
     let delta = crate::util::direction::DIRECTION_DELTAS[usize::from(direction & 7)];
     (
         coord.0.wrapping_add(delta.0 as i16),
@@ -89,7 +89,7 @@ pub(crate) fn step(coord: RimCoord, direction: u8) -> RimCoord {
 /// Original 575EE0: ascending endpoint-exclusive span, each row in the order
 /// center, +1 perpendicular, -1 perpendicular, -2 perpendicular. The host must
 /// perform every lookup even without a CellTag: it may move the shared dummy.
-pub(crate) fn notify_span_cells(host: &mut impl HighBridgeRimHost, first: RimCoord, end: RimCoord) {
+pub fn notify_span_cells(host: &mut impl HighBridgeRimHost, first: RimCoord, end: RimCoord) {
     visit_span_cells(first, end, |coord| {
         let cell = host.cell(coord);
         host.notify_cell(cell);
@@ -99,7 +99,7 @@ pub(crate) fn notify_span_cells(host: &mut impl HighBridgeRimHost, first: RimCoo
 
 /// Shared575EE0 traversal. Each visit returns the retained receiver's live
 /// coordinate after its callback, including shared-dummy lookup mutations.
-pub(crate) fn visit_span_cells(
+pub fn visit_span_cells(
     first: RimCoord,
     end: RimCoord,
     mut visit: impl FnMut(RimCoord) -> RimCoord,
@@ -127,7 +127,7 @@ pub(crate) fn visit_span_cells(
 
 /// Original 576770/571050 selector. Direction-order neighbor reads and anchor
 /// resolution precede the independent theater scan; bridge roles are not input.
-pub(crate) fn update_adjacent(host: &mut impl HighBridgeRimHost, input: RimCoord) {
+pub fn update_adjacent(host: &mut impl HighBridgeRimHost, input: RimCoord) {
     let Some(neighbor) = (0..8).find_map(|direction| {
         let cell = host.cell(step(input, direction));
         (host.read(cell).flags & 0x500 != 0).then_some(cell)
@@ -193,7 +193,7 @@ pub(crate) fn update_adjacent(host: &mut impl HighBridgeRimHost, input: RimCoord
 /// Original 576200/570AE0. Tail recursion restarts the complete search at the initial
 /// coordinate after every group clear. An iterative restart preserves that
 /// order without placing a native-length bound on Rust's call stack.
-pub(crate) fn update_edge(
+pub fn update_edge(
     host: &mut impl HighBridgeRimHost,
     start: RimCoord,
     direction: u8,

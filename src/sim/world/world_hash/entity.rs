@@ -98,6 +98,7 @@ pub(super) fn hash_entity_owed(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
     owed_visits: u32,
@@ -886,7 +887,7 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    if let Some(miner) = entity.miner() {
+    if let Some(miner) = miners.get(entity.stable_id()) {
         1u8.hash(hasher);
         // The FSM cursor retired from this block at the substate-
         // authority flip: it is MissionCom.handler_state, folded by

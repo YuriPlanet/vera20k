@@ -134,8 +134,8 @@ impl Simulation {
     /// and sole6E8A90 constructor; the Simulation resolves House and the
     /// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
     /// while House AI supplies itself, as4F8AAD does.
-    #[cfg(test)]
-    pub(crate) fn create_team(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn create_team(
         &mut self,
         team_type: InternedId,
         explicit_owner: Option<InternedId>,
@@ -161,7 +161,7 @@ impl Simulation {
 /// and sole6E8A90 constructor; the Simulation resolves House and the
 /// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
 /// while House AI supplies itself, as4F8AAD does.
-pub(crate) fn create_team(
+pub fn create_team(
     object_placement_scope_depth: u32,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -900,6 +900,7 @@ impl Simulation {
         team_member_queue_mission(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
@@ -1156,7 +1157,8 @@ impl Simulation {
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -1417,6 +1419,7 @@ impl Simulation {
                             team_member_queue_mission(
                                 &self.substrate.occupancy,
                                 &mut self.substrate.entities,
+                                &self.substrate.miners,
                                 &self.interner,
                                 &self.houses,
                                 self.map.resolved_terrain.as_ref(),
@@ -1453,7 +1456,8 @@ impl Simulation {
                                 self.object_placement_scope_depth(),
                                 &self.substrate.occupancy,
                                 &self.substrate.raw_cell_occupation,
-                                &self.substrate.entities, &self.substrate.slave_managers,
+                                &self.substrate.entities,
+                                &self.substrate.slave_managers,
                                 &self.interner,
                                 &self.terrain_objects,
                                 &self.session,

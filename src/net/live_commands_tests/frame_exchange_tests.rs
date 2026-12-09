@@ -18,17 +18,21 @@ fn retail_infantry_plan_finishes_both_moves_over_lan() {
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
         for (index, name) in ["Alpha", "Beta"].iter().enumerate() {
-            let owner = sim.interner.intern(name);
-            sim.houses
+            let owner = sim.interner_mut_for_test().intern(name);
+            sim.houses_mut_for_test()
                 .register(HouseState::new(owner, index as u8, None, true, 0, 10));
         }
-        let owner = sim.interner.get("Alpha").unwrap();
-        sim.session.set_current_house_for_test(Some(owner));
-        sim.session.set_game_mode(ScenarioGameMode::Lan);
-        sim.session.install_network_timing(10);
-        sim.session
+        let owner = sim.interner().get("Alpha").unwrap();
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Lan);
+        sim.session_mut_for_test().install_network_timing(10);
+        sim.session_mut_for_test()
             .install_network_command_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
-        sim.session.game_options_mut_for_test().short_game = false;
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .short_game = false;
         let actor = sim.spawn_object("E1", "Alpha", 12, 12, 0, &rules).unwrap();
         sim.spawn_object("E1", "Beta", 28, 28, 0, &rules).unwrap();
         (sim, owner, actor)
@@ -49,7 +53,7 @@ fn retail_infantry_plan_finishes_both_moves_over_lan() {
                 None,
             )
             .unwrap();
-        assert!(a.issue_local_command(CommandEnvelope::synchronized(record, a.session.tick())));
+        assert!(a.issue_local_command(CommandEnvelope::synchronized(record, a.session().tick())));
     }
     for frame in 0..=180 {
         if frame == 15 {
@@ -59,7 +63,7 @@ fn retail_infantry_plan_finishes_both_moves_over_lan() {
                 assert_eq!(sim.planning_paths(owner)[0].cells, [(13, 12), (14, 12)]);
             }
             let record = a.encode_plan_commit_record(owner).unwrap();
-            assert!(a.issue_local_command(CommandEnvelope::synchronized(record, a.session.tick())));
+            assert!(a.issue_local_command(CommandEnvelope::synchronized(record, a.session().tick())));
         }
         let start = Instant::now();
         let mut completed = [false; 2];
@@ -168,11 +172,16 @@ fn a_one_human_match_orders_through_the_relay_only_when_the_lobby_marked_it() {
 #[test]
 fn solo_wol_commands_apply_without_ahead_or_batching_across_timing_updates() {
     let (mut sim, rules, actor) = stop_scene();
-    sim.session.set_game_mode(ScenarioGameMode::Wol);
-    sim.session.install_network_timing(40);
-    sim.session.game_options_mut_for_test().game_speed = 1;
-    sim.session.game_options_mut_for_test().fog_of_war = true;
-    sim.session
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Wol);
+    sim.session_mut_for_test().install_network_timing(40);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .game_speed = 1;
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    sim.session_mut_for_test()
         .install_network_command_timing(0, std::num::NonZeroU8::new(10).unwrap(), [0]);
     let rate = NonZeroU32::new(10).unwrap();
     let agreement =
@@ -191,7 +200,7 @@ fn solo_wol_commands_apply_without_ahead_or_batching_across_timing_updates() {
     live.configure_precalculated_timing(40, 45);
     let mut boundary = Boundary::new(live);
     boundary.process_millis = Some(60);
-    let owner = sim.interner.get("Alpha").unwrap();
+    let owner = sim.interner().get("Alpha").unwrap();
     assert!(sim.issue_local_command(CommandEnvelope::synchronized(
         sim.encode_stop_record(owner, actor).unwrap(),
         0,
@@ -278,8 +287,9 @@ fn solo_wol_commands_apply_without_ahead_or_batching_across_timing_updates() {
 #[test]
 fn originally_multiplayer_wol_keeps_its_delay_after_the_last_peer_leaves() {
     let (mut sim, rules, actor) = stop_scene();
-    sim.session.set_game_mode(ScenarioGameMode::Wol);
-    sim.session
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Wol);
+    sim.session_mut_for_test()
         .install_network_command_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
     let mut wire = transport();
     let peer = transport();
@@ -315,7 +325,7 @@ fn originally_multiplayer_wol_keeps_its_delay_after_the_last_peer_leaves() {
     production_frame(&mut sim, &rules, &boundary);
     assert!(!boundary.live.borrow().startup_pending());
     assert!(boundary.live.borrow_mut().remove_peer(1));
-    let owner = sim.interner.get("Alpha").unwrap();
+    let owner = sim.interner().get("Alpha").unwrap();
     assert!(sim.issue_local_command(CommandEnvelope::synchronized(
         sim.encode_stop_record(owner, actor).unwrap(),
         sim.session().tick(),
@@ -342,7 +352,7 @@ fn two_udp_clients_execute_the_delayed_stop_through_the_production_frame_boundar
     let (mut a, rules, actor) = stop_scene();
     let (mut b, _, second_actor) = stop_scene();
     assert_eq!(actor, second_actor);
-    let owner = a.interner.get("Alpha").unwrap();
+    let owner = a.interner().get("Alpha").unwrap();
     let command = a.encode_stop_record(owner, actor).unwrap();
     assert!(a.issue_local_command(CommandEnvelope::synchronized(command, 0)));
     let mut executed = [0; 2];
@@ -395,7 +405,7 @@ fn two_udp_clients_execute_the_delayed_stop_through_the_production_frame_boundar
                 .nav_list()
                 .is_empty()
         );
-        assert_eq!(sim.session.binary_frame(), 11);
+        assert_eq!(sim.session().binary_frame(), 11);
     }
 }
 
@@ -409,10 +419,11 @@ fn two_udp_clients_sharing_a_house_both_command_it() {
     let (b, _, _) = stop_scene();
     let mut worlds = [a, b];
     for (source, sim) in (0..).zip(&mut worlds) {
-        let alpha = sim.interner.get("Alpha").unwrap();
-        sim.session
+        let alpha = sim.interner().get("Alpha").unwrap();
+        sim.session_mut_for_test()
             .install_shared_house_sources(vec![0, 0], Some(source));
-        sim.session.set_current_house_for_test(Some(alpha));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(alpha));
         let stop = sim.encode_stop_record(alpha, actor).unwrap();
         assert_eq!(stop.house_id(), source);
         assert!(sim.issue_local_command(CommandEnvelope::synchronized(stop, 0)));
@@ -511,16 +522,16 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
         },
     ];
     let add_targets = |sim: &mut Simulation| {
-        let americans = sim.interner.intern("Americans");
+        let americans = sim.interner_mut_for_test().intern("Americans");
         for name in ["Alpha", "Beta"] {
-            let house = sim.interner.get(name).unwrap();
-            sim.houses
+            let house = sim.interner().get(name).unwrap();
+            sim.houses_mut_for_test()
                 .get_mut(&house)
                 .unwrap()
                 .set_country_for_test(Some(americans));
         }
-        let gamma = sim.interner.intern("Gamma");
-        sim.houses
+        let gamma = sim.interner_mut_for_test().intern("Gamma");
+        sim.houses_mut_for_test()
             .register(HouseState::new(gamma, 2, None, false, 0, 10));
         let unit = sim
             .spawn_object("AMCV", "Gamma", 40, 40, 0, &rules)
@@ -543,17 +554,18 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
     assert_eq!(add_targets(&mut worlds[1]), targets);
     let (gamma_unit, factory, power_plant, beta_archiver, gamma_archiver) = targets;
     for (source, sim) in (0..).zip(&mut worlds) {
-        let alpha = sim.interner.get("Alpha").unwrap();
-        sim.session
+        let alpha = sim.interner().get("Alpha").unwrap();
+        sim.session_mut_for_test()
             .install_shared_house_sources(vec![0, 0], Some(source));
-        sim.session.set_current_house_for_test(Some(alpha));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(alpha));
         sim.install_control_grants(grants.clone()).unwrap();
         assert!(!sim.apply_command(
             "Alpha",
             &Command::ToggleRepair { entity_id: factory },
             Some(&rules),
         ));
-        let beta_house = sim.interner.get("Beta").unwrap();
+        let beta_house = sim.interner().get("Beta").unwrap();
         assert_eq!(
             sim.control_scope_for_source(source, beta_house),
             if source == 0 {
@@ -608,7 +620,7 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
             .encode_production_record(
                 alpha,
                 ProductionEvent::Produce,
-                sim.interner.get("MTNK").unwrap(),
+                sim.interner().get("MTNK").unwrap(),
                 &rules,
             )
             .unwrap();
@@ -646,9 +658,9 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
     assert_eq!(worlds[0].state_hash(), worlds[1].state_hash());
     advance_shared_house_pair(&mut worlds, &rules, &boundaries, 0..=4);
     let add_delta = |sim: &mut Simulation| {
-        assert!(sim.session.started());
-        let house = sim.interner.intern("Delta");
-        sim.houses
+        assert!(sim.session().started());
+        let house = sim.interner_mut_for_test().intern("Delta");
+        sim.houses_mut_for_test()
             .register(HouseState::new(house, 3, None, false, 0, 10));
         sim.spawn_object("AMCV", "Delta", 48, 48, 0, &rules)
             .expect("the new House's unit must be a live command target")
@@ -656,10 +668,10 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
     let late_unit = add_delta(&mut worlds[0]);
     assert_eq!(add_delta(&mut worlds[1]), late_unit);
     for (source, sim) in (0..).zip(&mut worlds) {
-        let alpha = sim.interner.get("Alpha").unwrap();
+        let alpha = sim.interner().get("Alpha").unwrap();
         let stop = sim.encode_stop_record(alpha, late_unit).unwrap();
         assert_eq!(stop.house_id(), source);
-        assert!(sim.issue_local_command(CommandEnvelope::synchronized(stop, sim.session.tick())));
+        assert!(sim.issue_local_command(CommandEnvelope::synchronized(stop, sim.session().tick())));
         if source == 1 {
             for entity_id in [beta_unit, gamma_unit] {
                 let plan = sim
@@ -677,7 +689,7 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
                 assert!(
                     sim.issue_local_command(CommandEnvelope::synchronized(
                         plan,
-                        sim.session.tick()
+                        sim.session().tick()
                     ))
                 );
             }
@@ -802,15 +814,15 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
     }
     assert_eq!(worlds[0].state_hash(), worlds[1].state_hash());
     for sim in &worlds {
-        let alpha = sim.interner.get("Alpha").unwrap();
-        let beta = sim.interner.get("Beta").unwrap();
-        let gamma = sim.interner.get("Gamma").unwrap();
+        let alpha = sim.interner().get("Alpha").unwrap();
+        let beta = sim.interner().get("Beta").unwrap();
+        let gamma = sim.interner().get("Gamma").unwrap();
         let factories = sim.production().factories();
         assert!(factories.view(alpha, ProductionCategory::Vehicle).is_none());
         let production = factories.view(beta, ProductionCategory::Vehicle).unwrap();
         assert_eq!(
             production.object.map(|product| product.type_id),
-            sim.interner.get("MTNK")
+            sim.interner().get("MTNK")
         );
         assert!(production.queue.is_empty());
         let paths = sim.planning_paths(beta);

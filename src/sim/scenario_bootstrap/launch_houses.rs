@@ -3,7 +3,7 @@
 //! shroud option and the AI opening credit grant.
 
 use super::{
-    NativeStartAssignment, NativeStartBounds, PreFillScenarioPrefixPlanError,
+    NativeStartAssignment, PreFillScenarioPrefixPlanError,
     StockOfflinePrefixProjection, ares_place_starting_construction_yard,
     ares_settle_starting_construction_yards, launch_mcv_type_for_country, place_starting_mcv,
     place_unholy_base_units, seed_starting_extra_units_with_overlay_registry,
@@ -17,7 +17,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
-use crate::sim::ext_modules::seat_mod_ai_houses;
+use crate::sim::ext_modules::{seat_bot_houses, seat_mod_ai_houses};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
@@ -53,10 +53,10 @@ pub struct SkirmishLaunchApplyResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedSkirmishSlot {
     pub owner_name: String,
-    pub(crate) country: LaunchCountry,
+    pub country: LaunchCountry,
     pub color_index: u8,
-    pub(crate) start_position: LaunchStartPosition,
-    pub(crate) team: LaunchTeam,
+    pub start_position: LaunchStartPosition,
+    pub team: LaunchTeam,
     pub is_human: bool,
     pub observer: bool,
     /// The humans who control this House, its leader first; empty for AI.
@@ -64,7 +64,7 @@ pub struct NormalizedSkirmishSlot {
     pub controllers: Vec<LaunchController>,
     /// A human node's handle, CreateHouses' source for House+0x1602A.
     pub handle: Option<String>,
-    pub(crate) difficulty: HouseDifficulty,
+    pub difficulty: HouseDifficulty,
     /// The commander this house must get, if any.
     ///
     /// Reserved seam: no UI offers it yet, so every launch path passes `None`
@@ -79,7 +79,7 @@ pub struct NormalizedSkirmishSlot {
     /// (`[General] VeraAI=`). Always false for a human.
     pub original_ai: bool,
     /// A replay or comparison may seat the earlier VERA team AI.
-    pub(crate) previous_vera: bool,
+    pub previous_vera: bool,
 }
 
 /// One human controlling a launch House.
@@ -369,6 +369,23 @@ pub fn initialize_skirmish_launch_houses(
         &mut sim.ext_modules,
         &session.mod_ai_house_names(),
     );
+    // VERA: bot seats (RFC 0001 6j), each played by its own bot module.
+    let bot_houses: Vec<(u8, String)> = session
+        .bot_houses()
+        .into_iter()
+        .map(|(seat, house)| (seat.raw_slot_index, house))
+        .collect();
+    let notices = seat_bot_houses(
+        &sim.interner,
+        &mut sim.houses,
+        &mut sim.ext_modules,
+        &bot_houses,
+    );
+    sim.publish_trigger_effects(
+        notices
+            .into_iter()
+            .map(|text| crate::sim::trigger_runtime::TriggerEffect::ExtModuleNotice { text }),
+    );
     // Each seat keeps its sight map from here on (RFC 0001 6i "Seat
     // sight"): no object exists yet, so its objects reveal on it as they
     // unlimbo, and the scenario's first sight walk visits it.
@@ -556,7 +573,7 @@ fn apply_resolved_skirmish_launch_session(
         );
     }
 
-    let bounds = NativeStartBounds::from_session(sim.session(), resolved_terrain);
+    let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(sim.session(), resolved_terrain);
     let (_starts, start_assignment) = match start_resolution {
         LaunchStartResolution::Prefix(plan) => {
             // The same immutable table already drove the first loading markers.
@@ -755,6 +772,7 @@ fn apply_resolved_skirmish_launch_session(
                     sim.buildup_bypass_active(),
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
+                    &sim.substrate.miners,
                     &sim.interner,
                     &mut sim.object_placement_scope,
                     &mut sim.houses,

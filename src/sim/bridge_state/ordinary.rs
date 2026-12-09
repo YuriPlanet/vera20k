@@ -3,7 +3,7 @@
 use super::publication::CellCoord;
 use super::ramp_repair::{Family, Rect};
 
-pub(crate) trait OrdinaryBridgeHost {
+pub trait OrdinaryBridgeHost {
     type Cell: Copy;
     type Error;
     fn lookup(&mut self, coord: CellCoord) -> Self::Cell;
@@ -18,7 +18,7 @@ pub(crate) trait OrdinaryBridgeHost {
     fn rebuild_rectangle(&mut self, rect: Rect) -> Result<(), Self::Error>;
 }
 
-pub(crate) fn member(overlay: i32, family: Family) -> bool {
+pub fn member(overlay: i32, family: Family) -> bool {
     match family {
         Family::Low => (74..=101).contains(&overlay),
         Family::High => (205..=232).contains(&overlay),
@@ -39,7 +39,7 @@ pub fn standing(overlay: i32, family: Family) -> bool {
 
 /// Native ordinary selector classification, shared by damage, repair and hut
 /// callers. These are overlay axes; the longitudinal walk is perpendicular.
-pub(crate) fn axis(overlay: i32, family: Family) -> Option<super::Axis> {
+pub fn axis(overlay: i32, family: Family) -> Option<super::Axis> {
     member(overlay, family).then(|| {
         if north_south(overlay, family) {
             super::Axis::NS
@@ -89,6 +89,6 @@ pub(super) fn centered<H: OrdinaryBridgeHost>(
     Some((point, ns))
 }
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "ordinary_test_host.rs"]
 pub(super) mod test_host;

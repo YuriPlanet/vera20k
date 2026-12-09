@@ -61,6 +61,24 @@ hash across refactors.
 Finish one player-visible gameplay chain per PR. Maintain a concise
 [checkpoint](.agents/skills/_shared/handoff.md) for sustained work.
 
+## Platforms and shells
+
+This repository is the engine. For each platform it keeps only the Rust entry
+point and the native half of the bridge to the platform (Android:
+`android/lib_main`, `android/lib_mappic`, `src/util/android_*`). Platform
+projects, the platform-language half of a bridge (Kotlin, Swift, ArkTS, ...),
+icons, splash art and other app assets, packaging, signing and app releases
+belong to a shell, not here: official apps in
+[YuriPlanet/vera20k-shell](https://github.com/YuriPlanet/vera20k-shell); other
+apps that embed the engine, such as the launcher, keep their own. Desktop
+installers and `integrations/launcher` stay here until they are moved.
+
+A bridge is a contract of package, class, method and symbol names. Change the
+engine side first, keep it compatible or name in the PR the shells that must
+follow, then update every shell that carries the other half. Never put
+material under a platform holder's NDA, such as Nintendo's Switch SDK, in a
+public repository.
+
 ## Critic review
 
 Run one independent, read-only critic after validation and before merging each PR.

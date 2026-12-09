@@ -930,7 +930,7 @@ impl HouseTracking {
     }
 
     /// Retained House+310, not AvailableStorage4F69D0 for nonempty stores.
-    pub(crate) const fn storage_capacity(&self) -> i32 {
+    pub const fn storage_capacity(&self) -> i32 {
         self.storage_capacity
     }
 
@@ -950,17 +950,17 @@ impl HouseTracking {
     }
 
     /// `HouseClass+0x158`.
-    pub(crate) const fn resource_gatherers(&self) -> i32 {
+    pub const fn resource_gatherers(&self) -> i32 {
         self.resource_gatherers
     }
 
     /// `HouseClass+0x15C`.
-    pub(crate) const fn resource_destinations(&self) -> i32 {
+    pub const fn resource_destinations(&self) -> i32 {
         self.resource_destinations
     }
 
     /// `HouseClass+0x160`.
-    pub(crate) const fn war_factories(&self) -> i32 {
+    pub const fn war_factories(&self) -> i32 {
         self.war_factories
     }
 
@@ -971,7 +971,7 @@ impl HouseTracking {
 
     /// The on-map count of one type of `category` (`0x0049FAE0` on
     /// `+0x5564`, `+0x5578`, `+0x558C` or `+0x5550`).
-    pub(crate) fn active_count(&self, category: EntityCategory, type_id: InternedId) -> i32 {
+    pub fn active_count(&self, category: EntityCategory, type_id: InternedId) -> i32 {
         let counts = match category {
             EntityCategory::Unit => &self.active_unit_types,
             EntityCategory::Infantry => &self.active_infantry_types,
@@ -1305,7 +1305,7 @@ impl HouseTracking {
     }
 
     /// The on-map unit, infantry and aircraft totals.
-    pub(crate) fn active_for_test(&self) -> (i32, i32, i32) {
+    pub fn active_for_test(&self) -> (i32, i32, i32) {
         (
             self.active_units(),
             self.active_infantry(),

@@ -23,15 +23,33 @@ ui = ["ui"]
 
 [features]
 # Browser builds; the client forwards its own feature of the same name.
-wasm = ["vera20k-core/wasm", "vera20k-i18n/wasm", "getrandom/wasm_js"]
+wasm = [
+    "vera20k-util/wasm",
+    "vera20k-rules/wasm",
+    "vera20k-map/wasm",
+    "vera20k-skirmish-launch/wasm",
+    "vera20k-sim/wasm",
+    "vera20k-i18n/wasm",
+    "getrandom/wasm_js",
+]
 # Test helpers other crates' tests use; their dev-dependencies enable it.
-test-support = ["vera20k-core/test-support"]
+test-support = [
+    "vera20k-util/test-support",
+    "vera20k-rules/test-support",
+    "vera20k-map/test-support",
+    "vera20k-skirmish-launch/test-support",
+    "vera20k-sim/test-support",
+]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-ui = []
 
 [dependencies]
-vera20k-core = { path = ".." }
+vera20k-util = { path = "../util" }
+vera20k-rules = { path = "../rules" }
+vera20k-map = { path = "../map" }
+vera20k-skirmish-launch = { path = "../skirmish_launch" }
+vera20k-sim = { path = "../sim" }
 vera20k-i18n = { path = "../i18n" }
 vera20k-gui = { path = "../../crates/gui" }
 serde = { workspace = true }
@@ -50,9 +68,11 @@ getrandom = { version = "=0.3.4" }
 winit = { workspace = true, features = ["android-game-activity"] }
 
 [dev-dependencies]
-# The features the workspace's test build enables on core, so this crate's own
-# test run shares that build of it.
-vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+vera20k-util = { path = "../util", features = ["test-support"] }
+vera20k-rules = { path = "../rules", features = ["test-support"] }
+vera20k-map = { path = "../map", features = ["test-support"] }
+vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
+vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
 
 [lints]
 workspace = true

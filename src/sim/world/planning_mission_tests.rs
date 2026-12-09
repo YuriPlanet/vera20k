@@ -695,15 +695,7 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
                     && (mission.current().known() == Some(crate::sim::mission::MissionType::Guard)
                         || mission.queued().known()
                             == Some(crate::sim::mission::MissionType::Guard));
-                if !sim
-                    .entities()
-                    .get(actor)
-                    .unwrap()
-                    .miner()
-                    .unwrap()
-                    .cargo()
-                    .is_empty()
-                {
+                if !sim.miner(actor).unwrap().cargo().is_empty() {
                     break;
                 }
             }
@@ -714,7 +706,7 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
             );
             let harvests = dock_owner == Some("Americans") || rules.ares();
             assert_eq!(
-                !actor.miner().unwrap().cargo().is_empty(),
+                !sim.miner_of(actor).unwrap().cargo().is_empty(),
                 harvests,
                 "planning={planning}, dock_owner={dock_owner:?}, mission={:?}",
                 actor.mission

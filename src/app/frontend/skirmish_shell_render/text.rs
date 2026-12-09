@@ -89,6 +89,10 @@ pub(crate) fn combo_item_label(
         SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)) => {
             country_label(rules, strings.table(), country)
         }
+        // The network rooms' own word (`shell_network_setup::view`).
+        SkirmishComboItem::Country(SkirmishCountryChoice::Observer) => {
+            strings.label("GUI:Observer", "Observer")
+        }
         SkirmishComboItem::ColorSentinel(_) => {
             // The source-line immediate `0x20A` is not a string id; the
             // adjacent load supplies `GUI:RandomAsSymbols` to the color combo.
@@ -364,6 +368,8 @@ fn label_items(
         SkirmishAiRowType::Normal,
         SkirmishAiRowType::Hard,
     ]
+    .into_iter()
+    .chain(shell.bots.row_types())
     .map(SkirmishComboItem::AiType);
     let starts = std::iter::once(LaunchStartPosition::Auto)
         .chain((0..SKIRMISH_MAX_SLOT_COUNT as u8).map(LaunchStartPosition::Position))
@@ -376,11 +382,22 @@ fn label_items(
         .flat_map(|menu| crate::ui::skirmish_shell::combo_items(shell, maps, menu));
     ai.into_iter()
         .chain(shell.country_catalog.items().iter().copied())
+        // VERA: the player's own list ends with Observer.
+        .chain([SkirmishComboItem::Country(SkirmishCountryChoice::Observer)])
         .chain([SkirmishComboItem::ColorSentinel(-2)])
         .chain(starts)
         .chain(teams)
         .chain(menus)
         .collect()
+}
+
+/// A bot row's word (RFC 0001 6j): its file name without `.wasm`.
+fn bot_label(shell: &crate::ui::skirmish_shell::SkirmishShellState, n: u8) -> String {
+    let name = shell.bots.get(n).map_or("", |bot| {
+        let stem = bot.file.len().saturating_sub(".wasm".len());
+        bot.file.get(..stem).unwrap_or(&bot.file)
+    });
+    crate::i18n::tr_fill("VERA:BotChoice", &[("name", &name)])
 }
 
 /// The words `0x102`'s widgets show ([`crate::ui::skirmish_shell::page::sync`]).
@@ -394,7 +411,13 @@ pub(crate) fn skirmish_labels(
     let entries = maps.catalog().shell_maps();
     let items = label_items(shell, entries)
         .into_iter()
-        .map(|item| (item, combo_item_label(rules, strings, item)))
+        .map(|item| {
+            let label = match item {
+                SkirmishComboItem::AiType(SkirmishAiRowType::Bot(n)) => bot_label(shell, n),
+                item => combo_item_label(rules, strings, item),
+            };
+            (item, label)
+        })
         .collect();
     crate::ui::skirmish_shell::page::SkirmishLabels {
         items,

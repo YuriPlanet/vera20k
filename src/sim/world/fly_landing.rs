@@ -201,6 +201,7 @@ pub(crate) fn ares_hunter_seeker_resume(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         map.resolved_terrain.as_ref(),

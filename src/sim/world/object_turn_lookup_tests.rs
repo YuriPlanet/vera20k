@@ -138,6 +138,10 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 /// Moving those behind one pointer would change the save layout.
 /// Phobos AttachEffect joined every build with #5880: its instance list and
 /// derived stat cache share one sparse pointer, another 8 bytes.
+/// With #5941, boxing `low_bridge_tube_state` and `rocking` and moving the
+/// 16-byte `door` (`DoorClass`) into the seldom part shrunk `GameEntity` by
+/// 40 bytes to 688 (lowering its ceiling from 744, after #5911 also dropped
+/// the 8-byte `slave_manager` cache) and raised `Seldom` from 712 to 728 bytes.
 #[cfg(all(
     target_pointer_width = "64",
     not(any(feature = "phobos", feature = "debug-tools"))
@@ -152,7 +156,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 744 && seldom <= 712 && loco <= 96,
+        main <= 688 && seldom <= 728 && loco <= 96,
         "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }

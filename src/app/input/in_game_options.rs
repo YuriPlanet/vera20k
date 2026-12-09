@@ -65,9 +65,18 @@ fn init(
     // BBB init hides the row in GameMode 0 without `-SPEEDCONTROL`
     // ([0xA8EDDC], read at 4E2036..4E2079), or with Session+0x300, which
     // MPlayer_Defeated (4FC205) sets only for the local House. VERA shows it
-    // in every campaign mission (`docs/en/campaign-game-speed.md`).
-    options.game_speed_hidden =
-        matches!(relay, Some(None)) || world.is_some_and(|world| world.local_player_defeated());
+    // in every campaign mission (`docs/en/campaign-game-speed.md`), and to
+    // the player who picked Skirmish's Observer, whose House falls at once
+    // while the computers play on: the speed is theirs alone offline.
+    let offline_observer = |world: &Simulation| {
+        context == SpeedContext::Offline
+            && world
+                .session()
+                .current_house()
+                .is_some_and(|house| world.session().is_observer_house(house))
+    };
+    options.game_speed_hidden = matches!(relay, Some(None))
+        || world.is_some_and(|world| world.local_player_defeated() && !offline_observer(world));
     options.speed_context = context;
     options.game_speed_fastest = MAX_POSITION as u32;
     match relay.flatten() {

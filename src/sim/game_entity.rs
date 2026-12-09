@@ -43,7 +43,7 @@ mod wire;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
-pub(in crate::sim) use wire::{GameEntityWire, GameEntityWireRef};
+pub use wire::{GameEntityWire, GameEntityWireRef};
 
 use crate::sim::object_fall::ObjectFallState;
 
@@ -355,16 +355,17 @@ pub struct GameEntity {
     pub(crate) on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     /// Infantry sprite animation state (sequence + frame + timing).
     pub animation: Option<Animation>,
-    /// The harvester's hold, unload and harvest latches: the derived read
-    /// cache of the record `sim::miner::MinerStore` owns. Construction seeds
-    /// it for a harvester type; the owner keeps it in step. A current save
-    /// omits it, and an old save's value moves into the store on conversion.
+    /// The harvester's hold, unload and harvest latches belong to
+    /// `sim::miner::MinerStore`; this zero-sized slot reads an old save's
+    /// value into the store on conversion.
     #[serde(
+        rename = "miner",
         default,
-        skip_serializing_if = "legacy_manager_cache::absent",
-        deserialize_with = "legacy_manager_cache::deserialize"
+        skip_serializing_if = "legacy_miner_wire::absent",
+        serialize_with = "legacy_miner_wire::serialize",
+        deserialize_with = "legacy_miner_wire::deserialize"
     )]
-    miner: Option<Box<Miner>>,
+    legacy_miner_wire: legacy_miner_wire::Slot,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
     /// `ObjectSubstrate::slave_managers` owns every record; this zero-sized
     /// slot exists only to read an old save's value into the store.
@@ -393,7 +394,7 @@ pub struct GameEntity {
     /// test presence. [`Self::active_tube`] applies the signed movement gate.
     /// `movement::tube_movement` owns the payload.
     #[serde(default)]
-    pub low_bridge_tube_state: Option<LowBridgeTubeMovementState>,
+    pub low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
     /// Derived read cache for the reversible mind-control manager.
     /// `ObjectSubstrate::capture_managers` owns the authoritative record.
     /// A current save omits this cache; conversion reads an old save's value
@@ -486,18 +487,15 @@ pub struct GameEntity {
     /// [`BunkerLinks`]: crate::sim::docking::bunker_link::BunkerLinks
     #[serde(default)]
     pub bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
-    /// Shared Techno+350 door. Gate/factory/Unit consumers mutate it only
-    /// through this entity's DoorClass operations.
-    #[serde(default)]
-    door: crate::sim::door::DoorClass,
     /// Infantry fear/prone runtime. `None` for non-infantry entities.
     #[serde(default)]
-    pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
+    #[doc(hidden)]
+    pub infantry: Option<crate::sim::infantry::InfantryRuntime>,
     /// Optional body-rocking state only. Drive/Ship slope transitions belong
     /// to their typed locomotor payloads. This defaults to `None` and becomes
     /// present only when an explicit body-rocking producer activates it.
     #[serde(default)]
-    pub rocking: Option<crate::sim::rocking::RockingState>,
+    pub rocking: Option<Box<crate::sim::rocking::RockingState>>,
     /// Exact native-width Mission state, owned by `sim::mission`: all writes
     /// pass through a named legacy compatibility adapter or the dormant
     /// exact-authority surface.
@@ -599,7 +597,8 @@ pub struct BuildingPart {
     ///
     /// [`PoweredCenter`]: crate::sim::powered_unit::PoweredCenter
     #[serde(default)]
-    pub(crate) building_powered_center: crate::sim::powered_unit::PoweredCenter,
+    #[doc(hidden)]
+    pub building_powered_center: crate::sim::powered_unit::PoweredCenter,
     /// HasEngineer (`BuildingClass+0x6CC`), a [`HasEngineer`] that
     /// `sim::building_art` owns.
     ///
@@ -635,7 +634,8 @@ pub struct BuildingPart {
     ///
     /// [`C4Detonation`]: crate::sim::c4_plant::C4Detonation
     #[serde(default)]
-    pub(crate) pending_c4_detonation: crate::sim::c4_plant::C4Detonation,
+    #[doc(hidden)]
+    pub pending_c4_detonation: crate::sim::c4_plant::C4Detonation,
     /// A building's HasBeenCaptured byte (`BuildingClass+0x6E3`), a
     /// [`HasBeenCaptured`] that `crew_survival` owns.
     ///
@@ -680,6 +680,10 @@ pub struct Seldom {
     #[cfg(feature = "debug-tools")]
     #[serde(skip)]
     pub(crate) debug_log: Option<crate::sim::debug_event_log::DebugEventLog>,
+    /// Shared Techno+350 door, serialized in its historical `"GameEntity"`
+    /// wire slot via [`wire::GameEntityWireRef`]/[`wire::GameEntityWire`].
+    #[serde(skip)]
+    door: crate::sim::door::DoorClass,
     /// AbstractClass+10, assigned by the concrete constructor after the base
     /// Techno Scenario word (Unit735454 / Building43BA15). May wrap or duplicate;
     /// stable handles remain the reference and storage authority.
@@ -821,10 +825,12 @@ pub struct Seldom {
     /// `sim::vision` owns.
     ///
     /// [`SightFacts`]: crate::sim::vision::SightFacts
-    pub(crate) sight: crate::sim::vision::SightFacts,
+    #[doc(hidden)]
+    pub sight: crate::sim::vision::SightFacts,
     /// Foot65C/664 high-flying sight refresh timer, virtualized per viewer.
     /// Independent of the retained sight-admission latch and stored footprint.
-    pub(crate) sight_refresh_timers: crate::sim::vision::SightRefreshTimers,
+    #[doc(hidden)]
+    pub sight_refresh_timers: crate::sim::vision::SightRefreshTimers,
     // --- Bool markers (were zero-size ECS components) ---
     /// IsSelected (`ObjectClass+0x83`), a [`Selection`] that the Select and
     /// Deselect owners (`world::world_commands`) write.
@@ -874,7 +880,8 @@ pub struct Seldom {
     ///
     /// [`DropCredit`]: crate::sim::locomotor_lift::DropCredit
     #[serde(default)]
-    pub(crate) drop_credit: crate::sim::locomotor_lift::DropCredit,
+    #[doc(hidden)]
+    pub drop_credit: crate::sim::locomotor_lift::DropCredit,
     /// Techno+0x1F8, a [`SetterForceReassign`] that `movement::track_path`
     /// owns.
     ///
@@ -912,7 +919,8 @@ pub struct Seldom {
     ///
     /// [`AiSellRepair`]: crate::sim::production::AiSellRepair
     #[serde(default)]
-    pub(crate) ai_sell_repair: crate::sim::production::AiSellRepair,
+    #[doc(hidden)]
+    pub ai_sell_repair: crate::sim::production::AiSellRepair,
     /// Techno `+0x4F8`, a [`DeployVoiceSuppression`] that
     /// `world::selection_voice` owns.
     ///
@@ -935,10 +943,12 @@ pub struct Seldom {
     /// Techno+3B8 burst and +43C radial launch indices, owned by
     /// `combat::burst`. Only the burst index resets on a null target.
     #[serde(default)]
-    pub(crate) weapon_burst: crate::sim::combat::burst::WeaponBurst,
+    #[doc(hidden)]
+    pub weapon_burst: crate::sim::combat::burst::WeaponBurst,
     /// Foot+68E automatic charging-target intent, owned by `sim::tesla_charging`.
     #[serde(default)]
-    pub(crate) tesla_charger: crate::sim::tesla_charging::TeslaCharger,
+    #[doc(hidden)]
+    pub tesla_charger: crate::sim::tesla_charging::TeslaCharger,
     /// Runtime-only Foot bridge mismatch latch (`FootClass+0x68b` in YR).
     #[serde(default)]
     pub(crate) runtime_bridge_transition:
@@ -1301,6 +1311,17 @@ pub(crate) fn clear_legacy_slave_manager_decode() {
     legacy_slave_wire::clear_seeded();
 }
 
+/// Old layout miner records decoded off the entity records, keyed by owner.
+pub(crate) fn take_legacy_miners() -> std::collections::BTreeMap<u64, crate::sim::miner::Miner> {
+    legacy_miner_wire::take_decoded()
+}
+
+/// Clear any old-layout miner records before a new snapshot decode.
+pub(crate) fn clear_legacy_miner_decode() {
+    legacy_miner_wire::clear_decoded();
+    legacy_miner_wire::clear_seeded();
+}
+
 impl GameEntity {
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
@@ -1525,7 +1546,7 @@ impl GameEntity {
     }
 
     /// Mutations remain on the shared ammo owner, rather than a caller's copy.
-    pub(crate) fn ammo_mut(&mut self) -> Option<&mut TechnoAmmo> {
+    pub fn ammo_mut(&mut self) -> Option<&mut TechnoAmmo> {
         self.seldom.ammo.as_mut()
     }
 
@@ -1763,48 +1784,48 @@ impl GameEntity {
     }
 
     pub(crate) fn door_phase(&self) -> crate::sim::door::DoorPhase {
-        self.door.phase()
+        self.seldom.door.phase()
     }
 
     pub(crate) fn door_draw_progress(&self, frame: u32) -> f64 {
-        self.door.draw_progress(frame)
+        self.seldom.door.draw_progress(frame)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn door_timer_fields(&self) -> (i32, i32, i32) {
-        self.door.timer_fields()
+        self.seldom.door.timer_fields()
     }
 
-    pub(crate) fn open_door(&mut self, ticks: u32, frame: u32) {
-        self.door.open(ticks, frame);
+    pub fn open_door(&mut self, ticks: u32, frame: u32) {
+        self.seldom.door.open(ticks, frame);
     }
 
     pub(crate) fn close_door(&mut self, ticks: u32, frame: u32) {
-        self.door.close(ticks, frame);
+        self.seldom.door.close(ticks, frame);
     }
 
     pub(crate) fn reverse_door(&mut self, frame: u32) {
-        self.door.reverse(frame);
+        self.seldom.door.reverse(frame);
     }
 
     pub(crate) fn advance_door(&mut self, frame: u32) {
-        self.door.advance(frame);
+        self.seldom.door.advance(frame);
     }
 
     /// Whether the door stands open or closed: [`Self::door_advances`] is
     /// false at every frame.
     pub(crate) fn door_rests(&self) -> bool {
-        self.door.rests()
+        self.seldom.door.rests()
     }
 
     /// Whether [`Self::advance_door`] changes the door at `frame`.
     pub(crate) fn door_advances(&self, frame: u32) -> bool {
-        self.door.advances(frame)
+        self.seldom.door.advances(frame)
     }
 
     pub(crate) fn hash_door_state(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
-        self.door.hash(hasher);
+        self.seldom.door.hash(hasher);
     }
 
     ///Building4525F0: MissionClass owns Open24, DoorClass owns stable-open.
@@ -2049,7 +2070,7 @@ impl GameEntity {
     }
 
     /// Constructor House identity, preserved across ownership transfers and load.
-    pub(crate) fn initial_owner(&self) -> InternedId {
+    pub fn initial_owner(&self) -> InternedId {
         self.seldom.initial_owner
     }
 
@@ -2267,7 +2288,7 @@ impl GameEntity {
         self.cloak.as_deref_mut()
     }
 
-    pub(crate) fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
+    pub fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
         let _ = self.note_names();
         self.cloak = cloak;
     }
@@ -2297,34 +2318,11 @@ impl GameEntity {
             .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
     }
 
-    /// The entity's derived copy of its harvester record. `sim::miner::store`
-    /// owns the authoritative `MinerStore`; this box is its read/save cache and
-    /// is only written by that owner (or seeded before storage by construction).
-    pub fn miner(&self) -> Option<&Miner> {
-        self.miner.as_deref()
-    }
-
-    /// The cache the owning `MinerStore` mirrors into; a miner holds no object
-    /// id, so this does not touch the pointer-expiry note.
-    pub(crate) fn miner_mut(&mut self) -> Option<&mut Miner> {
-        self.miner.as_deref_mut()
-    }
-
-    /// Seed the cache for an object that is not stored yet. The owner adopts it
-    /// through `ObjectSubstrate::import_miner_cache` once it is.
-    pub(crate) fn install_miner(&mut self, miner: Box<Miner>) {
-        let _ = self.note_names();
-        self.miner = Some(miner);
-    }
-
+    /// Fixtures install an old-layout miner into the compatibility map the
+    /// historical writer emits; the live world never calls this.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_miner_for_test(&mut self, miner: Box<Miner>) {
-        self.install_miner(miner);
-    }
-
-    pub(crate) fn clear_miner(&mut self) {
-        let _ = self.note_names();
-        self.miner = None;
+    pub(crate) fn seed_legacy_miner_for_test(&self, miner: crate::sim::miner::Miner) {
+        legacy_miner_wire::seed(self.stable_id, miner);
     }
 
     /// A VXL/HVA model (true) or an SHP sprite.
@@ -2344,7 +2342,7 @@ impl GameEntity {
     }
 
     /// AbstractClass+10, the native UniqueID.
-    pub(crate) fn native_unique_id(&self) -> i32 {
+    pub fn native_unique_id(&self) -> i32 {
         self.seldom.native_unique_id
     }
 
@@ -2584,8 +2582,11 @@ impl GameEntity {
     /// zeroed handler state every mission transition writes) — the only
     /// writers are the FSM commit and the zeroing transitions, so anything
     /// else is a logic error surfaced by the dispatch-time debug assert.
-    pub fn miner_state(&self) -> Option<crate::sim::miner::MinerState> {
-        self.miner.as_ref().map(|_| {
+    pub fn miner_state(
+        &self,
+        miner: Option<&crate::sim::miner::Miner>,
+    ) -> Option<crate::sim::miner::MinerState> {
+        miner.map(|_| {
             crate::sim::miner::MinerState::from_cursor(self.mission.handler_state())
                 .unwrap_or(crate::sim::miner::MinerState::SearchOre)
         })
@@ -2595,8 +2596,8 @@ impl GameEntity {
     /// the harvest and refinery dock missions. The Slave Miner carries a Miner
     /// component only as an order marker (`sim::slave_manager`), so it is not
     /// one.
-    pub fn is_harvester(&self) -> bool {
-        self.miner.as_ref().is_some_and(|miner| {
+    pub fn is_harvester(&self, miner: Option<&crate::sim::miner::Miner>) -> bool {
+        miner.is_some_and(|miner| {
             matches!(
                 miner.kind(),
                 crate::sim::miner::MinerKind::War | crate::sim::miner::MinerKind::Chrono
@@ -2703,7 +2704,7 @@ impl GameEntity {
             damage_fires: Default::default(),
             on_bridge: Default::default(),
             animation: None,
-            miner: None,
+            legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: None,
             stealth_ability: StealthAbility::default(),
@@ -2722,7 +2723,6 @@ impl GameEntity {
             sinking: crate::sim::world::SinkingState::default(),
             passenger_role: Sparse::default(),
             bunker: Default::default(),
-            door: crate::sim::door::DoorClass::at_frame(construction_frame),
             infantry: if category == EntityCategory::Infantry {
                 Some(crate::sim::infantry::InfantryRuntime::new())
             } else {
@@ -2742,6 +2742,7 @@ impl GameEntity {
                 wh_anim_remaining_creation_interval: Default::default(),
                 #[cfg(feature = "debug-tools")]
                 debug_log: None,
+                door: crate::sim::door::DoorClass::at_frame(construction_frame),
                 native_unique_id,
                 useless: false,
                 production_start_price: 0,
@@ -2914,7 +2915,7 @@ impl GameEntity {
         self.fall.falling()
     }
 
-    pub(crate) fn was_dropped_as_bomb(&self) -> bool {
+    pub fn was_dropped_as_bomb(&self) -> bool {
         self.fall.dropped_as_bomb()
     }
 
@@ -3022,7 +3023,7 @@ impl GameEntity {
     }
 
     /// DropAsBomb5F416A/71 writes neither Location nor FallRate nor +84.
-    pub(crate) fn begin_bomb_fall(&mut self) {
+    pub fn begin_bomb_fall(&mut self) {
         self.fall.begin_bomb();
     }
 
@@ -3038,7 +3039,7 @@ impl GameEntity {
         self.fall.drop_parachute_as_bomb();
     }
 
-    pub(crate) fn finish_fall(&mut self) {
+    pub fn finish_fall(&mut self) {
         if self.fall.falling() {
             self.fall.finish();
         }
@@ -3195,7 +3196,7 @@ impl GameEntity {
 
     /// Wave (0x75F3F3) and area damage (0x4899F1) both require a live,
     /// cell-marked object outside limbo with positive health.
-    pub(crate) fn is_live_on_map(&self) -> bool {
+    pub fn is_live_on_map(&self) -> bool {
         self.lifecycle.object_alive()
             && self.lifecycle.cell_marked()
             && !self.lifecycle.in_limbo()
@@ -3215,7 +3216,7 @@ impl GameEntity {
     /// `TechnoClass::AI_Update`'s `+0xC4` increment (`0x006FA646`) once per
     /// visit. A sleeping building's relight sample (`0x00450A47`) is current
     /// (`BuildingArt::tint_sample_is_current`), which its visits keep as it is.
-    pub(crate) fn settle_sleep(&mut self, owed: u32) {
+    pub fn settle_sleep(&mut self, owed: u32) {
         self.mission.add_owed_ai_visits(owed);
     }
 
@@ -3742,6 +3743,7 @@ impl GameEntity {
 /// Decoding sets the entity id from the preceding `stable_id`, so the
 /// zero-sized wire slot can hand the record to the snapshot's store owner.
 mod legacy_bomb_wire;
+mod legacy_miner_wire;
 mod legacy_slave_wire;
 
 /// The five manager records that still have an entity read/save cache
