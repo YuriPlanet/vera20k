@@ -47,6 +47,7 @@ content as work lands; do not append a diary.
 | House orders: `order` checks and queues per module slot; `take_due_orders` turns them into player commands | `src/sim/ext_modules/orders.rs`; executed by `Simulation::run_ext_module_orders` (`src/sim/world/command_schedule.rs`) from `run_network_command_tail` in `master_frame.rs` |
 | Cell and global properties, `find` over cells | `src/sim/ext_modules/cells.rs` |
 | House domain claims (RFC 6i): `ControlDomains`, the claim store, "mod AI" seats, `Simulation::module_claims` that the native AI asks | `src/sim/ext_modules/claims.rs` (gates listed in its module doc); seats from `SkirmishLaunchSession::mod_ai_slots` in `initialize_skirmish_launch_houses`; tests `ext_modules_claim_tests.rs` |
+| Bot seats (RFC 6j): `ModuleSource::Bot(seat)`, the bot's permissions (`Host::set`, `order`, `trigger_create`, `order_mission`), `SeatHouse`, a stopped bot keeping its claims | `src/sim/ext_modules.rs`; seats in the claim store (`HouseClaim::bot_seat`, `seat_bot_houses`) in `src/sim/ext_modules/claims.rs`, called from `initialize_skirmish_launch_houses`; files and digests `src/bot_files.rs`; launch `SkirmishLaunchSession::bot_seats` (`src/skirmish_launch.rs`); spawn.ini `[HouseBots]` in `src/app/frontend/cncnet_spawn.rs`; Skirmish `SkirmishAiRowType::Bot` and `BotChoices` (`src/ui/skirmish_shell/state`); tests `ext_modules_bot_tests.rs` |
 | Superweapon references, properties and `find` over superweapons | `src/sim/ext_modules/supers.rs` |
 | 6i reads: `Visible` (`Simulation::object_seen_by`, `techno_ai/common_body.rs`), `Engage` (`Simulation::engage_check`, `techno_ai/target_scan.rs`), factories (`FactoryRegistry::owner_view`, `production/factory.rs`); tests | `src/sim/ext_modules/props.rs`; `ext_modules_drive_tests.rs` |
 | Rules stage: `[VeraWasm]` policy, `VeraMinVersion`, `PreparedExtModules` (the `ExtRulesHook`), `RulesHost` for `vera_init`/`on_rules`, `rules_get`/`rules_set` | `src/sim/ext_modules/rules.rs`; hook trait `ExtRulesHook` and the extra pass in `src/rules/native_processing.rs`; entry `NativeRulesProcessOwner::load_scenario_with_ext_rules` (`process_owner.rs`) |
@@ -828,6 +829,45 @@ read; a map whose file changed since a save loses its `[VeraUI]` parts on restor
   length-of-amount row takes a whole share, which `vera20k-gui` gives only the
   host); `Segments` with a count does it. `AtMost` joins the conditions.
 
+## Done (bot seats, RFC 0.5.0)
+
+RFC 0001 section 6j: a bot module per computer seat, so bots by different authors play
+each other while people watch.
+
+- A bot is its own slot, `ModuleSource::Bot(seat)`, after the mod's and the map's, with
+  its own random stream (seed tag 2 + seat), a fixed 500,000-operation budget
+  (`BOT_FRAME_BUDGET`) and 32 MiB (`Limits::BOT`). `PreparedExtModules::add_bot`
+  refuses one that exports `on_rules` or declares `vera.vars`. Bots are added to the
+  prepared modules just before `install_scenario_ext_modules` (app and headless loaders),
+  so a random map's early rules load needs no launch.
+- The claim store is the one owner of which house a bot plays: `HouseClaim::bot_seat` and
+  `by_bot`, with `DomainClaims::bot_house`. `seat_bot_houses` gives the house all four
+  bits at launch and returns a notice for a seat it cannot give, which the launch
+  publishes as an `ExtModuleNotice`. A bot claims only on its own house, and no other
+  module claims on a bot's house.
+- Permissions in the host: a bot reads everything; `order` reaches only its own house;
+  `set` only `ControlDomains` on its own house, `Mission` on its own objects and `Enabled`
+  on its own triggers; `trigger_create` only `Module` actions with no decide key; the
+  trigger calls only its own triggers; `action`, `modify`, `unmodify`, `var_set`,
+  `rules_set`, `ini_register` and `send_notify` are `Refused`. `order_mission` refuses
+  another module's mission on a bot's object; `queue_order` refuses another module's
+  order to a bot's house.
+- A stopped bot keeps its claims (`disable_ext_module` skips the release), so its house
+  idles. Its stop reason and its shown log lines name its file and seat.
+- The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
+  module bytes, not saved); a match without bots hashes as before. Saves carry
+  `SavedSlot::name` and the claims (layout `0xDFF2CD6E`, migrations and the frozen
+  fixture `bot-seats-05756bb86.sav`). Replays record `bot_seats` in the blueprint.
+- Launch: `SkirmishLaunchSession::bot_seats` (file name and SHA-256, written through
+  `set_bot_seats`, left out of the JSON while empty). `bot_files::read_verified` reads the
+  settings folder's `Bots` and checks the digest. `spawn.ini` `[HouseBots]` with
+  `[HouseBotDigests]` (refused with `[Relay] Room`); `--probe` `house_bots` and `bots`;
+  Skirmish's computer rows list `BotChoices`; `vera20k-play --bot`; `tools/spawn` `BOTS=`.
+- Tests: `ext_modules_bot_tests.rs` (two bots seated on the retail Battle, refusals,
+  save/load, a trapped bot), `house_bots_seat_a_bot_with_its_digest`
+  (`cncnet_spawn_tests.rs`), the probe key list. Docs: RFC 6j, the
+  [bot tutorial](bot-tutorial.md), the SDK references' Bots sections, `spawn.md`.
+
 ## Residuals
 
 - `Deployed` and `DeployAllowed` on an MCV and `Birth` for its yard and for building
@@ -926,6 +966,11 @@ read; a map whose file changed since a save loses its `[VeraUI]` parts on restor
   trap texts differ by browser (only "stopped" enters the state hash); Chrome
   refuses synchronous compilation of a module over 8 MB on the main thread, so a
   rewritten module near the 8 MB input limit fails to load there.
+- Bot seats (RFC 0.5.0): VERA's LAN and online rooms do not offer bot seats (the room
+  options carry none). Bot log lines share the per-frame shown-line quota with every
+  module. Several bots cost several modules' budgets, unmeasured against the
+  20,000-unit baseline. The engine does not hide what a bot's house cannot see.
+  Skirmish setups remember a bot row as Normal.
 
 ## Validation commands
 

@@ -299,7 +299,7 @@ vera20k_sdk::on_events!(SHIELD_TYPES => load_shield_type, SHIELD => attach_shiel
 
 ## 机器人
 
-机器人是操控一个电脑玩家的模拟模块。不同的人写的机器人可以互相对战，其他人在旁观看（[RFC 0001 第 6j 节](../../en/rfcs/0001-wasm-extension-modules.md#6j-bot-seats)）。它和 `rules.wasm` 的编写方式相同，使用同样的 SDK，但不属于任何 mod 或地图，在哪个 mod 或地图下都能用。
+机器人是操控一个电脑玩家的模拟模块。不同的人写的机器人可以互相对战，其他人在旁观看（[RFC 0001 第 6j 节](../rfcs/0001-wasm-extension-modules.md#6j-机器人座位)）。它和 `rules.wasm` 的编写方式相同，使用同样的 SDK，但不属于任何 mod 或地图，在哪个 mod 或地图下都能用。[机器人教程](bot-tutorial.md)一步步讲怎样写一个。
 
 - **安装。** 把 `.wasm` 文件放进设置文件夹下的 `Bots` 文件夹（与 `Maps`、`Mods` 并列）。遭遇战页面会把这里的每个机器人列在每个电脑行的列表里，排在简单、普通、困难之后。在自己的阵营列表里选“观战者”，就能看机器人互相对战。启动器可以用 `spawn.ini` 安排机器人（[机器人座位](../spawn.md#bot-seats)）。
 - **它的阵营。** 全局属性 `SeatHouse` 给出它操控的阵营（Rust SDK 中用 `Prop::named("SeatHouse")` 和 `get(Global, ...)`）。开局时这个阵营的 `ControlDomains` 四位全部归机器人，游戏自带的 AI 不会为它运行。机器人可以在自己的阵营上写 `ControlDomains`，把某个领域交还给游戏自带的 AI。

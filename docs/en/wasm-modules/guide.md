@@ -375,7 +375,7 @@ over frames.
 A bot is a simulation module that plays one computer player, so bots written by different people
 can fight each other while others watch ([RFC 0001 section 6j](../rfcs/0001-wasm-extension-modules.md#6j-bot-seats)).
 It is built like a `rules.wasm`, with the same SDKs, but it belongs to no mod or map and works
-under any of them.
+under any of them. The [bot tutorial](bot-tutorial.md) builds one step by step.
 
 - **Installing one.** Put the `.wasm` file in the `Bots` folder of your settings folder (beside
   `Maps` and `Mods`). Skirmish lists every bot there in each computer row's list, after Easy,

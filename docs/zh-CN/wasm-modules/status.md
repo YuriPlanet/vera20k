@@ -239,6 +239,18 @@ PR #5251（已合并）。mod 和地图的 `ui.wasm` 在表现侧以 `vera:clien
 - 在对局内检查中发现（BayOPigs，示例 `kill-stars`）：世界副本完全没有保留模块状态，因此从表现副本绘制的战场层找不到变量声明；`ExtModules` 的克隆现在保留它们（值仍属于模拟）。模板不提供 `Pips`（其与数量等长的行占整个份额，`vera20k-gui` 只给宿主）；带数量的 `Segments` 可以。`AtMost` 加入条件。
 
 
+## 已完成（机器人座位，RFC 0.5.0）
+
+RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同作者的机器人可以在有人观战时互相对战。
+
+- 机器人有自己的槽位 `ModuleSource::Bot(seat)`，排在 mod 和地图之后；它有自己的随机数流（种子标记 2 + 座位）、固定的每帧 500,000 次运算预算（`BOT_FRAME_BUDGET`）和 32 MiB 内存（`Limits::BOT`）。`PreparedExtModules::add_bot` 拒绝导出 `on_rules` 或声明 `vera.vars` 的机器人。机器人在 `install_scenario_ext_modules` 之前才加入（应用和无界面加载器都是），所以随机地图提前的规则加载不需要启动信息。
+- 声明存储是机器人操控哪个阵营的唯一所有者：`HouseClaim::bot_seat` 和 `by_bot`，以及 `DomainClaims::bot_house`。`seat_bot_houses` 在开局时把四个位全部交给这个阵营；无法安排的座位会返回一条通知，开局时作为 `ExtModuleNotice` 发布。机器人只能认领自己的阵营，其他模块不能认领机器人的阵营。
+- 宿主里的权限：机器人可以读取一切；`order` 只能给自己的阵营；`set` 只允许自己阵营的 `ControlDomains`、自己对象的 `Mission` 和自己触发器的 `Enabled`；`trigger_create` 只允许不带决策键的 `Module` 动作；触发器相关调用只能用于自己的触发器；`action`、`modify`、`unmodify`、`var_set`、`rules_set`、`ini_register` 和 `send_notify` 返回 `Refused`。`order_mission` 拒绝其他模块给机器人对象设置任务；`queue_order` 拒绝其他模块给机器人的阵营下指令。
+- 停止的机器人保留它的声明（`disable_ext_module` 跳过释放），它的阵营闲置下来。停止原因和显示的日志行会标明它的文件和座位。
+- 状态哈希包含每个机器人的代码摘要（`Slot::code_digest`，由模块字节得出，不存档）；没有机器人的对局哈希与以前相同。存档保存 `SavedSlot::name` 和声明（存档布局 `0xDFF2CD6E`，带迁移和冻结存档 `bot-seats-05756bb86.sav`）。回放在蓝图里记录 `bot_seats`。
+- 启动：`SkirmishLaunchSession::bot_seats`（文件名和 SHA-256，只通过 `set_bot_seats` 写入，为空时不出现在 JSON 里）。`bot_files::read_verified` 读取设置文件夹的 `Bots` 并核对摘要。`spawn.ini` 的 `[HouseBots]` 与 `[HouseBotDigests]`（不能和 `[Relay] Room` 一起用）；`--probe` 的 `house_bots` 和 `bots`；遭遇战的电脑行列出 `BotChoices`；`vera20k-play --bot`；`tools/spawn` 的 `BOTS=`。
+- 测试：`ext_modules_bot_tests.rs`（零售对战中两个机器人上座、各种拒绝、存档读档、陷入陷阱的机器人）、`house_bots_seat_a_bot_with_its_digest`（`cncnet_spawn_tests.rs`）、探测的键列表。文档：RFC 6j、[机器人教程](bot-tutorial.md)、两份 SDK 参考的“机器人”一节、`spawn.md`。
+
 ## 残留
 
 - MCV 上的 `Deployed` 和 `DeployAllowed`，以及其建造场和建筑幸存者的 `Birth`，没有引擎测试（决斗场景的 MCV 不部署；幸存者判定是随机抽取）；Control Bench 在一场战役中覆盖它们（`movement.DeployMcv`、`movement.BirthYard`、`movement.BirthSurvivor`）。载具乘员的 `Birth` 两者都未测试。
@@ -258,6 +270,7 @@ PR #5251（已合并）。mod 和地图的 `ui.wasm` 在表现侧以 `vera:clien
 - Rust SDK 的投递区固定在地址 8（9 条记录）；每个模块一个 `named_actions!` 和一个 `vars!`。
 - 调用深度只计参数和声明局部变量，不计操作数栈高度：表达式栈很深且递归很深的函数，可能在 8,192 槽限制之前耗尽引擎自己的栈（Wasmtime 的 512 KiB、浏览器 worker 的栈）；模块随后只在那台机器上以“call stack exhausted”停止。
 - 浏览器：速度只在 Chrome 中测量（不是 Firefox、Safari 或慢设备）；陷阱文本因浏览器而异（只有“stopped”进入状态哈希）；Chrome 拒绝在主线程同步编译超过 8 MB 的模块，所以接近 8 MB 输入限制的改写模块在那里加载失败。
+- 机器人座位（RFC 0.5.0）：VERA 的局域网和在线房间还不提供机器人座位（房间选项里没有）。机器人的日志行和所有模块共用每帧显示的行数上限。多个机器人就是多个模块的预算，没有按 20,000 单位的基准测量过。引擎不会隐藏机器人的阵营看不到的东西。遭遇战设置把机器人那一行记成普通。
 
 ## 验证命令
 
