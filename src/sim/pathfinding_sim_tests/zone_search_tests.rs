@@ -1,8 +1,19 @@
 //! Tests for zone-aware pathfinding wrappers.
 
-use super::super::zone_hierarchy::{ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph, ZoneRecord};
-use super::super::zone_map::{ZoneGrid, ZoneId};
-use super::*;
+use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::pathfinding::zone_hierarchy::{
+    ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph, ZonePrecheckExclusions, ZonePrecheckOutcome,
+    ZoneRecord, zone_precheck_flat,
+};
+use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneId};
+use crate::sim::pathfinding::zone_search::native_path_entry::{
+    NativePathEntry, prepare_native_path_entry,
+};
+use crate::sim::pathfinding::zone_search::*;
+use crate::sim::pathfinding::{
+    BlockerNeighborCounts, HierarchyGate, MoverSearchFacts, RouteProgress, SearchEntryQuery,
+    SearchFootEntry, SearchMarkerOverlay, WalkableEntry, find_layered_path_marker,
+};
 use crate::map::bridge_facts::{
     BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,
 };
@@ -102,8 +113,8 @@ fn level0_hierarchy(
 #[test]
 fn wrapper_rejection_precedes_the_marker_transaction() {
     struct MarkerBoundary;
-    impl super::super::SearchFootEntry for MarkerBoundary {
-        fn classify(&self, _: super::super::SearchEntryQuery) -> Result<u8, String> {
+    impl crate::sim::pathfinding::SearchFootEntry for MarkerBoundary {
+        fn classify(&self, _: crate::sim::pathfinding::SearchEntryQuery) -> Result<u8, String> {
             panic!("the marker boundary must precede cell expansion")
         }
         fn finishing_threat_coefficient(
@@ -297,7 +308,7 @@ fn caller_count_bridge_detour(
         None,
         MoverSearchFacts {
             urgency: 0,
-            foot_entry: &super::super::WalkableEntry::new(&path),
+            foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&path),
         },
     );
     assert_eq!(
@@ -585,9 +596,9 @@ fn tube_hierarchy_gate_uses_raw_invalid_labels_and_goal_bridge_flag() {
     );
     let row = MovementZone::Normal.matrix_row().unwrap();
     {
-        let base = zones.base_topology_mut();
-        base.zone_ids = vec![2, 3, 2, 3];
-        base.raw_zone_ids_by_row[row] = vec![0, 0, 1, (u16::MAX as ZoneId)];
+        let base = zones.base_topology_mut_for_test();
+        *base.zone_ids_mut_for_test() = vec![2, 3, 2, 3];
+        base.raw_zone_ids_by_row_mut_for_test()[row] = vec![0, 0, 1, (u16::MAX as ZoneId)];
     }
     {
         let map = zones.map_mut(MovementZone::Normal).unwrap();
@@ -641,9 +652,9 @@ fn tube_hierarchy_gate_uses_raw_invalid_labels_and_goal_bridge_flag() {
         "distinct native invalid labels must reject before a connected graph"
     );
     {
-        let base = zones.base_topology_mut();
-        base.raw_zone_ids_by_row[row][2] = 2;
-        base.raw_zone_ids_by_row[row][3] = 3;
+        let base = zones.base_topology_mut_for_test();
+        base.raw_zone_ids_by_row_mut_for_test()[row][2] = 2;
+        base.raw_zone_ids_by_row_mut_for_test()[row][3] = 3;
     }
     zones
         .map_mut(MovementZone::Normal)
@@ -744,8 +755,8 @@ fn tube_hierarchy_dword_zone_query_matches_original_executable() {
             Some((8, 8)),
         );
         {
-            let base = zones.base_topology_mut();
-            base.zone_ids.fill(1);
+            let base = zones.base_topology_mut_for_test();
+            base.zone_ids_mut_for_test().fill(1);
             for record in &records {
                 if !record.active {
                     let index = (i32::from(record.endpoint_b.1 as i16) * 17
@@ -756,10 +767,10 @@ fn tube_hierarchy_dword_zone_query_matches_original_executable() {
                         x < 16 && y < 16,
                         "fixture endpoint must project into real node storage"
                     );
-                    base.zone_ids[y * usize::from(width) + x] = 2;
+                    base.zone_ids_mut_for_test()[y * usize::from(width) + x] = 2;
                 }
             }
-            base.raw_zone_ids_by_row[MovementZone::Normal.matrix_row().unwrap()] =
+            base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Normal.matrix_row().unwrap()] =
                 vec![0, case["raw"].as_u64().unwrap() as ZoneId, 3];
         }
         dummy.stamp_coord(1234, -2345);
@@ -825,9 +836,9 @@ fn tube_hierarchy_native_entry_prefix_matches_original_executable() {
             height,
             Some((8, 8)),
         );
-        let base = zones.base_topology_mut();
-        base.zone_ids.fill(1);
-        base.raw_zone_ids_by_row[MovementZone::Normal.matrix_row().unwrap()] = vec![0, 2];
+        let base = zones.base_topology_mut_for_test();
+        base.zone_ids_mut_for_test().fill(1);
+        base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Normal.matrix_row().unwrap()] = vec![0, 2];
         let b = &case["bounds"];
         let bounds = PlayfieldBounds::from_normalized_local_size(
             b[0].as_i64().unwrap() as i32,
@@ -925,7 +936,7 @@ fn tube_hierarchy_native_entry_prefix_matches_original_executable() {
 /// joins them, searches.
 #[test]
 fn water_rows_reject_split_labels_before_the_cell_astar() {
-    let terrain = super::super::zone_map_tests::terrain_from_zone_classes(
+    let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
         3,
         1,
         &[zone_class::WATER, zone_class::GROUND, zone_class::WATER],
@@ -949,7 +960,7 @@ fn water_rows_reject_split_labels_before_the_cell_astar() {
             Some(&counts),
             MoverSearchFacts {
                 urgency: 0,
-                foot_entry: &super::super::WalkableEntry::new(&grid),
+                foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&grid),
             },
             true,
             None,

@@ -505,7 +505,7 @@ fn run_hut_fallback(
         .as_ref()
         .expect("bridge damage terrain");
     let tiles = hut_tile_keys(terrain, family);
-    let bounds = NativeStartBounds::from_session(sim.session(), terrain);
+    let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(sim.session(), terrain);
     let Some(ramp) = find_hut_fallback_ramp(terrain, bounds, tiles, anchor, forward) else {
         return HutFallbackExecution {
             zones_dirty: true,

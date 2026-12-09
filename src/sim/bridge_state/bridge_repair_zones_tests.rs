@@ -1,7 +1,11 @@
-use super::*;
-use crate::sim::bridge_state::{BridgeRecordKind, BridgeRuntimeState};
+use crate::rules::locomotor_type::MovementZone;
+use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_hierarchy::ZoneLevelGraph;
+use crate::sim::pathfinding::zone_build::hierarchy::HIGH_BRIDGE_HIERARCHY_DIRECTIONS;
+use crate::sim::pathfinding::zone_hierarchy::{ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph};
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone_map::bridge_repair_zones::*;
+use crate::sim::sim_geo::PlayfieldBounds;
 use serde_json::{Value, json};
 
 fn coord(value: &Value) -> (u16, u16) {
@@ -104,7 +108,7 @@ fn record_activation_matches_original_and_keeps_raw_connectivity_rows() {
         })
     {
         let input = &original["input"];
-        let mut terrain = crate::sim::pathfinding::zone_map_tests::terrain_from_zone_classes(
+        let mut terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
             16, 16, &[0; 256], &[0; 256],
         );
         terrain.test_set_high_bridge_set_starts(Some(100), Some(200));
@@ -147,18 +151,21 @@ fn record_activation_matches_original_and_keeps_raw_connectivity_rows() {
             16,
             Some((8, 8)),
         );
-        zones.hierarchy = hierarchy(original);
-        let base = &mut zones.base_topology;
-        base.zone_ids.fill(1);
+        *zones.hierarchy_mut_for_test() = hierarchy(original);
+        let base = zones.base_topology_mut_for_test();
+        base.zone_ids_mut_for_test().fill(1);
         let b = coord(&input["b"]);
         let native_index = (i32::from(b.1 as i16) * 17 + i32::from(b.0 as i16)).clamp(0, 288);
-        base.zone_ids[(native_index / 17 * 16 + native_index % 17) as usize] = 2;
+        base.zone_ids_mut_for_test()[(native_index / 17 * 16 + native_index % 17) as usize] = 2;
         let raw: Vec<crate::sim::pathfinding::zone_map::ZoneId> = input
             .get("raw")
             .map(|v| serde_json::from_value(v.clone()).unwrap())
             .unwrap_or(vec![2, 3]);
-        base.raw_zone_ids_by_row[0] = vec![0, raw[0], raw[1]];
-        let before = (base.zone_ids.clone(), base.raw_zone_ids_by_row.clone());
+        base.raw_zone_ids_by_row_mut_for_test()[0] = vec![0, raw[0], raw[1]];
+        let before = (
+            base.zone_ids().to_vec(),
+            base.raw_zone_ids_by_row().clone(),
+        );
         if redirect_case {
             assert_eq!(
                 zones.get_zone_id_native(&terrain, (7, 5), MovementZone::Normal, true),
@@ -185,7 +192,7 @@ fn record_activation_matches_original_and_keeps_raw_connectivity_rows() {
         zones.retain_bridge_records(&path, &terrain, owner.endpoint_records());
         assert_eq!(json!(returned), original["returned"], "{}", input["name"]);
         assert_eq!(
-            edges(&zones.hierarchy),
+            edges(zones.hierarchy_for_test()),
             original["edges"],
             "{}",
             input["name"]
@@ -200,9 +207,9 @@ fn record_activation_matches_original_and_keeps_raw_connectivity_rows() {
             ),
             original["active"]
         );
-        let base = &zones.base_topology;
+        let base = zones.base_topology_for_test();
         assert_eq!(
-            (base.zone_ids.clone(), base.raw_zone_ids_by_row.clone()),
+            (base.zone_ids().to_vec(), base.raw_zone_ids_by_row().clone()),
             before
         );
         assert_eq!(
@@ -241,7 +248,7 @@ fn connectivity_consumes_retained_classes_and_matches_original_thirteen_rows() {
         // plane. Connectivity must not silently perform another whole-map
         // Recalc before consuming that plane. The ninth case independently
         // changes current cell heights; connectivity still consumes cached ones.
-        let terrain = crate::sim::pathfinding::zone_map_tests::terrain_from_zone_classes(
+        let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
             16,
             16,
             &[0; 256],
@@ -262,63 +269,63 @@ fn connectivity_consumes_retained_classes_and_matches_original_thirteen_rows() {
             16,
             Some((8, 8)),
         );
-        let base = &mut zones.base_topology;
-        base.movement_classes = classes.clone();
-        base.levels = levels.clone();
-        base.zone_ids.fill(0xabcd);
-        let before_hierarchy = format!("{:?}", zones.hierarchy);
+        let base = zones.base_topology_mut_for_test();
+        *base.movement_classes_mut_for_test() = classes.clone();
+        *base.levels_mut_for_test() = levels.clone();
+        base.zone_ids_mut_for_test().fill(0xabcd);
+        let before_hierarchy = format!("{:?}", zones.hierarchy_for_test());
         zones.rebuild_base_connectivity_preserving_hierarchy(&path, &terrain, &records);
-        let base = &zones.base_topology;
-        assert_eq!(base.movement_classes, classes, "{}", input["name"]);
-        assert_eq!(base.levels, levels, "{}", input["name"]);
+        let base = zones.base_topology_for_test();
+        assert_eq!(base.movement_classes(), classes, "{}", input["name"]);
+        assert_eq!(base.levels(), levels, "{}", input["name"]);
         assert_eq!(
-            json!(base.zone_ids),
+            json!(base.zone_ids()),
             original["base_ids"],
             "{}",
             input["name"]
         );
         // Native's cluster count is the highest base label it assigned.
         assert_eq!(
-            json!(base.zone_ids.iter().copied().max().unwrap_or(0)),
+            json!(base.zone_ids().iter().copied().max().unwrap_or(0)),
             original["zone_count"],
             "{}",
             input["name"]
         );
         assert_eq!(
-            json!(base.raw_zone_ids_by_row),
+            json!(base.raw_zone_ids_by_row()),
             original["raw_rows"],
             "{}",
             input["name"]
         );
-        assert_eq!(format!("{:?}", zones.hierarchy), before_hierarchy);
+        assert_eq!(format!("{:?}", zones.hierarchy_for_test()), before_hierarchy);
     }
 }
 
 #[test]
 fn recalc_publication_updates_only_touched_class_and_unsigned_height() {
-    let mut terrain = crate::sim::pathfinding::zone_map_tests::terrain_from_zone_classes(
+    let mut terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
         4, 4, &[0; 16], &[0; 16],
     );
     let path = PathGrid::from_resolved_terrain(&terrain);
     let mut zones = ZoneGrid::build_with_terrain(&path, &terrain, &[], 4, 4);
-    let before_hierarchy = format!("{:?}", zones.hierarchy);
-    let before_base = zones.base_topology.clone();
+    let before_hierarchy = format!("{:?}", zones.hierarchy_for_test());
+    let before_base = zones.base_topology_for_test().clone();
     for (x, level, class) in [(1, 255, 3), (2, 4, 2)] {
         let cell = terrain.cell_mut_for_test(x, 1).unwrap();
         cell.level = level;
         cell.zone_type = class;
     }
     assert!(zones.refresh_base_cell_attributes_at(&terrain, 1, 1));
-    let base = &zones.base_topology;
-    let mut expected_classes = before_base.movement_classes.clone();
-    let mut expected_levels = before_base.levels.clone();
+    let base = zones.base_topology_for_test();
+    let mut expected_classes = before_base.movement_classes().to_vec();
+    let mut expected_levels = before_base.levels().to_vec();
     expected_classes[5] = 3;
     expected_levels[5] = 255;
-    assert_eq!(base.movement_classes, expected_classes);
-    assert_eq!(base.levels, expected_levels);
-    assert_eq!(base.zone_ids, before_base.zone_ids);
-    assert_eq!(base.raw_zone_ids_by_row, before_base.raw_zone_ids_by_row);
-    assert_eq!(format!("{:?}", zones.hierarchy), before_hierarchy);
+    assert_eq!(base.movement_classes(), expected_classes);
+    assert_eq!(base.levels(), expected_levels);
+    assert_eq!(base.zone_ids(), before_base.zone_ids());
+    assert_eq!(base.raw_zone_ids_by_row(), before_base.raw_zone_ids_by_row());
+    assert_eq!(format!("{:?}", zones.hierarchy_for_test()), before_hierarchy);
 }
 
 /// A wall's FullRebuild projects every movement row again. The bridge
@@ -328,7 +335,7 @@ fn recalc_publication_updates_only_touched_class_and_unsigned_height() {
 #[test]
 fn connectivity_rebuild_shares_one_bridge_redirect_across_rows() {
     let mut terrain =
-        crate::sim::pathfinding::zone_map_tests::terrain_from_zone_classes(6, 1, &[0; 6], &[0; 6]);
+        crate::sim::pathfinding::zone_map::terrain_from_zone_classes(6, 1, &[0; 6], &[0; 6]);
     for rx in 1..=3 {
         terrain
             .cell_mut_for_test(rx, 0)
@@ -348,17 +355,16 @@ fn connectivity_rebuild_shares_one_bridge_redirect_across_rows() {
     zones.rebuild_base_connectivity_preserving_hierarchy(&path, &terrain, &records);
 
     let mut shared: Option<&crate::sim::pathfinding::zone_map::BridgeRedirect> = None;
-    for (movement, map) in &zones.maps {
+    for (movement, map) in zones.maps_for_test() {
         if !movement.can_use_bridges() {
             assert!(
-                map.bridge_redirect.is_none(),
+                map.bridge_redirect_for_test().is_none(),
                 "{movement:?} has no bridge layer"
             );
             continue;
         }
         let redirect = map
-            .bridge_redirect
-            .as_ref()
+            .bridge_redirect_for_test()
             .expect("a structural cell builds a table");
         assert_eq!(redirect[2], Some((0, 0)));
         let first = shared.get_or_insert(redirect);

@@ -60,7 +60,7 @@ fn native_gap_restamp_matches_order_bits_aliases_and_retained_dummy() {
         let (mut terrain, records) = gap_fixture(case);
         let dummy = terrain.shared_cell_dummy();
         let mut writes = Vec::new();
-        super::gap_restamp::restamp_inactive_high_records(
+        crate::sim::bridge_state::gap_restamp::restamp_inactive_high_records(
             &mut terrain,
             &records,
             |_, index, flags| {
@@ -110,14 +110,14 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
     let (terrain, records) = gap_fixture(&corpus["cases"][1]);
     let pristine = terrain.clone();
     let mut sim = Simulation::new();
-    let mut bridge_state = super::BridgeRuntimeState::from_resolved_terrain(&terrain, true, 100);
+    let mut bridge_state = crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(&terrain, true, 100);
     bridge_state.test_set_endpoint_records(records.clone());
     sim.map.bridge_state = Some(bridge_state);
     sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(12, 12));
     sim.install_resolved_terrain_for_new_map(terrain);
     let before = sim.state_hash();
     let updates = &mut sim.map.real_cell_bridge_flags_0x1180;
-    super::gap_restamp::restamp_inactive_high_records(
+    crate::sim::bridge_state::gap_restamp::restamp_inactive_high_records(
         sim.map.resolved_terrain.as_mut().unwrap(),
         &records,
         |_, index, flags| {

@@ -16,28 +16,28 @@ use super::zone_build::projected_zone_record_index;
 use super::zone_map::{ZONE_INVALID, ZoneGrid, ZoneId};
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, zone_class};
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 mod native_repair_tests {
     include!("base_zone_repair_native_tests.rs");
 }
 
 /// Native `CellStruct`: signed X in the low word, signed Y in the high word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PackedZoneCoord(u32);
+pub struct PackedZoneCoord(u32);
 
 impl PackedZoneCoord {
-    pub(crate) const fn new(x: i16, y: i16) -> Self {
+    pub const fn new(x: i16, y: i16) -> Self {
         Self((x as u16 as u32) | ((y as u16 as u32) << 16))
     }
 
-    pub(crate) const fn unpack(self) -> (i16, i16) {
+    pub const fn unpack(self) -> (i16, i16) {
         (self.0 as u16 as i16, (self.0 >> 16) as u16 as i16)
     }
 }
 
 /// Ordered586990 callbacks. Recalc owns live Cell/cache publication; this
 /// controller never changes base connectivity or infers Assign/Merge repairs.
-pub(crate) trait ZoneBatchHost {
+pub trait ZoneBatchHost {
     type Error;
     fn admitted(&mut self, coord: (i16, i16)) -> Result<bool, Self::Error>;
     fn clear_fine_zone(&mut self, coord: (i16, i16)) -> Result<(), Self::Error>;
@@ -51,7 +51,7 @@ pub(crate) trait ZoneBatchHost {
 /// is queried again after all recalculations, and each patch observes the
 /// hierarchy produced by earlier patches. Evidence: bridge_hierarchy native
 /// corpus; caller-owned rectangle/span enumeration remains separate.
-pub(crate) fn recalculate_zone_batch<H: ZoneBatchHost>(
+pub fn recalculate_zone_batch<H: ZoneBatchHost>(
     host: &mut H,
     cells: &[(i16, i16)],
 ) -> Result<(), H::Error> {
@@ -71,7 +71,7 @@ pub(crate) fn recalculate_zone_batch<H: ZoneBatchHost>(
 
 /// Original5868A0 enumerates X outer/Y inner, stores each signed low word,
 /// then586990 traverses that retained vector in reverse in both passes.
-pub(crate) fn recalculate_zone_rectangle<H: ZoneBatchHost>(
+pub fn recalculate_zone_rectangle<H: ZoneBatchHost>(
     host: &mut H,
     [x, y, width, height]: [i32; 4],
 ) -> Result<(), H::Error> {
@@ -90,14 +90,14 @@ pub(crate) fn recalculate_zone_rectangle<H: ZoneBatchHost>(
 /// the target's current class: gamemd's distinction is which helper the caller
 /// chose, not anything readable off the cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ZoneRepairKind {
+pub enum ZoneRepairKind {
     AssignOrphaned,
     // Verified repair arm retained until its terrain mutation owner is wired.
     MergeAdjacent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ZoneRepairOutcome {
+pub enum ZoneRepairOutcome {
     OutsideNoOp,
     SentinelNoOp,
     Adopted { cluster: ZoneId },
@@ -128,14 +128,14 @@ enum BaseRepairDecision {
 /// items; callers without it must keep using a full rebuild.
 /// Executable selector/adoption evidence: tools/spatial_oracle/base_zone_repair.py;
 /// hierarchy evidence: tools/spatial_oracle/bridge_hierarchy.py.
-pub(crate) fn repair_zone_cell(
+pub fn repair_zone_cell(
     zone_grid: &mut ZoneGrid,
     packed_coord: PackedZoneCoord,
     kind: ZoneRepairKind,
     path_grid: &PathGrid,
     bounds: Option<crate::map::playfield::PlayfieldBounds>,
     resolved_terrain: &ResolvedTerrainGrid,
-    bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+    bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
 ) -> ZoneRepairOutcome {
     let coord = packed_coord.unpack();
     let width = zone_grid.width();
@@ -191,12 +191,12 @@ pub(crate) fn repair_zone_cell(
 /// reaches584D64 recovery on dword record-byte-offset wrap at584A8B; equivalence
 /// at these storage boundaries remains open. Both world paths retain the same
 /// existing Rust recovery instead of leaving a partly patched graph on capacity.
-pub(crate) fn repair_zone_hierarchy_around_cell(
+pub fn repair_zone_hierarchy_around_cell(
     zone_grid: &mut ZoneGrid,
     coord: (i16, i16),
     bounds: Option<crate::map::playfield::PlayfieldBounds>,
     resolved_terrain: &ResolvedTerrainGrid,
-    bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+    bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
 ) {
     let (width, height) = (zone_grid.width(), zone_grid.height());
     let (base, hierarchy) = zone_grid.base_and_hierarchy_mut();
@@ -210,7 +210,7 @@ pub(crate) fn repair_zone_hierarchy_around_cell(
         width,
         height,
         &mut |x, y| {
-            crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+            crate::sim::sim_geo::cell_is_in_playfield_height_aware(
                 (x, y),
                 bounds,
                 Some(resolved_terrain),
@@ -226,7 +226,7 @@ pub(crate) fn repair_zone_hierarchy_around_cell(
             width,
             height,
             &mut |x, y| {
-                crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                crate::sim::sim_geo::cell_is_in_playfield_height_aware(
                     (x, y),
                     bounds,
                     Some(resolved_terrain),

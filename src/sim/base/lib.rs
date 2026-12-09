@@ -60,6 +60,8 @@ pub mod sim {
     #[path = "parallel_web.rs"]
     mod parallel_web_tests;
     pub mod rng;
+    #[path = "base/sim_geo.rs"]
+    pub mod sim_geo;
     pub mod stage;
     pub use stage::StageClass;
     pub mod state_hasher;

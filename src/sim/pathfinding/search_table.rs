@@ -79,7 +79,7 @@ impl<T: Copy> SearchTable<T> {
     }
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
     use super::SearchTable;
 

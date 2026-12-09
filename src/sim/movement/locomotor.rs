@@ -17,19 +17,7 @@ use crate::sim::movement::slope_transition::SlopeTransitionState;
 ///
 /// Affects occupancy checks, rendering, and targeting. Ground units block
 /// ground cells; air units occupy the air layer and can fly over obstacles.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum MovementLayer {
-    /// Standard ground surface.
-    Ground,
-    /// Elevated bridge deck above the ground/water layer.
-    Bridge,
-    /// Airborne (aircraft, jumpjets at altitude).
-    Air,
-    /// Burrowed underground (tunnel units).
-    Underground,
-}
+pub use crate::sim::sim_geo::MovementLayer;
 
 /// Derived test view of Fly height versus target ([`LocomotorState::air_phase`]).
 /// This is neither serialized controller state nor native takeoff/landing flags.

@@ -1,6 +1,6 @@
 //! Tests for the zone map: native base topology, row projection and repair.
 
-use super::zone_map::*;
+use crate::sim::pathfinding::zone_map::*;
 use crate::map::resolved_terrain::{
     BridgeDirection, BridgeLayer, ResolvedTerrainCell, ResolvedTerrainGrid, zone_class,
 };
@@ -128,18 +128,18 @@ fn native_nonbridge_zone_fixture(width: u16, height: u16) -> ZoneGrid {
 fn gsi_04_01_nonbridge_getzoneid_uses_padded_square_clamps_and_raw_rows() {
     let mut zones = native_nonbridge_zone_fixture(2, 2);
     {
-        let base = zones.base_topology_mut();
-        base.movement_classes = vec![0; 4];
-        base.zone_ids = vec![2, 3, 4, 5];
-        for row in &mut base.raw_zone_ids_by_row {
+        let base = zones.base_topology_mut_for_test();
+        *base.movement_classes_mut_for_test() = vec![0; 4];
+        *base.zone_ids_mut_for_test() = vec![2, 3, 4, 5];
+        for row in base.raw_zone_ids_by_row_mut_for_test() {
             row.resize(6, 0);
         }
-        base.raw_zone_ids_by_row[MovementZone::Normal.matrix_row().unwrap()][0] = 41;
-        base.raw_zone_ids_by_row[MovementZone::Normal.matrix_row().unwrap()][2] = 42;
-        base.raw_zone_ids_by_row[MovementZone::Crusher.matrix_row().unwrap()][2] = 1;
-        base.raw_zone_ids_by_row[MovementZone::Destroyer.matrix_row().unwrap()][2] =
+        base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Normal.matrix_row().unwrap()][0] = 41;
+        base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Normal.matrix_row().unwrap()][2] = 42;
+        base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Crusher.matrix_row().unwrap()][2] = 1;
+        base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Destroyer.matrix_row().unwrap()][2] =
             u16::MAX as ZoneId;
-        base.raw_zone_ids_by_row[MovementZone::Amphibious.matrix_row().unwrap()][2] = 73;
+        base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Amphibious.matrix_row().unwrap()][2] = 73;
     }
 
     assert_eq!(

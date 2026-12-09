@@ -29,7 +29,6 @@ sim-h-o = [
 ]
 sim-movement = ["sim::movement"]
 sim-p-s = ["sim::p", "sim::q", "sim::r", "sim::s"]
-sim-pathfinding = ["sim::pathfinding"]
 sim-production = ["sim::production"]
 sim-superweapon = ["sim::superweapon"]
 sim-t-z = ["sim"]
@@ -51,13 +50,28 @@ wasm = [
     "vera20k-rules/wasm",
     "vera20k-map/wasm",
     "vera20k-sim-base/wasm",
+    "vera20k-sim-pathfinding/wasm",
+    "vera20k-sim-bridge/wasm",
     "vera20k-skirmish-launch/wasm",
     "dep:web-time",
     "dep:getrandom",
 ]
-wasm-threads = ["wasm", "vera20k-util/wasm-threads", "vera20k-sim-base/wasm-threads", "dep:rayon", "dep:wasm_sync"]
+wasm-threads = [
+    "wasm",
+    "vera20k-util/wasm-threads",
+    "vera20k-sim-base/wasm-threads",
+    "vera20k-sim-pathfinding/wasm-threads",
+    "vera20k-sim-bridge/wasm-threads",
+    "dep:rayon",
+    "dep:wasm_sync",
+]
 dev-overlays = []
-telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry"]
+telemetry = [
+    "vera20k-util/telemetry",
+    "vera20k-sim-base/telemetry",
+    "vera20k-sim-pathfinding/telemetry",
+    "vera20k-sim-bridge/telemetry",
+]
 unit-ai-split = ["telemetry"]
 debug-tools = ["telemetry"]
 test-support = [
@@ -66,6 +80,8 @@ test-support = [
     "vera20k-rules/test-support",
     "vera20k-map/test-support",
     "vera20k-sim-base/test-support",
+    "vera20k-sim-pathfinding/test-support",
+    "vera20k-sim-bridge/test-support",
     "vera20k-skirmish-launch/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
@@ -78,7 +94,6 @@ tests-sim-combat-d-z = []
 tests-sim-h-o = []
 tests-sim-movement = []
 tests-sim-p-s = []
-tests-sim-pathfinding = []
 tests-sim-production = []
 tests-sim-superweapon = []
 tests-sim-t-z = []
@@ -95,6 +110,8 @@ vera20k-assets = { path = "../assets" }
 vera20k-rules = { path = "../rules" }
 vera20k-map = { path = "../map" }
 vera20k-sim-base = { path = "base" }
+vera20k-sim-pathfinding = { path = "pathfinding" }
+vera20k-sim-bridge = { path = "bridge_state" }
 vera20k-skirmish-launch = { path = "../skirmish_launch" }
 vera20k-wasm-ext = { path = "../../crates/wasm-ext" }
 glam = { workspace = true }
@@ -127,6 +144,8 @@ vera20k-assets = { path = "../assets", features = ["test-support"] }
 vera20k-rules = { path = "../rules", features = ["test-support"] }
 vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-sim-base = { path = "base", features = ["test-support"] }
+vera20k-sim-pathfinding = { path = "pathfinding", features = ["test-support"] }
+vera20k-sim-bridge = { path = "bridge_state", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 wat = "1"
