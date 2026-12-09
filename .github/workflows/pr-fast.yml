@@ -34,6 +34,9 @@ jobs:
       run_rust: ${{ steps.plan.outputs.run_rust }}
       run_python_tools: ${{ steps.plan.outputs.run_python_tools }}
       crate_test_runs: ${{ steps.plan.outputs.crate_test_runs }}
+      save_guard_package: ${{ steps.plan.outputs.save_guard_package }}
+      save_guard_features: ${{ steps.plan.outputs.save_guard_features }}
+      save_guard_filters: ${{ steps.plan.outputs.save_guard_filters }}
       client_guard_features: ${{ steps.plan.outputs.client_guard_features }}
       client_diff_filters: ${{ steps.plan.outputs.client_diff_filters }}
     steps:
@@ -106,14 +109,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - name: Check (libraries and binaries)
         run: cargo check --locked --workspace --lib --bins
-      - name: Architecture guards and frozen player save check
+      - name: Architecture guards
+        run: cargo test --locked -p vera20k-arch-guards --lib --no-fail-fast -- architecture_guards::
+      - name: Frozen player save check
         env:
-          CLIENT_GUARD_FEATURES: ${{ needs.plan.outputs.client_guard_features }}
+          SAVE_GUARD_PACKAGE: ${{ needs.plan.outputs.save_guard_package }}
+          SAVE_GUARD_FEATURES: ${{ needs.plan.outputs.save_guard_features }}
+          SAVE_GUARD_FILTERS: ${{ needs.plan.outputs.save_guard_filters }}
         run: |
-          cargo test --locked -p vera20k --lib --features "$CLIENT_GUARD_FEATURES" --no-fail-fast -- \
-            architecture_guards:: \
-            app::persistence::resource_load::release_save_tests::every_frozen_save_has_a_load_case \
-            app::persistence::resource_load::release_save_tests::current_writer_has_a_frozen_player_save
+          read -r -a filters <<< "$SAVE_GUARD_FILTERS"
+          cargo test --locked -p "$SAVE_GUARD_PACKAGE" --lib --features "$SAVE_GUARD_FEATURES" --no-fail-fast -- "${filters[@]}"
       - name: Changed client test groups
         if: needs.plan.outputs.client_diff_filters != ''
         env:

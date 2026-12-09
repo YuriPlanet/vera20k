@@ -3881,7 +3881,6 @@ dependencies = [
  "ring",
  "rodio",
  "rustls",
- "same-file",
  "serde",
  "serde_json",
  "sha1 0.10.6",
@@ -3925,6 +3924,10 @@ dependencies = [
  "vera20k",
  "winit",
 ]
+
+[[package]]
+name = "vera20k-arch-guards"
+version = "0.1.0"
 
 [[package]]
 name = "vera20k-asset-tools"
@@ -4001,6 +4004,7 @@ dependencies = [
  "once_cell",
  "rayon",
  "rustix 1.1.6",
+ "same-file",
  "serde",
  "serde_json",
  "simd-adler32",

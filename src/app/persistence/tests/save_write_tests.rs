@@ -189,7 +189,7 @@ fn creation_collision_and_missing_overwrite_leave_previous_save() {
     let collision = repository
         .write_player_slot(None, Some("ridge"), 42, 7, &replacement)
         .unwrap_err();
-    assert_eq!(collision.source.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(collision.io_error().kind(), std::io::ErrorKind::AlreadyExists);
     let missing = repository.directory().join("removed-row.bin");
     assert!(
         repository

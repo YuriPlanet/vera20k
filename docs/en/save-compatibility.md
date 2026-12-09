@@ -42,7 +42,7 @@ Keep the published writers' inputs in the
 frozen file from the new writer whenever the envelope or layout changes.
 Record the release or pre-release revision, build configuration and
 reproduction command. Register that file and its wire identity in
-[the matrix](../../src/app/persistence/release_save_tests.rs). Keep the older rows
+[the matrix](../../src/sim/snapshot/release_save_tests.rs). Keep the older rows
 and verify each against the new build. Give each release its own row even
 when its writer shares a layout with a previous release.
 
@@ -204,7 +204,8 @@ played.
 Run the menu and compatibility tests with this command.
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests::
+python -m tools.cargo_run -- test --locked -p vera20k-core --no-default-features --features test-support --lib sim::snapshot::release_save_tests::
+python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::save_write_tests::
 python -m tools.cargo_run -- test --locked -p vera20k-ui -p vera20k-i18n --lib -- ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```
 
