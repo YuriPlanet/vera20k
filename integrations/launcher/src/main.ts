@@ -1048,7 +1048,7 @@ const state = {
       activeMatchId: null as string | null,
       startPending: false,
       isQuickMatch: false,
-      tournament: 0,
+      tournament: null as number | null,
       qmAutoStarted: false,
       stagingDigest: '',
       randomMapMeta: null as Record<string, unknown> | null,
@@ -3679,7 +3679,7 @@ function clearLiveRoomState(): void {
   rm.visitLobbyPending = false;
   rm.startPending = false;
   rm.isQuickMatch = false;
-  rm.tournament = 0;
+  rm.tournament = null;
   rm.qmAutoStarted = false;
   rm.stagingDigest = '';
   rm.randomMapMeta = null;
@@ -4997,7 +4997,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
   const mapName = String(mapMeta.display_name || mapText(state.activeRoom.mapId).name);
   if (rm.localMapPath) recordRecentMap(rm.localMapPath);
   const backToRoom = !rm.isQuickMatch;
-  const tournament = rm.tournament || (rm.isQuickMatch ? 1 : 0);
+  const tournament = rm.tournament ?? (rm.isQuickMatch ? 1 : 0);
   if (matchId) {
     const usersArr = Array.isArray(payload.users) ? payload.users : [];
     state.online.resumableMatch = {
@@ -5106,7 +5106,7 @@ async function triggerResumeOnlineMatch(): Promise<void> {
       rmMatch.pings,
       rmMatch.mapPath,
       rmMatch.backToRoom ?? !state.online.room.isQuickMatch,
-      rmMatch.tournament ?? (state.online.room.tournament || (state.online.room.isQuickMatch ? 1 : 0))
+      rmMatch.tournament ?? (state.online.room.tournament ?? (state.online.room.isQuickMatch ? 1 : 0))
     );
     state.online.room.activeMatchId = rmMatch.matchId;
     showToast(
@@ -5317,7 +5317,7 @@ async function handleQuickMatchPairing(qmData: {
     }
   } catch (err) {
     state.online.room.isQuickMatch = false;
-    state.online.room.tournament = 0;
+    state.online.room.tournament = null;
     showToast(
       L(
         `Quick Match join failed: ${String(err)}`,
@@ -5395,7 +5395,7 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         rm.inRoom = true;
         rm.channelName = chName;
         rm.channelId = String(ch?.id || chName);
-        rm.tournament = Number(ch?.tournament ?? 0) || 0;
+        rm.tournament = ch && ch.tournament !== undefined ? Number(ch.tournament) || 0 : null;
         if (ch && ch.game_flags !== undefined) {
           rm.isQuickMatch = (Number(ch.game_flags) & 0x1800) !== 0;
         }
@@ -8791,8 +8791,15 @@ async function ensureQuickMatchProbeReady(): Promise<void> {
   if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
     return;
   }
-  if (state.engine.probing && activeEngineProbePromise) {
+  while (
+    !state.engine.liveProbeJson &&
+    state.engine.probing &&
+    activeEngineProbePromise &&
+    !state.user.activeMod
+  ) {
     await activeEngineProbePromise;
+  }
+  if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
     return;
   }
   const seq = activeEngineProbeSeq;
@@ -15940,6 +15947,9 @@ function renderModsProbe(stage: HTMLElement): void {
   stage.querySelectorAll<HTMLButtonElement>('[data-select-mod]').forEach((b) => {
     b.onclick = () => {
       state.user.activeMod = b.dataset.selectMod || null;
+      if (state.user.activeMod && isQuickMatchQueued()) {
+        leaveQuickMatchQueueIfActive(true);
+      }
       state.engine.liveProbeJson = null;
       state.campaign.search = '';
       void persistConfig();
@@ -18403,7 +18413,13 @@ function toggleQuickMatch(): void {
     const cou = countryLabelToIndex(qm.country);
     const col = qm.colorIdx;
     const enterQueue = (): void => {
-      if (startSeq !== qmQueueStartSeq || !state.qm.searching || state.user.activeMod) return;
+      if (startSeq !== qmQueueStartSeq || !state.qm.searching) return;
+      if (state.user.activeMod) {
+        stopQuickMatchSearchTimer();
+        state.online.qm.inQueue = false;
+        renderAll();
+        return;
+      }
       void startQuickMatchQueue(cou, col)
         .then((ev) => {
           if (startSeq !== qmQueueStartSeq) return;

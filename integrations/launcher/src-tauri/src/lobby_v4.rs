@@ -2727,7 +2727,7 @@ impl LobbyManager {
                 .get("cursor")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(cursor);
-            let (still_same_session, prev_cursor, effective_cursor) = {
+            let (still_same_session, fresh_events, effective_cursor) = {
                 let mut guard = mgr.session.lock().await;
                 if let Some(sess) = guard.as_mut() {
                     if sess.token == token {
@@ -2735,25 +2735,26 @@ impl LobbyManager {
                         if new_cursor > sess.cursor {
                             sess.cursor = new_cursor;
                         }
-                        (true, prev, sess.cursor)
+                        let fresh: Vec<Value> = raw_events
+                            .into_iter()
+                            .filter(|ev| {
+                                ev.get("sequence")
+                                    .and_then(|s| s.as_u64())
+                                    .is_none_or(|seq| seq > prev)
+                            })
+                            .collect();
+                        update_session_from_events(sess, &fresh);
+                        (true, fresh, sess.cursor)
                     } else {
-                        (false, 0, 0)
+                        (false, Vec::new(), 0)
                     }
                 } else {
-                    (false, 0, 0)
+                    (false, Vec::new(), 0)
                 }
             };
             if !still_same_session {
                 return;
             }
-            let fresh_events: Vec<Value> = raw_events
-                .into_iter()
-                .filter(|ev| {
-                    ev.get("sequence")
-                        .and_then(|s| s.as_u64())
-                        .is_none_or(|seq| seq > prev_cursor)
-                })
-                .collect();
             if !fresh_events.is_empty() {
                 let _ = app.emit(
                     "lobby-events",

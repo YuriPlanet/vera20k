@@ -3111,6 +3111,7 @@ describe('Frontend regression suite', () => {
     expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
 
     app.state.online.room.isQuickMatch = true;
+    app.state.online.room.tournament = 1;
     app.applyLobbyEvents({
       cursor: 911,
       events: [
@@ -9774,6 +9775,127 @@ describe('Frontend regression suite', () => {
         await flushAsync();
         await flushAsync();
         expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+        // Quick Co-op rooms (game_flags: 0x800, tournament: 0) preserve tournament=0 (never clobbered to 1).
+        mocks.launchOnlineMatch.mockClear();
+        app.applyLobbyEvents({
+          cursor: 10002,
+          events: [
+            {
+              sequence: 10002,
+              kind: 'joined',
+              payload: {
+                channel: { id: 'c-coop', name: "CoopHost's_game", kind: 41, max_users: 2, tournament: 0, game_flags: 0x800 },
+                members: [{ player_id: 'p1', name: 'CoopHost', flags: 1 }],
+              },
+            },
+          ],
+        });
+        expect(app.state.online.room.isQuickMatch).toBe(true);
+        expect(app.state.online.room.tournament).toBe(0);
+        app.applyLobbyEvents({
+          cursor: 10003,
+          events: [
+            {
+              sequence: 10003,
+              kind: 'game_started',
+              payload: {
+                match_id: '55555555-2222-3333-4444-555555555555',
+                users: [{ name: 'CoopHost' }, { name: 'LauncherHost' }],
+              },
+            },
+          ],
+        });
+        await flushAsync();
+        expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+          '/bin/vera20k',
+          '/game/ra2',
+          null,
+          expect.objectContaining({ match_id: '55555555-2222-3333-4444-555555555555' }),
+          expect.any(Object),
+          null,
+          false,
+          undefined
+        );
+        expect(app.state.online.resumableMatch?.tournament).toBe(0);
+
+        // Activating a mod while queued in Quick Match cancels the queue cleanly (no stranded searching state).
+        app.state.user.activeMod = null;
+        app.state.online.room.inRoom = false;
+        app.state.online.room.isQuickMatch = false;
+        app.state.online.room.tournament = null;
+        app.state.qm.searching = true;
+        app.state.online.qm.inQueue = true;
+        app.state.localMods = {
+          mods: [{ folder: 'mo336', title: 'Mental Omega', path: '/mods/mo336' }],
+        } as unknown as typeof app.state.localMods;
+        mocks.cancelQuickMatchQueue.mockClear();
+        mocks.cancelQuickMatchQueue.mockResolvedValueOnce({ events: [] });
+        mocks.runVeraProbe.mockResolvedValueOnce({ version: '0.4.8:abc', rules_digest: 'r'.repeat(64) });
+        app.setTopSection('library', 'mods');
+        const modBtn = document.querySelector<HTMLButtonElement>('[data-select-mod="mo336"]');
+        expect(modBtn).not.toBeNull();
+        modBtn!.click();
+        expect(app.state.user.activeMod).toBe('mo336');
+        expect(app.state.qm.searching).toBe(false);
+        expect(app.state.online.qm.inQueue).toBe(false);
+        expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(1);
+        await flushAsync();
+        await flushAsync();
+
+        // Selecting a mod while QM --probe is still in flight stops searching instead of stranding timer.
+        app.state.user.activeMod = null;
+        app.state.qm.searching = false;
+        app.state.online.qm.inQueue = false;
+        app.state.engine.liveProbeJson = null;
+        mocks.startQuickMatchQueue.mockClear();
+        let resolveModRaceProbe!: (v: Record<string, unknown>) => void;
+        mocks.runVeraProbe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveModRaceProbe = resolve as (v: Record<string, unknown>) => void;
+            })
+        );
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        expect(app.state.qm.searching).toBe(true);
+        app.state.user.activeMod = 'mo336';
+        resolveModRaceProbe({ version: '0.4.8:abc', rules_digest: 'r'.repeat(64) });
+        await flushAsync();
+        await flushAsync();
+        expect(app.state.qm.searching).toBe(false);
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+
+        // Awaiting an already-running refreshEngineProbe() reuses it instead of launching a second probe.
+        app.state.user.activeMod = null;
+        app.state.qm.searching = false;
+        app.state.online.qm.inQueue = false;
+        app.state.engine.liveProbeJson = null;
+        mocks.startQuickMatchQueue.mockClear();
+        mocks.runVeraProbe.mockClear();
+        let resolveExistingProbe!: (v: Record<string, unknown>) => void;
+        mocks.runVeraProbe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveExistingProbe = resolve as (v: Record<string, unknown>) => void;
+            })
+        );
+        app.setTopSection('library', 'mods');
+        document.getElementById('rerun-probe-btn')!.click();
+        await flushAsync();
+        mocks.startQuickMatchQueue.mockResolvedValueOnce({ events: [] });
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+        resolveExistingProbe({
+          version: '0.4.8:abc',
+          rules_digest: 'r'.repeat(64),
+          quick_match_maps: [{ file: 'XMP29U2.MAP', name: 'The Alamo (2)' }],
+        });
+        await flushAsync();
+        await flushAsync();
+        expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
+        expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(1);
       } finally {
         app.state.user.activeMod = prevMod;
         app.state.qm.searching = prevSearching;
