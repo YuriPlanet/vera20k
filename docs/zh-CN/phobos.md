@@ -27,6 +27,7 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 - [AlternateFLH 空间选择](phobos-alternate-flh.md)
 - [建筑提供的自愈](phobos-self-heal.md)
 - [弹头自伤](phobos-allow-damage-on-self.md)
+- [建筑类型选择](phobos-building-type-selectable.md)
 
 其余部分尚未移植，因此没有构建包含它。它的代码仍位于 `cfg(feature = "phobos")` 之后，而它已不再是 Cargo 特性；每个部分在移植时都会进入所有构建，并位于 Phobos 开关之后。该开关沿用 NPatch 的三层：上面的键、游戏数据总开关，以及启动设置。
 
