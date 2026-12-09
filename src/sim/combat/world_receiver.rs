@@ -505,12 +505,16 @@ pub fn apply_area_damage(
     // `AttachEffect` below. Area damage used to run none of them, so a
     // superweapon's payload played its `AnimList` and did nothing else.
     world.ares_apply_ripples([impact.x, impact.y, impact.z], warhead);
+    // Ares `applyIronCurtain` damages each recipient and then curtains it,
+    // and the `DamageArea` that follows skips the curtained targets. The area
+    // receivers above already dealt the payload's damage, so the grant passes
+    // zero: a curtain warhead then bites once, as it does in Ares.
     world.apply_ares_iron_curtain_detonation(
         &mut run,
         impact,
         origin.1,
         warhead,
-        damage,
+        0,
         rules,
         overlay_registry,
         &mut death,
