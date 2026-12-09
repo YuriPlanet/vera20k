@@ -16,11 +16,12 @@
 //! `TechnoClass::ReceiveDamage @ 0x00701900` entry
 //! (installed hook `0x701900+0x6`, `src/Ext/Techno/Hooks.ReceiveDamage.cpp`).
 //!
-//! `IdleAnim*` is not read yet: no shield idle animation is spawned.
-//! `HitFlash.Red/Green/Blue/Black` is read but the spotlight uses the stock
-//! white flags. Every other `Pips*`, `HitFlash`, `AllowTransfer*` and
+//! `IdleAnim*` (`IdleAnim`, `IdleAnimDamaged`, their condition overrides and
+//! the offline/temporal actions) is read here and spawned by `sim::shield`.
+//! `HitFlash.Red/Green/Blue/Black` masks are applied by the absorbed-hit
+//! spotlight. Every other `Pips*`, `HitFlash`, `AllowTransfer*` and
 //! warhead-side `Shield.*` key is consumed by the shield bar, the receive
-//! stage or the type-conversion owner.
+//! stage or the type-conversion/transfer owner.
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_value::truncate_native_bytes;
@@ -93,6 +94,96 @@ pub fn read_affected_house(
     })
 }
 
+/// Phobos `AttachedAnimFlag` for `IdleAnim.OfflineAction`/`.TemporalAction`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct IdleAnimAction(u8);
+
+impl IdleAnimAction {
+    pub const NONE: Self = Self(0x0);
+    pub const HIDES: Self = Self(0x1);
+    pub const TEMPORAL: Self = Self(0x2);
+    pub const PAUSED: Self = Self(0x4);
+
+    pub fn hides(self) -> bool {
+        self.0 & Self::HIDES.0 != 0
+    }
+
+    pub fn temporal(self) -> bool {
+        self.0 & Self::TEMPORAL.0 != 0
+    }
+
+    pub fn paused(self) -> bool {
+        self.0 & Self::PAUSED.0 != 0
+    }
+
+    /// `Read<AttachedAnimFlag>`: `none`, `hides`, `temporal`, `paused` or
+    /// `pausedtemporal`; unknown text retains `current`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw
+            .trim_matches(|c| matches!(c, ' ' | '\t' | '\r'))
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "none" => Some(Self::NONE),
+            "hides" => Some(Self::HIDES),
+            "temporal" => Some(Self::TEMPORAL),
+            "paused" => Some(Self::PAUSED),
+            "pausedtemporal" => Some(Self(Self::PAUSED.0 | Self::TEMPORAL.0)),
+            _ => None,
+        }
+    }
+}
+
+/// `ShieldTypeClass` constructor: both actions default to `Hides`.
+impl Default for IdleAnimAction {
+    fn default() -> Self {
+        Self::HIDES
+    }
+}
+
+/// `Valueable<AttachedAnimFlag>` read: absent or rejected text keeps `current`.
+pub fn read_idle_anim_action(
+    section: &crate::rules::ini_parser::IniSection,
+    key: &str,
+    current: IdleAnimAction,
+) -> IdleAnimAction {
+    section
+        .read_name(key, 0x20)
+        .and_then(IdleAnimAction::parse)
+        .unwrap_or(current)
+}
+
+/// `Valueable<AnimTypeClass*>`/`Nullable<...>` read for a `Damageable` slot:
+/// missing, blank or `none` leaves the slot unset.
+fn read_idle_anim_name(
+    section: &crate::rules::ini_parser::IniSection,
+    key: &str,
+) -> Option<String> {
+    section
+        .read_name(key, 0x80)
+        .filter(|name| !is_none_name(name))
+        .map(str::to_owned)
+}
+
+/// `Damageable<AnimTypeClass*>` selection: the red threshold wins over
+/// yellow, and a missing override falls back to the base animation.
+pub fn select_damageable_anim<'a>(
+    base: Option<&'a str>,
+    yellow: Option<&'a str>,
+    red: Option<&'a str>,
+    ratio: f64,
+    condition_yellow: f64,
+    condition_red: f64,
+) -> Option<&'a str> {
+    if let Some(red) = red.filter(|_| ratio <= condition_red) {
+        return Some(red);
+    }
+    if let Some(yellow) = yellow.filter(|_| ratio <= condition_yellow) {
+        return Some(yellow);
+    }
+    base
+}
+
 /// `ShieldTypeClass`'s constructor values. Every field keeps the current value
 /// when its key is absent, so one `apply_pass` may replace or retain each value.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -119,6 +210,24 @@ pub struct ShieldType {
     self_healing_restart_in_combat: bool,
     self_healing_restart_in_combat_delay: i32,
     self_healing_enabled_by: Vec<String>,
+    /// `Damageable<AnimTypeClass*>` `IdleAnim`: `IdleAnim`, then the
+    /// `IdleAnim.ConditionYellow` / `.ConditionRed` overrides.
+    #[serde(default)]
+    idle_anim: Option<String>,
+    #[serde(default)]
+    idle_anim_yellow: Option<String>,
+    #[serde(default)]
+    idle_anim_red: Option<String>,
+    #[serde(default)]
+    idle_anim_damaged: Option<String>,
+    #[serde(default)]
+    idle_anim_damaged_yellow: Option<String>,
+    #[serde(default)]
+    idle_anim_damaged_red: Option<String>,
+    #[serde(default)]
+    idle_anim_offline_action: IdleAnimAction,
+    #[serde(default)]
+    idle_anim_temporal_action: IdleAnimAction,
     allow_transfer: Option<bool>,
     allow_transfer_convert: Option<bool>,
     absorb_over_damage: bool,
@@ -295,6 +404,39 @@ impl ShieldType {
         &self.self_healing_enabled_by
     }
 
+    /// `IdleAnim` `Damageable`: `IdleAnim` with yellow/red overrides.
+    pub fn idle_anim(&self, ratio: f64, yellow: f64, red: f64) -> Option<&str> {
+        select_damageable_anim(
+            self.idle_anim.as_deref(),
+            self.idle_anim_yellow.as_deref(),
+            self.idle_anim_red.as_deref(),
+            ratio,
+            yellow,
+            red,
+        )
+    }
+
+    /// `IdleAnimDamaged` `Damageable`: used only while the techno itself is
+    /// in the yellow health band.
+    pub fn idle_anim_damaged(&self, ratio: f64, yellow: f64, red: f64) -> Option<&str> {
+        select_damageable_anim(
+            self.idle_anim_damaged.as_deref(),
+            self.idle_anim_damaged_yellow.as_deref(),
+            self.idle_anim_damaged_red.as_deref(),
+            ratio,
+            yellow,
+            red,
+        )
+    }
+
+    pub fn idle_anim_offline_action(&self) -> IdleAnimAction {
+        self.idle_anim_offline_action
+    }
+
+    pub fn idle_anim_temporal_action(&self) -> IdleAnimAction {
+        self.idle_anim_temporal_action
+    }
+
     /// `AllowTransfer.Get(attached)`: whether a conversion/deploy keeps this
     /// shield with the object. `attached` is the source shield's own flag;
     /// VERA's constructed shields are attached.
@@ -430,6 +572,14 @@ impl std::hash::Hash for ShieldType {
         self.tint_visible_to_houses.hash(state);
         self.allow_transfer.hash(state);
         self.allow_transfer_convert.hash(state);
+        self.idle_anim.hash(state);
+        self.idle_anim_yellow.hash(state);
+        self.idle_anim_red.hash(state);
+        self.idle_anim_damaged.hash(state);
+        self.idle_anim_damaged_yellow.hash(state);
+        self.idle_anim_damaged_red.hash(state);
+        self.idle_anim_offline_action.hash(state);
+        self.idle_anim_temporal_action.hash(state);
     }
 }
 
@@ -545,6 +695,24 @@ impl ShieldTypeCatalog {
                 entry.allow_transfer_convert = section.read_phobos_nullable_bool(
                     "AllowTransfer.Convert",
                     entry.allow_transfer_convert,
+                );
+                entry.idle_anim = read_idle_anim_name(section, "IdleAnim");
+                entry.idle_anim_yellow = read_idle_anim_name(section, "IdleAnim.ConditionYellow");
+                entry.idle_anim_red = read_idle_anim_name(section, "IdleAnim.ConditionRed");
+                entry.idle_anim_damaged = read_idle_anim_name(section, "IdleAnimDamaged");
+                entry.idle_anim_damaged_yellow =
+                    read_idle_anim_name(section, "IdleAnimDamaged.ConditionYellow");
+                entry.idle_anim_damaged_red =
+                    read_idle_anim_name(section, "IdleAnimDamaged.ConditionRed");
+                entry.idle_anim_offline_action = read_idle_anim_action(
+                    section,
+                    "IdleAnim.OfflineAction",
+                    entry.idle_anim_offline_action,
+                );
+                entry.idle_anim_temporal_action = read_idle_anim_action(
+                    section,
+                    "IdleAnim.TemporalAction",
+                    entry.idle_anim_temporal_action,
                 );
                 entry.absorb_over_damage =
                     section.read_bool("AbsorbOverDamage", entry.absorb_over_damage);

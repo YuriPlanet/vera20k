@@ -1295,15 +1295,26 @@ pub(crate) fn engage_check(
         weapon,
         false,
     );
-    let armor = entities
-        .get(target)
-        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-        .map(|object| object.armor_id());
-    let no_damage = armor.is_some_and(|armor| {
-        let warhead = weapon_at_index(entities, interner, rules, id, weapon)
-            .and_then(|weapon| rules.weapon_warhead(weapon));
-        combat_weapon::verses_is_zero(warhead, armor)
+    let warhead_at_target = || {
+        weapon_at_index(entities, interner, rules, id, weapon)
+            .and_then(|weapon| rules.weapon_warhead(weapon))
+    };
+    let armor = entities.get(target).map(|entity| {
+        warhead_at_target().map_or_else(
+            || {
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .map_or(crate::rules::armor::ArmorId::NONE, |object| {
+                        object.armor_id()
+                    })
+            },
+            |warhead| {
+                crate::sim::shield::warhead_armor_for_target(interner, rules, entity, warhead)
+            },
+        )
     });
+    let no_damage =
+        armor.is_some_and(|armor| combat_weapon::verses_is_zero(warhead_at_target(), armor));
     (
         error,
         no_damage,

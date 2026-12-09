@@ -17,6 +17,7 @@ fn rules(shield: &str, warhead: &str) -> RuleSet {
          [TEST]\nStrength=200\nArmor=heavy\nShieldType=TestShield\n\
          [ShieldTypes]\n0=TestShield\n\
          [TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n{shield}\n\
+         [Animations]\n0=IDLE\n1=IDLE2\n\
          [WH]\nCellSpread=0\nPercentAtMax=1\n{VERSES}\n{warhead}\n"
     ));
     RuleSet::from_ini(&ini).expect("shield fixture rules")
@@ -325,8 +326,140 @@ fn an_absorbed_hit_emits_the_shield_hit_flash() {
     hit(&mut sim, &rules, 40);
     assert!(matches!(
         sim.combat_light_requests.iter().next(),
-        Some(crate::sim::combat::CombatLightRequest::Spark { base_size: 30, .. })
+        Some(crate::sim::combat::CombatLightRequest::ShieldHitFlash {
+            base_size: 30,
+            flags: 0,
+            ..
+        })
     ));
+}
+
+/// Phobos `IdleAnim` is attached while the shield lives, `UpdateIdleAnim`
+/// replaces it when the `Damageable` band changes, and a broken shield
+/// removes it.
+#[test]
+fn idle_anim_is_created_switched_and_removed() {
+    let mut rules = rules("IdleAnim=IDLE\nIdleAnim.ConditionYellow=IDLE2", "");
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+        "[IDLE]\nRate=100\n[IDLE2]\nRate=100\n",
+    ));
+    art.bind_anim_frame_count_for_test("IDLE", 1);
+    art.bind_anim_frame_count_for_test("IDLE2", 1);
+    rules.replace_art_registry_for_test(art);
+    let (mut sim, _) = scene(&rules);
+    sim.session.set_map_width_for_test(16);
+    sim.session.set_map_height_for_test(16);
+    sim.session.set_binary_frame_for_test(0);
+
+    tick_world(&mut sim, &rules, 1);
+    let first = shield(&sim).idle_anim.expect("the idle anim is attached");
+    assert_eq!(shield(&sim).idle_anim_name.as_deref(), Some("IDLE"));
+    assert!(sim.substrate.anims.get(first).is_some());
+
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 50;
+    tick_world(&mut sim, &rules, 1);
+    let second = shield(&sim).idle_anim.expect("the yellow anim is attached");
+    assert_ne!(first, second);
+    assert_eq!(shield(&sim).idle_anim_name.as_deref(), Some("IDLE2"));
+    assert!(sim.substrate.anims.get(first).is_none());
+
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 0;
+    tick_world(&mut sim, &rules, 1);
+    assert!(shield(&sim).idle_anim.is_none());
+    assert!(shield(&sim).idle_anim_name.is_none());
+    assert!(sim.substrate.anims.get(second).is_none());
+}
+
+/// `AI_Temporal` and `OnlineCheck` apply the type's `AttachedAnimFlag` to the
+/// idle animation instead of leaving it running through a freeze or outage.
+#[test]
+fn idle_anim_offline_and_temporal_actions_hide_it() {
+    let mut rules = rules(
+        "IdleAnim=IDLE\nIdleAnim.OfflineAction=hides\nIdleAnim.TemporalAction=hides",
+        "",
+    );
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+        "[IDLE]\nRate=100\n",
+    ));
+    art.bind_anim_frame_count_for_test("IDLE", 1);
+    rules.replace_art_registry_for_test(art);
+    let (mut sim, _) = scene(&rules);
+    sim.session.set_map_width_for_test(16);
+    sim.session.set_map_height_for_test(16);
+    sim.session.set_binary_frame_for_test(0);
+
+    tick_world(&mut sim, &rules, 1);
+    let anim = shield(&sim).idle_anim.expect("the idle anim is attached");
+
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .online = false;
+    tick_world(&mut sim, &rules, 1);
+    assert!(shield(&sim).idle_anim.is_none());
+    assert!(sim.substrate.anims.get(anim).is_none());
+
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .online = true;
+    tick_world(&mut sim, &rules, 1);
+    let anim = shield(&sim).idle_anim.expect("online restores the anim");
+
+    let ty = rules.shield_type("TestShield").expect("fixture type");
+    let mut state = shield(&sim).clone();
+    super::apply_temporal_idle_action(&mut sim, ty, &mut state);
+    assert!(state.idle_anim.is_none());
+    assert!(sim.substrate.anims.get(anim).is_none());
+}
+
+/// `TechnoClass_ReplaceArmorWithShields`: an active shield answers with
+/// its own armour, while `Shield.Penetrate` exposes the techno armour.
+#[test]
+fn an_active_shield_replaces_the_target_armor() {
+    let active_rules = rules("Armor=steel", "");
+    let (sim, _) = scene(&active_rules);
+    let warhead = active_rules.warhead("WH").expect("fixture warhead");
+    let entity = sim.substrate.entities.get(1).unwrap();
+    assert_eq!(
+        super::warhead_armor_for_target(&sim.interner, &active_rules, entity, warhead).index(),
+        crate::rules::armor::armor_index("steel").index()
+    );
+
+    let piercing_rules = rules("Armor=steel", "Shield.Penetrate=yes");
+    let (sim, _) = scene(&piercing_rules);
+    let warhead = piercing_rules.warhead("WH").expect("fixture warhead");
+    let entity = sim.substrate.entities.get(1).unwrap();
+    assert_eq!(
+        super::warhead_armor_for_target(&sim.interner, &piercing_rules, entity, warhead).index(),
+        crate::rules::armor::armor_index("heavy").index()
+    );
 }
 
 /// House/Temporal gates zero the calculated packet, but the shared bounds
@@ -373,6 +506,74 @@ fn a_non_transferring_shield_retypes_and_scales_on_conversion() {
 
     assert_eq!(shield(&sim).type_name(), "NewShield");
     assert_eq!(shield(&sim).hp(), 80, "40/100 becomes 80/200");
+}
+
+/// `SyncShieldToAnother`: an attached source shield moves intact when
+/// `AllowTransfer` admits it, and a non-transferring one retypes to the
+/// destination type's shield on the receiving object.
+#[test]
+fn sync_shield_to_another_moves_or_retypes_on_the_destination() {
+    let rules = conversion_rules("AllowTransfer=yes");
+    let (mut sim, _) = scene(&rules);
+    add_conversion_target(&mut sim, 2, "TEST2");
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 40;
+    super::sync_shield_to_another(&mut sim, 1, 2, &rules);
+    let destination = sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("the transferred shield");
+    assert_eq!(destination.type_name(), "TestShield");
+    assert_eq!(destination.hp(), 40);
+
+    let rules = conversion_rules("AllowTransfer=no");
+    let (mut sim, _) = scene(&rules);
+    add_conversion_target(&mut sim, 2, "TEST2");
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 40;
+    super::sync_shield_to_another(&mut sim, 1, 2, &rules);
+    let destination = sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("the retyped shield");
+    assert_eq!(destination.type_name(), "NewShield");
+    assert_eq!(destination.hp(), 80, "40/100 becomes 80/200");
+}
+
+fn add_conversion_target(sim: &mut Simulation, id: u64, type_name: &str) {
+    let owner = sim.interner.intern("Neutral");
+    let type_ref = sim.interner.intern(type_name);
+    let mut entity = GameEntity::test_default(id, type_name, "Neutral", 11, 10);
+    entity.set_owner_for_test(owner);
+    entity.set_type_ref_for_test(type_ref);
+    entity.health.set_for_test(200);
+    entity.lifecycle.set_in_limbo_for_test(false);
+    entity.lifecycle.set_cell_marked_for_test(true);
+    sim.substrate.entities.insert(entity);
 }
 
 /// `AllowTransfer=yes`: the old type survives a type conversion unchanged,

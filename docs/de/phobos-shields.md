@@ -88,7 +88,7 @@ Der von Phobos installierte Hook `0x701900+0x6` läuft am Eingang von `TechnoCla
 - Ein Paket, das die verbleibenden Punkte überschreitet, durchbricht den Schutzschild. Bei `AbsorbOverDamage` wird der Überschuss weggelassen; andernfalls wird der über die Punkte hinausgehende Anteil des ursprünglichen Pakets wieder in Techno-Schaden umgewandelt.
 - Ein negatives Paket heilt den Schild und stoppt bei vollen Punkten, ohne die Gesundheit zu beeinträchtigen.
 - Echter Schaden startet die Wiederherstellungstimer über `Respawn.RestartInCombat*` und `SelfHealing.RestartInCombat*` neu, unabhängig davon, ob der Schild ihn absorbiert hat oder nicht.
-- Ein Treffer, der innerhalb der Punkte bleibt, spielt `HitAnim` (zuerst `Shield.HitAnim` des Gefechtskopfes, sonst den des Typs) und sendet, wenn Typ und Gefechtskopf `HitFlash` setzen, den Spotlight mit dem doppelten Schildschaden. Ein Break spielt `BreakAnim`/`Shield.BreakAnim` und feuert `BreakWeapon`/`Shield.BreakWeapon` auf den Schildbesitzer.
+- Ein Treffer, der innerhalb der Punkte bleibt, spielt `HitAnim` (zuerst `Shield.HitAnim` des Gefechtskopfes, sonst den des Typs) und sendet, wenn Typ und Gefechtskopf `HitFlash` setzen, den Spotlight mit dem doppelten Schildschaden und den `HitFlash.Red/Green/Blue/Black`-Kanalsperren des Typs. `Black=yes` löscht alle drei Farbkanäle; ein `no` auf einem anderen Kanal löscht diesen. Ein Break spielt `BreakAnim`/`Shield.BreakAnim` und feuert `BreakWeapon`/`Shield.BreakWeapon` auf den Schildbesitzer.
 
 ## Schildstange
 
@@ -113,6 +113,20 @@ Bei einem kaputten Schild zählt der Respawn-Timer herunter und stellt `Respawn`
 Ein `Powered`-Schild geht auch offline, während das Techno deaktiviert oder
 unter einem Ares-EMP ist (`IsUnderEMP`), wie `ShieldClass::OnlineCheck`.
 
+`IdleAnim` hält eine angehängte Animation am Leben, solange der Schild online
+ist und Punkte hat. Seine `Damageable`-Slots sind `IdleAnim`,
+`IdleAnim.ConditionYellow` und `IdleAnim.ConditionRed`; `IdleAnimDamaged` und
+seine beiden Zustandsüberschreibungen ersetzen sie, während das Techno selbst
+im gelben Gesundheitsband ist. Rot gewinnt gegen Gelb, eine fehlende
+Überschreibung fällt auf den Basiseintrag zurück, und die Auswahl nutzt das
+eigene Gesundheitsverhältnis des Schildes. Die Animation wird neu erstellt,
+wenn sich der gewählte Eintrag ändert (Gelbbandwechsel, Schaden, Erholung);
+`RemainingIterations` ist `0xFF`. `IdleAnim.OfflineAction` und
+`IdleAnim.TemporalAction` akzeptieren `none`, `hides`, `temporal`, `paused`
+oder `pausedtemporal` (Standard `hides`): `hides` entfernt die Animation,
+`paused` pausiert sie, `temporal` trägt die temporale Anhangspause. Das
+Wiederherstellen der Stromversorgung löscht beide Zustände.
+
 ## Typkonvertierung
 
 `ShieldClass::ConvertCheck` läuft, wenn dasselbe Objekt seinen Typ ändert. Ein
@@ -122,6 +136,26 @@ Timern. Andernfalls übernimmt der Schild den `ShieldType=`-Eintrag des Ziels,
 skaliert seine Punkte mit den beiden `Strength`-Werten und skaliert oder
 startet den Wiederherstellungstimer neu; ein Ziel ohne Schildeintrag entfernt
 den Schild.
+
+`ShieldClass::SyncShieldToAnother` läuft zusätzlich bei `DeploysInto` und
+`UndeploysInto`. Die empfangende Einheit oder das Gebäude übernimmt Typ und
+vollständigen Zustand des Quellschilds; `ConvertCheck` am neuen Objekt behält
+diesen Typ, wenn `AllowTransfer` den Transfer zulässt, oder ändert ihn nach
+den obigen Regeln auf den eigenen `ShieldType` des Ziels bzw. löscht ihn. Das
+Quellgebäude verliert seinen Schild; die Quellenheit wird direkt danach
+deinitialisiert.
+
+## Ziel- und Bedrohungsauswahl
+
+`TechnoClass_ReplaceArmorWithShields` ist an vier Aufrufstellen installiert:
+`TechnoClass_EvalThreatRating` (`0x70CF39`), `CanAutoTargetObject`
+(`0x6F7D31`), `CanFire` (`0x6FCB64`) und `ShouldRetaliate` (`0x708AEB`). Jede
+verwendet die Schildpanzerung des Ziels, wenn der Schild `IsActive` ist und
+der Kandidatensprengkopf `CanBePenetrated` nicht erfüllt; andernfalls gilt die
+eigene Panzerung des Techno. VERA wendet dieselbe Ersetzung in der
+Greatest-Threat-Bewertung, der passiven Akquisition, der Auto-Target-
+Kampfaufnahme, der Vergeltung und der Primär-/Sekundär-`Verses`-Wahl von
+`CanFire` an.
 
 ## Wo VERA20K es besitzt
 
@@ -139,24 +173,18 @@ Der Schildstatus wird gespeichert, unter `phobos-shield-v1` gehasht und bei eine
 ## Reste
 
 Diese Kette besitzt Schaden, Erholung, Break/Respawn-Status, die Schildleiste,
-die Schildtönung, die Break/Hit/Respawn-Animationen und -Waffen, die
-`Shield.*`-Modifikatoren der Gefechtsköpfe und den Typkonvertierungstransfer.
-Diese Teile sind noch offen:
+die Schildtönung, die Break/Hit/Respawn-Animationen und -Waffen, Idle-
+Animationen, die `Shield.*`-Modifikatoren der Gefechtsköpfe, Typkonvertierung
+und Deploy-Transfer. Diese Teile sind noch offen:
 
-- `IdleAnim*` (`IdleAnim`, `IdleAnim.Damaged`, die Offline-/Temporal-Aktionen):
-  Es wird keine Idle-Animation gelesen oder erzeugt, daher hat der Schildtyp
-  keine dauerhafte Darstellung, solange er online ist.
-- `HitFlash.Red/Green/Blue/Black`: Ein absorbierter Treffer sendet den
-  Spotlight mit den weißen Standardflags; die Kanalsperren pro Typ werden
-  nicht angewendet.
-- Der Deploy-/Redeploy-Transfer (`SyncShieldToAnother`) ist nicht mit
-  `DeploysInto`/`UndeploysInto` verbunden; nur die einfache
-  `ChangeType`-Konvertierung führt `ConvertCheck` aus. Ein deployendes Objekt
-  beginnt mit dem eigenen Schildeintrag des Zieltyps.
-- Der Schild-Rüstungs-Ersatz bei Zielen/Bedrohung (`CanBeTargeted`,
-  `TechnoClass_ReplaceArmorWithShields` bei `0x70CF39`/`0x6F7D31`/`0x6FCB64`/
-  `0x708AEB`) wird nicht portiert; Akquisitionen und Bedrohungen lesen weiterhin
-  die eigene Rüstung des Techno.
+- `IdleAnim.DetachOnCloak`: VERAs `AnimType` liest dieses Flag nicht, daher
+  behält ein getarntes Objekt seine Idle-Animation, wo Phobos sie entfernen
+  würde.
+- `AreAnimsHidden` hat keinen VERA-Erzeuger; noch kann kein externer Zustand
+  die Idle-Animation verbergen.
+- `SyncShieldToAnother` überträgt den Schildzustand, startet aber beim
+  nächsten Schildbesuch des Ziels eine neue Idle-Animation, statt den
+  angehängten `AnimClass`-Zeiger der Quelle mitzunehmen.
 
 Der Negativschaden-Parasitenzweig ist bereits upstream in VERA abgedeckt: Das
 `FootClass::ReceiveDamage`-Präfix entfernt den Fresser bei jedem negativen

@@ -88,7 +88,7 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 - 超过剩余点数的伤害包会击破护盾。设了 `AbsorbOverDamage` 时多余部分直接丢弃；否则超出点数的原始份额会折算回科技对象伤害。
 - 负伤害包会治疗护盾，满点时停止，不会漏进生命值。
 - 真实伤害会经 `Respawn.RestartInCombat*` 与 `SelfHealing.RestartInCombat*` 重启恢复计时器，无论护盾是否吸收了它。
-- 未能击破护盾的命中会播放 `HitAnim`（弹头 `Shield.HitAnim` 优先，否则类型的），并在类型与弹头都设了 `HitFlash` 时按护盾伤害的两倍发出聚光灯。击破会播放 `BreakAnim`/`Shield.BreakAnim`，并向护盾所有者发射 `BreakWeapon`/`Shield.BreakWeapon`。
+- 未能击破护盾的命中会播放 `HitAnim`（弹头 `Shield.HitAnim` 优先，否则类型的），并在类型与弹头都设了 `HitFlash` 时按护盾伤害的两倍发出聚光灯，使用类型的 `HitFlash.Red/Green/Blue/Black` 通道掩码。`Black=yes` 关闭全部三个颜色通道；其余通道为 `no` 时关闭对应通道。击破会播放 `BreakAnim`/`Shield.BreakAnim`，并向护盾所有者发射 `BreakWeapon`/`Shield.BreakWeapon`。
 
 ## 护盾条
 
@@ -109,9 +109,17 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 
 `Powered` 护盾在科技对象被停用或受到 Ares EMP 时也会离线（`IsUnderEMP`），与 `ShieldClass::OnlineCheck` 一致。
 
+`IdleAnim` 让一个附着动画在护盾在线且有点数时持续存在。其 `Damageable` 槽位为 `IdleAnim`、`IdleAnim.ConditionYellow` 和 `IdleAnim.ConditionRed`；当科技对象自身处于黄色生命带时，`IdleAnimDamaged` 及其两个条件覆盖会取代它们。红色优先于黄色，未设的覆盖回退到基础条目，选择使用护盾自己的生命比例。选中的条目变化时（跨黄带、受伤、恢复）会重建动画，`RemainingIterations` 为 `0xFF`。`IdleAnim.OfflineAction` 与 `IdleAnim.TemporalAction` 接受 `none`、`hides`、`temporal`、`paused` 或 `pausedtemporal`（默认 `hides`）：`hides` 移除动画，`paused` 暂停，`temporal` 执行时间附着暂停。恢复供电会清除两种状态。
+
 ## 类型转换
 
 同一对象换型时会运行 `ShieldClass::ConvertCheck`。旧类型允许 `AllowTransfer.Convert`（未设时回退到 `AllowTransfer.Get(Attached)`）时，护盾连同点数、类型与计时器原样保留；否则护盾改用目标的 `ShieldType=` 条目，按两个 `Strength` 缩放点数，并重算或重启恢复计时器；目标没有护盾条目时删除护盾。
+
+`DeploysInto` 与 `UndeploysInto` 还会运行 `ShieldClass::SyncShieldToAnother`。接收的车辆或建筑先取得源护盾的类型与完整状态；新对象上的 `ConvertCheck` 再在 `AllowTransfer` 允许转移时保留该类型，否则按上面的规则改用目标 `ShieldType` 或删除。源建筑会丢掉护盾；源车辆随后立即被反初始化。
+
+## 目标与威胁
+
+`TechnoClass_ReplaceArmorWithShields` 安装在四个调用点：`TechnoClass_EvalThreatRating`（`0x70CF39`）、`CanAutoTargetObject`（`0x6F7D31`）、`CanFire`（`0x6FCB64`）和 `ShouldRetaliate`（`0x708AEB`）。当护盾 `IsActive` 且候选弹头不满足 `CanBePenetrated` 时，这些调用点使用目标的护盾装甲；否则沿用科技对象自身的装甲。VERA 在最大威胁评分、被动获取、自动索敌交战、反击，以及 `CanFire` 的主/副 `Verses` 选择中应用同一替换。
 
 ## VERA20K 的归属
 
@@ -128,12 +136,11 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 
 ## 残留
 
-这条链负责伤害、恢复、击破/重生状态、护盾条、护盾着色、击破/命中/重生动画与武器、弹头 `Shield.*` 修正以及类型转换转移。以下部分仍未实现：
+这条链负责伤害、恢复、击破/重生状态、护盾条、护盾着色、击破/命中/重生动画与武器、常驻动画、弹头 `Shield.*` 修正、类型转换与部署转移。以下部分仍未实现：
 
-- `IdleAnim*`（`IdleAnim`、`IdleAnim.Damaged`、离线/时间动作）：不读取、不生成常驻动画，护盾在线时没有持续视觉。
-- `HitFlash.Red/Green/Blue/Black`：吸收命中会发出聚光灯，但使用原版白色通道；逐类型的通道遮罩尚未应用。
-- 部署/再部署转移（`SyncShieldToAnother`）尚未接入 `DeploysInto`/`UndeploysInto`；只有普通 `ChangeType` 会运行 `ConvertCheck`。部署后的对象从目标类型自己的护盾条目重新开始。
-- 目标选择/威胁评估中的护盾装甲替换（`CanBeTargeted`、`TechnoClass_ReplaceArmorWithShields`，`0x70CF39`/`0x6F7D31`/`0x6FCB64`/`0x708AEB`）未移植；获取目标与威胁评估仍读取科技对象自身的装甲。
+- `IdleAnim.DetachOnCloak`：VERA 的 `AnimType` 不读取该标志，因此隐身对象会保留常驻动画，而 Phobos 会移除它。
+- `AreAnimsHidden` 在 VERA 中没有生产者，暂时没有外部状态能隐藏常驻动画。
+- `SyncShieldToAnother` 会转移护盾状态，但目标在下一次护盾访问时重新生成常驻动画，而不是把源对象的 `AnimClass` 指针一起搬过去。
 
 负伤害移除寄生体已由 VERA 上游覆盖：`FootClass::ReceiveDamage` 前缀在任何负伤害包进入护盾阶段之前就移除寄生体，因此 Phobos 的 `ParasiteEatingMe` 分支不会产生第二次移除。
 

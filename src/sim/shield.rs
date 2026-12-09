@@ -14,10 +14,10 @@
 //! warhead shield-modifier detonation arm
 //! (`WarheadTypeExt::ApplyShieldModifiers`, `src/Ext/WarheadType/Detonate.cpp:368..465`)
 //! also mutates shield state here, called per target from
-//! `sim::combat::crit::detonate`. Idle animations remain absent; the
-//! `HitFlash` spotlight and the plain type-conversion transfer
-//! (`ConvertCheck`) are owned here. Deploy transfer, idle animations and
-//! the shield-armour targeting substitution remain residuals.
+//! `sim::combat::crit::detonate`. Idle animations, the `HitFlash` spotlight,
+//! the plain type conversion (`ConvertCheck`), deploy/redeploy transfer
+//! (`SyncShieldToAnother`) and the shield-armour targeting substitution are
+//! all owned here.
 
 use crate::rules::phobos_shields::{ShieldType, ShieldWarheadRules};
 use crate::rules::ruleset::RuleSet;
@@ -147,6 +147,13 @@ pub struct ShieldState {
     /// `SelfHealing_Warhead`/`SelfHealing_Rate_Warhead`/... while
     /// `Timers.SelfHealing_WHModifier` runs.
     self_healing_modifier: Option<ShieldRecoveryModifier>,
+    /// `ShieldClass::IdleAnim`, the live attached idle animation.
+    #[serde(default)]
+    idle_anim: Option<crate::sim::anim_class::AnimId>,
+    /// The chosen `IdleAnim*` name, kept to detect a `Damageable` selection
+    /// change without resolving the anim's interned type again.
+    #[serde(default)]
+    idle_anim_name: Option<String>,
 }
 
 impl ShieldState {
@@ -164,6 +171,8 @@ impl ShieldState {
             timers: ShieldTimers::default(),
             respawn_modifier: None,
             self_healing_modifier: None,
+            idle_anim: None,
+            idle_anim_name: None,
         }
     }
 
@@ -225,6 +234,10 @@ impl ShieldState {
     /// recovery timer the new state uses.
     fn retype(&mut self, old: &ShieldType, new: &ShieldType, frame: i32) {
         self.type_name = new.name().to_owned();
+        // `ConvertCheck`: `if (!pNewType->Powered) this->Online = true;`
+        if !new.powered() {
+            self.online = true;
+        }
         let respawning = self.hp <= 0;
         if !respawning && old.strength() > 0 {
             self.hp = ((f64::from(self.hp) * f64::from(new.strength())) / f64::from(old.strength()))
@@ -664,9 +677,10 @@ pub(crate) fn pre_receive_damage(
             sim.map.resolved_terrain.as_ref(),
         );
         sim.combat_light_requests
-            .emit(crate::sim::combat::CombatLightRequest::Spark {
+            .emit(crate::sim::combat::CombatLightRequest::ShieldHitFlash {
                 coord: crate::sim::projectile::ProjectileCoord::new(coords.x, coords.y, coords.z),
                 base_size,
+                flags: result.hit_flash_flags,
             });
     }
     Some(ShieldReceipt {
@@ -722,6 +736,7 @@ fn shield_stage(
     // enclosing hook applies the recovery policy once to the surviving packet.
     let mut shield_damage_positive = false;
     let mut hit_flash_size = None;
+    let mut hit_flash_flags = 0;
     let mut emissions = ShieldEmissions::default();
     // `pTechno->Location` for the break animation, `pTechno->GetCoords()` for
     // the absorbed-hit animation and the `FireWeaponAtSelf` impact.
@@ -928,6 +943,14 @@ fn shield_stage(
                         ty.hit_flash_fixed_size()
                             .unwrap_or_else(|| shield_damage.saturating_mul(2)),
                     );
+                    let (red, green, blue, black) = ty.hit_flash_color();
+                    hit_flash_flags = if black {
+                        1
+                    } else {
+                        (if red { 0 } else { 2 })
+                            | (if green { 0 } else { 4 })
+                            | (if blue { 0 } else { 8 })
+                    };
                 }
                 // `WeaponNullifyAnim(pWHExt->Shield_HitAnim)` under
                 // `!Shield.SkipHitAnim` (`ShieldClass.cpp:297..298`): the
@@ -1010,6 +1033,7 @@ fn shield_stage(
         shield_damage_positive,
         emissions,
         hit_flash_size,
+        hit_flash_flags,
     ))
 }
 
@@ -1018,12 +1042,12 @@ fn shield_stage(
 /// cannot penetrate it, else the TechnoType's.
 #[allow(dead_code)] // called by the Phobos airburst targeting module compiled in its own test group
 pub(crate) fn warhead_armor_for_target(
-    sim: &Simulation,
+    interner: &crate::sim::intern::StringInterner,
     rules: &crate::rules::ruleset::RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
     warhead: &crate::rules::warhead_type::WarheadType,
 ) -> crate::rules::armor::ArmorId {
-    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return crate::rules::armor::ArmorId::NONE;
     };
     let Some(state) = entity.shield() else {
@@ -1134,6 +1158,9 @@ struct ShieldStageResult {
     /// `FlashbangWarheadAt`'s spotlight size for an absorbed, non-breaking
     /// hit; the committing stage emits it as presentation.
     hit_flash_size: Option<i32>,
+    /// Spotlight channel masks for that flash (`1` NoColor, `2` NoRed,
+    /// `4` NoGreen, `8` NoBlue).
+    hit_flash_flags: u32,
 }
 
 /// Finish the stage's state locally; the committing caller writes it back.
@@ -1146,6 +1173,7 @@ fn finish_stage(
     shield_damage_positive: bool,
     emissions: ShieldEmissions,
     hit_flash_size: Option<i32>,
+    hit_flash_flags: u32,
 ) -> ShieldStageResult {
     if restart {
         restart_recovery_in_combat(&mut state, ty, frame);
@@ -1156,6 +1184,7 @@ fn finish_stage(
         shield_damage_positive,
         emissions,
         hit_flash_size,
+        hit_flash_flags,
     }
 }
 
@@ -1337,6 +1366,71 @@ pub(crate) fn convert_shield_for_type_change(
     }
 }
 
+/// Phobos `ShieldClass::SyncShieldToAnother(TechnoClass* pFrom,
+/// TechnoClass* pTo)`: a deploy, undeploy or in-place conversion moves the
+/// source shield to the object it becomes. `pTo` first takes the source
+/// shield's type; `ConvertCheck(pTo->GetTechnoType(), pFromShield)` then
+/// either keeps it because `AllowTransfer` admits the move, or replaces it
+/// with the destination type's own shield (or deletes it when that type has
+/// no positive `Strength`). The source Building drops its shield; a source
+/// Unit is about to be uninitialized.
+pub(crate) fn sync_shield_to_another(sim: &mut Simulation, from: u64, to: u64, rules: &RuleSet) {
+    let frame = sim.session.binary_frame() as i32;
+    let Some(mut state) = sim
+        .substrate
+        .entities
+        .get(from)
+        .and_then(|entity| entity.shield().cloned())
+    else {
+        return;
+    };
+    let Some(old_ty) = rules.shield_type(state.type_name()).cloned() else {
+        return;
+    };
+    let destination_type = sim.substrate.entities.get(to).and_then(|entity| {
+        sim.interner
+            .object_type(entity.type_ref(), rules)
+            .and_then(|object| object.shield_type().map(str::to_owned))
+            .and_then(|name| rules.shield_type(&name).cloned())
+    });
+    let new_ty = if old_ty.allow_transfer(true) {
+        Some(old_ty.clone())
+    } else {
+        destination_type.filter(|ty| ty.strength() > 0)
+    };
+    let Some(new_ty) = new_ty else {
+        if let Some(entity) = sim.substrate.entities.get_mut(to) {
+            entity.seldom.shield = None;
+        }
+        clear_source_building_shield(sim, from);
+        return;
+    };
+    if new_ty.name() != old_ty.name() {
+        state.retype(&old_ty, &new_ty, frame);
+    }
+    // The idle animation belongs to the source object's attachment; the
+    // destination creates its own on the next shield visit.
+    state.idle_anim = None;
+    state.idle_anim_name = None;
+    if let Some(entity) = sim.substrate.entities.get_mut(to) {
+        entity.seldom.shield = Some(Box::new(state));
+    }
+    clear_source_building_shield(sim, from);
+}
+
+fn clear_source_building_shield(sim: &mut Simulation, id: u64) {
+    let is_building =
+        sim.substrate.entities.get(id).is_some_and(|entity| {
+            entity.category() == crate::map::entities::EntityCategory::Structure
+        });
+    if !is_building {
+        return;
+    }
+    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        entity.seldom.shield = None;
+    }
+}
+
 /// One `TechnoExt::OnEarlyUpdate -> ShieldClass::AI` visit, in the object's
 /// own AI turn.
 pub(crate) fn tick(
@@ -1376,6 +1470,18 @@ pub(crate) fn tick(
     // b90ab4b) pauses recovery during the leaf's TemporalClass::Update;
     // frozen leaves skip `TechnoClass::AI @ 0x6F9E50` entirely. Persist
     // the pause without entering the normal AI's resume/recovery block.
+    let techno_ratio = {
+        let entity = sim
+            .substrate
+            .entities
+            .get(id)
+            .expect("the entity was read above");
+        let strength = sim
+            .interner
+            .object_type(entity.type_ref(), rules)
+            .map_or(1, |object| object.strength);
+        entity.health.ratio(strength)
+    };
     state.temporal = entity.is_warped_out();
     if state.temporal {
         if state.hp <= 0 {
@@ -1383,6 +1489,7 @@ pub(crate) fn tick(
         } else {
             state.timers.self_healing.pause(frame);
         }
+        apply_temporal_idle_action(sim, ty, &mut state);
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.seldom.shield = Some(Box::new(state));
         }
@@ -1475,6 +1582,18 @@ pub(crate) fn tick(
         }
     }
 
+    sync_idle_anim(
+        sim,
+        id,
+        rules,
+        ty,
+        &mut state,
+        f64::from_bits(
+            crate::util::native_x87::MaskedX87Chop53::store_f64_masked_chop(techno_ratio).bits(),
+        ),
+        &context,
+    );
+
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.seldom.shield = Some(Box::new(state));
     }
@@ -1483,6 +1602,145 @@ pub(crate) fn tick(
     // weapon; the object turn commits through its own effects handle.
     emissions.spawn_anims(sim, rules);
     emissions.commit_shots(sim, rules, effects, overlay_registry);
+}
+
+/// `ShieldClass::AI_Temporal`'s `AttachedAnimFlag` switch: `Hides` kills,
+/// `Temporal` sets `UnderTemporal`, `Paused` freezes the frame and
+/// `PausedTemporal` does both.
+fn apply_temporal_idle_action(sim: &mut Simulation, ty: &ShieldType, state: &mut ShieldState) {
+    let Some(anim_id) = state.idle_anim else {
+        return;
+    };
+    let action = ty.idle_anim_temporal_action();
+    if action.hides() {
+        kill_idle_anim(sim, state);
+        return;
+    }
+    let Some(anim) = sim.substrate.anims.get_mut(anim_id) else {
+        state.idle_anim = None;
+        state.idle_anim_name = None;
+        return;
+    };
+    if action.temporal() {
+        anim.pause_attach_effect_anim_for_temporal();
+    }
+    if action.paused() {
+        anim.pause();
+    }
+}
+
+/// `ShieldClass::UpdateIdleAnim`/`CreateAnim`/`KillAnim` plus the
+/// `OnlineCheck` `AttachedAnimFlag` handling: one authoritative owner keeps
+/// the attached idle animation in step with the shield's type, strength and
+/// online state. Temporal handling is [`apply_temporal_idle_action`], which
+/// `AI_Temporal` reaches before normal AI.
+fn sync_idle_anim(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ty: &ShieldType,
+    state: &mut ShieldState,
+    techno_ratio: f64,
+    context: &ShieldObjectContext,
+) {
+    if !rules.phobos() {
+        return;
+    }
+    // A destroyed anim (finished, owner gone) leaves a stale id behind.
+    let live = state
+        .idle_anim
+        .filter(|anim| sim.substrate.anims.get(*anim).is_some());
+    if live.is_none() {
+        state.idle_anim = None;
+        state.idle_anim_name = None;
+    }
+
+    let yellow = ty.condition_yellow(rules.shield_globals().condition_yellow());
+    let red = ty.condition_red(rules.shield_globals().condition_red());
+    let shield_ratio = state.health_ratio(ty);
+    // `UpdateIdleAnim`'s `isDamaged` is the techno's health against the
+    // general `ConditionYellow`, not this shield type's own threshold.
+    let damaged = techno_ratio <= rules.general.condition_yellow;
+    let desired = damaged
+        .then(|| ty.idle_anim_damaged(shield_ratio, yellow, red))
+        .flatten()
+        .or_else(|| ty.idle_anim(shield_ratio, yellow, red))
+        .map(str::to_owned);
+
+    if state.hp <= 0 {
+        kill_idle_anim(sim, state);
+        return;
+    }
+
+    if state.idle_anim_name != desired {
+        kill_idle_anim(sim, state);
+    }
+    if state.idle_anim.is_none() {
+        let Some(name) = desired else {
+            return;
+        };
+        if !state.online {
+            return;
+        }
+        let type_name = sim.interner.intern(&name);
+        let Some(anim) = sim.spawn_owned_anim(
+            rules,
+            type_name,
+            context.location,
+            context.owner_house,
+            Some(id),
+            None,
+        ) else {
+            return;
+        };
+        if let Some(anim) = sim.substrate.anims.get_mut(anim) {
+            // Phobos `CreateAnim`: `RemainingIterations = 0xFF`.
+            anim.hold_loops();
+        }
+        state.idle_anim = Some(anim);
+        state.idle_anim_name = Some(name);
+    }
+
+    let Some(anim_id) = state.idle_anim else {
+        return;
+    };
+    let Some(anim) = sim.substrate.anims.get_mut(anim_id) else {
+        state.idle_anim = None;
+        state.idle_anim_name = None;
+        return;
+    };
+
+    if state.temporal {
+        // The temporal visit never reaches this normal-AI owner; keep the
+        // guard so a future caller cannot create an anim under a freeze.
+        apply_temporal_idle_action(sim, ty, state);
+        return;
+    }
+
+    if !state.online {
+        let action = ty.idle_anim_offline_action();
+        if action.hides() {
+            kill_idle_anim(sim, state);
+            return;
+        }
+        if action.temporal() {
+            anim.pause_attach_effect_anim_for_temporal();
+        }
+        if action.paused() {
+            anim.pause();
+        }
+    } else {
+        // Restored power clears both offline/temporal anim states.
+        anim.clear_attach_effect_anim_temporal();
+        anim.resume();
+    }
+}
+
+fn kill_idle_anim(sim: &mut Simulation, state: &mut ShieldState) {
+    if let Some(anim) = state.idle_anim.take() {
+        sim.substrate.anims.remove(anim);
+    }
+    state.idle_anim_name = None;
 }
 
 /// `ShieldClass::SelfHealing` (`ShieldClass.cpp:766..834`): the warhead

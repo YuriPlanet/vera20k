@@ -115,7 +115,9 @@ receiver input.
   it, through `Respawn.RestartInCombat*` and `SelfHealing.RestartInCombat*`.
 - A hit that stays inside the points plays `HitAnim` (the warhead's
   `Shield.HitAnim` first, else the type's) and, when both the type and the
-  warhead set `HitFlash`, emits the doubled shield damage's spotlight. A break
+  warhead set `HitFlash`, emits the doubled shield damage's spotlight with the
+  type's `HitFlash.Red/Green/Blue/Black` channel masks. `Black=yes` clears all
+  three colour channels; a `no` on any other channel clears that one. A break
   plays `BreakAnim`/`Shield.BreakAnim` and fires `BreakWeapon`/`Shield.BreakWeapon`
   at the shield owner.
 
@@ -161,6 +163,19 @@ object is immobilized, but its countdown continues until warp-in resumes AI.
 A `Powered` shield also goes offline while the techno is deactivated or under
 an Ares EMP (`IsUnderEMP`), matching `ShieldClass::OnlineCheck`.
 
+`IdleAnim` keeps one attached animation alive while the shield is online and
+has points. Its `Damageable` slots are `IdleAnim`, `IdleAnim.ConditionYellow`
+and `IdleAnim.ConditionRed`; `IdleAnimDamaged` and its two condition
+overrides replace them while the techno itself is in the yellow health band.
+Red wins over yellow, a missing override falls back to the base entry, and
+selection uses the shield's own health ratio. The animation is rebuilt when
+the chosen entry changes (yellow band crossing, damage, recovery) and
+`RemainingIterations` is `0xFF`. `IdleAnim.OfflineAction` and
+`IdleAnim.TemporalAction` take `none`, `hides`, `temporal`, `paused` or
+`pausedtemporal` (default `hides`): `hides` removes the animation, `paused`
+pauses it, and `temporal` carries the temporal-attachment pause. Restoring
+power clears both states.
+
 ## Type conversion
 
 `ShieldClass::ConvertCheck` runs when the same object changes type. A shield
@@ -169,6 +184,24 @@ whose old type allows `AllowTransfer.Convert` (falling back to
 unchanged. Otherwise the shield adopts the destination's `ShieldType=` entry,
 scales its points by the two `Strength` values and rescales or restarts the
 recovery timer; a destination with no shield entry drops the shield.
+
+`ShieldClass::SyncShieldToAnother` also runs on `DeploysInto` and
+`UndeploysInto`. The receiving unit or building takes the source shield's
+type and full state; `ConvertCheck` on the new object then keeps that type
+when `AllowTransfer` admits the move, or retypes/deletes it by the
+destination's own `ShieldType` as above. The source Building drops its shield;
+the source Unit is uninitialized immediately after.
+
+## Targeting and threat
+
+`TechnoClass_ReplaceArmorWithShields` is installed at four call sites:
+`TechnoClass_EvalThreatRating` (`0x70CF39`), `CanAutoTargetObject`
+(`0x6F7D31`), `CanFire` (`0x6FCB64`) and `ShouldRetaliate` (`0x708AEB`). Each
+uses the target's shield armour when the shield `IsActive` and the candidate
+warhead does not satisfy `CanBePenetrated`; otherwise the techno's own armour
+stands. VERA applies the same substitution in greatest-threat scoring,
+passive acquisition, auto-target engagement, retaliation and the
+primary/secondary `Verses` choice of `CanFire`.
 
 ## Where VERA20K owns it
 
@@ -195,27 +228,19 @@ shield-less.
 ## Residuals
 
 This chain owns damage, recovery, break/respawn state, the shield bar, the
-shield tint, the break/hit/respawn animations and weapons, the warhead
-`Shield.*` modifiers and type-conversion transfer. These parts are still open:
+shield tint, the break/hit/respawn animations and weapons, idle animations,
+the warhead `Shield.*` modifiers, type conversion and deploy transfer. These
+parts are still open:
 
-- `IdleAnim*` (`IdleAnim`, `IdleAnim.Damaged`, the offline/temporal actions):
-  no idle animation is read or spawned, so the shield type has no persistent
-  visual while it is online.
-- `HitFlash.Red/Green/Blue/Black`: an absorbed hit emits the spotlight with the
-  stock white flags; the per-type channel masks are not applied.
-- The deploy/redeploy transfer (`SyncShieldToAnother`) is not wired into
-  `DeploysInto`/`UndeploysInto`; only plain `ChangeType` conversion runs
-  `ConvertCheck`. A deploying object starts from the destination's own shield
-  entry.
-- The shield-armour substitution in targeting/threat (`CanBeTargeted`,
-  `TechnoClass_ReplaceArmorWithShields` at `0x70CF39`/`0x6F7D31`/`0x6FCB64`/
-  `0x708AEB`) is not ported; acquisitions and threat still read the techno's
-  own armour.
+- `IdleAnim.DetachOnCloak`: VERA's `AnimType` does not read this flag, so a
+  cloaked object keeps its idle animation where Phobos would remove it.
+- `AreAnimsHidden` has no VERA producer; no external state hides the idle
+  animation yet.
+- `SyncShieldToAnother` moves the shield state but starts a fresh idle
+  animation on the destination's next visit instead of carrying the source's
+  attached `AnimClass` pointer across.
 
 The negative-damage parasite arm is already covered upstream in VERA: the
 `FootClass::ReceiveDamage` prefix removes the eater on any negative packet
 before the shield stage runs, so the Phobos `ParasiteEatingMe` branch adds no
 second removal.
-
-These do not change the absorbed or recovered points; they change how the
-shield looks and which armour the targeting checks read.
