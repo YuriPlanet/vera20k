@@ -667,6 +667,7 @@ impl Simulation {
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
             &substrate.entities,
+            &substrate.slave_managers,
             interner,
             terrain_objects,
             session,
@@ -700,8 +701,7 @@ impl Simulation {
             .zip(u16::try_from(to.1).ok())
             .and_then(|(rx, ry)| substrate.occupancy.get(rx, ry))
             .is_some_and(|cell| {
-                cell.occupants
-                    .iter()
+                cell.iter()
                     .any(|object| object.layer == layer && !object.is_building)
             });
         if occupied {

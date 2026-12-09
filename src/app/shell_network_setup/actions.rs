@@ -614,7 +614,7 @@ fn toggle(
             let rules = &mut options.host_rules;
             rules.building_production_queue = !rules.building_production_queue;
         }
-        FIX_ORIGINAL_BUGS => {
+        crate::ui::multiplayer_setup::FIX_ORIGINAL_BUGS => {
             let rules = &mut options.host_rules;
             rules.fix_original_bugs = !rules.fix_original_bugs;
         }

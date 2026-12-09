@@ -447,7 +447,7 @@ pub const TERRAIN_DEFORMATION: u16 = 0x7F12;
 /// The room's Building Production Queue ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const BUILDING_QUEUE: u16 = 0x7F13;
 /// The room's Fix Original Gameplay Bugs ([`HostRules`](crate::skirmish_launch::HostRules)).
-pub(crate) const FIX_ORIGINAL_BUGS: u16 = 0x7F1C;
+pub const FIX_ORIGINAL_BUGS: u16 = 0x7F1C;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const SUPERWEAPON_LIMIT: u16 = 0x7F14;

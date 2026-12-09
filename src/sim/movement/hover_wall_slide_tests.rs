@@ -66,7 +66,7 @@ fn scene(
     sim.set_input_delay_ticks(0);
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     if wall {
         for y in WALL_ROWS {
             sim.spawn_object_with_overlay_registry(
