@@ -302,6 +302,7 @@ import {
 } from './features/mapPreviewLookup';
 import {
   buildCampaignUiGroups,
+  CAMPAIGN_THEATER_SCRIM_CSS,
   getCampaignFactionStyle,
   getMissionFlavor,
   loadCampaignMedals,
@@ -13984,30 +13985,38 @@ function renderProfile(stage: HTMLElement): void {
             )}</button>
           </div>
 
-          <div class="space-y-3">
-            <div class="space-y-1.5">
-              <div class="flex items-center justify-between gap-2 text-xs">
-                <span class="inline-flex items-center gap-2 font-semibold text-[#cbe6ff]">
-                  <span class="w-5 h-5 inline-flex items-center justify-center [&>svg]:w-5 [&>svg]:h-5">${alliedStyle.crestSvg}</span>
-                  <span>${esc(L('Allied', '盟军战役', 'Alliierte', 'สัมพันธมิตร', 'Đồng Minh'))}</span>
-                </span>
-                <span class="font-mono text-[11px] text-[#7cc2ff]">${profileAchSummary.alliedCampaignClears} / ${ALLIED_RETAIL_SCENARIOS.length}</span>
-              </div>
-              <div class="grid grid-cols-7 gap-1.5">
-                ${renderCampaignMissionPips(ALLIED_RETAIL_SCENARIOS, 'allied')}
+          <div class="space-y-2.5">
+            <div class="relative overflow-hidden rounded-[3px] border p-2.5 space-y-2" style="border-color:${alliedStyle.borderRgba};">
+              <img src="${esc(alliedStyle.bannerArt)}" alt="" class="absolute inset-0 w-full h-full object-cover opacity-50 pointer-events-none select-none" />
+              <div class="absolute inset-0 pointer-events-none" style="background:linear-gradient(96deg, rgba(5,14,32,0.92) 0%, rgba(7,22,48,0.72) 55%, rgba(10,32,68,0.52) 100%);"></div>
+              <div class="relative space-y-1.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="inline-flex items-center gap-2 font-semibold text-[#cbe6ff]">
+                    <span class="w-5 h-5 inline-flex items-center justify-center [&>svg]:w-5 [&>svg]:h-5">${alliedStyle.crestSvg}</span>
+                    <span>${esc(L('Allied', '盟军战役', 'Alliierte', 'สัมพันธมิตร', 'Đồng Minh'))}</span>
+                  </span>
+                  <span class="font-mono text-[11px] text-[#7cc2ff]">${profileAchSummary.alliedCampaignClears} / ${ALLIED_RETAIL_SCENARIOS.length}</span>
+                </div>
+                <div class="grid grid-cols-7 gap-1.5">
+                  ${renderCampaignMissionPips(ALLIED_RETAIL_SCENARIOS, 'allied')}
+                </div>
               </div>
             </div>
 
-            <div class="space-y-1.5">
-              <div class="flex items-center justify-between gap-2 text-xs">
-                <span class="inline-flex items-center gap-2 font-semibold text-[#fecaca]">
-                  <span class="w-5 h-5 inline-flex items-center justify-center [&>svg]:w-5 [&>svg]:h-5">${sovietStyle.crestSvg}</span>
-                  <span>${esc(L('Soviet', '苏军战役', 'Sowjets', 'โซเวียต', 'Xô Viết'))}</span>
-                </span>
-                <span class="font-mono text-[11px] text-[#fca5a5]">${profileAchSummary.sovietCampaignClears} / ${SOVIET_RETAIL_SCENARIOS.length}</span>
-              </div>
-              <div class="grid grid-cols-7 gap-1.5">
-                ${renderCampaignMissionPips(SOVIET_RETAIL_SCENARIOS, 'soviet')}
+            <div class="relative overflow-hidden rounded-[3px] border p-2.5 space-y-2" style="border-color:${sovietStyle.borderRgba};">
+              <img src="${esc(sovietStyle.bannerArt)}" alt="" class="absolute inset-0 w-full h-full object-cover opacity-50 pointer-events-none select-none" />
+              <div class="absolute inset-0 pointer-events-none" style="background:linear-gradient(96deg, rgba(24,7,12,0.92) 0%, rgba(44,11,18,0.72) 55%, rgba(68,16,22,0.52) 100%);"></div>
+              <div class="relative space-y-1.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="inline-flex items-center gap-2 font-semibold text-[#fecaca]">
+                    <span class="w-5 h-5 inline-flex items-center justify-center [&>svg]:w-5 [&>svg]:h-5">${sovietStyle.crestSvg}</span>
+                    <span>${esc(L('Soviet', '苏军战役', 'Sowjets', 'โซเวียต', 'Xô Viết'))}</span>
+                  </span>
+                  <span class="font-mono text-[11px] text-[#fca5a5]">${profileAchSummary.sovietCampaignClears} / ${SOVIET_RETAIL_SCENARIOS.length}</span>
+                </div>
+                <div class="grid grid-cols-7 gap-1.5">
+                  ${renderCampaignMissionPips(SOVIET_RETAIL_SCENARIOS, 'soviet')}
+                </div>
               </div>
             </div>
           </div>
@@ -16472,6 +16481,26 @@ function renderCampaignPreview(stage: HTMLElement): void {
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-5 floating-glass rounded-[4px] flex flex-col min-h-[260px] lg:min-h-0 lg:h-full overflow-hidden">
+        <!-- Campaign Faction Banner -->
+        <div data-campaign-faction-banner="${esc(faction)}" class="relative shrink-0 h-28 sm:h-32 overflow-hidden border-b" style="border-color:${fStyle.borderRgba};">
+          <img src="${esc(fStyle.bannerArt)}" alt="" class="w-full h-full object-cover object-[50%_38%] opacity-95 scale-[1.01]" />
+          <div class="absolute inset-0" style="background:${fStyle.gradientCss};"></div>
+          <div class="absolute inset-0 px-4 py-3 flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+              <div class="inline-flex items-center gap-2 px-2 py-0.5 rounded-[3px] bg-[#040c1a]/70 backdrop-blur-sm border" style="border-color:${fStyle.borderRgba};">
+                ${fStyle.crestSvg}
+                <span class="text-[11px] font-bold uppercase tracking-widest" style="color:${fStyle.accentHex};">${esc(L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-[2px] text-[10px] font-mono font-semibold bg-[#040c1a]/75 border border-white/15 text-[#dceeff]">${clearedCount} / ${missions.length}</span>
+            </div>
+            <div class="space-y-1.5">
+              <div class="text-sm font-bold text-white title-glow truncate">${esc(activeGroup?.label || L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</div>
+              <div class="h-1 w-full rounded-full bg-[#040c1a]/75 overflow-hidden border border-white/10">
+                <div class="h-full rounded-full transition-all" style="width:${missions.length > 0 ? Math.round((clearedCount / missions.length) * 100) : 0}%; background:${fStyle.accentHex}; box-shadow:0 0 8px ${fStyle.glowRgba};"></div>
+              </div>
+            </div>
+          </div>
+        </div>
         ${
           showSearch
             ? `<div class="shrink-0 p-2.5 border-b border-[#52a0f2]/25 bg-[#050d1c]/55 flex items-center gap-2">
@@ -16526,13 +16555,13 @@ function renderCampaignPreview(stage: HTMLElement): void {
 
       <div class="lg:col-span-7 floating-glass rounded-[4px] overflow-hidden flex flex-col justify-between min-h-[300px] lg:min-h-0 lg:h-full">
         <div class="flex-1 min-h-0 overflow-y-auto">
-          <!-- Faction Hero Banner -->
-          <div class="relative h-40 sm:h-44 overflow-hidden border-b" style="border-color:${fStyle.borderRgba};">
-            <img src="${esc(activeFlavor.art)}" alt="" class="w-full h-full object-cover opacity-55 scale-[1.02]" />
-            <div class="absolute inset-0" style="background:${fStyle.gradientCss};"></div>
+          <!-- Theater & Mission Hero Backdrop -->
+          <div data-campaign-theater-hero="${esc(activeFlavor.theater || faction)}" class="relative h-48 sm:h-56 overflow-hidden border-b" style="border-color:${fStyle.borderRgba};">
+            <img src="${esc(activeFlavor.art)}" alt="" class="w-full h-full object-cover object-[50%_28%] opacity-95 scale-[1.01]" />
+            <div class="absolute inset-0" style="background:${activeFlavor.theater ? CAMPAIGN_THEATER_SCRIM_CSS : fStyle.gradientCss};"></div>
             <div class="absolute inset-0 p-5 flex flex-col justify-between">
               <div class="flex items-center justify-between gap-2">
-                <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-[3px] bg-[#040c1a]/70 backdrop-blur-sm border" style="border-color:${fStyle.borderRgba};">
+                <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-[3px] bg-[#040c1a]/75 backdrop-blur-sm border" style="border-color:${fStyle.borderRgba};">
                   ${fStyle.crestSvg}
                   <span class="text-[11px] font-bold uppercase tracking-widest" style="color:${fStyle.accentHex};">${esc(L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</span>
                 </div>
@@ -16540,16 +16569,16 @@ function renderCampaignPreview(stage: HTMLElement): void {
                   ${renderCampaignMedalBadgeHtml(activeMedal, state.lang)}
                   ${
                     activeFlavor.theater
-                      ? `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#040c1a]/75 border border-[#52a0f2]/35 text-[#cce6ff]">${esc(
+                      ? `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#040c1a]/80 backdrop-blur-sm border border-[#52a0f2]/40 text-[#d8edff]">${esc(
                           tr().theaters[activeFlavor.theater] || activeFlavor.theater
                         )}</span>`
                       : ''
                   }
                 </div>
               </div>
-              <div>
-                ${heroEyebrow ? `<div class="text-xs font-mono uppercase tracking-wider text-[#b6d8f8]">${esc(heroEyebrow)}</div>` : ''}
-                <h2 class="text-xl sm:text-2xl font-bold text-white title-glow mt-0.5 leading-tight">${esc(activeMissionTitle)}</h2>
+              <div class="max-w-[85%]">
+                ${heroEyebrow ? `<div class="text-xs font-mono uppercase tracking-wider text-[#cfe7ff] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">${esc(heroEyebrow)}</div>` : ''}
+                <h2 class="text-xl sm:text-2xl font-bold text-white title-glow mt-0.5 leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">${esc(activeMissionTitle)}</h2>
               </div>
             </div>
           </div>

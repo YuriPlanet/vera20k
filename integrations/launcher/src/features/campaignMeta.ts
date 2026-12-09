@@ -3,6 +3,29 @@ import { pickLang, type UiLang } from '../i18n/translations';
 
 export type CampaignFaction = 'allied' | 'soviet' | 'yuri' | 'epsilon' | 'foehn' | 'neutral';
 
+export type CampaignTheater = 'Urban' | 'Desert' | 'Snow' | 'Lunar' | 'Temperate';
+
+export const CAMPAIGN_FACTION_BANNERS: Readonly<Record<CampaignFaction, string>> = {
+  allied: '/assets/campaign/factions/allied.webp',
+  soviet: '/assets/campaign/factions/soviet.webp',
+  yuri: '/assets/campaign/factions/yuri.webp',
+  epsilon: '/assets/campaign/factions/epsilon.webp',
+  foehn: '/assets/campaign/factions/foehn.webp',
+  neutral: '/assets/campaign/factions/neutral.webp',
+};
+
+export const CAMPAIGN_THEATER_BACKDROPS: Readonly<Record<CampaignTheater, string>> = {
+  Urban: '/assets/campaign/theaters/urban.webp',
+  Desert: '/assets/campaign/theaters/desert.webp',
+  Snow: '/assets/campaign/theaters/snow.webp',
+  Lunar: '/assets/campaign/theaters/lunar.webp',
+  Temperate: '/assets/campaign/theaters/temperate.webp',
+};
+
+/** Neutral orbital bottom-left scrim so theater backdrops keep true color fidelity while titles stay high-contrast. */
+export const CAMPAIGN_THEATER_SCRIM_CSS =
+  'linear-gradient(96deg, rgba(4, 10, 22, 0.84) 0%, rgba(5, 12, 26, 0.34) 44%, rgba(5, 12, 26, 0.04) 100%), linear-gradient(180deg, rgba(4, 10, 22, 0.24) 0%, rgba(4, 10, 22, 0.02) 45%, rgba(4, 10, 22, 0.84) 100%)';
+
 export interface CampaignFactionStyle {
   faction: CampaignFaction;
   badgeEn: string;
@@ -14,6 +37,7 @@ export interface CampaignFactionStyle {
   glowRgba: string;
   gradientCss: string;
   borderRgba: string;
+  bannerArt: string;
   fallbackArt: string;
   crestSvg: string;
 }
@@ -30,7 +54,7 @@ export interface MissionFlavorMeta {
   locationDe: string;
   locationTh: string;
   locationVi: string;
-  theater: 'Urban' | 'Desert' | 'Snow' | 'Lunar' | 'Temperate' | null;
+  theater: CampaignTheater | null;
   art: string;
   briefingEn: string;
   briefingZh: string;
@@ -92,14 +116,16 @@ export function getCampaignFactionStyle(
       accentHex: '#f87171',
       glowRgba: 'rgba(239, 68, 68, 0.32)',
       gradientCss:
-        'linear-gradient(135deg, rgba(110, 18, 22, 0.88) 0%, rgba(40, 11, 20, 0.78) 52%, rgba(9, 14, 28, 0.92) 100%)',
+        'linear-gradient(96deg, rgba(28, 8, 14, 0.86) 0%, rgba(68, 14, 20, 0.44) 44%, rgba(110, 18, 22, 0.12) 100%), linear-gradient(180deg, rgba(12, 6, 12, 0.34) 0%, rgba(12, 6, 12, 0.04) 46%, rgba(8, 10, 22, 0.84) 100%)',
       borderRgba: 'rgba(248, 113, 113, 0.45)',
-      fallbackArt: '/assets/maps/snow.webp',
+      bannerArt: CAMPAIGN_FACTION_BANNERS.soviet,
+      fallbackArt: CAMPAIGN_FACTION_BANNERS.soviet,
       crestSvg: `<svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0"><circle cx="16" cy="16" r="14" fill="rgba(127,29,29,0.75)" stroke="#fca5a5" stroke-width="1.4"/><polygon points="16,5.5 18.9,12.1 26,12.8 20.6,17.5 22.2,24.5 16,20.8 9.8,24.5 11.4,17.5 6,12.8 13.1,12.1" fill="#fbbf24" stroke="#7c2d12" stroke-width="0.9" stroke-linejoin="round"/></svg>`,
     };
   }
   if (faction === 'yuri' || faction === 'epsilon') {
     const isEps = faction === 'epsilon';
+    const bannerArt = isEps ? CAMPAIGN_FACTION_BANNERS.epsilon : CAMPAIGN_FACTION_BANNERS.yuri;
     return {
       faction,
       badgeEn: isEps ? 'EPSILON CAMPAIGN' : 'YURI CAMPAIGN',
@@ -110,9 +136,10 @@ export function getCampaignFactionStyle(
       accentHex: '#c084fc',
       glowRgba: 'rgba(168, 85, 247, 0.34)',
       gradientCss:
-        'linear-gradient(135deg, rgba(76, 29, 120, 0.88) 0%, rgba(34, 15, 58, 0.8) 52%, rgba(9, 14, 28, 0.92) 100%)',
+        'linear-gradient(96deg, rgba(20, 8, 38, 0.86) 0%, rgba(52, 18, 86, 0.44) 44%, rgba(76, 29, 120, 0.12) 100%), linear-gradient(180deg, rgba(10, 6, 24, 0.34) 0%, rgba(10, 6, 24, 0.04) 46%, rgba(8, 10, 24, 0.84) 100%)',
       borderRgba: 'rgba(192, 132, 252, 0.48)',
-      fallbackArt: '/assets/maps/desert.webp',
+      bannerArt,
+      fallbackArt: bannerArt,
       crestSvg: `<svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0"><circle cx="16" cy="16" r="14" fill="rgba(76,29,149,0.75)" stroke="#d8b4fe" stroke-width="1.4"/><path d="M16 7 C11 11 11 16.5 16 19.5 C21 16.5 21 11 16 7 Z" fill="#e9d5ff"/><circle cx="16" cy="13.8" r="2.2" fill="#581c87"/><path d="M10.5 22.5 Q16 18.8 21.5 22.5" stroke="#c084fc" stroke-width="1.8" stroke-linecap="round"/></svg>`,
     };
   }
@@ -127,9 +154,10 @@ export function getCampaignFactionStyle(
       accentHex: '#2dd4bf',
       glowRgba: 'rgba(45, 212, 191, 0.32)',
       gradientCss:
-        'linear-gradient(135deg, rgba(13, 84, 86, 0.88) 0%, rgba(12, 42, 56, 0.82) 52%, rgba(7, 14, 28, 0.92) 100%)',
+        'linear-gradient(96deg, rgba(6, 24, 34, 0.86) 0%, rgba(12, 58, 66, 0.44) 44%, rgba(13, 84, 86, 0.12) 100%), linear-gradient(180deg, rgba(5, 14, 24, 0.34) 0%, rgba(5, 14, 24, 0.04) 46%, rgba(7, 14, 28, 0.84) 100%)',
       borderRgba: 'rgba(45, 212, 191, 0.48)',
-      fallbackArt: '/assets/maps/veralive.webp',
+      bannerArt: CAMPAIGN_FACTION_BANNERS.foehn,
+      fallbackArt: CAMPAIGN_FACTION_BANNERS.foehn,
       crestSvg: `<svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0"><circle cx="16" cy="16" r="14" fill="rgba(15,72,78,0.78)" stroke="#5eead4" stroke-width="1.4"/><path d="M8 20 C10 12 16 8 24 9 C19 12 17 15 16 23 C14 19 11 19 8 20 Z" fill="#99f6e4" stroke="#115e59" stroke-width="0.9" stroke-linejoin="round"/><circle cx="16" cy="14" r="2" fill="#0f766e"/></svg>`,
     };
   }
@@ -145,9 +173,10 @@ export function getCampaignFactionStyle(
       accentHex: '#93c5fd',
       glowRgba: 'rgba(96, 165, 250, 0.28)',
       gradientCss:
-        'linear-gradient(135deg, rgba(24, 46, 86, 0.88) 0%, rgba(13, 24, 50, 0.82) 52%, rgba(7, 14, 28, 0.92) 100%)',
+        'linear-gradient(96deg, rgba(8, 16, 36, 0.86) 0%, rgba(18, 36, 70, 0.44) 44%, rgba(24, 46, 86, 0.12) 100%), linear-gradient(180deg, rgba(6, 12, 26, 0.34) 0%, rgba(6, 12, 26, 0.04) 46%, rgba(7, 14, 28, 0.84) 100%)',
       borderRgba: 'rgba(147, 197, 253, 0.42)',
-      fallbackArt: '/assets/maps/urban.webp',
+      bannerArt: CAMPAIGN_FACTION_BANNERS.neutral,
+      fallbackArt: CAMPAIGN_FACTION_BANNERS.neutral,
       crestSvg: `<svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0"><circle cx="16" cy="16" r="14" fill="rgba(22,42,78,0.78)" stroke="#93c5fd" stroke-width="1.4"/><polygon points="16,6 19,13 26,16 19,19 16,26 13,19 6,16 13,13" fill="#dbeafe" stroke="#1e3a8a" stroke-width="0.9" stroke-linejoin="round"/></svg>`,
     };
   }
@@ -161,9 +190,10 @@ export function getCampaignFactionStyle(
     accentHex: '#60b8ff',
     glowRgba: 'rgba(56, 162, 255, 0.32)',
     gradientCss:
-      'linear-gradient(135deg, rgba(16, 62, 128, 0.88) 0%, rgba(10, 30, 68, 0.8) 52%, rgba(7, 14, 28, 0.92) 100%)',
+      'linear-gradient(96deg, rgba(6, 18, 42, 0.86) 0%, rgba(12, 42, 92, 0.44) 44%, rgba(16, 62, 128, 0.12) 100%), linear-gradient(180deg, rgba(5, 12, 26, 0.34) 0%, rgba(5, 12, 26, 0.04) 46%, rgba(7, 14, 28, 0.84) 100%)',
     borderRgba: 'rgba(96, 184, 255, 0.48)',
-    fallbackArt: '/assets/maps/urban.webp',
+    bannerArt: CAMPAIGN_FACTION_BANNERS.allied,
+    fallbackArt: CAMPAIGN_FACTION_BANNERS.allied,
     crestSvg: `<svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0"><circle cx="16" cy="16" r="14" fill="rgba(16,58,120,0.78)" stroke="#93c5fd" stroke-width="1.4"/><path d="M7 13.5 L16 9 L25 13.5 L21.5 16.5 L23.5 21 L16 18.2 L8.5 21 L10.5 16.5 Z" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="0.9" stroke-linejoin="round"/><polygon points="16,12 18.5,16 16,23.5 13.5,16" fill="#60a5fa"/></svg>`,
   };
 }
@@ -182,7 +212,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ซานฟรานซิสโก, สหรัฐอเมริกา',
     locationVi: 'San Francisco, Hoa Kỳ',
     theater: 'Urban',
-    art: '/assets/maps/urban.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
     briefingEn:
       "Power up Einstein's Time Machine on Alcatraz Island and hold off Yuri's coastal assault before the Psychic Dominator activates.",
     briefingZh:
@@ -207,7 +237,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ฮอลลีวูด, สหรัฐอเมริกา',
     locationVi: 'Hollywood, Hoa Kỳ',
     theater: 'Urban',
-    art: '/assets/maps/urban.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
     briefingEn:
       "Liberate Los Angeles from Yuri's Grinders and rally local resistance forces to reclaim the city.",
     briefingZh:
@@ -232,7 +262,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ซีแอตเทิล, สหรัฐอเมริกา',
     locationVi: 'Seattle, Hoa Kỳ',
     theater: 'Urban',
-    art: '/assets/maps/urban.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
     briefingEn:
       "Protect Massivesoft headquarters and destroy Yuri's forward Psychic Beacon before he drains Allied funding.",
     briefingZh:
@@ -257,7 +287,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ไคโร, อียิปต์',
     locationVi: 'Cairo, Ai Cập',
     theater: 'Desert',
-    art: '/assets/maps/desert.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Desert,
     briefingEn:
       "Rescue Professor Einstein from Yuri's desert compound near the Great Pyramids and neutralize the Psychic Amplifier.",
     briefingZh:
@@ -282,7 +312,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ซิดนีย์, ออสเตรเลีย',
     locationVi: 'Sydney, Úc',
     theater: 'Urban',
-    art: '/assets/maps/veralive.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
     briefingEn:
       "Infiltrate Yuri's cloning facility in Sydney Harbor and stop him from replacing Allied world leaders.",
     briefingZh:
@@ -307,7 +337,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ลอนดอน, สหราชอาณาจักร',
     locationVi: 'London, Vương Quốc Anh',
     theater: 'Urban',
-    art: '/assets/maps/urban.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
     briefingEn:
       'Defend Parliament House during the Allied-Soviet peace treaty signing while Yuri launches a massive surprise attack.',
     briefingZh:
@@ -332,7 +362,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'เตียร์ราเดลฟวยโก, แอนตาร์กติกา',
     locationVi: 'Tierra del Fuego, Nam Cực',
     theater: 'Snow',
-    art: '/assets/maps/snow.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Snow,
     briefingEn:
       "Coordinate a joint Allied-Soviet assault across the frozen archipelago to destroy Yuri's final Psychic Dominator fortress.",
     briefingZh:
@@ -357,7 +387,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ซานฟรานซิสโก, สหรัฐอเมริกา',
     locationVi: 'San Francisco, Hoa Kỳ',
     theater: 'Urban',
-    art: '/assets/maps/urban.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
     briefingEn:
       "Capture the Allied Time Machine in San Francisco before Yuri's fleet locks down the bay and rewrites history.",
     briefingZh:
@@ -382,7 +412,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'แบล็กฟอเรสต์, เยอรมนี',
     locationVi: 'Rừng Đen, Đức',
     theater: 'Snow',
-    art: '/assets/maps/snow.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Snow,
     briefingEn:
       "Push through Allied Prism defenses in the Black Forest and eliminate Einstein's laboratory before the Chronosphere comes online.",
     briefingZh:
@@ -407,7 +437,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ลอนดอน, สหราชอาณาจักร',
     locationVi: 'London, Vương Quốc Anh',
     theater: 'Urban',
-    art: '/assets/maps/urban.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
     briefingEn:
       "Break Yuri's Psychic Beacon controlling Allied forces in London and secure the Thames riverfront for the Soviet Union.",
     briefingZh:
@@ -432,7 +462,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'คาซาบลังกา, โมร็อกโก',
     locationVi: 'Casablanca, Ma-rốc',
     theater: 'Desert',
-    art: '/assets/maps/desert.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Desert,
     briefingEn:
       "Locate Premier Romanov's downed aircraft in the North African desert and escort him safely to the Soviet evacuation airport.",
     briefingZh:
@@ -457,7 +487,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'เกาะอีสเตอร์, แปซิฟิก',
     locationVi: 'Đảo Phục Sinh, Thái Bình Dương',
     theater: 'Temperate',
-    art: '/assets/maps/veralive.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Temperate,
     briefingEn:
       "Clear Yuri's submarine pens and coastal defenses across the Pacific archipelago to uncover his off-world escape plan.",
     briefingZh:
@@ -482,7 +512,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ทะเลแห่งความสงบ, ดวงจันทร์',
     locationVi: 'Biển Tĩnh Lặng, Mặt Trăng',
     theater: 'Lunar',
-    art: '/assets/maps/snow.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Lunar,
     briefingEn:
       "Deploy Soviet Cosmonauts onto the lunar surface and obliterate Yuri's hidden moon command base.",
     briefingZh:
@@ -507,7 +537,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ทรานซิลเวเนีย, โรมาเนีย',
     locationVi: 'Transylvania, Romania',
     theater: 'Temperate',
-    art: '/assets/maps/veralive.webp',
+    art: CAMPAIGN_THEATER_BACKDROPS.Temperate,
     briefingEn:
       "Storm Yuri's ancestral fortress in Transylvania, shatter his Psychic Dominator, and bring an end to his empire.",
     briefingZh:
@@ -525,7 +555,10 @@ const RETAIL_SCENARIO_ALIASES: Record<string, string> = {
   SOV04UMD: 'SOV04DMD',
 };
 
-export function getMissionFlavor(scenario: string, fallbackArt = '/assets/maps/urban.webp'): MissionFlavorMeta {
+export function getMissionFlavor(
+  scenario: string,
+  fallbackArt: string = CAMPAIGN_THEATER_BACKDROPS.Urban
+): MissionFlavorMeta {
   const baseName = scenario.trim().split(/[\\/]/).pop() || '';
   const rawKey = baseName.toUpperCase().replace(/\.(MAP|YRM|MPR)$/i, '');
   const key = RETAIL_SCENARIO_ALIASES[rawKey] || rawKey;
@@ -547,7 +580,7 @@ export function getMissionFlavor(scenario: string, fallbackArt = '/assets/maps/u
         locationTh: 'สมรภูมิทะเลทราย',
         locationVi: 'Chiến trường Sa mạc',
         theater: 'Desert',
-        art: '/assets/maps/desert.webp',
+        art: CAMPAIGN_THEATER_BACKDROPS.Desert,
         briefingEn: '',
         briefingZh: '',
         briefingDe: '',
@@ -569,7 +602,7 @@ export function getMissionFlavor(scenario: string, fallbackArt = '/assets/maps/u
         locationTh: 'สมรภูมิหิมะ',
         locationVi: 'Chiến trường Băng tuyết',
         theater: 'Snow',
-        art: '/assets/maps/snow.webp',
+        art: CAMPAIGN_THEATER_BACKDROPS.Snow,
         briefingEn: '',
         briefingZh: '',
         briefingDe: '',
@@ -591,7 +624,7 @@ export function getMissionFlavor(scenario: string, fallbackArt = '/assets/maps/u
         locationTh: 'สมรภูมิดวงจันทร์',
         locationVi: 'Chiến trường Mặt Trăng',
         theater: 'Lunar',
-        art: '/assets/maps/snow.webp',
+        art: CAMPAIGN_THEATER_BACKDROPS.Lunar,
         briefingEn: '',
         briefingZh: '',
         briefingDe: '',
@@ -613,7 +646,7 @@ export function getMissionFlavor(scenario: string, fallbackArt = '/assets/maps/u
         locationTh: 'สมรภูมิเขตอบอุ่น',
         locationVi: 'Chiến trường Ôn đới',
         theater: 'Temperate',
-        art: '/assets/maps/veralive.webp',
+        art: CAMPAIGN_THEATER_BACKDROPS.Temperate,
         briefingEn: '',
         briefingZh: '',
         briefingDe: '',
@@ -634,7 +667,7 @@ export function getMissionFlavor(scenario: string, fallbackArt = '/assets/maps/u
       locationTh: 'สมรภูมิเขตเมือง',
       locationVi: 'Chiến trường Đô thị',
       theater: 'Urban',
-      art: '/assets/maps/urban.webp',
+      art: CAMPAIGN_THEATER_BACKDROPS.Urban,
       briefingEn: '',
       briefingZh: '',
       briefingDe: '',

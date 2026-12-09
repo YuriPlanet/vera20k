@@ -186,19 +186,36 @@ describe('campaignMeta', () => {
     expect(detectCampaignFaction('YUR1', 'YUR01UMD.MAP')).toBe('yuri');
 
     expect(getCampaignFactionStyle('soviet').badgeEn).toBe('SOVIET CAMPAIGN');
+    expect(getCampaignFactionStyle('soviet').bannerArt).toBe('/assets/campaign/factions/soviet.webp');
     expect(getCampaignFactionStyle('allied').crestSvg).toContain('<svg');
+    expect(getCampaignFactionStyle('allied').bannerArt).toBe('/assets/campaign/factions/allied.webp');
+    expect(getCampaignFactionStyle('yuri').bannerArt).toBe('/assets/campaign/factions/yuri.webp');
+    expect(getCampaignFactionStyle('neutral').bannerArt).toBe('/assets/campaign/factions/neutral.webp');
 
     const egypt = getMissionFlavor('ALL04DMD.MAP');
     expect(egypt.locationEn).toContain('Egypt');
     expect(egypt.theater).toBe('Desert');
+    expect(egypt.art).toBe('/assets/campaign/theaters/desert.webp');
     expect(egypt.briefingEn.length).toBeGreaterThan(20);
 
     // Real retail YR Soviet Mission 2 is SOV02SMD.MAP (Snow / Black Forest)
     const dejaVu = getMissionFlavor('SOV02SMD.MAP');
     expect(dejaVu.locationEn).toContain('Black Forest');
     expect(dejaVu.theater).toBe('Snow');
-    expect(dejaVu.art).toBe('/assets/maps/snow.webp');
+    expect(dejaVu.art).toBe('/assets/campaign/theaters/snow.webp');
     expect(dejaVu.briefingZh.length).toBeGreaterThan(10);
+
+    const moon = getMissionFlavor('SOV06LMD.MAP');
+    expect(moon.theater).toBe('Lunar');
+    expect(moon.art).toBe('/assets/campaign/theaters/lunar.webp');
+
+    const transylvania = getMissionFlavor('SOV07TMD.MAP');
+    expect(transylvania.theater).toBe('Temperate');
+    expect(transylvania.art).toBe('/assets/campaign/theaters/temperate.webp');
+
+    const sydney = getMissionFlavor('ALL05UMD.MAP');
+    expect(sydney.theater).toBe('Urban');
+    expect(sydney.art).toBe('/assets/campaign/theaters/urban.webp');
 
     // Directory-prefixed mod scenarios still resolve cleanly
     const prefixed = getMissionFlavor('campaigns/mod/ALL04DMD.MAP');
@@ -206,19 +223,24 @@ describe('campaignMeta', () => {
 
     const unknownSnow = getMissionFlavor('campaigns/custom/CUS01SMD.MAP');
     expect(unknownSnow.theater).toBe('Snow');
+    expect(unknownSnow.art).toBe('/assets/campaign/theaters/snow.webp');
 
-    // Non-retail mod scenario filenames do not fabricate fake theater labels
-    const modScenario = getMissionFlavor('MO_A08.MAP');
+    // Non-retail mod scenario filenames do not fabricate fake theater labels and inherit faction banner fallback
+    const foehnStyle = getCampaignFactionStyle('foehn');
+    const modScenario = getMissionFlavor('MO_A08.MAP', foehnStyle.fallbackArt);
     expect(modScenario.isKnownRetail).toBe(false);
     expect(modScenario.theater).toBeNull();
     expect(modScenario.locationEn).toBe('');
+    expect(modScenario.art).toBe('/assets/campaign/factions/foehn.webp');
 
     expect(detectCampaignFaction('FOE01', 'FOE01.MAP', 'Foehn 01')).toBe('foehn');
     expect(detectCampaignFaction('EPS01', 'EPS01.MAP', 'Epsilon 01')).toBe('epsilon');
     expect(detectCampaignFaction('Challenges', undefined, 'Challenges')).toBe('neutral');
     expect(detectCampaignFaction('SOVEREIGN', 'VALLEY.MAP', 'Fall of Wall')).toBe('neutral');
-    expect(getCampaignFactionStyle('foehn').badgeEn).toBe('FOEHN CAMPAIGN');
+    expect(foehnStyle.badgeEn).toBe('FOEHN CAMPAIGN');
+    expect(foehnStyle.bannerArt).toBe('/assets/campaign/factions/foehn.webp');
     expect(getCampaignFactionStyle('epsilon').badgeEn).toBe('EPSILON CAMPAIGN');
+    expect(getCampaignFactionStyle('epsilon').bannerArt).toBe('/assets/campaign/factions/epsilon.webp');
   });
 
   it('groups flat single-mission mod catalogs (e.g. Mental Omega) into clean faction/track tabs while keeping retail YR intact', () => {
