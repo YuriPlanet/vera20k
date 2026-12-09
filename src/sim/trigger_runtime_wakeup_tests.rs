@@ -536,6 +536,7 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
             mission_host_promote(
                 &candidate.substrate.occupancy,
                 &mut candidate.substrate.entities,
+            &candidate.substrate.miners,
                 &candidate.interner,
                 &candidate.houses,
                 candidate.map.resolved_terrain.as_ref(),

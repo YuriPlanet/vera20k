@@ -479,6 +479,7 @@ impl Simulation {
             if mission_ready_to_commence(
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.substrate.miners,
                 &self.interner,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
@@ -842,6 +843,7 @@ impl Simulation {
 pub(crate) fn begin_fly_landing(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -869,6 +871,7 @@ pub(crate) fn begin_fly_landing(
         && planning_start_actor(
             occupancy,
             &mut *entities,
+            miners,
             interner,
             session,
             houses,

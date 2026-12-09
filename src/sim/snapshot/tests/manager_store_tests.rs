@@ -123,9 +123,10 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
         restored.substrate.miners.records().get(&id),
         snapshot.sim.miner_of(source)
     );
-    assert!(
-        target.unload_active(),
-        "the converted save restores Unit+0x6D1 from the Miner record"
+    assert_eq!(
+        restored.substrate.miners.get(id).unwrap().unload_active(),
+        snapshot.sim.substrate.miners.get(id).unwrap().unload_active(),
+        "the converted save restores the Miner record"
     );
     assert_eq!(
         restored.substrate.capture_managers.records().get(&id),

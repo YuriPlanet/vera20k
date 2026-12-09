@@ -444,6 +444,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             mission_host_promote(
                 &s.sim.substrate.occupancy,
                 &mut s.sim.substrate.entities,
+            &s.sim.substrate.miners,
                 &s.sim.interner,
                 &s.sim.houses,
                 s.sim.map.resolved_terrain.as_ref(),

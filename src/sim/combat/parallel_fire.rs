@@ -1007,7 +1007,9 @@ fn compute_pure_unit(
             let code = subject.fire_error_with_resolved_hints(
                 Some(slot),
                 resolved_entity,
-                selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
+                selected
+                    .as_ref()
+                    .map(|s| (s.index, s.weapon, Some(s.warhead))),
                 true,
             );
             if let Some(web) = selected
@@ -1155,6 +1157,7 @@ fn queued_mission_commences_after_move(
         && crate::sim::mission::authority::queued_mission_commences(
             view.occupancy,
             view.entities,
+            &view.miners,
             view.interner,
             view.houses,
             view.resolved_terrain,
@@ -1313,21 +1316,23 @@ fn compute_pure_infantry(
                     // Neither weapon fires on this stage and selection is quiet:
                     // fire visit is a no-op; continue straight to sequencer.
                 } else {
-                    let Some((weapon_index, selected)) = combat_weapon::select_weapon_against_resolved(
-                        view.rules,
-                        entity,
-                        obj,
-                        &combat_weapon::attacker_facts(entity, obj),
-                        Some(&target),
-                        resolved_entity,
-                        view.entities,
-                        view.terrain_objects,
-                        view.overlay_grid,
-                        binary_frame,
-                        view.interner,
-                        view.resolved_terrain,
-                        fog_enabled.then_some(view.alliances),
-                    ) else {
+                    let Some((weapon_index, selected)) =
+                        combat_weapon::select_weapon_against_resolved(
+                            view.rules,
+                            entity,
+                            obj,
+                            &combat_weapon::attacker_facts(entity, obj),
+                            Some(&target),
+                            resolved_entity,
+                            view.entities,
+                            view.terrain_objects,
+                            view.overlay_grid,
+                            binary_frame,
+                            view.interner,
+                            view.resolved_terrain,
+                            fog_enabled.then_some(view.alliances),
+                        )
+                    else {
                         return PostTurnPlan::Deferred;
                     };
                     if stage_val == infantry_fire_frame(obj, sequences, weapon_index, prone) {
@@ -1355,7 +1360,9 @@ fn compute_pure_infantry(
                         .fire_error_with_resolved_hints(
                             Some(slot),
                             resolved_entity,
-                            selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
+                            selected
+                                .as_ref()
+                                .map(|s| (s.index, s.weapon, Some(s.warhead))),
                             true,
                         );
                         return PostTurnPlan::DeferredFire(FireAnswer {
@@ -1413,7 +1420,9 @@ fn compute_pure_infantry(
         match subject.fire_error_with_resolved_hints(
             Some(slot),
             resolved_entity,
-            selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
+            selected
+                .as_ref()
+                .map(|s| (s.index, s.weapon, Some(s.warhead))),
             true,
         ) {
             // The fire visit's first ask (`0x005206F3`); the second, after
@@ -1688,7 +1697,10 @@ fn resolve_live_target<'a>(
     target: TargetKind,
 ) -> Option<(
     (u16, u16, SimFixed, SimFixed),
-    Option<(&'a GameEntity, Option<&'a crate::rules::object_type::ObjectType>)>,
+    Option<(
+        &'a GameEntity,
+        Option<&'a crate::rules::object_type::ObjectType>,
+    )>,
 )> {
     match target {
         TargetKind::Entity(target_id) => {
@@ -2670,6 +2682,7 @@ mod tests {
             crate::sim::mission::authority::queued_mission_commences(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+            &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),

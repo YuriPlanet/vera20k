@@ -657,11 +657,12 @@ impl Simulation {
         // repeat the object AI prefix. mission_host_promote retains its
         // documented unavailable locomotor/height fallback for other inputs.
         let promote = reason == PerCellReason::Arrival
-            && self
+            && self.substrate.entities.get(id).is_some()
+            && !self
                 .substrate
-                .entities
+                .miners
                 .get(id)
-                .is_some_and(|entity| !entity.unload_active());
+                .is_some_and(|miner| miner.unload_active());
         if promote {
             self.mission_host_promote(id, self.session.binary_frame(), rules);
         }
@@ -1231,6 +1232,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.terrain_objects,
@@ -1351,6 +1353,7 @@ fn unit_factory_post(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1393,6 +1396,7 @@ fn unit_factory_post(
     let _ = mission_queue_exact(
         occupancy,
         &mut *entities,
+        miners,
         interner,
         houses,
         terrain,

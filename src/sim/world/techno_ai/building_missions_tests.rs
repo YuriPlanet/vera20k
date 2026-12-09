@@ -308,6 +308,7 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
                     building_enter_idle_mode(
                         &sim.substrate.occupancy,
                         &mut sim.substrate.entities,
+            &sim.substrate.miners,
                         &sim.interner,
                         sim.object_placement_scope.depth(),
                         sim.buildup_bypass,
@@ -323,6 +324,7 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
                 building_enter_idle_mode(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
+            &sim.substrate.miners,
                     &sim.interner,
                     sim.object_placement_scope.depth(),
                     sim.buildup_bypass,

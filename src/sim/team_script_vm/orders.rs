@@ -32,6 +32,7 @@ use crate::sim::world::CallFollowUps;
 pub(super) fn team_member_queue_mission(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -43,6 +44,7 @@ pub(super) fn team_member_queue_mission(
     team_member_queue_mission_mode(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -60,6 +62,7 @@ pub(super) fn team_member_queue_mission(
 pub(super) fn team_member_queue_mission_starting(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -71,6 +74,7 @@ pub(super) fn team_member_queue_mission_starting(
     team_member_queue_mission_mode(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -87,6 +91,7 @@ pub(super) fn team_member_queue_mission_starting(
 pub(super) fn team_member_queue_mission_id(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -98,6 +103,7 @@ pub(super) fn team_member_queue_mission_id(
     team_member_queue_mission_mode(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -112,6 +118,7 @@ pub(super) fn team_member_queue_mission_id(
 fn team_member_queue_mission_mode(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -126,6 +133,7 @@ fn team_member_queue_mission_mode(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -152,6 +160,7 @@ pub(super) fn team_member_commence(
     if mission_ready_to_commence(
         &substrate.occupancy,
         &substrate.entities,
+        &substrate.miners,
         interner,
         houses,
         terrain,

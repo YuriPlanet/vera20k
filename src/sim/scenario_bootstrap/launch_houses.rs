@@ -755,6 +755,7 @@ fn apply_resolved_skirmish_launch_session(
                     sim.buildup_bypass_active(),
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
+                    &sim.substrate.miners,
                     &sim.interner,
                     &mut sim.object_placement_scope,
                     &mut sim.houses,

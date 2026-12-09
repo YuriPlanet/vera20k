@@ -1071,6 +1071,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
             crate::sim::ext_modules::claim_for_test(
                 &f.sim.substrate.occupancy,
                 &mut f.sim.substrate.entities,
+            &f.sim.substrate.miners,
                 &f.sim.interner,
                 &mut f.sim.houses,
                 f.sim.map.resolved_terrain.as_ref(),

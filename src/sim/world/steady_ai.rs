@@ -161,6 +161,7 @@ impl Simulation {
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.substrate.miners,
                 &self.bombs,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -310,6 +311,7 @@ pub(super) fn steady_visit_acts(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -426,7 +428,8 @@ pub(super) fn steady_visit_acts(
         // `0x0051BC51`) when the object is ready to commence it.
         || (entity.mission.queued() != MissionId::NONE
             && crate::sim::mission::authority::queued_mission_commences(
-                occupancy, entities, interner, houses, terrain, frame, id, rules,
+                occupancy, entities,
+            miners, interner, houses, terrain, frame, id, rules,
             ))
 }
 

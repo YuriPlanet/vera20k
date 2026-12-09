@@ -1279,6 +1279,7 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
             crate::sim::ext_modules::claim_for_test(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+            &sim.substrate.miners,
                 &sim.interner,
                 &mut sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -2539,6 +2540,7 @@ fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
         crate::sim::ext_modules::claim_for_test(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &mut sim.houses,
             sim.map.resolved_terrain.as_ref(),

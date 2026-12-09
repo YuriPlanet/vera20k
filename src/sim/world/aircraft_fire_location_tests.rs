@@ -862,6 +862,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         assert!(mission_ready_to_commence(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),

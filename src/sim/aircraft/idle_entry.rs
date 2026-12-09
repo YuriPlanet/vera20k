@@ -663,6 +663,7 @@ impl IdleHost for WorldIdle<'_> {
         mission_ready_to_commence(
             &self.sim.substrate.occupancy,
             &self.sim.substrate.entities,
+            &self.sim.substrate.miners,
             &self.sim.interner,
             &self.sim.houses,
             self.sim.map.resolved_terrain.as_ref(),

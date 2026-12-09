@@ -42,8 +42,8 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::path_batch::PathBatch;
 use crate::sim::movement::path_batch::answered_recursion;
-use crate::sim::movement::path_batch::sync_entry_facts;
 use crate::sim::movement::path_batch::entry_facts;
+use crate::sim::movement::path_batch::sync_entry_facts;
 use crate::sim::movement::path_batch::take_batched_search;
 use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_path::infantry_stop_driver;
@@ -691,7 +691,8 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1091,7 +1092,12 @@ impl Simulation {
                             .houses
                             .get(&owner)
                             .map_or(0, |h| h.spatial_threat_generation());
-                        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
+                        let key = (
+                            owner,
+                            threat_gen,
+                            request.snapshot().movement_zone,
+                            coeff.bits(),
+                        );
                         Some(
                             self.approach_threat_memos
                                 .memo_for(zones.hierarchy_generation(), key),
@@ -1102,7 +1108,8 @@ impl Simulation {
                         placement_depth,
                         &self.substrate.occupancy,
                         &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities, &self.substrate.slave_managers,
+                        &self.substrate.entities,
+                        &self.substrate.slave_managers,
                         &self.interner,
                         &self.terrain_objects,
                         &self.session,
@@ -1501,7 +1508,8 @@ pub(super) fn foot_core_search(
             object_placement_scope_depth,
             occupancy,
             raw_occupation,
-            entities, slave_managers,
+            entities,
+            slave_managers,
             interner,
             terrain_objects,
             session,
@@ -1822,6 +1830,7 @@ pub(crate) fn find_path_failure_tail(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         &*interner,
         houses,
         map.resolved_terrain.as_ref(),
@@ -1930,7 +1939,8 @@ pub(super) fn find_path_target_answer(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
