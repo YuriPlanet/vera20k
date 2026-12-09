@@ -484,6 +484,15 @@ pub fn apply_area_damage(
     origin: (u64, Option<InternedId>, InternedId),
     effects: &mut FrameEffects<'_>,
 ) -> AreaDamageApply {
+    // Ares `WarheadTypeExt::Detonate` runs this boundary before
+    // `MapClass::DamageArea`: the ripple, the curtain grant, EMP, and then the
+    // warhead's own `AttachEffect`. The order is load bearing. An
+    // `AttachEffect` that changes a stat has to reach the target before the
+    // payload's own damage lands, so one strike already bites the softened
+    // target — an `AttachEffect.ArmorMultiplier=0.1` divides that same
+    // strike's damage by 0.1 instead of waiting for the next hit.
+    world.ares_apply_ripples([impact.x, impact.y, impact.z], warhead);
+    world.apply_ares_attach_effect_detonation(impact, origin.1, warhead, rules);
     let mut run = ReceiverRun::default().with_effects(effects);
     let mut pings = Vec::new();
     let (mut death, crit_active, area_result) = apply_area_damage_in_run(
@@ -499,16 +508,9 @@ pub fn apply_area_damage(
         None,
         &mut pings,
     );
-    // Ares `WarheadTypeExt::Detonate` runs the same boundary a bullet's
-    // `100536E0` does (`emit_detonation_receivers`), whatever delivered the
-    // warhead: the ion-cannon ripple, the iron-curtain grant, EMP, then the
-    // `AttachEffect` below. Area damage used to run none of them, so a
-    // superweapon's payload played its `AnimList` and did nothing else.
-    world.ares_apply_ripples([impact.x, impact.y, impact.z], warhead);
-    // Ares `applyIronCurtain` damages each recipient and then curtains it,
-    // and the `DamageArea` that follows skips the curtained targets. The area
-    // receivers above already dealt the payload's damage, so the grant passes
-    // zero: a curtain warhead then bites once, as it does in Ares.
+    // The curtain grant and EMP follow the receivers: neither changes the
+    // damage this strike deals. Ares' curtain branch would deal it again, so
+    // the grant passes zero and a curtain warhead bites once.
     world.apply_ares_iron_curtain_detonation(
         &mut run,
         impact,
@@ -522,9 +524,6 @@ pub fn apply_area_damage(
     world.apply_ares_emp_detonation(impact, Some(origin.0), warhead, rules, run.effects());
     let navigation = run.finish();
     let receipt = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
-    // The last part of that boundary: the warhead's own `AttachEffect`, which
-    // an area payload otherwise never runs.
-    world.apply_ares_attach_effect_detonation(impact, origin.1, warhead, rules);
     AreaDamageApply {
         bridge_state_changed: receipt.bridge_state_changed,
         crit_active,
