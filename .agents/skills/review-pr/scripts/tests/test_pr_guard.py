@@ -13,11 +13,14 @@ pr_guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pr_guard)
 
 
-def fake_gh(login: str | None, default_accepted: set[str] | None, paths=('src/lib.rs',)):
+def fake_gh(login: str | None, default_accepted: set[str] | None, paths=('src/lib.rs',), source=None):
     """`gh` for a PR by `contributor` while `other` has an AGENTS.md commit on the default branch.
 
-    None for `login` or `default_accepted` makes that call fail.
+    The default branch's copy of the guard is `source`, or else holds just `default_accepted`.
+    None for `login`, or for both of those, makes that call fail.
     """
+    if source is None and default_accepted is not None:
+        source = 'ACCEPTED_AGENTS_COMMITS: set[str] = {' + ', '.join(map(repr, sorted(default_accepted))) + '}\n'
     view = {'author': {'login': 'contributor'}, 'baseRefName': 'main', 'body': '', 'commits': [],
             'files': [{'path': p} for p in paths], 'headRefName': 'feature/x', 'headRefOid': 'f' * 40,
             'headRepositoryOwner': {'login': 'contributor'}, 'maintainerCanModify': True, 'title': 'Fix x'}
@@ -31,8 +34,9 @@ def fake_gh(login: str | None, default_accepted: set[str] | None, paths=('src/li
             return ''
         if args[:2] == ('api', 'user') and login is not None:
             return login + '\n'
-        if args[1] == f'repos/{pr_guard.REPO}/contents/{pr_guard.GUARD_PATH}' and default_accepted is not None:
-            return 'ACCEPTED_AGENTS_COMMITS: set[str] = {' + ', '.join(map(repr, sorted(default_accepted))) + '}\n'
+        if args[1] == f'repos/{pr_guard.REPO}/contents/{pr_guard.GUARD_PATH}' and source is not None:
+            # Without the raw media type GitHub answers with JSON metadata, not the file.
+            return source if 'Accept: application/vnd.github.raw' in args else json.dumps({'type': 'file'})
         if args[1] == f'repos/{pr_guard.REPO}/commits?path=AGENTS.md&per_page=100':
             return json.dumps(history)
         raise subprocess.CalledProcessError(1, ['gh', *args])
@@ -121,15 +125,20 @@ class PrGuardTest(unittest.TestCase):
     def test_default_branch_agents_commits_stop_only_the_maintainer(self):
         code, report = run_guard('hrusten', set())
         self.assertEqual(code, 2)
+        self.assertIn('gh account: hrusten (the maintainer)', report)
         self.assertIn('STOP: AGENTS.md commits on the default branch', report)
         self.assertIn('bbbbbbbbb by other', report)
         self.assertNotIn('aaaaaaaaa', report)
         # Nobody else can accept it, so another maintainer only gets it listed.
         code, report = run_guard('maintainer2', set())
         self.assertEqual(code, 0)
+        self.assertIn('gh account: maintainer2\n', report)
         self.assertNotIn('STOP: AGENTS.md', report)
         self.assertIn('bbbbbbbbb by other', report)
-        self.assertEqual(run_guard(None, set())[0], 0)
+        # An account gh can't name is not the maintainer, and the report says so.
+        code, report = run_guard(None, set())
+        self.assertEqual(code, 0)
+        self.assertIn('gh account: unknown', report)
         # A PR's own AGENTS.md edit still stops everyone.
         code, report = run_guard('maintainer2', {'b' * 40}, paths=('AGENTS.md',))
         self.assertEqual(code, 2)
@@ -145,6 +154,12 @@ class PrGuardTest(unittest.TestCase):
         # When the default branch's list can't be read, this checkout's is used, and said so.
         self.assertEqual(code, 0)
         self.assertIn("this checkout's list", report)
+
+    def test_a_copy_that_differs_from_the_default_branch_says_so(self):
+        own = Path(pr_guard.__file__).read_text(encoding='utf-8')
+        note = "differs from the default branch's"
+        self.assertNotIn(note, run_guard('hrusten', None, source=own)[1])
+        self.assertIn(note, run_guard('hrusten', set())[1])
 
     def test_accepted_commits_are_read_without_running_the_source(self):
         source = Path(pr_guard.__file__).read_text(encoding='utf-8')

@@ -3,7 +3,8 @@
 Usage: python pr_guard.py <number> [--repo OWNER/NAME] [--maintainer LOGIN]
 
 Reads the PR through `gh` and never runs its code. It reports maintainer-only
-AGENTS.md edits (exit 2), private watch-list matches (exit 3), protected paths,
+AGENTS.md edits (exit 2; commits already on the default branch stop only the
+maintainer's runs), private watch-list matches (exit 3), protected paths,
 touched sim-scale deviations, risky added lines, dependency changes, binary
 files, hidden Unicode, and branding and identity lines. Hits are leads for
 reading in context, not verdicts; a clean report is not a malware clearance.
@@ -201,13 +202,16 @@ def accepted_commits(source: str) -> set[str]:
     raise ValueError('ACCEPTED_AGENTS_COMMITS not found')
 
 
-def default_branch_accepted(repo: str) -> set[str] | None:
-    """The accepted set in the default branch's copy of this script, or None if it can't be read."""
+def default_branch_copy(repo: str) -> tuple[str | None, set[str] | None]:
+    """The default branch's copy of this script and its accepted set; None for what can't be read."""
     try:
-        return accepted_commits(gh('api', f'repos/{repo}/contents/{GUARD_PATH}',
-                                   '-H', 'Accept: application/vnd.github.raw'))
-    except (subprocess.CalledProcessError, SyntaxError, TypeError, ValueError):
-        return None
+        source = gh('api', f'repos/{repo}/contents/{GUARD_PATH}', '-H', 'Accept: application/vnd.github.raw')
+    except subprocess.CalledProcessError:
+        return None, None
+    try:
+        return source, accepted_commits(source)
+    except (SyntaxError, TypeError, ValueError):
+        return source, None
 
 
 def gh_login() -> str:
@@ -236,18 +240,22 @@ def main(argv: list[str] | None = None) -> int:
     # against the default branch's accepted list: a stale or PR checkout must
     # not decide which of them the maintainer has kept.
     history = json.loads(gh('api', f'repos/{args.repo}/commits?path=AGENTS.md&per_page=100'))
-    accepted = default_branch_accepted(args.repo)
+    main_copy, accepted = default_branch_copy(args.repo)
     foreign_history = [f'{c["sha"][:9]} by {(c.get("author") or {}).get("login") or c["commit"]["author"]["email"]}'
                        for c in history if (c.get('author') or {}).get('login') != args.maintainer
                        and c['sha'] not in (ACCEPTED_AGENTS_COMMITS if accepted is None else accepted)]
     # Only the maintainer can accept a commit that is already on the default
     # branch, so such commits stop only the maintainer's runs; anyone else passes them on.
-    maintainer_run = gh_login() == args.maintainer
+    login = gh_login()
+    maintainer_run = login == args.maintainer
 
     print(f'PR #{args.number} by {author} from {view["headRepositoryOwner"]["login"]}, '
           f'head {view["headRefOid"]}, maintainer edits {"allowed" if view["maintainerCanModify"] else "BLOCKED"}')
     print(f'Commit authors: {", ".join(sorted(commit_authors))}')
     print(f'Added lines: {added_line_split(files)}')
+    print(f'gh account: {login or "unknown (could not read it)"}{" (the maintainer)" if maintainer_run else ""}')
+    if main_copy is not None and main_copy != Path(__file__).read_text(encoding='utf-8'):
+        print("NOTE: this copy of the guard differs from the default branch's; rerun with that one")
     if accepted is None:
         print("Accepted AGENTS.md commits: this checkout's list (could not read the default branch's)")
     blocks = maintainer_only_findings(paths, author, commit_authors, args.maintainer)
@@ -264,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     sections = [
         ('STOP: maintainer-only AGENTS.md edit', blocks),
         ('STOP: AGENTS.md commits on the default branch not by the maintainer' if maintainer_run else
-         'AGENTS.md commits on the default branch for the maintainer to accept (tell them; not a stop)',
+         'AGENTS.md commits on the default branch for the maintainer to accept (tell your user; not a stop)',
          foreign_history),
         ('STOP: private watch-list matches (show the user)', watched),
         ('Protected paths (read every changed line)', [p for p in paths if PROTECTED.search(p)]),
