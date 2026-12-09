@@ -180,12 +180,9 @@ pub(crate) fn current_in_game_shell_layout(
         &match_state.match_presentation,
         settings,
     );
-    // The Phobos switch is absent from builds without the capability, so those
-    // keep the native top-left placement.
-    #[cfg(feature = "phobos")]
+    // Phobos `[Sidebar] CenterPauseMenuBackground`; its default leaves the
+    // native top-left placement.
     let center_background = match_state.match_presentation.center_pause_menu_background;
-    #[cfg(not(feature = "phobos"))]
-    let center_background = false;
     Some(InGameShellGeometry {
         width,
         height,

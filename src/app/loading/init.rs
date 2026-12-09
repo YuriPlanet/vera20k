@@ -1016,7 +1016,6 @@ pub struct PresentationLoadAssets {
     pub sw_sidebar_ui: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi,
     /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground`, read from the
     /// same file as the superweapon sidebar settings.
-    #[cfg(feature = "phobos")]
     pub center_pause_menu_background: bool,
     pub sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
     /// This match's Ares `GraphicalText.Image/Palette` overlay art. `None`
