@@ -21,10 +21,11 @@ const COUNTRIES: [LaunchCountry; 7] = [
 const USAGE: &str = "\
 Usage: vera20k-play [--ra2-dir DIR] [--map NAME_OR_PATH] [--script FILE]
                     [--opponents 0..7] [--difficulty easy|normal|hard]
-                    [--seed NUMBER] [--max-ticks NUMBER]
+                    [--seed NUMBER] [--max-ticks NUMBER] [--spectate]
 
 Play a headless skirmish over JSON Lines. See src/play_cli/README.md.
 Defaults: Dustbowl.mmx, one normal opponent, seed 0, standard input.
+--spectate watches two or more opponents play each other.
 Retail files: --ra2-dir, RA2_DIR, or [paths] ra2_dir in config.toml.
 ";
 
@@ -36,6 +37,7 @@ struct Args {
     seed: u32,
     script: Option<PathBuf>,
     max_ticks: Option<u64>,
+    spectate: bool,
 }
 
 fn main() -> ExitCode {
@@ -63,6 +65,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         seed: 0,
         script: None,
         max_ticks: None,
+        spectate: false,
     };
     let mut args = args.iter();
     while let Some(flag) = args.next() {
@@ -72,6 +75,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         };
         match flag.as_str() {
             "--ra2-dir" => options.retail_dir = Some(next_value()?.into()),
+            "--spectate" => options.spectate = true,
             "--map" => options.map = next_value()?.clone(),
             "--script" => options.script = Some(next_value()?.into()),
             "--opponents" => {
@@ -147,6 +151,7 @@ fn run(args: Args) -> Result<bool, String> {
             .map(|&country| (country, args.difficulty))
             .collect(),
         max_ticks: args.max_ticks,
+        spectate: args.spectate,
     })?;
     let stdout = io::stdout();
     let mut output = stdout.lock();

@@ -96,7 +96,7 @@ use crate::sim::world::house_type_is_civilian;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::local_player_defeated;
-use crate::sim::world::network_ai_alone;
+use crate::sim::world::only_ai_play;
 use crate::sim::world::open_alliance_walks;
 use crate::sim::world::release_alliance_sight;
 use crate::sim::world::{FrameEffects, ParanoidMaps, Simulation};
@@ -797,10 +797,10 @@ pub(crate) fn computer_paranoid(
         return;
     }
     // VERA: in a match only AI play there is no human for the computers
-    // to turn on together (`Simulation::network_ai_alone`); Can_Ally
+    // to turn on together (`Simulation::only_ai_play`); Can_Ally
     // refuses only an alliance that leaves no enemy, so two of three
     // left would gang up on the third.
-    if network_ai_alone(session, &*houses) {
+    if only_ai_play(session, &*houses) {
         return;
     }
     // Each bracket's walks visit only the maps that may change.

@@ -102,6 +102,41 @@ fn client_campaign_uses_human_difficulty_and_not_catalog_index() {
     );
 }
 
+/// A single-player launch whose one human watches, as the Skirmish page's
+/// Observer: two AI or more play each other, and the spectator takes the
+/// observer's colour and no start. One AI alone is no match to watch.
+#[test]
+fn a_lone_spectator_watches_two_ai_offline() {
+    let watching = SKIRMISH
+        .replace("[SpawnLocations]\nMulti1=3\n", "[SpawnLocations]\n")
+        .replace(
+            "[Multi1_Alliances]\nHouseAllyOne=1\n[Multi2_Alliances]\nHouseAllyOne=0\n",
+            "",
+        )
+        + "[IsSpectator]\nMulti1=yes\n";
+    let request = SpawnRequest::parse(&watching).unwrap();
+    let SpawnGame::Skirmish(session) = request.game else {
+        panic!("expected an offline skirmish")
+    };
+    assert!(session.local_player().is_observer());
+    assert_eq!(
+        session.local_slot().color_index,
+        crate::rules::skirmish_colors::OBSERVER_PRIORITY
+    );
+    assert_eq!(
+        session.local_slot().start_position,
+        LaunchStartPosition::Auto
+    );
+    assert_eq!(session.opponents.len(), 2);
+    let lone_ai = watching
+        .replace("AIPlayers=2", "AIPlayers=1")
+        .replace("Multi3=2\n", "")
+        .replace("Multi3=9\n", "")
+        .replace("Multi3=5\n", "");
+    let error = SpawnRequest::parse(&lone_ai).unwrap_err().to_string();
+    assert!(error.contains("at least two AI players"), "{error}");
+}
+
 /// `[MPColors] Color=` carries the client's colour index: YR's eight
 /// priorities and VERA's extra lobby colours 9..30, or a `[Colors]` entry
 /// when a Phobos build admits SkirmishUnlimitedColors. Priority 8 is the

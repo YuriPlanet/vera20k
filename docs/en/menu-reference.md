@@ -34,6 +34,7 @@ Launch
     │   ├─ Skirmish setup
     │   │   ├─ Player name【[MultiPlayer] Handle】
     │   │   ├─ Each row (8 shown, up to 120 slots): Side, Color, Start, Team; computer rows add AI (None/Easy/Normal/Hard)
+    │   │   │     The player's own Side list ends with Observer (VERA): watch two or more computer players play each other
     │   │   ├─ Sliders: Game Speed (incl. 90 ticks/s and Unlimited), Credits (5000–10000, plus 30000 and 100000), Unit Count
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】

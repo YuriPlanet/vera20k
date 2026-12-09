@@ -672,7 +672,7 @@ pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
 pub(crate) use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
-pub(crate) use house_defeat::network_ai_alone;
+pub(crate) use house_defeat::only_ai_play;
 pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;

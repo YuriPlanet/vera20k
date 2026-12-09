@@ -53,7 +53,9 @@ lacks the field and would start the game for `--generate-map`, so check it first
 houses, with starts and teams 0 to 29. A build that lacks the field seats 30 in every launch.
 `"shared_starts": true` says the build reads [shared starts](#shared-starts); a build without it
 lacks the field and refuses a shared start. `"cooperative_shared_starts": true` says it reads them
-in Cooperative too; a build without that field refuses one there.
+in Cooperative too; a build without that field refuses one there. `"single_player_spectators": true`
+says it starts a single-player launch whose one human [watches](#spectators); a build without it
+refuses one.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
 one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
@@ -194,6 +196,38 @@ first, and for Cooperative its `cooperative_shared_starts`. A [room file](#onlin
 everyone as its room does instead: there the person on the room's lowest row leads a shared
 start, with the country, colour and team the room gives them, and a computer player may stand on
 a start a person holds.
+
+## Spectators
+
+`[IsSpectator] MultiN=yes` has human `MultiN` watch: it takes no country, colour, start or team,
+so its `[SpawnLocations]` entry is left out and it is in no `[MultiN_Alliances]`. A multiplayer
+launch admits spectators beside the players, and watching two or more AI play as everyone in a VERA
+room may ([Networking](Networking.md)). A single-player launch (`PlayerCount=1`, no `[Relay]`) admits
+one too, as Skirmish's Observer does: its one human watches while two or more AI play
+(`AIPlayers=2` or more, not all on one team), and the game takes the observer's colour for it.
+The match runs until one AI, or one team of them, is left. The spectator sees no verdict, but its
+`spawn_result.json` reports its observer House's `lost`, and it names no winner. A build from
+before this refuses a single-player spectator, and says so: check the probe's
+`single_player_spectators` first.
+
+```ini
+[Settings]
+Name=Watcher
+Scenario=spawnmap.ini
+PlayerCount=1
+AIPlayers=2
+[IsSpectator]
+Multi1=yes
+[HouseHandicaps]
+Multi2=0
+Multi3=0
+[HouseCountries]
+Multi2=0
+Multi3=8
+[HouseColors]
+Multi2=0
+Multi3=1
+```
 
 ## Random maps
 

@@ -624,6 +624,11 @@ fn handle(
                 });
                 if let (Some(combo), Some(item)) = (combo, item) {
                     apply_combo_selection(state, combo, item);
+                    // VERA: playing again after Observer gives the map's
+                    // extra computer row back to its starts.
+                    if combo == SkirmishComboId::Side(0) {
+                        super::state::fit_rows_to_selected_map(state, maps);
+                    }
                 }
             }
             // A pointer-driven change clicks (`0x0061E6DD`); the dialog has no

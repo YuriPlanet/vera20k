@@ -89,6 +89,10 @@ pub(crate) fn combo_item_label(
         SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)) => {
             country_label(rules, strings.table(), country)
         }
+        // The network rooms' own word (`shell_network_setup::view`).
+        SkirmishComboItem::Country(SkirmishCountryChoice::Observer) => {
+            strings.label("GUI:Observer", "Observer")
+        }
         SkirmishComboItem::ColorSentinel(_) => {
             // The source-line immediate `0x20A` is not a string id; the
             // adjacent load supplies `GUI:RandomAsSymbols` to the color combo.
@@ -376,6 +380,8 @@ fn label_items(
         .flat_map(|menu| crate::ui::skirmish_shell::combo_items(shell, maps, menu));
     ai.into_iter()
         .chain(shell.country_catalog.items().iter().copied())
+        // VERA: the player's own list ends with Observer.
+        .chain([SkirmishComboItem::Country(SkirmishCountryChoice::Observer)])
         .chain([SkirmishComboItem::ColorSentinel(-2)])
         .chain(starts)
         .chain(teams)

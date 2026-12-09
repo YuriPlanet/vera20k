@@ -39,9 +39,9 @@ pub use choose_map::{
 pub use player_name::CountryMenuCatalog;
 pub use player_name::{
     PLAYER_NAME_DEFAULT, PLAYER_NAME_EDIT_LIMIT_BYTES, SkirmishShellDialog, SkirmishShellState,
-    accept_selected_map, initialize_rows_for_selected_map, player_name_from_profile,
-    player_row_visible, repair_teams_for_selected_mode, selected_player_rows,
-    skirmish_session_options,
+    accept_selected_map, fit_rows_to_selected_map, initialize_rows_for_selected_map,
+    player_name_from_profile, player_row_visible, repair_teams_for_selected_mode,
+    selected_player_rows, skirmish_session_options,
 };
 pub use random_map_extras::{
     EXTRAS_ROWS, ExtrasAction, ExtrasOutcome, ExtrasRow, ExtrasValue, extras_page_count,
@@ -114,6 +114,10 @@ pub enum SkirmishComboId {
 pub enum SkirmishCountryChoice {
     Random,
     Country(LaunchCountry),
+    /// VERA: the player's own row only. The player watches two or more
+    /// computer players play each other, as a network room's spectator
+    /// does; gamemd's Skirmish page has no observer.
+    Observer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
