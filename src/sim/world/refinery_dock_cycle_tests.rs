@@ -27,7 +27,7 @@ struct Sample {
 
 fn sample(s: &Scene, id: u64) -> Sample {
     let miner = s.sim.substrate.entities.get(id).unwrap();
-    let state = miner.miner().unwrap();
+    let state = s.sim.miner_of(miner).unwrap();
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
         mission: miner.mission.current(),

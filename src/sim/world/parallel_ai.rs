@@ -103,6 +103,7 @@ pub(super) struct PreMoveView<'a> {
     pub(super) hidden_occupation: &'a HiddenOccupationGrid,
     pub(super) entities: &'a EntityStore,
     pub(super) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
+    pub(super) miners: &'a crate::sim::miner::MinerStore,
     pub(super) bombs: &'a BombList,
     pub(super) voxel_anims: &'a VoxelAnimStore,
     pub(super) interner: &'a StringInterner,
@@ -231,13 +232,12 @@ pub(super) fn compute_pre_move_batch_with_slots(
     let approach_oracle_active = false;
     let frame = view.session.binary_frame();
     let firestorm_possible = view.rules.ares() && view.ares_firestorm.any_active();
-    let radiation_possible =
-        crate::sim::combat::world_receiver::foot_radiation_globally_possible(
-            view.receiver_fixture,
-            view.radiation,
-            frame,
-            view.rules,
-        );
+    let radiation_possible = crate::sim::combat::world_receiver::foot_radiation_globally_possible(
+        view.receiver_fixture,
+        view.radiation,
+        frame,
+        view.rules,
+    );
     let house_heal_due_frame = super::techno_ai::house_heal_frame(frame, view.rules);
     crate::sim::parallel::map_indices_with_worker_init(
         logic_ids.len(),
@@ -376,6 +376,7 @@ fn compute_pre_move_one(
                             check_quiet(
                                 view.entities,
                                 view.slave_managers,
+                                view.miners,
                                 view.bombs,
                                 view.interner,
                                 view.houses,
@@ -480,6 +481,7 @@ fn compute_pre_move_one(
         check_quiet(
             view.entities,
             view.slave_managers,
+            view.miners,
             view.bombs,
             view.interner,
             view.houses,
@@ -685,13 +687,15 @@ fn compute_pre_move_one(
     // The handler's, the scan's and the recover's writes clear the quiet
     // mark, so the Process that follows reads the body frame counter as a
     // loud object's does.
-    let body_frame_before_process =
-        if entered_quiet && matches!(due_handler, SteadyHandler::None) && !passive_scan && !recovers
-        {
-            None
-        } else {
-            Some(view.entities.body_frame_counter_at(slot).get())
-        };
+    let body_frame_before_process = if entered_quiet
+        && matches!(due_handler, SteadyHandler::None)
+        && !passive_scan
+        && !recovers
+    {
+        None
+    } else {
+        Some(view.entities.body_frame_counter_at(slot).get())
+    };
     let gattling = view.check_gattling_sound
         && cached_object
             .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
@@ -1057,8 +1061,7 @@ pub(super) fn try_commit_pure_steady_foot(
             body_frame_before_process,
         });
     };
-    let draws_rng =
-        scan.is_some() || matches!(due_handler, SteadyHandler::Cadence { .. });
+    let draws_rng = scan.is_some() || matches!(due_handler, SteadyHandler::Cadence { .. });
     if draws_rng {
         enter_turn_stream(scenario_rng, turn_streams, stable_id);
     }
@@ -1130,6 +1133,7 @@ mod tests {
             hidden_occupation: &sim.substrate.hidden_occupation,
             entities: &sim.substrate.entities,
             slave_managers: &sim.substrate.slave_managers,
+            miners: &sim.substrate.miners,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -1829,7 +1833,9 @@ mod tests {
             sim.substrate.entities.owner_of(bld_sleeper).unwrap(),
         );
         sim.substrate.entities.sleep_until(sleeper, wake_at, 0);
-        sim.substrate.entities.sleep_until(clean_sleeper, wake_at, 0);
+        sim.substrate
+            .entities
+            .sleep_until(clean_sleeper, wake_at, 0);
         sim.substrate
             .entities
             .sleep_until(bld_sleeper, wake_at, bld_note);
@@ -2455,7 +2461,11 @@ mod tests {
                     .substrate
                     .entities
                     .get_in_hot_slot(fwall)
-                    .is_some_and(|(slot, _)| sim_sleep.substrate.entities.sleeps_until_at(slot).is_none()),
+                    .is_some_and(|(slot, _)| sim_sleep
+                        .substrate
+                        .entities
+                        .sleeps_until_at(slot)
+                        .is_none()),
                 "Ares Firestorm.Wall building must not sleep"
             );
             assert!(
@@ -2463,7 +2473,11 @@ mod tests {
                     .substrate
                     .entities
                     .get_in_hot_slot(shld)
-                    .is_some_and(|(slot, _)| sim_sleep.substrate.entities.sleeps_until_at(slot).is_none()),
+                    .is_some_and(|(slot, _)| sim_sleep
+                        .substrate
+                        .entities
+                        .sleeps_until_at(slot)
+                        .is_none()),
                 "Phobos shielded building must not sleep"
             );
         }
@@ -2485,18 +2499,20 @@ mod tests {
             .hierarchy_generation();
         // Exercise `NavigationCaches::rebuild_zones_full`'s non-user-load branch
         // directly (the same path used mid-pass on ice/overlay/firestorm changes).
-        assert!(crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation_full(
-            sim.playfield_bounds(),
-            &sim.substrate.entities,
-            &sim.interner,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &mut sim.map.structure_navigation_cells,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.bridge_state.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &rules,
-        ));
+        assert!(
+            crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation_full(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.map.zone_grid,
+                &mut sim.map.path_grid,
+                &mut sim.map.structure_navigation_cells,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.bridge_state.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &rules,
+            )
+        );
         let gen_after = sim
             .map
             .zone_grid
@@ -2620,7 +2636,10 @@ mod tests {
         let watcher_id = sim
             .spawn_object("MTNK", "Americans", 8, 6, 0, &rules)
             .expect("spawn watcher");
-        assert!(target_id < watcher_id, "target runs before watcher in Logic order");
+        assert!(
+            target_id < watcher_id,
+            "target runs before watcher in Logic order"
+        );
         sim.substrate
             .entities
             .get_mut(watcher_id)
@@ -2632,9 +2651,7 @@ mod tests {
         // Debit estimated health before marking steady so the target's pure
         // commit exercises `apply_estimated_health_recover_at_slot` as well as
         // `count_visit_and_tick_stage_at_slot`.
-        sim.substrate
-            .entities
-            .debit_estimated_health(target_id, 10);
+        sim.substrate.entities.debit_estimated_health(target_id, 10);
         sim.substrate.entities.publish_resting_marks_at_slot(
             target_slot,
             target_id,

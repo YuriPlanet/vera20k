@@ -332,7 +332,7 @@ fn evaluate_ready(
                     .ok_or(ReadyUnavailable::WorldLookup)?;
                 let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
                 let position = ReadyLeptonPoint::new(x, y);
-                let unload_active = entity.miner().is_some_and(|miner| miner.unload_active());
+                let unload_active = entity.unload_active();
                 unit_ready_to_commence(UnitReadyView {
                     mission,
                     leaf,

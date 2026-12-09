@@ -2097,7 +2097,7 @@ fn run_away_unlatch(
     rules: &RuleSet,
 ) -> bool {
     let latched_harvester = substrate.entities.get(unit).is_some_and(|entity| {
-        entity.miner().is_some_and(|miner| miner.unload_active())
+        entity.unload_active()
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.harvester || object.weeder)

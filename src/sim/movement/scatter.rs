@@ -432,7 +432,8 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.terrain_objects,
@@ -589,7 +590,7 @@ pub(super) fn unit_scatter_from(
     if !unit_scatter_admitted(interner, unit, flags, rules, session.binary_frame())
         || crate::sim::mission::control::current_control(rules, &unit.mission)
             .is_some_and(|entry| entry.paralyzed)
-        || unit.miner().is_some_and(|miner| miner.unload_active())
+        || unit.unload_active()
         || (unit.navigation.nav_com().is_some() && turret_latched)
     {
         return Ok(());

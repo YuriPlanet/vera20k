@@ -3680,12 +3680,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              carry-over restores that word separately from the incoming restart record",
         ),
         (
-            "sim/snapshot.rs",
-            "set_sw_sidebar_expanded",
-            "the save boundary copies the app-owned Phobos SWSidebar_Enable into its \
-             neutral presentation envelope; this does not mutate live simulation state",
-        ),
-        (
             "sim/snapshot/scenario_resources.rs",
             "set_elapsed_buckets",
             "ScenarioSave stops +0x614 into the +0x61C accumulator (0x00689360..0x0068936F) \

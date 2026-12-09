@@ -287,7 +287,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 + i64::from(sim.houses[&owner].economy().spent_credits());
             let carrying_before = recovered
                 .and_then(|id| sim.entities().get(id))
-                .and_then(|entity| entity.miner())
+                .and_then(|entity| sim.miner_of(entity))
                 .is_some_and(|miner| !miner.cargo().is_empty());
             scene
                 .runtime
@@ -346,7 +346,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 recovered = recovered.or_else(|| live.first().copied());
                 if let Some(miner) = recovered
                     .and_then(|id| sim.entities().get(id))
-                    .and_then(|entity| entity.miner())
+                    .and_then(|entity| sim.miner_of(entity))
                 {
                     recovered_harvested |= miner.harvesting() && !miner.cargo().is_empty();
                     recovered_unloaded |= miner.unload_active();

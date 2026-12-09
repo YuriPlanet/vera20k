@@ -173,8 +173,8 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         LocomotorKind::Hover
     );
     assert_eq!(actor.body_facing.rot_per_frame(), 8 << 8);
-    assert!(!actor.is_harvester());
-    let storage = actor.miner().unwrap();
+    assert!(!actor.is_harvester(sim.miner_of(actor)));
+    let storage = sim.miner_of(actor).unwrap();
     assert_eq!(storage.capacity_bales(), 2);
     assert_eq!(
         storage.cargo(),
@@ -445,13 +445,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .unwrap()
         .sim;
     assert_eq!(
-        restored
-            .entities()
-            .get(members[0])
-            .unwrap()
-            .miner()
-            .unwrap()
-            .cargo(),
+        restored.miner(members[0]).unwrap().cargo(),
         cargo.as_slice()
     );
     assert_eq!(

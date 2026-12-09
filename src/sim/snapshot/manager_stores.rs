@@ -81,19 +81,20 @@ impl ManagerStores {
             // them off the entity wire slot into the compatibility map.
             bombs: sim.bombs.records().clone(),
             // Live records stay; an old layout's decoded slots add to them.
+            miners: sim.substrate.miners.records().clone(),
             slave_managers: sim.substrate.slave_managers.records().clone(),
             ..Self::default()
         };
         stores
             .bombs
             .extend(crate::sim::game_entity::take_legacy_bombs());
-        stores.slave_managers.extend(
-            crate::sim::game_entity::take_legacy_slave_managers(),
-        );
+        stores
+            .miners
+            .extend(crate::sim::game_entity::take_legacy_miners());
+        stores
+            .slave_managers
+            .extend(crate::sim::game_entity::take_legacy_slave_managers());
         for (id, entity) in sim.substrate.entities.iter_sorted() {
-            if let Some(record) = entity.miner() {
-                stores.miners.insert(id, record.clone());
-            }
             if let Some(record) = entity.capture_manager() {
                 stores.capture_managers.insert(id, record.clone());
             }
@@ -113,8 +114,7 @@ impl ManagerStores {
     pub(super) fn install(&self, sim: &mut Simulation) {
         let ids: BTreeSet<u64> = sim.substrate.entities.keys_sorted().into_iter().collect();
         sim.substrate
-            .miners
-            .replace_records(only_entities(self.miners.clone(), &ids));
+            .restore_miners(only_entities(self.miners.clone(), &ids));
         sim.substrate
             .capture_managers
             .replace_records(only_entities(self.capture_managers.clone(), &ids));
@@ -131,7 +131,7 @@ impl ManagerStores {
             .replace_records(only_entities(self.bombs.clone(), &ids));
     }
 
-    /// Replace the five entity caches with the authoritative table records.
+    /// Replace the entity caches with the authoritative table records.
     pub(super) fn mirror_caches(sim: &mut Simulation) {
         sim.substrate.mirror_manager_caches();
     }

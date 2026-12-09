@@ -59,10 +59,11 @@ pub fn mission_harvest(
             crate::sim::mission::MissionType::Harvest,
         )));
     }
-    if !entity.is_harvester() {
+    if !entity.is_harvester(sim.miner(id)) {
         return Ok(Some(450));
     }
-    let Some(mut snap) = build_miner_snapshot(&sim.substrate.entities, id) else {
+    let Some(mut snap) = build_miner_snapshot(&sim.substrate.entities, &sim.substrate.miners, id)
+    else {
         return Ok(None);
     };
     let result = harvest_mission_step(sim, rules, overlay_registry, &mut snap, frame_effects);

@@ -137,9 +137,7 @@ pub(crate) fn begin_track_end_continuation(
         return Ok(false);
     }
     // 4B05B4..4B05CA: a Unit's +6D1 unload-active latch.
-    if entity.category() == EntityCategory::Unit
-        && entity.miner().is_some_and(|miner| miner.unload_active())
-    {
+    if entity.category() == EntityCategory::Unit && entity.unload_active() {
         return Ok(false);
     }
     if family == TrackFamily::Drive {

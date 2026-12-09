@@ -776,6 +776,7 @@ impl Simulation {
             if rules.ares()
                 && let Some(blast) = ares_unit_tiberium_explosive(
                     &self.substrate.entities,
+                    &self.substrate.miners,
                     &mut self.interner,
                     &self.session,
                     &self.map,

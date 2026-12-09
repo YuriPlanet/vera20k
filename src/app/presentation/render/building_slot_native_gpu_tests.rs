@@ -146,6 +146,7 @@ impl SlotGpu {
                 &gpu.queue,
                 &batch,
                 sim.entities(),
+                false,
                 &assets,
                 &theater.unit_palette,
                 theater.extension,

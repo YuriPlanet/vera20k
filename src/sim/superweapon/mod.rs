@@ -1896,6 +1896,7 @@ pub fn superweapon_views_for_owner(
     };
     let current_frame = sim.session.binary_frame() as i32;
     let ares = rules.ares_form();
+    let extension = ares || rules.phobos();
     let mut views = Vec::new();
     for inst in weapons.values() {
         if !inst.is_active {
@@ -1919,11 +1920,12 @@ pub fn superweapon_views_for_owner(
             inst.can_fire(sw_type)
         };
         // The wallet, the target constraints and the select hook's refusal
-        // are Ares': without it a cameo is never darkened or refused for
-        // them.
+        // belong to the extension that reads them: Ares, or Phobos's own
+        // copies when Ares is absent. Without either a cameo is never
+        // darkened or refused for them.
         let can_afford =
-            !ares || money::can_afford(&sim.houses, *owner, financial_type(rules, sw_type));
-        let constraints_blocked = ares
+            !extension || money::can_afford(&sim.houses, *owner, financial_type(rules, sw_type));
+        let constraints_blocked = extension
             && rules
                 .super_weapon_metadata(type_id_str)
                 .is_some_and(|metadata| {

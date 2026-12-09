@@ -201,6 +201,14 @@ how often each object took the Range, Rate of Fire, HP and Healing crates. A
 `0xECEBF24E` save converts with the option off and no counts, as those games
 played.
 
+Layout `0xB868EF26` combines the Phobos AttachEffect list with the Extra
+Upgrade Crates writer. Layout `0xE0D664DC` adds the Phobos superweapon
+sidebar's collapsed flag (`SavedSidebarOrder::sw_sidebar_expanded`). A
+`0xB868EF26` save, or any older layout that stored a sidebar order, converts
+with the column expanded; the converter inserts the missing flag instead of
+guessing a collapsed state. A save without a retained sidebar order keeps
+starting a new scenario's column expanded.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

@@ -1092,7 +1092,7 @@ impl MatchScenario {
                             && entity.is_alive()
                             && !entity.in_limbo()
                             && entity.category() != EntityCategory::Structure
-                            && !entity.is_harvester()
+                            && sim.miner_of(entity).is_none()
                             && Some(entity.type_ref()) != slave
                             && !house.known.contains(&entity.stable_id())
                             && selectable(entity.type_ref())

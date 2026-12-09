@@ -169,7 +169,7 @@ pub(crate) fn dispatch_foot_mission(
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(crate::sim::game_entity::GameEntity::is_harvester);
+                .is_some_and(|entity| entity.is_harvester(sim.miner(id)));
         // `FootClass::Mission_Move @ 0x004D4200` keeps its cadence while the
         // NavCom is set (`0x004D4203`) or the locomotor's `Is_Moving` holds
         // (`0x004D422A`); the order itself is not an input.
@@ -1075,6 +1075,7 @@ pub(crate) fn dispatch_foot_mission(
             } else if harvester_guard_override_requeues_harvest(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -2962,6 +2963,7 @@ fn area_guard_post_off_building(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -3007,7 +3009,7 @@ fn area_guard_post_off_building(
         || houses
             .get(&owner)
             .is_some_and(|house| house.commander_controls_units(rules))
-        || (entity.category() == EntityCategory::Unit && entity.is_harvester())
+        || (entity.category() == EntityCategory::Unit && entity.is_harvester(miners.get(id)))
     {
         return;
     }
@@ -3106,6 +3108,7 @@ fn area_guard_scan_point(
 /// leash drops are not foreseen; those objects scan live, if at all.
 pub(super) fn foot_area_guard_scan_ahead(
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -3119,7 +3122,7 @@ pub(super) fn foot_area_guard_scan_ahead(
     if entity.mission.current().known() != Some(MissionType::AreaGuard)
         || entity.attack_target.target().is_some()
         || entity.infantry_deploy_doing()
-        || entity.is_harvester()
+        || entity.is_harvester(miners.get(id))
         || !foot_mission_handler_due(entities, id, session.binary_frame())
     {
         return None;
@@ -3233,6 +3236,7 @@ pub(super) fn evaluate_foot_area_guard(
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
         &mut sim.substrate.entities,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -3246,12 +3250,9 @@ pub(super) fn evaluate_foot_area_guard(
         rules,
         id,
     );
-    if sim
-        .substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Unit && entity.is_harvester())
-    {
+    if sim.substrate.entities.get(id).is_some_and(|entity| {
+        entity.category() == EntityCategory::Unit && entity.is_harvester(sim.miner(id))
+    }) {
         // Foot4D6D34..4D6D68: Queue(Harvest,0), unconditional Commence,
         // then Scenario RandomRanged(1,10)+1. Commence is deliberately not
         // gated by ReadyToCommence; the shared dispatcher writes this delay
@@ -3883,6 +3884,7 @@ fn hover_attack_reanchor(
 fn harvester_guard_override_requeues_harvest(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -3893,7 +3895,7 @@ fn harvester_guard_override_requeues_harvest(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    let Some(miner) = entity.miner() else {
+    let Some(miner) = miners.get(id) else {
         return false;
     };
     let Some(unit_type) = interner.object_type(entity.type_ref(), rules) else {

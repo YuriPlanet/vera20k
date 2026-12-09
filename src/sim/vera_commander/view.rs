@@ -435,7 +435,7 @@ impl View {
             own.push(Own {
                 id: entity.stable_id(),
                 type_id: entity.type_ref(),
-                kind: if entity.is_harvester() {
+                kind: if entity.is_harvester(sim.miner(entity.stable_id())) {
                     Kind::Harvester
                 } else if multi_tactics && profile.spy {
                     Kind::Other
@@ -566,13 +566,7 @@ impl View {
             let known = in_sight || (landmark && explored_landmark_possible);
             if !known
                 || !crate::sim::world::object_visible_on_known_cell(
-                    interner,
-                    session,
-                    fog,
-                    alliances,
-                    entity,
-                    rules,
-                    owner,
+                    interner, session, fog, alliances, entity, rules, owner,
                 )
                 || entity.is_disguised_to(owner, Some(fog), Some(alliances), interner)
             {

@@ -1642,7 +1642,6 @@ impl RuleSet {
                 })
             })
             .collect();
-        #[cfg(feature = "phobos")]
         let sw_sidebar = crate::rules::phobos_sw_sidebar::SuperWeaponSidebarGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
         let selection_flash =
@@ -1656,7 +1655,6 @@ impl RuleSet {
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
         let phobos_airburst = crate::rules::phobos_airburst::PhobosAirburstGlobals::from_ini(ini);
-        #[cfg(feature = "phobos")]
         let side_sw_sidebar_art: Vec<
             crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt,
         > = country_side_registry
@@ -1664,7 +1662,13 @@ impl RuleSet {
             .iter()
             .map(|name| {
                 ini.section(name)
-                    .map(crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt::from_section)
+                    .map(|section| {
+                        crate::rules::phobos_switch::phobos_read(|| {
+                            crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt::from_section(
+                                section,
+                            )
+                        })
+                    })
                     .unwrap_or_default()
             })
             .collect();
@@ -2049,7 +2053,6 @@ impl RuleSet {
             ),
             #[cfg(feature = "phobos")]
             side_gdi_positions,
-            #[cfg(feature = "phobos")]
             sw_sidebar,
             #[cfg(feature = "phobos")]
             selection_flash,
@@ -2059,7 +2062,6 @@ impl RuleSet {
             power_plant_enhancer,
             #[cfg(feature = "phobos")]
             phobos_airburst,
-            #[cfg(feature = "phobos")]
             side_sw_sidebar_art,
             side_extensions: country_side_registry.side_extensions,
             side_indices: country_side_registry.side_indices,

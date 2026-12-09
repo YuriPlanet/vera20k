@@ -355,16 +355,17 @@ pub struct GameEntity {
     pub(crate) on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     /// Infantry sprite animation state (sequence + frame + timing).
     pub animation: Option<Animation>,
-    /// The harvester's hold, unload and harvest latches: the derived read
-    /// cache of the record `sim::miner::MinerStore` owns. Construction seeds
-    /// it for a harvester type; the owner keeps it in step. A current save
-    /// omits it, and an old save's value moves into the store on conversion.
+    /// The harvester's hold, unload and harvest latches belong to
+    /// `sim::miner::MinerStore`; this zero-sized slot reads an old save's
+    /// value into the store on conversion.
     #[serde(
+        rename = "miner",
         default,
-        skip_serializing_if = "legacy_manager_cache::absent",
-        deserialize_with = "legacy_manager_cache::deserialize"
+        skip_serializing_if = "legacy_miner_wire::absent",
+        serialize_with = "legacy_miner_wire::serialize",
+        deserialize_with = "legacy_miner_wire::deserialize"
     )]
-    miner: Option<Box<Miner>>,
+    legacy_miner_wire: legacy_miner_wire::Slot,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
     /// `ObjectSubstrate::slave_managers` owns every record; this zero-sized
     /// slot exists only to read an old save's value into the store.
@@ -1004,6 +1005,12 @@ pub struct Seldom {
     /// [`CrushImmunity`]: crate::sim::deploy::CrushImmunity
     #[serde(default)]
     pub(crate) native_crush_immunity: crate::sim::deploy::CrushImmunity,
+    /// Unit `+0x6D1`, the unload latch `miner::refinery_dock` sets while the
+    /// harvester unloads. [`Miner`](crate::sim::miner::Miner) owns the record
+    /// and the snapshot/hash bit; this is the Unit byte the no-store readers
+    /// consult, written together with the record.
+    #[serde(skip)]
+    pub(crate) unload_active: crate::sim::miner::UnloadLatch,
     /// The image a harvester shows while it unloads, an [`UnloadImage`] that
     /// `miner::refinery_dock` owns.
     ///
@@ -1308,6 +1315,17 @@ pub(crate) fn take_legacy_slave_managers()
 pub(crate) fn clear_legacy_slave_manager_decode() {
     legacy_slave_wire::clear_decoded();
     legacy_slave_wire::clear_seeded();
+}
+
+/// Old layout miner records decoded off the entity records, keyed by owner.
+pub(crate) fn take_legacy_miners() -> std::collections::BTreeMap<u64, crate::sim::miner::Miner> {
+    legacy_miner_wire::take_decoded()
+}
+
+/// Clear any old-layout miner records before a new snapshot decode.
+pub(crate) fn clear_legacy_miner_decode() {
+    legacy_miner_wire::clear_decoded();
+    legacy_miner_wire::clear_seeded();
 }
 
 impl GameEntity {
@@ -2306,34 +2324,11 @@ impl GameEntity {
             .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
     }
 
-    /// The entity's derived copy of its harvester record. `sim::miner::store`
-    /// owns the authoritative `MinerStore`; this box is its read/save cache and
-    /// is only written by that owner (or seeded before storage by construction).
-    pub fn miner(&self) -> Option<&Miner> {
-        self.miner.as_deref()
-    }
-
-    /// The cache the owning `MinerStore` mirrors into; a miner holds no object
-    /// id, so this does not touch the pointer-expiry note.
-    pub(crate) fn miner_mut(&mut self) -> Option<&mut Miner> {
-        self.miner.as_deref_mut()
-    }
-
-    /// Seed the cache for an object that is not stored yet. The owner adopts it
-    /// through `ObjectSubstrate::import_miner_cache` once it is.
-    pub(crate) fn install_miner(&mut self, miner: Box<Miner>) {
-        let _ = self.note_names();
-        self.miner = Some(miner);
-    }
-
+    /// Fixtures install an old-layout miner into the compatibility map the
+    /// historical writer emits; the live world never calls this.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_miner_for_test(&mut self, miner: Box<Miner>) {
-        self.install_miner(miner);
-    }
-
-    pub(crate) fn clear_miner(&mut self) {
-        let _ = self.note_names();
-        self.miner = None;
+    pub(crate) fn seed_legacy_miner_for_test(&self, miner: crate::sim::miner::Miner) {
+        legacy_miner_wire::seed(self.stable_id, miner);
     }
 
     /// A VXL/HVA model (true) or an SHP sprite.
@@ -2593,8 +2588,17 @@ impl GameEntity {
     /// zeroed handler state every mission transition writes) — the only
     /// writers are the FSM commit and the zeroing transitions, so anything
     /// else is a logic error surfaced by the dispatch-time debug assert.
-    pub fn miner_state(&self) -> Option<crate::sim::miner::MinerState> {
-        self.miner.as_ref().map(|_| {
+    /// Unit `+0x6D1`: the unload latch, kept in step with the `Miner` record's
+    /// snapshot/hash bit by [`MinerStore`](crate::sim::miner::MinerStore) writes.
+    pub fn unload_active(&self) -> bool {
+        self.seldom.unload_active.is_active()
+    }
+
+    pub fn miner_state(
+        &self,
+        miner: Option<&crate::sim::miner::Miner>,
+    ) -> Option<crate::sim::miner::MinerState> {
+        miner.map(|_| {
             crate::sim::miner::MinerState::from_cursor(self.mission.handler_state())
                 .unwrap_or(crate::sim::miner::MinerState::SearchOre)
         })
@@ -2604,8 +2608,8 @@ impl GameEntity {
     /// the harvest and refinery dock missions. The Slave Miner carries a Miner
     /// component only as an order marker (`sim::slave_manager`), so it is not
     /// one.
-    pub fn is_harvester(&self) -> bool {
-        self.miner.as_ref().is_some_and(|miner| {
+    pub fn is_harvester(&self, miner: Option<&crate::sim::miner::Miner>) -> bool {
+        miner.is_some_and(|miner| {
             matches!(
                 miner.kind(),
                 crate::sim::miner::MinerKind::War | crate::sim::miner::MinerKind::Chrono
@@ -2712,7 +2716,7 @@ impl GameEntity {
             damage_fires: Default::default(),
             on_bridge: Default::default(),
             animation: None,
-            miner: None,
+            legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: None,
             stealth_ability: StealthAbility::default(),
@@ -2820,6 +2824,7 @@ impl GameEntity {
                 ),
                 crushable_facts: Default::default(),
                 native_crush_immunity: Default::default(),
+                unload_active: crate::sim::miner::UnloadLatch::default(),
                 display_type_override: Default::default(),
                 capture_infantry_type_index: crate::sim::world::CapturedInfantryType::constructed(),
                 idle_wander: Default::default(),
@@ -3751,6 +3756,7 @@ impl GameEntity {
 /// Decoding sets the entity id from the preceding `stable_id`, so the
 /// zero-sized wire slot can hand the record to the snapshot's store owner.
 mod legacy_bomb_wire;
+mod legacy_miner_wire;
 mod legacy_slave_wire;
 
 /// The five manager records that still have an entity read/save cache
