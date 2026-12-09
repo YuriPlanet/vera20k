@@ -731,7 +731,10 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
     read_wol_settings(&mut state.frontend, &state.settings);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let lobby_music = state.frontend.wol_preferences.lobby_music != 0;
-    let saved_shuffle = state.audio.enter_wol_lobby_music(lobby_music, now_ms);
+    let saved_shuffle =
+        state
+            .audio
+            .reenter_wol_lobby_music(state.process_assets.manager(), lobby_music, now_ms);
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.saved_shuffle = saved_shuffle;
     }
