@@ -998,7 +998,8 @@ pub struct ScenarioLoadInputs {
 /// nothing here feeds back into it.
 pub struct PresentationLoadAssets {
     pub tile_atlas: Option<TileAtlas>,
-    /// BUILDNGZ.SHA z-shape every building body writes its depth through.
+    /// BUILDNGZ z-shape (`.SHA`, or `.SHP` in RA2 Mode) every building body
+    /// writes its depth through.
     /// `None` falls back to the neutral z-shape (flat building depth).
     pub building_zshape: Option<crate::render::building_zshape::BuildingZShape>,
     pub unit_atlas: Option<UnitAtlas>,
