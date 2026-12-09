@@ -131,11 +131,12 @@ const server = createServer((request, response) => {
   if (bots) {
     const folder = join(out, `p${bots[1]}`, 'Bots');
     response.writeHead(200, { 'content-type': 'application/json', ...isolation });
-    response.end(JSON.stringify(existsSync(folder) ? readdirSync(folder) : []));
+    const files = existsSync(folder) ? readdirSync(folder).filter((file) => /\.wasm$/i.test(file)) : [];
+    response.end(JSON.stringify(files));
     return;
   }
   const bot = /^\/e2e\/p(\d+)\/Bots\/([^/]+)$/.exec(url.pathname);
-  if (bot) return serve(response, join(out, `p${bot[1]}`, 'Bots', decodeURIComponent(bot[2])));
+  if (bot) return serve(response, under(join(out, `p${bot[1]}`, 'Bots'), `/${bot[2]}`));
   return serve(response, under(opts.dist, url.pathname === '/' ? '/index.html' : url.pathname));
 });
 

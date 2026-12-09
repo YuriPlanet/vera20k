@@ -803,7 +803,7 @@ A bot reads the whole simulation, as section 6i describes. The engine does not h
 - The state hash and the multiplayer sync check cover each bot's memory digests and random stream, and its seat's claims; the state hash also covers its code. A seat claimed by a bot folds into the claim state as the mod's and the map's do. A match without bots hashes as before.
 - A replay records each bot seat's file name and digest. Playing it back reads the files from `Bots` and refuses a missing or different file, as a launch does.
 
-**Network rooms.** A launcher's network match seats bots from `spawn.ini`. VERA's own LAN and online rooms do not offer bot seats in 0.5.0.
+**Network rooms.** A launcher's network match seats bots from `spawn.ini`; with `[Relay] Room`, the room's own launch seats them and `spawn.ini` may only repeat them. VERA's own LAN and online rooms do not offer bot seats in 0.5.0.
 
 **Residuals in 0.5.0.**
 
