@@ -680,6 +680,7 @@ impl ZoneGrid {
     }
 
     /// Get the zone map for a movement zone.
+    #[inline]
     pub fn map_for(&self, mz: MovementZone) -> Option<&ZoneMap> {
         self.maps.get(&mz)
     }
@@ -925,6 +926,7 @@ impl ZoneGrid {
     }
 
     /// Get the shared route-selection hierarchy when this movement row exists.
+    #[inline]
     pub fn hierarchy_for(&self, mz: MovementZone) -> Option<&ZoneHierarchy> {
         self.maps.contains_key(&mz).then_some(&self.hierarchy)
     }
@@ -1306,6 +1308,7 @@ impl ZoneGrid {
     /// whose endpoint is in the map border outside the playfield rect. Player
     /// effect: the unit refuses an order retail accepts. Frequency: map-edge
     /// clicks only. Downstream risk: none; both are head-of-function predicates.
+    #[inline]
     pub fn can_reach(
         &self,
         mz: MovementZone,

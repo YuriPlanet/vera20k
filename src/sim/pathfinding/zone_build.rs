@@ -684,30 +684,6 @@ mod tests {
         terrain
     }
 
-    #[allow(dead_code)]
-    fn hierarchy_base(movement_classes: Vec<u8>, zone_ids: Vec<ZoneId>) -> BaseZoneTopology {
-        assert_eq!(movement_classes.len(), zone_ids.len());
-        let zone_count = zone_ids.iter().copied().max().unwrap_or(ZONE_INVALID);
-        let adjacency = vec![Vec::new(); zone_count as usize + 1];
-        let node_classes = node_movement_classes(&movement_classes, &zone_ids, zone_count);
-        let raw_zone_ids_by_row = std::array::from_fn(|row| {
-            rebuild_zone_ids_for_movement_zone(
-                &node_classes,
-                zone_count,
-                &adjacency,
-                MovementZone::all_ground()[row],
-                crate::map::cell_index::CellGrid::Retail,
-            )
-        });
-        BaseZoneTopology {
-            native_bridge_source_size: None,
-            levels: vec![0; movement_classes.len()],
-            movement_classes,
-            zone_ids,
-            raw_zone_ids_by_row,
-        }
-    }
-
     fn bridge_record(kind: BridgeRecordKind) -> BridgeEndpointRecord {
         BridgeEndpointRecord {
             endpoint_a: (0, 0),
@@ -825,19 +801,6 @@ mod tests {
         assert_eq!(
             project_live_cell_for_test(&terrain, &records, (2, 0), true),
             (2, 0)
-        );
-    }
-
-    #[allow(dead_code)]
-    fn assert_zero_edge(graph: &ZoneLevelGraph, a: (u16, u16), b: (u16, u16)) {
-        let za = graph.zone_at(a.0, a.1);
-        let zb = graph.zone_at(b.0, b.1);
-        assert!(
-            graph
-                .edges(za)
-                .iter()
-                .any(|edge| edge.neighbor == zb && edge.flag == 0),
-            "missing flag-0 edge {a:?} zone {za} -> {b:?} zone {zb}"
         );
     }
 

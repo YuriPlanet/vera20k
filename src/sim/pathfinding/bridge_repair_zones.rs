@@ -60,6 +60,7 @@ fn lane_zones(
     })
 }
 
+#[doc(hidden)]
 pub fn append_repaired_bridge_edges(
     hierarchy: &mut ZoneHierarchy,
     record: &BridgeEndpointRecord,

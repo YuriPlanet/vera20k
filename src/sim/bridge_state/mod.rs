@@ -91,6 +91,7 @@ impl DamageState {
     /// Decode from binary state byte. Returns `None` for bytes outside the
     /// defined ranges (NS: 0..=8; EW: 9..=0x11). Byte 0 always decodes to
     /// `Healthy{variant: 0}`; [`cell_render_state`] adds the flag context.
+    #[inline]
     pub fn from_state_byte(byte: u8) -> Option<Self> {
         match byte {
             0..=5 => Some(DamageState::Healthy { variant: byte }),
@@ -121,6 +122,7 @@ impl DamageState {
 /// Healthy NS. This is not a structural-presence query: native
 /// constructor5FC380 leaves nonanchor structural cells at overlay -1
 /// (constructor corpus cases8..11), and the anchor supplies their sprite.
+#[inline]
 pub fn cell_render_state(
     overlay: &crate::sim::overlay_grid::OverlayCell,
     raw_flags: u32,

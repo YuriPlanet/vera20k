@@ -67,6 +67,7 @@ pub struct OverlayCell {
 impl OverlayCell {
     /// This cell's state hash record. `rubble_building_type` has no
     /// simulation reader (see its note), so the hash leaves it out.
+    #[inline]
     pub fn hash_record(&self) -> [u8; 8] {
         let Self {
             overlay_id,
@@ -545,10 +546,12 @@ impl OverlayGrid {
         self.retained_neighbor_counts.len()
     }
 
+    #[inline]
     pub fn foot_neighbor_revision(&self) -> u64 {
         self.foot_neighbor_changes.revision()
     }
 
+    #[inline]
     pub fn foot_neighbor_changes_since(
         &self,
         revision: u64,
@@ -1205,6 +1208,7 @@ impl OverlayGrid {
     }
 
     /// Whether [`Self::take_synchronous_navigation_cells`] would return any cell.
+    #[inline]
     pub fn has_synchronous_navigation_cells(&self) -> bool {
         !self.synchronous_navigation_cells.is_empty()
     }
@@ -1501,7 +1505,7 @@ fn publish_wall_dirty_step(
 /// 4. At full destruction: clear overlay, add to destroyed list
 ///
 /// `damage == -1` bypasses the random check (forced destruction).
-#[cfg(test)]
+#[cfg(all(test, tests_sim_bridge))]
 pub fn damage_wall_overlay(
     overlay_grid: &mut OverlayGrid,
     registry: &OverlayTypeRegistry,

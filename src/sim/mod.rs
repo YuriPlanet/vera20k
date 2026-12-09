@@ -131,7 +131,7 @@ pub mod radio; // RadioMessage / RadioResponse / RadioPayload
 //     special locomotors, drive tracks, turret rotation ---
 pub mod movement;
 pub use vera20k_sim_pathfinding::sim::pathfinding; // A* search, zone connectivity, terrain speed, path smoothing
-#[cfg(test)] // shared by test groups
+#[cfg(all(test, any(tests_sim_pathfinding_sim, tests_sim_world_a_b)))]
 mod pathfinding_sim_tests;
 pub mod projectile; // serialized BulletClass-style flight state and detonation handoff
 pub mod psychic_detection;
@@ -152,7 +152,7 @@ pub mod vision;
 // --- Animation, building overlays, bridge state ---
 pub mod animation;
 pub use vera20k_sim_bridge::sim::{bridge_specs, bridge_state, overlay_grid};
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge_sim))]
 mod bridge_sim_tests;
 
 // --- Infantry deploy-fire state machine ---

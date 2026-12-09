@@ -546,6 +546,7 @@ fn hierarchy_side_coord(coord: (u16, u16), direction: i32) -> (u16, u16) {
     )
 }
 
+#[doc(hidden)]
 pub fn register_native_hierarchy_pair(
     buckets: &mut HierarchyEdgeBuckets,
     a: ZoneId,

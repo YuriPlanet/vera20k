@@ -216,6 +216,7 @@ impl SearchMarkerOverlay {
         u32::from(cell.0) << 16 | u32::from(cell.1)
     }
 
+    #[inline]
     pub fn toggle(&mut self, cell: (u16, u16)) {
         match self.cells.binary_search(&Self::key(cell)) {
             Ok(at) => {
@@ -225,6 +226,7 @@ impl SearchMarkerOverlay {
         }
     }
 
+    #[inline]
     pub fn contains(&self, cell: (u16, u16)) -> bool {
         let key = Self::key(cell);
         match (self.cells.first(), self.cells.last()) {
@@ -279,6 +281,7 @@ impl BlockerNeighborCounts {
         }
     }
 
+    #[inline]
     pub fn apply_retained_delta(&mut self, index: usize, delta: u8) {
         self.counts[index] = self.counts[index].wrapping_add(delta);
     }
@@ -1070,7 +1073,10 @@ pub fn astar_search(
 /// production A* calls `FootSearchEntry::classify_interior_step` without
 /// virtual dispatch, and writing to `progress` how far the search got along
 /// the hierarchy gate's level-0 route.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native A* pathfinder entry signature"
+)]
 fn astar_search_along_route_in<E: SearchFootEntry + ?Sized>(
     grid: &PathGrid,
     requested_start: (u16, u16),
@@ -1622,6 +1628,7 @@ fn terrain_object_blocks_infantry(cell_bits: u8) -> bool {
 }
 
 impl PathCell {
+    #[inline]
     pub fn bridge_deck_level_if_any(&self) -> Option<u8> {
         self.bridge_walkable.then_some(self.bridge_deck_level)
     }
@@ -1631,6 +1638,7 @@ impl PathCell {
         self.bridge_structural
     }
 
+    #[inline]
     pub fn signed_level(&self) -> i16 {
         self.ground_level as i8 as i16
     }
@@ -2068,6 +2076,7 @@ impl PathGrid {
             .get(y as usize * self.width as usize + x as usize)
     }
 
+    #[inline]
     pub fn bridge_deck_level(&self, x: u16, y: u16) -> Option<u8> {
         self.cell(x, y).and_then(PathCell::bridge_deck_level_if_any)
     }
@@ -2452,7 +2461,10 @@ pub fn find_path(grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option
 /// A path's cells and the movement layer of each cell, index-aligned.
 pub type LayeredPath = (Vec<(u16, u16)>, Vec<MovementLayer>);
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native A* pathfinder entry signature"
+)]
 pub fn find_layered_path_marker_with<E: SearchFootEntry + ?Sized>(
     grid: &PathGrid,
     start: (u16, u16),
@@ -2482,7 +2494,7 @@ pub fn find_layered_path_marker_with<E: SearchFootEntry + ?Sized>(
     )
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 pub fn find_layered_path_marker(
     grid: &PathGrid,
     start: (u16, u16),

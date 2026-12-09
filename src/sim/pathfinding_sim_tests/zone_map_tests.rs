@@ -76,42 +76,6 @@ fn automatic_tube_shell_ground_terrain() -> ResolvedTerrainGrid {
     ResolvedTerrainGrid::from_cells_with_tubes(5, 1, cells, tubes)
 }
 
-pub(super) fn terrain_from_zone_classes(
-    width: u16,
-    height: u16,
-    classes: &[u8],
-    levels: &[u8],
-) -> ResolvedTerrainGrid {
-    assert_eq!(classes.len(), width as usize * height as usize);
-    assert_eq!(levels.len(), classes.len());
-    let prototype = water_row_terrain(1).cells()[0].clone();
-    let cells = classes
-        .iter()
-        .zip(levels)
-        .enumerate()
-        .map(|(index, (&zone_type, &level))| {
-            let mut cell = prototype.clone();
-            cell.rx = (index % width as usize) as u16;
-            cell.ry = (index / width as usize) as u16;
-            cell.level = level;
-            cell.zone_type = zone_type;
-            cell.outside_playfield = zone_type == zone_class::OUTSIDE;
-            cell.land_type = if zone_type == zone_class::WATER {
-                crate::sim::pathfinding::passability::LandType::Water.as_index()
-            } else if zone_type == zone_class::BEACH {
-                crate::sim::pathfinding::passability::LandType::Beach.as_index()
-            } else {
-                crate::sim::pathfinding::passability::LandType::Clear.as_index()
-            };
-            cell.ground_walk_blocked = false;
-            cell.terrain_object_blocks = false;
-            cell.overlay_blocks = false;
-            cell
-        })
-        .collect();
-    ResolvedTerrainGrid::from_cells(width, height, cells)
-}
-
 fn native_nonbridge_zone_fixture(width: u16, height: u16) -> ZoneGrid {
     let cell_count = usize::from(width) * usize::from(height);
     let terrain = terrain_from_zone_classes(

@@ -4257,7 +4257,6 @@ dependencies = [
 name = "vera20k-sim-bridge"
 version = "0.1.0"
 dependencies = [
- "log",
  "serde",
  "serde_json",
  "vera20k-map",

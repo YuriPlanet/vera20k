@@ -418,7 +418,7 @@ pub fn find_layered_path_zoned_marker(
     .ok()
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 pub fn find_layered_path_zoned_marker_detailed(
     grid: &PathGrid,
     start: (u16, u16),
@@ -453,7 +453,10 @@ pub fn find_layered_path_zoned_marker_detailed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native zoned pathfinder entry signature"
+)]
 pub fn find_layered_path_zoned_marker_detailed_with<
     E: super::SearchFootEntry + ?Sized,
 >(
@@ -521,7 +524,10 @@ pub fn find_layered_path_zoned_marker_detailed_with<
 /// marks, as each run here builds its own. The debug logs at `0x0042CBDE`
 /// and `0x0042CC65` are not ported.
 #[cfg(any(test, feature = "test-support"))]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native zoned pathfinder entry signature"
+)]
 pub fn find_layered_path_after_entry(
     grid: &PathGrid,
     start: (u16, u16),
@@ -556,7 +562,10 @@ pub fn find_layered_path_after_entry(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native zoned pathfinder entry signature"
+)]
 fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
     grid: &PathGrid,
     start: (u16, u16),

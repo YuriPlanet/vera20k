@@ -19,6 +19,9 @@ path = "lib.rs"
 [package.metadata.test-groups]
 sim-bridge = ["sim"]
 
+[package.metadata.test-groups-follow]
+sim-bridge = ["vera20k-sim-pathfinding"]
+
 [features]
 wasm = [
     "vera20k-util/wasm",
@@ -55,9 +58,7 @@ vera20k-rules = { path = "../../rules" }
 vera20k-map = { path = "../../map" }
 vera20k-sim-base = { path = "../base" }
 vera20k-sim-pathfinding = { path = "../pathfinding" }
-log = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 
 [dev-dependencies]
 vera20k-util = { path = "../../util", features = ["test-support"] }

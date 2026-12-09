@@ -5,7 +5,7 @@
 //! Simulation-coupled pathfinding and zone-hierarchy integration tests owned
 //! by `vera20k-sim` so `vera20k-sim-pathfinding` stays cleanly below `Simulation`.
 
-#[cfg(test)] // shared by test groups (bridge_batch_native_tests)
+#[cfg(all(test, any(tests_sim_pathfinding_sim, tests_sim_world_a_b)))]
 pub(crate) mod bridge_hierarchy_native_tests {
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
     use crate::rules::locomotor_type::MovementZone;
@@ -50,11 +50,11 @@ pub(crate) mod bridge_hierarchy_native_tests {
     include!("bridge_hierarchy_native_tests.rs");
 }
 
-#[cfg(all(test, any(tests_sim_p_s, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding_sim))]
 mod zone_cost_native_tests;
 
-#[cfg(all(test, any(tests_sim_p_s, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding_sim))]
 mod zone_map_tests;
 
-#[cfg(all(test, any(tests_sim_p_s, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding_sim))]
 mod zone_search_tests;

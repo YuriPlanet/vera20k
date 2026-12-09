@@ -45,7 +45,6 @@ vera20k-map = { path = "../../map" }
 vera20k-sim-base = { path = "../base" }
 log = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 
 [dev-dependencies]
 vera20k-util = { path = "../../util", features = ["test-support"] }

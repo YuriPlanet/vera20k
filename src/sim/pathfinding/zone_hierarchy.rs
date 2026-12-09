@@ -42,6 +42,7 @@ impl<'a> ZonePrecheckThreat<'a> {
 /// coarse level2 uses two leading corners of each endpoint block. Signed ADD
 /// wraps before SAR1, and every coordinate addition wraps as a signed word.
 /// Executable controls: fv_cell_attack/zone_threat.{py,json,meta.json}.
+#[doc(hidden)]
 pub fn estimate_zone_threat(
     graph: &ZoneLevelGraph,
     level: usize,
@@ -566,6 +567,7 @@ impl ZoneHierarchy {
         self.memo.len()
     }
 
+    #[inline]
     pub fn level(&self, level: usize) -> Option<&ZoneLevelGraph> {
         self.levels.get(level)
     }
