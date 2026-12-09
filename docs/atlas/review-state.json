@@ -414,24 +414,24 @@
     "en/phobos-placement-preview.md": {
       "status": "ok",
       "note": "AI review after implementation and placement-preview test map verification",
-      "hash": "1c53d108f5e1434461e44dff0f284f2d6575efa5ce09b7cf0c1b216e437a2689",
-      "updated": "2026-12-09T16:30:22Z",
+      "hash": "b302f0890ab425989543141363396f3ccd77a1cdd7e35595cbe6908e174f2090",
+      "updated": "2026-12-09T16:38:23Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-placement-preview.md": {
       "status": "ok",
       "note": "AI translation review against the English source; machine translation note kept",
-      "hash": "96497abf6cfd4703755684da18f6fe40921b71fde6c20dc4cae0d6d11b68ca09",
-      "updated": "2026-12-09T16:30:22Z",
+      "hash": "d1ee8f6672a66e67502c39b5993171016e37bca3d18facbf3c6801d7f9d586e3",
+      "updated": "2026-12-09T16:38:23Z",
       "ai": true,
       "human": false
     },
     "de/phobos-placement-preview.md": {
       "status": "ok",
       "note": "AI translation review against the English source; machine-first note kept",
-      "hash": "1a1cf253b4039d97dc0699f7fd2de81ba759a8153bcf85daa8025f7f1fd72bcd",
-      "updated": "2026-12-09T16:30:22Z",
+      "hash": "e68e02a46217214ecb57c4b0c357586a0b4850d003991207fe869b314b471fdf",
+      "updated": "2026-12-09T16:38:23Z",
       "ai": true,
       "human": false
     }
