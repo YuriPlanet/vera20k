@@ -1,18 +1,22 @@
 name: Launcher installers
 
 # The optional desktop launcher's installers (integrations/launcher), as a
-# release ships them: a Windows setup program, one disk image for Apple Silicon
-# and Intel Macs, and an x64 Linux AppImage. Each holds the launcher, its
-# license (LICENSE-GPL and LEGAL.md), the notices of its artwork, music and
-# sounds (THIRD_PARTY_NOTICES.md) and those of its libraries
+# release ships them: a Windows setup program and one disk image for Apple
+# Silicon and Intel Macs. Each holds the launcher, its license (LICENSE-GPL and
+# LEGAL.md), the notices of its artwork, music and sounds
+# (THIRD_PARTY_NOTICES.md) and those of its libraries
 # (THIRD_PARTY_LICENSES.html, from .github/release/launcher-about.hbs).
+#
+# No Linux installer yet: Tauri's AppImage bundles the system's GTK and WebKit
+# libraries without their notices, and build tools it downloads unchecked, one
+# of them the program that starts the image. A .deb, or an AppImage built like
+# the game's (.github/release/linux/appimage.sh), can come later.
 #
 # Release (release.yml) calls this for every dev build, with the game's
 # version, build time and commit, then signs and notarizes the disk image in its
 # protected macos-signing job. Desktop Launcher (launcher.yml) calls it on
 # demand, to try a branch. Nothing here signs: the disk image leaves as the
-# launcher-macos-unsigned artifact, the others as launcher-windows and
-# launcher-linux.
+# launcher-macos-unsigned artifact, the setup program as launcher-windows.
 on:
   workflow_call:
     inputs:
@@ -38,7 +42,7 @@ env:
   MACOSX_DEPLOYMENT_TARGET: '11.0'
 
 jobs:
-  # The names, and the notices of the launcher's libraries, once for all three
+  # The names, and the notices of the launcher's libraries, once for both
   # installers: about.toml names every target, so they are the same on any
   # runner. A crate with an unrecognized or GPL-incompatible license stops the
   # launcher here (.github/release/about.toml).
@@ -123,12 +127,6 @@ jobs:
             tauri-target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             artifact: launcher-macos-unsigned
-          # The oldest supported Ubuntu runner, so the AppImage also runs on
-          # distributions with an older glibc.
-          - os: ubuntu-22.04
-            target: linux-x64
-            bundles: appimage
-            artifact: launcher-linux
     defaults:
       run:
         shell: bash
@@ -157,11 +155,6 @@ jobs:
         with:
           workspaces: 'integrations/launcher/src-tauri -> target'
           cache-targets: false
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev file xdg-utils
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: launcher-third-party-licenses
@@ -176,8 +169,6 @@ jobs:
         env:
           BUNDLES: ${{ matrix.bundles }}
           TAURI_TARGET: ${{ matrix.tauri-target }}
-          # linuxdeploy unpacks itself rather than mount with FUSE.
-          APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           set -euo pipefail
           args=(--ci --bundles "$BUNDLES")
@@ -204,7 +195,6 @@ jobs:
           case "$TARGET" in
             windows-x64) built=("$bundle"/nsis/*-setup.exe) ext=-setup.exe ;;
             macos-universal) built=("$bundle"/dmg/*.dmg) ext=.dmg ;;
-            linux-x64) built=("$bundle"/appimage/*.AppImage) ext=.AppImage ;;
             *) echo "::error::Unknown target $TARGET"; exit 1 ;;
           esac
           if [ "${#built[@]}" -ne 1 ] || [ ! -f "${built[0]}" ]; then
@@ -249,15 +239,6 @@ jobs:
               done
               for file in "${notices[@]}"; do
                 test -f "$app/Contents/Resources/$file" || { echo "::error::The app lacks $file."; exit 1; }
-              done
-              ;;
-            linux-x64)
-              work="$(mktemp -d)"
-              (cd "$work" && "$image" --appimage-extract > /dev/null)
-              test -x "$work/squashfs-root/usr/bin/vera20k-desktop-launcher"
-              for file in "${notices[@]}"; do
-                find "$work/squashfs-root" -type f -name "$file" | grep -q . \
-                  || { echo "::error::The AppImage lacks $file."; exit 1; }
               done
               ;;
           esac

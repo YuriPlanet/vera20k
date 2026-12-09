@@ -78,10 +78,10 @@ You need your own copy of Yuri's Revenge.
 
 - **Windows:** run the game's `-setup.exe`. If SmartScreen warns, click More info, then Run anyway.
 - **macOS:** open the `macos-arm64.dmg` (Apple Silicon) or `macos-x64.dmg` (Intel) and drag VERA20K into Applications.
-- **Linux:** make the game's `linux-x64.AppImage` (most PCs) or `linux-arm64.AppImage` (64-bit ARM systems, such as a Raspberry Pi 5 with 64-bit Raspberry Pi OS) executable and start it.
+- **Linux:** make the `linux-x64.AppImage` (most PCs) or `linux-arm64.AppImage` (64-bit ARM systems, such as a Raspberry Pi 5 with 64-bit Raspberry Pi OS) executable and start it.
 EOF
   if [ "${LAUNCHER:-}" = 1 ]; then
-    echo '- **Launcher (optional):** the `vera20k-launcher` files install a desktop launcher for online games, which starts the game you installed: its `-setup.exe` for Windows, its `macos-universal.dmg` for any Mac, its `linux-x64.AppImage` for Linux.'
+    echo '- **Launcher (optional):** the `vera20k-launcher` files install a desktop launcher for online games, which starts the game you installed: its `-setup.exe` for Windows or its `macos-universal.dmg` for any Mac (none for Linux yet).'
   fi
   echo
   echo "Source code is free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL) (see [LEGAL.md]($repo_url/blob/$COMMIT/LEGAL.md))."

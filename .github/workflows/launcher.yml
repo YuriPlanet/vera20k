@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       bundle:
-        description: "Build the release's installers, unsigned (NSIS setup, universal DMG, AppImage)"
+        description: "Build the release's installers, unsigned (NSIS setup, universal DMG)"
         type: boolean
         default: false
 
