@@ -127,6 +127,40 @@ fn an_undeploysinto_building_stays_admissible() {
     );
 }
 
+/// RA2's ID match asks the base `BuildingLightClass` slot instead of
+/// `CanBeSelectedNow` (`0x00732C57`), so a plain power plant is a type-select
+/// seed without Ares or Phobos. YR keeps the `UndeploysInto=` gate.
+#[test]
+fn ra2_admits_a_plain_building_without_the_phobos_switch() {
+    let (sim, order) = two_buildings("GAPOWR");
+    let mut rules = rules("");
+    assert!(!rules.ra2(), "a new rule set starts in YR mode");
+    assert!(!rules.phobos());
+    assert!(!rules.structure_type_selectable("GAPOWR"));
+    assert!(
+        tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
+        "YR keeps the native UndeploysInto gate"
+    );
+
+    rules.set_ra2_for_test(true);
+    assert!(rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        tap(sim.entities(), &order, &rules, sim.interner()),
+        vec![1, 2],
+        "RA2 type-selects every building of the listed type"
+    );
+}
+
+/// The RA2 path does not depend on either extension being loaded.
+#[test]
+fn ra2_type_select_does_not_need_ares_or_phobos() {
+    let mut rules = rules("Phobos=no\n");
+    assert!(!rules.phobos());
+    assert!(!rules.ares());
+    rules.set_ra2_for_test(true);
+    assert!(rules.structure_type_selectable("GAPOWR"));
+}
+
 #[test]
 fn the_switch_admits_every_building() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
