@@ -1573,7 +1573,7 @@ fn upload_to_gpu(
         &state.shell_rules,
         &state.match_state.sim_runtime,
     );
-    let (build_text_fill, build_text_text) = crate::app::presentation::build_text::build_instances(
+    let (mut build_text_fill, mut build_text_text) = crate::app::presentation::build_text::build_instances(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,

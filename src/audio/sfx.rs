@@ -34,7 +34,7 @@ use rodio::Player;
 use rodio::source::EmptyCallback;
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    any(test, feature = "video")
+    any(test, feature = "test-support", feature = "video")
 ))]
 use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 
@@ -42,6 +42,7 @@ use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 /// dashboard streams the same mix the player hears (`audio::tap_output`).
 #[cfg(not(any(
     test,
+    feature = "test-support",
     feature = "video",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
@@ -53,7 +54,7 @@ type SfxOutput = crate::audio::tap_output::SharedOutput;
 /// speakers.
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    any(test, feature = "video")
+    any(test, feature = "test-support", feature = "video")
 ))]
 enum SfxOutput {
     Device(MixerDeviceSink),
@@ -63,7 +64,7 @@ enum SfxOutput {
 
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    any(test, feature = "video")
+    any(test, feature = "test-support", feature = "video")
 ))]
 impl SfxOutput {
     fn mixer(&self) -> &rodio::mixer::Mixer {
@@ -1317,7 +1318,7 @@ const MAX_COORDINATE_REQUESTS: usize = 200;
 /// each cue reach the device first. Clamped to the device's supported range.
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    any(test, feature = "video")
+    any(test, feature = "test-support", feature = "video")
 ))]
 fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferSize) -> u32 {
     let target = (sample_rate / 100).max(1).next_power_of_two();
@@ -1333,6 +1334,7 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
 /// dashboard taps.
 #[cfg(not(any(
     test,
+    feature = "test-support",
     feature = "video",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
@@ -1349,7 +1351,7 @@ fn open_sfx_sink(
 /// one, and to rodio's opener when there is no device to name.
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    any(test, feature = "video")
+    any(test, feature = "test-support", feature = "video")
 ))]
 fn open_sfx_sink(
     health: &crate::audio::output_health::OutputHealth,
@@ -1424,7 +1426,7 @@ impl SfxPlayer {
             .ok()?;
         #[cfg(all(
             not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-            any(test, feature = "video")
+            any(test, feature = "test-support", feature = "video")
         ))]
         let device = SfxOutput::Device(device);
 
@@ -2470,7 +2472,7 @@ impl SfxPlayer {
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();
         }
-        #[cfg(any(test, feature = "video"))]
+        #[cfg(any(test, feature = "test-support", feature = "video"))]
         let device = SfxOutput::Device(device);
         self._device = device;
         self.health = health;

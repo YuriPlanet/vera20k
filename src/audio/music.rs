@@ -10,6 +10,7 @@ use std::time::Duration;
 
 #[cfg(any(
     test,
+    feature = "test-support",
     feature = "video",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -191,7 +192,7 @@ pub struct MusicPlayer {
 /// same mix the player hears (`audio::tap_output`).
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    not(any(test, feature = "video"))
+    not(any(test, feature = "test-support", feature = "video"))
 ))]
 fn open_music_sink(
     health: &crate::audio::output_health::OutputHealth,
@@ -204,7 +205,7 @@ fn open_music_sink(
 /// Tests and a capture (`--features video`) keep rodio's own sink.
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    any(test, feature = "video")
+    any(test, feature = "test-support", feature = "video")
 ))]
 fn open_music_sink(
     health: &crate::audio::output_health::OutputHealth,

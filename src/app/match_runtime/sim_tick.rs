@@ -10,6 +10,7 @@
 use crate::util::time::Instant;
 use std::path::Path;
 
+use super::movie_owns_the_audio_pump;
 use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
@@ -1227,21 +1228,6 @@ pub(crate) fn main_tick_owns_audio_pump(
 /// `g_GameMode` 0 or 5, on a pass no loop of its own pumps.
 fn audio_pump_follows_main_tick(mode: SessionMode, match_admitted: bool, own_loop: bool) -> bool {
     mode.is_single_player() && match_admitted && !own_loop
-}
-
-/// Whether the clip [`MoviePlayer`] holds owns the audio pump.
-///
-/// A full-screen `Play_Movie @ 0x005BED40` runs its own Bink loop
-/// (`0x00432C70`), which never reaches `Network_ServiceLoop @ 0x0048D080`, so
-/// nothing services the sound arbiter, EVA or Theme while a clip plays on
-/// screen. Only such a clip is in that loop: gamemd reaches `Play_Movie` from
-/// the shell alone, and its caller's dialog comes back before any match can
-/// start, so no clip ever outlives the screen it played on. A clip still held
-/// while the world is on screen is a VERA leftover — the quickplay shortcut
-/// loads a match under `Init_Game`'s logo — and the match's own pump serves the
-/// arbiter again.
-pub(crate) fn movie_owns_the_audio_pump(movie_playing: bool, screen: &GameScreen) -> bool {
-    movie_playing && !matches!(screen, GameScreen::InGame)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
