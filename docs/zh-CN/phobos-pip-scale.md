@@ -83,18 +83,21 @@ pip 的类型取一个，取不到时才用 `Pips.Tiberiums.EmptyFrame`。顺序
 本身对越界值仍会索引 SHP 并崩溃；VERA 改为回退，因为外部数据不应让游戏
 停止。
 
-`Weeder=yes` 的单位或建筑用 `Pips.Tiberiums.WeedFrame` 画已装填槽，
-用 `Pips.Tiberiums.WeedEmptyFrame` 画其余槽。装填数量来自对象自身的矿石
-储存。
+`Weeder=yes` 的单位用 `Pips.Tiberiums.WeedFrame` 画已装填槽，用
+`Pips.Tiberiums.WeedEmptyFrame` 画其余槽，装填数量来自对象自身的矿石储存。
+`Weeder=yes` 的建筑则读房屋的 `+0x314` 杂草储存：`GetWeedStoragePercentage`
+用总量除以 `[General] WeedCapacity=`，Phobos 再乘以 `GetPipMax` 并加 0.5，
+建筑行按这个数量画。建筑行依赖 Ares 的 `0x00709B4E` 重新放行
+Building Tiberium 行；带 `Storage=` 的 Refinery/ResourceDestination 还需
+`Refinery.UseStorage=`。没有 Ares 时，原版 `0x00709B61` 仍隐藏所有建筑
+Tiberium 行。VERA 在 `sim/economy.rs` 中建立该储存；`Weeder=` 卸载分支通过
+`GiveWeed` 填充它，且不支付现金。原版没有 `Weeder=yes` 建筑，只有
+自定义数据会走到建筑行。
 
 ## 残留
 
-- 原版 `Weeder=yes` 建筑用 `HouseClass::GetWeedStoragePercentage()`，
-  即房屋共享的杂草储存来决定装填槽。VERA 尚未建立房屋级杂草储存，因此
-  建筑行改用对象自身的杂草数量。原版没有 `Weeder=yes` 建筑，只有自定义
-  数据会走到这里。
-- 负值或越界帧会被跳过或替换为上面的回退，而不是复现 Phobos 的越界
-  SHP 索引和 IE。
+- 负值或越界帧会被跳过或替换为上面的回退，而不是复现 Phobos 的越界 SHP
+  索引和 IE。
 - 行长度仍来自原版 `GetPipMax` 与显示的 `PIP_ROW_LIMIT`；自定义数据不能
   让 HUD 画出无上限的行。
 

@@ -445,25 +445,25 @@
     },
     "en/phobos-pip-scale.md": {
       "status": "ok",
-      "note": "AI review after the runtime custom PipScale port and support tags",
-      "hash": "9c1489d249b50ada20a59858402016d36507e442849a1066565d8f9d0dec2cc5",
-      "updated": "2026-12-09T18:13:35Z",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
+      "updated": "2026-12-09T23:16:28Z",
       "ai": true,
       "human": false
     },
     "de/phobos-pip-scale.md": {
       "status": "ok",
-      "note": "AI review after the runtime custom PipScale port and support tags",
-      "hash": "cfb4546555eb6c8502df33f49615798538b30379f19580ba636e0335177bd37e",
-      "updated": "2026-12-09T18:13:35Z",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "50cbb4b8a247134634d122727c5c3e00be89e2457b99924578c51aeabb980708",
+      "updated": "2026-12-09T23:16:28Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-pip-scale.md": {
       "status": "ok",
-      "note": "AI review after the runtime custom PipScale port and support tags",
-      "hash": "5a6d79a593245e227a91ad3424a55022d3e49bcf79feb3d8277a7ccb12fbc0ea",
-      "updated": "2026-12-09T18:13:35Z",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "d398e63307981897a244fc0832bbf0c1fd9722739975a76b656acdfd5b6d66a9",
+      "updated": "2026-12-09T23:16:28Z",
       "ai": true,
       "human": false
     }

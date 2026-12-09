@@ -1315,6 +1315,7 @@ fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
             refinery,
             crate::rules::tiberium_type::TiberiumTypeId(0),
             8,
+            None,
         );
         assert_eq!(
             f.sim.houses[&f.owner].economy().available_money() - money,

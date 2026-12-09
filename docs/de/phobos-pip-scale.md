@@ -98,18 +98,22 @@ zusätzlichen Typ Frame 2. Phobos selbst indexiert auch bei einem ungültigen We
 den SHP und stürzt ab; VERA nutzt stattdessen den Rückfall, weil externe Daten
 das Spiel nicht anhalten dürfen.
 
-Ein `Weeder=yes`-Objekt, Einheit oder Gebäude, wechselt zwischen
+Eine `Weeder=yes`-Einheit oder ein `Weeder=yes`-Gebäude wechselt zwischen
 `Pips.Tiberiums.WeedFrame` für gefüllte Slots und
-`Pips.Tiberiums.WeedEmptyFrame` für den Rest. Die Füllmenge kommt aus dem eigenen
-Tiberium-Speicher des Objekts.
+`Pips.Tiberiums.WeedEmptyFrame` für den Rest. Eine Einheit nutzt ihren eigenen
+Tiberium-Speicher; ein Gebäude liest den Unkrautspeicher `+0x314` des Hauses:
+`GetWeedStoragePercentage` teilt dessen Gesamtmenge durch `[General]
+WeedCapacity=`, Phobos multipliziert mit `GetPipMax` und addiert 0,5. Die
+Gebäudezeile hängt an Ares' erneuter Freigabe des Building-Tiberium-Zweigs über
+`0x00709B4E`; ein Refinery/ResourceDestination mit `Storage=` braucht außerdem
+`Refinery.UseStorage=`. Ohne Ares hält der Bestand `0x00709B61` jede
+Building-Tiberium-Zeile verborgen. VERA bildet den Speicher in
+`sim/economy.rs` ab; der `Weeder=`-Entladepfad füllt ihn über `GiveWeed` und
+zahlt kein Bargeld. Retail hat kein `Weeder=yes`-Gebäude; nur benutzerdefinierte
+Daten erreichen diese Zeile.
 
 ## Restpunkte
 
-- Ein natives `Weeder=yes`-Gebäude füllt seine Weed-Pips aus
-  `HouseClass::GetWeedStoragePercentage()`, dem Weed-Speicher des Hauses. VERA
-  bildet diesen Speicher auf Hausebene nicht ab, daher nutzt die Gebäudezeile die
-  eigene Bale-Zahl des Objekts. Retail hat kein `Weeder=yes`-Gebäude; nur
-  benutzerdefinierte Daten erreichen diesen Pfad.
 - Ein negativer oder ungültiger Frame wird übersprungen oder durch den
   dokumentierten Rückfall ersetzt, statt den Phobos-Out-of-bounds-SHP-Index und
   einen IE zu reproduzieren.

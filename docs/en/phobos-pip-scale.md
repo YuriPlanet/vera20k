@@ -97,17 +97,20 @@ each added type. Phobos itself indexes the SHP even for an out-of-range value
 and crashes; VERA treats it as the fallback instead, because external data must
 not stop the game.
 
-A `Weeder=yes` unit or building alternates `Pips.Tiberiums.WeedFrame` for the
-filled slots and `Pips.Tiberiums.WeedEmptyFrame` for the rest. The filled count
-uses the object's own tiberium storage.
+A `Weeder=yes` unit alternates `Pips.Tiberiums.WeedFrame` for the filled
+slots and `Pips.Tiberiums.WeedEmptyFrame` for the rest, using its own tiberium
+storage. A `Weeder=yes` building reads the House's `+0x314` weed store instead:
+`GetWeedStoragePercentage` divides the store's total by `[General]
+WeedCapacity=`, Phobos multiplies by `GetPipMax` and adds 0.5, and the row
+uses that count. The building row rides Ares' `0x00709B4E` re-admission of the
+Building Tiberium tail; a Refinery/ResourceDestination with `Storage=` also
+needs `Refinery.UseStorage=`. Without Ares, stock `0x00709B61` keeps every
+Building Tiberium row hidden. VERA models the store in `sim/economy.rs`; the
+`Weeder=` unload arm fills it through `GiveWeed` and pays no cash. Retail defines
+no `Weeder=yes` building, so only custom data reaches the building row.
 
 ## Residuals
 
-- A native `Weeder=yes` building fills its weed pips from
-  `HouseClass::GetWeedStoragePercentage()`, the house's bale storage shared by
-  its weeders. VERA does not model that house-level weed store, so the building
-  row uses the object's own bale count. Retail has no `Weeder=yes` building, so
-  this only appears with custom data.
 - A negative or out-of-range frame is skipped or replaced by the documented
   fallback instead of reproducing Phobos's out-of-bounds SHP index and IE.
 - The row length still comes from the stock `GetPipMax` and the display's

@@ -805,10 +805,27 @@ fn entity_status_pips_drawable(
     let building_type = (entity.category() == EntityCategory::Structure)
         .then(|| rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules)))
         .flatten();
-    if building_type
-        .is_some_and(|object| object.pip_scale == crate::rules::object_type::PipScale::Tiberium)
+    if let Some(object) = building_type
+        && object.pip_scale == crate::rules::object_type::PipScale::Tiberium
     {
-        return false;
+        // 709B61 skips the whole Building Tiberium tail. Ares' 709B4E hook
+        // re-admits it (0x709B6E), except for a Refinery/ResourceDestination
+        // with Storage= unless Refinery.UseStorage is set; Phobos' Weeder
+        // row uses that Ares-enabled tail. A VERA game without Ares keeps
+        // the stock skip.
+        let storage_gated =
+            (object.refinery || object.resource_destination) && object.storage > 0;
+        let ares_weeder = rules.is_some_and(RuleSet::ares)
+            && object.weeder
+            && rules.is_some_and(RuleSet::phobos)
+            && (!storage_gated
+                || object
+                    .techno_combat()
+                    .tiberium()
+                    .refinery_use_storage());
+        if !ares_weeder {
+            return false;
+        }
     }
     // House4F9A50 reads the ASKING owner's ally bits (6F6A58..8C).
     building_type.is_some_and(|object| object.can_be_occupied || object.pips_draw_for_all())
@@ -3529,7 +3546,21 @@ fn scale_pip_rows(
     // than the registry falls back to 5 for type 1 and 2 for the others,
     // exactly the documented 2,5,2,2 stock set.
     if object.weeder {
-        let full = count(bales.len());
+        // A Weeder building reads its owner House's `+0x314` store through
+        // `GetWeedStoragePercentage` (0x004F9750), then Phobos multiplies by
+        // `maxPips` and adds 0.5 before truncating. A Weeder unit still reads
+        // its own cargo (`Tiberium.GetTotalAmount()`).
+        let full = if building {
+            let percentage = sim.houses().get(&entity.owner()).map_or(0.0, |house| {
+                house
+                    .economy()
+                    .weed_storage_percentage(rules.general.weed_capacity)
+            });
+            let rounded = (percentage * f64::from(maximum) + 0.5) as i32;
+            usize::try_from(rounded).unwrap_or(0).min(slots)
+        } else {
+            count(bales.len())
+        };
         let full_frame = frame(rules.general.pip_tiberiums_weed_frame);
         let empty_frame = frame(rules.general.pip_tiberiums_weed_empty_frame);
         pips.extend(
@@ -4464,5 +4495,130 @@ mod tests {
                 .iter()
                 .all(|pip| pip.frame == usize::from(super::stock_ammo_pip_frame()))
         );
+    }
+
+    /// A Weeder building's `PipScale=Tiberium` row reads its House's
+    /// `+0x314` weed store, not the building's own cargo.
+    #[test]
+    fn phobos_building_weeder_pips_read_the_house_weed_store() {
+        use crate::rules::ruleset::RuleSet;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[General]\nAres=yes\nPhobos=yes\nWeedCapacity=56\n\
+             [BuildingTypes]\n0=WEEDBLD\n\
+             [WEEDBLD]\nStrength=100\nWeeder=yes\nPipScale=Tiberium\nStorage=200\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("custom weeder rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xBEEF);
+        let building = sim
+            .spawn_object("WEEDBLD", "Americans", 8, 8, 0, &rules)
+            .expect("weeder building placement");
+        let owner = sim.interner().get("Americans").expect("arena house");
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .give_weed(28, 0, 56);
+        let entity = sim.entities().get(building).expect("placed building");
+        let rows = super::scale_pip_rows(&sim, entity, rules.object("WEEDBLD"), &rules);
+        assert_eq!(rows.individual.len(), 7, "1x1 foundation cap");
+        assert_eq!(
+            rows.individual
+                .iter()
+                .map(|pip| pip.frame)
+                .collect::<Vec<_>>(),
+            [1, 1, 1, 1, 0, 0, 0]
+        );
+    }
+
+    /// Stock 709B61 hides every Building Tiberium tail; only Ares' 709B4E
+    /// re-admits it, and Phobos' Weeder row rides that admitted tail.
+    #[test]
+    fn phobos_building_weeder_pips_need_the_ares_admission() {
+        use crate::app::presentation::frame::PresentationFrame;
+        use crate::rules::ruleset::RuleSet;
+
+        let ini_text = "[General]\nAres=yes\nPhobos=yes\nWeedCapacity=56\n\
+             [BuildingTypes]\n0=WEEDBLD\n\
+             [WEEDBLD]\nStrength=100\nWeeder=yes\nPipScale=Tiberium\nStorage=0\n";
+        let no_ares = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &ini_text.replace("Ares=yes", "Ares=no"),
+        ))
+        .expect("Ares-off weeder rules");
+        assert!(!no_ares.ares(), "Ares=no must leave Ares off");
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules =
+            RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(ini_text))
+                .expect("Ares Phobos weeder rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xBEEF);
+        let building = sim
+            .spawn_object("WEEDBLD", "Americans", 8, 8, 0, &rules)
+            .expect("weeder building placement");
+        let owner = sim.interner().get("Americans").expect("arena house");
+        let frame = PresentationFrame::of_test(&sim, &rules);
+        let record = frame.object(building).expect("building record");
+        assert!(super::entity_status_pips_drawable(
+            &sim,
+            record,
+            Some(building),
+            Some(owner),
+            Some(&rules),
+        ));
+        assert!(!super::entity_status_pips_drawable(
+            &sim,
+            record,
+            Some(building),
+            Some(owner),
+            Some(&no_ares),
+        ));
+
+        for replacement in [
+            ("Phobos=yes", "Phobos=no"),
+            ("Weeder=yes", "Weeder=no"),
+        ] {
+            let disabled = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+                &ini_text.replace(replacement.0, replacement.1),
+            ))
+            .expect("disabled weeder rules");
+            assert!(
+                !super::entity_status_pips_drawable(
+                    &sim,
+                    record,
+                    Some(building),
+                    Some(owner),
+                    Some(&disabled),
+                ),
+                "{} must remove the Weeder row",
+                replacement.0
+            );
+        }
+
+        // Ares' 709B4E hook also gates a Refinery/ResourceDestination with
+        // Storage= on Refinery.UseStorage=.
+        let gated_text = "[General]\nAres=yes\nPhobos=yes\nWeedCapacity=56\n\
+             [BuildingTypes]\n0=WEEDBLD\n\
+             [WEEDBLD]\nStrength=100\nWeeder=yes\nPipScale=Tiberium\n\
+             Refinery=yes\nStorage=200\n";
+        let gated = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(gated_text))
+            .expect("gated weeder rules");
+        assert!(!super::entity_status_pips_drawable(
+            &sim,
+            record,
+            Some(building),
+            Some(owner),
+            Some(&gated),
+        ));
+        let use_storage =
+            RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+                &gated_text.replace("Storage=200", "Storage=200\nRefinery.UseStorage=yes"),
+            ))
+            .expect("UseStorage weeder rules");
+        assert!(super::entity_status_pips_drawable(
+            &sim,
+            record,
+            Some(building),
+            Some(owner),
+            Some(&use_storage),
+        ));
     }
 }

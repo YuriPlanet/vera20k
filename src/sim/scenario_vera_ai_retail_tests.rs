@@ -240,6 +240,7 @@ fn brutal_vera_plays_with_the_players_cash_refunds_combat_multipliers_and_one_vi
                 refinery,
                 crate::rules::tiberium_type::TiberiumTypeId(0),
                 8,
+                None,
             );
             assert_eq!(
                 house(&sim, name).economy().available_money() - before,
@@ -317,6 +318,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
             refinery,
             TiberiumTypeId(slot),
             bales,
+            None,
         );
         assert_eq!(
             house(&sim, name).economy().available_money() - before,
@@ -393,6 +395,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         brutal_ref,
         TiberiumTypeId(1),
         20,
+        None,
     );
     assert_eq!(house(&sim, "Brutal").economy().available_money() - before, 1500);
 
@@ -471,6 +474,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
                 refinery,
                 TiberiumTypeId(0),
                 20,
+                None,
             );
             assert_eq!(
                 house(&ares_sim, name).economy().credits() - cash_before,
@@ -511,6 +515,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         cut_ref,
         TiberiumTypeId(0),
         20,
+        None,
     );
     // 20 bales * 25 * 0.9 = 449 (x87 chop) + 5 bales * 25 * 0.9 = 112 -> 561.
     assert_eq!(
@@ -536,6 +541,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         ra2_ref,
         TiberiumTypeId(0),
         20,
+        None,
     );
     assert_eq!(
         house(&ra2_sim, "Brutal").economy().available_money() - before,
@@ -568,6 +574,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         no_vera_ref,
         TiberiumTypeId(0),
         20,
+        None,
     );
     assert_eq!(
         house(&no_vera_sim, "Brutal").economy().available_money() - before,
