@@ -2,6 +2,10 @@
 layout: default
 title: "可选的 Phobos 自定义矿石生成器"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 自定义矿石生成器

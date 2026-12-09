@@ -2,6 +2,10 @@
 layout: default
 title: "Optional Phobos custom ore spawners"
 lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optional Phobos custom ore spawners
