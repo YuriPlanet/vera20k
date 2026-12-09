@@ -20,7 +20,11 @@ pub(crate) fn requested() -> bool {
         let explicit = std::env::var("RA2_HOLD_MATCH_START")
             .ok()
             .or_else(|| std::env::var("RA2_QUICKPLAY_HOLD").ok());
-        let requested = decide(explicit.as_deref(), dashboard_launch());
+        let requested = holds_a_match(
+            cfg!(feature = "telemetry-dashboard"),
+            explicit.as_deref(),
+            dashboard_launch(),
+        );
         if requested {
             log::info!(
                 "Match hold: a match loads at its first frame and waits for the dashboard's \
@@ -42,6 +46,14 @@ fn dashboard_launch() -> bool {
     {
         false
     }
+}
+
+/// A build without the dashboard has no server to release a hold, so it never
+/// takes one even when a switch asks — the match would wait at frame zero
+/// forever. The build fact is passed in, not read from `cfg!` here, so the rule
+/// stays testable in one build of the test suite.
+fn holds_a_match(dashboard_build: bool, explicit: Option<&str>, dashboard_launch: bool) -> bool {
+    dashboard_build && decide(explicit, dashboard_launch)
 }
 
 /// The launch's answer: the explicit switch when it is one, else a dashboard
@@ -81,7 +93,7 @@ pub(crate) fn arm(state: &mut crate::app::AppState) {
 
 #[cfg(all(test, tests_app))]
 mod match_hold_tests {
-    use super::decide;
+    use super::{decide, holds_a_match};
 
     #[test]
     fn the_launch_says_whether_a_match_waits_for_the_dashboard() {
@@ -94,5 +106,18 @@ mod match_hold_tests {
         // An unrecognised value is no switch at all: the launch decides.
         assert!(decide(Some("maybe"), true));
         assert!(!decide(Some("maybe"), false));
+    }
+
+    /// The explicit switch cannot strand a build that has no server to release
+    /// the hold: the match would stay at frame zero with nothing to start it.
+    #[test]
+    fn a_build_without_the_dashboard_never_holds_however_the_launch_asks() {
+        assert!(!holds_a_match(false, Some("1"), true));
+        assert!(!holds_a_match(false, Some("on"), true));
+        assert!(!holds_a_match(false, None, true));
+        assert!(
+            holds_a_match(true, None, true),
+            "the dashboard build still holds"
+        );
     }
 }
