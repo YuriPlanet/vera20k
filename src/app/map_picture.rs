@@ -2,7 +2,8 @@
 //! online setup screens' preview boxes, drawn by VERA's own tactical renderer.
 //! VERA-only; gamemd shows the map's own `[PreviewPack]` picture, which shows
 //! when Options' HD Map Previews is off or a map's picture cannot be drawn.
-//! While the picture is drawn the box shows black in its place.
+//! While the picture is drawn the box shows the map's own preview, or black
+//! in the picture's place for a map without one.
 //!
 //! The first time a map is shown, the menus start a hidden run of this
 //! executable (`--map-picture`, [`session`]) that loads the map as a quiet
@@ -16,7 +17,7 @@
 //! ([`generation_folder`]). Showing the
 //! preview's place in the preview's shape lets the menus fit the picture in
 //! the very rectangle the preview fills, so the map and its start markers
-//! stay put when the picture replaces the black there.
+//! stay put when the picture replaces the preview there.
 //!
 //! The run is a separate process because loading a map changes process-wide
 //! tables a live game must not see, and it keeps the menus responsive.

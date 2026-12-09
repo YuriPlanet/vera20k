@@ -492,17 +492,21 @@ pub(super) fn ensure_map_preview_texture(
         );
         return;
     }
-    // Until that picture comes the menus show black where the map's own,
-    // smaller preview would, and that preview only once the picture cannot be
-    // drawn. A co-op score page, where no picture is drawn, shows the preview.
+    // Until that picture comes the menus show the map's own, smaller preview.
+    // A map without one shows black where its picture will go, a texture that
+    // stays while the picture is drawn: without it the page would make the box
+    // again every frame, decoding the map and asking for its picture each
+    // time, and on Android each request restarts the helper's start delay. A
+    // co-op score page, where no picture is drawn, shows the preview.
     if hd_setting
         && !selected_is_random_sentinel
         && menus_draw
+        && decoded.is_none()
         && drawing_picture(maps, selected_map_idx)
     {
-        // A map without a preview of its own is drawn over `[Header]`'s
-        // preview rectangle, or without one as far as the camera shows: the
-        // black takes that rectangle's shape, or the whole box.
+        // Such a map is drawn over `[Header]`'s preview rectangle, or without
+        // one as far as the camera shows: the black takes that rectangle's
+        // shape, or the whole box.
         let header = || {
             let bounds = selected_entry.as_ref()?.preview_source_bounds.as_ref()?;
             let area = crate::app::map_picture::canvas::WorldRect::of_preview_bounds(bounds)?;
@@ -514,10 +518,7 @@ pub(super) fn ensure_map_preview_texture(
                 u32::try_from(preview_box.h).ok()?,
             ))
         };
-        let shape = (decoded.as_ref())
-            .map(|own| (own.width, own.height))
-            .or_else(header)
-            .or_else(whole_box);
+        let shape = header().or_else(whole_box);
         shell_art.show_map_awaiting_picture(renderer, selected_map_idx, shape);
         return;
     }

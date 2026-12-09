@@ -48,9 +48,10 @@ pub(crate) struct SkirmishPreviewTexture {
     selected_map_idx: usize,
     texture: BatchTexture,
     /// The size the preview box fits: the texture's own, or for VERA's
-    /// picture of the map, and the black awaiting it, the size of the map's
-    /// own preview whose place it shows, so all fill the same rectangle.
-    /// Without an own preview the black takes the picture's coming shape.
+    /// picture of the map the size of the map's own preview whose place it
+    /// shows, so both fill the same rectangle. For a map without an own
+    /// preview, the black awaiting its picture takes the picture's coming
+    /// shape.
     width: u32,
     height: u32,
     /// Set when the texture holds a random-map setup preview rather than a
@@ -66,7 +67,7 @@ pub(crate) struct SkirmishPreviewTexture {
     /// (`app::map_picture`) rather than the map's `[PreviewPack]`, the size
     /// of the preview box it was shrunk for.
     hd_picture: Option<(i32, i32)>,
-    /// Set when the texture is black in the shape of the map's `[PreviewPack]`
+    /// Set when the texture is black, for a map without a `[PreviewPack]`,
     /// while VERA's picture of the map is drawn
     /// ([`ShellArt::show_map_awaiting_picture`]).
     awaits_picture: bool,
@@ -321,10 +322,10 @@ impl ShellArt {
             });
     }
 
-    /// Black in the shape the picture of `map` will fill, `shape` (the map's
-    /// own preview's size where it has one), while VERA's picture of the map
-    /// is drawn with HD Map Previews on: the start markers stand where the
-    /// picture puts them. Nothing without a shape.
+    /// Black in the shape the picture of `map`, a map without a preview of its
+    /// own, will fill, `shape`, while VERA's picture of the map is drawn with
+    /// HD Map Previews on: the start markers stand where the picture puts
+    /// them. Nothing without a shape.
     pub(crate) fn show_map_awaiting_picture(
         &mut self,
         renderer: &RendererState,

@@ -605,8 +605,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         .and_then(|index| state.maps.catalog().shell_maps().get(index));
     // Read the picture's run here, while only the catalog is borrowed: the
     // page paints and mutates its own state before the text is collected.
-    // Only Android's black box says what it waits for, as its helper waits for
-    // the page's entrance before it starts; elsewhere the box stays plain.
+    // Only Android's box says what it waits for, as its helper waits for the
+    // page's entrance before it starts; elsewhere the box stays plain.
     let hd_picture_pending = cfg!(target_os = "android")
         && preview::selected_record_file_name(&state.frontend, &state.maps)
             .is_some_and(|name| crate::app::map_picture::drawing_map(state.maps.pictures(), name));
