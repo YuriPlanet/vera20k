@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Make a VERA20K dev build or release with the Release workflow, keeping the release page to the game's five installers and the launcher's two, a really small changes list in plain words and the install lines."
+description: "Make a VERA20K dev build or release with the Release workflow, keeping the release page to the game's five installers and the launcher's three, a really small changes list in plain words and the install lines."
 ---
 
 # Release
@@ -12,9 +12,9 @@ builds and releases. This skill is the maintainer's order of steps and the page 
 
 - Downloads: only the Windows setup, the two macOS `.dmg`s (`macos-arm64` for Apple Silicon,
   `macos-x64` for Intel) and the two Linux AppImages (`linux-x64` for most PCs, `linux-arm64`
-  for 64-bit ARM), and the optional desktop launcher's two (`vera20k-launcher-*`: a Windows
-  setup and one `macos-universal` `.dmg`; no Linux launcher yet), built from the same commit
-  with the game's version. The workflow uploads nothing else; GitHub adds the source code
+  for 64-bit ARM), and the optional desktop launcher's three (`vera20k-launcher-*`: a Windows
+  setup, one `macos-universal` `.dmg` and a `linux-x64` `.deb` for Debian and Ubuntu), built
+  from the same commit with the game's version. The workflow uploads nothing else; GitHub adds the source code
   archives itself.
 - Text: a really small list of what changed, then the install lines and the license line
   that `.github/release/notes.sh` writes. No commit dumps, tables, checksums or other legal
@@ -58,7 +58,7 @@ disabled (`gh workflow list --all` shows its state). By hand:
 1. Tag the commit of the published dev build that was tested with its version, using the
    maintainer's login, then promote the build. The workflow checks that the tag names that
    commit and copies the build's installers under plain release filenames: the game's five
-   and, from the first dev build with them, the launcher's two. Before creating the draft,
+   and, from the first dev build with them, the launcher's three. Before creating the draft,
    it verifies every Mac installer's signatures, stapled Apple notarization tickets and
    Gatekeeper acceptance. An old unnotarized dev build, or one from before the Intel Mac image
    or the ARM64 Linux AppImage, cannot be promoted:
@@ -73,7 +73,7 @@ disabled (`gh workflow list --all` shows its state). By hand:
 2. Replace the draft's change list with the plain-words list, keeping the install and license
    lines (`gh release edit vX.Y.Z --notes-file <file>`), read the rendered draft, then publish it:
    `gh release edit vX.Y.Z --draft=false --latest`.
-3. Check that it is Latest, holds the game's five installers and the launcher's two, and that
+3. Check that it is Latest, holds the game's five installers and the launcher's three, and that
    `gh attestation verify <download> --repo YuriPlanet/vera20k` passes for each.
 4. The `downloads.yml` run it started waits for approval in the `downloads` environment.
    Check that it is this release's run (event `release`, the new tag), then approve it on

@@ -53,10 +53,10 @@ npm run tauri build
 ### Releases
 
 The launcher ships with the game: every dev build and release of VERA20k
-(`.github/workflows/release.yml`) also builds its NSIS setup and one universal
-macOS `.dmg` (signed and notarized like the game's), from the same commit and
-with the game's version (`.github/workflows/launcher-installers.yml`). Linux
-isn't released yet; build it locally as above. The version lives only in
+(`.github/workflows/release.yml`) also builds its NSIS setup, one universal
+macOS `.dmg` (signed and notarized like the game's) and an x64 `.deb` for
+Debian and Ubuntu, from the same commit and with the game's version
+(`.github/workflows/launcher-installers.yml`). The version lives only in
 `src-tauri/Cargo.toml` (and its `Cargo.lock` entry); the release refuses to
 start when it differs from the game's. To try a branch's installers, unsigned,
 run Desktop Launcher (`launcher.yml`) by hand with `bundle` set.

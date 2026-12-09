@@ -126,7 +126,8 @@ class ReleaseDownloadsTests(unittest.TestCase):
                        "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "state": "uploaded"})
 
     def test_a_release_with_the_launcher_keeps_its_installers_on_github(self):
-        launcher = ["vera20k-launcher-0.2.2-windows-x64-setup.exe", "vera20k-launcher-0.2.2-macos-universal.dmg"]
+        launcher = ["vera20k-launcher-0.2.2-windows-x64-setup.exe", "vera20k-launcher-0.2.2-macos-universal.dmg",
+                    "vera20k-launcher-0.2.2-linux-x64.deb"]
         for name in launcher:
             self.add_asset(name)
         result = self.run_publisher()
@@ -135,7 +136,7 @@ class ReleaseDownloadsTests(unittest.TestCase):
         self.assertEqual(set(files), {"windows", "macos", "linux"})
         self.assertFalse([args for tool, args in self.calls() if any("launcher" in arg for arg in args)],
                          "the launcher's installers are neither downloaded nor mirrored")
-        # Both or none: a release missing one stops before any write.
+        # All three or none: a release missing one stops before any write.
         for missing in launcher:
             with self.subTest(missing=missing):
                 shutil.rmtree(self.root / "objects")

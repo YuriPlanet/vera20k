@@ -135,12 +135,13 @@ if jq -e --arg name "$arm" 'any(.assets[]; .name == $name)' "$work/release.json"
   platforms+=(linux-arm64)
   types+=(application/octet-stream)
 fi
-# The desktop launcher's two installers, from the first release built with
-# them, both or none. They stay on GitHub: the game's updater never installs
+# The desktop launcher's three installers, from the first release built with
+# them, all or none. They stay on GitHub: the game's updater never installs
 # them, so they are not mirrored and the manifest does not list them.
 expected=("${names[@]}")
 if jq -e 'any(.assets[]; .name | startswith("vera20k-launcher-"))' "$work/release.json" >/dev/null; then
-  expected+=("vera20k-launcher-$version-windows-x64-setup.exe" "vera20k-launcher-$version-macos-universal.dmg")
+  expected+=("vera20k-launcher-$version-windows-x64-setup.exe" "vera20k-launcher-$version-macos-universal.dmg"
+    "vera20k-launcher-$version-linux-x64.deb")
 fi
 jq -e --arg tag "$tag" '
   .tag_name == $tag and .draft == false and .prerelease == false

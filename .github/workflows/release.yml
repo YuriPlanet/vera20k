@@ -4,8 +4,9 @@ name: Release
 # installer per platform (a Windows setup program, a macOS disk image each for
 # Apple Silicon and Intel Macs, and a Linux AppImage each for x64 and ARM64
 # PCs), and beside them the optional desktop launcher (integrations/launcher),
-# built from the same commit with the game's version: a Windows setup program
-# and one disk image for both kinds of Mac. Nothing else.
+# built from the same commit with the game's version: a Windows setup program,
+# one disk image for both kinds of Mac and a .deb package for x64 Debian and
+# Ubuntu. Nothing else.
 # This project changes too fast for every main commit to be a release, so there are
 # two kinds, both started by hand (and
 # nightly.yml starts a dev build of main each day that main has changed):
@@ -745,7 +746,7 @@ jobs:
             dist/*.AppImage
           if-no-files-found: error
 
-  # The optional desktop launcher's two installers, from the same commit and
+  # The optional desktop launcher's three installers, from the same commit and
   # with the game's version, beside the game's builds
   # (launcher-installers.yml). Its disk image is signed with the game's below.
   launcher:
@@ -1142,7 +1143,7 @@ jobs:
           # Only the final installers: Windows, x64 Linux and the signed Intel
           # Mac image, not Mac staging or failure diagnostics. The next steps
           # add the signed Apple Silicon image, the ARM64 Linux AppImage and the
-          # launcher's two.
+          # launcher's three.
           pattern: '*-x64'
           path: dist
           merge-multiple: true
@@ -1154,7 +1155,7 @@ jobs:
         with:
           name: linux-arm64
           path: dist
-      # The launcher's two, one by one: its unsigned disk image has the
+      # The launcher's three, one by one: its unsigned disk image has the
       # signed one's name.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1164,6 +1165,10 @@ jobs:
         with:
           name: launcher-macos
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: launcher-linux
+          path: dist
       - name: Check the installers
         shell: bash
         env:
@@ -1171,7 +1176,7 @@ jobs:
         run: |
           set -euo pipefail
           # `gh release create TAG dist/*` uploads every match, so dist/ must hold
-          # exactly the game's five installers and the launcher's two, as
+          # exactly the game's five installers and the launcher's three, as
           # regular files. The version in each pattern keeps the game's from
           # matching the launcher's.
           cd dist
@@ -1179,12 +1184,12 @@ jobs:
           for pattern in "vera20k-$VERSION-windows-x64-*-setup.exe" "vera20k-$VERSION-macos-arm64-*.dmg" \
             "vera20k-$VERSION-macos-x64-*.dmg" "vera20k-$VERSION-linux-x64-*.AppImage" \
             "vera20k-$VERSION-linux-arm64-*.AppImage" "vera20k-launcher-$VERSION-windows-x64-*-setup.exe" \
-            "vera20k-launcher-$VERSION-macos-universal-*.dmg"; do
+            "vera20k-launcher-$VERSION-macos-universal-*.dmg" "vera20k-launcher-$VERSION-linux-x64-*.deb"; do
             test "$(find . -maxdepth 1 -type f -name "$pattern" | wc -l)" -eq 1 \
               || { echo "!! dist/ needs exactly one $pattern" >&2; exit 1; }
           done
-          test "$(find . -mindepth 1 | wc -l)" -eq 7 \
-            || { echo '!! dist/ holds more than the seven installers' >&2; exit 1; }
+          test "$(find . -mindepth 1 | wc -l)" -eq 8 \
+            || { echo '!! dist/ holds more than the eight installers' >&2; exit 1; }
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/vera20k-*
@@ -1302,7 +1307,7 @@ jobs:
           cd dist
           # Exactly one installer per platform with this workflow's provenance,
           # and nothing else: an asset added to the dev build by hand fails here
-          # rather than reach players. The launcher's two come with dev builds
+          # rather than reach players. The launcher's three come with dev builds
           # from the first that built them.
           ls -l
           shopt -s nullglob
@@ -1310,7 +1315,8 @@ jobs:
             'vera20k linux-x64 .AppImage' 'vera20k linux-arm64 .AppImage')
           launcher=(vera20k-launcher-*)
           if [ "${#launcher[@]}" -gt 0 ]; then
-            kinds+=('vera20k-launcher windows-x64 -setup.exe' 'vera20k-launcher macos-universal .dmg')
+            kinds+=('vera20k-launcher windows-x64 -setup.exe' 'vera20k-launcher macos-universal .dmg'
+              'vera20k-launcher linux-x64 .deb')
           fi
           if [ "$(find . -mindepth 1 | wc -l)" -ne "${#kinds[@]}" ]; then
             echo "!! $FROM must hold exactly its ${#kinds[@]} installers" >&2
