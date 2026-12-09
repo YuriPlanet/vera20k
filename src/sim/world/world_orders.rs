@@ -1420,8 +1420,9 @@ fn unit_building_click_action_with(
 /// RESIDUAL (RA2 mode): game.exe's arm answers Enter for every ROGER
 /// (`0x00703EC5`). It has no warp test (YR `0x00740160..0x0074016D`) and no
 /// Fly NoEnter or Grind answer (YR `0x0074018D..0x007401BC`). A Unit's Grind
-/// cannot arise in RA2 mode, as a `Cloning=` building admits only infantry,
-/// but a `MovementZone=Fly` vehicle the building admits (SHAD; HIND is not
+/// does not arise with RA2's data, which has no `Grinding=` building, and a
+/// `Cloning=` building admits only infantry in RA2 mode. A
+/// `MovementZone=Fly` vehicle the building admits (SHAD; HIND is not
 /// buildable, and ZEP's `BalloonHover=` fails CAN_LOAD) still answers
 /// NoEnter for base action Select. For any other base action that NoEnter
 /// is dropped and the base action stands. The arm also runs for base

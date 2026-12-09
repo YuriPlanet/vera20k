@@ -438,10 +438,62 @@ fn ra2_sends_an_armed_tank_into_an_allys_service_depot() {
     }
 }
 
+/// Alt over the player's own Service Depot: Techno's What_Action answers
+/// Move first (game.exe `0x006CC8CC..0x006CC8FA`), and RA2's Unit arm
+/// (`0x00703E7B..0x00703EC5`) still asks the depot's CAN_LOAD and answers
+/// Enter, so the tank is sent in. YR's arm runs only for Select
+/// (`0x00740134`), so there Alt stays a force-move.
+#[test]
+fn ra2_alt_sends_a_tank_into_its_own_service_depot() {
+    let Some((retail, registry)) = retail() else {
+        return;
+    };
+    for ra2 in [false, true] {
+        let mut rules = retail.rules.clone();
+        rules.set_ra2_for_test(ra2);
+        let rules = &rules;
+        let (sim, depot, tank, _) = scene_with(rules, "GADEPT", "Americans");
+        assert_eq!(
+            chord_cursor(
+                &sim,
+                rules,
+                &registry,
+                tank,
+                depot,
+                OrderModifier::ForceMove,
+                true,
+            ),
+            Some(if ra2 { CursorId::Enter } else { CursorId::Move }),
+            "ra2 {ra2}"
+        );
+        let mut selected = vec![tank];
+        let orders = entry_orders(
+            &sim,
+            rules,
+            &selected.clone(),
+            &mut selected,
+            &hover(depot),
+            OrderModifier::ForceMove,
+            true,
+            Some(&registry),
+        );
+        if ra2 {
+            assert_eq!(orders, Some(vec![enter(tank, depot)]));
+            assert!(selected.is_empty());
+        } else {
+            assert_eq!(orders, None);
+            assert_eq!(selected, [tank]);
+        }
+    }
+}
+
 /// YR's Fly NoEnter (`0x0074018D..0x0074019C`) answers only for base action
-/// Select, as over the player's own depot. Over an ally's depot a Night
-/// Hawk's base action is 0 and Alt's is Move; RA2's arm never answers
-/// NoEnter, so in RA2 mode both still stand rather than ordering nothing.
+/// Select, a plain click over the player's own depot. A plain click over an
+/// ally's depot has base action 0, and Alt's is Move over either depot:
+/// those stand in both modes rather than ordering nothing. game.exe's arm
+/// never answers NoEnter and sends the hawk in wherever the depot admits
+/// it; RA2 mode keeps YR's answers here, the residual on
+/// `entry_click_action_with` that this test pins.
 #[test]
 fn a_night_hawk_keeps_its_base_action_over_an_allys_depot() {
     let Some((retail, registry)) = retail() else {
@@ -452,7 +504,10 @@ fn a_night_hawk_keeps_its_base_action_over_an_allys_depot() {
         rules.set_ra2_for_test(ra2);
         let rules = &rules;
         for (house, expected) in [
-            ("Americans", Some(crate::sim::world::EntryClickAction::NoEnter)),
+            (
+                "Americans",
+                Some(crate::sim::world::EntryClickAction::NoEnter),
+            ),
             ("Russians", None),
         ] {
             let (mut sim, depot, _, _) = scene_with(rules, "GADEPT", house);
@@ -472,21 +527,19 @@ fn a_night_hawk_keeps_its_base_action_over_an_allys_depot() {
                 expected,
                 "{house}'s depot, ra2 {ra2}"
             );
-            if house == "Russians" {
-                assert_eq!(
-                    entry_action(
-                        &sim,
-                        rules,
-                        hawk,
-                        depot,
-                        OrderModifier::ForceMove,
-                        true,
-                        Some(&registry)
-                    ),
-                    None,
-                    "Alt over the ally's depot, ra2 {ra2}"
-                );
-            }
+            assert_eq!(
+                entry_action(
+                    &sim,
+                    rules,
+                    hawk,
+                    depot,
+                    OrderModifier::ForceMove,
+                    true,
+                    Some(&registry)
+                ),
+                None,
+                "Alt over {house}'s depot, ra2 {ra2}"
+            );
         }
     }
 }

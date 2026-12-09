@@ -6,7 +6,9 @@
 //! `BUILDNGZ.SHP` (its loader `0x00458510` names it at `0x00458532`) and
 //! decodes frame 0 the same way (`0x004585D8..0x004585EC`). [`buildngz_file`]
 //! resolves the name from the launch choice, so RA2 Mode loads the RA2 SHP
-//! rather than YR's SHA.
+//! rather than YR's SHA. Retail RA2 ships it in `ra2.mix -> conquer.mix`,
+//! byte for byte the same as YR's SHA, so a stock install draws the same
+//! depth in either mode; the name matters to a mod that ships its own.
 //!
 //! gamemd loads the file once (`FUN_0045E8F0`: `LoadFileFromMIX("BUILDNGZ.SHA")`
 //! into `DAT_0089DDBC`, then `byte -= 0x41` on every non-zero byte of frame
