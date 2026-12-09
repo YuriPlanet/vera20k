@@ -222,10 +222,11 @@ impl Simulation {
         self.substrate.change_miner_type(id, destination);
         health.apply_in_store(&mut self.substrate.entities, id);
         crate::sim::shield::convert_shield_for_type_change(
-            self,
+            &mut self.substrate.entities,
+            self.session.binary_frame() as i32,
             id,
             rules,
-            rules.shield_type(&destination.id).map(|ty| ty.name()),
+            destination.shield_type(),
         );
         HouseTracking::register_object(&mut self.substrate, &mut self.houses, id);
         if self

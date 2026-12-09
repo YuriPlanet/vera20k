@@ -1487,7 +1487,44 @@ fn techno_ai_shell(
     // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
     // death returns. A thawed object can reach it with an erase head.
     if shielded {
-        crate::sim::shield::tick(sim, id, rules, &mut ctx.effects, ctx.overlay_registry);
+        let scope_depth = sim.object_placement_scope_depth();
+        let mut shield_world = crate::sim::shield::ShieldWorld {
+            object_placement_scope_depth: scope_depth,
+            substrate: &mut sim.substrate,
+            interner: &mut sim.interner,
+            terrain_objects: &mut sim.terrain_objects,
+            ore_growth_config: &sim.ore_growth_config,
+            ore_growth_state: &mut sim.ore_growth_state,
+            houses: &sim.houses,
+            house_alliances: &sim.house_alliances,
+            session: &sim.session,
+            rng: &mut sim.scenario_rng,
+            native_unique_ids: &mut sim.native_unique_ids,
+            lifecycle_test_events: &mut sim.lifecycle_test_events,
+            sounds: &mut sim.sound_events,
+            projectiles: &mut sim.projectiles,
+            waves: &mut sim.waves,
+            resolved_terrain: &mut sim.map.resolved_terrain,
+            shared_cell_dummy: &sim.map.shared_cell_dummy,
+            overlay_grid: &mut sim.map.overlay_grid,
+            smudge_grid_slot: &mut sim.map.smudge_grid,
+            dirty_cells: &mut sim.dirty_cells,
+            alpha_shapes: &mut sim.alpha_shapes,
+            power_states: &sim.power_states,
+        };
+        let shield_emissions = crate::sim::shield::tick(&mut shield_world, id, rules);
+        drop(shield_world);
+        let shield_detonations = crate::sim::shield::shield_break_detonations(
+            &mut sim.interner,
+            shield_emissions.into_shots(),
+            rules,
+        );
+        sim.commit_attach_effect_detonations(
+            &shield_detonations,
+            rules,
+            ctx.overlay_registry,
+            &mut ctx.effects,
+        );
     }
     // Phobos `TechnoExt::OnEarlyUpdate -> EatPassengers`
     // (`Ext/Techno/Body.Update.cpp:261`), after the shield update and before

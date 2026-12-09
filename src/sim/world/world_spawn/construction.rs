@@ -292,7 +292,7 @@ impl Simulation {
                 ty.strength(),
             );
             let enabled_by = ty.self_healing_enabled_by();
-            state.set_self_healing_enabled(
+            state.apply_self_healing_gate(
                 enabled_by.is_empty()
                     || enabled_by
                         .iter()

@@ -19,15 +19,27 @@
 //! (`SyncShieldToAnother`) and the shield-armour targeting substitution are
 //! all owned here.
 
+use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::phobos_shields::{ShieldType, ShieldWarheadRules};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::damage::DefenceDivisors;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::{OreGrowthConfig, OreGrowthState};
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::Simulation;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::{AlphaShapes, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation};
 
 /// One `CDTimerClass` with the one bit [`CdTimer`] cannot carry: whether it was
 /// ever started. A never-started timer is neither `Completed` nor `InProgress`;
@@ -192,8 +204,9 @@ impl ShieldState {
         self.online
     }
 
-    /// `EnabledByCheck`: the type's `SelfHealing.EnabledBy` gate.
-    pub fn set_self_healing_enabled(&mut self, enabled: bool) {
+    /// `EnabledByCheck`: apply the type's `SelfHealing.EnabledBy` gate after
+    /// construction, when the owning object's type is known.
+    pub(crate) fn apply_self_healing_gate(&mut self, enabled: bool) {
         self.self_healing_enabled = enabled;
     }
 
@@ -615,9 +628,9 @@ pub(crate) struct ShieldEmissions {
 }
 
 impl ShieldEmissions {
-    fn spawn_anims(&mut self, sim: &mut Simulation, rules: &RuleSet) {
+    fn spawn_anims(&mut self, world: &mut ShieldWorld<'_>, rules: &RuleSet) {
         for anim in std::mem::take(&mut self.anims) {
-            sim.spawn_random_owned_anim(
+            world.spawn_random_owned_anim(
                 rules,
                 &anim.names,
                 anim.coord,
@@ -627,15 +640,10 @@ impl ShieldEmissions {
         }
     }
 
-    fn commit_shots(
-        mut self,
-        sim: &mut Simulation,
-        rules: &RuleSet,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) {
-        let detonations = sim.shield_break_detonations(std::mem::take(&mut self.shots), rules);
-        sim.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
+    /// The break shots the per-object shield turn queued; the object turn
+    /// commits them through its own damage/detonation run.
+    pub(crate) fn into_shots(mut self) -> Vec<BreakShot> {
+        std::mem::take(&mut self.shots)
     }
 }
 
@@ -656,27 +664,40 @@ pub(crate) struct ShieldReceipt {
 /// value TechnoClass would otherwise receive (after InfantryClass's prone
 /// adjustment); it replaces the event's raw damage on return.
 pub(crate) fn pre_receive_damage(
-    sim: &mut Simulation,
+    world: &mut ShieldWorld<'_>,
+    combat_light_requests: &mut FrameChannel<crate::sim::combat::CombatLightRequest>,
     rules: &RuleSet,
     event: &EntityDamageEvent,
     receiver_input: i32,
     divisors: &DefenceDivisors,
 ) -> Option<ShieldReceipt> {
-    let result = shield_stage(sim, rules, event, receiver_input, divisors)?;
+    let result = shield_stage(
+        &world.substrate.entities,
+        world.interner,
+        world.session,
+        world.houses,
+        world.house_alliances,
+        world.resolved_terrain.as_ref(),
+        rules,
+        event,
+        receiver_input,
+        divisors,
+    )?;
     let mut emissions = result.emissions;
-    if let Some(target) = sim.substrate.entities.get_mut(event.target_id) {
+    if let Some(target) = world.substrate.entities.get_mut(event.target_id) {
         target.seldom.shield = Some(Box::new(result.state));
     }
-    emissions.spawn_anims(sim, rules);
+    emissions.spawn_anims(world, rules);
     if let Some(base_size) = result.hit_flash_size {
         let coords = crate::sim::movement::ground_pose::object_get_coords(
-            sim.substrate
+            world
+                .substrate
                 .entities
                 .get(event.target_id)
                 .expect("the stage read the target"),
-            sim.map.resolved_terrain.as_ref(),
+            world.resolved_terrain.as_ref(),
         );
-        sim.combat_light_requests
+        combat_light_requests
             .emit(crate::sim::combat::CombatLightRequest::ShieldHitFlash {
                 coord: crate::sim::projectile::ProjectileCoord::new(coords.x, coords.y, coords.z),
                 base_size,
@@ -709,11 +730,28 @@ pub(crate) fn preview_receive_damage(
         &sim.houses,
         target.phobos_armor_multiplier(),
     );
-    shield_stage(sim, rules, event, receiver_input, &divisors).map(|result| result.remaining)
+    shield_stage(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        rules,
+        event,
+        receiver_input,
+        &divisors,
+    )
+    .map(|result| result.remaining)
 }
 
 fn shield_stage(
-    sim: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    house_alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     event: &EntityDamageEvent,
     receiver_input: i32,
@@ -723,10 +761,10 @@ fn shield_stage(
     if event.receiver_flags.ignore_defenses {
         return None;
     }
-    let target = sim.substrate.entities.get(event.target_id)?;
-    let target_type = sim.interner.object_type(target.type_ref(), rules)?;
-    let warhead = rules.warhead(sim.interner.resolve(event.warhead_ref))?;
-    let frame = sim.session.binary_frame() as i32;
+    let target = entities.get(event.target_id)?;
+    let target_type = interner.object_type(target.type_ref(), rules)?;
+    let warhead = rules.warhead(interner.resolve(event.warhead_ref))?;
+    let frame = session.binary_frame() as i32;
 
     let mut state = target.seldom.shield.clone()?;
     let ty = rules.shield_type(state.type_name())?;
@@ -740,10 +778,7 @@ fn shield_stage(
     let mut emissions = ShieldEmissions::default();
     // `pTechno->Location` for the break animation, `pTechno->GetCoords()` for
     // the absorbed-hit animation and the `FireWeaponAtSelf` impact.
-    let location = crate::sim::movement::ground_pose::object_location(
-        target,
-        sim.map.resolved_terrain.as_ref(),
-    );
+    let location = crate::sim::movement::ground_pose::object_location(target, resolved_terrain);
     let shield_coord = crate::sim::anim_class::AnimWorldCoord {
         x: location.x,
         y: location.y,
@@ -752,10 +787,8 @@ fn shield_stage(
     let owner_house = target.owner();
     let owner_object = event.target_id;
     let impact = {
-        let coords = crate::sim::movement::ground_pose::object_get_coords(
-            target,
-            sim.map.resolved_terrain.as_ref(),
-        );
+        let coords =
+            crate::sim::movement::ground_pose::object_get_coords(target, resolved_terrain);
         [coords.x, coords.y, coords.z]
     };
     let shield_return = (|| {
@@ -769,12 +802,15 @@ fn shield_stage(
         // `CanAffectInvulnerable`: an active curtain the warhead cannot penetrate
         // leaves the hit untouched (the stock IC gate owns it downstream). VERA
         // has no Ares `PenetratesIronCurtain` reader, so any active curtain blocks.
-        let invulnerable = target.invulnerability.as_ref().is_some_and(|invuln| {
-            crate::sim::superweapon::invulnerability::is_invulnerable(
-                Some(invuln),
-                sim.session.binary_frame(),
-            )
-        });
+        let invulnerable = target
+            .invulnerability
+            .as_ref()
+            .is_some_and(|invuln| {
+                crate::sim::superweapon::invulnerability::is_invulnerable(
+                    Some(invuln),
+                    session.binary_frame(),
+                )
+            });
         if invulnerable {
             return remaining;
         }
@@ -788,9 +824,7 @@ fn shield_stage(
             return remaining;
         }
         let type_immune = target_type.type_immune
-            && sim
-                .substrate
-                .entities
+            && entities
                 .get(event.attacker_id)
                 .is_some_and(|source| {
                     source.type_ref() == target.type_ref() && source.owner() == target.owner()
@@ -802,8 +836,7 @@ fn shield_stage(
         // Phobos ShieldClass.cpp:204..244 initializes both packet terms to
         // zero. House/Temporal gates skip their calculation, not the clamp.
         let source_house = event.source_house.or_else(|| {
-            sim.substrate
-                .entities
+            entities
                 .get(event.attacker_id)
                 .map(|attacker| attacker.owner())
         });
@@ -816,9 +849,9 @@ fn shield_stage(
             warhead,
             source_house,
             target.owner(),
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.houses,
+            interner,
+            house_alliances,
+            houses,
         ) && !warhead.temporal
         {
             let n_damage = if receiver_input >= 0 {
@@ -839,7 +872,7 @@ fn shield_stage(
                     warhead.percent_at_max_f64,
                     arms_multiplier,
                     event.distance_leptons,
-                    sim.session.no_damage(),
+                    session.no_damage(),
                     rules.combat_damage.max_damage,
                 )
             } else {
@@ -849,7 +882,7 @@ fn shield_stage(
                     warhead.percent_at_max_f64,
                     arms_multiplier,
                     event.distance_leptons,
-                    sim.session.no_damage(),
+                    session.no_damage(),
                     rules.combat_damage.max_damage,
                 )
             };
@@ -1291,6 +1324,95 @@ struct ShieldObjectContext {
     coords: [i32; 3],
 }
 
+/// The owners a shield pass reads or writes. The pass creates and removes
+/// `AnimClass` instances, so it needs the animation constructor's owners
+/// together with the shield's entity, houses and map channels, not the whole
+/// simulation. This keeps the object pass's owner handouts explicit.
+pub(crate) struct ShieldWorld<'a> {
+    pub(crate) object_placement_scope_depth: u32,
+    pub(crate) substrate: &'a mut ObjectSubstrate,
+    pub(crate) interner: &'a mut StringInterner,
+    pub(crate) terrain_objects: &'a mut TerrainObjectStore,
+    pub(crate) ore_growth_config: &'a OreGrowthConfig,
+    pub(crate) ore_growth_state: &'a mut OreGrowthState,
+    pub(crate) houses: &'a Houses,
+    pub(crate) house_alliances: &'a HouseAlliances,
+    pub(crate) session: &'a ScenarioSession,
+    pub(crate) rng: &'a mut SimRng,
+    pub(crate) native_unique_ids: &'a mut Option<NativeUniqueIdCursor>,
+    pub(crate) lifecycle_test_events: &'a mut LifecycleTestEvents,
+    pub(crate) sounds: &'a mut FrameChannel<SimSoundEvent>,
+    pub(crate) projectiles: &'a mut ProjectileStore,
+    pub(crate) waves: &'a mut WaveStore,
+    pub(crate) resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
+    pub(crate) shared_cell_dummy: &'a SharedCellDummy,
+    pub(crate) overlay_grid: &'a mut Option<OverlayGrid>,
+    pub(crate) smudge_grid_slot: &'a mut Option<SmudgeGrid>,
+    pub(crate) dirty_cells: &'a mut DirtyCells,
+    pub(crate) alpha_shapes: &'a mut AlphaShapes,
+    pub(crate) power_states: &'a crate::sim::power_system::PowerStates,
+}
+
+impl ShieldWorld<'_> {
+    /// Resolve one `AnimExt::CreateRandomAnim` shield call: a random
+    /// qualifying name, then construction owned by the object's house and
+    /// attached to the object.
+    fn spawn_random_owned_anim(
+        &mut self,
+        rules: &RuleSet,
+        names: &[String],
+        world_coord: crate::sim::anim_class::AnimWorldCoord,
+        owner_house: crate::sim::intern::InternedId,
+        owner_object: Option<u64>,
+    ) -> Option<crate::sim::anim_class::AnimId> {
+        let type_name = crate::sim::anim_class::pick_random_anim_type(
+            self.interner,
+            self.rng,
+            rules,
+            names,
+        )?;
+        self.spawn_named_owned_anim(rules, type_name, world_coord, owner_house, owner_object)
+    }
+
+    /// One already-resolved idle animation, with no `CreateRandomAnim` draw.
+    fn spawn_named_owned_anim(
+        &mut self,
+        rules: &RuleSet,
+        type_name: crate::sim::intern::InternedId,
+        world_coord: crate::sim::anim_class::AnimWorldCoord,
+        owner_house: crate::sim::intern::InternedId,
+        owner_object: Option<u64>,
+    ) -> Option<crate::sim::anim_class::AnimId> {
+        crate::sim::anim_class::spawn::spawn_owned_anim(
+            self.object_placement_scope_depth,
+            self.substrate,
+            self.interner,
+            self.terrain_objects,
+            self.ore_growth_config,
+            self.ore_growth_state,
+            self.session,
+            self.rng,
+            self.native_unique_ids,
+            self.lifecycle_test_events,
+            self.sounds,
+            self.projectiles,
+            self.waves,
+            self.resolved_terrain,
+            self.shared_cell_dummy,
+            self.overlay_grid,
+            self.smudge_grid_slot,
+            self.dirty_cells,
+            self.alpha_shapes,
+            rules,
+            type_name,
+            world_coord,
+            owner_house,
+            owner_object,
+            None,
+        )
+    }
+}
+
 /// Phobos TemporalClass_AI (71A88D) -> TechnoExt::UpdateTemporal ->
 /// ShieldClass::AI_Temporal. Pause the selected clock only on entry.
 pub(crate) fn enter_temporal(
@@ -1325,13 +1447,13 @@ pub(crate) fn enter_temporal(
 /// to the destination's shield type, scaling HP and the running recovery
 /// timer, or disappears when the destination has no shield.
 pub(crate) fn convert_shield_for_type_change(
-    sim: &mut Simulation,
+    entities: &mut crate::sim::entity_store::EntityStore,
+    frame: i32,
     id: u64,
     rules: &RuleSet,
     destination_shield_type: Option<&str>,
 ) {
-    let frame = sim.session.binary_frame() as i32;
-    let Some(actor) = sim.substrate.entities.get_mut(id) else {
+    let Some(actor) = entities.get_mut(id) else {
         return;
     };
     let Some(state) = actor.seldom.shield.as_ref() else {
@@ -1374,11 +1496,15 @@ pub(crate) fn convert_shield_for_type_change(
 /// with the destination type's own shield (or deletes it when that type has
 /// no positive `Strength`). The source Building drops its shield; a source
 /// Unit is about to be uninitialized.
-pub(crate) fn sync_shield_to_another(sim: &mut Simulation, from: u64, to: u64, rules: &RuleSet) {
-    let frame = sim.session.binary_frame() as i32;
-    let Some(mut state) = sim
-        .substrate
-        .entities
+pub(crate) fn sync_shield_to_another(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    frame: i32,
+    from: u64,
+    to: u64,
+    rules: &RuleSet,
+) {
+    let Some(mut state) = entities
         .get(from)
         .and_then(|entity| entity.shield().cloned())
     else {
@@ -1387,8 +1513,8 @@ pub(crate) fn sync_shield_to_another(sim: &mut Simulation, from: u64, to: u64, r
     let Some(old_ty) = rules.shield_type(state.type_name()).cloned() else {
         return;
     };
-    let destination_type = sim.substrate.entities.get(to).and_then(|entity| {
-        sim.interner
+    let destination_type = entities.get(to).and_then(|entity| {
+        interner
             .object_type(entity.type_ref(), rules)
             .and_then(|object| object.shield_type().map(str::to_owned))
             .and_then(|name| rules.shield_type(&name).cloned())
@@ -1399,10 +1525,10 @@ pub(crate) fn sync_shield_to_another(sim: &mut Simulation, from: u64, to: u64, r
         destination_type.filter(|ty| ty.strength() > 0)
     };
     let Some(new_ty) = new_ty else {
-        if let Some(entity) = sim.substrate.entities.get_mut(to) {
+        if let Some(entity) = entities.get_mut(to) {
             entity.seldom.shield = None;
         }
-        clear_source_building_shield(sim, from);
+        clear_source_building_shield(entities, from);
         return;
     };
     if new_ty.name() != old_ty.name() {
@@ -1412,21 +1538,37 @@ pub(crate) fn sync_shield_to_another(sim: &mut Simulation, from: u64, to: u64, r
     // destination creates its own on the next shield visit.
     state.idle_anim = None;
     state.idle_anim_name = None;
-    if let Some(entity) = sim.substrate.entities.get_mut(to) {
+    if let Some(entity) = entities.get_mut(to) {
         entity.seldom.shield = Some(Box::new(state));
     }
-    clear_source_building_shield(sim, from);
+    clear_source_building_shield(entities, from);
 }
 
-fn clear_source_building_shield(sim: &mut Simulation, id: u64) {
-    let is_building =
-        sim.substrate.entities.get(id).is_some_and(|entity| {
-            entity.category() == crate::map::entities::EntityCategory::Structure
-        });
+impl Simulation {
+    /// Deferred deploy/undeploy handoff: the caller already owns the frame,
+    /// so this hands the entity store and interner to the owner function.
+    pub(crate) fn sync_shield_to_another(
+        &mut self,
+        frame: i32,
+        from: u64,
+        to: u64,
+        rules: &RuleSet,
+    ) {
+        sync_shield_to_another(&mut self.substrate.entities, &self.interner, frame, from, to, rules);
+    }
+}
+
+fn clear_source_building_shield(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    id: u64,
+) {
+    let is_building = entities
+        .get(id)
+        .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Structure);
     if !is_building {
         return;
     }
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.seldom.shield = None;
     }
 }
@@ -1434,21 +1576,19 @@ fn clear_source_building_shield(sim: &mut Simulation, id: u64) {
 /// One `TechnoExt::OnEarlyUpdate -> ShieldClass::AI` visit, in the object's
 /// own AI turn.
 pub(crate) fn tick(
-    sim: &mut Simulation,
+    world: &mut ShieldWorld<'_>,
     id: u64,
     rules: &RuleSet,
-    effects: &mut crate::sim::world::FrameEffects<'_>,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-) {
-    let frame = sim.session.binary_frame() as i32;
-    let Some(entity) = sim.substrate.entities.get(id) else {
-        return;
+) -> ShieldEmissions {
+    let frame = world.session.binary_frame() as i32;
+    let Some(entity) = world.substrate.entities.get(id) else {
+        return ShieldEmissions::default();
     };
     let Some(mut state) = entity.shield().cloned() else {
-        return;
+        return ShieldEmissions::default();
     };
     let Some(ty) = rules.shield_type(state.type_name()) else {
-        return;
+        return ShieldEmissions::default();
     };
 
     // `InLimbo || IsImmobilized` skips the visit; a dead, removed or sinking
@@ -1459,11 +1599,11 @@ pub(crate) fn tick(
         || entity.sinking.is_active()
     {
         if entity.health.current() <= 0 || !entity.lifecycle.object_alive() {
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            if let Some(entity) = world.substrate.entities.get_mut(id) {
                 entity.seldom.shield = None;
             }
         }
-        return;
+        return ShieldEmissions::default();
     }
 
     // Phobos `ShieldClass::AI_Temporal` (src/New/Entity/ShieldClass.cpp,
@@ -1471,12 +1611,12 @@ pub(crate) fn tick(
     // frozen leaves skip `TechnoClass::AI @ 0x6F9E50` entirely. Persist
     // the pause without entering the normal AI's resume/recovery block.
     let techno_ratio = {
-        let entity = sim
+        let entity = world
             .substrate
             .entities
             .get(id)
             .expect("the entity was read above");
-        let strength = sim
+        let strength = world
             .interner
             .object_type(entity.type_ref(), rules)
             .map_or(1, |object| object.strength);
@@ -1489,11 +1629,11 @@ pub(crate) fn tick(
         } else {
             state.timers.self_healing.pause(frame);
         }
-        apply_temporal_idle_action(sim, ty, &mut state);
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        apply_temporal_idle_action(&mut world.substrate.anims, ty, &mut state);
+        if let Some(entity) = world.substrate.entities.get_mut(id) {
             entity.seldom.shield = Some(Box::new(state));
         }
-        return;
+        return ShieldEmissions::default();
     }
 
     // Chronosphere skips ShieldClass::AI through IsImmobilized (+0x27C),
@@ -1501,7 +1641,7 @@ pub(crate) fn tick(
     // The latch also gates the launch frame before BeingWarpedOut is set.
     // Teleport Process state 2 clears it at 0x7198E4 as warp-in begins.
     if entity.chrono_warp_latch() || entity.ai_frozen() {
-        return;
+        return ShieldEmissions::default();
     }
 
     // `EnabledByCheck`: `SelfHealing.EnabledBy` gates the type on its own
@@ -1509,7 +1649,7 @@ pub(crate) fn tick(
     // conversion, so the visit re-reads it.
     let enabled_by = ty.self_healing_enabled_by();
     state.self_healing_enabled = enabled_by.is_empty()
-        || sim
+        || world
             .interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -1521,12 +1661,12 @@ pub(crate) fn tick(
     // `OnlineCheck` for a Powered shield type.
     if ty.powered() {
         let active = !entity.deactivated.is_offline()
-            && !sim.substrate.entities.is_under_emp(id)
+            && !world.substrate.entities.is_under_emp(id)
             && crate::sim::power_system::is_building_powered(
-                sim.power_states.as_map(),
+                world.power_states.as_map(),
                 rules,
                 entity,
-                &sim.interner,
+                world.interner,
             );
         if !active {
             if state.online {
@@ -1544,18 +1684,18 @@ pub(crate) fn tick(
 
     let mut emissions = ShieldEmissions::default();
     let context = {
-        let entity = sim
+        let entity = world
             .substrate
             .entities
             .get(id)
             .expect("the entity was read above");
         let location = crate::sim::movement::ground_pose::object_location(
             entity,
-            sim.map.resolved_terrain.as_ref(),
+            world.resolved_terrain.as_ref(),
         );
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            sim.map.resolved_terrain.as_ref(),
+            world.resolved_terrain.as_ref(),
         );
         ShieldObjectContext {
             owner_house: entity.owner(),
@@ -1583,7 +1723,7 @@ pub(crate) fn tick(
     }
 
     sync_idle_anim(
-        sim,
+        world,
         id,
         rules,
         ty,
@@ -1594,29 +1734,33 @@ pub(crate) fn tick(
         &context,
     );
 
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = world.substrate.entities.get_mut(id) {
         entity.seldom.shield = Some(Box::new(state));
     }
     // `AnimExt::CreateRandomAnim`'s owner house is the shield object's own,
     // `WeaponTypeExt::DetonateAt(weapon, pThis, pThis)` the break/respawn
     // weapon; the object turn commits through its own effects handle.
-    emissions.spawn_anims(sim, rules);
-    emissions.commit_shots(sim, rules, effects, overlay_registry);
+    emissions.spawn_anims(world, rules);
+    emissions
 }
 
 /// `ShieldClass::AI_Temporal`'s `AttachedAnimFlag` switch: `Hides` kills,
 /// `Temporal` sets `UnderTemporal`, `Paused` freezes the frame and
 /// `PausedTemporal` does both.
-fn apply_temporal_idle_action(sim: &mut Simulation, ty: &ShieldType, state: &mut ShieldState) {
+fn apply_temporal_idle_action(
+    anims: &mut crate::sim::anim_class::AnimStore,
+    ty: &ShieldType,
+    state: &mut ShieldState,
+) {
     let Some(anim_id) = state.idle_anim else {
         return;
     };
     let action = ty.idle_anim_temporal_action();
     if action.hides() {
-        kill_idle_anim(sim, state);
+        kill_idle_anim(anims, state);
         return;
     }
-    let Some(anim) = sim.substrate.anims.get_mut(anim_id) else {
+    let Some(anim) = anims.get_mut(anim_id) else {
         state.idle_anim = None;
         state.idle_anim_name = None;
         return;
@@ -1635,7 +1779,7 @@ fn apply_temporal_idle_action(sim: &mut Simulation, ty: &ShieldType, state: &mut
 /// online state. Temporal handling is [`apply_temporal_idle_action`], which
 /// `AI_Temporal` reaches before normal AI.
 fn sync_idle_anim(
-    sim: &mut Simulation,
+    world: &mut ShieldWorld<'_>,
     id: u64,
     rules: &RuleSet,
     ty: &ShieldType,
@@ -1649,7 +1793,7 @@ fn sync_idle_anim(
     // A destroyed anim (finished, owner gone) leaves a stale id behind.
     let live = state
         .idle_anim
-        .filter(|anim| sim.substrate.anims.get(*anim).is_some());
+        .filter(|anim| world.substrate.anims.get(*anim).is_some());
     if live.is_none() {
         state.idle_anim = None;
         state.idle_anim_name = None;
@@ -1664,16 +1808,15 @@ fn sync_idle_anim(
     let desired = damaged
         .then(|| ty.idle_anim_damaged(shield_ratio, yellow, red))
         .flatten()
-        .or_else(|| ty.idle_anim(shield_ratio, yellow, red))
-        .map(str::to_owned);
+        .or_else(|| ty.idle_anim(shield_ratio, yellow, red));
 
     if state.hp <= 0 {
-        kill_idle_anim(sim, state);
+        kill_idle_anim(&mut world.substrate.anims, state);
         return;
     }
 
-    if state.idle_anim_name != desired {
-        kill_idle_anim(sim, state);
+    if state.idle_anim_name.as_deref() != desired {
+        kill_idle_anim(&mut world.substrate.anims, state);
     }
     if state.idle_anim.is_none() {
         let Some(name) = desired else {
@@ -1682,47 +1825,48 @@ fn sync_idle_anim(
         if !state.online {
             return;
         }
-        let type_name = sim.interner.intern(&name);
-        let Some(anim) = sim.spawn_owned_anim(
+        let type_name = world.interner.intern(name);
+        let Some(anim) = world.spawn_named_owned_anim(
             rules,
             type_name,
             context.location,
             context.owner_house,
             Some(id),
-            None,
         ) else {
             return;
         };
-        if let Some(anim) = sim.substrate.anims.get_mut(anim) {
+        if let Some(anim) = world.substrate.anims.get_mut(anim) {
             // Phobos `CreateAnim`: `RemainingIterations = 0xFF`.
             anim.hold_loops();
         }
         state.idle_anim = Some(anim);
-        state.idle_anim_name = Some(name);
+        state.idle_anim_name = Some(name.to_owned());
     }
 
     let Some(anim_id) = state.idle_anim else {
-        return;
-    };
-    let Some(anim) = sim.substrate.anims.get_mut(anim_id) else {
-        state.idle_anim = None;
-        state.idle_anim_name = None;
         return;
     };
 
     if state.temporal {
         // The temporal visit never reaches this normal-AI owner; keep the
         // guard so a future caller cannot create an anim under a freeze.
-        apply_temporal_idle_action(sim, ty, state);
+        apply_temporal_idle_action(&mut world.substrate.anims, ty, state);
         return;
     }
 
-    if !state.online {
-        let action = ty.idle_anim_offline_action();
-        if action.hides() {
-            kill_idle_anim(sim, state);
-            return;
-        }
+    let offline_action = (!state.online).then(|| ty.idle_anim_offline_action());
+    if offline_action.is_some_and(|action| action.hides()) {
+        kill_idle_anim(&mut world.substrate.anims, state);
+        return;
+    }
+
+    let Some(anim) = world.substrate.anims.get_mut(anim_id) else {
+        state.idle_anim = None;
+        state.idle_anim_name = None;
+        return;
+    };
+
+    if let Some(action) = offline_action {
         if action.temporal() {
             anim.pause_attach_effect_anim_for_temporal();
         }
@@ -1736,9 +1880,9 @@ fn sync_idle_anim(
     }
 }
 
-fn kill_idle_anim(sim: &mut Simulation, state: &mut ShieldState) {
+fn kill_idle_anim(anims: &mut crate::sim::anim_class::AnimStore, state: &mut ShieldState) {
     if let Some(anim) = state.idle_anim.take() {
-        sim.substrate.anims.remove(anim);
+        anims.remove(anim);
     }
     state.idle_anim_name = None;
 }
@@ -1937,7 +2081,7 @@ fn respawn(
 /// `FireWeaponAtSelf` break shots for the caller to commit through its
 /// receiver run.
 pub(crate) fn apply_shield_modifiers(
-    sim: &mut Simulation,
+    world: &mut ShieldWorld<'_>,
     rules: &RuleSet,
     warhead: &crate::rules::warhead_type::WarheadType,
     target_id: u64,
@@ -1946,8 +2090,8 @@ pub(crate) fn apply_shield_modifiers(
     if !shield.has_per_target_modifier() {
         return Vec::new();
     }
-    let frame = sim.session.binary_frame() as i32;
-    let mut state = sim
+    let frame = world.session.binary_frame() as i32;
+    let mut state = world
         .substrate
         .entities
         .get(target_id)
@@ -2070,14 +2214,14 @@ pub(crate) fn apply_shield_modifiers(
                 current_name,
             )
         {
-            let location = sim
+            let location = world
                 .substrate
                 .entities
                 .get(target_id)
                 .map(|target| {
                     let location = crate::sim::movement::ground_pose::object_location(
                         target,
-                        sim.map.resolved_terrain.as_ref(),
+                        world.resolved_terrain.as_ref(),
                     );
                     crate::sim::anim_class::AnimWorldCoord {
                         x: location.x,
@@ -2086,13 +2230,13 @@ pub(crate) fn apply_shield_modifiers(
                     }
                 })
                 .expect("the state came from this entity");
-            let owner_house = sim
+            let owner_house = world
                 .substrate
                 .entities
                 .get(target_id)
                 .map(|target| target.owner())
                 .expect("the state came from this entity");
-            sim.spawn_random_owned_anim(
+            world.spawn_random_owned_anim(
                 rules,
                 &break_anim_names(rules, shield, ty),
                 location,
@@ -2100,14 +2244,14 @@ pub(crate) fn apply_shield_modifiers(
                 Some(target_id),
             );
             if let Some(weapon) = break_weapon_name(shield, ty) {
-                let impact = sim
+                let impact = world
                     .substrate
                     .entities
                     .get(target_id)
                     .map(|target| {
                         let coords = crate::sim::movement::ground_pose::object_get_coords(
                             target,
-                            sim.map.resolved_terrain.as_ref(),
+                            world.resolved_terrain.as_ref(),
                         );
                         [coords.x, coords.y, coords.z]
                     })
@@ -2184,111 +2328,77 @@ pub(crate) fn apply_shield_modifiers(
         }
     }
 
-    if let Some(target) = sim.substrate.entities.get_mut(target_id) {
+    if let Some(target) = world.substrate.entities.get_mut(target_id) {
         target.seldom.shield = state;
     }
     shots
 }
 
-impl crate::sim::world::Simulation {
-    /// Resolve one `AnimExt::CreateRandomAnim` shield call: a random
-    /// qualifying name, then construction owned by the object's house and
-    /// attached to the object.
-    fn spawn_random_owned_anim(
-        &mut self,
-        rules: &RuleSet,
-        names: &[String],
-        world_coord: crate::sim::anim_class::AnimWorldCoord,
-        owner_house: crate::sim::intern::InternedId,
-        owner_object: Option<u64>,
-    ) -> Option<crate::sim::anim_class::AnimId> {
-        let anims: Vec<&str> = names
-            .iter()
-            .map(String::as_str)
-            .filter(|name| rules.has_anim_type(name))
-            .collect();
-        if anims.is_empty() {
-            return None;
-        }
-        let pick = self
-            .scenario_rng
-            .next_range_i32_inclusive(0, anims.len() as i32 - 1) as usize;
-        let type_name = self.interner.intern(anims.get(pick)?);
-        self.spawn_owned_anim(
-            rules,
-            type_name,
-            world_coord,
-            owner_house,
-            owner_object,
-            None,
+/// `WeaponTypeExt::DetonateAt(weapon, target, owner, damage, firingHouse)`:
+/// a bullet of the weapon detonating on `target_id` at `impact`. `owner`
+/// is the bullet's owning techno, which can be missing for a kill without
+/// a source. `damage` replaces the weapon's `Damage=` for callers that
+/// override it.
+fn weapon_detonation_at(
+    interner: &mut StringInterner,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    target_id: u64,
+    owner_id: u64,
+    firing_house: Option<crate::sim::intern::InternedId>,
+    impact: [i32; 3],
+    damage: i32,
+) -> Option<crate::sim::projectile::ProjectileDetonation> {
+    let warhead = weapon
+        .warhead
+        .as_deref()
+        .map(|name| interner.intern(name))?;
+    let projectile = weapon
+        .projectile
+        .as_deref()
+        .map(|name| interner.intern(name));
+    let weapon_ref = interner.intern(&weapon.id);
+    Some(crate::sim::projectile::ProjectileDetonation {
+        projectile_id: target_id,
+        source_id: owner_id,
+        target: crate::sim::projectile::ProjectileTarget::Entity(target_id),
+        impact: crate::sim::projectile::ProjectileCoord::new(impact[0], impact[1], impact[2]),
+        payload: crate::sim::projectile::ProjectilePayload::new(
+            damage,
+            warhead,
+            projectile,
+            weapon.bright,
         )
-    }
+        .with_installed_weapon(Some(weapon_ref))
+        .with_source_house(firing_house),
+        reason: crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot,
+    })
+}
 
-    /// `WeaponTypeExt::DetonateAt(weapon, target, owner, damage, firingHouse)`:
-    /// a bullet of the weapon detonating on `target_id` at `impact`. `owner`
-    /// is the bullet's owning techno, which can be missing for a kill without
-    /// a source. `damage` replaces the weapon's `Damage=` for callers that
-    /// override it.
-    fn weapon_detonation_at(
-        &mut self,
-        weapon: &crate::rules::weapon_type::WeaponType,
-        target_id: u64,
-        owner_id: u64,
-        firing_house: Option<crate::sim::intern::InternedId>,
-        impact: [i32; 3],
-        damage: i32,
-    ) -> Option<crate::sim::projectile::ProjectileDetonation> {
-        let warhead = weapon
-            .warhead
-            .as_deref()
-            .map(|name| self.interner.intern(name))?;
-        let projectile = weapon
-            .projectile
-            .as_deref()
-            .map(|name| self.interner.intern(name));
-        let weapon_ref = self.interner.intern(&weapon.id);
-        Some(crate::sim::projectile::ProjectileDetonation {
-            projectile_id: target_id,
-            source_id: owner_id,
-            target: crate::sim::projectile::ProjectileTarget::Entity(target_id),
-            impact: crate::sim::projectile::ProjectileCoord::new(impact[0], impact[1], impact[2]),
-            payload: crate::sim::projectile::ProjectilePayload::new(
-                damage,
-                warhead,
-                projectile,
-                weapon.bright,
+/// Resolve each queued `FireWeaponAtSelf` shot into its
+/// `WeaponTypeExt::DetonateAt` detonation (`src/Ext/WeaponType/Body.cpp`
+/// DetonateAt target overload): the weapon's own `Damage=` on the shield
+/// owner, `pFiringHouse = nullptr`. The committing caller runs these
+/// through its receiver run (or a fresh one, for the AI visits).
+pub(crate) fn shield_break_detonations(
+    interner: &mut StringInterner,
+    shots: Vec<BreakShot>,
+    rules: &RuleSet,
+) -> Vec<crate::sim::projectile::ProjectileDetonation> {
+    let mut detonations = Vec::with_capacity(shots.len());
+    for shot in shots {
+        if let Some(weapon) = rules.weapon(&shot.weapon_name)
+            && let Some(detonation) = weapon_detonation_at(
+                interner,
+                weapon,
+                shot.target_id,
+                shot.target_id,
+                None,
+                shot.impact,
+                weapon.damage,
             )
-            .with_installed_weapon(Some(weapon_ref))
-            .with_source_house(firing_house),
-            reason: crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot,
-        })
-    }
-
-    /// Resolve each queued `FireWeaponAtSelf` shot into its
-    /// `WeaponTypeExt::DetonateAt` detonation (`src/Ext/WeaponType/Body.cpp`
-    /// DetonateAt target overload): the weapon's own `Damage=` on the shield
-    /// owner, `pFiringHouse = nullptr`. The committing caller runs these
-    /// through its receiver run (or a fresh one, for the AI visits).
-    pub(crate) fn shield_break_detonations(
-        &mut self,
-        shots: Vec<BreakShot>,
-        rules: &RuleSet,
-    ) -> Vec<crate::sim::projectile::ProjectileDetonation> {
-        let mut detonations = Vec::with_capacity(shots.len());
-        for shot in shots {
-            if let Some(weapon) = rules.weapon(&shot.weapon_name)
-                && let Some(detonation) = self.weapon_detonation_at(
-                    weapon,
-                    shot.target_id,
-                    shot.target_id,
-                    None,
-                    shot.impact,
-                    weapon.damage,
-                )
-            {
-                detonations.push(detonation);
-            }
+        {
+            detonations.push(detonation);
         }
-        detonations
     }
+    detonations
 }

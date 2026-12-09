@@ -1567,7 +1567,39 @@ fn commit_entity(
                         target.phobos_armor_multiplier(),
                     );
                     let input = event.damage;
-                    crate::sim::shield::pre_receive_damage(world, rules, event, input, &divisors)
+                    let scope_depth = world.object_placement_scope_depth();
+                    let mut shield_world = crate::sim::shield::ShieldWorld {
+                        object_placement_scope_depth: scope_depth,
+                        substrate: &mut world.substrate,
+                        interner: &mut world.interner,
+                        terrain_objects: &mut world.terrain_objects,
+                        ore_growth_config: &world.ore_growth_config,
+                        ore_growth_state: &mut world.ore_growth_state,
+                        houses: &world.houses,
+                        house_alliances: &world.house_alliances,
+                        session: &world.session,
+                        rng: &mut world.scenario_rng,
+                        native_unique_ids: &mut world.native_unique_ids,
+                        lifecycle_test_events: &mut world.lifecycle_test_events,
+                        sounds: &mut world.sound_events,
+                        projectiles: &mut world.projectiles,
+                        waves: &mut world.waves,
+                        resolved_terrain: &mut world.map.resolved_terrain,
+                        shared_cell_dummy: &world.map.shared_cell_dummy,
+                        overlay_grid: &mut world.map.overlay_grid,
+                        smudge_grid_slot: &mut world.map.smudge_grid,
+                        dirty_cells: &mut world.dirty_cells,
+                        alpha_shapes: &mut world.alpha_shapes,
+                        power_states: &world.power_states,
+                    };
+                    crate::sim::shield::pre_receive_damage(
+                        &mut shield_world,
+                        &mut world.combat_light_requests,
+                        rules,
+                        event,
+                        input,
+                        &divisors,
+                    )
                 }
                 _ => None,
             }
@@ -1614,7 +1646,8 @@ fn commit_entity(
                     .expect("the outer test holds a receipt")
                     .break_shots,
             );
-            let detonations = world.shield_break_detonations(shots, rules);
+            let detonations =
+                crate::sim::shield::shield_break_detonations(&mut world.interner, shots, rules);
             let commit = commit_projectiles(world, run, &detonations, rules, overlay_registry);
             death.append(commit.effects);
             under_attack_events.extend(commit.under_attack_events);

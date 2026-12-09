@@ -73,7 +73,36 @@ fn shield(sim: &Simulation) -> &ShieldState {
 
 fn tick_world(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     let mut effects = FrameEffects::default();
-    super::tick(sim, id, rules, &mut effects, None);
+    let scope_depth = sim.object_placement_scope_depth();
+    let mut world = super::ShieldWorld {
+        object_placement_scope_depth: scope_depth,
+        substrate: &mut sim.substrate,
+        interner: &mut sim.interner,
+        terrain_objects: &mut sim.terrain_objects,
+        ore_growth_config: &sim.ore_growth_config,
+        ore_growth_state: &mut sim.ore_growth_state,
+        houses: &sim.houses,
+        house_alliances: &sim.house_alliances,
+        session: &sim.session,
+        rng: &mut sim.scenario_rng,
+        native_unique_ids: &mut sim.native_unique_ids,
+        lifecycle_test_events: &mut sim.lifecycle_test_events,
+        sounds: &mut sim.sound_events,
+        projectiles: &mut sim.projectiles,
+        waves: &mut sim.waves,
+        resolved_terrain: &mut sim.map.resolved_terrain,
+        shared_cell_dummy: &sim.map.shared_cell_dummy,
+        overlay_grid: &mut sim.map.overlay_grid,
+        smudge_grid_slot: &mut sim.map.smudge_grid,
+        dirty_cells: &mut sim.dirty_cells,
+        alpha_shapes: &mut sim.alpha_shapes,
+        power_states: &sim.power_states,
+    };
+    let emissions = super::tick(&mut world, id, rules);
+    drop(world);
+    let detonations =
+        super::shield_break_detonations(&mut sim.interner, emissions.into_shots(), rules);
+    sim.commit_attach_effect_detonations(&detonations, rules, None, &mut effects);
 }
 fn health(sim: &Simulation) -> i32 {
     sim.substrate.entities.get(1).unwrap().health.current()
@@ -394,9 +423,8 @@ fn idle_anim_offline_and_temporal_actions_hide_it() {
         "IdleAnim=IDLE\nIdleAnim.OfflineAction=hides\nIdleAnim.TemporalAction=hides",
         "",
     );
-    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
-        "[IDLE]\nRate=100\n",
-    ));
+    let mut art =
+        crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str("[IDLE]\nRate=100\n"));
     art.bind_anim_frame_count_for_test("IDLE", 1);
     rules.replace_art_registry_for_test(art);
     let (mut sim, _) = scene(&rules);
@@ -434,7 +462,7 @@ fn idle_anim_offline_and_temporal_actions_hide_it() {
 
     let ty = rules.shield_type("TestShield").expect("fixture type");
     let mut state = shield(&sim).clone();
-    super::apply_temporal_idle_action(&mut sim, ty, &mut state);
+    super::apply_temporal_idle_action(&mut sim.substrate.anims, ty, &mut state);
     assert!(state.idle_anim.is_none());
     assert!(sim.substrate.anims.get(anim).is_none());
 }
@@ -502,8 +530,41 @@ fn a_non_transferring_shield_retypes_and_scales_on_conversion() {
         .unwrap()
         .hp = 40;
 
-    super::convert_shield_for_type_change(&mut sim, 1, &rules, Some("NewShield"));
+    super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
 
+    assert_eq!(shield(&sim).type_name(), "NewShield");
+    assert_eq!(shield(&sim).hp(), 80, "40/100 becomes 80/200");
+}
+
+/// The production Ares type-conversion entry, not the shield helper, binds
+/// the destination object's `ShieldType=NewShield` when `AllowTransfer=no`.
+/// The old bug looked up a shield type named after the object type (`TEST2`)
+/// and silently dropped the shield.
+#[test]
+fn the_conversion_entry_binds_the_destination_types_shield() {
+    let rules = conversion_rules("AllowTransfer=no");
+    let (mut sim, _) = scene(&rules);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 40;
+    let target = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: "TEST2".to_owned(),
+    };
+
+    assert!(sim.convert_techno_type(1, &target, &rules, &mut FrameEffects::default()));
     assert_eq!(shield(&sim).type_name(), "NewShield");
     assert_eq!(shield(&sim).hp(), 80, "40/100 becomes 80/200");
 }
@@ -525,7 +586,14 @@ fn sync_shield_to_another_moves_or_retypes_on_the_destination() {
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::sync_shield_to_another(&mut sim, 1, 2, &rules);
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
     let destination = sim
         .substrate
         .entities
@@ -550,7 +618,14 @@ fn sync_shield_to_another_moves_or_retypes_on_the_destination() {
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::sync_shield_to_another(&mut sim, 1, 2, &rules);
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
     let destination = sim
         .substrate
         .entities
@@ -582,12 +657,24 @@ fn add_conversion_target(sim: &mut Simulation, id: u64, type_name: &str) {
 fn allow_transfer_keeps_the_old_shield_and_convert_can_override_it() {
     let rules = conversion_rules("AllowTransfer=yes");
     let (mut sim, _) = scene(&rules);
-    super::convert_shield_for_type_change(&mut sim, 1, &rules, Some("NewShield"));
+    super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
     assert_eq!(shield(&sim).type_name(), "TestShield");
 
     let rules = conversion_rules("AllowTransfer=yes\nAllowTransfer.Convert=no");
     let (mut sim, _) = scene(&rules);
-    super::convert_shield_for_type_change(&mut sim, 1, &rules, Some("NewShield"));
+    super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
     assert_eq!(shield(&sim).type_name(), "NewShield");
 }
 
@@ -604,7 +691,13 @@ fn a_destination_without_a_shield_removes_a_non_transferring_shield() {
     ))
     .unwrap();
     let (mut sim, _) = scene(&rules);
-    super::convert_shield_for_type_change(&mut sim, 1, &rules, None);
+    super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        None,
+    );
     assert!(
         sim.substrate
             .entities
