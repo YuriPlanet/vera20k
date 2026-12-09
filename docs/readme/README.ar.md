@@ -47,7 +47,7 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 
 سيساعد القائمون على المشروع في المراجعة والتكامل والدمج، وسيُنسب إليك الفضل كاملًا في مساهمتك. راجع [CONTRIBUTING.md](../../CONTRIBUTING.md) لمعرفة شروط المساهمة.
 
-المشرفون: [Halvor Nikolai Rusten](https://github.com/hrusten)، [Randerion(HaoJun0823)](https://github.com/HaoJun0823)، [libi](https://github.com/libi)، [Norrapat Nimmanee](https://github.com/icharge)
+المديرون: [Halvor Nikolai Rusten](https://github.com/hrusten)، [Randerion(HaoJun0823)](https://github.com/HaoJun0823)، [libi](https://github.com/libi)، [Norrapat Nimmanee](https://github.com/icharge)
 
 القائمون على المشروع: [风雨声](https://github.com/996666925)، [Kironix](https://github.com/EncoreAlpha)، [zzzzzzzh321](https://github.com/zzzzzzzh321)، [八音盒](https://github.com/1372704087)، [hathlife](https://github.com/hathlife)، [IronShock](https://github.com/IronShock)
 
