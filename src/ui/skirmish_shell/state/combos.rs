@@ -72,6 +72,7 @@ pub fn combo_items(
     id: SkirmishComboId,
 ) -> Vec<SkirmishComboItem> {
     match id {
+        // VERA: then each bot of the Bots folder (RFC 0001 6j).
         SkirmishComboId::AiType(_) => [
             SkirmishAiRowType::None,
             SkirmishAiRowType::Easy,
@@ -79,8 +80,18 @@ pub fn combo_items(
             SkirmishAiRowType::Hard,
         ]
         .into_iter()
+        .chain(state.bots.row_types())
         .map(SkirmishComboItem::AiType)
         .collect(),
+        // VERA: the player's own list ends with Observer where the mode
+        // admits observers, as a network room's does.
+        SkirmishComboId::Side(0) => {
+            let mut items = state.country_catalog.items().to_vec();
+            if state.selected_mode_observers_allowed {
+                items.push(SkirmishComboItem::Country(SkirmishCountryChoice::Observer));
+            }
+            items
+        }
         SkirmishComboId::Side(_) => state.country_catalog.items().to_vec(),
         SkirmishComboId::Color(row) => available_color_choices(
             state.lobby_colors,
@@ -215,7 +226,7 @@ pub fn team_items(state: &SkirmishShellState, maps: &[MapMenuEntry]) -> Vec<Skir
 ///
 /// [`SKIRMISH_TEAMS`]: crate::skirmish_launch::SKIRMISH_TEAMS
 fn skirmish_team_count(state: &SkirmishShellState, maps: &[MapMenuEntry]) -> u8 {
-    if super::selected_player_rows(state, maps) > SKIRMISH_PLAYER_SLOT_COUNT {
+    if super::player_name::selected_map_start_rows(state, maps) > SKIRMISH_PLAYER_SLOT_COUNT {
         crate::skirmish_launch::SKIRMISH_TEAMS
     } else {
         crate::skirmish_launch::NATIVE_TEAMS
@@ -227,17 +238,23 @@ pub fn selected_combo_item(
     id: SkirmishComboId,
 ) -> Option<SkirmishComboItem> {
     match id {
+        // VERA: an observing player's row shows no colour, start or team.
+        SkirmishComboId::Color(0) | SkirmishComboId::Start(0) | SkirmishComboId::Team(0)
+            if state.player_observer =>
+        {
+            None
+        }
         SkirmishComboId::AiType(idx) => state
             .opponents
             .get(idx)
             .map(|opponent| SkirmishComboItem::AiType(opponent.row_type)),
-        SkirmishComboId::Side(0) => {
-            Some(SkirmishComboItem::Country(if state.player_country_random {
-                SkirmishCountryChoice::Random
-            } else {
-                SkirmishCountryChoice::Country(state.player_country)
-            }))
-        }
+        SkirmishComboId::Side(0) => Some(SkirmishComboItem::Country(if state.player_observer {
+            SkirmishCountryChoice::Observer
+        } else if state.player_country_random {
+            SkirmishCountryChoice::Random
+        } else {
+            SkirmishCountryChoice::Country(state.player_country)
+        })),
         SkirmishComboId::Side(row) => state.opponents.get(row - 1).map(|opponent| {
             SkirmishComboItem::Country(if opponent.country_random {
                 SkirmishCountryChoice::Random
@@ -307,14 +324,16 @@ pub fn combo_enabled(
 pub fn combo_open(state: &SkirmishShellState, id: SkirmishComboId) -> bool {
     match id {
         SkirmishComboId::AiType(_) => true,
-        SkirmishComboId::Side(0) | SkirmishComboId::Color(0) | SkirmishComboId::Start(0) => true,
+        SkirmishComboId::Side(0) => true,
+        // VERA: an observing player holds no colour or start.
+        SkirmishComboId::Color(0) | SkirmishComboId::Start(0) => !state.player_observer,
         // The whole Team column follows the selected mode's `AlliesAllowed`,
         // the local row included: the native refresh pass reads that byte once
         // and hands it to every one of the eight team controls. With allying
         // forbidden (stock Free For All and Cooperative) the column is dead, so
         // the player cannot put themselves or an AI on a team the mode
         // disallows.
-        SkirmishComboId::Team(0) => state.selected_mode_allies_allowed,
+        SkirmishComboId::Team(0) => state.selected_mode_allies_allowed && !state.player_observer,
         SkirmishComboId::Side(row) | SkirmishComboId::Color(row) | SkirmishComboId::Start(row) => {
             state
                 .opponents
@@ -337,6 +356,29 @@ pub fn combo_open(state: &SkirmishShellState, id: SkirmishComboId) -> bool {
     }
 }
 
+/// The player plays again after watching. A colour or start another row
+/// took while they watched is no longer theirs: the row shows Random there.
+fn stop_observing(state: &mut SkirmishShellState) {
+    if !std::mem::replace(&mut state.player_observer, false) {
+        return;
+    }
+    if state.player_color_claimed
+        && color_claimed_by_other_row(
+            state,
+            0,
+            normal_color_index(state, state.player_color_index),
+        )
+        .is_some()
+    {
+        state.player_color_claimed = false;
+    }
+    if state.player_start_position != LaunchStartPosition::Auto
+        && start_position_taken_by_other_row(state, 0, state.player_start_position)
+    {
+        state.player_start_position = LaunchStartPosition::Auto;
+    }
+}
+
 fn selected_start_position(state: &SkirmishShellState, row: usize) -> Option<LaunchStartPosition> {
     if row == 0 {
         Some(state.player_start_position)
@@ -353,7 +395,7 @@ fn start_position_taken_by_other_row(
     row: usize,
     start: LaunchStartPosition,
 ) -> bool {
-    if state.player_start_position == start && row != 0 {
+    if state.player_start_position == start && row != 0 && !state.player_observer {
         return true;
     }
     state
@@ -365,7 +407,7 @@ fn start_position_taken_by_other_row(
 
 fn selected_color_claim(state: &SkirmishShellState, row: usize) -> Option<usize> {
     if row == 0 {
-        if state.player_color_claimed {
+        if state.player_color_claimed && !state.player_observer {
             Some(normal_color_index(state, state.player_color_index))
         } else {
             None
@@ -388,6 +430,7 @@ fn color_claimed_by_other_row(
 ) -> Option<usize> {
     if row != 0
         && state.player_color_claimed
+        && !state.player_observer
         && normal_color_index(state, state.player_color_index) == color
     {
         return Some(0);
@@ -459,11 +502,28 @@ pub fn apply_combo_selection(
         }
         (SkirmishComboId::Side(0), SkirmishComboItem::Country(choice)) => match choice {
             SkirmishCountryChoice::Random => {
+                stop_observing(state);
                 state.player_country_random = true;
             }
             SkirmishCountryChoice::Country(country) => {
+                stop_observing(state);
                 state.player_country_random = false;
                 state.player_country = country;
+            }
+            // The country stays behind the Observer for when the player
+            // plays again; the row's colour, start and team come free. The
+            // computers leave the team the mode gives them against the
+            // player: with no one to side against, they play each other.
+            SkirmishCountryChoice::Observer => {
+                if !std::mem::replace(&mut state.player_observer, true)
+                    && !state.selected_mode_must_ally
+                {
+                    for opponent in &mut state.opponents {
+                        if opponent.team == super::player_name::COMPUTER_TEAM {
+                            opponent.team = -2;
+                        }
+                    }
+                }
             }
         },
         (SkirmishComboId::Side(row), SkirmishComboItem::Country(choice)) => {
@@ -476,6 +536,8 @@ pub fn apply_combo_selection(
                         opponent.country_random = false;
                         opponent.country = country;
                     }
+                    // A computer never watches.
+                    SkirmishCountryChoice::Observer => {}
                 }
             }
         }

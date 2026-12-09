@@ -31,5 +31,5 @@ pub use vera20k_rules::{GameAssetManager, assets};
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_rules::test_fixture;
 pub use vera20k_sim::sim;
-pub use vera20k_skirmish_launch::skirmish_launch;
+pub use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 pub use vera20k_util::util;

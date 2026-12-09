@@ -198,6 +198,13 @@ impl Host<'_, '_> {
     /// `trigger_create`: checks every event, clause and action, then adds
     /// the trigger to the trigger runtime.
     pub fn create_trigger(&mut self, def: &TriggerDef) -> Result<(i64, Status), Invalid> {
+        // A bot's triggers only tell it what happened: every action a
+        // `Module` delivery, and no decision (RFC 0001 6j).
+        if self.source.is_bot()
+            && (def.decide_key != -1 || def.actions.iter().any(|a| a.kind != ACTION_MODULE))
+        {
+            return Ok((0, Status::Refused));
+        }
         if let Some(status) = super::decide::check_decide_key(def, self.rules)? {
             return Ok((0, status));
         }
@@ -496,6 +503,7 @@ impl Simulation {
                 frame_effects: &mut effects,
                 rng: &mut SimRng::new(0),
                 source,
+                name: None,
                 orders: &mut Vec::new(),
                 rules_ini: None,
             }),

@@ -432,6 +432,8 @@ impl App {
                 );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
+            // Bot modules (RFC 0001 6j); the folder need not exist.
+            crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
         }
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),

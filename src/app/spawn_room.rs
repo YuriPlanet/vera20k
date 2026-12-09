@@ -198,6 +198,27 @@ impl SpawnRoom {
         self.official_ruleset.validate(&mode.override_file)?;
         // An in-game player takes them as `MatchSession::apply_published_mode`.
         mode.apply_official_settings(&self.launch.mode);
+        // VERA: bot seats (RFC 0001 6j) are the room's, as its seats are. A
+        // spawn.ini may leave `[HouseBots]` out; one that names bots names
+        // the room's, computer player by computer player.
+        let bots = |launch: &SkirmishLaunchSession| {
+            let bots: Vec<_> = launch
+                .bot_houses()
+                .into_iter()
+                .map(|(seat, house)| format!("{house} {} ({})", seat.file, seat.sha256))
+                .collect();
+            if bots.is_empty() {
+                "none".to_owned()
+            } else {
+                bots.join(", ")
+            }
+        };
+        ensure!(
+            launch.bot_seats().is_empty() || bots(launch) == bots(&self.launch),
+            "[Relay] Room seats the bots {}, not spawn.ini's [HouseBots] {}",
+            bots(&self.launch),
+            bots(launch)
+        );
         let local_player_index = launch.local_player_index;
         let selected_map_file = launch.selected_map_file.take();
         *launch = self.launch.clone();

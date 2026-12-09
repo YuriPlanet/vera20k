@@ -4,6 +4,9 @@ pub use crate::sim::ext_modules::*;
 #[path = "ext_modules_action_tests.rs"]
 mod action_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
+#[path = "ext_modules_bot_tests.rs"]
+mod bot_tests;
+#[cfg(all(test, tests_sim_ext_modules))]
 #[path = "ext_modules_claim_tests.rs"]
 mod claim_tests;
 #[cfg(all(test, tests_sim_ext_modules))]

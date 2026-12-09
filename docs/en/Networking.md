@@ -948,6 +948,30 @@ games that can watch it (`Vera-Watch-AI: 1`). Nothing new travels. A lobby from
 before this refuses to start it, and the host's game says the match could not start; an
 older game keeps its rule that someone plays, and a rollback does again.
 
+Offline Skirmish starts the same match (VERA's; gamemd's Skirmish page has no observer):
+the player's own Side list ends with Observer. An observing player holds no colour, start or
+team, and the page shows one more computer row, so the map seats a computer in each of its
+starts. Start Game asks for two computer players or more, not all on one team, and the
+match runs as a room's does until one AI, or one team of them, is left. The last setup
+(`SkirmishSetups.ini`, `Player=-3,...`) remembers that the player watched; the profile keeps
+the side and colour they last played. A single-player `spawn.ini` starts it too
+([external launches](spawn.md#spectators)).
+
+Bot modules can play the computers ([bot seats](rfcs/0001-wasm-extension-modules.md#6j-bot-seats)):
+a Skirmish computer row can pick a `.wasm` file from the Bots folder, and a launcher seats one with
+`spawn.ini`'s `[HouseBots]` ([external launches](spawn.md#bot-seats)), offline or in a network
+launch. The launch carries each seat's file name and SHA-256. Every game reads the file from its own
+Bots folder and refuses the match when the file is missing or differs, saying which seat and file.
+The bots' module slots and seat claims are part of the world state each network start compares, so
+games that seat different bots do not start together. A released game without bot seats does not
+read `[HouseBots]` and seats the game's own AI. Its start state differs from a newer game's, so a
+mixed match is refused at the start, and a rollback leaves bot seats unread again. No bytes travel.
+A launch file's `[Relay] Room` plays the room's `bot_seats` (the launch JSON names them only when
+there are some). v0.4.7 and older read no `[Relay] Room`: they play `spawn.ini`'s own seats with the
+game's AI, so the start refuses them as above. A build that reads rooms but has no bot seats refuses
+such a room file as invalid, and the launcher reports the failed start. No lobby or relay message changes. VERA's LAN and online room pages do not offer bot
+seats yet.
+
 A VERA room whose host leaves stays open when every game left in it said at sign-in that
 it can take over (`Vera-Host-Handover: 1`, sent by every game built with this): the
 lobby makes the player who has been in it longest its host and sends `host_changed`

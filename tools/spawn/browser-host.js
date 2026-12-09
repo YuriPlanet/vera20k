@@ -7,7 +7,7 @@
 import '/network.js';
 import '/lobby.js';
 import init, {
-  fonts_ready, import_mod_file, import_spawn_file, mount_retail, prepare_audio, set_lifecycle_callback, set_mod,
+  fonts_ready, import_bot_file, import_mod_file, import_spawn_file, mount_retail, prepare_audio, set_lifecycle_callback, set_mod,
   spawn_leave, start_spawn,
 } from '/pkg/vera20k.js';
 // Only a --threads package exports initThreadPool.
@@ -89,6 +89,11 @@ try {
     set_mod(mod.name);
     note('info', [`host imported mod ${mod.name} (${mod.files.length} files)`]);
   }
+  const bots = await (await fetch(`/e2e/p${source}/bots.json`)).json();
+  for (const file of bots) {
+    import_bot_file(file, new Uint8Array(await (await fetch(`/e2e/p${source}/Bots/${encodeURIComponent(file)}`)).arrayBuffer()));
+  }
+  if (bots.length) note('info', [`host imported ${bots.length} bots`]);
   import_spawn_file('spawnmap.ini', new Uint8Array(await (await fetch(`/e2e/p${source}/spawnmap.ini`)).arrayBuffer()));
   const spawn = await (await fetch(`/e2e/p${source}/spawn.ini`)).text();
   note('info', [`host imported ${files.length} retail files; starting the spawn`]);

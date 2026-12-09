@@ -159,7 +159,7 @@ impl IniNames {
     /// Bytes for the state hash and the multiplayer checksum.
     pub(crate) fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
         let registrations = self.registrations.iter().flat_map(|r| {
-            [r.source as u8, r.kind as u8, r.section as u8]
+            [r.source.tag() as u8, r.kind as u8, r.section as u8]
                 .into_iter()
                 .chain(r.key.to_le_bytes())
                 .chain(r.name.bytes())

@@ -176,6 +176,10 @@ fn show_skirmish_flags(
     let entries = maps.catalog().shell_maps();
     let flag = |slot: usize| {
         if slot == 0 {
+            // VERA: an observing player shows the network rooms' observer flag.
+            if shell.player_observer {
+                return flag_pcx_for_side_item_data(-3);
+            }
             let (random, country) = (shell.player_country_random, shell.player_country);
             return flag_name_for_country_choice(&shell.country_catalog, random, country);
         }

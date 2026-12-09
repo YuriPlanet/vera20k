@@ -1360,7 +1360,7 @@ fn a_modifier_survives_save_and_load() {
 }
 
 /// `vera.vars` bytes for (name, scope, visibility, default) entries.
-fn vars_section(entries: &[(&str, u8, u8, i64)]) -> String {
+pub(super) fn vars_section(entries: &[(&str, u8, u8, i64)]) -> String {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&(entries.len() as u32).to_le_bytes());
     for (name, scope, visibility, default) in entries {

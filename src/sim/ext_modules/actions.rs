@@ -628,6 +628,7 @@ impl Run<'_, '_, '_, '_> {
             frame_effects: &mut *self.ctx.frame_effects,
             rng: &mut rng,
             source: self.ctx.source,
+            name: None,
             orders: &mut orders,
             rules_ini: None,
         })

@@ -3179,8 +3179,15 @@ fn load_map_first_step(
                                 services.themes,
                             );
                             // Wasm extension modules (RFC 0001), which ran
-                            // `on_rules` with the rules. One that cannot
-                            // start stops the match before it starts.
+                            // `on_rules` with the rules, and the launch's
+                            // bots (RFC 0001 6j), which never run there. One
+                            // that cannot start stops the match before it
+                            // starts.
+                            let mut ext_modules = ext_modules;
+                            if let Some(launch) = skirmish_launch_session {
+                                ext_modules.add_launch_bots(launch)
+                                    .map_err(|e| anyhow::anyhow!("Wasm bot module: {e}"))?;
+                            }
                             staged_simulation
                                 .install_scenario_ext_modules(
                                     &rules,
