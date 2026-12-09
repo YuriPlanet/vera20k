@@ -1814,8 +1814,8 @@
     },
     "zh-CN/telemetry-dashboard.md": {
       "source": "en/telemetry-dashboard.md",
-      "sourceHash": "96bf6ac9d4c21db46ca700c1b503d1fcda0fc22a24e9f7617d601c0acc9d237b",
-      "translationHash": "702b93fbddccec7dafbe8a14849c59fda6250f6e74bbf7c4ac278a53b9e34aec"
+      "sourceHash": "bc539bdfbadd6371f885f40bf6d6c350491d2c0b13b5cd57626dce538dd93246",
+      "translationHash": "7d3c8ada100f631ae3841539329ea459739e9c9a385f82e1e290dc55abf9b184"
     }
   }
 }

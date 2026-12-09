@@ -105,6 +105,27 @@ None of this touches the simulation: the picture mode never pauses, steps or
 mutates the world. The whole-map pass costs about 4.7 ms of `render.world_ms`
 while a viewer is attached and does nothing when none is.
 
+## Known risk in ordinary builds
+
+The live audio needs the engine's own mix, so `src/audio/tap_output.rs` replaces
+rodio's `MixerDeviceSink` as the desktop audio output **in every build**, feature
+or not. Without a dashboard it is meant to behave as before — same device choice,
+same mute when the window is deactivated, same 512-frame SFX period — but it is
+the one part of this feature an ordinary player can hear, and it is not
+compile-time excluded.
+
+If the tapped output cannot open — the device refuses the fixed 512-frame period,
+its default format is neither F32 nor I16, or there is no device — both players
+fall back to rodio's default sink. Sound continues, but possibly on the system
+default rather than the device picked in Options, and the dashboard has no audio
+stream while this lasts. Verified on Windows at 48 kHz F32 with 512-frame periods;
+other devices and rates, exclusive mode, unplugging the device during play and
+the Linux and macOS backends are untested.
+
+Deliberate, not a defect: while a dashboard subscribes to audio, the local
+speaker is muted and retail's score stops, so the stream carries the match's
+effects and EVA alone.
+
 ## Limits
 
 Snapshots update at most ten times per second, including while paused; the

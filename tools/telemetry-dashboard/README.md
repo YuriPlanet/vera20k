@@ -97,6 +97,14 @@ output, both players fall back to their own rodio sinks and the picture stream i
 unaffected. `tap_output` keeps the same 512-frame period the SFX path used, so
 short `CreditTicks` cues still reach the device before the arbiter stops them.
 
+This output is not behind the feature: every desktop build opens it, so the risk
+of the change is in ordinary play too. A fallback keeps sound but opens rodio's
+default sink, which may be the system default rather than the device picked in
+Options. This machine opened 48 kHz F32 with 512-frame periods; other devices
+and rates, exclusive mode, hot-unplug during play and the Linux and macOS
+backends are untested. While a dashboard listens, the local speaker is muted and
+the score stops by design, leaving effects and EVA in the stream.
+
 ### Recording a match
 
 The **record match** button captures the visible canvas (30 fps) plus the same
