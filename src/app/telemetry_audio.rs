@@ -65,7 +65,7 @@ impl AudioPump {
     /// The mixer may not exist yet — audio players open lazily — so the thread
     /// waits for it instead of failing, which makes the start order irrelevant.
     pub fn spawn(sink: AudioSink) -> Self {
-        crate::audio::tap_output::set_local_audio_forced(local_audio_forced());
+        crate::audio::speaker_gate::set_local_audio_forced(local_audio_forced());
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let handle = thread::Builder::new()
@@ -98,7 +98,7 @@ impl Drop for AudioPump {
         }
         // Nobody is carrying the mix any more: the speaker follows the window
         // again.
-        crate::audio::tap_output::set_browser_listening(false);
+        crate::audio::speaker_gate::set_browser_listening(false);
     }
 }
 
@@ -127,7 +127,7 @@ fn pump(ring: Arc<PcmRing>, sample_rate: u32, sink: AudioSink, stop: &AtomicBool
             // While a dashboard plays this mix, the speaker stops: hearing the
             // match twice, once live and once from the browser a moment later,
             // sounds like a fault.
-            crate::audio::tap_output::set_browser_listening(wanted);
+            crate::audio::speaker_gate::set_browser_listening(wanted);
             log::info!(
                 "Dashboard audio {}",
                 if wanted {
