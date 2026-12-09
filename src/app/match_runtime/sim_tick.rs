@@ -581,7 +581,10 @@ fn local_end_game_entry<'a>(
 ) -> Option<crate::rules::end_game::EndGamePresentation<'a>> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     // A mission owns its own result screens; the match card is a match's.
-    if sim.session().uses_campaign_world() {
+    // Someone who watched only AI play has no result of their own.
+    if sim.session().uses_campaign_world()
+        || crate::app::match_runtime::scenario_exit::watching_only_ai(sim)
+    {
         return None;
     }
     let house = sim

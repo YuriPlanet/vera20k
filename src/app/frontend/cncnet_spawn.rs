@@ -822,16 +822,17 @@ fn skirmish(
         } else {
             section.read_string("Name", "Player", 512)
         };
-        // docs/en/spawn.md: a multiplayer human may watch. Spectators take no
-        // country, colour or start; scenario startup normalizes them.
+        // docs/en/spawn.md: a human may watch. Spectators take no country,
+        // colour or start; scenario startup normalizes them. *(VERA)* One
+        // person alone may watch too, as the Skirmish page's Observer does,
+        // while two or more AI play (checked below).
         let observer = spectator(ini, house)?;
-        ensure!(
-            multiplayer || !observer,
-            "Multi{} is a spectator",
-            house + 1
-        );
         let (country, color) = if observer {
-            (LaunchCountry::from_country_index(0), 0)
+            // A network launch's spectator is normalized with the room's
+            // assignments; offline nothing else does, so it takes the
+            // observer's colour here, as the Skirmish page's Observer does.
+            let color = if multiplayer { 0 } else { OBSERVER_PRIORITY };
+            (LaunchCountry::from_country_index(0), color)
         } else {
             (country(section, "Side")?, color(section, "Color")?)
         };
@@ -1040,6 +1041,12 @@ fn skirmish(
         !multiplayer || players + ai_count >= 2,
         "a multiplayer launch needs at least two playing participants"
     );
+    // A single-player launch whose one human watches plays the AI against
+    // each other.
+    ensure!(
+        multiplayer || players > 0 || ai_count >= 2,
+        "a spectator's single-player launch needs at least two AI players"
+    );
     // Up to eight houses keep distinct colours. Past eight the launcher
     // decides: this reader runs before the rules' colour list is known, and
     // VERA's rooms keep colours apart while their list covers every player
@@ -1191,7 +1198,7 @@ fn start(
     Ok(LaunchStartPosition::Position(value as u8))
 }
 
-/// `[IsSpectator] MultiN`; only multiplayer humans may set it.
+/// `[IsSpectator] MultiN`; only humans may set it.
 fn spectator(ini: &IniFile, raw_slot: usize) -> Result<bool> {
     boolean(
         ini.section_or_empty("IsSpectator"),
