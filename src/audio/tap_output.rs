@@ -17,17 +17,19 @@
 //! neither f32 nor i16, leaves the caller on rodio's own sink: the tap is an
 //! addition, never a reason for silence.
 //!
-//! Silence is applied here rather than in the players: the speaker gate below
-//! covers the window-activation edge and the "a dashboard is already playing
+//! Silence is applied here rather than in the players: the speaker gate
+//! ([`super::speaker_gate`]) covers the window-activation edge and the "a dashboard is already playing
 //! this" case, and neither of them may touch the mix the ring carries.
 
 use std::num::NonZero;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rodio::cpal;
 use rodio::cpal::traits::{DeviceTrait, StreamTrait};
 use rodio::mixer::{Mixer, MixerSource};
+
+use super::speaker_gate::speaker_gain;
 
 /// Stereo frames the tap keeps queued, ~0.68 s at 48 kHz. Deep enough that a
 /// stalled dashboard pump never truncates live audio, shallow enough that a
@@ -39,75 +41,9 @@ const PERIOD_FRAMES: u32 = 512;
 /// the stereo mix into whatever the device takes.
 const MIX_CHANNELS: u16 = 2;
 
-/// Speaker gate bits, one word so the device callback reads a single atomic
-/// and everything that decides audibility is a plain store.
-///
-/// The gate silences the *speakers*, never the mix. Retail stops its primary
-/// DirectSound buffers when `WM_ACTIVATEAPP` says the window is gone (see
-/// `music::set_focus_output_active`), which would also silence the dashboard:
-/// the tap sits downstream of the players. Moving the gate into the device
-/// writer keeps the mix live for the browser while the speaker behaves exactly
-/// as before.
-const GATE_WINDOW_ACTIVE: u8 = 1 << 0;
-const GATE_BROWSER_LISTENING: u8 = 1 << 1;
-const GATE_LOCAL_FORCED: u8 = 1 << 2;
-
-/// Shared by the app, the dashboard pump and the device callback.
-static GATE: AtomicU8 = AtomicU8::new(GATE_WINDOW_ACTIVE);
-
-fn set_gate_bit(bit: u8, on: bool) {
-    if on {
-        GATE.fetch_or(bit, Ordering::Relaxed);
-    } else {
-        GATE.fetch_and(!bit, Ordering::Relaxed);
-    }
-}
-
-/// The activation edge. A deactivated window goes silent, as in retail.
-pub fn set_window_active(active: bool) {
-    set_gate_bit(GATE_WINDOW_ACTIVE, active);
-}
-
-/// Whether a dashboard is playing this audio right now. While one is, the
-/// speakers stay quiet unless the player forced them back on, so the match is
-/// never heard twice — once live, once from the browser a moment later.
-pub fn set_browser_listening(listening: bool) {
-    set_gate_bit(GATE_BROWSER_LISTENING, listening);
-}
-
-/// Keep the speakers on even while a dashboard listens (`VERA_SPECTATE_LOCAL_AUDIO`).
-pub fn set_local_audio_forced(forced: bool) {
-    set_gate_bit(GATE_LOCAL_FORCED, forced);
-}
-
-/// Whether a dashboard is playing this mix right now. The score stays off
-/// while it is: the stream carries the match, not retail's soundtrack.
-pub fn browser_listening() -> bool {
-    GATE.load(Ordering::Relaxed) & GATE_BROWSER_LISTENING != 0
-}
-
-/// Whether the speaker is sounding: the window owns the foreground, or the
-/// player forced local audio, and no dashboard already carries the mix.
-pub fn speaker_audible() -> bool {
-    gate_gain(GATE.load(Ordering::Relaxed)) > 0.0
-}
-
-/// Speaker gain for a gate word. `1.0` only when the window owns the
-/// foreground — or the player asked for local audio regardless — and the
-/// browser is not already carrying the mix.
-fn gate_gain(gate: u8) -> f32 {
-    let window_active = gate & GATE_WINDOW_ACTIVE != 0;
-    let listening = gate & GATE_BROWSER_LISTENING != 0;
-    let forced = gate & GATE_LOCAL_FORCED != 0;
-    if window_active && (!listening || forced) {
-        1.0
-    } else {
-        0.0
-    }
-}
-
 /// Whether the process output is this module's tapped stream. When it is, the
-/// players keep their volume and [`set_window_active`] owns the silence;
+/// players keep their volume and
+/// [`set_window_active`](super::speaker_gate::set_window_active) owns the silence;
 /// otherwise the players' own focus gate is the only thing that can silence
 /// them, so the caller must keep using it.
 pub fn device_output_live() -> bool {
@@ -312,7 +248,7 @@ fn fill_f32(
     source: &mut MixerSource,
     ring: &PcmRing,
 ) {
-    let gain = gate_gain(GATE.load(Ordering::Relaxed));
+    let gain = speaker_gain();
     for frame in data.chunks_mut(channels as usize) {
         let (left, right) = next_stereo(source);
         match frame {
@@ -335,7 +271,7 @@ fn fill_i16(
     source: &mut MixerSource,
     ring: &PcmRing,
 ) {
-    let gain = gate_gain(GATE.load(Ordering::Relaxed));
+    let gain = speaker_gain();
     for frame in data.chunks_mut(channels as usize) {
         let (left, right) = next_stereo(source);
         match frame {
@@ -437,37 +373,5 @@ mod tests {
         assert_eq!(quantize(2.0), i16::MAX);
         assert_eq!(quantize(-2.0), -i16::MAX);
         assert_eq!(quantize(0.0), 0);
-    }
-
-    #[test]
-    fn speaker_is_silent_only_when_the_window_is_not_active() {
-        assert_eq!(gate_gain(GATE_WINDOW_ACTIVE), 1.0);
-        assert_eq!(gate_gain(0), 0.0);
-    }
-
-    #[test]
-    fn a_listening_dashboard_mutes_the_speakers_until_local_audio_is_forced() {
-        let listening = GATE_WINDOW_ACTIVE | GATE_BROWSER_LISTENING;
-        assert_eq!(gate_gain(listening), 0.0);
-        assert_eq!(gate_gain(listening | GATE_LOCAL_FORCED), 1.0);
-        // Forcing local audio does not resurrect a deactivated window.
-        assert_eq!(gate_gain(GATE_LOCAL_FORCED), 0.0);
-        assert_eq!(gate_gain(GATE_BROWSER_LISTENING), 0.0);
-    }
-
-    #[test]
-    fn gate_bits_toggle_independently() {
-        // The gate is process-wide and other tests share it: put it back.
-        let saved = GATE.load(Ordering::Relaxed);
-        set_window_active(true);
-        set_browser_listening(false);
-        set_local_audio_forced(false);
-        assert_eq!(gate_gain(GATE.load(Ordering::Relaxed)), 1.0);
-        set_browser_listening(true);
-        assert_eq!(gate_gain(GATE.load(Ordering::Relaxed)), 0.0);
-        set_browser_listening(false);
-        set_window_active(false);
-        assert_eq!(gate_gain(GATE.load(Ordering::Relaxed)), 0.0);
-        GATE.store(saved, Ordering::Relaxed);
     }
 }

@@ -451,8 +451,8 @@ impl AppAudioRuntime {
     /// effects and EVA alone. Called on the activation edge and every pass.
     pub(crate) fn apply_score_output_gate(&mut self) {
         let audible = score_output_active(
-            crate::audio::tap_output::speaker_audible(),
-            crate::audio::tap_output::browser_listening(),
+            crate::audio::speaker_gate::speaker_audible(),
+            crate::audio::speaker_gate::browser_listening(),
         );
         if let Some(music) = self.music_player.as_mut() {
             music.set_focus_output_active(audible);

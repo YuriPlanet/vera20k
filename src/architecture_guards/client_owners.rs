@@ -692,7 +692,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/telemetry_map_view.rs", "OnceLock", 1, PROCESS_INPUT),
     ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
     ("audio/events.rs", "Once", 1, LOG_ONCE),
-    ("audio/tap_output.rs", "Atomic*", 1, PROCESS_OUTPUT),
+    ("audio/speaker_gate.rs", "Atomic*", 1, PROCESS_OUTPUT),
     ("audio/tap_output.rs", "OnceLock", 1, PROCESS_OUTPUT),
     ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
     ("entry.rs", "Mutex", 1, ANDROID_WORK_DIR),
