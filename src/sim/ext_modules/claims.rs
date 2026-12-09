@@ -31,26 +31,8 @@ impl Host<'_, '_> {
         let Ok(index) = u32::try_from(index) else {
             return Ok(Status::Gone);
         };
-        let status = write_claim(
-            &self.sim.substrate.occupancy,
-            &mut self.sim.substrate.entities,
-            &self.sim.substrate.miners,
-            &self.sim.interner,
-            &self.sim.houses,
-            self.sim.map.resolved_terrain.as_ref(),
-            &mut self.sim.ext_modules,
-            self.sim.session.binary_frame(),
-            owner,
-            index,
-            self.source,
-            value as u8,
-            self.rules,
-        );
-        // Inside the object pass its sight walks keep their viewers; the
-        // pass seats the house at its end (`settle_module_seats`).
-        if self.sim.reveal_viewers.pass_clients().is_none() {
-            self.sim.settle_module_seats(self.rules);
-        }
-        Ok(status)
+        Ok(self
+            .sim
+            .write_module_claim(owner, index, self.source, value as u8, self.rules))
     }
 }

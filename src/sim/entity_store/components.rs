@@ -32,7 +32,7 @@ use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLat
 /// always use `u64` stable IDs; `EntitySlot` is strictly transient in-memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[doc(hidden)]
-pub struct EntitySlot {
+pub(crate) struct EntitySlot {
     index: u32,
     generation: NonZeroU32,
 }

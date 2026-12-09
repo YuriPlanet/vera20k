@@ -492,7 +492,7 @@ impl SuperWeapons {
 
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn map_mut_for_test(
+    pub(crate) fn map_mut_for_test(
         &mut self,
     ) -> &mut std::collections::BTreeMap<InternedId, HouseSuperWeapons> {
         &mut self.by_house

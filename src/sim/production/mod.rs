@@ -87,7 +87,8 @@ pub(crate) use self::production_sell::{
     archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,
     sells_useless_repair_contact, type_refund, undeploy_target,
 };
-pub use self::production_sell::{leave_sell_back, sell_back};
+pub use self::production_sell::sell_back;
+pub(crate) use self::production_sell::leave_sell_back;
 pub(crate) use self::production_spawn::is_weapons_factory;
 pub use self::production_tech::{
     CameoDrawState, all_build_options_for_owner, build_options_for_types, cameo_draw_state,

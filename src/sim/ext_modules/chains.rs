@@ -111,20 +111,20 @@ impl SimExtChains for Simulation {
         }
         let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
         for firing in self.trigger_runtime.module_triggers_mut().take_deferred() {
-            let Some(trigger) = self.trigger_runtime.module_triggers().get(firing.trigger) else {
+            let Some(trigger) = self.trigger_runtime.module_triggers().get(firing.trigger()) else {
                 continue;
             };
-            if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
+            if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
                 continue;
             }
-            let (source, fixed_house) = (trigger.source, trigger.house);
+            let (source, fixed_house) = (trigger.source(), trigger.house());
             let clauses: Vec<_> = trigger
-                .events
+                .events()
                 .iter()
-                .filter(|def| def.kind == firing.record.kind)
+                .filter(|def| def.kind == firing.record().kind)
                 .map(|def| def.clauses.clone())
                 .collect();
-            let record = firing.record;
+            let record = firing.record();
             let event = ModuleEvent {
                 other: u64::try_from(record.other).unwrap_or(0),
                 ..ModuleEvent::new(record.kind, u64::try_from(record.subject).unwrap_or(0))
@@ -145,7 +145,7 @@ impl SimExtChains for Simulation {
                 self.run_module_trigger_actions(
                     rules,
                     frame_effects,
-                    firing.trigger,
+                    firing.trigger(),
                     record,
                     house,
                     house,

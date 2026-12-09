@@ -47,6 +47,24 @@ pub struct VarStore {
     values: VarValues,
 }
 
+impl crate::sim::world::Simulation {
+    /// A Wasm module's write of its declared variable `var` on `holder`
+    /// ([`VarStore::set`]). A change resets the `VariablePoll` timers
+    /// waiting on it, as a stock variable's change resets Tag timers
+    /// (appendix 4.4).
+    pub fn set_module_var(&mut self, var: i32, holder: Holder, value: i64) {
+        let changed = self.ext_modules.vars().get(var, holder) != value;
+        self.ext_modules.vars_mut().set(var, holder, value);
+        let polled = vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL;
+        if changed && self.trigger_runtime.module_listens(polled) {
+            let frame = self.session.binary_frame();
+            self.trigger_runtime
+                .module_triggers_mut()
+                .reset_variable_polls(var, frame);
+        }
+    }
+}
+
 impl VarStore {
     /// A store holding a save's variable values; the declarations come
     /// back from the modules when they are instantiated again.
@@ -142,6 +160,8 @@ impl VarStore {
         })
     }
 
+    /// Variable `var`'s value on `holder`: its declared default where it
+    /// holds none.
     pub fn get(&self, var: i32, holder: Holder) -> i64 {
         let stored = match holder {
             Holder::Global => self.values.global.get(&var),
@@ -153,6 +173,8 @@ impl VarStore {
             .unwrap_or_else(|| self.decl(var).map_or(0, |decl| decl.default))
     }
 
+    /// Sets variable `var` on `holder`; the declared default is kept as
+    /// no value.
     pub fn set(&mut self, var: i32, holder: Holder, value: i64) {
         let default = self.decl(var).map_or(0, |decl| decl.default);
         let keep = (value != default).then_some(value);

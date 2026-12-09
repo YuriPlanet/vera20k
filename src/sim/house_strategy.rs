@@ -84,7 +84,7 @@ const RESCHEDULE_BASE_FRAMES: i32 = 105;
 /// Strategy timer has expired runs [`building_strategy`], and the timer
 /// restarts at this frame with the delay it returns.
 #[doc(hidden)]
-pub fn update_strategy(
+pub(crate) fn update_strategy(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,

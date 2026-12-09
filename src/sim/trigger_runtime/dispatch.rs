@@ -1214,9 +1214,23 @@ pub fn dev_set_scenario_global(
 }
 
 impl Simulation {
+    /// Sets scenario global or local variable `index` (`set`) as a map
+    /// trigger's action does ([`Self::set_trigger_variable`]), resetting
+    /// the Tag timers waiting on it. `false` for an index out of range.
+    pub fn set_scenario_variable(&mut self, global: bool, index: i32, set: bool) -> bool {
+        Self::set_trigger_variable(
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.trigger_runtime,
+            global,
+            index,
+            set,
+        )
+    }
+
     /// Shared Scenario SetGlobal689670/SetLocal689910 mutation, including
     /// Tag timer resets. Trigger and Team scripts use this same owner.
-    pub fn set_trigger_variable(
+    pub(crate) fn set_trigger_variable(
         session: &ScenarioSession,
         scenario_rng: &mut SimRng,
         trigger_runtime: &mut TriggerRuntime,

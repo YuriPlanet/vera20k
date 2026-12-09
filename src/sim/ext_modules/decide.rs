@@ -438,7 +438,7 @@ impl SimExtDecide for Simulation {
         };
         let mut handles = triggers.deciders(event.kind, event.subject, type_id, &weapons);
         // Mod first, then map; creation order within each (a stable sort).
-        handles.sort_by_key(|handle| triggers.get(*handle).map(|t| t.source));
+        handles.sort_by_key(|handle| triggers.get(*handle).map(|t| t.source()));
         for handle in handles {
             let previous = decided.answer.unwrap_or(native);
             let before = (result_area_bytes(event.kind) > 0).then(|| area.bytes.clone());
@@ -499,11 +499,11 @@ impl SimExtDecidePriv for Simulation {
     ) -> Option<Link> {
         let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
         let trigger = self.trigger_runtime.module_triggers().get(handle)?;
-        if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
+        if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
             return None;
         }
-        let (source, key, fixed_house) = (trigger.source, trigger.decide_key, trigger.house);
-        let def = trigger.events.first()?.clone();
+        let (source, key, fixed_house) = (trigger.source(), trigger.decide_key(), trigger.house());
+        let def = trigger.events().first()?.clone();
         let clauses = def.clauses.clone();
         let index = ext_slots(&self.ext_modules)
             .iter()

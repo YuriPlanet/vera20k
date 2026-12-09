@@ -684,6 +684,33 @@ impl Clone for EntityStore {
     }
 }
 
+/// A live object of [`EntityStore::live_slot`].
+#[derive(Clone, Copy)]
+pub struct LiveSlot<'a> {
+    store: &'a EntityStore,
+    slot: EntitySlot,
+}
+
+impl<'a> LiveSlot<'a> {
+    /// The owning house, from the dense owner column.
+    #[inline]
+    pub fn owner(&self) -> InternedId {
+        self.store.owner_at(self.slot)
+    }
+
+    /// The object's category, from the dense category column.
+    #[inline]
+    pub fn category(&self) -> EntityCategory {
+        self.store.category_at(self.slot)
+    }
+
+    /// The object's record.
+    #[inline]
+    pub fn entity(&self) -> Option<&'a GameEntity> {
+        self.store.get_slot(self.slot)
+    }
+}
+
 impl EntityStore {
     /// Take `reader`'s touch log, leaving it empty.
     pub(crate) fn take_touched(&mut self, reader: TouchReader) -> Touched {
@@ -808,7 +835,7 @@ impl EntityStore {
 
     /// Note that an in-place write changed how `stable_id` draws: its type
     /// or a disguise it puts on.
-    pub fn note_look(&mut self, stable_id: u64) {
+    pub(crate) fn note_look(&mut self, stable_id: u64) {
         self.looks.note(stable_id, self.cols.slot_of.len());
     }
 
@@ -1235,7 +1262,7 @@ impl EntityStore {
     /// Direct-slot owner read without hashing `stable_id`.
     #[inline]
     #[doc(hidden)]
-    pub fn owner_at(&self, slot: EntitySlot) -> InternedId {
+    pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.owners[slot.index()]
     }
@@ -1243,7 +1270,7 @@ impl EntityStore {
     /// Direct-slot category read without hashing `stable_id`.
     #[inline]
     #[doc(hidden)]
-    pub fn category_at(&self, slot: EntitySlot) -> EntityCategory {
+    pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.categories[slot.index()]
     }
@@ -1746,7 +1773,7 @@ impl EntityStore {
     /// lookups during full-store scans such as `mark_resting_after_pass`.
     #[inline]
     #[doc(hidden)]
-    pub fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
+    pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
         let generation = (*self.cols.generations.get(index)?)?;
         let id = self.cols.ids[index];
         Some((EntitySlot::new(index as u32, generation), id))
@@ -1769,7 +1796,7 @@ impl EntityStore {
     /// Reuse-checked immutable lookup by generational [`EntitySlot`] alone.
     #[inline]
     #[doc(hidden)]
-    pub fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
+    pub(crate) fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
         self.slot_matches(slot)
             .then(|| self.cols.entities[slot.index()].as_deref())
             .flatten()
@@ -3003,10 +3030,24 @@ impl EntityStore {
         self.produce_cash_mut(stable_id)
     }
 
-    /// One more than the highest slot.
-    #[doc(hidden)]
+    /// One more than the highest slot: [`Self::live_slot`] reads any below it.
     pub fn slot_count(&self) -> usize {
         self.cols.entities.len()
+    }
+
+    /// The live object in slot `index`, if any. Its owner and category come
+    /// from dense columns, so a scan that skips most objects by owner or
+    /// category never loads their records.
+    #[inline]
+    pub fn live_slot(&self, index: usize) -> Option<LiveSlot<'_>> {
+        let (slot, _) = self.live_slot_at(index)?;
+        Some(LiveSlot { store: self, slot })
+    }
+
+    /// Every live object in slot order ([`Self::live_slot`]), which is
+    /// deterministic.
+    pub fn live_slots(&self) -> impl Iterator<Item = LiveSlot<'_>> + '_ {
+        (0..self.slot_count()).filter_map(|index| self.live_slot(index))
     }
 
     /// Mutate ordinary entity payload. Indexed identity is read through accessors;

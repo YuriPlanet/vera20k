@@ -77,7 +77,7 @@ fn ini_start_records(
     let registries: Vec<(String, i32)> = ext_modules
         .ini()
         .of(source, INI_REGISTRY)
-        .map(|r| (r.name.clone(), r.key))
+        .map(|r| (r.name().to_owned(), r.key()))
         .collect();
     for (list, key) in registries {
         let Some(section) = merged.section(&list) else {
@@ -105,7 +105,7 @@ fn ini_start_records(
     let keys: Vec<(String, i32, i32)> = ext_modules
         .ini()
         .of(source, INI_KEY)
-        .map(|r| (r.name.clone(), r.section, r.key))
+        .map(|r| (r.name().to_owned(), r.section(), r.key()))
         .collect();
     for (name, section, key) in keys {
         for (section_name, subject) in sections_of(rules, section) {

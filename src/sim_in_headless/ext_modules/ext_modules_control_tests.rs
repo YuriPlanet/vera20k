@@ -347,7 +347,9 @@ fn tint_modifiers_compose_into_the_module_tint() {
     let Some((mut scene, _, target)) = super::tests::gi_duel() else {
         return;
     };
-    let sim = &mut scene.runtime.simulation;
+    let runtime = &mut scene.runtime;
+    let rules = &runtime.resources.rules;
+    let sim = &mut runtime.simulation;
     assert_eq!(sim.entities().get(target).expect("GI").module_tint(), None);
     for (stat, op, value) in [
         (Stat::TintColor, ModifierOp::Override, 0x00_00FF),
@@ -355,7 +357,6 @@ fn tint_modifiers_compose_into_the_module_tint() {
         (Stat::TintIntensity, ModifierOp::Add, 1 << 15),
         (Stat::TintIntensity, ModifierOp::Add, 1 << 14),
     ] {
-        let handle = sim.substrate.allocate_stable_id();
         let modifier = Modifier {
             target,
             stat,
@@ -366,14 +367,7 @@ fn tint_modifiers_compose_into_the_module_tint() {
             group: 0,
             origin: super::ModuleSource::Map,
         };
-        sim.ext_modules
-            .modifiers_mut()
-            .insert(
-                &mut sim.substrate.entities,
-                &mut sim.houses,
-                handle,
-                modifier,
-            )
+        sim.add_module_modifier(rules, &mut FrameEffects::default(), modifier)
             .expect("the modifier fits");
     }
     let entity = sim.entities().get(target).expect("GI");

@@ -626,16 +626,16 @@ impl SimExtEvents for Simulation {
             let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
                 continue;
             };
-            if !trigger.enabled {
+            if !trigger.enabled() {
                 continue;
             }
             let (global, poll_start, source) =
-                (trigger.is_global(), trigger.poll_start, trigger.source);
-            let fixed_house = trigger.house;
+                (trigger.is_global(), trigger.poll_start(), trigger.source());
+            let fixed_house = trigger.house();
             // Only a trigger's own actions change the objects during the polls.
-            let acts = trigger.actions.iter().any(|a| a.kind != ACTION_MODULE);
+            let acts = trigger.actions().iter().any(|a| a.kind != ACTION_MODULE);
             let polls: Vec<(usize, EventDef)> = trigger
-                .events
+                .events()
                 .iter()
                 .enumerate()
                 .filter(|(_, def)| is_polled(def.kind))

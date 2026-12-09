@@ -160,7 +160,7 @@ pub fn raise_module_global_stock_event(
         let fixed = triggers
             .module_triggers()
             .get(handle)
-            .and_then(|trigger| trigger.house);
+            .and_then(|trigger| trigger.house());
         if owner.is_some() && fixed.is_some_and(|fixed| Some(fixed) != house) {
             continue;
         }

@@ -207,7 +207,7 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
     let actions = triggers
         .get(trigger)
         .expect("the INI trigger stays")
-        .actions_for_test();
+        .actions();
     assert!(actions.iter().all(|a| a.kind != ACTION_MODULE));
     hit(&mut scene, e1, 1);
     scene.tick();
@@ -297,7 +297,7 @@ fn ini_triggers_survive_a_save() {
             .module_triggers()
             .get(trigger)
             .expect("kept")
-            .is_ini_for_test()
+            .is_ini()
     );
     resumed.tick();
     assert_eq!(received(&resumed), 1, "the queued record");

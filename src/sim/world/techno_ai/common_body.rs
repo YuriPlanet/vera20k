@@ -2431,7 +2431,7 @@ pub fn object_seen_by(
 
 /// The viewer can see the object itself once its cell is in sight. A computer
 /// house tracks sight from its own units and has no client shroud plane.
-pub fn object_visible_on_known_cell(
+pub(crate) fn object_visible_on_known_cell(
     interner: &StringInterner,
     session: &ScenarioSession,
     fog: &FogState,

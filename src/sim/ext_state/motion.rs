@@ -165,6 +165,7 @@ impl ModuleMotions {
         self.pushes.is_empty()
     }
 
+    /// Ends `id`'s module push, if it has one.
     pub fn end_push(&mut self, id: u64) {
         if !self.pushes.is_empty() {
             self.pushes.remove(&id);

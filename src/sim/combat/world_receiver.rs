@@ -138,7 +138,7 @@ impl Simulation {
     /// bounds in unoptimized builds.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn respond_to_base_attack(
+    pub(crate) fn respond_to_base_attack(
         &mut self,
         rules: &RuleSet,
         site: BaseDefenseResponseCallSite,
@@ -513,13 +513,58 @@ pub fn apply_area_damage(
 /// besides its receivers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AreaDamageApply {
-    pub bridge_state_changed: bool,
+    pub(crate) bridge_state_changed: bool,
     /// Phobos `WarheadTypeExt::Crit_Active`: a damage-animation selection that
     /// follows the area damage reads it for the `Crit.AnimList` swap.
     pub(crate) crit_active: bool,
     /// The native `AreaDamage` receipt: the water-unit gate and the Iron
     /// Curtain animation substitution read it.
     pub(crate) area_result: AreaDamageResult,
+}
+
+impl AreaDamageApply {
+    /// Whether the damage changed a bridge's state: the trigger runtime's
+    /// `BridgeStateChanged` is the caller's to publish.
+    pub(crate) const fn bridge_state_changed(&self) -> bool {
+        self.bridge_state_changed
+    }
+}
+
+impl Simulation {
+    /// A Wasm module's `DetonateWarhead`: `damage` of `warhead` around
+    /// `impact` as [`apply_area_damage`] deals it outside a damage
+    /// transaction, crediting `source` and its house; a bridge it breaks
+    /// or mends publishes `BridgeStateChanged`, as a trigger action's
+    /// damage does.
+    pub fn detonate_warhead_at(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        impact: ProjectileCoord,
+        damage: i32,
+        warhead: &WarheadType,
+        source: Option<u64>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let source_house = source.and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()));
+        let warhead_ref = self.interner.intern(&warhead.id);
+        let applied = apply_area_damage(
+            self,
+            rules,
+            overlay_registry,
+            impact,
+            damage,
+            warhead,
+            true,
+            (source.unwrap_or(RAD_NO_ATTACKER), source_house, warhead_ref),
+            frame_effects,
+        );
+        if applied.bridge_state_changed() {
+            self.publish_trigger_effects([
+                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
+            ]);
+        }
+    }
 }
 
 /// [`apply_area_damage`] inside a damage transaction (a TerrainClass death's

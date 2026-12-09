@@ -169,13 +169,13 @@ impl Economy {
     /// The score's kill and capture awards: `TechnoClass::RecordKill @
     /// 0x0070300F` and `TechnoClass::ChangeOwner @ 0x007015D0` add to
     /// `+0x54E8`, wrapping.
-    pub fn add_score(&mut self, points: i32) {
+    pub(crate) fn add_score(&mut self, points: i32) {
         self.score = self.score.wrapping_add(points);
     }
 
     /// A Wasm module's `SetScore` action (RFC 0001 appendix 5.3; VERA's own,
     /// no native body): `+0x54E8` takes the value.
-    pub fn set_score(&mut self, score: i32) {
+    pub(crate) fn set_score(&mut self, score: i32) {
         self.score = score;
     }
 
@@ -215,7 +215,7 @@ impl Economy {
     /// A captured or authored spending statistic for a test.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn set_spent_for_test(&mut self, spent: i32) {
+    pub(crate) fn set_spent_for_test(&mut self, spent: i32) {
         self.spent_credits = spent;
     }
 
@@ -223,6 +223,25 @@ impl Economy {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_score_for_test(&mut self, score: i32) {
         self.score = score;
+    }
+}
+
+impl crate::sim::world::Simulation {
+    /// A Wasm module's `SetScore` action: house `owner`'s score takes
+    /// `score` ([`Economy::set_score`]). A house that is gone keeps none.
+    pub fn set_house_score(&mut self, owner: crate::sim::intern::InternedId, score: i32) {
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.economy_mut().set_score(score);
+        }
+    }
+
+    /// A Wasm module's `AddScore` action: `points` more on house `owner`'s
+    /// score, wrapping as the kill and capture awards add
+    /// ([`Economy::add_score`]).
+    pub fn add_house_score(&mut self, owner: crate::sim::intern::InternedId, points: i32) {
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.economy_mut().add_score(points);
+        }
     }
 }
 

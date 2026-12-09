@@ -787,16 +787,12 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
     for denied in ["TANK", "PLAIN"] {
         let (mut f, first, second) = brutal_factory_fixture_with(&extra);
         let handle = f.rules.type_handle(denied).unwrap().0;
-        let trigger = crate::sim::trigger_runtime::ModuleTrigger {
-            source: crate::sim::ext_modules::ModuleSource::Map,
-            house: None,
+        let def = vera20k_wasm_ext_abi::triggers::TriggerDef {
+            house: -1,
             repeat: vera20k_wasm_ext_abi::triggers::Repeat::Repeating,
             difficulty: 0b111,
             flags: 0,
-            enabled: true,
-            created: 0,
-            poll_start: 0,
-            scope: crate::sim::trigger_runtime::TriggerScope::Global,
+            decide_key: handle as i32,
             events: vec![vera20k_wasm_ext_abi::triggers::EventDef {
                 kind: vera20k_wasm_ext_abi::decide::EVENT_PRODUCTION_QUEUED,
                 op: 0,
@@ -806,9 +802,15 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
                 clauses: Vec::new(),
             }],
             actions: Vec::new(),
-            ini: false,
-            decide_key: handle as i32,
         };
+        let trigger = crate::sim::trigger_runtime::ModuleTrigger::new(
+            crate::sim::ext_modules::ModuleSource::Map,
+            &def,
+            None,
+            crate::sim::trigger_runtime::TriggerScope::Global,
+            Vec::new(),
+            0,
+        );
         f.sim
             .trigger_runtime
             .module_triggers_mut()
@@ -821,7 +823,7 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
                         .trigger_runtime
                         .module_triggers()
                         .get(1)
-                        .is_some_and(|t| t.decide_key == ask.0.event.id);
+                        .is_some_and(|t| t.decide_key() == ask.0.event.id);
                     crate::sim::ext_modules::Decided {
                         answer: Some(if vetoed { 0 } else { 1 }),
                         unasked: false,

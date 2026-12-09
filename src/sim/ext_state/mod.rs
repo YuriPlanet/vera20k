@@ -156,6 +156,7 @@ pub enum ModuleSource {
 }
 
 impl ModuleSource {
+    /// The sandbox limits of a module from this source.
     #[inline]
     pub const fn limits(self) -> Limits {
         match self {
@@ -165,6 +166,7 @@ impl ModuleSource {
         }
     }
 
+    /// Whether it is a seat's bot module.
     #[inline]
     pub const fn is_bot(self) -> bool {
         matches!(self, Self::Bot(_))
@@ -693,8 +695,38 @@ impl ExtModules {
         &mut self.runtime
     }
 
-    pub fn modifiers_mut(&mut self) -> &mut ModifierStore {
+    pub(crate) fn modifiers_mut(&mut self) -> &mut ModifierStore {
         &mut self.modifiers
+    }
+
+    /// After a load: every object's and house's modifier cache rebuilt from
+    /// the saved modifiers. The body rates it writes are the saved ones.
+    pub fn refresh_modifier_caches(&mut self, entities: &mut EntityStore, houses: &mut Houses) {
+        self.modifiers.refresh_all(entities, houses);
+    }
+
+    /// What a stopped module leaves (RFC section 3; its completed effects
+    /// stay): its house domain claims go back to the native AI (RFC 6i),
+    /// unless it is a seat's bot, whose house stands idle with them (RFC
+    /// 6j); its waiting client messages and its triggers go; `reason` is
+    /// kept in the log and shown to the players (`ExtModuleStopped`).
+    pub fn retire_source(
+        &mut self,
+        triggers: &mut TriggerRuntime,
+        trigger_effects: &mut crate::sim::world::FrameChannel<
+            crate::sim::trigger_runtime::TriggerEffect,
+        >,
+        source: ModuleSource,
+        reason: String,
+    ) {
+        if !source.is_bot() {
+            self.claims.release(source);
+        }
+        self.messages.clear(source);
+        self.keep_log(reason.clone());
+        triggers.module_triggers_mut().remove_source(source);
+        trigger_effects
+            .emit_all([crate::sim::trigger_runtime::TriggerEffect::ExtModuleStopped { reason }]);
     }
 
     pub fn vars_mut(&mut self) -> &mut VarStore {
@@ -704,10 +736,6 @@ impl ExtModules {
     /// What actions left held across frames ([`held`]).
     pub fn held(&self) -> &held::ActionHeld {
         &self.held
-    }
-
-    pub fn held_mut(&mut self) -> &mut held::ActionHeld {
-        &mut self.held
     }
 
     /// Registered INI names and the string table ([`ini_names`]).
@@ -722,10 +750,6 @@ impl ExtModules {
     /// House domain claims ([`claims`]).
     pub fn claims(&self) -> &claims::DomainClaims {
         &self.claims
-    }
-
-    pub fn claims_mut(&mut self) -> &mut claims::DomainClaims {
-        &mut self.claims
     }
 
     /// Per-projectile module data and paths ([`projectiles`]).
@@ -1039,6 +1063,14 @@ pub fn forget_ext_module_object(ext_modules: &mut ExtModules, stable_id: u64) {
 }
 
 impl Simulation {
+    /// Shows `text`, a Wasm module's log line or load notice, to the
+    /// players (`ExtModuleNotice`).
+    pub fn post_module_notice(&mut self, text: String) {
+        self.publish_trigger_effects([
+            crate::sim::trigger_runtime::TriggerEffect::ExtModuleNotice { text },
+        ]);
+    }
+
     /// Attach the `vera20k-sim-ext` Wasm extension runtime driver.
     pub(crate) fn attach_ext_driver(&mut self, vtable: &'static ExtDriverVTable) {
         self.ext_driver.attach(vtable);

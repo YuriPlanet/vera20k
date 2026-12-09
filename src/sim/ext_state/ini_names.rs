@@ -22,16 +22,45 @@ use super::ModuleSource;
 /// One registered name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Registration {
-    pub source: ModuleSource,
+    source: ModuleSource,
     /// `IniKind`.
-    pub kind: i32,
+    kind: i32,
     /// `IniSection` for a key; 0 object, 1 global for an event; 0 for a
     /// registry.
-    pub section: i32,
-    pub name: String,
+    section: i32,
+    name: String,
     /// The handler's dispatch key (keys and registries); the event ID for
     /// an event.
-    pub key: i32,
+    key: i32,
+}
+
+impl Registration {
+    /// The module that registered it.
+    pub const fn source(&self) -> ModuleSource {
+        self.source
+    }
+
+    /// `IniKind`.
+    pub const fn kind(&self) -> i32 {
+        self.kind
+    }
+
+    /// `IniSection` for a key; 0 object, 1 global for an event; 0 for a
+    /// registry.
+    pub const fn section(&self) -> i32 {
+        self.section
+    }
+
+    /// The registered name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The handler's dispatch key (keys and registries); the event ID for
+    /// an event.
+    pub const fn key(&self) -> i32 {
+        self.key
+    }
 }
 
 /// What `ini_register` registered and the strings records carry.
@@ -149,6 +178,7 @@ impl IniNames {
             .map(|i| i as i32 + 1)
     }
 
+    /// String `id`'s text; `None` for 0 and unknown IDs.
     pub fn string(&self, id: i32) -> Option<&str> {
         let index = usize::try_from(id.checked_sub(1)?).ok()?;
         self.strings.get(index).map(String::as_str)

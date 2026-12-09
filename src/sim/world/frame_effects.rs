@@ -672,7 +672,11 @@ impl<'a> FrameEffects<'a> {
     /// facts first, preserving the existing ordered producer channel. The
     /// view is built only for a frame with a sound boundary: most object
     /// turns flush with none (headless, sim-bench, the server).
-    pub fn flush_sound<'w>(&mut self, world: impl FnOnce() -> ClientWorld<'w>, rules: &RuleSet) {
+    pub(crate) fn flush_sound<'w>(
+        &mut self,
+        world: impl FnOnce() -> ClientWorld<'w>,
+        rules: &RuleSet,
+    ) {
         if let Some(sound) = self.sound() {
             Self::deliver_sound(sound, world(), rules);
         }

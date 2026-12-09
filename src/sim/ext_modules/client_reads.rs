@@ -86,7 +86,6 @@ pub struct Viewer {
     pub sees_whole_map: bool,
 }
 
-use crate::sim::cloak_disguise::forced_disguise_type;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::world::object_seen_by;
 /// Name kinds the glue routes elsewhere (appendix 8.1): `Notify` to the
@@ -378,14 +377,7 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
     else {
         return Sight::Unseen;
     };
-    match forced_disguise_type(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.houses,
-        entity.stable_id(),
-        rules,
-    ) {
+    match sim.forced_disguise_type(entity.stable_id(), rules) {
         None => Sight::Disguised { worn: None, house },
         Some(worn) => match sim.interner.type_handle(worn, rules) {
             Some(handle) => Sight::Disguised {

@@ -302,7 +302,7 @@ pub(crate) fn finish_house_removed_from_game(
 impl Simulation {
     /// Private retained House dirty bytes, shared by their represented native
     /// writers. An absent House cannot acquire derived state from a callback.
-    pub fn invalidate_house_power(
+    pub(crate) fn invalidate_house_power(
         houses: &Houses,
         power_states: &mut PowerStates,
         owner: InternedId,
