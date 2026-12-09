@@ -582,18 +582,19 @@ pub(crate) fn finish_presentation_assets(
     }
     let sidebar_cameo_atlas = build_sidebar_cameo_atlas(gpu, batch, asset_manager, Some(rules));
     let match_layout_ini = read_match_layouts(asset_manager);
-    let uimd_bytes = asset_manager.get_ref("UIMD.INI");
-    let mut sw_sidebar_ui = uimd_bytes
-        .map(crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::from_uimd_bytes)
+    let uimd = crate::rules::retail_sources::select_uimd(asset_manager);
+    let mut sw_sidebar_ui = uimd
+        .as_ref()
+        .map(crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::from_ini)
         .unwrap_or_default();
     if !rules.phobos() {
         sw_sidebar_ui.enabled = false;
     }
     // The same loaded `uimd.ini` carries the pause-menu switch; Phobos reads
     // both from `[Sidebar]` at startup.
-    #[cfg(feature = "phobos")]
-    let center_pause_menu_background = uimd_bytes
-        .map(crate::rules::phobos_pause_menu::PauseMenuUi::from_uimd_bytes)
+    let center_pause_menu_background = uimd
+        .as_ref()
+        .map(crate::rules::phobos_pause_menu::PauseMenuUi::from_ini)
         .unwrap_or_default()
         .center_background;
     let sw_sidebar_art = sw_sidebar_ui
@@ -721,7 +722,6 @@ pub(crate) fn finish_presentation_assets(
         sidebar_chrome,
         match_layout_ini,
         sw_sidebar_ui,
-        #[cfg(feature = "phobos")]
         center_pause_menu_background,
         sw_sidebar_art,
         outcome_banner_side_art,
