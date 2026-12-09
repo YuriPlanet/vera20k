@@ -146,7 +146,6 @@ mod phobos_prone_speed_tests;
 pub mod phobos_airburst;
 #[cfg(feature = "phobos")]
 pub mod phobos_fly_wobble;
-#[cfg(feature = "phobos")]
 pub mod phobos_pause_menu;
 #[cfg(feature = "phobos")]
 pub mod phobos_placement_preview;

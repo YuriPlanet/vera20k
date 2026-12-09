@@ -1392,7 +1392,6 @@ impl App {
                                 show_placement_preview: phobos_client.show_placement_preview,
                                 #[cfg(feature = "phobos")]
                                 show_flash_on_selecting: phobos_client.show_flash_on_selecting,
-                                #[cfg(feature = "phobos")]
                                 center_pause_menu_background: false,
                                 #[cfg(feature = "phobos")]
                                 show_power_plant_enhancer_range: phobos_client

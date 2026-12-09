@@ -127,17 +127,41 @@ fn an_undeploysinto_building_stays_admissible() {
     );
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn the_switch_admits_every_building() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (sim, order) = two_buildings("GAPOWR");
     let rules = rules("BuildingTypeSelectable=yes\n");
+    assert!(
+        rules.phobos(),
+        "reading the key as a Phobos key turns Phobos on"
+    );
     assert!(rules.structure_type_selectable("GAPOWR"));
     assert_eq!(
         tap(sim.entities(), &order, &rules, sim.interner()),
         vec![1, 2]
     );
+}
+
+#[test]
+fn the_switch_stays_off_without_ares() {
+    let (sim, order) = two_buildings("GAPOWR");
+    let rules = rules("BuildingTypeSelectable=yes\n");
+    assert!(rules.phobos(), "the Phobos key alone is enough to load it");
+    assert!(!rules.ares(), "no Ares key or ares.mix is present");
+    assert!(!rules.structure_type_selectable("GAPOWR"));
+    assert!(
+        tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
+        "Phobos' hook returns before Ares loads"
+    );
+}
+
+#[test]
+fn the_phobos_master_switch_can_keep_the_building_switch_off() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules("Phobos=no\nBuildingTypeSelectable=yes\n");
+    assert!(!rules.phobos(), "[General] Phobos=no wins over the key");
+    assert!(!rules.structure_type_selectable("GAPOWR"));
 }
 
 /// NPatch (NPExt bug-fix changelog item 45, issue #2980): the native seed set
