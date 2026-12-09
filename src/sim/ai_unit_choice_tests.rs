@@ -468,7 +468,7 @@ fn smart_macro_defers_harvester_behavior_and_isolation() {
             type_or_control: ref_idx,
             packed_cell: 0,
             filled: false,
-            retry_count: crate::sim::vera_commander::FAILED_SITES,
+            retry_count: crate::sim::commander_state::FAILED_SITES,
         }]);
     assert!(
         !defers(&sim),

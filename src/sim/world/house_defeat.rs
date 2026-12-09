@@ -1022,11 +1022,13 @@ pub fn network_match_winners(
     )
 }
 
-/// VERA: a network match in which every human watches, as VERA's room
-/// starts while two or more AI play: no House is a human's but an
-/// observer's. gamemd's rooms never start one.
-pub(crate) fn network_ai_alone(session: &ScenarioSession, houses: &Houses) -> bool {
-    session.execution_topology().is_lockstep()
+/// VERA: a match in which every human watches while two or more AI play, as
+/// VERA's network room starts one and the Skirmish page does for a player
+/// who picks Observer: no House is a human's but an observer's. gamemd
+/// never starts one. Offline it takes an observer: a single-player match
+/// whose one human House is no observer's is never one.
+pub(crate) fn only_ai_play(session: &ScenarioSession, houses: &Houses) -> bool {
+    (session.execution_topology().is_lockstep() || !session.observer_houses().is_empty())
         && !houses.order().iter().any(|owner| {
             !session.is_observer_house(*owner)
                 && houses.get(owner).is_some_and(|house| house.is_human())
@@ -1072,8 +1074,7 @@ fn multiplayer_decision(
     });
     // VERA: in a match only AI play, no human's defeat ends it; it ends
     // when one side is left.
-    if !all_allied && alive.len() != 1 && (living_humans != 0 || network_ai_alone(session, houses))
-    {
+    if !all_allied && alive.len() != 1 && (living_humans != 0 || only_ai_play(session, houses)) {
         return None;
     }
     // 0x004FC5DD/5EC: both class virtuals return true only for Cooperative
@@ -1127,7 +1128,7 @@ fn outcome_savour_frames(session: &ScenarioSession, rules: &RuleSet) -> i32 {
 /// +298 is the same timer AllowWin Tags and Flag_To_Die mutate;
 /// action67's argument1 preserves it. Native minutes conversion and
 /// network ten-frame alignment stay with outcome_savour_frames.
-pub(crate) fn flag_house_to_win(
+pub fn flag_house_to_win(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &mut ScenarioSession,
@@ -1171,7 +1172,7 @@ pub(crate) fn flag_house_to_win(
 
 /// `HouseClass::Flag_To_Lose4FCBD0`: clear Win first, accept Lost only
 /// once, then use the same timer/effect owners as Flag_To_Win.
-pub(crate) fn flag_house_to_lose(
+pub fn flag_house_to_lose(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &mut ScenarioSession,
@@ -1764,7 +1765,7 @@ pub(crate) fn house_type_is_civilian(
 /// `SetOriginalOwnerToCivilian` (`0x00472341`), AnimClass::AI's
 /// MakeInfantry owner (`0x004249A7`), `CheckAutoSellOrCivilian`
 /// (`0x0045823D`) and FreeSlaves (`0x006B0B0B`).
-pub(crate) fn civilian_side_house(
+pub fn civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,

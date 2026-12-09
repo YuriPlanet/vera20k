@@ -169,7 +169,7 @@ pub(crate) fn update_team_creation(
         &sim.houses,
         &sim.ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     ) {
         return;
     }

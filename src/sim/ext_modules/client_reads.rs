@@ -853,6 +853,6 @@ const fn module_source(source: Source) -> ModuleSource {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_ext))]
 #[path = "client_reads_tests.rs"]
 mod tests;

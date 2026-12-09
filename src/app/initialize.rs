@@ -432,6 +432,8 @@ impl App {
                 );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
+            // Bot modules (RFC 0001 6j); the folder need not exist.
+            crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
         }
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),
@@ -1390,7 +1392,6 @@ impl App {
                                 show_placement_preview: phobos_client.show_placement_preview,
                                 #[cfg(feature = "phobos")]
                                 show_flash_on_selecting: phobos_client.show_flash_on_selecting,
-                                #[cfg(feature = "phobos")]
                                 center_pause_menu_background: false,
                                 #[cfg(feature = "phobos")]
                                 show_power_plant_enhancer_range: phobos_client

@@ -1903,7 +1903,7 @@ impl Simulation {
                     ext_modules: &self.ext_modules,
                     module_mission_step_active: self
                         .trigger_runtime
-                        .module_decides(vera20k_wasm_ext::decide::EVENT_MISSION_STEP),
+                        .module_decides(vera20k_wasm_ext_abi::decide::EVENT_MISSION_STEP),
                     overlay_registry,
                     idle_sleep: &self.idle_sleep,
                     scan_batch: self.scan_batch.as_ref(),
@@ -2377,7 +2377,7 @@ impl Simulation {
                             ),
                             module_path_found_active: self
                                 .trigger_runtime
-                                .module_decides(vera20k_wasm_ext::decide::EVENT_PATH_FOUND),
+                                .module_decides(vera20k_wasm_ext_abi::decide::EVENT_PATH_FOUND),
                             structure_navigation_cells: &self.map.structure_navigation_cells,
                             rules,
                             dummy: &dummy,
@@ -2912,7 +2912,7 @@ impl Simulation {
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
             let (kills, fallen) = self.kill_witnesses.take();
-            crate::sim::vera_commander::credit_witnessed_kills(
+            crate::sim::commander_bridge::credit_witnessed_kills(
                 &self.substrate.entities,
                 &self.interner,
                 &self.house_alliances,

@@ -633,10 +633,14 @@ impl SimHost {
         self.frame_checksums.checksum_history()
     }
 
-    /// Install `runtime` in place of any current one.
+    /// Install `runtime` in place of any current one, with the drivers of
+    /// VERA AI and the simulation modules plugged in: every match the
+    /// client starts or loads passes here. A loaded save has them already:
+    /// `StagedPlayerSave::load` takes them for its restore.
     pub(crate) fn install(&mut self, mut runtime: Option<SimRuntime>) {
         drop(self.take_runtime());
         if let Some(incoming) = &mut runtime {
+            vera20k_core::attach_sim_drivers(&mut incoming.simulation);
             self.dominator_ripples.resume_in(&mut incoming.simulation);
         }
         self.runtime = runtime;

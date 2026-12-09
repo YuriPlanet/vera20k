@@ -307,7 +307,11 @@ fn native_null_candidates_never_reach_entry_or_create_routes() {
         let goal = (width - 1, 0);
         let cells = (0..width)
             .map(|x| {
-                let mut c = crate::sim::world::common_raw_test_terrain_cell(x, 0, 10, false);
+                let mut c = crate::map::resolved_terrain::ResolvedTerrainCell {
+                    level: 10,
+                    template_height: 10,
+                    ..crate::map::resolved_terrain::test_flat_cell(x, 0)
+                };
                 if tube && x == 0 {
                     c.tube_index = Some(TubeId(0));
                 }

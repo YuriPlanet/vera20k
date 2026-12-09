@@ -25,6 +25,21 @@ fn wall_bucket(wall_ms: u64) -> u64 {
     wall_ms >> 4
 }
 
+/// VERA: the local player watches a match only AI play (Skirmish's
+/// Observer, or a VERA room where everyone watches), which gamemd never
+/// starts. They took no side, so the result their observer House holds at
+/// the end is no verdict of theirs: no banner, card or verdict theme shows.
+pub(crate) fn watching_only_ai(sim: &crate::sim::world::Simulation) -> bool {
+    let session = sim.session();
+    session
+        .current_house()
+        .is_some_and(|house| session.is_observer_house(house))
+        && !sim.houses().order().iter().any(|&id| {
+            !session.is_observer_house(id)
+                && sim.houses().get(&id).is_some_and(|house| house.is_human())
+        })
+}
+
 pub(crate) fn outcome_title(kind: crate::sim::house_state::HouseOutcomeKind) -> String {
     crate::i18n::tr(match kind {
         crate::sim::house_state::HouseOutcomeKind::Victory => "VERA:YouAreVictorious",

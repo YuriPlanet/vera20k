@@ -965,7 +965,7 @@ pub(crate) fn trigger_play_anim_at_waypoint(
 
 /// [`Self::trigger_play_anim_at_waypoint`] after the waypoint's cell is
 /// resolved; a Wasm module's `SpawnAnim` passes its cell.
-pub(crate) fn trigger_play_anim_at_cell(
+pub fn trigger_play_anim_at_cell(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,

@@ -116,7 +116,7 @@ impl Simulation {
 
 /// The coordinate House50D6D0 hands WarpTo for `cell`; a Wasm module's
 /// `Teleport` uses it too.
-pub(crate) fn chrono_warp_coord(
+pub fn chrono_warp_coord(
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
     rng: &mut SimRng,

@@ -231,7 +231,6 @@ pub(crate) struct MatchPresentationState {
     pub(crate) show_flash_on_selecting: bool,
     /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground` (default no),
     /// applied to the active-game shell's background rectangle.
-    #[cfg(feature = "phobos")]
     pub(crate) center_pause_menu_background: bool,
     /// Phobos `[Phobos] ShowPowerPlantEnhancerRange` (source default false):
     /// the client half of the placement-time enhancer ring switch.

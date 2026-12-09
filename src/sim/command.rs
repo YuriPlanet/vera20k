@@ -556,7 +556,7 @@ pub const VERA_MODULE_MESSAGE_OPCODE: u8 = 0x34;
 /// Its fixed body: source, length, then [`MODULE_MESSAGE_BYTES`] bytes.
 pub const VERA_MODULE_MESSAGE_PAYLOAD_LEN: u8 = 2 + MODULE_MESSAGE_BYTES as u8;
 /// The largest message (RFC 0001 15.4).
-pub const MODULE_MESSAGE_BYTES: usize = vera20k_wasm_ext::MAX_MESSAGE_BYTES;
+pub const MODULE_MESSAGE_BYTES: usize = vera20k_wasm_ext_abi::MAX_MESSAGE_BYTES;
 /// VERA-only: `SPECIAL_PLACE` scoped to a specific provider building id for
 /// `SuperWeaponPerBuilding=yes` silos (`[`SuperBuildingPlaceRecord`]`).
 pub const VERA_SILO_SUPER_OPCODE: u8 = 0x35;

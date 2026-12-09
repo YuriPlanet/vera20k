@@ -375,15 +375,15 @@ mod module_triggers;
 mod trace;
 mod untriggered;
 
-pub(crate) use untriggered::{StockActionCall, StockReference, StockReferenceKind};
+pub use untriggered::{StockActionCall, StockReference, StockReferenceKind};
 
-pub(crate) use module_events::{
+pub use module_events::{
     StockClass, StockInput, StockReading, stock_class, stock_poll_due, value_filters_actor_house,
     value_names_house,
 };
 pub use module_triggers::{
-    DeferredFiring, MAX_BACKLOG_RECORDS, MAX_QUEUED_RECORDS, MAX_RECORDS_PER_FRAME, ModuleTrigger,
-    ModuleTriggers, TriggerScope,
+    DeferredFiring, MAX_BACKLOG_RECORDS, MAX_DEFERRED, MAX_QUEUED_RECORDS, MAX_RECORDS_PER_FRAME,
+    ModuleTrigger, ModuleTriggers, TriggerScope,
 };
 
 use crate::sim::entity_store::EntityStore;
@@ -419,17 +419,17 @@ pub use lifecycle::object_has_trigger_tag;
 #[cfg(test)]
 pub(crate) use lifecycle::retain_local_variables_for_fresh_load;
 pub(crate) use lifecycle::trigger_definitions_prepared;
-pub(crate) use lifecycle::trigger_difficulty;
+pub use lifecycle::trigger_difficulty;
 pub(crate) use lifecycle::validate_restored_trigger_runtime;
-pub(crate) use module_events::module_stock_event_holds;
+pub use module_events::module_stock_event_holds;
 #[cfg(any(test, feature = "dev-overlays"))]
 use trace::TriggerTrace;
 #[cfg(any(test, feature = "dev-overlays"))]
 pub(crate) use trace::trace_placement_refused;
 #[cfg(any(test, feature = "dev-overlays"))]
 pub use trace::{TraceTag, TriggerSpringRecord, TriggerTraceEvent};
-pub(crate) use untriggered::stock_definition;
-pub(crate) use untriggered::stock_team_type_name;
+pub use untriggered::stock_definition;
+pub use untriggered::stock_team_type_name;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct LiveTrigger {
@@ -763,7 +763,7 @@ impl TriggerRuntime {
     /// With client forwarding on it is also true for the kinds client
     /// modules receive as `SimEvent`.
     #[inline]
-    pub(crate) fn module_listens(&self, kind: i32) -> bool {
+    pub fn module_listens(&self, kind: i32) -> bool {
         self.module.listens(kind) || self.forwards_to_clients(kind)
     }
 
@@ -779,11 +779,11 @@ impl TriggerRuntime {
 
     /// Whether an event of `kind` goes to the client outbox.
     #[inline]
-    pub(crate) fn forwards_to_clients(&self, kind: i32) -> bool {
+    pub fn forwards_to_clients(&self, kind: i32) -> bool {
         self.client_forward && crate::sim::ext_modules::CLIENT_FORWARDED_EVENTS.contains(&kind)
     }
 
-    pub(crate) fn set_client_forwarding(&mut self, on: bool) {
+    pub fn set_client_forwarding(&mut self, on: bool) {
         self.client_forward = on;
     }
 
@@ -1025,7 +1025,7 @@ pub(crate) enum TeamTagOrder {
 /// actor and packed Cell alongside the live Trigger. Direct TAction controls
 /// may deliberately supply no live instance.
 #[derive(Clone, Copy)]
-pub(crate) struct TriggerActionContext {
+pub struct TriggerActionContext {
     live_index: Option<usize>,
     incoming_house: Option<crate::sim::intern::InternedId>,
     input: TagEventInput,
@@ -1420,12 +1420,12 @@ impl TriggerRuntime {
     }
 
     /// The tag attached to a cell, as its tag-storage index.
-    pub(crate) fn cell_tag(&self, cell: NativeCellIdentity) -> Option<usize> {
+    pub fn cell_tag(&self, cell: NativeCellIdentity) -> Option<usize> {
         self.cell_tags.get(&cell).copied()
     }
 
     /// The tag attached to an object, as its tag-storage index.
-    pub(crate) fn object_tag(&self, object: u64) -> Option<usize> {
+    pub fn object_tag(&self, object: u64) -> Option<usize> {
         self.attachments
             .get(&TagAttachment::Object(object))
             .copied()

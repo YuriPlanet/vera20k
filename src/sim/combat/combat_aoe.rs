@@ -94,8 +94,10 @@ struct AoEWallDamageHost<'borrow, 'prelude> {
 }
 
 impl WallDamageTransactionHost for AoEWallDamageHost<'_, '_> {
-    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
+    fn wall_buildings(&self) -> Option<&dyn crate::sim::sim_geo::WallBuildingConnect> {
         self.buildings
+            .as_ref()
+            .map(|b| b as &dyn crate::sim::sim_geo::WallBuildingConnect)
     }
 
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16)) {

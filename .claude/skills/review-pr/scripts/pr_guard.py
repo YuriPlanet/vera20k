@@ -28,6 +28,7 @@ ACCEPTED_AGENTS_COMMITS: set[str] = {
     '5907d599329cd99124bc464ba1b881ecfef597d7',  # libi: name digest-changing VERA.INI keys
     '758cc6ea073cf22a5d808036a14b3ce4bd08ae3c',  # 1372704087: name NPatch's NPExt bug-fix chains
     '04005fe7e105ecca2f7ef4fea3e00c4736efbc7f',  # HaoJun0823: note Rust cache disk cost
+    '50a6d0359d7d4a7a1139fcbcfc77bdb17411a23d',  # libi: Platforms and shells (engine/shell split)
 }
 
 # Steer agents (AGENTS.md/CLAUDE.md at any depth, skills, hooks, settings) or

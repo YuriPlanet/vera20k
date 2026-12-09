@@ -69,7 +69,7 @@ impl RevealViewers {
     }
 
     /// The client maps [`Self::begin`] remembered, while the pass runs.
-    pub(crate) fn pass_clients(&self) -> Option<Arc<[InternedId]>> {
+    pub fn pass_clients(&self) -> Option<Arc<[InternedId]>> {
         self.pass_clients.clone()
     }
 

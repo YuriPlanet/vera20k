@@ -10,7 +10,7 @@
 
 const DIR_DELTAS: [(i32, i32); 8] = crate::util::direction::DIRECTION_DELTAS;
 
-pub(crate) trait PathFinishingContext {
+pub trait PathFinishingContext {
     type Cell: Copy;
 
     fn get_cell(&self, coord: (i16, i16)) -> Self::Cell;
@@ -30,7 +30,7 @@ pub(crate) trait PathFinishingContext {
 
 /// One outgoing node's retained height (`42AA90` copies it to the node's
 /// edge), read in place: from the A*'s own steps, or a corpus's plain array.
-pub(crate) trait NodeHeight: Copy {
+pub trait NodeHeight: Copy {
     fn height(self) -> i32;
 }
 
@@ -176,7 +176,7 @@ fn smooth_native_segment<C: PathFinishingContext, H: NodeHeight>(
 /// Original42B210, reached at42A415. Directions exclude the -1 terminator;
 /// heights are the unchanged outgoing-node array from42AA90. No layer split
 /// occurs in the original pass.
-pub(crate) fn smooth_corners<C: PathFinishingContext, H: NodeHeight>(
+pub fn smooth_corners<C: PathFinishingContext, H: NodeHeight>(
     start: PackedCell,
     dirs: &mut [i32],
     heights: &[H],
@@ -358,7 +358,7 @@ fn reroute_straight<C: PathFinishingContext>(
 /// Original42B7F0, reached at42A41E. Its scan visits at most20 input slots;
 /// compaction subsequently retains every surviving slot, including the suffix
 /// outside that window. Only directions/count change, never height storage.
-pub(crate) fn optimize_straight_segments<C: PathFinishingContext, H: NodeHeight>(
+pub fn optimize_straight_segments<C: PathFinishingContext, H: NodeHeight>(
     start: PackedCell,
     dirs: &mut Vec<i32>,
     heights: &[H],
@@ -453,7 +453,7 @@ pub(crate) fn optimize_straight_segments<C: PathFinishingContext, H: NodeHeight>
 /// The original successful-search sequence42A415/42A41E. Returned directions
 /// exclude the native terminator; the retained outgoing-node heights are input
 /// storage and deliberately remain unchanged after compaction.
-pub(crate) fn finish_path<C: PathFinishingContext, H: NodeHeight>(
+pub fn finish_path<C: PathFinishingContext, H: NodeHeight>(
     start: PackedCell,
     dirs: &mut Vec<i32>,
     heights: &[H],
@@ -463,6 +463,6 @@ pub(crate) fn finish_path<C: PathFinishingContext, H: NodeHeight>(
     optimize_straight_segments(start, dirs, heights, ctx)
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 #[path = "path_finishing_native_tests.rs"]
 mod native_tests;

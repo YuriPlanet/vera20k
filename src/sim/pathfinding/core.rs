@@ -21,8 +21,7 @@ use crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tube_facts::TubeId;
 use crate::rules::terrain_rules::LandType;
-use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::sim_geo::{BridgeOverlayLookup, MovementLayer, NoBridgeOverlays};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, X87Chop53, X87Ordering, chop_sum_f32,
@@ -145,7 +144,7 @@ thread_local! {
 /// path batch measures a search's work by the difference across it. Work
 /// that waits on the worker pool may run other items on this thread, whose
 /// searches would count too.
-pub(crate) fn search_steps() -> u64 {
+pub fn search_steps() -> u64 {
     SEARCH_STEPS.with(Cell::get)
 }
 
@@ -156,7 +155,7 @@ const PROGRESS_STRIDE: u32 = 1024;
 /// argument and resolves a negative one to `0xFFF7` (`0x00429D51..0x00429D59`);
 /// both callers (`0x004CBC1E`, `0x00504D9B`) pass -1. The loop tests it
 /// before each node's goal test (`0x00429D6D..0x00429D79`).
-pub(crate) const MAX_SEARCH_NODES: u32 = 0xFFF7;
+pub const MAX_SEARCH_NODES: u32 = 0xFFF7;
 
 /// A route found after exactly this many expansions is refused (`CMP
 /// ECX,0x2710` at `0x0042A3E2`), whether at the goal or at the blocked-goal
@@ -171,7 +170,7 @@ const CODE2_MULT_ROUTE_AROUND: i32 = 1000; // urgency 2: route around
 
 /// The objects the urgency-0 chain tests before it jams: its loop counter
 /// runs to 10 (`0x00429978..0x0042997E`).
-pub(crate) const CODE2_CHAIN_MAX_HOPS: usize = 10;
+pub const CODE2_CHAIN_MAX_HOPS: usize = 10;
 
 /// The code-2 multiplier of `AStar_compute_edge_cost @ 0x00429830`
 /// (`0x00429878..0x004299A6`). A nonzero urgency (`PathfinderClass+0x3C`)
@@ -217,6 +216,7 @@ impl SearchMarkerOverlay {
         u32::from(cell.0) << 16 | u32::from(cell.1)
     }
 
+    #[inline]
     pub fn toggle(&mut self, cell: (u16, u16)) {
         match self.cells.binary_search(&Self::key(cell)) {
             Ok(at) => {
@@ -226,6 +226,7 @@ impl SearchMarkerOverlay {
         }
     }
 
+    #[inline]
     pub fn contains(&self, cell: (u16, u16)) -> bool {
         let key = Self::key(cell);
         match (self.cells.first(), self.cells.last()) {
@@ -237,6 +238,7 @@ impl SearchMarkerOverlay {
     }
 
     #[cfg(test)]
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
@@ -247,14 +249,14 @@ impl SearchMarkerOverlay {
 /// This is deliberately supplied by callers instead of inferred inside A*: a
 /// missing count surface must not be interpreted as "all counts are zero".
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BlockerNeighborCounts {
+pub struct BlockerNeighborCounts {
     width: u16,
     height: u16,
     counts: Vec<u8>,
 }
 
 impl BlockerNeighborCounts {
-    pub(crate) fn new(width: u16, height: u16) -> Self {
+    pub fn new(width: u16, height: u16) -> Self {
         Self {
             width,
             height,
@@ -262,7 +264,7 @@ impl BlockerNeighborCounts {
         }
     }
 
-    pub(crate) fn from_retained_wall_plane(
+    pub fn from_retained_wall_plane(
         width: u16,
         height: u16,
         counts: &crate::util::synced::ChunkedVec<u8>,
@@ -279,14 +281,15 @@ impl BlockerNeighborCounts {
         }
     }
 
-    pub(crate) fn apply_retained_delta(&mut self, index: usize, delta: u8) {
+    #[inline]
+    pub fn apply_retained_delta(&mut self, index: usize, delta: u8) {
         self.counts[index] = self.counts[index].wrapping_add(delta);
     }
 
     /// Bring the retained wall/Foot part of these counts from `kept` to
     /// `now`, cell by cell, and make `kept` a copy of `now`. The counts wrap,
     /// so this is every delta between them applied at once.
-    pub(crate) fn apply_retained_difference(
+    pub fn apply_retained_difference(
         &mut self,
         kept: &mut [u8],
         now: &crate::util::synced::ChunkedVec<u8>,
@@ -303,14 +306,16 @@ impl BlockerNeighborCounts {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_count(&mut self, x: u16, y: u16, count: u8) {
+    #[inline]
+    pub fn set_count(&mut self, x: u16, y: u16, count: u8) {
         if x < self.width && y < self.height {
             let idx = y as usize * self.width as usize + x as usize;
             self.counts[idx] = count;
         }
     }
 
-    pub(crate) fn add_single_cell_neighbor_source(&mut self, x: u16, y: u16) {
+    #[inline]
+    pub fn add_single_cell_neighbor_source(&mut self, x: u16, y: u16) {
         for dy in -1i32..=1 {
             for dx in -1i32..=1 {
                 if dx == 0 && dy == 0 {
@@ -323,7 +328,8 @@ impl BlockerNeighborCounts {
 
     /// Reverse one single-cell producer's eight raw-byte neighbor increments.
     /// The counts wrap, so this is the exact inverse of the add.
-    pub(crate) fn remove_single_cell_neighbor_source(&mut self, x: u16, y: u16) {
+    #[inline]
+    pub fn remove_single_cell_neighbor_source(&mut self, x: u16, y: u16) {
         for dy in -1i32..=1 {
             for dx in -1i32..=1 {
                 if dx == 0 && dy == 0 {
@@ -334,7 +340,7 @@ impl BlockerNeighborCounts {
         }
     }
 
-    pub(crate) fn add_building_expanded_foundation(
+    pub fn add_building_expanded_foundation(
         &mut self,
         origin_x: u16,
         origin_y: u16,
@@ -353,7 +359,7 @@ impl BlockerNeighborCounts {
     }
 
     /// Reverse [`Self::add_building_expanded_foundation`].
-    pub(crate) fn remove_building_expanded_foundation(
+    pub fn remove_building_expanded_foundation(
         &mut self,
         origin_x: u16,
         origin_y: u16,
@@ -388,7 +394,7 @@ impl BlockerNeighborCounts {
     }
 
     #[inline]
-    pub(crate) fn count_at(&self, x: u16, y: u16) -> u8 {
+    pub fn count_at(&self, x: u16, y: u16) -> u8 {
         if x >= self.width || y >= self.height {
             return 0;
         }
@@ -399,7 +405,7 @@ impl BlockerNeighborCounts {
 /// A* expansion gate produced by `Zone_precheck`, with the precheck's
 /// level-0 route the search's [`RouteProgress`] follows.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct HierarchyGate<'a> {
+pub struct HierarchyGate<'a> {
     pub level0_zones: &'a ZoneLevelGraph,
     pub marked_level0: &'a MarkedZones,
     pub blocker_neighbor_counts: &'a BlockerNeighborCounts,
@@ -414,7 +420,7 @@ pub(crate) struct HierarchyGate<'a> {
 /// (`0x00429BCD..0x00429BDA`); `UpdateHierarchicalEdges` (`0x0042CCD0`)
 /// floods from the cell after a failed search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RouteProgress {
+pub struct RouteProgress {
     pub index: usize,
     pub cell: (u16, u16),
 }
@@ -598,7 +604,7 @@ fn blocked_goal_height_matches(current: i16, goal: i16) -> bool {
 
 /// Original42A460 carries signed Cell+11B, optionally plus four, in a dword.
 /// Keep that widened value: raw127 on a deck is131, not wrapped i8(-125).
-pub(crate) fn compute_node_height(
+pub fn compute_node_height(
     parent_height: i16,
     parent_cell: Option<&PathCell>,
     neighbor_cell: &PathCell,
@@ -772,7 +778,7 @@ pub struct AStarOptions<'a> {
     pub urgency: u8,
     /// Binary-style hierarchy marker gate. Present only when blocker-neighbor
     /// counts are also available for the same search.
-    pub(crate) hierarchy_gate: Option<HierarchyGate<'a>>,
+    pub hierarchy_gate: Option<HierarchyGate<'a>>,
     /// The map's cells, for the allocated-Cell test and Tube edges.
     pub resolved_terrain: Option<&'a ResolvedTerrainGrid>,
 }
@@ -1067,7 +1073,10 @@ pub fn astar_search(
 /// production A* calls `FootSearchEntry::classify_interior_step` without
 /// virtual dispatch, and writing to `progress` how far the search got along
 /// the hierarchy gate's level-0 route.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native A* pathfinder entry signature"
+)]
 fn astar_search_along_route_in<E: SearchFootEntry + ?Sized>(
     grid: &PathGrid,
     requested_start: (u16, u16),
@@ -1619,19 +1628,23 @@ fn terrain_object_blocks_infantry(cell_bits: u8) -> bool {
 }
 
 impl PathCell {
+    #[inline]
     pub fn bridge_deck_level_if_any(&self) -> Option<u8> {
         self.bridge_walkable.then_some(self.bridge_deck_level)
     }
 
+    #[inline]
     pub fn has_structural_bridge(&self) -> bool {
         self.bridge_structural
     }
 
+    #[inline]
     pub fn signed_level(&self) -> i16 {
         self.ground_level as i8 as i16
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn effective_cell_z_for_layer(&self, layer: MovementLayer) -> u8 {
         match layer {
             MovementLayer::Bridge => self.bridge_deck_level_if_any().unwrap_or(self.ground_level),
@@ -1719,6 +1732,7 @@ pub struct LayeredPathStep {
 impl LayeredPathStep {
     /// Native `42AA90` copies this descriptor's height to its outgoing edge.
     /// Both finishing passes preserve that array even when directions compact.
+    #[inline]
     pub fn path_height(self) -> i16 {
         self.path_height
     }
@@ -1727,9 +1741,9 @@ impl LayeredPathStep {
 /// Shared scalar projection used during map construction and synchronous Recalc.
 /// Derived path state is separate from structure occupancy and zone history.
 /// `overlays` supplies the live bridge sprite a deck without bit0x100 needs.
-fn project_terrain_path_cell(
+fn project_terrain_path_cell<O: BridgeOverlayLookup>(
     cell: &crate::map::resolved_terrain::ResolvedTerrainCell,
-    overlays: Option<&OverlayGrid>,
+    overlays: Option<&O>,
 ) -> (PathCell, u8, bool) {
     let bridge_structural = cell.bridge_facts.has_structural_bridge()
         || (cell.has_bridge_deck
@@ -1744,11 +1758,7 @@ fn project_terrain_path_cell(
     let bridge_intact = cell.bridge_facts.has_structural_bridge()
         || !bridge_structural
         || overlays.is_some_and(|grid| {
-            crate::sim::bridge_state::cell_render_state(
-                grid.cell(cell.rx, cell.ry),
-                cell.bridge_facts.raw_flags,
-            )
-            .is_some()
+            grid.has_intact_bridge_sprite(cell.rx, cell.ry, cell.bridge_facts.raw_flags)
         });
     // PathGrid is VERA's own walkability plane, with no native counterpart, so
     // it asks the cell's one land attribute (`CellClass+0xEC`) directly.
@@ -1822,7 +1832,7 @@ fn project_terrain_path_cell(
     (
         path_cell,
         cell.terrain_object_occupation
-            .map_or(0, crate::sim::terrain_object::terrain_raw_occupation_mask),
+            .map_or(0, crate::sim::sim_geo::terrain_raw_occupation_mask),
         walkable_without_terrain_object,
     )
 }
@@ -1872,7 +1882,7 @@ impl PathGrid {
     }
 
     #[inline]
-    pub(crate) fn has_structural_bridges(&self) -> bool {
+    pub fn has_structural_bridges(&self) -> bool {
         debug_assert_eq!(
             self.structural_bridge_count != 0,
             self.bridge_structural.iter().any(|&w| w != 0)
@@ -1881,7 +1891,7 @@ impl PathGrid {
     }
 
     #[inline]
-    pub(crate) fn signed_ground_level_at_index(&self, index: usize) -> i16 {
+    pub fn signed_ground_level_at_index(&self, index: usize) -> i16 {
         let level = self
             .ground_levels
             .get(index)
@@ -1951,6 +1961,7 @@ impl PathGrid {
     /// (`0x04|0x08|0x10`). Zero when the cell holds no terrain object or the
     /// grid carries no terrain-object overlay.
     #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn terrain_object_cell_bits_at(&self, x: u16, y: u16) -> u8 {
         if x >= self.width || y >= self.height {
             return 0;
@@ -1967,6 +1978,7 @@ impl PathGrid {
     /// blocking clause (cliff, overlay, `ground_walk_blocked`, destroyed bridge)
     /// still blocks.
     #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn is_walkable_for_infantry(&self, x: u16, y: u16) -> bool {
         if x >= self.width || y >= self.height {
             return false;
@@ -1986,11 +1998,13 @@ impl PathGrid {
     }
 
     /// Grid width accessor.
+    #[inline]
     pub fn width(&self) -> u16 {
         self.width
     }
 
     /// Grid height accessor.
+    #[inline]
     pub fn height(&self) -> u16 {
         self.height
     }
@@ -2021,6 +2035,7 @@ impl PathGrid {
     }
 
     /// Check if a cell is ground-walkable. Out-of-bounds = impassable.
+    #[inline]
     pub fn is_walkable(&self, x: u16, y: u16) -> bool {
         if x >= self.width || y >= self.height {
             return false;
@@ -2030,6 +2045,7 @@ impl PathGrid {
     }
 
     /// Check if a cell is walkable on a specific movement layer.
+    #[inline]
     pub fn is_walkable_on_layer(&self, x: u16, y: u16, layer: MovementLayer) -> bool {
         let Some(cell) = self.cell(x, y) else {
             return false;
@@ -2042,6 +2058,7 @@ impl PathGrid {
     }
 
     /// Check if a cell is walkable on either ground or bridge layer.
+    #[inline]
     pub fn is_any_layer_walkable(&self, x: u16, y: u16) -> bool {
         if self.is_walkable(x, y) {
             return true;
@@ -2050,6 +2067,7 @@ impl PathGrid {
     }
 
     /// Access full cell data. Returns `None` for out-of-bounds.
+    #[inline]
     pub fn cell(&self, x: u16, y: u16) -> Option<&PathCell> {
         if x >= self.width || y >= self.height {
             return None;
@@ -2058,6 +2076,7 @@ impl PathGrid {
             .get(y as usize * self.width as usize + x as usize)
     }
 
+    #[inline]
     pub fn bridge_deck_level(&self, x: u16, y: u16) -> Option<u8> {
         self.cell(x, y).and_then(PathCell::bridge_deck_level_if_any)
     }
@@ -2065,7 +2084,7 @@ impl PathGrid {
     /// Build from resolved terrain without a live overlay surface: a bridge
     /// deck without bit0x100 projects as collapsed.
     pub fn from_resolved_terrain(terrain: &ResolvedTerrainGrid) -> Self {
-        Self::from_resolved_terrain_with_bridges(terrain, None)
+        Self::from_resolved_terrain_with_bridges(terrain, None::<&NoBridgeOverlays>)
     }
 
     /// Build from resolved terrain with bridge metadata.
@@ -2074,9 +2093,9 @@ impl PathGrid {
     /// even when `ground_walk_blocked` is true; SpeedType-dependent blocking
     /// belongs to the readers' land rows (a search's Foot `+0x1AC` reads its
     /// own).
-    pub fn from_resolved_terrain_with_bridges(
+    pub fn from_resolved_terrain_with_bridges<O: BridgeOverlayLookup>(
         terrain: &ResolvedTerrainGrid,
-        overlays: Option<&OverlayGrid>,
+        overlays: Option<&O>,
     ) -> Self {
         let size = terrain.width() as usize * terrain.height() as usize;
         let mut cells = vec![DEFAULT_BLOCKED_CELL; size];
@@ -2112,10 +2131,10 @@ impl PathGrid {
     /// Publish just one recalculated terrain cell. Existing structure presence
     /// is supplied by the world owner; unrelated cells and zone graphs stay intact.
     /// Tableless headless grids retain their documented PathCell-only fallback.
-    pub(crate) fn refresh_resolved_cell(
+    pub fn refresh_resolved_cell<O: BridgeOverlayLookup>(
         &mut self,
         cell: &crate::map::resolved_terrain::ResolvedTerrainCell,
-        overlays: Option<&OverlayGrid>,
+        overlays: Option<&O>,
         structure_blocked: bool,
     ) -> bool {
         if cell.rx >= self.width || cell.ry >= self.height {
@@ -2138,10 +2157,10 @@ impl PathGrid {
 
     /// Read-only counterpart of the one-cell publisher. Ordinary Enter/Exit
     /// usually recomputes unchanged terrain; retain the shared grid Arc then.
-    pub fn resolved_cell_is_current(
+    pub fn resolved_cell_is_current<O: BridgeOverlayLookup>(
         &self,
         cell: &crate::map::resolved_terrain::ResolvedTerrainCell,
-        overlays: Option<&OverlayGrid>,
+        overlays: Option<&O>,
         structure_blocked: bool,
     ) -> bool {
         if cell.rx >= self.width || cell.ry >= self.height {
@@ -2166,7 +2185,7 @@ impl PathGrid {
 
     /// A marked structure closes ground movement even where terrain occupation
     /// leaves an infantry sub-cell free. Deck movement above it is independent.
-    pub(crate) fn block_structure_cell(&mut self, x: u16, y: u16) {
+    pub fn block_structure_cell(&mut self, x: u16, y: u16) {
         if x >= self.width || y >= self.height {
             return;
         }
@@ -2222,7 +2241,7 @@ impl PathGrid {
         foundation: &crate::rules::foundation::Foundation,
         has_bib: bool,
     ) {
-        let blocking = crate::sim::production::building_movement_blocking_cells(
+        let blocking = crate::sim::sim_geo::building_movement_blocking_cells(
             (cell_rx, cell_ry),
             foundation,
             has_bib,
@@ -2384,14 +2403,14 @@ fn apply_search_marker_cost(
 /// walkable, 7 elsewhere, and no threat. A* behaviour tests ask it in place of
 /// a Foot; it ports no `Can_Enter_Cell`, which `world::object_entry` owns.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) struct WalkableEntry<'a> {
+pub struct WalkableEntry<'a> {
     grid: &'a PathGrid,
     cells: Option<&'a ResolvedTerrainGrid>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl<'a> WalkableEntry<'a> {
-    pub(crate) fn new(grid: &'a PathGrid) -> Self {
+    pub fn new(grid: &'a PathGrid) -> Self {
         Self { grid, cells: None }
     }
 }
@@ -2442,8 +2461,11 @@ pub fn find_path(grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option
 /// A path's cells and the movement layer of each cell, index-aligned.
 pub type LayeredPath = (Vec<(u16, u16)>, Vec<MovementLayer>);
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn find_layered_path_marker_with<E: SearchFootEntry + ?Sized>(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors native A* pathfinder entry signature"
+)]
+pub fn find_layered_path_marker_with<E: SearchFootEntry + ?Sized>(
     grid: &PathGrid,
     start: (u16, u16),
     start_layer: MovementLayer,
@@ -2472,8 +2494,8 @@ pub(crate) fn find_layered_path_marker_with<E: SearchFootEntry + ?Sized>(
     )
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn find_layered_path_marker(
+#[cfg(any(test, feature = "test-support"))]
+pub fn find_layered_path_marker(
     grid: &PathGrid,
     start: (u16, u16),
     start_layer: MovementLayer,
@@ -2497,9 +2519,13 @@ pub(crate) fn find_layered_path_marker(
 }
 
 // Tests extracted to core_tests.rs to stay under 400 lines.
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 #[path = "core_tests.rs"]
 mod core_tests;
+
+#[cfg(all(test, tests_sim_pathfinding))]
+#[path = "astar_entry_tests.rs"]
+mod astar_entry_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 impl PathGrid {
@@ -2521,6 +2547,4 @@ impl PathGrid {
     }
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
-#[path = "astar_entry_tests.rs"]
-mod astar_entry_tests;
+

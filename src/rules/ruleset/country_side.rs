@@ -579,16 +579,14 @@ impl RuleSet {
     /// CanBeSelectedNow (`0x00459C00`) first asks `0x00465D40`, true only for
     /// a 1x1 `UndeploysInto=` type, so retail admits exactly the
     /// `UndeploysInto=` buildings. Phobos's hook makes `0x00465D40` answer true
-    /// during the ID match under `BuildingTypeSelectable`, with Ares loaded.
+    /// during the ID match under `BuildingTypeSelectable`, with Ares and Phobos
+    /// running.
     /// RESIDUAL: with the switch on, native still applies CanBeSelectedNow's
     /// TechnoClass checks (`0x006FC030`); this admits every building of the
     /// type.
     pub fn structure_type_selectable(&self, id: &str) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            if self.ares && self.general.building_type_selectable {
-                return true;
-            }
+        if self.ares && self.phobos && self.general.building_type_selectable {
+            return true;
         }
         self.object(id)
             .is_some_and(|object| object.undeploys_into.is_some())

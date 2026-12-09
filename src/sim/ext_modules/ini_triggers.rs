@@ -82,6 +82,7 @@
 //! - The map warning is a match notice, not a lobby one: the lobby does not
 //!   read map rules.
 
+use super::{SimExtModulesExt, ext_slots};
 use vera20k_wasm_ext::triggers::{
     ACTION_MODULE, ActionDef, ActionTarget, EVENT_PROPERTY_POLL, EVENT_VARIABLE_POLL, EventDef,
     FilterClause, FilterSubject, MAX_ACTIONS, MAX_CLAUSES, MAX_EVENTS, Repeat, VarTarget,
@@ -818,12 +819,20 @@ fn waypoint_ref(text: &str) -> Result<i64, String> {
     Ok((REF_WAYPOINT << REF_KIND_SHIFT) | i64::from(number))
 }
 
-impl Simulation {
+pub(crate) trait SimExtIniTriggers {
+    fn install_ini_triggers_impl(
+        &mut self,
+        rules: &RuleSet,
+        ini: &IniTriggers,
+    ) -> Result<(), String>;
+}
+
+impl SimExtIniTriggers for Simulation {
     /// Builds the INI triggers into the module trigger registry and binds
     /// them to their TechnoTypes (module docs). Runs once the scenario's
     /// modules are installed; an error names the section and key, and the
     /// match must not start.
-    pub fn install_ini_triggers(
+    fn install_ini_triggers_impl(
         &mut self,
         rules: &RuleSet,
         ini: &IniTriggers,
@@ -944,7 +953,7 @@ fn resolve_ini_trigger(
         // RFC 0001 section 6h).
         if let Some(name) = strip_prefix_ci(&event.name, "Wasm:") {
             let id = ext_modules
-                .ini
+                .ini()
                 .event_id(name.trim())
                 .ok_or_else(|| fail(format!("no module registered the event {name}")))?;
             let mut clauses = Vec::with_capacity(event.clauses.len());
@@ -1073,7 +1082,7 @@ fn ini_variable(ext_modules: &ExtModules, name: &str) -> Result<i32, String> {
         };
     }
     ext_modules
-        .vars
+        .vars()
         .lookup(ModuleSource::Mod, name)
         .ok_or_else(|| format!("no declared variable {name}"))
 }
@@ -1114,13 +1123,13 @@ fn module_action_key(
     source: ModuleSource,
     name: &str,
 ) -> Result<i32, String> {
-    let slot = ext_modules
-        .slots
+    let slot = ext_slots(ext_modules)
         .iter()
         .find(|slot| slot.source == source)
         .ok_or_else(|| match source {
             ModuleSource::Mod => "the mod has no rules.wasm".to_owned(),
             ModuleSource::Map => "the map has no rules module".to_owned(),
+            ModuleSource::Bot(_) => "a bot answers no INI name".to_owned(),
         })?;
     slot.module
         .action_key(name)
@@ -1221,7 +1230,7 @@ fn ini_id(
     }
     if kind == IdKind::ModuleEvent {
         return ext_modules
-            .ini
+            .ini()
             .event_id(text)
             .ok_or_else(|| format!("no module registered the event {text}"));
     }

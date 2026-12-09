@@ -2,13 +2,21 @@
 layout: default
 title: "Optionale semantische Aliase für den Locomotor von Phobos"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionale semantische Aliase für den Locomotor von Phobos
 
-*Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
-Erstellen Sie mit `--features phobos`, damit `Locomotor=` eine Bewegungsklasse in Worten statt in einer geschweiften CLSID benennen kann.
+Dieses Phobos-Merkmal ist in jedem Build portiert: `Locomotor=` kann eine
+Bewegungsklasse in Worten statt in einer geschweiften CLSID benennen. Ein
+semantischer Alias ist selbst eine Phobos-Eingabe und schaltet Phobos daher
+unter der Standardeinstellung Auto für das Spiel ein; eine geschweifte CLSID
+bleibt Bestand und schaltet nichts ein. `[General] Phobos=no` oder die
+Phobos-Einstellung Off des Spielers lässt den Alias ruhen und den Typ beim
+Teleport-Seed des Konstruktors.
 
 ```ini
 [TANK]                         ; rulesmd.ini / artmd.ini type sections
@@ -34,6 +42,21 @@ CLSIDs in geschweiften Klammern funktionieren weiterhin unverändert und ein Wer
 
 ## Wo VERA20K es besitzt
 
-- `rules/locomotor_type.rs`: `kind_from_clsid` versucht zuerst die CLSID-Tabelle, dann `kind_from_alias` unter der Funktion `phobos`. TechnoType- und Warhead-Lesevorgänge teilen sich diesen Resolver, sodass beide Seiten die gleichen Schreibweisen akzeptieren.
+- `rules/locomotor_type.rs`: `kind_from_clsid` versucht zuerst die CLSID-Tabelle,
+  dann `kind_from_alias` in jedem Build. TechnoType- und Warhead-Lesevorgänge
+  teilen sich diesen Resolver, sodass beide Seiten die gleichen Schreibweisen
+  akzeptieren und das Alias-Merkmal erfassen.
+- `rules/phobos_switch.rs`: ein erfolgreicher Alias vermerkt die synthetische
+  Eingabe `[Locomotor] Alias`, die Phobos unter Auto wie jede andere
+  Phobos-Eingabe einschaltet.
+- `rules/ruleset/loading.rs`: wenn die Einstellung, `[General] Phobos=no` oder
+  das Fehlen anderer Phobos-Eingaben das Spiel aus lässt, stellt der Eigentümer
+  die vom Alias gewählten Arten auf den Teleport-Seed des Typkonstruktors
+  zurück. Geschweifte CLSIDs tragen dieses Merkmal nie und behalten ihren Wert.
+- `src/rules/locomotor_type.rs`, `src/rules/extension_switch_tests.rs`: gezielte
+  Tests decken Alias-Schreibweisen, geschweifte CLSIDs, die synthetische
+  Phobos-Eingabe, WarheadType-Auflösung und beide Master-off-Antworten ab.
 
-Ein Build ohne diese Funktion liest nur die CLSID-Tabelle, genau wie zuvor.
+Bei ausgeschaltetem Phobos wird der Alias weiterhin gelesen, aber der Besitzer
+setzt die Art auf den Konstruktor-Seed zurück; Retail-Daten enthalten keinen
+Alias und lösen daher genau wie zuvor auf.

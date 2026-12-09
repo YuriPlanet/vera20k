@@ -4020,6 +4020,8 @@ dependencies = [
  "vera20k-rules",
  "vera20k-sim",
  "vera20k-sim-base",
+ "vera20k-sim-commander",
+ "vera20k-sim-ext",
  "vera20k-skirmish-launch",
  "vera20k-util",
  "windows-sys 0.61.2",
@@ -4051,6 +4053,8 @@ dependencies = [
  "vera20k-rules",
  "vera20k-sim",
  "vera20k-sim-base",
+ "vera20k-sim-commander",
+ "vera20k-sim-ext",
  "vera20k-skirmish-launch",
  "vera20k-util",
  "vera20k-wasm-ext",
@@ -4230,11 +4234,12 @@ dependencies = [
  "vera20k-map",
  "vera20k-rules",
  "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
  "vera20k-skirmish-launch",
  "vera20k-util",
- "vera20k-wasm-ext",
+ "vera20k-wasm-ext-abi",
  "wasm_sync",
- "wat",
  "web-time",
 ]
 
@@ -4248,6 +4253,69 @@ dependencies = [
  "serde_json",
  "vera20k-map",
  "vera20k-rules",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-bridge"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-pathfinding",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-commander"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-util",
+ "vera20k-wasm-ext-abi",
+]
+
+[[package]]
+name = "vera20k-sim-ext"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+ "vera20k-wasm-ext",
+ "vera20k-wasm-ext-abi",
+ "wat",
+]
+
+[[package]]
+name = "vera20k-sim-pathfinding"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
  "vera20k-util",
 ]
 
@@ -4309,12 +4377,20 @@ version = "0.1.0"
 dependencies = [
  "js-sys",
  "serde",
+ "vera20k-wasm-ext-abi",
  "wasm-bindgen",
  "wasm-encoder 0.245.1",
  "wasmi",
  "wasmparser 0.245.1",
  "wasmtime",
  "wat",
+]
+
+[[package]]
+name = "vera20k-wasm-ext-abi"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

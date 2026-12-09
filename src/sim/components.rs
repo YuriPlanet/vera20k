@@ -13,7 +13,6 @@
 //! - Part of sim/.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use crate::sim::cell_kernel::{CellCoordinate, WorldCoordinate, cell_center};
 use crate::sim::intern::InternedId;
 use crate::util::fixed_math::SimFixed;
 
@@ -271,34 +270,7 @@ impl FootPathRuntime {
     }
 }
 
-/// Integer world coordinate triplet used by DriveLocomotion state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct DriveCoord {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-}
-
-impl DriveCoord {
-    /// Cell (rx, ry)'s centre ([`cell_center`]) at height `z`.
-    pub fn cell(rx: u16, ry: u16, z: i32) -> Self {
-        let cell = CellCoordinate {
-            x: i32::from(rx),
-            y: i32::from(ry),
-        };
-        cell_center(cell, z).into()
-    }
-}
-
-impl From<WorldCoordinate> for DriveCoord {
-    fn from(point: WorldCoordinate) -> Self {
-        Self {
-            x: point.x,
-            y: point.y,
-            z: point.z,
-        }
-    }
-}
+pub use crate::sim::sim_geo::DriveCoord;
 
 /// The most direction words Find_Path's ordinary copy installs
 /// (`0x004D3E82..0x004D3EA1`): AStar returns the whole route, and a Foot

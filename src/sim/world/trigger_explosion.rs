@@ -107,7 +107,7 @@ pub(crate) fn trigger_explosion_at_waypoint(
 /// the weapon are resolved. A Wasm module's `DetonateWeapon` passes its
 /// cell and an optional `source` (object, house) for kill credit, which
 /// the trigger action never has.
-pub(crate) fn trigger_explosion_at_cell(
+pub fn trigger_explosion_at_cell(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,

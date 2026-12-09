@@ -50,7 +50,7 @@ pub(super) fn manage_superweapons(
             &sim.houses,
             &sim.ext_modules,
             view.owner,
-            vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS,
+            vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS,
         )
     {
         return Vec::new();
@@ -684,7 +684,7 @@ fn find_chrono_landing(
     best.map(|(_, id, cell, landing)| (id, cell, landing))
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 pub(super) fn find_enemy_armor_cluster_for_test(
     view: &View,
     profiles: &Profiles,
@@ -692,7 +692,7 @@ pub(super) fn find_enemy_armor_cluster_for_test(
     find_enemy_armor_cluster(view, profiles)
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 pub(super) fn find_friendly_chrono_cluster_for_test(
     view: &View,
     profiles: &Profiles,
@@ -701,7 +701,7 @@ pub(super) fn find_friendly_chrono_cluster_for_test(
     find_friendly_chrono_cluster(view, profiles, main)
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 pub(super) fn is_clear_land_3x3_for_test(
     sim: &Simulation,
     rules: &RuleSet,
@@ -712,7 +712,7 @@ pub(super) fn is_clear_land_3x3_for_test(
     is_clear_land_3x3(sim, rules, view, memory, center)
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 pub(super) fn is_pure_water_3x3_for_test(
     sim: &Simulation,
     memory: &Memory,
@@ -721,7 +721,7 @@ pub(super) fn is_pure_water_3x3_for_test(
     is_pure_water_3x3(sim, memory, center)
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 #[allow(clippy::too_many_arguments, reason = "test wrapper mirroring try_iron_curtain")]
 pub(super) fn try_iron_curtain_for_test(
     sim: &Simulation,
