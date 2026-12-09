@@ -551,6 +551,22 @@ impl AppAudioRuntime {
         saved_shuffle
     }
 
+    /// After a match, Main_Game re-enters PrepareSession (gamemd.exe
+    /// `0x0048CFAA`), which plays INTRO (`0x0052D9AF..0x0052D9BF`) before
+    /// WOL_Main (`0x0052E26A`); the lobby then applies the music rule at
+    /// `0x0077E155..0x0077E1C7`.
+    pub(crate) fn reenter_wol_lobby_music(
+        &mut self,
+        assets: Option<&AssetManager>,
+        lobby_music: bool,
+        wall_ms: u64,
+    ) -> bool {
+        if let Some(assets) = assets {
+            self.maintain_main_menu_theme(assets, wall_ms);
+        }
+        self.enter_wol_lobby_music(lobby_music, wall_ms)
+    }
+
     /// The lobby-music rule of `0x0077E110` on its own.
     pub(crate) fn apply_wol_lobby_music_rule(&mut self, lobby_music: bool, wall_ms: u64) {
         let gates = self.theme_gates();
@@ -1010,6 +1026,55 @@ mod tests {
             "score explicitly selects SCORE"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn after_match_wol_lobby_music_replaces_score_or_fades_to_silence() {
+        use crate::audio::theme::{THEME_AUTO, THEME_HOLD};
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("thememd.ini"),
+            "[Themes]\n0=INTRO\n1=SCORE\n[INTRO]\nSound=Intro\nNormal=no\nRepeat=yes\n[SCORE]\nSound=Score\nNormal=no\nRepeat=yes\n",
+        )
+        .unwrap();
+        // One stereo PCM frame is enough to open an offline stream.
+        let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x22\x56\0\0\x88\x58\x01\0\x04\0\x10\0data\x04\0\0\0\0\0\0\0";
+        for track in ["Intro.wav", "Score.wav"] {
+            std::fs::write(root.path().join(track), wav).unwrap();
+        }
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+
+        for lobby_music in [true, false] {
+            let (music, _output) = MusicPlayer::offline_for_test();
+            let mut runtime =
+                AppAudioRuntime::new(ThemeRuntime::default(), Some(music), None, true, false);
+            assert!(runtime.play_theme("SCORE", &assets, 0));
+            assert_eq!(runtime.music_output_state(), MusicOutputState::Playing);
+            assert_eq!(
+                runtime.theme.current_song(),
+                runtime.theme.from_name("SCORE")
+            );
+
+            runtime.reenter_wol_lobby_music(Some(&assets), lobby_music, 10);
+
+            if lobby_music {
+                assert_eq!(runtime.music_output_state(), MusicOutputState::Idle);
+                assert_eq!(runtime.theme.slots().pending, THEME_AUTO);
+            } else {
+                assert_eq!(runtime.music_output_state(), MusicOutputState::Ramping);
+                assert_eq!(
+                    runtime.theme.current_song(),
+                    runtime.theme.from_name("INTRO")
+                );
+                assert_eq!(runtime.theme.slots().pending, THEME_HOLD);
+                // The native volume ramp caps elapsed time at 1000 ms per tick.
+                runtime.service_master_groups(510);
+                runtime.service_master_groups(1_011);
+                assert!(!runtime.theme_still_playing());
+                assert_eq!(runtime.music_output_state(), MusicOutputState::Idle);
+            }
+        }
     }
 
     /// The quit wait (`0x0052E764..0x0052E7E4`) follows Theme's own 1000 ms
