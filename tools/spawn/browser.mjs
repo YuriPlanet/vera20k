@@ -125,6 +125,17 @@ const server = createServer((request, response) => {
   if (url.pathname.startsWith('/e2e/mod/')) return serve(response, under(opts.mod, url.pathname.slice('/e2e/mod'.length)));
   const launch = /^\/e2e\/p(\d+)\/(spawn\.ini|spawnmap\.ini)$/.exec(url.pathname);
   if (launch) return serve(response, join(out, `p${launch[1]}`, launch[2]));
+  // The bots spawn-e2e.mjs copied into the player's Bots folder (--bots),
+  // which the page imports (import_bot_file).
+  const bots = /^\/e2e\/p(\d+)\/bots\.json$/.exec(url.pathname);
+  if (bots) {
+    const folder = join(out, `p${bots[1]}`, 'Bots');
+    response.writeHead(200, { 'content-type': 'application/json', ...isolation });
+    response.end(JSON.stringify(existsSync(folder) ? readdirSync(folder) : []));
+    return;
+  }
+  const bot = /^\/e2e\/p(\d+)\/Bots\/([^/]+)$/.exec(url.pathname);
+  if (bot) return serve(response, join(out, `p${bot[1]}`, 'Bots', decodeURIComponent(bot[2])));
   return serve(response, under(opts.dist, url.pathname === '/' ? '/index.html' : url.pathname));
 });
 

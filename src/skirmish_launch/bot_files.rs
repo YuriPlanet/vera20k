@@ -1,8 +1,10 @@
 //! VERA: the Bots folder, where players keep bot modules (RFC 0001 6j).
 //!
 //! A bot is a `.wasm` simulation module a player seats on a computer seat.
-//! The folder is the settings folder's `Bots` (`PathsConfig::bots_dir`),
-//! set once at start ([`set_bots_dir`]), as the downloaded maps' folder is.
+//! The folder is the settings folder's `Bots` (`PathsConfig::bots_dir`;
+//! `/bots` in the browser, which its page fills with web.rs
+//! `import_bot_file`), set once at start ([`set_bots_dir`]), as the
+//! downloaded maps' folder is.
 //! Skirmish lists its files ([`list`]); a launch names a bot by file name
 //! and SHA-256 (`skirmish_launch::BotSeat`), and the loader reads it here
 //! ([`read_verified`], for `PreparedExtModules::add_launch_bots`), so a
@@ -11,6 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::skirmish_launch::{BotSeat, valid_bot_file_name};
+use crate::util::file_system as fs;
 use crate::util::sha256::sha256_hex;
 
 /// The most bytes a bot file may hold: the module size every module has
@@ -48,7 +51,7 @@ pub fn list() -> Vec<BotFile> {
     let Some(dir) = bots_dir() else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    let Ok(entries) = fs::read_dir(&dir) else {
         return Vec::new();
     };
     let mut bots: Vec<BotFile> = entries
@@ -99,7 +102,7 @@ fn read_named(file: &str) -> Result<Vec<u8>, String> {
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path).map_err(|error| match error.kind() {
+    let meta = fs::metadata(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => "not found".to_owned(),
         _ => error.to_string(),
     })?;
@@ -109,5 +112,5 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     if meta.len() > MAX_BOT_BYTES as u64 {
         return Err(format!("larger than {MAX_BOT_BYTES} bytes"));
     }
-    std::fs::read(path).map_err(|error| error.to_string())
+    fs::read(path).map_err(|error| error.to_string())
 }

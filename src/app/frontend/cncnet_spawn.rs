@@ -680,14 +680,6 @@ impl SpawnRequest {
             }
             _ => None,
         };
-        // A room seats its own computer players, and no room offers bot
-        // seats yet (RFC 0001 6j).
-        if let SpawnGame::Network(network) = &game {
-            ensure!(
-                room_file.is_none() || network.session.bot_seats().is_empty(),
-                "[HouseBots] cannot go with [Relay] Room: the room seats the computer players"
-            );
-        }
         Ok(Self {
             game,
             game_speed,

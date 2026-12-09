@@ -860,8 +860,9 @@ each other while people watch.
   fixture `bot-seats-05756bb86.sav`). Replays record `bot_seats` in the blueprint.
 - Launch: `SkirmishLaunchSession::bot_seats` (file name and SHA-256, written through
   `set_bot_seats`, left out of the JSON while empty). `bot_files::read_verified` reads the
-  settings folder's `Bots` and checks the digest. `spawn.ini` `[HouseBots]` with
-  `[HouseBotDigests]` (refused with `[Relay] Room`); `--probe` `house_bots` and `bots`;
+  settings folder's `Bots` (the browser's `/bots`, which `import_bot_file` fills) and checks the
+  digest. `spawn.ini` `[HouseBots]` with `[HouseBotDigests]` (with `[Relay] Room`, the room's
+  `bot_seats` play, `SpawnRoom::apply`); `--probe` `house_bots` and `bots`;
   Skirmish's computer rows list `BotChoices`; `vera20k-play --bot`; `tools/spawn` `BOTS=`.
 - Tests: `ext_modules_bot_tests.rs` (two bots seated on the retail Battle, refusals,
   save/load, a trapped bot), `house_bots_seat_a_bot_with_its_digest`

@@ -248,7 +248,7 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 - 宿主里的权限：机器人可以读取一切；`order` 只能给自己的阵营；`set` 只允许自己阵营的 `ControlDomains`、自己对象的 `Mission` 和自己触发器的 `Enabled`；`trigger_create` 只允许不带决策键的 `Module` 动作；触发器相关调用只能用于自己的触发器；`action`、`modify`、`unmodify`、`var_set`、`rules_set`、`ini_register` 和 `send_notify` 返回 `Refused`。`order_mission` 拒绝其他模块给机器人对象设置任务；`queue_order` 拒绝其他模块给机器人的阵营下指令。
 - 停止的机器人保留它的声明（`disable_ext_module` 跳过释放），它的阵营闲置下来。停止原因和显示的日志行会标明它的文件和座位。
 - 状态哈希包含每个机器人的代码摘要（`Slot::code_digest`，由模块字节得出，不存档）；没有机器人的对局哈希与以前相同。存档保存 `SavedSlot::name` 和声明（存档布局 `0xDFF2CD6E`，带迁移和冻结存档 `bot-seats-05756bb86.sav`）。回放在蓝图里记录 `bot_seats`。
-- 启动：`SkirmishLaunchSession::bot_seats`（文件名和 SHA-256，只通过 `set_bot_seats` 写入，为空时不出现在 JSON 里）。`bot_files::read_verified` 读取设置文件夹的 `Bots` 并核对摘要。`spawn.ini` 的 `[HouseBots]` 与 `[HouseBotDigests]`（不能和 `[Relay] Room` 一起用）；`--probe` 的 `house_bots` 和 `bots`；遭遇战的电脑行列出 `BotChoices`；`vera20k-play --bot`；`tools/spawn` 的 `BOTS=`。
+- 启动：`SkirmishLaunchSession::bot_seats`（文件名和 SHA-256，只通过 `set_bot_seats` 写入，为空时不出现在 JSON 里）。`bot_files::read_verified` 读取设置文件夹的 `Bots`（浏览器中是 `import_bot_file` 填充的 `/bots`）并核对摘要。`spawn.ini` 的 `[HouseBots]` 与 `[HouseBotDigests]`（带 `[Relay] Room` 时按房间的 `bot_seats`，见 `SpawnRoom::apply`）；`--probe` 的 `house_bots` 和 `bots`；遭遇战的电脑行列出 `BotChoices`；`vera20k-play --bot`；`tools/spawn` 的 `BOTS=`。
 - 测试：`ext_modules_bot_tests.rs`（零售对战中两个机器人上座、各种拒绝、存档读档、陷入陷阱的机器人）、`house_bots_seat_a_bot_with_its_digest`（`cncnet_spawn_tests.rs`）、探测的键列表。文档：RFC 6j、[机器人教程](bot-tutorial.md)、两份 SDK 参考的“机器人”一节、`spawn.md`。
 
 ## 残留

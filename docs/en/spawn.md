@@ -244,7 +244,8 @@ Multi3=1
 
 A computer player can be played by a bot module instead of the game's own AI
 ([RFC 0001 section 6j](rfcs/0001-wasm-extension-modules.md#6j-bot-seats)): a `.wasm` file in the
-Bots folder of the player's settings folder (beside `Maps` and `Mods`). `[HouseBots] MultiN=` names
+Bots folder of the player's settings folder (beside `Maps` and `Mods`; in the browser, the folder
+its page fills with `import_bot_file`, [Wasm](wasm.md#bots)). `[HouseBots] MultiN=` names
 the file for computer player `MultiN`, and `[HouseBotDigests] MultiN=` gives the SHA-256 of its
 bytes. Each seat needs both. Two seats may name the same file, and each gets its own copy of the
 bot. With a spectator, people can watch two bots play each other:
@@ -284,8 +285,10 @@ Multi3=5bcd353ba5c6d65a8f5d31705c642f820c346e943f69894705144ba68994273d
   needs the files in their Bots folder. The game downloads no bot. Games that seat different bots,
   or a build without bot seats, do not start together: the start compares each world's state,
   which includes the bot seats.
-- `[HouseBots]` cannot go with `[Relay] Room`: a room seats its own computer players, and VERA's
-  rooms do not offer bot seats yet.
+- With `[Relay] Room` the room's own launch seats the bots, as it seats everyone: its
+  `bot_seats` play. `spawn.ini` may leave `[HouseBots]` out; when it names bots, they must be the
+  room's, on its computer players in order, or the launch is refused and says which differ.
+  VERA's own room pages do not offer bot seats yet.
 - A bot that stops during the match (a trap or its budget run out) leaves its house idle. Every
   player is told the seat, the file and the reason. Its units still defend themselves, but the
   game's AI does not take over.

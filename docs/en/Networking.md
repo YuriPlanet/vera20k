@@ -965,8 +965,11 @@ Bots folder and refuses the match when the file is missing or differs, saying wh
 The bots' module slots and seat claims are part of the world state each network start compares, so
 games that seat different bots do not start together. A released game without bot seats does not
 read `[HouseBots]` and seats the game's own AI. Its start state differs from a newer game's, so a
-mixed match is refused at the start, and a rollback leaves bot seats unread again. No bytes travel
-and no lobby, room or relay message changes. VERA's LAN and online rooms do not offer bot seats yet.
+mixed match is refused at the start, and a rollback leaves bot seats unread again. No bytes travel.
+A launch file's `[Relay] Room` plays the room's `bot_seats` (the launch JSON names them only when
+there are some); a released game refuses such a room file as invalid, and the launcher reports the
+failed start. No lobby or relay message changes. VERA's LAN and online room pages do not offer bot
+seats yet.
 
 A VERA room whose host leaves stays open when every game left in it said at sign-in that
 it can take over (`Vera-Host-Handover: 1`, sent by every game built with this): the
