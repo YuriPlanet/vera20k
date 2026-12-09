@@ -419,6 +419,29 @@ class TestPrFastPlan(unittest.TestCase):
     def test_real_repo_split_engine_crates_route_edits_to_their_own_crate(self):
         cases = (
             ('src/sim/rng.rs', {'vera20k-sim-base': ('sim-base',)}),
+            ('src/sim/base/sim_geo.rs', {'vera20k-sim-base': ('sim-base',)}),
+            (
+                'src/sim/pathfinding/core.rs',
+                {
+                    'vera20k-sim-pathfinding': ('sim-pathfinding',),
+                    'vera20k-sim-bridge': ('sim-bridge',),
+                    'vera20k-sim': ('sim-bridge-sim', 'sim-pathfinding-sim'),
+                },
+            ),
+            (
+                'src/sim/overlay_grid.rs',
+                {
+                    'vera20k-sim-bridge': ('sim-bridge',),
+                    'vera20k-sim': ('sim-bridge-sim',),
+                },
+            ),
+            (
+                'src/sim/bridge_state/mod.rs',
+                {
+                    'vera20k-sim-bridge': ('sim-bridge',),
+                    'vera20k-sim': ('sim-bridge-sim',),
+                },
+            ),
             ('src/sim/base_plan_generation.rs', {'vera20k-sim': ('sim-a-b',)}),
             ('src/net/lockstep.rs', {'vera20k-net': ('net',)}),
             ('src/skirmish_launch/mod.rs', {'vera20k-skirmish-launch': ('skirmish-launch',)}),

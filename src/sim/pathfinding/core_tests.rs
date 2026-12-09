@@ -3,7 +3,7 @@
 //! Extracted from pathfinding.rs to stay under the 400-line limit.
 
 use super::*;
-use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::sim_geo::MovementLayer;
 use crate::sim::pathfinding::zone_hierarchy::{MarkedZones, ZoneLevelGraph, ZoneRecord};
 use crate::sim::pathfinding::zone_map::ZoneId;
 

@@ -6,7 +6,7 @@
 //! admission, active locomotor coordinates and complete direct damage effects.
 use super::publication::CellCoord;
 
-pub(crate) trait BridgeOccupantHost {
+pub trait BridgeOccupantHost {
     type Cell: Copy + Eq;
     type Object: Copy;
     type Error;
@@ -37,7 +37,7 @@ pub(crate) trait BridgeOccupantHost {
 /// Damage mode is the byte loaded at487A27, not the entire stack dword. A
 /// nonzero mode adds the TechnoType.JumpJet resident gate; the neighbor pass
 /// always requires Is_At_Coord and numeric admission7.
-pub(crate) fn recheck_occupants<H: BridgeOccupantHost>(
+pub fn recheck_occupants<H: BridgeOccupantHost>(
     host: &mut H,
     selected: H::Cell,
     damage_mode: u8,
@@ -81,6 +81,6 @@ pub(crate) fn recheck_occupants<H: BridgeOccupantHost>(
     Ok(())
 }
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "occupants_tests.rs"]
 mod tests;

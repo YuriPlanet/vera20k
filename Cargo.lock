@@ -4230,6 +4230,8 @@ dependencies = [
  "vera20k-map",
  "vera20k-rules",
  "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
  "vera20k-skirmish-launch",
  "vera20k-util",
  "vera20k-wasm-ext",
@@ -4248,6 +4250,32 @@ dependencies = [
  "serde_json",
  "vera20k-map",
  "vera20k-rules",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-bridge"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-pathfinding",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-pathfinding"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
  "vera20k-util",
 ]
 

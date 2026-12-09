@@ -1,6 +1,8 @@
 //! Original42D170/42C290 comparisons. Graphs, paths, costs and pop bits come
 //! from native execution; no expected path is calculated by another search.
-use super::*;
+use crate::rules::locomotor_type::MovementZone;
+use crate::sim::pathfinding::zone_hierarchy::*;
+use crate::util::native_x87::NativeF64Bits;
 use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::movement::estimate_zone_cost;
@@ -45,7 +47,7 @@ fn original_zone_threat_sampling_matches_all_directions_and_signed_average() {
         let mut graph = ZoneLevelGraph::new(2);
         for (zone, key) in [(1, "source_index"), (2, "target_index")] {
             let mut record = ZoneRecord::new(zone, 0, 0);
-            record.native_threat_index = Some(row[key].as_i64().unwrap() as i32);
+            record.set_native_threat_index_for_test(Some(row[key].as_i64().unwrap() as i32));
             graph.set_record(record);
         }
         let answer = estimate_zone_threat(
@@ -97,7 +99,7 @@ fn threat_active_prechecks_bypass_the_precheck_memo() {
         .unwrap()
     };
     precheck(None);
-    let kept = graph.memo.len();
+    let kept = graph.memo_len_for_test();
     assert!(kept > 0);
     let reads = std::cell::RefCell::new(Vec::new());
     let lookup = |index| {
@@ -109,7 +111,7 @@ fn threat_active_prechecks_bypass_the_precheck_memo() {
     );
     precheck(Some(ZonePrecheckThreat::new(coefficient, &lookup)));
     assert!(!reads.borrow().is_empty());
-    assert_eq!(graph.memo.len(), kept);
+    assert_eq!(graph.memo_len_for_test(), kept);
 }
 
 #[test]
@@ -228,8 +230,9 @@ fn hierarchy(graphs: &Value, endpoints: Option<HierarchyEndpoints>) -> ZoneHiera
                     record["parent"].as_u64().unwrap() as ZoneId,
                     record["zone_type"].as_u64().unwrap() as u8,
                 );
-                native_record.native_threat_index =
-                    record["threat_index"].as_i64().map(|v| v as i32);
+                native_record.set_native_threat_index_for_test(
+                    record["threat_index"].as_i64().map(|v| v as i32),
+                );
                 result.set_record(native_record);
                 for edge in record["edges"].as_array().unwrap() {
                     result.push_edge(

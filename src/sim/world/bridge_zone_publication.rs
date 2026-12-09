@@ -231,7 +231,7 @@ mod tests {
         // A bridge loaded already broken keeps its native kind0 record inactive.
         assert_eq!(bridges.endpoint_records().len(), 1);
         assert!(!bridges.endpoint_records()[0].active);
-        let mut path = PathGrid::from_resolved_terrain_with_bridges(&terrain, None);
+        let mut path = PathGrid::from_resolved_terrain(&terrain);
         path.set_blocked(7, 7, true); // Retained structure blocking.
         let mut sim = Simulation::with_seed(31);
         crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(

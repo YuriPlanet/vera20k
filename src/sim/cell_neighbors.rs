@@ -9,7 +9,8 @@ use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-use std::collections::VecDeque;
+#[cfg(test)]
+use crate::sim::sim_geo::NeighborCountChanges;
 
 #[derive(
     Debug, Default, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
@@ -26,46 +27,7 @@ impl FootNeighborState {
     }
 }
 
-/// Derived bounded journal for movement's cached sum. Readers that fall behind
-/// rebuild from the retained plane; no simulation decision reads this journal.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct NeighborCountChanges {
-    revision: u64,
-    entries: VecDeque<(usize, u8)>,
-}
 
-impl NeighborCountChanges {
-    pub(crate) fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    /// Returns false on revision rollover so the owner can invalidate cache keys.
-    pub(crate) fn record(&mut self, index: usize, add: bool) -> bool {
-        let continued = self.revision != u64::MAX;
-        if !continued {
-            self.revision = 0;
-            self.entries.clear();
-        }
-        self.revision += 1;
-        // Bound idle-reader memory; missed deltas cause an exact rebuild.
-        if self.entries.len() == 4096 {
-            self.entries.pop_front();
-        }
-        self.entries
-            .push_back((index, if add { 1 } else { u8::MAX }));
-        continued
-    }
-
-    pub(crate) fn since(&self, revision: u64) -> Option<impl Iterator<Item = (usize, u8)> + '_> {
-        let count = usize::try_from(self.revision.checked_sub(revision)?).ok()?;
-        (count <= self.entries.len()).then(|| {
-            self.entries
-                .iter()
-                .skip(self.entries.len() - count)
-                .copied()
-        })
-    }
-}
 
 impl Simulation {
     fn foot_neighbor_position(substrate: &ObjectSubstrate, id: u64) -> Option<(i16, i16)> {
@@ -649,7 +611,7 @@ mod tests {
             journal.since(4096).unwrap().collect::<Vec<_>>(),
             vec![(4096, 1)]
         );
-        journal.revision = u64::MAX;
+        journal.set_revision_for_test(u64::MAX);
         assert!(!journal.record(3, false));
         assert!(journal.since(u64::MAX).is_none());
         assert_eq!(

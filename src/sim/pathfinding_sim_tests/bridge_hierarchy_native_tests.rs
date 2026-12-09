@@ -41,17 +41,17 @@ pub(crate) fn hierarchy_native_fixture(
         .map(|v| v.as_u64().unwrap() as ZoneId)
         .collect();
     let mut base = hierarchy_base(classes, ids);
-    base.levels = input["levels"]
+    *base.levels_mut_for_test() = input["levels"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_u64().unwrap() as u8)
         .collect();
-    base.native_bridge_source_size = Some((w, h));
+    base.set_native_bridge_source_size_for_test(Some((w, h)));
     let mut terrain = redirect_terrain(width, width, Some(100), Some(200), |cell| {
         let i = usize::from(cell.ry) * usize::from(width) + usize::from(cell.rx);
-        cell.level = base.levels[i];
-        cell.zone_type = base.movement_classes[i];
+        cell.level = base.levels()[i];
+        cell.zone_type = base.movement_classes()[i];
         cell.final_tile_index = 2;
         cell.land_type = 3;
     });
@@ -277,13 +277,13 @@ fn bridge_hierarchy_native_full_and_local_graphs_queries_and_padding() {
                     let y = change["cell"][1].as_u64().unwrap() as u16;
                     let i = usize::from(y) * usize::from(width) + usize::from(x);
                     if let Some(v) = change["class"].as_u64() {
-                        base.movement_classes[i] = v as u8;
+                        base.movement_classes_mut_for_test()[i] = v as u8;
                     }
                     if let Some(v) = change["level"].as_u64() {
-                        base.levels[i] = v as u8;
+                        base.levels_mut_for_test()[i] = v as u8;
                     }
                     if let Some(v) = change["base_id"].as_u64() {
-                        base.zone_ids[i] = v as ZoneId;
+                        base.zone_ids_mut_for_test()[i] = v as ZoneId;
                     }
                     if let Some(v) = change["cell_level"].as_u64() {
                         terrain.cells_mut_for_test()[i].level = v as u8;
@@ -319,17 +319,17 @@ fn bridge_hierarchy_native_full_and_local_graphs_queries_and_padding() {
             );
             assert_native_hierarchy_state(&hierarchy, &terrain, &trace, expected, label);
             assert_eq!(
-                serde_json::json!(base.movement_classes),
+                serde_json::json!(base.movement_classes()),
                 expected["classes"],
                 "{label} retained classes"
             );
             assert_eq!(
-                serde_json::json!(base.levels),
+                serde_json::json!(base.levels()),
                 expected["levels"],
                 "{label} retained heights"
             );
             assert_eq!(
-                serde_json::json!(base.zone_ids),
+                serde_json::json!(base.zone_ids()),
                 expected["base_ids"],
                 "{label} retained base IDs"
             );
@@ -358,7 +358,7 @@ fn bridge_hierarchy_native_flood_last_neighbor_query_order_and_flag() {
                 let horizontal =
                     spec["vertical"].as_bool().unwrap_or(false) && y == 6 && (x == 5 || x == 8);
                 graph.set_zone_at(x, y, if seed || horizontal { 0 } else { 2 });
-                base.zone_ids[(y * 16 + x) as usize] = if seed { 1 } else { 9 };
+                base.zone_ids_mut_for_test()[(y * 16 + x) as usize] = if seed { 1 } else { 9 };
             }
         }
         let missing = spec["missing"].as_array().unwrap();
@@ -395,7 +395,7 @@ fn bridge_hierarchy_native_flood_last_neighbor_query_order_and_flag() {
             &mut |x, y| trace.query(&terrain, bounds, x, y),
         );
         let pairs: Vec<_> = buckets
-            .buckets
+            .buckets()
             .iter()
             .flatten()
             .map(|e| {
@@ -461,13 +461,13 @@ fn bridge_hierarchy_native_world_endpoint_lookup_retains_boundary_zone() {
         },
     );
     let path = PathGrid::from_resolved_terrain(&terrain);
-    let mut zones = super::super::zone_map::ZoneGrid::build_with_native_bridge_geometry(
+    let mut zones = crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_bridge_geometry(
         &path,
         &terrain,
         &records,
         width,
         width,
-        base.native_bridge_source_size,
+        base.native_bridge_source_size_for_test(),
     );
     // Supply the already native-compared retained-cache hierarchy, as the
     // load-time reconstruction owner must do. This tests endpoint consumption.
@@ -546,7 +546,7 @@ fn live_world_navigation_and_sentinel_repair_match_native_hierarchy_graphs() {
             continue;
         }
         if name.starts_with("sentinel") {
-            zones.base_topology_mut().movement_classes[10 * 16 + 10] = zone_class::OUTSIDE;
+            zones.base_topology_mut_for_test().movement_classes_mut_for_test()[10 * 16 + 10] = zone_class::OUTSIDE;
             // This stale projection must not preempt the actual mode-one query.
             terrain.cell_mut_for_test(10, 10).unwrap().outside_playfield = true;
         }

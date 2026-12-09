@@ -108,7 +108,7 @@ fn native_tube_hierarchy_pairs_match_original_executable() {
             )),
         );
         let actual: Vec<_> = buckets
-            .buckets
+            .buckets()
             .iter()
             .enumerate()
             .flat_map(|(i, bucket)| {
@@ -133,7 +133,7 @@ fn native_tube_hierarchy_pairs_match_original_executable() {
 
 #[test]
 fn tube_hierarchy_generated_records_connect_full_and_local_precheck() {
-    use super::super::zone_hierarchy::{
+    use crate::sim::pathfinding::zone_hierarchy::{
         ZonePrecheckExclusions, ZonePrecheckOutcome, zone_precheck_flat,
     };
     use crate::map::tube_facts::{TubeFact, TubeId};
@@ -196,7 +196,7 @@ fn tube_hierarchy_generated_records_connect_full_and_local_precheck() {
         matches!(precheck(&full), ZonePrecheckOutcome::Passed(_)),
         "generated records connect the live three-level precheck"
     );
-    let zone_grid = super::super::zone_map::ZoneGrid::build_with_native_bridge_geometry(
+    let zone_grid = crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_bridge_geometry(
         &path,
         &terrain,
         records,
@@ -204,11 +204,11 @@ fn tube_hierarchy_generated_records_connect_full_and_local_precheck() {
         height,
         bridges.native_zone_source_size(),
     );
-    let counts = super::super::BlockerNeighborCounts::new(width, height);
-    let route = super::super::zone_search::find_layered_path_zoned_marker(
+    let counts = crate::sim::pathfinding::BlockerNeighborCounts::new(width, height);
+    let route = crate::sim::pathfinding::zone_search::find_layered_path_zoned_marker(
         &path,
         (16, 32),
-        crate::sim::movement::locomotor::MovementLayer::Ground,
+        crate::sim::sim_geo::MovementLayer::Ground,
         (48, 32),
         Some(&zone_grid),
         MovementZone::Normal,
@@ -359,7 +359,7 @@ fn a_sign_extended_pair_is_kept_once_per_bucket() {
         crate::map::cell_index::CellGrid::Retail,
     );
     let stored: Vec<_> = buckets
-        .buckets
+        .buckets()
         .iter()
         .enumerate()
         .flat_map(|(i, bucket)| {
