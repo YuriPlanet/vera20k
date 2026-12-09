@@ -400,7 +400,10 @@ class CargoRunTests(unittest.TestCase):
             return features
         core = tree('-p', 'vera20k-core', '--features', ','.join(cargo_run.WORKSPACE_CORE_FEATURES))
         workspace = tree('--workspace')
-        self.assertEqual({key: value for key, value in workspace.items() if key in core}, core)
+        # Only the packages that differ, as (core-only, workspace) features.
+        differing = {key: (sorted(value), sorted(workspace.get(key, ())))
+                     for key, value in core.items() if workspace.get(key) != value}
+        self.assertEqual(differing, {})
 
     def fake_cargo(self, *, code=0, mutate=False, artifact=True, host_profile=None):
         # Emulates Cargo's *public JSON output*, including a misleading stale
