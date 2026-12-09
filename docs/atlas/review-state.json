@@ -442,6 +442,30 @@
       "updated": "2026-12-09T17:10:00Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port and support tags",
+      "hash": "9c1489d249b50ada20a59858402016d36507e442849a1066565d8f9d0dec2cc5",
+      "updated": "2026-12-09T18:13:35Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port and support tags",
+      "hash": "cfb4546555eb6c8502df33f49615798538b30379f19580ba636e0335177bd37e",
+      "updated": "2026-12-09T18:13:35Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port and support tags",
+      "hash": "5a6d79a593245e227a91ad3424a55022d3e49bcf79feb3d8277a7ccb12fbc0ea",
+      "updated": "2026-12-09T18:13:35Z",
+      "ai": true,
+      "human": false
     }
   }
 }

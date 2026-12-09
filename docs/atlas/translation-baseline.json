@@ -1816,6 +1816,16 @@
       "source": "en/telemetry-dashboard.md",
       "sourceHash": "bc539bdfbadd6371f885f40bf6d6c350491d2c0b13b5cd57626dce538dd93246",
       "translationHash": "7d3c8ada100f631ae3841539329ea459739e9c9a385f82e1e290dc55abf9b184"
+    },
+    "de/phobos-pip-scale.md": {
+      "source": "en/phobos-pip-scale.md",
+      "sourceHash": "9c1489d249b50ada20a59858402016d36507e442849a1066565d8f9d0dec2cc5",
+      "translationHash": "cfb4546555eb6c8502df33f49615798538b30379f19580ba636e0335177bd37e"
+    },
+    "zh-CN/phobos-pip-scale.md": {
+      "source": "en/phobos-pip-scale.md",
+      "sourceHash": "9c1489d249b50ada20a59858402016d36507e442849a1066565d8f9d0dec2cc5",
+      "translationHash": "5a6d79a593245e227a91ad3424a55022d3e49bcf79feb3d8277a7ccb12fbc0ea"
     }
   }
 }
