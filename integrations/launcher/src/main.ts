@@ -989,7 +989,6 @@ const state = {
     myProfile: null as LobbyPlayerProfile | null,
     myProfileLoading: false,
     myProfileLoadedFor: null as string | null,
-    profileSelectedBadgeIdx: null as number | null,
     profileAvatarPickerOpen: false,
     liveChannels: [] as LobbyChannelSummary[],
     liveMatches: [] as LobbyMatchSummary[],
@@ -3177,7 +3176,6 @@ function resetOnlineLadderAndProfileState(): void {
   state.online.myProfile = null;
   state.online.myProfileLoadedFor = null;
   state.online.myProfileLoading = false;
-  state.online.profileSelectedBadgeIdx = null;
 }
 
 function isGenericRosterPlaceholder(name: string | null | undefined): boolean {
@@ -6207,7 +6205,6 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
         state.online.myProfile = null;
         state.online.myProfileLoadedFor = null;
         state.online.myProfileLoading = false;
-        state.online.profileSelectedBadgeIdx = null;
       }
       if (isLiveOnline()) {
         resetLiveUserLadderStats();
@@ -13373,11 +13370,6 @@ function renderProfile(stage: HTMLElement): void {
     effectiveOs,
     hasCurrentRank ? currentTier : LAUNCHER_RANK_TIERS[0]
   );
-  const inspectedTier =
-    state.online.profileSelectedBadgeIdx != null
-      ? launcherTierFromBadge(state.online.profileSelectedBadgeIdx)
-      : currentTier;
-  const inspectedBadge = inspectedTier.badge;
   const activeAvatar = resolveAvatar(state.user.avatarId);
 
   const recentGames =
@@ -13530,21 +13522,21 @@ function renderProfile(stage: HTMLElement): void {
   const shownNameInputValue = liveNameDraft ?? displayName;
 
   stage.innerHTML = `
-    <div class="shrink-0 mb-2 flex flex-wrap items-center justify-between gap-3 w-full max-w-[1040px] mx-auto">
+    <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3 w-full max-w-[1040px] mx-auto">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(L('COMMANDER PROFILE', '指挥官档案', 'KOMMANDANTENPROFIL', 'โปรไฟล์ผู้บัญชาการ', 'HỒ SƠ CHỈ HUY'))}</h1>
       ${headerActionsHtml}
     </div>
 
-    <div class="min-h-0 overflow-y-auto flex flex-col gap-2 w-full max-w-[1040px] mx-auto pr-0.5">
+    <div class="min-h-0 overflow-y-auto flex flex-col gap-3 w-full max-w-[1040px] mx-auto pr-0.5">
       <!-- Commander Hero -->
-      <section class="floating-glass rounded-[4px] px-3 py-2.5 space-y-1.5 shrink-0">
+      <section class="floating-glass rounded-[4px] p-3.5 space-y-2.5 shrink-0">
         <div class="flex flex-wrap items-center justify-between gap-4">
-          <div class="flex items-center gap-3 min-w-0">
-            <button id="prof-avatar-toggle" type="button" class="portrait-frame w-[52px] h-[52px] rounded-[4px] overflow-hidden relative group cursor-pointer shrink-0" title="${esc(L('Click to switch commander portrait', '点击更换指挥官头像', 'Klicken, um das Kommandantenporträt zu wechseln', 'คลิกเพื่อเปลี่ยนภาพประจำตัวผู้บัญชาการ', 'Nhấp để đổi ảnh đại diện chỉ huy'))}">
+          <div class="flex items-center gap-3.5 min-w-0">
+            <button id="prof-avatar-toggle" type="button" class="portrait-frame w-[60px] h-[60px] rounded-[4px] overflow-hidden relative group cursor-pointer shrink-0" title="${esc(L('Click to switch commander portrait', '点击更换指挥官头像', 'Klicken, um das Kommandantenporträt zu wechseln', 'คลิกเพื่อเปลี่ยนภาพประจำตัวผู้บัญชาการ', 'Nhấp để đổi ảnh đại diện chỉ huy'))}">
               <img src="${esc(currentAvatarUrl())}" alt="${esc(displayName)}" class="w-full h-full object-cover group-hover:brightness-110 transition" />
               <span class="absolute inset-x-0 bottom-0 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[#040c1a]/82 text-[#bfe2ff] opacity-0 group-hover:opacity-100 transition-opacity text-center">${esc(L('Edit', '换头像', 'Ändern', 'เปลี่ยน', 'Đổi'))}</span>
             </button>
-            ${hasCurrentRank ? `<div class="shrink-0">${renderRankBadgeSvg(currentBadge, 40, { lang: state.lang, className: 'rank-badge-hero' })}</div>` : ''}
+            ${hasCurrentRank ? `<div class="shrink-0">${renderRankBadgeSvg(currentBadge, 44, { lang: state.lang, className: 'rank-badge-hero', title: `${rankBadgeLabel(currentBadge, state.lang)} · ${launcherTierThresholdLabel(currentTier)}` })}</div>` : ''}
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
                 ${
@@ -13626,7 +13618,7 @@ function renderProfile(stage: HTMLElement): void {
 
         ${
           showProgressBar
-            ? `<div class="pt-1.5 border-t border-[#52a0f2]/18 space-y-1">
+            ? `<div class="pt-2 border-t border-[#52a0f2]/18 space-y-1.5">
                 <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span class="text-[#c8e2fc] font-medium">${esc(L(progress.summaryEn, progress.summaryZh, progress.summaryDe, progress.summaryTh, progress.summaryVi))}</span>
                   ${
@@ -13652,7 +13644,7 @@ function renderProfile(stage: HTMLElement): void {
       </section>
 
       <!-- Accomplishments Showcase (6 Visual Medallions) -->
-      <section id="prof-pinned-badges" class="floating-glass rounded-[4px] px-3 py-2.5 space-y-1.5 shrink-0">
+      <section id="prof-pinned-badges" class="floating-glass rounded-[4px] p-3.5 space-y-2.5 shrink-0">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Accomplishments', '荣誉与成就', 'Errungenschaften', 'ความสำเร็จ', 'Thành Tựu'))}</h2>
@@ -13671,7 +13663,7 @@ function renderProfile(stage: HTMLElement): void {
           )}</button>
         </div>
 
-        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
           ${showcaseProfileBadges
             .map((item) => {
               const name = achievementName(item.def, state.lang);
@@ -13683,15 +13675,15 @@ function renderProfile(stage: HTMLElement): void {
               return `
                 <button type="button" data-prof-open-badge="${esc(item.def.id)}" title="${esc(tooltip)}" class="achievement-card tier-${item.def.tier} ${
                   item.unlocked ? 'unlocked' : 'locked'
-                } rounded-[4px] px-2 py-1.5 flex flex-col items-center text-center gap-0.5 cursor-pointer relative overflow-hidden min-w-0">
+                } rounded-[4px] px-2 py-2 flex flex-col items-center text-center gap-1 cursor-pointer relative overflow-hidden min-w-0">
                   ${
                     item.pinned
-                      ? `<span class="absolute top-1 right-1.5 text-[10px] leading-none text-[#fbbf24]" aria-hidden="true">★</span>`
+                      ? `<span class="absolute top-1.5 right-1.5 text-[10px] leading-none text-[#fbbf24]" aria-hidden="true">★</span>`
                       : item.unlocked
-                        ? `<span class="absolute top-1 right-1.5 text-[10px] leading-none text-[#5ef0a2]" aria-hidden="true">✓</span>`
+                        ? `<span class="absolute top-1.5 right-1.5 text-[10px] leading-none text-[#5ef0a2]" aria-hidden="true">✓</span>`
                         : ''
                   }
-                  ${renderAchievementBadgeSvg(item.def, item.unlocked, 26, { lang: state.lang })}
+                  ${renderAchievementBadgeSvg(item.def, item.unlocked, 32, { lang: state.lang })}
                   <span class="text-xs font-medium leading-tight truncate w-full ${
                     item.unlocked ? 'text-[#eef6ff]' : 'text-[#b4ceea]'
                   }">${esc(name)}</span>
@@ -13710,57 +13702,8 @@ function renderProfile(stage: HTMLElement): void {
         </div>
       </section>
 
-      <!-- Compact 6-Tier Rank Insignia Ribbon -->
-      <section class="floating-glass rounded-[4px] px-3 py-2.5 space-y-1.5 shrink-0">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
-            <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Rank Insignia', '军衔体系', 'Rangabzeichen', 'ลำดับเหรียญยศ', 'Cấp Hiệu Quân Sự'))}</h2>
-            <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${hasCurrentRank ? `${currentTier.tier + 1} / ${LAUNCHER_RANK_TIERS.length}` : `0 / ${LAUNCHER_RANK_TIERS.length}`}</span>
-          </div>
-          <div id="prof-badge-inspector" class="flex flex-wrap items-center gap-1.5 text-xs min-w-0">
-            ${renderRankBadgeSvg(inspectedBadge, 16, { lang: state.lang })}
-            <span class="font-semibold text-white">${esc(rankBadgeLabel(inspectedBadge, state.lang))}</span>
-            <span class="text-[#4a6f98]">·</span>
-            <span class="font-mono text-[11px] text-[#92bae4]">${esc(launcherTierThresholdLabel(inspectedTier))}</span>
-            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] shrink-0 ${
-              hasCurrentRank && inspectedTier.tier <= currentTier.tier
-                ? 'bg-[#0b2a1c]/80 border border-[#36e388]/40 text-[#5ef0a2]'
-                : 'bg-[#091830]/80 border border-[#52a0f2]/25 text-[#84aed8]'
-            }">${esc(
-              !hasCurrentRank
-                ? L('UNRANKED', '未定级', 'UNGEWERTET', 'ยังไม่มีอันดับ', 'CHƯA XẾP HẠNG')
-                : inspectedTier.tier === currentTier.tier
-                  ? L('CURRENT RANK', '当前军衔', 'AKTUELLER RANG', 'ยศปัจจุบัน', 'CẤP HIỆN TẠI')
-                  : inspectedTier.tier < currentTier.tier
-                    ? L('UNLOCKED ✓', '已解锁 ✓', 'FREIGESCHALTET ✓', 'ปลดล็อกแล้ว ✓', 'ĐÃ MỞ KHÓA ✓')
-                    : L('LOCKED', '未解锁', 'GESPERRT', 'ยังไม่ปลดล็อก', 'ĐANG KHÓA')
-            )}</span>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
-          ${LAUNCHER_RANK_TIERS.map((t) => {
-            const b = t.badge;
-            const isCurrent = hasCurrentRank && t.tier === currentTier.tier;
-            const isEarned = hasCurrentRank && t.tier <= currentTier.tier;
-            const isInspected = t.tier === inspectedTier.tier;
-            const tierCls = isCurrent ? 'current' : isEarned ? 'earned' : 'locked';
-            const threshLbl = launcherTierThresholdLabel(t);
-            const fullTitle = `${rankBadgeLabel(b, state.lang)} · ${threshLbl}`;
-            return `
-              <button type="button" data-profile-badge-idx="${t.badgeId}" title="${esc(fullTitle)}" class="rank-tier-card ${tierCls} ${isInspected ? 'selected' : ''} rounded-[4px] px-2 py-1.5 flex flex-col items-center text-center gap-0.5 cursor-pointer relative min-w-0">
-                ${isCurrent ? `<span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#60c8ff] shadow-[0_0_6px_#60c8ff]" aria-label="${esc(L('Current rank', '当前军衔', 'Aktueller Rang', 'ยศปัจจุบัน', 'Cấp hiện tại'))}"></span>` : ''}
-                ${renderRankBadgeSvg(b, 26, { lang: state.lang })}
-                <span class="text-xs font-medium text-[#e4f2ff] leading-tight truncate w-full">${esc(L(b.shortEn, b.nameZh, b.shortDe, b.shortTh, b.shortVi))}</span>
-                <span class="text-[10px] font-mono text-[#7ca8d6] leading-tight">${esc(threshLbl)}</span>
-              </button>
-            `;
-          }).join('')}
-        </div>
-      </section>
-
       <!-- Service Record (Natural Height) -->
-      <section class="floating-glass rounded-[4px] px-3 py-2.5 space-y-1.5 shrink-0">
+      <section class="floating-glass rounded-[4px] p-3.5 space-y-2.5 shrink-0">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-3 min-w-0">
             <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Service Record', '排位战绩', 'Dienstakte', 'บันทึกการรบ', 'Lịch Sử Đấu'))}</h2>
@@ -13937,13 +13880,6 @@ function renderProfile(stage: HTMLElement): void {
     });
     btn.onclick = () => {
       selectUserAvatar(id);
-    };
-  });
-
-  stage.querySelectorAll<HTMLButtonElement>('[data-profile-badge-idx]').forEach((btn) => {
-    btn.onclick = () => {
-      state.online.profileSelectedBadgeIdx = Number(btn.dataset.profileBadgeIdx);
-      renderAll();
     };
   });
 }
