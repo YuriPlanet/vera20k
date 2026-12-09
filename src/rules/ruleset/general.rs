@@ -1438,9 +1438,10 @@ pub struct GeneralRules {
     pub clear_held_scroll_keys_on_pause: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
-    /// match admits (`0x00732C61..0x00732C83`). Phobos disables the switch
-    /// without Ares (`BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`).
-    #[cfg(feature = "phobos")]
+    /// match admits (`0x00732C61..0x00732C83`). Read in every build as a Phobos
+    /// key; it acts only with Ares and Phobos running, because Phobos disables
+    /// the hook without Ares
+    /// (`BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`).
     pub building_type_selectable: bool,
     /// Phobos `[General] AIFireSale=` (default true): whether a computer
     /// house on its last legs (`0x004FD879..0x004FD904`, no live
@@ -2366,7 +2367,6 @@ impl Default for GeneralRules {
             unselectable_spawned_aircraft: true,
             reset_scenario_screen_shake: true,
             clear_held_scroll_keys_on_pause: true,
-            #[cfg(feature = "phobos")]
             building_type_selectable: false,
             ai_fire_sale: true,
             ai_fire_sale_delay: 0,
@@ -3505,9 +3505,9 @@ impl GeneralRules {
             unselectable_spawned_aircraft: general.read_bool("UnselectableSpawnedAircraft", true),
             reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
             clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),
-            #[cfg(feature = "phobos")]
-            building_type_selectable: crate::rules::ares_switch::ares_way()
-                && general.read_bool("BuildingTypeSelectable", false),
+            building_type_selectable: phobos_read(|| {
+                general.read_bool("BuildingTypeSelectable", false)
+            }),
             ai_fire_sale: phobos_read(|| general.read_bool("AIFireSale", true)),
             ai_fire_sale_delay: phobos_read(|| general.read_int("AIFireSaleDelay", 0)),
             ai_all_to_hunt: phobos_read(|| general.read_bool("AIAllToHunt", true)),
