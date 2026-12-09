@@ -616,16 +616,18 @@ fn base_action(
     // unless an armed player's object points at another House's, or at its
     // own loaner. The warp arm (`0x006FFF03..0x006FFF8A`) asks the same
     // without the target's own warp test (`0x007005CD`).
-    let selects = |target_id: u64, warp_test: bool| {
+    // `admit_ra2_ally` is only for the ordinary tail. The warp arm has its own
+    // identity test (`0x006FFF32..0x006FFF40`), which the RA2 patch does NOT
+    // alter, so a warping actor must keep the strict same-House answer.
+    let selects = |target_id: u64, warp_test: bool, admit_ra2_ally: bool| {
         sim.entities().get(target_id).is_some_and(|object| {
-            // RA2's What_Action_OnObject tail (game.exe 0x6CC61E..0x6CC620)
-            // keeps YR's same-House identity test, but Yuri's Revenge patches
-            // relax it in RA2 mode: a BuildingClass target whose House has the
-            // actor's House in its ally mask (IsAlliedWith @ 0x4F9A50) is
-            // admitted, so an allied repair depot offers its Enter/Repair
-            // action. See yr-patches ra2mode_fixes.asm `hack 0x00700594`.
+            // The patched tail asks `IsAlliedWith(targetHouse, actorHouse)`
+            // (one-way): an allied BuildingClass is admitted in RA2 mode so a
+            // player can order into an ally's service depot. See yr-patches
+            // ra2mode_fixes.asm `hack 0x00700594`.
             let identity_admitted = object.owner() == actor.owner()
-                || (rules.ra2()
+                || (admit_ra2_ally
+                    && rules.ra2()
                     && object.category() == EntityCategory::Structure
                     && sim.house_alliances.is_allied(
                         sim.interner(),
@@ -657,7 +659,9 @@ fn base_action(
     };
     let mut action = if warping {
         match *target {
-            TargetKind::Entity(target_id) if selects(target_id, false) => AttackAction::Select,
+            TargetKind::Entity(target_id) if selects(target_id, false, false) => {
+                AttackAction::Select
+            }
             _ => AttackAction::None,
         }
     } else if admitted
@@ -683,7 +687,7 @@ fn base_action(
     {
         AttackAction::Attack
     } else if let TargetKind::Entity(target_id) = *target
-        && selects(target_id, true)
+        && selects(target_id, true, true)
     {
         AttackAction::Select
     } else {

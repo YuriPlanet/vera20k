@@ -579,10 +579,12 @@ fn allied_depot_action_scene(rules: &RuleSet) -> (Simulation, u64, u64) {
     );
     sim.session_mut_for_test()
         .set_current_house_for_test(Some(owner));
+    // The patched gate asks IsAlliedWith(target.House, actor.House), so the
+    // depot's House (Russians) must name the actor's (Americans), one-way.
     sim.house_alliances_mut_for_test()
-        .entry("AMERICANS".into())
+        .entry("RUSSIANS".into())
         .or_default()
-        .insert("RUSSIANS".into());
+        .insert("AMERICANS".into());
     let actor = sim
         .spawn_object("MTNK", "Americans", 10, 10, 0, rules)
         .unwrap();
@@ -627,6 +629,22 @@ fn ra2_admits_an_allied_depot_in_the_action_tail_but_yr_refuses() {
     let mut ra2_rules = base_rules;
     ra2_rules.set_ra2_for_test(true);
     let (ra2_sim, ra2_actor, ra2_depot) = allied_depot_action_scene(&ra2_rules);
+    // Prove the fixture matches the patch's one-way direction: depot house
+    // (Russians) names the actor's (Americans), not the other way round.
+    let american = ra2_sim.interner().get("Americans").unwrap();
+    let russian = ra2_sim.interner().get("Russians").unwrap();
+    assert!(
+        ra2_sim
+            .house_alliances
+            .is_allied(ra2_sim.interner(), russian, american),
+        "depot house must name the actor's house"
+    );
+    assert!(
+        !ra2_sim
+            .house_alliances
+            .is_allied(ra2_sim.interner(), american, russian),
+        "the reverse must stay false; the gate is one-way"
+    );
     assert_eq!(
         attack_action(
             &ra2_sim,
