@@ -26,6 +26,8 @@ use lobby_v4::{
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
 use updater::{DownloadState, InstallerDownloadResult, UpdateCheckResult};
 use vera_cli::{
@@ -992,6 +994,37 @@ fn request_window_attention(app: AppHandle, critical: Option<bool>) -> Result<bo
     Ok(true)
 }
 
+/// The main window starts hidden (tauri.conf.json), so the page can draw its first full frame
+/// before anyone sees it. The page shows it with `reveal_main_window`. On a slow start (a first
+/// launch, a busy machine) startup shows it after `MAIN_WINDOW_REVEAL_FALLBACK` anyway: the page
+/// is still under its cover then, which has the window's own background colour, and fades in when
+/// it is ready.
+#[derive(Default)]
+struct MainWindowReveal(AtomicBool);
+
+const MAIN_WINDOW_REVEAL_FALLBACK: Duration = Duration::from_secs(3);
+
+impl MainWindowReveal {
+    /// True for the first caller only, so the startup reveal never shows a window that something
+    /// later hid on purpose, such as hiding the launcher while a match runs.
+    fn claim(&self) -> bool {
+        !self.0.swap(true, Ordering::SeqCst)
+    }
+}
+
+fn reveal_main_window_once(app: &AppHandle) {
+    if app.state::<MainWindowReveal>().claim() {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.show();
+        }
+    }
+}
+
+#[tauri::command]
+fn reveal_main_window(app: AppHandle) {
+    reveal_main_window_once(&app);
+}
+
 fn dispatch_deep_link(app: &AppHandle, action: DeepLinkAction) {
     if app
         .state::<PendingDeepLinks>()
@@ -1036,6 +1069,7 @@ pub fn run() {
             initial_cfg.discord_app_id.clone(),
         ))
         .manage(PendingDeepLinks::default())
+        .manage(MainWindowReveal::default())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let links = deep_link::extract_deep_links_from_args(argv.into_iter().skip(1));
             if links.is_empty() {
@@ -1073,6 +1107,11 @@ pub fn run() {
                     }
                 }
             }
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(MAIN_WINDOW_REVEAL_FALLBACK);
+                reveal_main_window_once(&handle);
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1138,6 +1177,7 @@ pub fn run() {
             get_discord_rpc_status,
             take_pending_deep_links,
             request_window_attention,
+            reveal_main_window,
             lobby_stats,
             lobby_status,
             lobby_remembered,
@@ -1202,6 +1242,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_window_reveal_is_claimed_only_once() {
+        // The page's reveal and the startup fallback both try to show the window; only the first
+        // shows it, so a window hidden later on purpose stays hidden.
+        let reveal = MainWindowReveal::default();
+        assert!(reveal.claim());
+        assert!(!reveal.claim());
+        assert!(!reveal.claim());
+    }
 
     #[test]
     fn clamp_window_bounds_enforces_titlebar_and_monitor_size() {

@@ -1484,3 +1484,9 @@ export async function requestWindowAttention(critical = false): Promise<boolean>
   if (!isTauriRuntime()) return false;
   return invoke<boolean>('request_window_attention', { critical });
 }
+
+/** Shows the launcher window, which starts hidden until the page has drawn its first full frame. */
+export async function revealMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('reveal_main_window');
+}
