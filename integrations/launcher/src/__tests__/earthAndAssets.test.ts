@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/translations';
 import { UI_CLICK_SOUND_URL } from '../features/uiClickSound';
 import { MENU_MUSIC_PLAYLIST } from '../features/menuMusic';
@@ -739,6 +739,109 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     for (const iconRel of conf.bundle?.icon ?? []) {
       const abs = path.resolve(tauriDir, iconRel);
       expect(fs.existsSync(abs), `Bundled icon ${iconRel} must exist`).toBe(true);
+    }
+  });
+});
+
+describe('Startup reveal', () => {
+  it('starts covered and hidden, with the cover in the window background colour', () => {
+    const htmlSrc = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(repoRoot, 'src/styles.css'), 'utf8');
+    const conf = JSON.parse(fs.readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8')) as {
+      app: { windows: Array<{ label?: string; visible?: boolean; backgroundColor?: string }> };
+    };
+    const libSrc = fs.readFileSync(path.join(repoRoot, 'src-tauri/src/lib.rs'), 'utf8');
+
+    expect(htmlSrc).toMatch(/<html\b[^>]*\bclass="[^"]*\bapp-booting\b/);
+    const coverRule = cssSrc.match(/html\.app-booting body::after,\s*html\.app-revealing body::after\s*\{([^}]*)\}/);
+    expect(coverRule, 'the startup cover rule').not.toBeNull();
+    const coverColour = coverRule![1].match(/background:\s*(#[0-9a-f]{6})/i)?.[1];
+    expect(coverRule![1]).toContain('position: fixed');
+    expect(cssSrc).toMatch(/html\.app-revealing body::after\s*\{[^}]*opacity:\s*0/);
+
+    const main = conf.app.windows.find((w) => (w.label ?? 'main') === 'main');
+    expect(main?.visible).toBe(false);
+    expect(main?.backgroundColor?.toLowerCase()).toBe(coverColour?.toLowerCase());
+    // The page shows the window itself, and a fallback shows it if the page never does.
+    expect(libSrc).toMatch(/generate_handler!\[[\s\S]*\breveal_main_window,/);
+    expect(libSrc).toContain('MAIN_WINDOW_REVEAL_FALLBACK');
+  });
+
+  it('reports the globe as drawn at once when there is no globe to wait for', async () => {
+    document.body.innerHTML = '';
+    await expect(initSpinningEarth('full').whenFirstFrame()).resolves.toBeUndefined();
+  });
+
+  it('reports the globe as drawn only after its textures are decoded, uploaded and finished on the GPU', async () => {
+    const calls: string[] = [];
+    const fakeGl = new Proxy({} as Record<string, unknown>, {
+      get(_target, prop) {
+        if (typeof prop !== 'string' || prop === 'then') return undefined;
+        if (/^[A-Z0-9_]+$/.test(prop)) return 1;
+        return (..._args: unknown[]) => {
+          if (prop === 'texImage2D' || prop === 'readPixels' || prop === 'drawArrays') calls.push(prop);
+          if (prop === 'getParameter') return 16384;
+          if (prop === 'getShaderParameter' || prop === 'getProgramParameter') return true;
+          if (prop === 'isContextLost' || prop === 'getExtension') return null;
+          if (prop === 'getAttribLocation') return 0;
+          if (prop.startsWith('create') || prop.startsWith('get')) return {};
+          return undefined;
+        };
+      },
+    });
+    class FakeImage {
+      static made: FakeImage[] = [];
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      src = '';
+      naturalWidth = 8;
+      naturalHeight = 4;
+      finishDecode: (ok: boolean) => void = () => {};
+      private readonly decoding = new Promise<void>((resolve, reject) => {
+        this.finishDecode = (ok) => (ok ? resolve() : reject(new Error('decode failed')));
+      });
+      constructor() {
+        FakeImage.made.push(this);
+      }
+      decode(): Promise<void> {
+        return this.decoding;
+      }
+    }
+    vi.stubGlobal('Image', FakeImage);
+    document.body.innerHTML = '<div id="earth-backdrop"></div><canvas id="earth-canvas"></canvas>';
+    const canvas = document.getElementById('earth-canvas') as HTMLCanvasElement;
+    canvas.getContext = (() => fakeGl) as unknown as HTMLCanvasElement['getContext'];
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    try {
+      const ctrl = initSpinningEarth('full');
+      ctrl.setPaused('test', true);
+      let drawn = false;
+      void ctrl.whenFirstFrame().then(() => {
+        drawn = true;
+      });
+      expect(FakeImage.made.map((img) => img.src)).toEqual(['/assets/earth/8k_day.webp', '/assets/earth/4k_clouds.webp']);
+      const [day, clouds] = FakeImage.made;
+
+      day.onload?.();
+      clouds.onload?.();
+      await settle();
+      expect(calls, 'nothing is uploaded before the textures are decoded').not.toContain('texImage2D');
+
+      day.finishDecode(true);
+      await settle();
+      expect(calls.filter((c) => c === 'texImage2D')).toHaveLength(1);
+      expect(drawn).toBe(false);
+
+      // A texture that fails to decode ahead of time is still uploaded the old way.
+      clouds.finishDecode(false);
+      await settle();
+      expect(calls.filter((c) => c === 'texImage2D')).toHaveLength(2);
+      expect(calls.lastIndexOf('readPixels')).toBeGreaterThan(calls.lastIndexOf('texImage2D'));
+      expect(drawn).toBe(true);
+      expect(canvas.classList.contains('ready')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      document.body.innerHTML = '';
     }
   });
 });

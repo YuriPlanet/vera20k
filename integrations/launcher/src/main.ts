@@ -220,6 +220,7 @@ import {
   resetLobbyPassword,
   resumeLobbyMatch,
   resumeOnlineMatch,
+  revealMainWindow,
   runVeraGenerateMap,
   runVeraProbe,
   saveConfig,
@@ -21772,7 +21773,98 @@ function stopTelemetryPoll(): void {
   }
 }
 
+// Startup reveal. index.html starts as <html class="app-booting">, which covers the page
+// (styles.css), and the window starts hidden (tauri.conf.json). Boot shows both at once when the
+// first full frame is ready: the saved settings applied and rendered, the pictures in view decoded
+// and the globe drawn. The waits are capped, so a slow picture or texture never holds startup up.
+const APP_REVEAL_MEDIA_WAIT_MS = 1500;
+const APP_REVEAL_FAILSAFE_MS = 10_000;
+const APP_REVEAL_FADE_MS = 220;
+let appRevealState: 'booting' | 'revealing' | 'revealed' = 'booting';
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/** Resolves after the page has drawn `count` frames, or after `maxMs` if it is not drawing. */
+function afterFrames(count: number, maxMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    window.setTimeout(finish, maxMs);
+    const step = (left: number) => {
+      if (left <= 0) finish();
+      else requestAnimationFrame(() => step(left - 1));
+    };
+    step(count);
+  });
+}
+
+/** Decodes the pictures in view, so they appear with the page instead of a moment after it. */
+function decodeVisibleImages(): Promise<void> {
+  const viewW = window.innerWidth;
+  const viewH = window.innerHeight;
+  const pending: Promise<void>[] = [];
+  for (const img of Array.from(document.querySelectorAll('img'))) {
+    if (!img.getAttribute('src') || typeof img.decode !== 'function') continue;
+    const r = img.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0 || r.bottom <= 0 || r.right <= 0 || r.top >= viewH || r.left >= viewW) {
+      continue;
+    }
+    pending.push(img.decode().catch(() => undefined));
+  }
+  return Promise.all(pending).then(() => undefined);
+}
+
+/** Shows the window and fades the page in. Only the first call does anything. */
+async function revealApp(): Promise<void> {
+  if (appRevealState !== 'booting') return;
+  appRevealState = 'revealing';
+  performance.mark?.('vera:reveal');
+  // The page reveal goes ahead even if the window call fails; the window then shows by itself.
+  await revealMainWindow().catch(() => undefined);
+  // Let the shown window draw the still covered page once, so the fade starts from a finished frame.
+  await afterFrames(2, 150);
+  const root = document.documentElement;
+  root.classList.add('app-revealing');
+  root.classList.remove('app-booting');
+  menuMusicController.setPaused('booting', false);
+  window.setTimeout(() => {
+    root.classList.remove('app-revealing');
+    appRevealState = 'revealed';
+  }, APP_REVEAL_FADE_MS + 80);
+}
+
+/** Reveals the launcher once the rendered page's pictures and globe are ready, or after a cap. */
+async function revealWhenReady(): Promise<void> {
+  if (appRevealState !== 'booting') return;
+  performance.mark?.('vera:ui-ready');
+  try {
+    const media = Promise.all([document.fonts?.ready, earthCtrl?.whenFirstFrame(), decodeVisibleImages()]);
+    await Promise.race([media.catch(() => undefined), waitMs(APP_REVEAL_MEDIA_WAIT_MS)]);
+  } catch {
+    // Showing the launcher matters more than waiting for its pictures.
+  }
+  await revealApp();
+}
+
+/** Boots the launcher; if boot stalls or fails before its reveal, shows what there is instead. */
+function startLauncher(): void {
+  window.setTimeout(() => void revealApp(), APP_REVEAL_FAILSAFE_MS);
+  boot().catch((err: unknown) => {
+    console.error('[boot]', err);
+    void revealApp();
+  });
+}
+
 async function boot(): Promise<void> {
+  performance.mark?.('vera:boot');
+  // The menu music starts with the page instead of under the startup cover.
+  if (appRevealState === 'booting') menuMusicController.setPaused('booting', true);
   launcherWindowFocused = readDocumentFocused();
   // Optional ?lang=de|zh-CN|en and ?view=skirmish|campaign|mods|replays|maps URL params for preview testing
   const params = new URLSearchParams(window.location.search);
@@ -21825,6 +21917,7 @@ async function boot(): Promise<void> {
     if (urlView === 'credits') {
       openCreditsRoll();
     }
+    void revealWhenReady();
     return;
   }
 
@@ -21995,6 +22088,8 @@ async function boot(): Promise<void> {
   }
   syncAchievementsNow({ notify: false });
   renderAll();
+  // The first render with the saved language, scale, name and install; what follows loads data.
+  void revealWhenReady();
 
   if (isLiveOnline()) {
     const existingLobbyStatus = await fetchLobbyStatus(state.online.lobbyUrl).catch(() => null);
@@ -22052,6 +22147,13 @@ async function boot(): Promise<void> {
 export const __test = {
   state,
   boot,
+  startLauncher,
+  revealApp,
+  revealWhenReady,
+  appRevealState: () => appRevealState,
+  resetAppReveal: () => {
+    appRevealState = 'booting';
+  },
   stopTelemetryPoll,
   renderAll,
   setTopSection,
@@ -22136,5 +22238,5 @@ if (
   typeof window !== 'undefined' &&
   !(window as unknown as { __VERA_DISABLE_AUTOBOOT__?: boolean }).__VERA_DISABLE_AUTOBOOT__
 ) {
-  void boot();
+  startLauncher();
 }

@@ -417,6 +417,11 @@ export interface EarthController {
   setMode(mode: BackdropMode): void;
   isPaused(): boolean;
   getMode(): BackdropMode;
+  /**
+   * Settles once the globe has drawn its first frame, or once it is clear that it never will (no
+   * canvas, no WebGL, a texture that failed to load), so startup can show the page together with it.
+   */
+  whenFirstFrame(): Promise<void>;
 }
 
 export interface AtmoVioletCssValues {
@@ -520,6 +525,9 @@ function createNoopController(initialMode: BackdropMode = 'full'): EarthControll
     },
     getMode() {
       return mode;
+    },
+    whenFirstFrame() {
+      return Promise.resolve();
     },
   };
 }
@@ -1327,19 +1335,35 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
     { unit: 0, tex: dayTexture, src: '/assets/earth/8k_day.webp' },
     { unit: 1, tex: cloudTexture, src: '/assets/earth/4k_clouds.webp' },
   ];
+  let settleFirstFrame: () => void = () => {};
+  const firstFrame = new Promise<void>((resolve) => {
+    settleFirstFrame = resolve;
+  });
   let loaded = 0;
   sources.forEach((item) => {
     const img = new Image();
-    img.onload = () => {
+    const upload = () => {
       uploadImage(item.unit, item.tex, img);
       loaded += 1;
       if (loaded === sources.length) {
         orb.ready = true;
         drawNow();
+        // Reading a pixel back waits for the GPU to finish the texture uploads. Startup does this
+        // wait while the window is still hidden, instead of in the first frame after it shows.
+        glCtx.readPixels(0, 0, 1, 1, glCtx.RGBA, glCtx.UNSIGNED_BYTE, new Uint8Array(4));
         canvas.classList.add('ready');
         syncLoop();
+        settleFirstFrame();
       }
     };
+    // Decoding the large textures off the main thread first leaves the upload only copying pixels,
+    // so it no longer holds the rest of startup up while texImage2D decodes them.
+    img.onload = () => {
+      if (typeof img.decode === 'function') img.decode().then(upload, upload);
+      else upload();
+    };
+    // Without both textures the globe stays hidden behind the #earth-backdrop gradient.
+    img.onerror = () => settleFirstFrame();
     img.src = item.src;
   });
 
@@ -1368,6 +1392,9 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
     },
     getMode(): BackdropMode {
       return mode;
+    },
+    whenFirstFrame(): Promise<void> {
+      return firstFrame;
     },
   };
 }
