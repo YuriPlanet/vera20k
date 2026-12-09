@@ -3053,7 +3053,8 @@ describe('Frontend regression suite', () => {
       expect.any(Object),
       [24, 38],
       '/maps/heck.map',
-      true
+      true,
+      0
     );
 
     // Custom room game_started passes backToRoom=true and stays in room after clean finish (for room_reopened);
@@ -3086,9 +3087,11 @@ describe('Frontend regression suite', () => {
       expect.objectContaining({ match_id: '22222222-2222-3333-4444-555555555555' }),
       expect.any(Object),
       '/maps/heck.map',
-      true
+      true,
+      0
     );
     expect(app.state.online.resumableMatch?.backToRoom).toBe(true);
+    expect(app.state.online.resumableMatch?.tournament).toBe(0);
     app.handleEngineExit({
       pid: 7778,
       mode: 'online',
@@ -3129,9 +3132,11 @@ describe('Frontend regression suite', () => {
       expect.objectContaining({ match_id: '33333333-2222-3333-4444-555555555555' }),
       expect.any(Object),
       '/maps/heck.map',
-      false
+      false,
+      1
     );
     expect(app.state.online.resumableMatch?.backToRoom).toBe(false);
+    expect(app.state.online.resumableMatch?.tournament).toBe(1);
     app.handleEngineExit({
       pid: 7779,
       mode: 'online',
@@ -9542,6 +9547,117 @@ describe('Frontend regression suite', () => {
       app.state.activeRoom.gameModeId = prevGameModeId;
       app.state.activeRoom.teamsCount = prevTeamsCount;
       app.state.online.qm.paired = prevPaired;
+    }
+  });
+
+  it('picks from engine-probed official retail 2P Quick Match maps and publishes probe.mapDigest for in-game WOL parity', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevProbe = app.state.engine.liveProbeJson;
+    const prevLocalMaps = [...app.state.localMaps];
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    const prevPaired = app.state.online.qm.paired;
+    const prevSeats = [...app.state.activeRoom.seats];
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.engine.liveProbeJson = {
+        version: '0.4.8:abc',
+        rules_digest: 'r'.repeat(64),
+        quick_match_maps: [
+          { file: 'XMP29U2.MAP', name: 'Urban Rush (2)' },
+          { file: 'XMP02T2.MAP', name: 'Dustbowl (2)' },
+        ],
+      };
+      // Even with a loose custom 2P map on disk, Quick Match prefers the official retail pool.
+      app.state.localMaps = [
+        {
+          name: 'Custom Loose 2P',
+          filename: 'custom2p.map',
+          path: '/maps/custom2p.map',
+          theater: 'Temperate',
+          maxPlayers: 2,
+          sizeBytes: 90_000,
+          modifiedEpochMs: 1,
+          source: 'custom',
+          quickMatchEligible: true,
+        },
+      ];
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.isQuickMatch = true;
+      // Stale previous-room metadata for a different official map must NOT leak onto the picked QM map.
+      app.state.online.room.hostOptions = {
+        launch: { selected_map_file: 'XMP03T4.MAP' },
+        map_metadata: { official: true, display_name: 'Anytown, Amerika (2-4)', digest: 'stale-digest' },
+      };
+      app.state.online.qm.paired = {
+        seed: 42, // 42 % 2 === 0 -> XMP29U2.MAP
+        host: { name: 'LauncherHost', country: 0, color: 0 },
+        guest: { name: 'WolGuest', country: 8, color: 1 },
+      };
+
+      app.applyResolvedQuickMatchSetup();
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(app.state.online.room.officialMapFileName).toBe('XMP29U2.MAP');
+
+      const sha = 'a'.repeat(64);
+      const eff = 'b'.repeat(64);
+      mocks.probeRoomMap.mockResolvedValueOnce({
+        version: '0.4.8:abc',
+        rulesDigest: 'r'.repeat(64),
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: 'oq62Q/p53TRlELkqP5Vwc/W87kk=',
+        byteLength: 83573,
+        maxStartWaypoints: 2,
+        displayName: 'XMP29U2.MAP',
+        mapFileName: 'XMP29U2.MAP',
+        officialRulesVersion: '',
+        officialRulesDigest: '',
+      });
+      mocks.sendLobbyCommand.mockResolvedValueOnce({ events: [] });
+      mocks.uploadRoomMap.mockClear();
+
+      await app.publishHostOptions(true);
+
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/game/ra2',
+        app.state.user.activeMod,
+        'XMP29U2.MAP',
+        1
+      );
+      expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
+      const sent = (mocks.sendLobbyCommand.mock.calls as unknown as [string, unknown][]).find(
+        ([op]) => op === 'options'
+      )?.[1] as {
+        options: {
+          launch: { selected_map_file: string };
+          map_metadata: { official: boolean; digest: string; display_name: string; source_sha256: string };
+        };
+      };
+      expect(sent.options.launch.selected_map_file).toBe('XMP29U2.MAP');
+      expect(sent.options.map_metadata.official).toBe(true);
+      expect(sent.options.map_metadata.digest).toBe('oq62Q/p53TRlELkqP5Vwc/W87kk=');
+      expect(sent.options.map_metadata.display_name).toBe('Urban Rush (2)');
+      expect(sent.options.map_metadata.source_sha256).toBe(sha);
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      mocks.sendLobbyCommand.mockReset();
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.engine.liveProbeJson = prevProbe;
+      app.state.localMaps = prevLocalMaps;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      app.state.online.qm.paired = prevPaired;
+      app.state.activeRoom.seats = prevSeats;
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
     }
   });
 

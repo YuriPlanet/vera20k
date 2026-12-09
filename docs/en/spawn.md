@@ -41,11 +41,13 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 It reports the multiplayer `version` (`[Settings] ExpectedVersion`) and its parts
 (`build_identity`, as [Version](#version) prints it), the default mode's `rules_digest` (`ExpectedRulesDigest`) and every loaded
-mode's digest in `game_modes`, the `map` given (`file`, `byte_length`, `source_sha256` for
-`ExpectedMapDigest`, `effective_digest`) and its `max_start_waypoints`, the `Side=` values
-(`countries`), the `Color=` values (`colors`), the `campaigns` a single-player launch may start
-(each mission's `scenario`, `name` and the `briefing` text the game shows, empty when it has none),
-and `"generate_map": true` when the build has the random-map command below. A build without it
+mode's digest in `game_modes`, the `map` given (`file`, `byte_length`, `digest` for the room's
+`map_metadata.digest`, `source_sha256` for `ExpectedMapDigest`, `effective_digest`) and its
+`max_start_waypoints`, the `Side=` values (`countries`), the `Color=` values (`colors`), the
+`campaigns` a single-player launch may start (each mission's `scenario`, `name` and the `briefing`
+text the game shows, empty when it has none), the official 2-player retail maps eligible for Quick
+Match (`quick_match_maps`, `{file, name}` in catalog order), and `"generate_map": true` when the
+build has the random-map command below. A build without it
 lacks the field and would start the game for `--generate-map`, so check it first.
 `max_offline_houses` is the most houses a launch with one human and no `[Relay]` section seats,
 120, as offline Skirmish does: `AIPlayers` up to 119, AI rows `Multi2` to `Multi120`, starts
@@ -266,12 +268,18 @@ the room's `official_ruleset` and `options` as the lobby last sent them:
 
 ```json
 {"official_ruleset": {"version": "…", "source_sha256": "…", "byte_length": 0, "files": […]},
- "options": {"launch": {…}}}
+ "options": {"launch": {…}},
+ "tournament": 0,
+ "quick_coop": false}
 ```
 
-Other fields are ignored. The launch is read as an in-game player reads it, so a room this build
-cannot play is refused. So is a campaign room (an authored campaign or Co-op), whose campaign
-`spawn.ini` cannot ask for. With the file the game:
+`tournament` (integer, optional, default `0`) and `quick_coop` (boolean, optional, default `false`)
+carry the room's WOL start terms (`channel.tournament` / `watch_started.tournament` and
+`watch_started.quick_coop`; `1` for Quick Match and tournament rooms), since every player's world
+hashes `tournament` and Quick Co-op adjusts start placement. Other fields are ignored. The launch is
+read as an in-game player reads it, so a room this build cannot play is refused. So is a campaign
+room (an authored campaign or Co-op), whose campaign `spawn.ini` cannot ask for. With the file the
+game:
 
 - plays the room's `GameMode` with the room's mode settings, and refuses a `spawn.ini` that names
   another mode;

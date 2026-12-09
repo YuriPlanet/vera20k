@@ -34,6 +34,12 @@ const OFFICIAL_LOBBY_URL: &str = "https://lobby.vera20k.org";
 /// rules hash, and in VERA's lobby the counts and scenario only describe the
 /// room, so they stay empty here.
 pub const ROOM_EX_INFO: &str = "25,0,0,0,0,";
+/// `GAME_QUICK_MATCH` (`0x800`) and `GAME_QUICK_COOP` (`0x1000`) from
+/// `wol_lobby::channels`: in-game Quick Match guests require
+/// `game_flags & 0x1800 != 0` in `admit()`, while custom lobby browsers
+/// require `game_flags & 0x1800 == 0`.
+pub const GAME_QUICK_MATCH_FLAG: u32 = 0x800;
+pub const GAME_QUICK_COOP_FLAG: u32 = 0x1000;
 const OFFICIAL_CATEGORIES_URL: &str = "https://vera20k.org/maps/categories.json";
 
 #[derive(Debug, Clone, Serialize)]
@@ -163,7 +169,8 @@ pub struct RoomMapProbeResult {
     pub rules_digest: String,
     pub source_sha256: String,
     pub effective_digest: String,
-    /// The room's `map_metadata.digest`: the map's `[Digest]` entry ([`map_digest_entry`]).
+    /// The room's `map_metadata.digest`: the map's `[Digest]` entry reported by
+    /// `vera20k --probe` (`map.digest`), falling back to [`map_digest_entry`] for older builds.
     pub map_digest: String,
     pub byte_length: u64,
     pub max_start_waypoints: u32,
@@ -187,6 +194,8 @@ struct ActiveSession {
     cursor: u64,
     stream_mode: String,
     active_match_id: Option<String>,
+    room_tournament: i32,
+    room_quick_coop: bool,
     watch_started: HashMap<String, Value>,
 }
 
@@ -1223,6 +1232,8 @@ impl LobbyManager {
             cursor: 0,
             stream_mode: "connecting".to_string(),
             active_match_id: None,
+            room_tournament: 0,
+            room_quick_coop: false,
             watch_started: HashMap::new(),
         };
 
@@ -1351,7 +1362,7 @@ impl LobbyManager {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }
-                record_watch_started_events(&mut sess.watch_started, &events);
+                update_session_from_events(sess, &events);
             }
         }
 
@@ -1531,7 +1542,7 @@ impl LobbyManager {
 
             let scenario_override = official_scenario_override(watch_opts, &staged_map_path);
 
-            let room_json = launch_room_json(&watch_ev, &Value::Null);
+            let room_json = launch_room_json(&watch_ev, &Value::Null, 0, false);
             if let Some(room_json) = &room_json {
                 // A watcher's launcher may never have probed this room: its game would lack the
                 // room's official ruleset, which the probe fetches.
@@ -1703,24 +1714,7 @@ impl LobbyManager {
         if trimmed.is_empty() {
             return Err("Room name cannot be empty.".to_string());
         }
-        let mut payload = json!({
-            "channel": {
-                "kind": 41,
-                "max_users": max_users.clamp(1, 30),
-                "users": 1,
-                "tournament": tournament,
-                "flags": 0,
-                "game_flags": 0,
-                "ping": 0,
-                "name": trimmed,
-                "ex_info": ROOM_EX_INFO,
-            },
-            "key": password,
-        });
-        // Spec: a ticked Ranked box sends nothing; unticking sends `ranked: false`.
-        if !ranked {
-            payload["ranked"] = json!(false);
-        }
+        let payload = create_room_payload(trimmed, max_users, password, ranked, tournament);
         self.send_command(app, "create", payload).await
     }
 
@@ -1952,6 +1946,7 @@ impl LobbyManager {
             .filter(|s| s.len() == 64)
             .unwrap_or(&source_sha256)
             .to_ascii_lowercase();
+        let map_digest = resolve_probed_map_digest(map_obj, map_digest);
         let max_start_waypoints = probed_max_start_waypoints(&probe);
         let display_name = map_obj
             .and_then(|m| m.get("name"))
@@ -2168,8 +2163,9 @@ impl LobbyManager {
         host_options: &Value,
         map_path: Option<&str>,
         back_to_room: Option<bool>,
+        tournament: Option<i32>,
     ) -> Result<LaunchResponse, String> {
-        let (base, player_id, nickname, token) = {
+        let (base, player_id, nickname, token, session_tournament, session_quick_coop) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
                 return Err("Sign in to VERA 20 000 Online before launching a multiplayer match.".to_string());
@@ -2179,6 +2175,8 @@ impl LobbyManager {
                 sess.player_id.clone(),
                 sess.nickname.clone(),
                 sess.token.clone(),
+                sess.room_tournament,
+                sess.room_quick_coop,
             )
         };
 
@@ -2227,7 +2225,14 @@ impl LobbyManager {
         }
 
         let scenario_override = official_scenario_override(host_options, &staged_map_path);
-        let room_json = launch_room_json(game_started, host_options);
+        let effective_tournament = tournament.unwrap_or(session_tournament);
+        let effective_quick_coop = session_quick_coop && effective_tournament == 0;
+        let room_json = launch_room_json(
+            game_started,
+            host_options,
+            effective_tournament,
+            effective_quick_coop,
+        );
         let room = RelayRoomKeys {
             room: room_json.is_some(),
             cursor: self.session_cursor().await,
@@ -2282,12 +2287,13 @@ impl LobbyManager {
         pings: &[u32],
         map_path: Option<&str>,
         back_to_room: Option<bool>,
+        tournament: Option<i32>,
     ) -> Result<LaunchResponse, String> {
         let parsed_uuid = Uuid::parse_str(match_id.trim())
             .map_err(|_| "Invalid match_id UUID for resume.".to_string())?;
         let canonical_id = parsed_uuid.to_string();
 
-        let (base, player_id, nickname, token) = {
+        let (base, player_id, nickname, token, session_tournament, session_quick_coop) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
                 return Err("Sign in to VERA 20 000 Online before resuming a match.".to_string());
@@ -2297,6 +2303,8 @@ impl LobbyManager {
                 sess.player_id.clone(),
                 sess.nickname.clone(),
                 sess.token.clone(),
+                sess.room_tournament,
+                sess.room_quick_coop,
             )
         };
 
@@ -2379,7 +2387,14 @@ impl LobbyManager {
             cursor: resume_cursor,
         };
         // A returning game plays the room as before it left; it reads after `ResumeCursor`.
-        let room_json = launch_room_json(game_started, host_options);
+        let effective_tournament = tournament.unwrap_or(session_tournament);
+        let effective_quick_coop = session_quick_coop && effective_tournament == 0;
+        let room_json = launch_room_json(
+            game_started,
+            host_options,
+            effective_tournament,
+            effective_quick_coop,
+        );
         let room = RelayRoomKeys {
             room: room_json.is_some(),
             cursor: None,
@@ -2926,26 +2941,7 @@ impl LobbyManager {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }
-                record_watch_started_events(&mut sess.watch_started, &events);
-                for ev in &events {
-                    let kind = ev.get("kind").and_then(|k| k.as_str()).unwrap_or("");
-                    match kind {
-                        "game_started" => {
-                            if let Some(mid) = ev
-                                .get("payload")
-                                .and_then(|p| p.get("match_id"))
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.is_empty())
-                            {
-                                sess.active_match_id = Some(mid.to_string());
-                            }
-                        }
-                        "room_reopened" | "channel_left" | "kicked" => {
-                            sess.active_match_id = None;
-                        }
-                        _ => {}
-                    }
-                }
+                update_session_from_events(sess, &events);
             }
         }
         if !events.is_empty() {
@@ -3288,6 +3284,64 @@ fn record_watch_started_events(store: &mut HashMap<String, Value>, events: &[Val
 
 /// The room file the game reads (VERA20k `docs/en/spawn.md`, "Online rooms"): the room's
 /// `official_ruleset` and `options` as the lobby sent them, from an `options`, `game_started` or
+/// Update session-tracked match and room start-term state (`room_tournament`,
+/// `room_quick_coop`, `active_match_id`, `watch_started`) from lobby events.
+fn update_session_from_events(sess: &mut ActiveSession, events: &[Value]) {
+    record_watch_started_events(&mut sess.watch_started, events);
+    for ev in events {
+        let kind = ev.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+        let payload = ev.get("payload");
+        match kind {
+            "created" | "joined" | "room_reopened" => {
+                if kind == "room_reopened" {
+                    sess.active_match_id = None;
+                }
+                if payload
+                    .and_then(|p| p.get("visit"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    continue;
+                }
+                let channel = payload.and_then(|p| p.get("channel"));
+                let ch_kind = channel.and_then(|c| c.get("kind")).and_then(Value::as_u64);
+                if ch_kind == Some(41) {
+                    let tournament = channel
+                        .and_then(|c| c.get("tournament"))
+                        .and_then(Value::as_i64)
+                        .and_then(|v| i32::try_from(v).ok())
+                        .unwrap_or(0);
+                    let game_flags = channel
+                        .and_then(|c| c.get("game_flags"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    sess.room_tournament = tournament;
+                    sess.room_quick_coop =
+                        (game_flags & u64::from(GAME_QUICK_COOP_FLAG)) != 0 && tournament == 0;
+                } else if ch_kind.is_some() {
+                    sess.room_tournament = 0;
+                    sess.room_quick_coop = false;
+                }
+            }
+            "game_started" => {
+                if let Some(mid) = payload
+                    .and_then(|p| p.get("match_id"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    sess.active_match_id = Some(mid.to_string());
+                }
+            }
+            "channel_left" | "kicked" => {
+                sess.active_match_id = None;
+                sess.room_tournament = 0;
+                sess.room_quick_coop = false;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `watch_started` payload.
 pub fn room_file_json(room: &Value) -> Result<String, String> {
     let ruleset = room
@@ -3298,17 +3352,50 @@ pub fn room_file_json(room: &Value) -> Result<String, String> {
         .get("options")
         .filter(|v| v.get("launch").is_some_and(Value::is_object))
         .ok_or("The lobby sent this room no game options.")?;
-    Ok(json!({ "official_ruleset": ruleset, "options": options }).to_string())
+    let mut doc = json!({ "official_ruleset": ruleset, "options": options });
+    if let Some(tournament) = room
+        .get("tournament")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .filter(|&v| v != 0)
+    {
+        doc["tournament"] = json!(tournament);
+    }
+    if room.get("quick_coop").and_then(Value::as_bool) == Some(true) {
+        doc["quick_coop"] = json!(true);
+    }
+    Ok(doc.to_string())
 }
 
-/// The room file for a launch. A watcher's `watch_started` payload carries the room's options and
-/// official ruleset as the match froze them; a player's `game_started` carries only the ruleset,
-/// so `host_options`, the options the lobby last sent the room, stand in. `None` from a lobby
-/// that pins no official ruleset: the game then plays as before.
-fn launch_room_json(event: &Value, host_options: &Value) -> Option<String> {
+/// The room file for a launch. A watcher's `watch_started` payload carries the room's options,
+/// official ruleset, `tournament`, and `quick_coop` as the match froze them; a player's
+/// `game_started` carries only the ruleset, so `host_options` and the room's channel terms
+/// stand in. `None` from a lobby that pins no official ruleset: the game then plays as before.
+fn launch_room_json(
+    event: &Value,
+    host_options: &Value,
+    fallback_tournament: i32,
+    fallback_quick_coop: bool,
+) -> Option<String> {
     let official_ruleset = event.get("official_ruleset")?;
     let options = event.get("options").unwrap_or(host_options);
-    room_file_json(&json!({ "official_ruleset": official_ruleset, "options": options })).ok()
+    let mut doc = json!({ "official_ruleset": official_ruleset, "options": options });
+    let tournament = event
+        .get("tournament")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(fallback_tournament);
+    if tournament != 0 {
+        doc["tournament"] = json!(tournament);
+    }
+    let quick_coop = event
+        .get("quick_coop")
+        .and_then(Value::as_bool)
+        .unwrap_or(fallback_quick_coop);
+    if quick_coop {
+        doc["quick_coop"] = json!(true);
+    }
+    room_file_json(&doc).ok()
 }
 
 /// Why a room probe failed when the player's game is too old for rooms: it refuses the probe's
@@ -3365,9 +3452,55 @@ fn room_probe_error(error: &str) -> String {
 /// What the game reads for a map without a `[Digest]` `1=` entry.
 const MAP_WITHOUT_DIGEST: &str = "No digest here mate. Nope.";
 
+fn create_room_payload(
+    trimmed_name: &str,
+    max_users: u32,
+    password: &str,
+    ranked: bool,
+    tournament: u32,
+) -> Value {
+    let game_flags = if tournament != 0 {
+        GAME_QUICK_MATCH_FLAG
+    } else {
+        0
+    };
+    let mut payload = json!({
+        "channel": {
+            "kind": 41,
+            "max_users": max_users.clamp(1, 30),
+            "users": 1,
+            "tournament": tournament,
+            "flags": 0,
+            "game_flags": game_flags,
+            "ping": 0,
+            "name": trimmed_name,
+            "ex_info": ROOM_EX_INFO,
+        },
+        "key": password,
+    });
+    // Spec: a ticked Ranked box sends nothing; unticking sends `ranked: false`.
+    if !ranked {
+        payload["ranked"] = json!(false);
+    }
+    payload
+}
+
+/// Prefers `map.digest` reported directly by `vera20k --probe` (which covers both retail MIX/MMX/YRO
+/// maps and loose files with exact INI-parser parity), falling back to the loose-file
+/// [`map_digest_entry`] scan for older engine binaries that do not emit `map.digest`.
+fn resolve_probed_map_digest(map_obj: Option<&Value>, file_digest: String) -> String {
+    map_obj
+        .and_then(|m| m.get("digest"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(file_digest)
+}
+
 /// The map's `[Digest]` `1=` entry, read as the game reads it for a room's map: an in-game player
 /// refuses the room's map, local or downloaded, when the room's `map_metadata.digest` differs.
-/// The probe does not report it. Like the game's INI reader: the text ends at the file's last LF
+/// Used as a fallback for loose files when an older engine build's probe does not report
+/// `map.digest`. Like the game's INI reader: the text ends at the file's last LF
 /// and each byte is one character. A line loses its CR bytes, keeps at most 511 characters and
 /// ends at a NUL. A section name is matched exactly. An entry ends at its first `;` and its first
 /// `=` splits it, each side trimmed ([native_trim]); an empty side makes no entry. The value
@@ -4171,6 +4304,26 @@ mod tests {
     }
 
     #[test]
+    fn quick_match_create_sets_game_quick_match_flag_so_in_game_wol_guests_admit_it() {
+        let custom = create_room_payload("My Custom Room", 4, "", true, 0);
+        assert_eq!(custom["channel"]["tournament"], 0);
+        assert_eq!(custom["channel"]["game_flags"], 0);
+        assert_eq!(custom["channel"]["ex_info"], ROOM_EX_INFO);
+        assert!(custom.get("ranked").is_none());
+
+        let unranked = create_room_payload("Fun Room", 4, "pw", false, 0);
+        assert_eq!(unranked["ranked"], false);
+        assert_eq!(unranked["channel"]["game_flags"], 0);
+
+        let qm = create_room_payload("Host's_game", 2, "", true, 1);
+        assert_eq!(qm["channel"]["tournament"], 1);
+        assert_eq!(qm["channel"]["game_flags"], GAME_QUICK_MATCH_FLAG);
+        assert_eq!(qm["channel"]["game_flags"], 0x800);
+        assert_eq!(qm["channel"]["ex_info"], ROOM_EX_INFO);
+        assert!(qm.get("ranked").is_none());
+    }
+
+    #[test]
     fn a_room_map_digest_is_the_maps_digest_entry_as_the_game_reads_it() {
         let digest = |text: &str| map_digest_entry(text.as_bytes());
         let map = "[Basic]\r\nName=Dustbowl\r\n\r\n[Digest]\r\n1=yDjtobloP1upAYgA7EqWXX1yiVE=\r\n";
@@ -4199,6 +4352,42 @@ mod tests {
         assert_eq!(digest("[digest]\n1=abc\n"), MAP_WITHOUT_DIGEST);
         assert_eq!(digest("[Digest]\n2=abc\n"), MAP_WITHOUT_DIGEST);
         assert_eq!(digest(""), MAP_WITHOUT_DIGEST);
+    }
+
+    #[test]
+    fn resolve_probed_map_digest_prefers_probe_digest_for_retail_mix_and_loose_maps() {
+        // Retail MIX map: no loose file on disk (file_digest is empty), probe supplies exact `[Digest]`.
+        let mix_map = json!({
+            "file": "XMP03T4.MAP",
+            "byte_length": 156269,
+            "digest": "oq62Q/p53TRlELkqP5Vwc/W87kk=",
+            "source_sha256": "a".repeat(64),
+            "effective_digest": "b".repeat(64)
+        });
+        assert_eq!(
+            resolve_probed_map_digest(Some(&mix_map), String::new()),
+            "oq62Q/p53TRlELkqP5Vwc/W87kk="
+        );
+        // Loose map with duplicate/edge-case `[Digest]`: engine probe takes precedence over scan.
+        assert_eq!(
+            resolve_probed_map_digest(Some(&mix_map), "fallback-digest".to_string()),
+            "oq62Q/p53TRlELkqP5Vwc/W87kk="
+        );
+        // Older engine binary without `map.digest`: falls back cleanly to loose-file scan.
+        let legacy_probe = json!({
+            "file": "custom.map",
+            "byte_length": 1234,
+            "source_sha256": "a".repeat(64),
+            "effective_digest": "b".repeat(64)
+        });
+        assert_eq!(
+            resolve_probed_map_digest(Some(&legacy_probe), "fallback-digest".to_string()),
+            "fallback-digest"
+        );
+        assert_eq!(
+            resolve_probed_map_digest(None, "fallback-digest".to_string()),
+            "fallback-digest"
+        );
     }
 
     #[test]
@@ -4782,16 +4971,100 @@ mod tests {
         // payload has none; a lobby that pins no ruleset gets no room file.
         let other = json!({ "launch": { "mode": { "id": 2 } } });
         let started = json!({ "official_ruleset": ruleset, "options": options });
-        assert_eq!(parse(launch_room_json(&started, &other).unwrap()), expected);
+        assert_eq!(parse(launch_room_json(&started, &other, 0, false).unwrap()), expected);
         let bare = json!({ "official_ruleset": ruleset });
         assert_eq!(
-            parse(launch_room_json(&bare, &other).unwrap())["options"],
+            parse(launch_room_json(&bare, &other, 0, false).unwrap())["options"],
             other
         );
         assert_eq!(
-            launch_room_json(&json!({ "options": options }), &other),
+            launch_room_json(&json!({ "options": options }), &other, 0, false),
             None
         );
+
+        // Quick Match / tournament and watch_started terms are preserved so spawned clients
+        // hash the same `wol_tournament` and `quick_coop` state as in-game WOL players.
+        let qm_started = parse(launch_room_json(&bare, &options, 1, false).unwrap());
+        assert_eq!(qm_started["tournament"], 1);
+        assert!(qm_started.get("quick_coop").is_none());
+
+        let watch_qm = json!({
+            "official_ruleset": ruleset,
+            "options": options,
+            "tournament": 1,
+            "quick_coop": false
+        });
+        let watch_qm_doc = parse(launch_room_json(&watch_qm, &Value::Null, 0, false).unwrap());
+        assert_eq!(watch_qm_doc["tournament"], 1);
+        assert!(watch_qm_doc.get("quick_coop").is_none());
+
+        let watch_coop = json!({
+            "official_ruleset": ruleset,
+            "options": options,
+            "tournament": 0,
+            "quick_coop": true
+        });
+        let watch_coop_doc = parse(launch_room_json(&watch_coop, &Value::Null, 0, false).unwrap());
+        assert!(watch_coop_doc.get("tournament").is_none());
+        assert_eq!(watch_coop_doc["quick_coop"], true);
+    }
+
+    #[test]
+    fn update_session_from_events_tracks_room_tournament_across_join_visit_and_leave() {
+        let mut sess = ActiveSession {
+            lobby_url: "https://lobby.vera20k.org".to_string(),
+            player_id: "p1".to_string(),
+            nickname: "Host".to_string(),
+            token: "tok".to_string(),
+            account: false,
+            features: vec![],
+            motd: None,
+            cursor: 0,
+            stream_mode: "ws".to_string(),
+            active_match_id: None,
+            room_tournament: 0,
+            room_quick_coop: false,
+            watch_started: HashMap::new(),
+        };
+
+        // Joining a Quick Match room captures tournament=1.
+        update_session_from_events(
+            &mut sess,
+            &[json!({
+                "kind": "created",
+                "payload": {
+                    "channel": { "kind": 41, "name": "Host's_game", "tournament": 1, "game_flags": 0x800 }
+                }
+            })],
+        );
+        assert_eq!(sess.room_tournament, 1);
+        assert!(!sess.room_quick_coop);
+
+        // Visiting Lob_41_2 (visit=true) must not clear the active room's tournament flag.
+        update_session_from_events(
+            &mut sess,
+            &[json!({
+                "kind": "joined",
+                "payload": {
+                    "visit": true,
+                    "channel": { "kind": 0, "name": "Lob_41_2", "tournament": 0, "game_flags": 0 }
+                }
+            })],
+        );
+        assert_eq!(sess.room_tournament, 1);
+
+        // Returning to a chat channel (visit absent) clears room_tournament.
+        update_session_from_events(
+            &mut sess,
+            &[json!({
+                "kind": "joined",
+                "payload": {
+                    "channel": { "kind": 0, "name": "Lob_41_2", "tournament": 0, "game_flags": 0 }
+                }
+            })],
+        );
+        assert_eq!(sess.room_tournament, 0);
+        assert!(!sess.room_quick_coop);
     }
 
     #[test]

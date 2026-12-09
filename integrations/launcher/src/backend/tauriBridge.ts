@@ -317,6 +317,7 @@ export interface ProbeResult {
   countries?: ProbeCountry[];
   colors?: ProbeColor[];
   campaigns?: ProbeCampaign[];
+  quick_match_maps?: { file: string; name: string }[];
   generate_map?: boolean;
   max_offline_houses?: number;
   shared_starts?: boolean;
@@ -1244,7 +1245,8 @@ export async function launchOnlineMatch(
   gameStarted: Record<string, unknown>,
   hostOptions: Record<string, unknown>,
   mapPath: string | null,
-  backToRoom = true
+  backToRoom = true,
+  tournament = 0
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('lobby_launch_online_match', {
     veraBin,
@@ -1254,6 +1256,7 @@ export async function launchOnlineMatch(
     hostOptions,
     mapPath,
     backToRoom,
+    tournament,
   });
 }
 
@@ -1266,7 +1269,8 @@ export async function resumeOnlineMatch(
   hostOptions: Record<string, unknown>,
   pings: number[],
   mapPath: string | null,
-  backToRoom = true
+  backToRoom = true,
+  tournament = 0
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('lobby_resume_online_match', {
     veraBin,
@@ -1278,6 +1282,7 @@ export async function resumeOnlineMatch(
     pings,
     mapPath,
     backToRoom,
+    tournament,
   });
 }
 

@@ -1020,6 +1020,7 @@ const state = {
       mapPath: string | null;
       mapName: string;
       backToRoom?: boolean;
+      tournament?: number;
     } | null,
     room: {
       inRoom: false,
@@ -1047,6 +1048,7 @@ const state = {
       activeMatchId: null as string | null,
       startPending: false,
       isQuickMatch: false,
+      tournament: 0,
       qmAutoStarted: false,
       stagingDigest: '',
       randomMapMeta: null as Record<string, unknown> | null,
@@ -3677,6 +3679,7 @@ function clearLiveRoomState(): void {
   rm.visitLobbyPending = false;
   rm.startPending = false;
   rm.isQuickMatch = false;
+  rm.tournament = 0;
   rm.qmAutoStarted = false;
   rm.stagingDigest = '';
   rm.randomMapMeta = null;
@@ -4070,18 +4073,35 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   const eff = probe?.effectiveDigest || sha;
   const isOfficialMixMap = Boolean(!rm.localMapPath && rm.officialMapFileName);
   const prevHostMeta = (rm.hostOptions?.map_metadata || {}) as Record<string, unknown>;
+  const prevLaunch = (rm.hostOptions?.launch || {}) as Record<string, unknown>;
+  const prevSelectedMap =
+    typeof prevLaunch.selected_map_file === 'string' ? prevLaunch.selected_map_file.trim() : '';
+  const prevOfficialMatches =
+    isOfficialMixMap &&
+    Boolean(
+      !prevSelectedMap ||
+        (rm.officialMapFileName &&
+          prevSelectedMap.toLowerCase() === rm.officialMapFileName.toLowerCase())
+    );
   const preservedOfficialDigest =
-    isOfficialMixMap && typeof prevHostMeta.digest === 'string' && prevHostMeta.digest.trim()
+    prevOfficialMatches && typeof prevHostMeta.digest === 'string' && prevHostMeta.digest.trim()
       ? prevHostMeta.digest.trim()
       : '';
   const preservedOfficialDisplayName =
-    isOfficialMixMap &&
+    prevOfficialMatches &&
     typeof prevHostMeta.display_name === 'string' &&
     prevHostMeta.display_name.trim()
       ? prevHostMeta.display_name.trim()
       : '';
+  const probedOfficialDisplayName =
+    isOfficialMixMap && rm.officialMapFileName
+      ? getOfficialQuickMatchMaps().find(
+          (m) => m.file.toLowerCase() === rm.officialMapFileName!.toLowerCase()
+        )?.name || ''
+      : '';
   const mapFileName = probe?.mapFileName || rm.officialMapFileName || MAPS[r.mapId]?.scenario || 'HECK.MAP';
-  const mapDisplayName = preservedOfficialDisplayName || probe?.displayName || mapText(r.mapId).name;
+  const mapDisplayName =
+    preservedOfficialDisplayName || probedOfficialDisplayName || probe?.displayName || mapText(r.mapId).name;
 
   const opts: Record<string, unknown> = {
     ally_change_allowed: modeDef.allies_allowed && r.options.allyChangeAllowed,
@@ -4971,6 +4991,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
   const mapName = String(mapMeta.display_name || mapText(state.activeRoom.mapId).name);
   if (rm.localMapPath) recordRecentMap(rm.localMapPath);
   const backToRoom = !rm.isQuickMatch;
+  const tournament = rm.tournament || (rm.isQuickMatch ? 1 : 0);
   if (matchId) {
     const usersArr = Array.isArray(payload.users) ? payload.users : [];
     state.online.resumableMatch = {
@@ -4982,6 +5003,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       mapPath: rm.localMapPath,
       mapName,
       backToRoom,
+      tournament,
     };
   }
   showToast(
@@ -5004,7 +5026,8 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       payload,
       hostOpts,
       rm.localMapPath,
-      backToRoom
+      backToRoom,
+      tournament
     );
     showToast(
       L(
@@ -5076,7 +5099,8 @@ async function triggerResumeOnlineMatch(): Promise<void> {
       rmMatch.hostOptions,
       rmMatch.pings,
       rmMatch.mapPath,
-      rmMatch.backToRoom ?? !state.online.room.isQuickMatch
+      rmMatch.backToRoom ?? !state.online.room.isQuickMatch,
+      rmMatch.tournament ?? (state.online.room.tournament || (state.online.room.isQuickMatch ? 1 : 0))
     );
     state.online.room.activeMatchId = rmMatch.matchId;
     showToast(
@@ -5107,6 +5131,20 @@ async function triggerResumeOnlineMatch(): Promise<void> {
       renderAll();
     }
   }
+}
+
+function getOfficialQuickMatchMaps(): { file: string; name: string }[] {
+  const raw = state.engine.liveProbeJson?.quick_match_maps;
+  if (!Array.isArray(raw)) return [];
+  const out: { file: string; name: string }[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const file = typeof item.file === 'string' ? item.file.trim() : '';
+    if (!isSafeBareLogicalMapName(file)) continue;
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : file;
+    out.push({ file, name });
+  }
+  return out;
 }
 
 function applyResolvedQuickMatchSetup(): void {
@@ -5144,19 +5182,31 @@ function applyResolvedQuickMatchSetup(): void {
   rm.localMapProbe = null;
   rm.localMapProbeModeId = null;
 
-  // Deterministic 2P map pick (`seed % count`, docs/en/lobby-protocol.md)
+  // Deterministic 2P map pick (`seed % count`, docs/en/lobby-protocol.md):
+  // Prefer the engine-probed official retail 2-player Battle pool (`quick_match_maps`, matching
+  // in-game `official_duel`) so Launcher and in-game WOL players always share retail maps with
+  // zero map transfer; fall back to eligible local 2P loose maps for older engine binaries.
+  const official2p = getOfficialQuickMatchMaps();
   const local2p = selectQuickMatchLocalMaps({
     localMaps: state.localMaps,
     hdPreviews: state.hdPreviews,
     cardPreviews: state.mapCardPreviews,
   });
-  if (local2p.length > 0) {
+  if (official2p.length > 0) {
+    const picked = official2p[pickQuickMatchMapIndex(paired.seed, official2p.length)];
+    rm.localMapPath = null;
+    rm.officialMapFileName = picked.file;
+    rm.localMapProbe = null;
+    r.mapId = guessFeaturedMapId(picked.name || picked.file);
+  } else if (local2p.length > 0) {
     const picked = local2p[pickQuickMatchMapIndex(paired.seed, local2p.length)];
     rm.localMapPath = picked.path;
+    rm.officialMapFileName = null;
     rm.localMapProbe = null;
     r.mapId = guessFeaturedMapId(picked.name || picked.filename);
   } else {
     rm.localMapPath = null;
+    rm.officialMapFileName = null;
     rm.localMapProbe = null;
     const featured2p = Object.values(MAPS).filter((m) => m.capacity === 2 || m.spawns.length === 2);
     if (featured2p.length > 0) {
@@ -5257,6 +5307,7 @@ async function handleQuickMatchPairing(qmData: {
     }
   } catch (err) {
     state.online.room.isQuickMatch = false;
+  state.online.room.tournament = 0;
     showToast(
       L(
         `Quick Match join failed: ${String(err)}`,
@@ -5334,6 +5385,7 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         rm.inRoom = true;
         rm.channelName = chName;
         rm.channelId = String(ch?.id || chName);
+        rm.tournament = Number(ch?.tournament ?? 0) || 0;
         rm.members = parsedMembers;
         rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
         rm.isHost = rm.hostName.toLowerCase() === myNick;
@@ -17509,6 +17561,7 @@ async function takeOverBotLobby(): Promise<void> {
     stagingDigest: state.online.room.stagingDigest,
     seed: state.online.room.seed,
     isQuickMatch: state.online.room.isQuickMatch,
+    tournament: state.online.room.tournament,
   };
   const prevActiveRoom = {
     gameModeId: state.activeRoom.gameModeId,
@@ -17540,6 +17593,7 @@ async function takeOverBotLobby(): Promise<void> {
       state.online.room.stagingDigest = prevOnlineRoom.stagingDigest;
       state.online.room.seed = prevOnlineRoom.seed;
       state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
+      state.online.room.tournament = prevOnlineRoom.tournament;
       state.activeRoom.gameModeId = prevActiveRoom.gameModeId;
       state.activeRoom.modeId = prevActiveRoom.modeId;
       state.activeRoom.mode = prevActiveRoom.mode;
@@ -17565,6 +17619,7 @@ async function takeOverBotLobby(): Promise<void> {
   state.activeRoom.queue = [];
   state.activeRoom.spectatorQueue = [];
   state.online.room.isQuickMatch = false;
+  state.online.room.tournament = 0;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
   state.online.room.officialRuleset = null;

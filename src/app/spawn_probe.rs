@@ -62,6 +62,10 @@ pub(crate) struct ProbeReport {
     /// The campaign catalog (`[Battles]` of the BATTLEMD file the INI roots
     /// name), in list order.
     pub campaigns: Vec<ProbeCampaign>,
+    /// Official 2-player retail maps from the active catalog (`missionsmd.pkt` /
+    /// `missions.pkt`) admitted by the default Skirmish mode, in catalog order,
+    /// matching in-game Quick Match (`shell_wol::quick_match::official_duel`).
+    pub quick_match_maps: Vec<ProbeQuickMatchMap>,
     /// This build makes random-map files: `--generate-map` on the desktop,
     /// `generate_map()` in the browser (docs/en/spawn.md, "Random maps"). An
     /// older build's report lacks the field, and that build would start the
@@ -178,10 +182,22 @@ pub(crate) struct ProbeMap {
     /// Logical name every participant shares (the file name).
     pub file: String,
     pub byte_length: usize,
+    /// Legacy INI `[Digest]` `1=` value (or `"No digest here mate. Nope."`),
+    /// which `map_metadata.digest` carries for in-game clients.
+    pub digest: String,
     /// SHA-256 of the physical map bytes. `ExpectedMapDigest`.
     pub source_sha256: String,
     /// Digest of the expanded map content the network agreement compares.
     pub effective_digest: String,
+}
+
+/// One official 2-player retail map eligible for Quick Match in catalog order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ProbeQuickMatchMap {
+    /// Bare logical retail map filename (e.g. `XMP29U2.MAP`).
+    pub file: String,
+    /// Localized display name from the catalog's PKT/CSF entries.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -235,6 +251,7 @@ pub(crate) fn spawn_map_identity(
         map: ProbeMap {
             file,
             byte_length,
+            digest: crate::app::scenario_catalog::network_map_digest(&loaded.ini),
             source_sha256: source_sha256.to_owned(),
             effective_digest: crate::map::source::effective_network_map_digest(
                 &loaded.ini,
@@ -364,7 +381,8 @@ pub(crate) fn probe(
         }
         Err(error) => return Err(error.into()),
     };
-    let default_mode = match crate::skirmish_modes::default_skirmish_mode(&modes) {
+    let default_skirmish_mode = crate::skirmish_modes::default_skirmish_mode(&modes);
+    let default_mode = match default_skirmish_mode {
         Some(mode) => mode.override_file.as_str(),
         None if assets.client_install().is_some() => "",
         None => anyhow::bail!("the selected mode catalog has no Skirmish game mode"),
@@ -438,6 +456,18 @@ pub(crate) fn probe(
         })
         .unwrap_or_default();
     let campaigns = campaign_catalog(root, &process, &sides, &csf)?;
+    let quick_match_maps = default_skirmish_mode
+        .map(|mode| {
+            crate::map::scenario_sources::official_duel_pkt_maps(
+                process.manager().expect("retail sources present"),
+                mode,
+                Some(&csf),
+            )
+            .into_iter()
+            .map(|(file, name)| ProbeQuickMatchMap { file, name })
+            .collect()
+        })
+        .unwrap_or_default();
     // Last: the room's official rules replace the sources read above.
     let room = room
         .map(|input| room_agreement(config, &mut process, input))
@@ -453,6 +483,7 @@ pub(crate) fn probe(
         countries,
         colors,
         campaigns,
+        quick_match_maps,
         generate_map: true,
         max_offline_houses: crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8,
         shared_starts: true,
@@ -1024,6 +1055,7 @@ mod tests {
             map: Some(ProbeMap {
                 file: "spawnmap.ini".into(),
                 byte_length: 3,
+                digest: "d".into(),
                 source_sha256: "s".into(),
                 effective_digest: "e".into(),
             }),
@@ -1048,6 +1080,10 @@ mod tests {
                     briefing: "Commander, ...".into(),
                 }],
             }],
+            quick_match_maps: vec![ProbeQuickMatchMap {
+                file: "XMP29U2.MAP".into(),
+                name: "Urban Rush (2)".into(),
+            }],
             generate_map: true,
             max_offline_houses: 120,
             shared_starts: true,
@@ -1070,6 +1106,7 @@ mod tests {
                 "map",
                 "max_offline_houses",
                 "max_start_waypoints",
+                "quick_match_maps",
                 "rules_digest",
                 "rules_parts",
                 "shared_starts",
@@ -1081,7 +1118,11 @@ mod tests {
         let map: Vec<_> = value["map"].as_object().unwrap().keys().cloned().collect();
         assert_eq!(
             map,
-            ["byte_length", "effective_digest", "file", "source_sha256"]
+            ["byte_length", "digest", "effective_digest", "file", "source_sha256"]
+        );
+        assert_eq!(
+            value["quick_match_maps"][0],
+            serde_json::json!({"file":"XMP29U2.MAP","name":"Urban Rush (2)"})
         );
         assert_eq!(
             value["countries"][0],
@@ -1295,5 +1336,29 @@ mod tests {
                 "expected refusal for {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn spawn_map_identity_reports_legacy_digest_for_maps_with_and_without_digest_section() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("probe-map-digest");
+        dir.write(
+            "with_digest.map",
+            b"[Basic]\nName=With Digest\n[Waypoints]\n0=100\n1=200\n[Digest]\n1=oq62Q/p53TRlELkqP5Vwc/W87kk=\n",
+        );
+        dir.write(
+            "no_digest.map",
+            b"[Basic]\nName=No Digest\n[Waypoints]\n0=100\n1=200\n",
+        );
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+
+        let with_digest = spawn_map_identity(dir.path(), "with_digest.map", &assets).unwrap();
+        assert_eq!(with_digest.map.digest, "oq62Q/p53TRlELkqP5Vwc/W87kk=");
+        assert_eq!(with_digest.start_waypoints, 2);
+
+        let without_digest = spawn_map_identity(dir.path(), "no_digest.map", &assets).unwrap();
+        assert_eq!(without_digest.map.digest, "No digest here mate. Nope.");
+        assert_eq!(without_digest.start_waypoints, 2);
     }
 }

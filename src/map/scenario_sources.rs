@@ -520,6 +520,99 @@ fn archived_map_ini(assets: &AssetManager, name: &str) -> Option<IniFile> {
     }
 }
 
+/// Official 2-player concrete maps from the archived retail PKT catalog
+/// (`missionsmd.pkt` / `missions.pkt`) that `mode` admits, in catalog order.
+/// Used by `--probe` so external launchers share the game's official Quick Match
+/// duel pool (`shell_wol::quick_match::official_duel`) without scanning loose
+/// directories.
+pub fn official_duel_pkt_maps(
+    assets: &AssetManager,
+    mode: &crate::skirmish_modes::SkirmishGameMode,
+    csf: Option<&CsfFile>,
+) -> Vec<(String, String)> {
+    if assets.client_install().is_some() {
+        return Vec::new();
+    }
+    let Some(pkt) = assets
+        .get_ref(assets.ini_roots().map_catalog())
+        .and_then(|bytes| IniFile::from_bytes(bytes).ok())
+    else {
+        return Vec::new();
+    };
+    official_duel_pkt_maps_from_pkt(&pkt, mode, csf, |file_name| {
+        archived_map_ini(assets, file_name)
+    })
+}
+
+fn official_duel_pkt_maps_from_pkt<F>(
+    pkt: &IniFile,
+    mode: &crate::skirmish_modes::SkirmishGameMode,
+    csf: Option<&CsfFile>,
+    mut map_ini: F,
+) -> Vec<(String, String)>
+where
+    F: FnMut(&str) -> Option<IniFile>,
+{
+    let Some(multimaps) = pkt.section("MultiMaps") else {
+        return Vec::new();
+    };
+    let mut maps = Vec::new();
+    for key in multimaps.keys() {
+        let Some(map_stem) = multimaps.read_name(key, 0x40) else {
+            continue;
+        };
+        let entry_section = pkt.section_or_empty(map_stem);
+        // Fast pre-filter before parsing archived map bytes: skip entries whose
+        // explicit PKT MaxPlayers exceeds 2 or whose mode list excludes `mode`.
+        let explicit_max = entry_section.read_int("MaxPlayers", -1);
+        if explicit_max > 2 {
+            continue;
+        }
+        let game_modes = read_game_modes(entry_section, PKT_GAME_MODE_CAPACITY);
+        let mode_ok = if game_modes.is_empty() {
+            mode.map_filter == "standard"
+        } else {
+            game_modes.iter().any(|gm| gm == &mode.map_filter)
+        };
+        if !mode_ok {
+            continue;
+        }
+        let file_name = format!("{map_stem}.MAP");
+        let Some(ini) = map_ini(&file_name) else {
+            continue;
+        };
+        let (display_name, title_label) = pkt_display_name(pkt, map_stem, csf)
+            .unwrap_or_else(|| (display_name_from_basic_or_file(&ini, &file_name), None));
+        let fields = PktEntryFields {
+            display_name,
+            game_modes,
+            min_players: pkt_player_count(
+                entry_section.read_int("MinPlayers", PKT_DEFAULT_MIN_PLAYERS.into()),
+            ),
+            max_players: pkt_player_count(
+                entry_section.read_int("MaxPlayers", PKT_DEFAULT_MAX_PLAYERS.into()),
+            ),
+        };
+        let mut record = SkirmishScenarioRecord::pkt_from_ini(
+            maps.len(),
+            SkirmishScenarioSource::MissionsMdPkt,
+            &file_name,
+            &ini,
+            fields,
+        );
+        record.title_label = title_label;
+        let title = std::mem::take(&mut record.display_name);
+        finish_pkt_title(&mut record, title);
+        if record.official
+            && record.player_capacity == 2
+            && crate::map::skirmish_scenarios::record_matches_mode(&record, mode)
+        {
+            maps.push((record.file_name, record.display_name));
+        }
+    }
+    maps
+}
+
 fn append_pkt_records<F>(
     records: &mut Vec<SkirmishScenarioRecord>,
     pkt: &IniFile,
@@ -791,5 +884,51 @@ mod tests {
         );
 
         assert_eq!(records[0].display_name.chars().count(), 43);
+    }
+
+    #[test]
+    fn official_duel_pkt_maps_filters_to_2p_standard_maps_in_catalog_order() {
+        let pkt = IniFile::from_str(
+            "[MultiMaps]\n1=DUEL1\n2=FOURP\n3=TEAMONLY\n4=DUEL2\n5=MISLABELED\n\
+             [DUEL1]\nDescriptionText=First Duel\nMinPlayers=2\nMaxPlayers=2\nGameMode=standard, meatgrind\n\
+             [FOURP]\nDescriptionText=Four Player\nMinPlayers=2\nMaxPlayers=4\nGameMode=standard\n\
+             [TEAMONLY]\nDescriptionText=Team Only\nMinPlayers=2\nMaxPlayers=2\nGameMode=teamgame\n\
+             [DUEL2]\nDescriptionText=Second Duel\nGameMode=standard\n\
+             [MISLABELED]\nDescriptionText=Claims Two But Has Four\nMinPlayers=2\nMaxPlayers=2\nGameMode=standard\n",
+        );
+        let battle = crate::skirmish_modes::SkirmishGameMode {
+            id: 1,
+            class: crate::skirmish_modes::MpModeClass::Battle,
+            ui_name_key: "GUI:Battle".into(),
+            tooltip_key: "STT:ModeBattle".into(),
+            override_file: "MPBattleMD.ini".into(),
+            map_filter: "standard".into(),
+            random_maps_allowed: true,
+            allies_allowed: true,
+            must_ally: false,
+            wonline_tournament_allowed: true,
+            wonline_clan_tournament_allowed: true,
+        };
+        let mut parsed = Vec::new();
+        let duel = official_duel_pkt_maps_from_pkt(&pkt, &battle, None, |file| {
+            parsed.push(file.to_string());
+            match file {
+                "DUEL1.MAP" | "DUEL2.MAP" => {
+                    Some(IniFile::from_str("[Waypoints]\n0=100\n1=200\n"))
+                }
+                "MISLABELED.MAP" => Some(IniFile::from_str(
+                    "[Waypoints]\n0=100\n1=200\n2=300\n3=400\n",
+                )),
+                _ => panic!("pre-filter should skip {file}"),
+            }
+        });
+        assert_eq!(
+            duel,
+            vec![
+                ("DUEL1.MAP".to_string(), "First Duel".to_string()),
+                ("DUEL2.MAP".to_string(), "Second Duel".to_string()),
+            ]
+        );
+        assert_eq!(parsed, vec!["DUEL1.MAP", "DUEL2.MAP", "MISLABELED.MAP"]);
     }
 }
