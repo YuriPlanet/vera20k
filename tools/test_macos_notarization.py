@@ -4,6 +4,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +16,14 @@ SPEC = importlib.util.spec_from_file_location("macos_notarize", SOURCE)
 notarize = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(notarize)
 SUBMISSION = "11111111-2222-4333-8444-555555555555"
+
+
+def stand_in_app(app: Path, program: str, names: str = "") -> None:
+    """An app bundle holding its program and an Info.plist naming one."""
+    (app / "Contents/MacOS").mkdir(parents=True)
+    (app / "Contents/MacOS" / program).touch()
+    with (app / "Contents/Info.plist").open("wb") as stream:
+        plistlib.dump({"CFBundleExecutable": names or program}, stream)
 
 
 class MacNotarizationTests(unittest.TestCase):
@@ -55,9 +64,7 @@ class MacNotarizationTests(unittest.TestCase):
                 def run(args):
                     calls.append(args)
                     if args[:2] == ["hdiutil", "attach"]:
-                        program = Path(args[-2]) / "VERA20K.app/Contents/MacOS/VERA20K"
-                        program.parent.mkdir(parents=True)
-                        program.touch()
+                        stand_in_app(Path(args[-2]) / "VERA20K.app", "VERA20K")
                     if args[:4] == ["spctl", "--assess", "--type", "execute"] and reject_app:
                         raise RuntimeError("app rejected")
                     self.assertIn(args[0], {"codesign", "xcrun", "spctl", "hdiutil"},
@@ -75,6 +82,31 @@ class MacNotarizationTests(unittest.TestCase):
                     library.assert_not_called()
                 self.assertEqual(calls[-1][:2], ["hdiutil", "detach"])
                 self.assertEqual(image.read_bytes(), b"installer fixture")
+
+    def test_verification_checks_the_named_app_and_the_program_its_info_plist_names(self):
+        # The launcher's program is not named after its app, as the game's is.
+        launcher = "VERA 20 000 LAUNCHER.app"
+        for named in ("vera20k-desktop-launcher", "missing-program"):
+            with self.subTest(named=named), tempfile.TemporaryDirectory() as temporary:
+                image = Path(temporary) / "launcher.dmg"
+                image.write_bytes(b"installer fixture")
+                calls = []
+
+                def run(args):
+                    calls.append(args)
+                    if args[:2] == ["hdiutil", "attach"]:
+                        stand_in_app(Path(args[-2]) / launcher, "vera20k-desktop-launcher", named)
+                    return ""
+
+                with patch.object(notarize, "command", side_effect=run):
+                    if named == "missing-program":
+                        with self.assertRaisesRegex(RuntimeError, "lacks the program its Info.plist names"):
+                            notarize.verify_distribution(image, app_name=launcher)
+                    else:
+                        notarize.verify_distribution(image, app_name=launcher)
+                        checked = [args[0] for args in calls if args[-1].endswith("/" + launcher)]
+                        self.assertEqual(checked, ["codesign", "spctl"])
+                self.assertEqual(calls[-1][:2], ["hdiutil", "detach"])
 
     def test_credentials_are_required_and_cleaned_up_after_failure(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {}, clear=True):
