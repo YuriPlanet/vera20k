@@ -994,8 +994,9 @@ pub(crate) fn drain_first_slot(
 /// slot's amount, then the purifier bonus
 /// `P × PurifierBonus × amount` when it is above zero, where P counts the
 /// owner's purifiers plus `AIVirtualPurifiers[difficulty]` for a computer
-/// house outside the campaign (`0x0073E3D5..0x0073E408`). A slave's deposit
-/// pays its master the same way (`0x00522D71..0x00522E36`). The unloader's
+/// house outside the campaign (`0x0073E3D5..0x0073E408`) — or `[VeraAIBrain]
+/// VirtualPurifiers=` for a Brutal VERA commander (`effective_purifier_count`).
+/// A slave's deposit pays its master the same way (`0x00522D71..0x00522E36`). The unloader's
 /// `Weeder=` arm (`0x0073E474`) is not ported; no retail unit sets it.
 ///
 /// In a game read the Ares way (`RuleSet::ares_form`) both payments are

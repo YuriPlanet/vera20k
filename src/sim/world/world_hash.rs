@@ -1099,12 +1099,12 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
         if house.ai_profile() != crate::rules::vera_ai::AiProfile::Original {
             b"house-vera-ai-v1".hash(hasher);
         }
-        // Include the controller from launch, so a pre-commander replay
-        // with Brutal VERA seats is caught by the startup hash check.
+        // Include the controller from launch, so a pre-commander or pre-virtual-purifier
+        // replay with Brutal VERA seats is caught by the startup hash check.
         if let Some(commander) = house.vera_commander() {
             b"house-vera-commander-v1".hash(hasher);
             if house.commander_uses_player_rules(session.rule_policy()) {
-                b"vera-commander-player-rules-v1".hash(hasher);
+                b"vera-commander-player-rules-v2".hash(hasher);
             }
             commander.hash(hasher);
         }

@@ -236,8 +236,10 @@ impl RulePolicy {
         self.with_flag(Self::USES_AI_ECONOMY, enabled)
     }
 
-    /// New Brutal VERA games use the player's economy, combat and production
-    /// rules. Older saves and recorded launches retain their original rules.
+    /// New Brutal VERA games use the player's starting cash, sale refunds,
+    /// combat and production rules (with `[VeraAIBrain] VirtualPurifiers=`
+    /// on ore and gems deposits). Older saves and recorded launches retain
+    /// their original rules.
     pub const fn vera_commander_player_rules(self) -> bool {
         self.has_flag(Self::VERA_COMMANDER_PLAYER_RULES)
     }
