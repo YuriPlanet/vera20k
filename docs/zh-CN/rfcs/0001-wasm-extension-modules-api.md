@@ -1115,6 +1115,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | 229 | 7.10 客户端节点（0.0.25） | 229 `Backdrop` |
 | 230 | 7.1 对象（0.2.0） | 230 `ImageOverride` |
 | 231..234 | 0.3.0：7.2 可修饰、7.5 所属方、7.7 类型 | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
+| 240 | 0.5.0：7.8 全局引用（RFC 6j；235..239 见英文版） | 240 `SeatHouse` |
 
 `TargetArmor`（7.2，preview）没有 ID：0.1.0 未实现。
 
@@ -1386,9 +1387,12 @@ Ares 和 Phobos 的键尚未分类。
 | `IonStormActive` | bool | R | all | v1 |
 | `GameSpeed` | int | R | all | v1 |
 | `AutomationAllowed` | bool | R | all | v1 |
+| `SeatHouse` | 所属方引用 | R | sim | v1 |
 | 全局数值键 | 见 7.7 | R | all | later |
 
 `GameSpeed` 取值同游戏选项中的游戏速度档位；版本 1 中只读。
+
+`SeatHouse`（0.5.0）：对机器人模块来说是它操控的座位的所属方（[RFC 6j](0001-wasm-extension-modules.md#6j-机器人座位)），所属方被击败后也不变。mod 和地图的模块读到 0。
 
 ### 7.9 触发器、标签、小队和超级武器
 

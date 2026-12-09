@@ -99,7 +99,7 @@ Multi3=1
 
 ## 机器人座位 <a id="bot-seats"></a>
 
-电脑玩家可以由机器人模块而不是游戏自带的 AI 操控（[RFC 0001 第 6j 节](../en/rfcs/0001-wasm-extension-modules.md#6j-bot-seats)）。机器人是玩家设置文件夹下 Bots 文件夹（与 `Maps`、`Mods` 并列）中的 `.wasm` 文件。`[HouseBots] MultiN=` 为电脑玩家 `MultiN` 指定文件，`[HouseBotDigests] MultiN=` 给出该文件内容的 SHA-256，每个座位两者都要写。两个座位可以写同一个文件，各自运行一份独立的机器人。加上一名观战者，就能看两个机器人对战：
+电脑玩家可以由机器人模块而不是游戏自带的 AI 操控（[RFC 0001 第 6j 节](rfcs/0001-wasm-extension-modules.md#6j-机器人座位)）。机器人是玩家设置文件夹下 Bots 文件夹（与 `Maps`、`Mods` 并列）中的 `.wasm` 文件。`[HouseBots] MultiN=` 为电脑玩家 `MultiN` 指定文件，`[HouseBotDigests] MultiN=` 给出该文件内容的 SHA-256，每个座位两者都要写。两个座位可以写同一个文件，各自运行一份独立的机器人。加上一名观战者，就能看两个机器人对战：
 
 ```ini
 [Settings]
