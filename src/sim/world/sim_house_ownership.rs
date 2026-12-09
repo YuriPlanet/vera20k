@@ -79,10 +79,13 @@ impl Simulation {
 
 /// `HouseClass::IsControlledByHuman @ 0x0050B730` for `owner`'s house;
 /// false for an owner without one.
+#[inline]
 pub fn owner_is_human(session: &ScenarioSession, houses: &Houses, owner: InternedId) -> bool {
-    houses
-        .get(&owner)
-        .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()))
+    let policy = session.rule_policy();
+    houses.any_human_controlled(policy)
+        && houses
+            .get(&owner)
+            .is_some_and(|house| house.is_controlled_by_human(policy))
 }
 
 /// `BuildingClass::OnConstructionComplete`'s self-heal grant
@@ -151,7 +154,7 @@ pub(crate) fn remove_house_self_heal(
 /// written the new owner by then, which is why an earlier version that read
 /// the entity's current owner back never took the counters off the house
 /// that lost the building.
-pub(crate) fn remove_old_owner_self_heal(
+pub fn remove_old_owner_self_heal(
     entities: &EntityStore,
     interner: &StringInterner,
     houses: &mut Houses,
@@ -299,7 +302,7 @@ pub(crate) fn finish_house_removed_from_game(
 impl Simulation {
     /// Private retained House dirty bytes, shared by their represented native
     /// writers. An absent House cannot acquire derived state from a callback.
-    pub(crate) fn invalidate_house_power(
+    pub fn invalidate_house_power(
         houses: &Houses,
         power_states: &mut PowerStates,
         owner: InternedId,
@@ -617,7 +620,7 @@ impl Simulation {
 
 /// Original House502D30: first matching registration, not owner-name order.
 /// Country identity remains RuleSet-owned; duplicate-Country Houses are valid.
-pub(crate) fn house_by_country_index(
+pub fn house_by_country_index(
     interner: &StringInterner,
     houses: &Houses,
     country: crate::rules::ruleset::CountryIdx,
@@ -694,7 +697,7 @@ impl Simulation {
         );
     }
 
-    pub(crate) fn change_owner_with_rules(
+    pub fn change_owner_with_rules(
         &mut self,
         stable_id: u64,
         new_owner: InternedId,
@@ -710,7 +713,7 @@ impl Simulation {
     /// FreeUnit (`0x004720D5`), PsyDom's permanent capture, Ares'
     /// ApplyPermaMC and Dominator transfer. The transfer is the same; only
     /// the Wasm module `HouseTransferred` record says why (`value` 1).
-    pub(crate) fn change_owner_by_mind_control(
+    pub fn change_owner_by_mind_control(
         &mut self,
         stable_id: u64,
         new_owner: InternedId,

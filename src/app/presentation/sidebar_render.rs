@@ -558,7 +558,6 @@ fn refresh_projection(
     let (sim, rules) = (&runtime.simulation, &runtime.resources.rules);
     // Phobos adds a superweapon to the left sidebar first and skips its right
     // sidebar cameo (`SidebarClass_AddCameo` returns false once accepted).
-    #[cfg(feature = "phobos")]
     let sw_plan = crate::app::presentation::sw_sidebar::plan(
         platform,
         renderer,
@@ -570,7 +569,6 @@ fn refresh_projection(
         owner,
         &inputs.sw_views,
     );
-    #[cfg(feature = "phobos")]
     let right_sw_views: Vec<crate::sim::superweapon::SuperWeaponView> = {
         let left: std::collections::HashSet<&str> = sw_plan
             .1
@@ -584,8 +582,6 @@ fn refresh_projection(
             .cloned()
             .collect()
     };
-    #[cfg(not(feature = "phobos"))]
-    let right_sw_views = inputs.sw_views.clone();
     let cameos = match_state
         .match_presentation
         .sidebar_projection
@@ -819,7 +815,6 @@ fn refresh_projection(
         }
         projection.replace_built_view(view, view_inputs);
     }
-    #[cfg(feature = "phobos")]
     {
         let sw = &mut match_state.match_presentation.sw_sidebar;
         sw.layout = sw_plan.0;

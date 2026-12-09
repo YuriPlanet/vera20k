@@ -31,7 +31,8 @@ use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLat
 /// are detected instead of aliasing a reused slot. Saves and network commands
 /// always use `u64` stable IDs; `EntitySlot` is strictly transient in-memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct EntitySlot {
+#[doc(hidden)]
+pub struct EntitySlot {
     index: u32,
     generation: NonZeroU32,
 }
@@ -276,7 +277,7 @@ impl HotRow {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn clear_move_sound_for_test(&mut self) {
+    pub fn clear_move_sound_for_test(&mut self) {
         self.move_sound = MoveSoundState::default();
     }
 }

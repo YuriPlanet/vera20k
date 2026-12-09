@@ -54,4 +54,5 @@ pub(crate) use crate::sim::behavior::engagement;
 /// asks L2 to attach an object, and L2 holds the table and steps the routine.
 /// Naming the routines from L3 directly would point the dependency arrow
 /// backwards, which `architecture_guards.rs` fails on.
-pub use crate::sim::behavior::managed::{MicroKind, MicroParams};
+pub use crate::sim::behavior::managed::{FallbackReason, MicroKind, MicroParams};
+pub use crate::sim::behavior::view::within_native_close_enough;

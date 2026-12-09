@@ -373,6 +373,164 @@ export function rankBadgeThresholdLabel(badge: RankBadgeInfo, lang: UiLang): str
   return `OS ${badge.minOs}+`;
 }
 
+export interface LauncherRankTier {
+  /** 0-based position in the streamlined 6-tier launcher ladder (`0..5`). */
+  tier: 0 | 1 | 2 | 3 | 4 | 5;
+  /** Canonical VERA Online / gamemd badge id (`0, 2, 3, 5, 7, 8`). */
+  badgeId: RankBadgeId;
+  /** Evenly spaced OS threshold across 18..46 (`null, 18, 25, 32, 39, 46`). */
+  minOs: number | null;
+  /** Canonical badge metadata (names, icon, accent, family). */
+  badge: RankBadgeInfo;
+}
+
+/**
+ * Streamlined 6-tier launcher rank ladder:
+ * Private (<18), Sergeant (18+), Lieutenant (25+), Colonel (32+),
+ * General (39+), Five-Star General (46+).
+ * Keeps underlying VERA Online `0..9` protocol indices compatible by mapping
+ * server badges and OS onto these 6 visible profile tiers.
+ */
+export const LAUNCHER_RANK_TIERS: readonly LauncherRankTier[] = [
+  { tier: 0, badgeId: 0, minOs: null, badge: RANK_BADGES[0] },
+  { tier: 1, badgeId: 2, minOs: 18, badge: RANK_BADGES[2] },
+  { tier: 2, badgeId: 3, minOs: 25, badge: RANK_BADGES[3] },
+  { tier: 3, badgeId: 5, minOs: 32, badge: RANK_BADGES[5] },
+  { tier: 4, badgeId: 7, minOs: 39, badge: RANK_BADGES[7] },
+  { tier: 5, badgeId: 8, minOs: 46, badge: RANK_BADGES[8] },
+];
+
+const PROTOCOL_TO_LAUNCHER_TIER: readonly (0 | 1 | 2 | 3 | 4 | 5)[] = [
+  0, // 0 Private -> Private
+  1, // 1 Corporal -> Sergeant
+  1, // 2 Sergeant -> Sergeant
+  2, // 3 Lieutenant -> Lieutenant
+  2, // 4 Major -> Lieutenant
+  3, // 5 Colonel -> Colonel
+  3, // 6 Brigadier General -> Colonel
+  4, // 7 General -> General
+  5, // 8 Five-Star General -> Five-Star General
+  5, // 9 Commander in Chief -> Five-Star General
+];
+
+export function launcherTierFromOs(os: number | null | undefined): LauncherRankTier {
+  if (typeof os !== 'number' || !Number.isFinite(os) || os < 18) {
+    return LAUNCHER_RANK_TIERS[0];
+  }
+  for (let i = LAUNCHER_RANK_TIERS.length - 1; i >= 1; i--) {
+    const minOs = LAUNCHER_RANK_TIERS[i].minOs;
+    if (minOs != null && os >= minOs) {
+      return LAUNCHER_RANK_TIERS[i];
+    }
+  }
+  return LAUNCHER_RANK_TIERS[0];
+}
+
+export function launcherTierFromBadge(
+  input: LauncherRankTier | RankBadgeInfo | string | number | null | undefined
+): LauncherRankTier {
+  if (input && typeof input === 'object' && 'tier' in input && 'badgeId' in input) {
+    return LAUNCHER_RANK_TIERS[Math.min(5, Math.max(0, Math.floor(input.tier)))];
+  }
+  const canonical = resolveRankBadge(input as RankBadgeInfo | string | number | null | undefined);
+  return LAUNCHER_RANK_TIERS[PROTOCOL_TO_LAUNCHER_TIER[canonical.index]];
+}
+
+export function launcherTierThresholdLabel(tier: LauncherRankTier): string {
+  return tier.minOs == null ? 'OS < 18' : `OS ${tier.minOs}+`;
+}
+
+export interface LauncherRankProgressInfo {
+  current: LauncherRankTier;
+  next: LauncherRankTier | null;
+  progressPct: number;
+  osNeeded: number | null;
+  isTopRank: boolean;
+  summaryEn: string;
+  summaryZh: string;
+  summaryDe: string;
+  summaryTh: string;
+  summaryVi: string;
+}
+
+export function computeLauncherRankProgress(
+  os: number | null | undefined,
+  tierInput?: LauncherRankTier | RankBadgeInfo | string | number | null
+): LauncherRankProgressInfo {
+  const hasOs = typeof os === 'number' && Number.isFinite(os);
+  const effectiveOs = hasOs ? Math.max(0, os) : null;
+  const current =
+    effectiveOs != null
+      ? launcherTierFromOs(effectiveOs)
+      : tierInput != null
+        ? launcherTierFromBadge(tierInput)
+        : LAUNCHER_RANK_TIERS[0];
+
+  if (current.tier >= LAUNCHER_RANK_TIERS.length - 1) {
+    return {
+      current,
+      next: null,
+      progressPct: 100,
+      osNeeded: 0,
+      isTopRank: true,
+      summaryEn: `Peak VERA20k Rank · ${current.badge.nameEn} (OS 46+)`,
+      summaryZh: `VERA20k 最高军衔 · ${current.badge.nameZh}（OS 46+）`,
+      summaryDe: `Höchster VERA20k-Rang · ${current.badge.nameDe} (OS 46+)`,
+      summaryTh: `ยศสูงสุดของ VERA20k · ${current.badge.nameTh} (OS 46+)`,
+      summaryVi: `Cấp hiệu VERA20k cao nhất · ${current.badge.nameVi} (OS 46+)`,
+    };
+  }
+
+  const next = LAUNCHER_RANK_TIERS[current.tier + 1];
+  const floorOs = current.minOs ?? 0;
+  const targetOs = next.minOs ?? 18;
+  const span = Math.max(1, targetOs - floorOs);
+  if (effectiveOs == null) {
+    return {
+      current,
+      next,
+      progressPct: 0,
+      osNeeded: null,
+      isTopRank: false,
+      summaryEn: `Play ranked matches to reach OS ${targetOs} (${next.badge.nameEn})`,
+      summaryZh: `参加排位赛并达到 OS ${targetOs} 即可晋升${next.badge.nameZh}`,
+      summaryDe: `Spiele Ranglistenspiele bis OS ${targetOs} für ${next.badge.nameDe}`,
+      summaryTh: `เล่นแมตช์จัดอันดับให้ถึง OS ${targetOs} (${next.badge.nameTh})`,
+      summaryVi: `Đấu xếp hạng đạt OS ${targetOs} để lên ${next.badge.nameVi}`,
+    };
+  }
+
+  const osNeeded = Math.max(0, targetOs - effectiveOs);
+  const progressPct = Math.min(100, Math.max(0, Math.round(((effectiveOs - floorOs) / span) * 100)));
+  return {
+    current,
+    next,
+    progressPct,
+    osNeeded,
+    isTopRank: false,
+    summaryEn:
+      osNeeded > 0
+        ? `+${osNeeded.toFixed(1)} OS to ${next.badge.nameEn} (OS ${targetOs})`
+        : `Ready for ${next.badge.nameEn} (OS ${targetOs}+)`,
+    summaryZh:
+      osNeeded > 0
+        ? `距 ${next.badge.nameZh}（OS ${targetOs}）还差 +${osNeeded.toFixed(1)} OS`
+        : `已达到 ${next.badge.nameZh}（OS ${targetOs}+）晋升线`,
+    summaryDe:
+      osNeeded > 0
+        ? `+${osNeeded.toFixed(1)} OS bis ${next.badge.nameDe} (OS ${targetOs})`
+        : `Bereit für ${next.badge.nameDe} (OS ${targetOs}+)`,
+    summaryTh:
+      osNeeded > 0
+        ? `อีก +${osNeeded.toFixed(1)} OS เพื่อเลื่อนเป็น${next.badge.nameTh} (OS ${targetOs})`
+        : `พร้อมเลื่อนเป็น${next.badge.nameTh} (OS ${targetOs}+)`,
+    summaryVi:
+      osNeeded > 0
+        ? `Cần +${osNeeded.toFixed(1)} OS để lên ${next.badge.nameVi} (OS ${targetOs})`
+        : `Đủ điều kiện lên ${next.badge.nameVi} (OS ${targetOs}+)`,
+  };
+}
+
 export interface RankProgressInfo {
   current: RankBadgeInfo;
   next: RankBadgeInfo | null;

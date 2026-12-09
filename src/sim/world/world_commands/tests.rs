@@ -211,12 +211,15 @@ fn stop_admits_a_live_actor_at_zero_strength() {
         "HARV",
         &rules,
     );
+    sim.substrate.install_miner_record(
+        42,
+        crate::sim::miner::Miner::new(
+            crate::sim::miner::MinerKind::War,
+            &crate::sim::miner::MinerConfig::default(),
+            40,
+        ),
+    );
     let miner = sim.substrate.entities.get_mut(42).unwrap();
-    miner.install_miner(Box::new(crate::sim::miner::Miner::new(
-        crate::sim::miner::MinerKind::War,
-        &crate::sim::miner::MinerConfig::default(),
-        40,
-    )));
     miner.health = crate::sim::combat::Health::new(0);
     sim.substrate
         .mission_assign_exact(42, MissionId::from_known(MissionType::Harvest), 0)

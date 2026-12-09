@@ -1177,14 +1177,13 @@ fn dispatch_retail_hotkey(
             &mut sounds,
             settings,
         ),
-        #[cfg(feature = "phobos")]
         HotkeyCommand::FireTacticalSw(index) => {
             if crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
                 &match_state.sim_runtime,
             )
-            .is_some_and(|rules| rules.sw_sidebar.keys_enabled)
+            .is_some_and(|rules| rules.phobos() && rules.sw_sidebar.keys_enabled)
                 && let Some(entry) = crate::app::presentation::sw_sidebar::positional_entry(
                     &match_state.match_presentation,
                     index,
@@ -1219,14 +1218,13 @@ fn dispatch_retail_hotkey(
                 );
             }
         }
-        #[cfg(feature = "phobos")]
         HotkeyCommand::ToggleSwSidebar => {
             if crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
                 &match_state.sim_runtime,
             )
-            .is_some_and(|rules| rules.sw_sidebar.toggle_key_enabled)
+            .is_some_and(|rules| rules.phobos() && rules.sw_sidebar.toggle_key_enabled)
                 && crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation)
             {
                 play_ui_sounds(

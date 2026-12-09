@@ -723,21 +723,21 @@ mod tests {
         let wall = 2;
         let mut grid = OverlayGrid::new(4, 4);
         grid.place_owned_wall(2, 1, wall, 0, house);
-        sim.overlay_grid = Some(grid);
+        *sim.overlay_grid_mut_for_test() = Some(grid);
         let obs = Observation::new(&sim, house);
         assert_eq!(obs.wall_owner_at(2, 1), Some(house));
         assert_eq!(obs.wall_owner_at(0, 0), None, "an empty cell");
 
         // A sale clears the overlay and leaves the owner behind for the grid's
         // retained neighbour counts.
-        sim.overlay_grid
+        sim.overlay_grid_mut_for_test()
             .as_mut()
             .unwrap()
             .cell_mut_for_test(2, 1)
             .overlay_id = None;
         let obs = Observation::new(&sim, house);
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(2, 1).wall_owner,
+            sim.overlay_grid().unwrap().cell(2, 1).wall_owner,
             Some(house),
             "the grid keeps the last owner of a sold wall"
         );

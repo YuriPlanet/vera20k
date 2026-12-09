@@ -2372,7 +2372,7 @@ impl Simulation {
     /// are: each group is the player commands its house's player would send,
     /// spread as a player's group order is and executed by the same receiver.
     /// Returns whether one spawned an object.
-    pub(crate) fn apply_house_order_groups(
+    pub fn apply_house_order_groups(
         &mut self,
         groups: Vec<Vec<CommandEnvelope>>,
         rules: &RuleSet,
@@ -2430,11 +2430,7 @@ impl Simulation {
         if self.ext_modules.is_empty() {
             return false;
         }
-        let groups = crate::sim::ext_modules::take_due_orders(
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.houses,
-            &mut self.ext_modules,
+        let groups = self.take_due_ext_module_orders(
             self.session.binary_frame(),
             self.session.tick(),
             rules,

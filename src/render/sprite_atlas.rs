@@ -1411,6 +1411,7 @@ impl SpriteAtlas {
     fn covers_world(
         &self,
         entities: &crate::sim::entity_store::EntityStore,
+        has_miners: bool,
         house_colors: &HouseColorMap,
         extra_building_types: &[&str],
         anim_remaps: &HashSet<AnimRemapKey>,
@@ -1419,7 +1420,7 @@ impl SpriteAtlas {
         object_pairs(entities, house_colors, extra_building_types, interner)
             .all(|(type_id, color)| self.covers_object(type_id, color))
             && anim_remaps.is_subset(&self.covered_anim_remaps)
-            && self.covers_harvest_overlay(entities.values())
+            && self.covers_harvest_overlay(has_miners)
     }
 
     fn covers_object(&self, type_id: &str, color: HouseColorIndex) -> bool {
@@ -1429,11 +1430,8 @@ impl SpriteAtlas {
     }
 
     /// The harvest overlay is loaded, or none of `objects` harvests.
-    fn covers_harvest_overlay<'a>(
-        &self,
-        mut objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity>,
-    ) -> bool {
-        self.harvest_overlay_loaded || !objects.any(|entity| entity.miner().is_some())
+    fn covers_harvest_overlay(&self, has_miners: bool) -> bool {
+        self.harvest_overlay_loaded || !has_miners
     }
 
     /// Admit one logical key only after its physical rectangle was uploaded.
@@ -1688,6 +1686,7 @@ fn sprite_atlas_load_error(failure: String) -> anyhow::Error {
 pub fn atlas_covers_world(
     atlas: Option<&SpriteAtlas>,
     entities: &crate::sim::entity_store::EntityStore,
+    has_miners: bool,
     house_colors: &HouseColorMap,
     extra_building_types: &[&str],
     anim_remaps: &HashSet<AnimRemapKey>,
@@ -1696,6 +1695,7 @@ pub fn atlas_covers_world(
     match atlas {
         Some(atlas) => atlas.covers_world(
             entities,
+            has_miners,
             house_colors,
             extra_building_types,
             anim_remaps,
@@ -2030,6 +2030,7 @@ fn fogged_shadow_key(body: &ShpSpriteKey, count: u16) -> Option<ShpSpriteKey> {
 pub fn atlas_covers_changes<'a>(
     atlas: Option<&SpriteAtlas>,
     objects: &[&crate::sim::game_entity::GameEntity],
+    has_miners: bool,
     anims: &[&crate::sim::anim_class::AnimObject],
     records: impl Iterator<Item = &'a crate::sim::vision::FoggedObjectFootprintRecord>,
     interner: &crate::sim::intern::StringInterner,
@@ -2044,7 +2045,7 @@ pub fn atlas_covers_changes<'a>(
     match atlas {
         Some(atlas) => {
             pairs.all(|(type_id, color)| atlas.covers_object(type_id, color))
-                && atlas.covers_harvest_overlay(objects.iter().copied())
+                && atlas.covers_harvest_overlay(has_miners)
                 && remaps.all(|key| atlas.covered_anim_remaps.contains(&key))
                 && atlas_covers_sprite_keys(Some(atlas), &frozen, rules)
         }
@@ -3117,6 +3118,7 @@ pub fn build_sprite_atlas(
     queue: &wgpu::Queue,
     batch: &BatchRenderer,
     entities: &crate::sim::entity_store::EntityStore,
+    has_miners: bool,
     asset_manager: &AssetManager,
     palette: &Palette,
     theater_ext: &str,
@@ -3135,6 +3137,7 @@ pub fn build_sprite_atlas(
     let prepared = prepare_sprite_atlas(
         device.limits().max_texture_dimension_2d,
         entities,
+        has_miners,
         asset_manager,
         palette,
         theater_ext,

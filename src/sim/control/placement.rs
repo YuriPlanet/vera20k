@@ -23,8 +23,13 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_site::{SiteKey, find_base_building_site};
 use crate::sim::behavior::view::cell_distance;
 use crate::sim::control::observation::{Observation,ObservedStrike};
-use crate::sim::strategy::assist::trace_enabled;
 use crate::sim::intern::InternedId;
+
+// The placement trace is a process-local diagnostic switch. L2 must not reach
+// into L3 for it, so read the same variable directly here.
+fn trace_enabled(name: &str) -> bool {
+    std::env::var(name).is_ok()
+}
 
 /// How far from an anchor the fallback sweep looks, in cells. A power plant is
 /// 2x2 and a new foundation must touch an existing `BaseNormal=` one within its

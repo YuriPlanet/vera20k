@@ -32,9 +32,11 @@ impl GameEntity {
     /// Miner's hold, or, without one, the SlaveLink's. Native keeps one
     /// Storage per Techno, which both the Harvest missions fill (Unit and
     /// Infantry `Mission_Harvest`) and the pips read.
-    pub fn storage_bales(&self) -> &[crate::sim::miner::CargoBale] {
-        self.miner()
-            .map_or_else(|| self.seldom.slave.cargo(), |miner| miner.cargo())
+    pub fn storage_bales<'a>(
+        &'a self,
+        miner: Option<&'a crate::sim::miner::Miner>,
+    ) -> &'a [crate::sim::miner::CargoBale] {
+        miner.map_or_else(|| self.seldom.slave.cargo(), |miner| miner.cargo())
     }
 
     /// Base GetPipFillLevel708C30, virtual+2B8. This reads the existing
@@ -49,6 +51,7 @@ impl GameEntity {
     /// `MindControl.IgnoreSize=` is false. `None` reads the node count.
     pub fn techno_pip_fill_level(
         &self,
+        miner: Option<&crate::sim::miner::Miner>,
         object: &ObjectType,
         rules: &RuleSet,
         controlled_count: Option<i32>,
@@ -83,7 +86,7 @@ impl GameEntity {
                 // reads and fills the SlaveLink one. Its pips show full and it
                 // still digs up to Storage more levels, where native sees the
                 // load at 1.0 and goes to Guard. Retail has no such infantry.
-                (self.storage_bales().len() as i32, object.storage)
+                (self.storage_bales(miner).len() as i32, object.storage)
             }
             PipScale::None | PipScale::Power => return 0,
         };

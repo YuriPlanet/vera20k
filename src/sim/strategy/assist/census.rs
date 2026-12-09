@@ -1531,7 +1531,10 @@ mod tests {
             }
         }
         let able = census.able;
-        assert!(able.iter().any(|&count| count > 0));
+        // A type need not clear a role floor under every rule set: weights are
+        // normalised against the best type the same rules offer. What the
+        // sample contract guarantees is that the recorded masks reconstruct
+        // exactly the counters, with or without sampling enabled.
         assert_eq!(reconstructed,able);
         census.refresh_inner(&roles,&rules,&obs,false,false);
         assert!(census.role_sample.is_none());

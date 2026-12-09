@@ -243,6 +243,9 @@ pub struct WarheadType {
     ///
     /// [`resolve_installed_kind`]: crate::rules::locomotor_type::resolve_installed_kind
     pub locomotor: crate::rules::locomotor_type::LocomotorKind,
+    /// Whether a Phobos semantic alias selected [`Self::locomotor`]. The
+    /// `RuleSet` clears it to the constructor seed when Phobos is off.
+    pub locomotor_alias: bool,
     /// Terror drone / attack dog / squid attach. `WarheadTypeClass+0x159`
     /// (ReadINI `0x0075D84E`, key string `0x0081717C`), tested by the
     /// detonation chain at `BulletClass::DetonateAtCoord @ 0x004693d3`.
@@ -377,8 +380,8 @@ pub struct WarheadType {
     /// `MapClass_DamageArea_AirDamageSelfFix @ 0x00489416` applies the same
     /// rule to the airborne phase. `None` falls back to
     /// [`crate::rules::ruleset::RuleSet::allow_damage_on_self_for`]'s
-    /// `[General] AllowDamageOnSelf` value.
-    #[cfg(feature = "phobos")]
+    /// `[General] AllowDamageOnSelf` value. The key is read in every build
+    /// and only applied while the Phobos switch is on.
     allow_damage_on_self: Option<bool>,
     /// Phobos `WarheadTypeExt::DecloakDamagedTargets` (`Nullable<bool>`): a
     /// surviving object this warhead damages calls native
@@ -566,6 +569,7 @@ impl WarheadType {
 
     /// A warhead read the Ares way holds the retained Ares verses; a stock
     /// read leaves them `None` and uses the original WH+A0 array.
+    #[inline]
     pub fn interaction(&self, armor: ArmorId) -> ArmorInteraction {
         match &self.ares_verses {
             Some(verses) => verses.interaction(armor),
@@ -579,6 +583,7 @@ impl WarheadType {
     /// installed Ares75DDCC hook skips its native derivation and clears it;
     /// effective extension entries must never reintroduce that shortcut, so
     /// a warhead read the Ares way (it holds Ares verses) never uses it.
+    #[inline]
     pub fn uses_medium_wood_target_mask(&self) -> bool {
         self.ares_verses.is_none() && self.verses_f64[4] == 0.0 && self.verses_f64[6] == 0.0
     }
@@ -593,7 +598,6 @@ impl WarheadType {
 
     /// Phobos `AllowDamageOnSelf`: `Some` is the authored per-warhead value;
     /// `None` falls back to the `[General]` global.
-    #[cfg(feature = "phobos")]
     pub fn allow_damage_on_self(&self) -> Option<bool> {
         self.allow_damage_on_self
     }
@@ -606,6 +610,10 @@ impl WarheadType {
 
     /// Parse a WarheadType from a rules.ini section.
     pub fn from_ini_section(id: &str, section: &IniSection) -> Self {
+        let (locomotor, locomotor_alias) =
+            crate::rules::locomotor_type::resolve_installed_kind_with_alias(
+                section.read_name("Locomotor", 0x80),
+            );
         let verses_f64 = read_verses(section, [1.0; 11]);
 
         // Float fields (`FSTP dword` at `0x0075D3E6`, `0x0075D424`, `0x0075D477`).
@@ -706,9 +714,8 @@ impl WarheadType {
             wall_absolute_destroyer: section.read_bool("WallAbsoluteDestroyer", false),
             temporal: section.read_bool("Temporal", false),
             is_locomotor: section.read_bool("IsLocomotor", false),
-            locomotor: crate::rules::locomotor_type::resolve_installed_kind(
-                section.read_name("Locomotor", 0x80),
-            ),
+            locomotor,
+            locomotor_alias,
             parasite: section.read_bool("Parasite", false),
             psychedelic: section.read_bool("Psychedelic", false),
             ivan_bomb: section.read_bool("IvanBomb", false),
@@ -741,8 +748,9 @@ impl WarheadType {
             show_me_the_money: crate::rules::kratos_switch::kratos_read(|| {
                 section.read_int("ShowMeTheMoney", 0)
             }),
-            #[cfg(feature = "phobos")]
-            allow_damage_on_self: section.read_phobos_nullable_bool("AllowDamageOnSelf", None),
+            allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("AllowDamageOnSelf", None)
+            }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("DecloakDamagedTargets", None)
             }),
@@ -947,6 +955,67 @@ mod tests {
         assert!(
             rules.warhead("SPIKE").is_some(),
             "the AttachEffect catalog keeps the warhead it alone names"
+        );
+    }
+
+    /// Phobos `AllowDamageOnSelf` is read in every build: the key opens the
+    /// Phobos switch, the global falls back to the warhead, and the master
+    /// switch still wins over both.
+    #[test]
+    fn allow_damage_on_self_reads_through_phobos_switch() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("self-damage fixture")
+        }
+
+        let stock = rules("FixtureOnly=1", "");
+        assert!(!stock.phobos());
+        assert!(!stock.allow_damage_on_self_for(stock.warhead("W").unwrap()));
+
+        let mut global = rules("AllowDamageOnSelf=yes", "");
+        assert!(global.phobos(), "the global key opens the switch");
+        assert!(global.allow_damage_on_self_for(global.warhead("W").unwrap()));
+
+        let mut global_off = rules("AllowDamageOnSelf=no", "");
+        assert!(global_off.phobos());
+        // `source_ini_hash` already distinguishes the two fixtures by their
+        // text. Equalize it so this assertion covers the feature's own digest
+        // entries, not just the source-file hash.
+        global.source_ini_hash = 0;
+        global_off.source_ini_hash = 0;
+        assert_ne!(
+            global.simulation_config_hash(),
+            global_off.simulation_config_hash(),
+            "the global value is part of the rules digest"
+        );
+
+        let warhead = rules("FixtureOnly=1", "AllowDamageOnSelf=yes");
+        assert!(warhead.phobos(), "the warhead key opens the switch");
+        assert!(warhead.allow_damage_on_self_for(warhead.warhead("W").unwrap()));
+
+        let mut override_no = rules("AllowDamageOnSelf=yes", "AllowDamageOnSelf=no");
+        assert!(override_no.phobos());
+        assert!(
+            !override_no.allow_damage_on_self_for(override_no.warhead("W").unwrap()),
+            "the warhead's no overrides the global yes"
+        );
+        override_no.source_ini_hash = 0;
+        assert_ne!(
+            global.simulation_config_hash(),
+            override_no.simulation_config_hash(),
+            "a per-warhead override is part of the rules digest"
+        );
+
+        let master_off = rules("Phobos=no\nAllowDamageOnSelf=yes", "AllowDamageOnSelf=yes");
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+        assert!(
+            !master_off.allow_damage_on_self_for(master_off.warhead("W").unwrap()),
+            "the master switch overrides the self-damage keys"
         );
     }
 

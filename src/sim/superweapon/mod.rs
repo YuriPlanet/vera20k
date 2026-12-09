@@ -13,7 +13,7 @@
 pub(crate) mod ai_fire;
 pub mod cell_grid;
 pub mod chrono_screen;
-mod chronosphere;
+pub mod chronosphere;
 pub(crate) use chronosphere::AresChronoWarps;
 pub use chronosphere::CHRONO_WARP_SELECTION_INDEX;
 pub use chronosphere::ares_chrono_warp_for;
@@ -44,8 +44,6 @@ mod charge_drain_tests;
 #[cfg(all(test, tests_sim_superweapon))]
 mod charge_native_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod chronosphere_lunar_retail_tests;
-#[cfg(any(test, feature = "test-support"))]
 pub mod chronosphere_tests;
 pub(crate) mod drop_pod;
 #[cfg(all(test, tests_sim_superweapon))]
@@ -70,7 +68,7 @@ pub mod lightning_storm;
 #[cfg(all(test, any(tests_sim_superweapon, tests_sim_trigger)))]
 pub(crate) mod lightning_storm_tests;
 mod money;
-pub(crate) mod nuke;
+pub mod nuke;
 #[cfg(all(test, tests_sim_superweapon))]
 mod nuke_tests;
 pub mod paradrop;
@@ -144,8 +142,8 @@ use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits,
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
 pub(crate) use targeting::ares_house_relation;
-#[cfg(test)]
-pub(crate) use targeting::super_weapon_target_check;
+#[cfg(any(test, feature = "test-support"))]
+pub use targeting::super_weapon_target_check;
 pub(crate) use two_stage::validate_paid_super_weapon_selections;
 pub(crate) use two_stage::validate_paid_super_weapon_selections_for_load;
 
@@ -425,12 +423,12 @@ pub(crate) type HouseSuperWeapons = std::collections::BTreeMap<InternedId, Super
 /// operations.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub(crate) struct SuperWeapons {
+pub struct SuperWeapons {
     by_house: std::collections::BTreeMap<InternedId, HouseSuperWeapons>,
 }
 
 impl SuperWeapons {
-    pub(crate) fn get(&self, house: &InternedId) -> Option<&HouseSuperWeapons> {
+    pub fn get(&self, house: &InternedId) -> Option<&HouseSuperWeapons> {
         self.by_house.get(house)
     }
 
@@ -494,7 +492,8 @@ impl SuperWeapons {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn map_mut_for_test(
+    #[doc(hidden)]
+    pub fn map_mut_for_test(
         &mut self,
     ) -> &mut std::collections::BTreeMap<InternedId, HouseSuperWeapons> {
         &mut self.by_house
@@ -787,7 +786,7 @@ impl SuperWeaponInstance {
 
     /// `SuperClass::GetRechargeTime @ 0x006CC260`: the Super's own charge
     /// time (`+0x24`) unless it is -1, else its type's `RechargeTime=`.
-    pub(crate) fn recharge_time(&self, sw: &SuperWeaponType) -> i32 {
+    pub fn recharge_time(&self, sw: &SuperWeaponType) -> i32 {
         if self.custom_recharge_time == -1 {
             sw.recharge_time_frames
         } else {
@@ -1048,7 +1047,7 @@ impl SuperWeaponInstance {
     }
 
     /// `SuperClass+0x62`, the Chronosphere's source cell.
-    pub(crate) fn chrono_cell(&self) -> (u16, u16) {
+    pub fn chrono_cell(&self) -> (u16, u16) {
         self.chrono_cell
     }
 
@@ -1907,6 +1906,7 @@ pub fn superweapon_views_for_owner(
     };
     let current_frame = sim.session.binary_frame() as i32;
     let ares = rules.ares_form();
+    let extension = ares || rules.phobos();
     let mut views = Vec::new();
     for inst in weapons.values() {
         if !inst.is_active {
@@ -1930,11 +1930,12 @@ pub fn superweapon_views_for_owner(
             inst.can_fire(sw_type)
         };
         // The wallet, the target constraints and the select hook's refusal
-        // are Ares': without it a cameo is never darkened or refused for
-        // them.
+        // belong to the extension that reads them: Ares, or Phobos's own
+        // copies when Ares is absent. Without either a cameo is never
+        // darkened or refused for them.
         let can_afford =
-            !ares || money::can_afford(&sim.houses, *owner, financial_type(rules, sw_type));
-        let constraints_blocked = ares
+            !extension || money::can_afford(&sim.houses, *owner, financial_type(rules, sw_type));
+        let constraints_blocked = extension
             && rules
                 .super_weapon_metadata(type_id_str)
                 .is_some_and(|metadata| {
@@ -2385,7 +2386,7 @@ fn owned_building_present(
 /// and Phobos closes with `SW.AuxTechnos`/`SW.NegTechnos`. Presence is owned,
 /// present or limboed, not power. A game Ares doesn't play in keeps the stock
 /// Aux-only gate in its place.
-pub(crate) fn super_weapon_available(
+pub fn super_weapon_available(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -3510,7 +3511,7 @@ pub(crate) fn spy_grant_super(
 /// instance; it does not convert that instance's existing one-time flag.
 /// Native local Sidebar Add/Recalc is projected by the existing active views,
 /// not by StatusChanged (whose distinct hold/revoke consumer clears selection).
-pub(crate) fn trigger_grant_super(
+pub fn trigger_grant_super(
     interner: &StringInterner,
     session: &ScenarioSession,
     substrate: &mut ObjectSubstrate,

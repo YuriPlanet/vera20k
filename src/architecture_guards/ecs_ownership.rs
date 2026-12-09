@@ -10,7 +10,6 @@
 
 use super::{FieldDecl, owner_type_verdict, source_files, struct_definitions, world_fns};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// Hot per-frame component columns extracted from `GameEntity` into
 /// `EntityStore`'s dense SoA storage (`HotComponents`). Each has one
@@ -85,7 +84,7 @@ const COLD_FRAME_ORCHESTRATORS: &[(&str, &str)] = &[
 
 #[test]
 fn ecs_hot_component_columns_have_closed_ownership() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let files = source_files(&src_root);
 
     for (rel, struct_name) in [
@@ -138,7 +137,7 @@ fn ecs_hot_component_columns_have_closed_ownership() {
 
 #[test]
 fn ecs_parallel_phases_take_only_narrow_components() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let files = source_files(&src_root);
     for &rel in HOT_PARALLEL_ECS_MODULES {
         assert!(
@@ -180,7 +179,7 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
              their own owning modules",
         ),
     ];
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let files = source_files(&src_root);
     let mut structs: BTreeMap<String, Vec<Vec<FieldDecl>>> = BTreeMap::new();
     for file in files.iter().filter(|file| file.production.is_some()) {
@@ -229,7 +228,7 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
 
 #[test]
 fn cold_frame_orchestrators_stay_disjoint_from_hot_ecs_modules() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let files = source_files(&src_root);
     for &(rel, _) in COLD_FRAME_ORCHESTRATORS {
         assert!(

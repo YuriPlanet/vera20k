@@ -68,6 +68,7 @@ fn original_binary32_node_costs() {
                 f32_hex(&input["edge_bits"]),
                 (x, y),
                 (goal_x, goal_y),
+                sqrt_approx_table_ref(),
             ),
             // The start node: g 0 and the heuristic alone.
             None => (0.0, heuristic((x, y), (goal_x, goal_y))),
@@ -306,7 +307,11 @@ fn native_null_candidates_never_reach_entry_or_create_routes() {
         let goal = (width - 1, 0);
         let cells = (0..width)
             .map(|x| {
-                let mut c = crate::sim::world::common_raw_test_terrain_cell(x, 0, 10, false);
+                let mut c = crate::map::resolved_terrain::ResolvedTerrainCell {
+                    level: 10,
+                    template_height: 10,
+                    ..crate::map::resolved_terrain::test_flat_cell(x, 0)
+                };
                 if tube && x == 0 {
                     c.tube_index = Some(TubeId(0));
                 }

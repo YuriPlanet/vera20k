@@ -76,32 +76,32 @@ use crate::sim::world::infantry_can_enter;
 use crate::sim::world::leave_dead_body;
 use crate::sim::world::object_ai_post_movement_promote_one;
 
-pub(crate) const DO_READY: i32 = 0;
-pub(crate) const DO_GUARD: i32 = 1;
+pub const DO_READY: i32 = 0;
+pub const DO_GUARD: i32 = 1;
 pub(crate) const DO_PRONE: i32 = 2;
-pub(crate) const DO_WALK: i32 = 3;
-pub(crate) const DO_DOWN: i32 = 5;
+pub const DO_WALK: i32 = 3;
+pub const DO_DOWN: i32 = 5;
 pub(crate) const DO_CRAWL: i32 = 6;
 pub(crate) const DO_UP: i32 = 7;
-pub(crate) const DO_IDLE1: i32 = 9;
-pub(crate) const DO_IDLE2: i32 = 0x0A;
+pub const DO_IDLE1: i32 = 9;
+pub const DO_IDLE2: i32 = 0x0A;
 pub(crate) const DO_TREAD: i32 = 0x10;
 pub(crate) const DO_SWIM: i32 = 0x11;
 /// `InfantryClass::Do_Action @ 0x0051D6F0`: `DO_WALK` remaps to `DO_PANIC`
 /// once fear reaches this threshold.
 pub(crate) const PANIC_FEAR_THRESHOLD: u16 = 200;
-pub(crate) const DO_HOVER: i32 = 0x17;
-pub(crate) const DO_FLY: i32 = 0x18;
-pub(crate) const DO_FIRE_FLY: i32 = 0x1A;
-pub(crate) const DO_DEPLOY: i32 = 0x1B;
-pub(crate) const DO_DEPLOYED: i32 = 0x1C;
+pub const DO_HOVER: i32 = 0x17;
+pub const DO_FLY: i32 = 0x18;
+pub const DO_FIRE_FLY: i32 = 0x1A;
+pub const DO_DEPLOY: i32 = 0x1B;
+pub const DO_DEPLOYED: i32 = 0x1C;
 pub(crate) const DO_DEPLOYED_IDLE: i32 = 0x1E;
 pub(crate) const DO_UNDEPLOY: i32 = 0x1F;
 pub(crate) const DO_CHEER: i32 = 0x20;
 pub(crate) const DO_PARADROP: i32 = 0x21;
 pub(crate) const DO_AIR_DEATH_START: i32 = 0x22;
 pub(crate) const DO_AIR_DEATH_FALLING: i32 = 0x23;
-pub(crate) const DO_AIR_DEATH_FINISH: i32 = 0x24;
+pub const DO_AIR_DEATH_FINISH: i32 = 0x24;
 pub(crate) const DO_PANIC: i32 = 0x25;
 pub(crate) const DO_CARRY: i32 = 0x27;
 /// Firestorm 2.0's Struggle (its DoType 20), VERA's action record 42.
@@ -110,7 +110,7 @@ pub(crate) const DO_STRUGGLE: i32 = crate::rules::infantry_sequence::DO_STRUGGLE
 /// `InfantryClass::IsInDeathSequence @ 0x00522CB0`: Die1..5, WetDie1/2 and the
 /// three AirDeath actions. Assign_Target refuses such an infantryman as a
 /// target (`0x006FCF2D`), and its AI keeps Health 0 in them (`0x0051BC5E`).
-pub(crate) fn in_death_sequence(doing: i32) -> bool {
+pub fn in_death_sequence(doing: i32) -> bool {
     matches!(doing, 0x0B..=0x0F | 0x14 | 0x15 | 0x22..=0x24)
 }
 
@@ -253,7 +253,7 @@ pub(crate) fn infantry_cheer(
 /// force0/random-stage0. Do_Action owns admission and the retained clock.
 /// Unit/Aircraft inherit the empty Foot41C120 receiver. No idle-action
 /// timer rearm or VoiceComment selection belongs to this receiver.
-pub(crate) fn foot_play_idle_animation(
+pub fn foot_play_idle_animation(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
@@ -326,7 +326,7 @@ impl Simulation {
     /// arm calls it, whose frame the 2 MB Tag chain test bounds in
     /// unoptimized builds.
     #[inline(never)]
-    pub(crate) fn infantry_do_action(
+    pub fn infantry_do_action(
         &mut self,
         id: u64,
         requested: i32,
@@ -367,7 +367,7 @@ impl Simulation {
 /// `InfantryClass::Do_Action` 0x0051D6F0 for `requested` with the
 /// caller's `force` and a random-frame argument 0, as the class's own
 /// receivers request it. Answers whether the action was accepted.
-pub(crate) fn infantry_do_action(
+pub fn infantry_do_action(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,

@@ -40,7 +40,7 @@ impl ProductionState {
     }
 
     /// The live rules' one writer: the Wasm module host's `rules_set`.
-    pub(crate) fn live_rules_mut(&mut self) -> &mut crate::sim::production::LiveProductionRules {
+    pub fn live_rules_mut(&mut self) -> &mut crate::sim::production::LiveProductionRules {
         &mut self.live_rules
     }
 
@@ -115,7 +115,7 @@ impl ProductionState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn factories_mut(&mut self) -> &mut FactoryRegistry {
+    pub fn factories_mut(&mut self) -> &mut FactoryRegistry {
         self.factories_mut_for_test()
     }
 

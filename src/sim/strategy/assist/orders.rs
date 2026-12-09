@@ -4823,7 +4823,7 @@ pub(super) fn managed(
         // hold is what keeps the push from spending it again. On a depot the
         // same cell is the pad the bay is already servicing.
         if depot.is_none() && post.is_some_and(|at|
-            crate::sim::behavior::view::within_native_close_enough(
+            crate::sim::control::within_native_close_enough(
                 cell,at,rules.general.close_enough)) {
             brain
                 .tracked

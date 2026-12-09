@@ -1438,9 +1438,10 @@ pub struct GeneralRules {
     pub clear_held_scroll_keys_on_pause: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
-    /// match admits (`0x00732C61..0x00732C83`). Phobos disables the switch
-    /// without Ares (`BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`).
-    #[cfg(feature = "phobos")]
+    /// match admits (`0x00732C61..0x00732C83`). Read in every build as a Phobos
+    /// key; it acts only with Ares and Phobos running, because Phobos disables
+    /// the hook without Ares
+    /// (`BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`).
     pub building_type_selectable: bool,
     /// Phobos `[General] AIFireSale=` (default true): whether a computer
     /// house on its last legs (`0x004FD879..0x004FD904`, no live
@@ -1732,8 +1733,8 @@ pub struct GeneralRules {
     pub infantry_auto_deploy: bool,
     /// Phobos `[General] AllowDamageOnSelf` (`RulesExt`, default false): the
     /// fallback for a warhead's `Nullable<bool>` when the warhead section
-    /// leaves it unset.
-    #[cfg(feature = "phobos")]
+    /// leaves it unset. The key is read in every build through the Phobos
+    /// switch, so a game without Phobos ignores it.
     pub allow_damage_on_self: bool,
     /// Phobos `[General] DecloakDamagedTargets` (`RulesExt`, default true):
     /// the fallback for a warhead's `Nullable<bool>` when the warhead section
@@ -2366,7 +2367,6 @@ impl Default for GeneralRules {
             unselectable_spawned_aircraft: true,
             reset_scenario_screen_shake: true,
             clear_held_scroll_keys_on_pause: true,
-            #[cfg(feature = "phobos")]
             building_type_selectable: false,
             ai_fire_sale: true,
             ai_fire_sale_delay: 0,
@@ -2448,7 +2448,6 @@ impl Default for GeneralRules {
             ai_auto_deploy_frame_delay: Vec::new(),
             #[cfg(feature = "phobos")]
             infantry_auto_deploy: false,
-            #[cfg(feature = "phobos")]
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
             #[cfg(feature = "phobos")]
@@ -3506,9 +3505,9 @@ impl GeneralRules {
             unselectable_spawned_aircraft: general.read_bool("UnselectableSpawnedAircraft", true),
             reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
             clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),
-            #[cfg(feature = "phobos")]
-            building_type_selectable: crate::rules::ares_switch::ares_way()
-                && general.read_bool("BuildingTypeSelectable", false),
+            building_type_selectable: phobos_read(|| {
+                general.read_bool("BuildingTypeSelectable", false)
+            }),
             ai_fire_sale: phobos_read(|| general.read_bool("AIFireSale", true)),
             ai_fire_sale_delay: phobos_read(|| general.read_int("AIFireSaleDelay", 0)),
             ai_all_to_hunt: phobos_read(|| general.read_bool("AIAllToHunt", true)),
@@ -3633,8 +3632,9 @@ impl GeneralRules {
                 .unwrap_or_default(),
             #[cfg(feature = "phobos")]
             infantry_auto_deploy: general.read_bool("InfantryAutoDeploy", false),
-            #[cfg(feature = "phobos")]
-            allow_damage_on_self: general.read_bool("AllowDamageOnSelf", false),
+            allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("AllowDamageOnSelf", false)
+            }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
             }),

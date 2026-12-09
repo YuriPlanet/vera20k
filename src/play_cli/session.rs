@@ -37,17 +37,48 @@ pub struct SessionOptions {
     pub seed: u32,
     pub opponents: Vec<(LaunchCountry, AiDifficulty)>,
     pub max_ticks: Option<u64>,
+    /// The local player watches the computer houses play each other, as the
+    /// Skirmish page's Observer does: it needs two opponents or more.
+    pub spectate: bool,
+    /// Bot seats (RFC 0001 6j): (opponent index in `opponents`, a bot file
+    /// in the Bots folder, `bot_files::bots_dir`).
+    pub bots: Vec<(usize, String)>,
 }
 
 pub struct Session {
     runtime: SimRuntime,
     house: InternedId,
     max_ticks: Option<u64>,
+    spectate: bool,
 }
 
 impl Session {
     pub fn start(options: SessionOptions) -> Result<(Self, Event), String> {
-        let launch = headless_scenario::battle_session(&options.map, &options.opponents);
+        let mut launch = headless_scenario::battle_session(&options.map, &options.opponents);
+        if options.spectate {
+            if options.opponents.len() < 2 {
+                return Err("--spectate needs two opponents or more".into());
+            }
+            let local = &mut launch.humans[0];
+            local.set_observer(true);
+            local.slot.color_index = crate::rules::skirmish_colors::OBSERVER_PRIORITY;
+        }
+        let bots = options
+            .bots
+            .iter()
+            .map(|(opponent, file)| {
+                let seat = launch
+                    .opponents
+                    .get(*opponent)
+                    .ok_or_else(|| format!("--bot {}: no such opponent", opponent + 1))?;
+                Ok(crate::skirmish_launch::BotSeat {
+                    raw_slot_index: seat.raw_slot_index,
+                    file: file.clone(),
+                    sha256: crate::bot_files::digest_of(file)?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        launch.set_bot_seats(bots)?;
         let loaded = headless_scenario::load_session(
             &options.retail_dir,
             &options.map,
@@ -60,7 +91,8 @@ impl Session {
             .current_house()
             .filter(|id| sim.houses().contains_key(id))
             .ok_or("skirmish did not load a local house")?;
-        let session = Self::from_runtime(loaded.runtime, house, options.max_ticks);
+        let mut session = Self::from_runtime(loaded.runtime, house, options.max_ticks);
+        session.spectate = options.spectate;
         let ready = Event::Ready {
             schema: SCHEMA,
             map: options.map,
@@ -77,6 +109,7 @@ impl Session {
             runtime,
             house,
             max_ticks,
+            spectate: false,
         }
     }
 
@@ -212,7 +245,12 @@ impl Session {
                 };
             }
             if !frame.tick.frame_committed {
-                let reason = match self.sim().ready_outcome_for_owner(self.house) {
+                // A spectator's view holds the end of a match it took no
+                // side in, not a defeat of its own.
+                let outcome = (!self.spectate)
+                    .then(|| self.sim().ready_outcome_for_owner(self.house))
+                    .flatten();
+                let reason = match outcome {
                     Some(outcome) => match outcome.kind {
                         HouseOutcomeKind::Victory => FinishReason::Victory,
                         HouseOutcomeKind::Defeat => FinishReason::Defeat,

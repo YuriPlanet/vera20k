@@ -119,7 +119,7 @@ impl PassiveScan {
     }
 
     /// The frame of the last scan.
-    pub(crate) const fn last_scan_frame(self) -> u32 {
+    pub const fn last_scan_frame(self) -> u32 {
         self.last_scan_frame
     }
 
@@ -159,19 +159,19 @@ impl PassiveScan {
 
     /// Install a fixture's timer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_passive_scan_timer_for_test(&mut self, timer: MissionTimer) {
+    pub fn set_passive_scan_timer_for_test(&mut self, timer: MissionTimer) {
         self.timer = timer;
     }
 
     /// A fixture's handle on the timer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn timer_mut_for_test(&mut self) -> &mut MissionTimer {
+    pub fn timer_mut_for_test(&mut self) -> &mut MissionTimer {
         &mut self.timer
     }
 
     /// Install a fixture's last scan frame.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_last_target_scan_frame_for_test(&mut self, frame: u32) {
+    pub fn set_last_target_scan_frame_for_test(&mut self, frame: u32) {
         self.last_scan_frame = frame;
     }
 
@@ -331,7 +331,7 @@ pub(crate) fn scan(
 ///
 /// The block has no Health gate: an infantry corpse, still IsAlive, scans
 /// too.
-pub(super) fn passive_acquire_step(
+pub fn passive_acquire_step(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
@@ -1242,7 +1242,7 @@ pub fn selected_weapon_fire_error(
 /// type's armor (the test SelectWeapon itself makes, `0x006F36E3`,
 /// `0x006F3716`), and CanFireAt's InRange (`0x006F77B0`). Range is asked
 /// apart so that a transient answer (Rearm and the like) cannot hide it.
-pub(crate) fn engage_check(
+pub fn engage_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -1295,15 +1295,26 @@ pub(crate) fn engage_check(
         weapon,
         false,
     );
-    let armor = entities
-        .get(target)
-        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-        .map(|object| object.armor_id());
-    let no_damage = armor.is_some_and(|armor| {
-        let warhead = weapon_at_index(entities, interner, rules, id, weapon)
-            .and_then(|weapon| rules.weapon_warhead(weapon));
-        combat_weapon::verses_is_zero(warhead, armor)
+    let warhead_at_target = || {
+        weapon_at_index(entities, interner, rules, id, weapon)
+            .and_then(|weapon| rules.weapon_warhead(weapon))
+    };
+    let armor = entities.get(target).map(|entity| {
+        warhead_at_target().map_or_else(
+            || {
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .map_or(crate::rules::armor::ArmorId::NONE, |object| {
+                        object.armor_id()
+                    })
+            },
+            |warhead| {
+                crate::sim::shield::warhead_armor_for_target(interner, rules, entity, warhead)
+            },
+        )
     });
+    let no_damage =
+        armor.is_some_and(|armor| combat_weapon::verses_is_zero(warhead_at_target(), armor));
     (
         error,
         no_damage,
@@ -1334,7 +1345,7 @@ pub(crate) fn engage_check(
 /// `target` (its TarCom), for the slot SelectWeapon (vt+0x2E4) picks:
 /// CanFireAt's InRange (`0x006F77B0`), and whether GetFireError with
 /// range (vt+0x3C0) answers Ok.
-pub(crate) fn target_check(
+pub fn target_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,

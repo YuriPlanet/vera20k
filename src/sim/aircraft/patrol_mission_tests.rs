@@ -442,6 +442,7 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,

@@ -33,7 +33,7 @@ use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::prerequisite::{Prerequisite,PrerequisiteGroup as Group};
 use crate::rules::superweapon_type::SuperWeaponKind;
-use crate::sim::behavior::goal::Goal;
+use crate::sim::control::Goal;
 use crate::sim::control::brain::Outbox;
 use crate::sim::control::intent::Intent;
 use crate::sim::control::observation::Observation;

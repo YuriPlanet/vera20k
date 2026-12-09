@@ -17,7 +17,7 @@ pub(crate) mod ore_scan;
 mod refinery_dock;
 mod store;
 pub(crate) use refinery_dock::UnloadImage;
-pub(crate) use store::MinerStore;
+pub use store::MinerStore;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "outbound_drive_tests.rs"]
@@ -47,7 +47,7 @@ mod refinery_reach_tests;
 #[path = "store_tests.rs"]
 mod store_tests;
 
-pub(crate) use self::harvest_mission::mission_harvest;
+pub use self::harvest_mission::mission_harvest;
 pub(crate) use self::miner_system::extract_bale;
 pub(crate) use self::refinery_dock::{
     clear_unload_anim_for_destination, clear_unload_latch, drain_first_slot, mission_unload,
@@ -219,14 +219,14 @@ impl Default for MinerConfig {
     }
 }
 
-/// A harvester's hold and latches. [`MinerStore`] owns the records; the
-/// entity's box is its derived read/save cache.
+/// A harvester's hold and latches. [`MinerStore`] owns every record; the
+/// entity carries no copy.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Miner {
     kind: MinerKind,
     // NOTE: the FSM cursor (`state`) retired from this struct at the
     // substate-authority flip — `MissionCom::handler_state` is the cursor of
-    // record. Read it via `GameEntity::miner_state()`.
+    // record. Read it via `GameEntity::miner_state(Some(record))`.
     /// Retired: the refinery VERA's old player return order pinned. The
     /// order is now gamemd's MEGAMISSION Enter on the refinery
     /// (`Command::MegaMission`), and nothing writes this; a save from before

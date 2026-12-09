@@ -87,7 +87,7 @@ impl DiscoveryFollowUp {
 /// in the order they were left. Never saved, compared or hashed: the world
 /// applies them in the frame that left them.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct DiscoveryFollowUps(Vec<DiscoveryFollowUp>);
+pub struct DiscoveryFollowUps(Vec<DiscoveryFollowUp>);
 
 impl DiscoveryFollowUps {
     /// Leave `follow_up` for the world.
@@ -144,7 +144,7 @@ impl Simulation {
     /// applying one leaves applies right after it and before the next, as
     /// gamemd nests it in that one's call; there it runs mid-call, here after
     /// the call (sim-scale deviation).
-    pub(crate) fn apply_world_follow_ups(
+    pub fn apply_world_follow_ups(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
@@ -1073,7 +1073,7 @@ impl SelfDestructTail {
 /// holding the world applies them when the call into a chain that leaves
 /// them returns, before it goes on.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CallFollowUps {
+pub struct CallFollowUps {
     notes: Vec<CallFollowUp>,
     /// The emptied buffer of the last drain, for the next to fill.
     applying: VecDeque<(CallFollowUp, LeftAlive)>,
@@ -1372,7 +1372,7 @@ impl Simulation {
     /// that one's call. A note whose unit or target an earlier note killed
     /// is skipped (the dead rule).
     #[inline]
-    pub(crate) fn apply_call_follow_ups(
+    pub fn apply_call_follow_ups(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,

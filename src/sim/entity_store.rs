@@ -183,6 +183,12 @@ struct Columns {
     /// load starts every object awake and unmarked. Never saved or hashed: the
     /// save form and the state hash read a sleeping object as settled.
     sleep: Vec<SleepCell>,
+    /// VERA-only dense 16-byte summary for `STEADY` slots so Phase 1
+    /// `parallel_ai` and `PassScans::answer` skip loading cold `GameEntity`
+    /// records. Cleared whenever `STEADY` is cleared; updated in place when a
+    /// steady-preserving commit writes `dispatch_timer` or `on_bridge`.
+    /// Never saved or hashed.
+    steady_summaries: Vec<SteadySummary>,
     /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
     /// serialized as part of each `"GameEntity"` wire record). Kept in lockstep
     /// with `ids`/`entities` across insert, replace and compaction.
@@ -258,6 +264,7 @@ impl Default for Columns {
             has_animation: Vec::new(),
             animated_count: 0,
             sleep: Vec::new(),
+            steady_summaries: Vec::new(),
             hot: HotComponents::default(),
             owned: LookupMap::default(),
             infantry_registry: Vec::new(),
@@ -277,6 +284,241 @@ impl Columns {
         let generation = self.next_generation;
         self.next_generation = generation.checked_add(1).unwrap_or(NonZeroU32::MIN);
         generation
+    }
+}
+
+/// Dense 16-byte per-slot summary populated when a Unit or Infantryman is
+/// marked `STEADY`, letting Phase 1 `parallel_ai` and `PassScans::answer`
+/// evaluate steady turns without loading cold `Box<GameEntity>` records.
+/// Never serialized or hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SteadySummary {
+    dispatch_timer: crate::sim::mission::MissionDispatchTimer,
+    health: i32,
+    flags: u16,
+}
+
+impl Default for SteadySummary {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            dispatch_timer: crate::sim::mission::MissionDispatchTimer::from_raw(0, 0),
+            health: 0,
+            flags: 0,
+        }
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<SteadySummary>() == 16);
+
+impl SteadySummary {
+    const FLAG_VALID: u16 = 1 << 0;
+    const FLAG_HAS_TARGET: u16 = 1 << 1;
+    const FLAG_HAS_QUEUED: u16 = 1 << 2;
+    const FLAG_IS_HURT: u16 = 1 << 3;
+    const FLAG_IS_GATTLING: u16 = 1 << 4;
+    const FLAG_ON_BRIDGE: u16 = 1 << 5;
+    const FLAG_HANDLER_SCANS: u16 = 1 << 6;
+    const FLAG_IS_ATTACK_MOVE: u16 = 1 << 7;
+    const FLAG_PASSIVE_ACQUIRE_MISSION: u16 = 1 << 8;
+    const FLAG_HAS_IDLE_ENTRY_LATCH: u16 = 1 << 9;
+    const FLAG_OUT_OF_PLAYFIELD_BALLOON: u16 = 1 << 10;
+    const FLAG_MAY_BE_HIGH_OR_OFFMAP: u16 = 1 << 11;
+
+    /// Build a populated summary for a verified `STEADY` Unit or Infantryman
+    /// without touching `SharedCellDummy`.
+    pub(crate) fn of(
+        entity: &GameEntity,
+        object: &crate::rules::object_type::ObjectType,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> Self {
+        use crate::sim::mission::{MissionId, MissionType};
+        let health = entity.health.current();
+        let has_target = entity.attack_target.target().is_some();
+        let has_queued = entity.mission.queued() != MissionId::NONE;
+        let is_hurt = health < object.strength;
+        let on_bridge = entity.on_bridge();
+        let handler_scans = !has_target
+            && matches!(
+                entity.mission.current().known(),
+                Some(MissionType::AreaGuard | MissionType::Hunt)
+            );
+        let is_attack_move = entity.seldom.mega_mission.is_attack_move();
+        let passive_acquire_mission = matches!(
+            entity.passive_acquire_mission(),
+            MissionType::Move | MissionType::Guard | MissionType::Harvest
+        );
+        let has_idle_entry_latch = entity.mission_leaf.foot_idle_entry_latch() != 0;
+        let out_of_playfield_balloon = !entity.in_playfield() && object.balloon_hover;
+        let may_be_high_or_offmap = Self::compute_may_be_high_or_offmap(entity, on_bridge, terrain);
+        let mut flags = Self::FLAG_VALID;
+        if has_target {
+            flags |= Self::FLAG_HAS_TARGET;
+        }
+        if has_queued {
+            flags |= Self::FLAG_HAS_QUEUED;
+        }
+        if is_hurt {
+            flags |= Self::FLAG_IS_HURT;
+        }
+        if object.is_gattling {
+            flags |= Self::FLAG_IS_GATTLING;
+        }
+        if on_bridge {
+            flags |= Self::FLAG_ON_BRIDGE;
+        }
+        if handler_scans {
+            flags |= Self::FLAG_HANDLER_SCANS;
+        }
+        if is_attack_move {
+            flags |= Self::FLAG_IS_ATTACK_MOVE;
+        }
+        if passive_acquire_mission {
+            flags |= Self::FLAG_PASSIVE_ACQUIRE_MISSION;
+        }
+        if has_idle_entry_latch {
+            flags |= Self::FLAG_HAS_IDLE_ENTRY_LATCH;
+        }
+        if out_of_playfield_balloon {
+            flags |= Self::FLAG_OUT_OF_PLAYFIELD_BALLOON;
+        }
+        if may_be_high_or_offmap {
+            flags |= Self::FLAG_MAY_BE_HIGH_OR_OFFMAP;
+        }
+        Self {
+            dispatch_timer: entity.mission.dispatch_timer(),
+            health,
+            flags,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn is_valid(self) -> bool {
+        self.flags & Self::FLAG_VALID != 0
+    }
+    #[inline]
+    pub(crate) const fn dispatch_timer(self) -> crate::sim::mission::MissionDispatchTimer {
+        self.dispatch_timer
+    }
+    #[inline]
+    pub(crate) const fn health(self) -> i32 {
+        self.health
+    }
+    #[inline]
+    pub(crate) const fn has_target(self) -> bool {
+        self.flags & Self::FLAG_HAS_TARGET != 0
+    }
+    #[inline]
+    pub(crate) const fn has_queued(self) -> bool {
+        self.flags & Self::FLAG_HAS_QUEUED != 0
+    }
+    #[inline]
+    pub(crate) const fn is_hurt(self) -> bool {
+        self.flags & Self::FLAG_IS_HURT != 0
+    }
+    #[inline]
+    pub(crate) const fn is_gattling(self) -> bool {
+        self.flags & Self::FLAG_IS_GATTLING != 0
+    }
+    #[inline]
+    pub(crate) const fn on_bridge(self) -> bool {
+        self.flags & Self::FLAG_ON_BRIDGE != 0
+    }
+    #[inline]
+    pub(crate) const fn handler_scans(self) -> bool {
+        self.flags & Self::FLAG_HANDLER_SCANS != 0
+    }
+    #[inline]
+    pub(crate) const fn is_attack_move(self) -> bool {
+        self.flags & Self::FLAG_IS_ATTACK_MOVE != 0
+    }
+    #[inline]
+    pub(crate) const fn passive_acquire_mission(self) -> bool {
+        self.flags & Self::FLAG_PASSIVE_ACQUIRE_MISSION != 0
+    }
+    #[inline]
+    pub(crate) const fn has_idle_entry_latch(self) -> bool {
+        self.flags & Self::FLAG_HAS_IDLE_ENTRY_LATCH != 0
+    }
+    #[inline]
+    pub(crate) const fn out_of_playfield_balloon(self) -> bool {
+        self.flags & Self::FLAG_OUT_OF_PLAYFIELD_BALLOON != 0
+    }
+    #[inline]
+    pub(crate) const fn may_be_high_or_offmap(self) -> bool {
+        self.flags & Self::FLAG_MAY_BE_HIGH_OR_OFFMAP != 0
+    }
+
+    #[inline]
+    fn compute_may_be_high_or_offmap(
+        entity: &GameEntity,
+        on_bridge: bool,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> bool {
+        if !entity.lifecycle.cell_marked() {
+            false
+        } else if on_bridge {
+            true
+        } else if let Some(z) = entity.position.exact_z_leptons() {
+            if let Some(t) = terrain {
+                let xy = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+                // Match `is_high_flying` (`NativeCellQuery::find_world`) without
+                // ever touching or stamping `SharedCellDummy`.
+                let Some(real_index) =
+                    crate::map::resolved_terrain::NativeCellQuery::canonical(t)
+                        .find_world(xy[0], xy[1])
+                else {
+                    return true;
+                };
+                if (0..crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32).contains(&z)
+                    && t.level_span_min() >= 0
+                {
+                    false
+                } else {
+                    let (level, slope_type) = t.native_cell_ground_fields(
+                        crate::map::cell_index::NativeCellIdentity::Real(real_index),
+                    );
+                    match crate::util::lepton::ground_height_leptons(
+                        level, slope_type, xy[0], xy[1],
+                    ) {
+                        Ok(surface) => {
+                            z.wrapping_sub(surface)
+                                >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32
+                        }
+                        Err(_) => true,
+                    }
+                }
+            } else {
+                crate::sim::movement::ground_pose::height_at_z(z, 0, false)
+                    >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32
+            }
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    fn update_dispatch_timer(&mut self, timer: crate::sim::mission::MissionDispatchTimer) {
+        self.dispatch_timer = timer;
+    }
+
+    #[inline]
+    fn sync_pure_ground_pose(
+        &mut self,
+        entity: &GameEntity,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) {
+        let on_bridge = entity.on_bridge();
+        if on_bridge {
+            self.flags |= Self::FLAG_ON_BRIDGE | Self::FLAG_MAY_BE_HIGH_OR_OFFMAP;
+            return;
+        }
+        self.flags &= !Self::FLAG_ON_BRIDGE;
+        if Self::compute_may_be_high_or_offmap(entity, false, terrain) {
+            self.flags |= Self::FLAG_MAY_BE_HIGH_OR_OFFMAP;
+        } else {
+            self.flags &= !Self::FLAG_MAY_BE_HIGH_OR_OFFMAP;
+        }
     }
 }
 
@@ -304,9 +546,14 @@ struct SleepCell {
     /// them, asleep or awake.
     marks: u8,
     /// The last pass ([`EntityStore::begin_pass`]) that wrote the slot's
-    /// entity or this cell, but for a shot's debit of the estimated health
-    /// ([`EntityStore::debit_estimated_health`]). Not part of the mark:
-    /// waking keeps it.
+    /// entity or this cell, except for pure counter/estimate/stage/wake writes
+    /// ([`EntityStore::debit_estimated_health`],
+    /// [`EntityStore::apply_estimated_health_recover_at_slot`],
+    /// [`EntityStore::owe_visit`], [`EntityStore::count_mission_ai_visit`],
+    /// [`EntityStore::count_visit_and_tick_stage_at_slot`],
+    /// [`EntityStore::tick_non_building_stage_if_due`],
+    /// [`EntityStore::wake_for_counted_infantry_at_slot`]). Not part of the
+    /// mark: waking keeps it.
     written: u16,
 }
 
@@ -333,19 +580,46 @@ impl SleepCell {
         owed
     }
 
-    /// Clear sleep and turn marks and stamp `pass` without taking `owed`, so
-    /// pure hot-column writes never need to touch the cold `GameEntity` just to
-    /// settle owed visits.
+    /// Clear sleep and `QUIET`/`LOCOMOTOR_RESTS` marks and take `owed`, while
+    /// preserving `STEADY`, `QUIET_IMPOSSIBLE`, and `STEADY_IMPOSSIBLE` across
+    /// pure Phase 1/2/3 commits that provably preserve `ai_rests`,
+    /// `quiet_impossible`, and `steady_impossible`.
     #[inline]
-    fn wake_marks_only(&mut self, pass: u16) {
+    fn wake_preserving_steady(&mut self, pass: u16) -> u32 {
+        let owed = self.owed;
         self.written = pass;
-        if self.wake_at == 0 {
-            self.marks = 0;
-        } else {
+        self.owed = 0;
+        self.marks &= !(QUIET | LOCOMOTOR_RESTS);
+        if self.wake_at != 0 {
             self.wake_at = 0;
             self.note = 0;
             self.fit_until = 0;
-            self.marks = 0;
+        }
+        owed
+    }
+
+    /// Clear sleep and `QUIET`/`LOCOMOTOR_RESTS` marks and stamp `pass`
+    /// without taking `owed`, preserving `STEADY`, `QUIET_IMPOSSIBLE`, and
+    /// `STEADY_IMPOSSIBLE` for pure hot-column writes (`body_frame_counter`,
+    /// `move_sound`, `turret_anim_frame`, `ion_blast_lift`,
+    /// `turret_rotation_latch`, `foot_occupation_enabled`, `stage`).
+    #[inline]
+    fn wake_quiet_only(&mut self, pass: u16) {
+        self.written = pass;
+        self.wake_quiet_keep_written();
+    }
+
+    /// Clear sleep and `QUIET`/`LOCOMOTOR_RESTS` marks without taking `owed`
+    /// or stamping `written`, preserving `STEADY`, `QUIET_IMPOSSIBLE`, and
+    /// `STEADY_IMPOSSIBLE` (used for `estimated_health` recover and `stage`
+    /// ticks).
+    #[inline]
+    fn wake_quiet_keep_written(&mut self) {
+        self.marks &= !(QUIET | LOCOMOTOR_RESTS);
+        if self.wake_at != 0 {
+            self.wake_at = 0;
+            self.note = 0;
+            self.fit_until = 0;
         }
     }
 }
@@ -379,10 +653,12 @@ pub(crate) enum TouchReader {
     /// The pointer-expiry broadcast's listener index, which re-reads only
     /// the noted entities among those logged ([`EntityStore::take_unread_names`]).
     ExpiryListeners = 1,
+    /// `EntryFacts::blockers` incremental invalidation across phases and ticks.
+    EntryBlockers = 2,
 }
 
 impl TouchReader {
-    const COUNT: usize = 2;
+    const COUNT: usize = 3;
 }
 
 impl Clone for EntityStore {
@@ -440,8 +716,30 @@ impl EntityStore {
     #[inline]
     fn note_hand_out_without_expiry(&mut self, stable_id: u64, slot: usize) {
         let broad = self.cols.categories[slot] != EntityCategory::Structure;
+        let stored = self.cols.slot_of.len();
         self.touched.note_reader_kind_at(
             TouchReader::BlockerPlane as usize,
+            stable_id,
+            slot,
+            broad,
+            stored,
+        );
+        self.touched.note_reader_kind_at(
+            TouchReader::EntryBlockers as usize,
+            stable_id,
+            slot,
+            broad,
+            stored,
+        );
+    }
+
+    /// Note a mutable write to `stable_id` at `slot` for `TouchReader::EntryBlockers`
+    /// only (for SoA hot-column writers that affect `BlockerFacts`).
+    #[inline]
+    fn note_entry_blocker_at(&mut self, stable_id: u64, slot: usize) {
+        let broad = self.cols.categories[slot] != EntityCategory::Structure;
+        self.touched.note_reader_kind_at(
+            TouchReader::EntryBlockers as usize,
             stable_id,
             slot,
             broad,
@@ -510,7 +808,7 @@ impl EntityStore {
 
     /// Note that an in-place write changed how `stable_id` draws: its type
     /// or a disguise it puts on.
-    pub(crate) fn note_look(&mut self, stable_id: u64) {
+    pub fn note_look(&mut self, stable_id: u64) {
         self.looks.note(stable_id, self.cols.slot_of.len());
     }
 
@@ -547,7 +845,7 @@ impl EntityStore {
 
     /// The frame `stable_id` sleeps until and its note, if it is asleep.
     #[inline]
-    pub(crate) fn sleeps_until(&self, stable_id: u64) -> Option<(u32, u8)> {
+    pub fn sleeps_until(&self, stable_id: u64) -> Option<(u32, u8)> {
         let cell = self.cell(stable_id)?;
         (cell.wake_at != 0).then_some((cell.wake_at, cell.note))
     }
@@ -561,26 +859,48 @@ impl EntityStore {
     }
 
     /// Count the visit the pass makes to sleeping `stable_id` instead of
-    /// running its turn.
+    /// running its turn. Leaves `written` untouched: no other entity's
+    /// Phase 1 target/nav check or Phase 3 fire decision reads `owed`.
     pub(crate) fn owe_visit(&mut self, stable_id: u64) {
-        if let Some(cell) = self.cell_mut(stable_id) {
+        if let Some(slot) = self.slot(stable_id) {
+            let cell = &mut self.cols.sleep[slot as usize];
             cell.owed = cell.owed.wrapping_add(1);
         }
     }
 
     /// Direct-slot [`Self::owe_visit`] avoiding id-index hashing when `slot`
-    /// still matches its live generation.
+    /// still matches its live generation. Leaves `written` untouched.
     #[inline]
     pub(crate) fn owe_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
-            cell.written = self.pass;
             cell.owed = cell.owed.wrapping_add(1);
             return;
         }
         self.owe_visit(stable_id);
+    }
+
+    /// Wake a counted sleeping infantryman for Phases 2 and 3 (settling any
+    /// owed visits onto `mission.ai_counter` and recording `fit_until = frame`)
+    /// without stamping `written`, since none of those fields are read by
+    /// another entity's Phase 1 target/nav checks.
+    #[inline]
+    pub(crate) fn wake_for_counted_infantry_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        frame: u32,
+    ) -> Option<EntitySlot> {
+        let actual = self.resolve_slot(Some(slot), stable_id)?;
+        let idx = actual.index();
+        let written = self.cols.sleep[idx].written;
+        self.wake_slot(idx);
+        let cell = &mut self.cols.sleep[idx];
+        cell.written = written;
+        cell.fit_until = frame;
+        Some(actual)
     }
 
     /// Direct-slot sleep record after a pure post-movement turn, preserving the
@@ -647,7 +967,7 @@ impl EntityStore {
 
     /// The unsettled AI visits `stable_id` is owed in the dense sleep column,
     /// which `MissionCom::ai_counter` does not hold yet ([`GameEntity::settle_sleep`]).
-    pub(crate) fn owed_visits(&self, stable_id: u64) -> u32 {
+    pub fn owed_visits(&self, stable_id: u64) -> u32 {
         self.cell(stable_id).map_or(0, |cell| cell.owed)
     }
 
@@ -812,6 +1132,7 @@ impl EntityStore {
     /// Direct-slot resting mark publication for [`crate::sim::world::steady_ai::mark_resting_after_pass`].
     /// Only updates cache mark bits — does not mutate game state or stamp `written`.
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn publish_resting_marks_at_slot(
         &mut self,
         slot: EntitySlot,
@@ -820,6 +1141,7 @@ impl EntityStore {
         steady: bool,
         quiet_impossible: bool,
         steady_impossible: bool,
+        steady_summary: Option<SteadySummary>,
     ) {
         let mut bits = 0u8;
         if let Some(locomotor_rests) = quiet {
@@ -838,15 +1160,26 @@ impl EntityStore {
         if bits == 0 {
             return;
         }
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.cols.sleep[idx].marks |= bits;
+        let idx = if self.slot_matches(slot) {
+            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+            slot.index()
+        } else if let Some(idx) = self.slot(stable_id) {
+            idx as usize
+        } else {
             return;
+        };
+        self.cols.sleep[idx].marks |= bits;
+        if steady && let Some(summary) = steady_summary {
+            self.cols.steady_summaries[idx] = summary;
         }
-        if let Some(idx) = self.slot(stable_id) {
-            self.cols.sleep[idx as usize].marks |= bits;
-        }
+    }
+
+    /// Direct-slot `SteadySummary` read without hashing `stable_id` or loading
+    /// the cold `GameEntity`.
+    #[inline]
+    pub(crate) fn steady_summary_at(&self, slot: EntitySlot) -> SteadySummary {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.cols.steady_summaries[slot.index()]
     }
 
     /// Direct-slot check for `QUIET_IMPOSSIBLE` without hashing `stable_id`.
@@ -901,14 +1234,16 @@ impl EntityStore {
 
     /// Direct-slot owner read without hashing `stable_id`.
     #[inline]
-    pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
+    #[doc(hidden)]
+    pub fn owner_at(&self, slot: EntitySlot) -> InternedId {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.owners[slot.index()]
     }
 
     /// Direct-slot category read without hashing `stable_id`.
     #[inline]
-    pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
+    #[doc(hidden)]
+    pub fn category_at(&self, slot: EntitySlot) -> EntityCategory {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.categories[slot.index()]
     }
@@ -950,10 +1285,25 @@ impl EntityStore {
     #[inline]
     fn wake_slot(&mut self, slot: usize) {
         let owed = self.cols.sleep[slot].wake(self.pass);
+        self.cols.steady_summaries[slot] = SteadySummary::default();
         if owed == 0 {
             return;
         }
         // Waking is not a hand-out: no note in the touch logs.
+        if let Some(entity) = self.cols.entities[slot].as_deref_mut() {
+            entity.settle_sleep(owed);
+        }
+    }
+
+    /// Clear `slot`'s sleep and `QUIET`/`LOCOMOTOR_RESTS` marks while
+    /// preserving `STEADY`, `QUIET_IMPOSSIBLE`, `STEADY_IMPOSSIBLE`, and
+    /// `steady_summaries[slot]`, settling any owed visits onto the entity.
+    #[inline]
+    fn wake_slot_preserving_steady(&mut self, slot: usize) {
+        let owed = self.cols.sleep[slot].wake_preserving_steady(self.pass);
+        if owed == 0 {
+            return;
+        }
         if let Some(entity) = self.cols.entities[slot].as_deref_mut() {
             entity.settle_sleep(owed);
         }
@@ -1099,6 +1449,7 @@ impl EntityStore {
             cols.has_animation[idx] = has_anim;
             cols.animated_count += usize::from(has_anim);
             cols.sleep[idx] = cell;
+            cols.steady_summaries[idx] = SteadySummary::default();
             cols.hot.write_row(idx, hot);
             cols.layout_version = cols.layout_version.wrapping_add(1);
             Some(old_cat)
@@ -1113,6 +1464,7 @@ impl EntityStore {
             cols.has_animation.push(has_anim);
             cols.animated_count += usize::from(has_anim);
             cols.sleep.push(cell);
+            cols.steady_summaries.push(SteadySummary::default());
             cols.hot.push(hot);
             None
         } else {
@@ -1129,6 +1481,7 @@ impl EntityStore {
                 cols.has_animation[slot] = has_anim;
                 cols.animated_count += usize::from(has_anim);
                 cols.sleep[slot] = cell;
+                cols.steady_summaries[slot] = SteadySummary::default();
                 cols.hot.write_row(slot, hot);
                 cols.slot_of
                     .insert(id, EntitySlot::new(slot as u32, generation));
@@ -1142,6 +1495,7 @@ impl EntityStore {
                 cols.has_animation.insert(slot, has_anim);
                 cols.animated_count += usize::from(has_anim);
                 cols.sleep.insert(slot, cell);
+                cols.steady_summaries.insert(slot, SteadySummary::default());
                 cols.hot.insert(slot, hot);
                 self.reindex_from(slot);
             }
@@ -1270,6 +1624,7 @@ impl EntityStore {
                 cols.categories.swap(kept, slot);
                 cols.has_animation.swap(kept, slot);
                 cols.sleep.swap(kept, slot);
+                cols.steady_summaries.swap(kept, slot);
                 cols.hot.swap(kept, slot);
                 kept += 1;
             }
@@ -1281,6 +1636,7 @@ impl EntityStore {
         cols.categories.truncate(kept);
         cols.has_animation.truncate(kept);
         cols.sleep.truncate(kept);
+        cols.steady_summaries.truncate(kept);
         cols.hot.truncate(kept);
         self.reindex_from(0);
     }
@@ -1389,7 +1745,8 @@ impl EntityStore {
     /// if the slot currently holds a live entity. Avoids `slot_of(id)` hash
     /// lookups during full-store scans such as `mark_resting_after_pass`.
     #[inline]
-    pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
+    #[doc(hidden)]
+    pub fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
         let generation = (*self.cols.generations.get(index)?)?;
         let id = self.cols.ids[index];
         Some((EntitySlot::new(index as u32, generation), id))
@@ -1411,7 +1768,8 @@ impl EntityStore {
 
     /// Reuse-checked immutable lookup by generational [`EntitySlot`] alone.
     #[inline]
-    pub(crate) fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
+    #[doc(hidden)]
+    pub fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
         self.slot_matches(slot)
             .then(|| self.cols.entities[slot.index()].as_deref())
             .flatten()
@@ -1866,7 +2224,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub(super) fn body_frame_counter_mut(
+    pub fn body_frame_counter_mut(
         &mut self,
         stable_id: u64,
     ) -> Option<&mut BodyFrameCounter> {
@@ -1886,7 +2244,7 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.cols.sleep[idx].wake_marks_only(self.pass);
+            self.cols.sleep[idx].wake_quiet_only(self.pass);
             return Some(self.cols.hot.body_frame_counter_mut(idx));
         }
         self.body_frame_counter_mut(stable_id)
@@ -1903,7 +2261,7 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.cols.sleep[idx].wake_marks_only(self.pass);
+            self.cols.sleep[idx].wake_quiet_only(self.pass);
             return Some(self.cols.hot.move_sound_mut(idx));
         }
         self.move_sound_mut(stable_id)
@@ -1975,7 +2333,10 @@ impl EntityStore {
             {
                 return false;
             }
-            self.cols.sleep[idx].wake_marks_only(self.pass);
+            // Only `Greatest_Threat` scoring reads `estimated_health`, never
+            // Phase 1 target/nav validity checks or Phase 3 `FireAnswers`
+            // (same invariant as `debit_estimated_health`), so keep `written`.
+            self.cols.sleep[idx].wake_quiet_keep_written();
             self.cols
                 .hot
                 .estimated_health_mut(idx)
@@ -2081,12 +2442,13 @@ impl EntityStore {
     #[inline]
     pub(super) fn mover_facts_mut(&mut self, stable_id: u64) -> Option<&mut MoverFacts> {
         let slot = self.slot(stable_id)? as usize;
+        self.note_entry_blocker_at(stable_id, slot);
         self.wake_slot(slot);
         Some(self.cols.hot.mover_facts_mut(slot))
     }
 
     #[inline]
-    pub(super) fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
+    pub fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
         let slot = self.slot(stable_id)? as usize;
         self.wake_slot(slot);
         Some(self.cols.hot.move_sound_mut(slot))
@@ -2133,6 +2495,7 @@ impl EntityStore {
             return;
         };
         let idx = slot as usize;
+        self.note_entry_blocker_at(stable_id, idx);
         self.wake_slot(idx);
         self.cols.hot.foot_occupation_enabled_mut(idx).suspend();
     }
@@ -2143,7 +2506,8 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.wake_slot(idx);
+            self.note_entry_blocker_at(stable_id, idx);
+            self.cols.sleep[idx].wake_quiet_only(self.pass);
             self.cols.hot.foot_occupation_enabled_mut(idx).suspend();
             return;
         }
@@ -2157,6 +2521,7 @@ impl EntityStore {
             return;
         };
         let idx = slot as usize;
+        self.note_entry_blocker_at(stable_id, idx);
         self.wake_slot(idx);
         self.cols.hot.foot_occupation_enabled_mut(idx).resume();
     }
@@ -2194,7 +2559,7 @@ impl EntityStore {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             if self.cols.hot.ion_blast_lift(idx) != 0 {
-                self.cols.sleep[idx].wake_marks_only(self.pass);
+                self.cols.sleep[idx].wake_quiet_only(self.pass);
                 self.cols.hot.clear_ion_blast_lift(idx);
             }
             return;
@@ -2208,7 +2573,7 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.cols.sleep[idx].wake_marks_only(self.pass);
+            self.cols.sleep[idx].wake_quiet_only(self.pass);
             self.cols.hot.turret_anim_frame_mut(idx).advance();
             return;
         }
@@ -2218,7 +2583,9 @@ impl EntityStore {
     }
 
     /// Apply a precomputed Unit facing delta directly at `slot`, preserving
-    /// exact wake and touch-log semantics of [`crate::sim::world::unit_post::apply_unit_facing`].
+    /// exact wake and touch-log semantics of [`crate::sim::world::unit_post::apply_unit_facing`]
+    /// while retaining `STEADY`/`QUIET_IMPOSSIBLE` (none of `ai_rests`,
+    /// `quiet_impossible`, or `SteadySummary` reads hull/barrel facing or latch).
     #[inline]
     pub(crate) fn apply_pure_unit_facing_at_slot(
         &mut self,
@@ -2231,14 +2598,14 @@ impl EntityStore {
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             if write.facing_changed() {
                 self.note_hand_out_without_expiry(stable_id, idx);
-                self.wake_slot(idx);
+                self.wake_slot_preserving_steady(idx);
                 if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
                     entity.body_facing = write.hull();
                     entity.barrel_facing = write.barrel();
                 }
             }
             if write.latch_changed() {
-                self.cols.sleep[idx].wake_marks_only(self.pass);
+                self.cols.sleep[idx].wake_quiet_only(self.pass);
                 self.cols
                     .hot
                     .turret_rotation_latch_mut(idx)
@@ -2261,7 +2628,9 @@ impl EntityStore {
 
     /// Apply pure Phase 3 infantry deltas (fear decay, firing-latch clear,
     /// optional sequencer completion facing snap, and pure `Do_Action` doing +
-    /// stage restart) directly at `slot` in one cold-record touch.
+    /// stage restart) directly at `slot` in one cold-record touch, preserving
+    /// `STEADY`/`QUIET_IMPOSSIBLE` (none of those fields is read by `ai_rests`,
+    /// `quiet_impossible`, or `SteadySummary`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_pure_infantry_turn_at_slot(
         &mut self,
@@ -2286,7 +2655,7 @@ impl EntityStore {
             found as usize
         };
         self.note_hand_out_without_expiry(stable_id, idx);
-        self.wake_slot(idx);
+        self.wake_slot_preserving_steady(idx);
         if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
             if decrement_fear && let Some(infantry) = entity.infantry.as_mut() {
                 infantry.decrement_fear_level();
@@ -2439,13 +2808,13 @@ impl EntityStore {
             return false;
         };
         let idx = slot as usize;
-        self.cols.sleep[idx].wake_marks_only(self.pass);
+        self.cols.sleep[idx].wake_quiet_only(self.pass);
         self.cols.hot.stage_mut(idx).advance(now)
     }
 
     /// Advance `stable_id`'s `StageClass` clock only when `advances(now)` holds
     /// and it is not a Structure, preserving `stage_step` wake semantics
-    /// without touching the cold `GameEntity`.
+    /// without touching the cold `GameEntity` or stamping `written`.
     #[inline]
     pub(crate) fn tick_non_building_stage_if_due(&mut self, stable_id: u64, now: i32) {
         let Some(slot) = self.slot(stable_id) else {
@@ -2457,7 +2826,7 @@ impl EntityStore {
         {
             return;
         }
-        self.cols.sleep[idx].wake_marks_only(self.pass);
+        self.cols.sleep[idx].wake_quiet_keep_written();
         self.cols.hot.stage_mut(idx).advance(now);
     }
 
@@ -2635,7 +3004,8 @@ impl EntityStore {
     }
 
     /// One more than the highest slot.
-    pub(crate) fn slot_count(&self) -> usize {
+    #[doc(hidden)]
+    pub fn slot_count(&self) -> usize {
         self.cols.entities.len()
     }
 
@@ -2643,7 +3013,7 @@ impl EntityStore {
     /// live ownership changes use the world lifecycle and `change_owner` below.
     /// Replacing a stored entity wholesale is unsupported: remove/insert through
     /// the owning lifecycle instead so its indexes and registrations are updated.
-    pub(super) fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
+    pub fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
         let slot = self.slot(stable_id)? as usize;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
@@ -2677,6 +3047,107 @@ impl EntityStore {
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
         self.cols.entities[slot].as_deref_mut()
+    }
+
+    /// Direct-slot [`Self::with_non_expiry_mut_at_slot`] variant for pure Phase 2
+    /// ground movement commits that preserve `ai_rests` and `quiet_impossible`
+    /// when `preserve_steady` holds, keeping `STEADY`/`QUIET_IMPOSSIBLE` and
+    /// syncing `SteadySummary::on_bridge` without a re-scan in
+    /// `mark_resting_after_pass`.
+    #[inline]
+    pub(crate) fn with_steady_preserving_mut_at_slot<R>(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        preserve_steady: bool,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        f: impl FnOnce(&mut GameEntity) -> R,
+    ) -> Option<R> {
+        let idx = if self.slot_matches(slot) {
+            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+            slot.index()
+        } else {
+            self.slot(stable_id)? as usize
+        };
+        self.note_hand_out_without_expiry(stable_id, idx);
+        if preserve_steady {
+            self.wake_slot_preserving_steady(idx);
+        } else {
+            self.wake_slot(idx);
+        }
+        let entity = self.cols.entities[idx].as_deref_mut()?;
+        let track_pose = preserve_steady && self.cols.steady_summaries[idx].is_valid();
+        let pose_before = track_pose.then(|| {
+            (
+                entity.position.rx(),
+                entity.position.ry(),
+                entity.position.sub_x(),
+                entity.position.sub_y(),
+                entity.position.exact_z_leptons(),
+                entity.on_bridge(),
+            )
+        });
+        #[cfg(debug_assertions)]
+        let was_unread = entity.names_unread();
+        let out = f(entity);
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            entity.names_unread(),
+            was_unread,
+            "with_steady_preserving_mut_at_slot mutated pointer-expiry names on entity {stable_id}"
+        );
+        if let Some(before) = pose_before {
+            let after = (
+                entity.position.rx(),
+                entity.position.ry(),
+                entity.position.sub_x(),
+                entity.position.sub_y(),
+                entity.position.exact_z_leptons(),
+                entity.on_bridge(),
+            );
+            if after != before {
+                self.cols.steady_summaries[idx].sync_pure_ground_pose(entity, terrain);
+            }
+        }
+        Some(out)
+    }
+
+    /// Direct-slot `MissionCom::write_dispatch_epilogue` for Phase 1 steady due
+    /// handlers, updating `SteadySummary::dispatch_timer` in place while
+    /// preserving `STEADY`/`QUIET_IMPOSSIBLE`.
+    #[inline]
+    pub(crate) fn write_steady_dispatch_epilogue_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        now: i32,
+        delay: i32,
+    ) {
+        let idx = if self.slot_matches(slot) {
+            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+            slot.index()
+        } else {
+            let Some(found) = self.slot(stable_id) else {
+                return;
+            };
+            found as usize
+        };
+        let broad = self.cols.categories[idx] != EntityCategory::Structure;
+        self.touched.note_reader_kind_at(
+            TouchReader::BlockerPlane as usize,
+            stable_id,
+            idx,
+            broad,
+            self.cols.slot_of.len(),
+        );
+        self.wake_slot_preserving_steady(idx);
+        if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
+            entity.mission.write_dispatch_epilogue(now, delay);
+            if self.cols.steady_summaries[idx].is_valid() {
+                self.cols.steady_summaries[idx]
+                    .update_dispatch_timer(entity.mission.dispatch_timer());
+            }
+        }
     }
 
     /// Run a pure movement/facing/timer mutation on the entity at `slot`
@@ -2817,7 +3288,7 @@ impl EntityStore {
     /// Update an already-stored entity's `animation` field in tests while keeping
     /// the dense `has_animation` column in sync.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_animation_for_test(
+    pub fn set_animation_for_test(
         &mut self,
         stable_id: u64,
         animation: Option<crate::sim::animation::Animation>,
@@ -2863,16 +3334,16 @@ impl EntityStore {
     pub(crate) fn count_mission_ai_visit(&mut self, stable_id: u64) {
         // Not a hand-out: stepping the counter neither wakes the object nor
         // notes it in the logs, and stays in the dense SleepCell column.
+        // Leaves `written` untouched: no other entity reads `owed`.
         if let Some(slot) = self.slot(stable_id) {
             let slot = slot as usize;
             let cell = &mut self.cols.sleep[slot];
-            cell.written = self.pass;
             cell.owed = cell.owed.wrapping_add(1);
         }
     }
 
     /// Direct-slot [`Self::count_mission_ai_visit`] avoiding id-index hashing
-    /// and cold entity loads.
+    /// and cold entity loads. Leaves `written` untouched.
     #[cfg(test)]
     #[inline]
     pub(crate) fn count_mission_ai_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
@@ -2880,7 +3351,6 @@ impl EntityStore {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
-            cell.written = self.pass;
             cell.owed = cell.owed.wrapping_add(1);
             return;
         }
@@ -2889,23 +3359,26 @@ impl EntityStore {
 
     /// Direct-slot [`crate::sim::world::techno_ai::stage_step`] for a non-quiet,
     /// non-building entity whose stage advances at `now`, mutating the dense
-    /// `StageClass` column without touching the cold `GameEntity`.
+    /// `StageClass` column without touching the cold `GameEntity` or stamping
+    /// `written` (no other entity's Phase 1 target/nav check or Phase 3
+    /// `FireAnswers` reads another entity's stage clock).
     #[cfg(test)]
     #[inline]
     pub(crate) fn tick_native_stage_at_slot(&mut self, slot: EntitySlot, stable_id: u64, now: i32) {
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.cols.sleep[idx].wake_marks_only(self.pass);
-            self.cols.hot.stage_mut(idx).advance(now);
+        let Some(actual) = self.resolve_slot(Some(slot), stable_id) else {
             return;
-        }
-        let _ = self.tick_native_stage(stable_id, now);
+        };
+        let idx = actual.index();
+        self.cols.sleep[idx].wake_quiet_keep_written();
+        self.cols.hot.stage_mut(idx).advance(now);
     }
 
     /// Counts one AI visit in `SleepCell::owed`, then, at `stage_now`,
     /// advances the dense `StageClass` column, touching only dense SoA columns
-    /// (zero cold `GameEntity` loads or writes).
+    /// (zero cold `GameEntity` loads or writes). Leaves `written` untouched so
+    /// a steady Foot targeting another steady Foot does not fall back to a
+    /// serial Phase 1 visit solely because its target counted a visit or
+    /// ticked its own stage clock.
     #[inline]
     pub(crate) fn count_visit_and_tick_stage_at_slot(
         &mut self,
@@ -2913,22 +3386,15 @@ impl EntityStore {
         stable_id: u64,
         stage_now: Option<i32>,
     ) {
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            let pass = self.pass;
-            let cell = &mut self.cols.sleep[idx];
-            cell.written = pass;
-            cell.owed = cell.owed.wrapping_add(1);
-            if let Some(now) = stage_now {
-                cell.wake_marks_only(pass);
-                self.cols.hot.stage_mut(idx).advance(now);
-            }
+        let Some(actual) = self.resolve_slot(Some(slot), stable_id) else {
             return;
-        }
-        self.count_mission_ai_visit(stable_id);
+        };
+        let idx = actual.index();
+        let cell = &mut self.cols.sleep[idx];
+        cell.owed = cell.owed.wrapping_add(1);
         if let Some(now) = stage_now {
-            let _ = self.tick_native_stage(stable_id, now);
+            cell.wake_quiet_keep_written();
+            self.cols.hot.stage_mut(idx).advance(now);
         }
     }
 
@@ -3168,7 +3634,7 @@ impl EntityStore {
 
     /// [`Self::iter_sorted`] from the first id not below `after`, reached
     /// without walking those before it.
-    pub(crate) fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
+    pub fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
         self.check_attached();
         let start = self.cols.ids.partition_point(|&id| id < after);
         self.cols.ids[start..]
@@ -3366,7 +3832,7 @@ impl EntityStore {
     /// a walk of every entity in stable_id order keeps for that owner and
     /// category, without loading the others. Debug builds check them against
     /// that walk (the live-read check).
-    pub(crate) fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
+    pub fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
         let ids = self
             .cols
             .owned
@@ -3548,15 +4014,33 @@ impl EntityStore {
 
     /// Whether `stable_id`'s entity or sleep cell was written since
     /// [`Self::begin_pass`]: handed out for writing (or stepped, woken,
-    /// marked), a shot's debit of its estimated health aside
-    /// ([`Self::debit_estimated_health`]). False before the first pass and for
-    /// an id the store does not hold.
+    /// marked), aside from hot-column writes no other entity's Phase 1
+    /// target/nav check or Phase 3 `FireAnswers` reads
+    /// ([`Self::debit_estimated_health`], [`Self::owe_visit_at_slot`],
+    /// [`Self::count_visit_and_tick_stage_at_slot`],
+    /// [`Self::apply_estimated_health_recover_at_slot`], and
+    /// [`Self::wake_for_counted_infantry_at_slot`]). False before the first
+    /// pass and for an id the store does not hold.
     pub(crate) fn written_this_pass(&self, stable_id: u64) -> bool {
         self.slot(stable_id)
             .is_some_and(|slot| self.stamped(slot as usize))
     }
 
+    /// Current pass number from [`Self::begin_pass`] (`0` before the first pass).
+    #[inline]
+    pub(crate) fn current_pass(&self) -> u16 {
+        self.pass
+    }
+
+    /// Direct-slot [`Self::written_this_pass`] without id hashing.
+    #[inline]
+    pub(crate) fn written_this_pass_at(&self, slot: EntitySlot) -> bool {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.stamped(slot.index())
+    }
+
     /// Whether `slot` was written since [`Self::begin_pass`].
+    #[inline]
     fn stamped(&self, slot: usize) -> bool {
         self.pass != 0 && self.cols.sleep[slot].written == self.pass
     }
@@ -3719,6 +4203,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         cols.categories.reserve(entities.len());
         cols.has_animation.reserve(entities.len());
         cols.sleep.reserve(entities.len());
+        cols.steady_summaries.reserve(entities.len());
         cols.hot.reserve(entities.len());
         for (id, wire) in entities {
             let (mut entity, hot) = wire.into_parts();
@@ -3734,6 +4219,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
             cols.has_animation.push(has_anim);
             cols.animated_count += usize::from(has_anim);
             cols.sleep.push(SleepCell::default());
+            cols.steady_summaries.push(SteadySummary::default());
             cols.hot.push(hot);
             cols.entities.push(Some(Box::new(entity)));
         }

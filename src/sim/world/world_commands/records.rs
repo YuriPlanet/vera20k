@@ -262,12 +262,7 @@ impl Simulation {
     /// house byte is its bomb's house (`bomb+0x28`, its ArrayIndex). `None`
     /// without a bomb. Delegated control carries the issuing source.
     pub fn encode_detonate_record(&self, carrier: u64) -> Option<CommandRecord> {
-        encode_detonate_record(
-            &self.bombs,
-            &self.session,
-            &self.houses,
-            carrier,
-        )
+        encode_detonate_record(&self.bombs, &self.session, &self.houses, carrier)
     }
 }
 
@@ -973,6 +968,7 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.miners,
             &self.substrate.slave_managers,
             &self.bombs,
             &self.substrate.voxel_anims,
@@ -999,6 +995,7 @@ pub fn area_guard_key_command(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -1030,7 +1027,7 @@ pub fn area_guard_key_command(
     let ordinary = local_techno_controllable(entities, interner, session, houses, id, rules)
         && local_techno_is_active(entities, interner, session, houses, id, rules);
     let mut miner = actor.category() == EntityCategory::Unit
-        && (slave_managers.get(id).is_some() || actor.is_harvester());
+        && (slave_managers.get(id).is_some() || actor.is_harvester(miners.get(id)));
     // NPATCH (NPExt bug-fix changelog item 10, issue #2955): the native
     // Guard730D60 miner fallback carries no ownership test, and the
     // MEGAMISSION executor (Queue 0x004C73B9) rechecks neither owner nor

@@ -655,7 +655,7 @@ impl Simulation {
     /// [`team_remove_member`] with what it leaves applied, as its world
     /// callers do.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn team_remove_member_for_test(
+    pub fn team_remove_member_for_test(
         &mut self,
         team_id: u64,
         entity_id: u64,

@@ -11,7 +11,7 @@ use crate::sim::world::command_schedule::command_dispatch_mode;
 use crate::sim::world::world_commands::decode_native_command_record;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum QueuedCommand {
+pub enum QueuedCommand {
     Native {
         record: CommandRecord,
         /// Original Rust issue ordinal for diagnostic views only. The native

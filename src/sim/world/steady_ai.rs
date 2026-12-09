@@ -110,8 +110,9 @@ use crate::sim::world::quiet_units::{quiet_candidate, quiet_impossible};
 /// and then whether its ground Process rests too
 /// ([`Simulation::quiet_candidate`]), whether it goes steady, whether a Unit is
 /// disqualified from becoming quiet until its next mutation
-/// ([`quiet_impossible`]), and whether a Unit or Infantryman is disqualified
-/// from becoming steady until its next mutation ([`steady_impossible`]).
+/// ([`quiet_impossible`]), whether a Unit or Infantryman is disqualified
+/// from becoming steady until its next mutation ([`steady_impossible`]), and
+/// the populated dense `SteadySummary` when `steady == true`.
 type RestMark = (
     crate::sim::entity_store::EntitySlot,
     u64,
@@ -119,6 +120,7 @@ type RestMark = (
     bool,
     bool,
     bool,
+    Option<crate::sim::entity_store::SteadySummary>,
 );
 
 impl Simulation {
@@ -159,6 +161,7 @@ impl Simulation {
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.substrate.miners,
                 &self.bombs,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -308,6 +311,7 @@ pub(super) fn steady_visit_acts(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -331,7 +335,7 @@ pub(super) fn steady_visit_acts(
     rules: &RuleSet,
 ) -> bool {
     use super::techno_ai::{
-        allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
+        allied_target_drops_entity, house_heal_frame, house_heals, illegal_target_drop_frame,
         illegal_target_drops, target_reach_acts,
     };
     let frame = session.binary_frame();
@@ -384,7 +388,7 @@ pub(super) fn steady_visit_acts(
                     id,
                     rules,
                 )
-                || allied_target_drops(
+                || allied_target_drops_entity(
                     playfield_bounds,
                     entities,
                     interner,
@@ -394,6 +398,7 @@ pub(super) fn steady_visit_acts(
                     houses,
                     terrain,
                     id,
+                    entity,
                     rules,
                 )
                 || target_reach_acts(
@@ -423,7 +428,8 @@ pub(super) fn steady_visit_acts(
         // `0x0051BC51`) when the object is ready to commence it.
         || (entity.mission.queued() != MissionId::NONE
             && crate::sim::mission::authority::queued_mission_commences(
-                occupancy, entities, interner, houses, terrain, frame, id, rules,
+                occupancy, entities,
+            miners, interner, houses, terrain, frame, id, rules,
             ))
 }
 
@@ -694,6 +700,7 @@ fn resting_candidate_at(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -734,11 +741,12 @@ fn resting_candidate_at(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let (quiet, quiet_imp) = if quiet_done {
         (None, false)
-    } else if quiet_impossible(entity, object, rules, slave_managers) {
+    } else if quiet_impossible(entity, object, rules, slave_managers, miners) {
         debug_assert!(
             quiet_candidate(
                 entities,
                 slave_managers,
+                miners,
                 slot,
                 entity,
                 object,
@@ -756,6 +764,7 @@ fn resting_candidate_at(
         let q = quiet_candidate(
             entities,
             slave_managers,
+            miners,
             slot,
             entity,
             object,
@@ -809,8 +818,17 @@ fn resting_candidate_at(
         );
         (s, false)
     };
-    (quiet.is_some() || steady || quiet_imp || steady_imp)
-        .then_some((slot, id, quiet, steady, quiet_imp, steady_imp))
+    let steady_summary =
+        steady.then(|| crate::sim::entity_store::SteadySummary::of(entity, object, terrain));
+    (quiet.is_some() || steady || quiet_imp || steady_imp).then_some((
+        slot,
+        id,
+        quiet,
+        steady,
+        quiet_imp,
+        steady_imp,
+        steady_summary,
+    ))
 }
 
 /// Ask every live object, after the object pass, whether it goes quiet
@@ -837,6 +855,7 @@ pub(super) fn mark_resting_after_pass(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -857,6 +876,7 @@ pub(super) fn mark_resting_after_pass(
                 hidden_occupation,
                 &*entities,
                 slave_managers,
+                miners,
                 bombs,
                 interner,
                 terrain_objects,
@@ -870,8 +890,16 @@ pub(super) fn mark_resting_after_pass(
             )
         })
     };
-    for (slot, id, quiet, steady, quiet_imp, steady_imp) in marks {
-        entities.publish_resting_marks_at_slot(slot, id, quiet, steady, quiet_imp, steady_imp);
+    for (slot, id, quiet, steady, quiet_imp, steady_imp, steady_summary) in marks {
+        entities.publish_resting_marks_at_slot(
+            slot,
+            id,
+            quiet,
+            steady,
+            quiet_imp,
+            steady_imp,
+            steady_summary,
+        );
     }
 }
 

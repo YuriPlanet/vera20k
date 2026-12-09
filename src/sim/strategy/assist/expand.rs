@@ -2016,7 +2016,7 @@ mod tests {
             Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
         for y in field.1..field.1 + 4 {
             for x in field.0..field.0 + 4 {
-                sim.overlay_grid
+                sim.overlay_grid_mut_for_test()
                     .as_mut()
                     .expect("the installed overlay grid")
                     .place_overlay(x, y, ore, 0);

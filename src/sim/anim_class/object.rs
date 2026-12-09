@@ -591,7 +591,7 @@ impl AnimObject {
     }
 
     /// The owning House (`AnimClass+0x180`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn owner_house(&self) -> Option<InternedId> {
         self.owner_house
     }
@@ -608,7 +608,7 @@ impl AnimObject {
 
     /// The bullet whose expiry ends this anim (`AnimClass+0x17C`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn attached_bullet(&self) -> Option<u64> {
+    pub fn attached_bullet(&self) -> Option<u64> {
         self.attached_bullet
     }
 

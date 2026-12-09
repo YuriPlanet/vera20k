@@ -528,7 +528,8 @@ impl TeleportRuntime {
 impl crate::sim::game_entity::GameEntity {
     /// The Chronosphere warp, on the active Teleport or one a Drive suspended:
     /// it holds the owner's `+0x271` and `+0x27C` whichever locomotor is active.
-    pub(crate) fn chrono_warp(&self) -> Option<&ChronoWarp> {
+    #[doc(hidden)]
+    pub fn chrono_warp(&self) -> Option<&ChronoWarp> {
         self.locomotor.as_ref()?.warp_teleport()?.chrono()
     }
 
@@ -544,7 +545,7 @@ impl crate::sim::game_entity::GameEntity {
     }
 
     /// Techno `+0x27C`, the Chronosphere's warp latch.
-    pub(crate) fn chrono_warp_latch(&self) -> bool {
+    pub fn chrono_warp_latch(&self) -> bool {
         self.chrono_warp().is_some_and(ChronoWarp::latched)
     }
 
@@ -940,6 +941,7 @@ pub(crate) fn teleport_move_to(
         if mission_ready_to_commence(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -1023,7 +1025,8 @@ pub(crate) fn teleport_move_to(
             object_placement_scope_depth,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities, &substrate.slave_managers,
+            &substrate.entities,
+            &substrate.slave_managers,
             &*interner,
             terrain_objects,
             session,
@@ -1442,7 +1445,8 @@ fn teleport_unit_marked(
             object_placement_scope_depth,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities, &substrate.slave_managers,
+            &substrate.entities,
+            &substrate.slave_managers,
             interner,
             terrain_objects,
             session,

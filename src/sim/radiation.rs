@@ -122,6 +122,68 @@ pub struct RadSite {
 }
 
 impl RadSite {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn center_for_test(&self) -> (u16, u16) {
+        self.center
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn radius_leptons_for_test(&self) -> i32 {
+        self.radius_leptons
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn level_for_test(&self) -> i32 {
+        self.level
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn level_steps_for_test(&self) -> i32 {
+        self.level_steps
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn duration_for_test(&self) -> i32 {
+        self.duration
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn remaining_for_test(&self) -> i32 {
+        self.remaining
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn level_timer_for_test(&self) -> CdTimer {
+        self.level_timer
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn light_timer_for_test(&self) -> CdTimer {
+        self.light.timer
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn light_base_tint_for_test(&self) -> [i32; 3] {
+        self.light.base_tint
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn light_decrement_for_test(&self) -> i32 {
+        self.light.decrement
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn start_light_timer_for_test(&mut self, start_frame: i32, duration: i32) {
+        self.light.timer.start(start_frame, duration);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn add_radius_leptons_for_test(&mut self, delta: i32) {
+        self.radius_leptons += delta;
+    }
+}
+
+impl RadSite {
     pub const fn id(&self) -> RadSiteId {
         self.id
     }
@@ -298,7 +360,7 @@ impl RadiationLight {
 ///65B874..65B898: three low-dword IMULs followed by signed IDIV. A wide
 /// product changes long-lived stacked sources; native overflow/sign controls
 /// in radiation_light_lifecycle.json exercise this exact shared operation.
-fn fade_rad_tint(base: [i32; 3], remaining: i32, duration: i32) -> [i32; 3] {
+pub fn fade_rad_tint(base: [i32; 3], remaining: i32, duration: i32) -> [i32; 3] {
     // A malformed type can make the lifetime zero; native's IDIV would fault,
     // but outside data must never stop the game. A zero lifetime has no
     // remaining fraction to tint with.
@@ -429,6 +491,18 @@ pub struct RadiationState {
     /// VERA-only monotonic counter bumped whenever a detonation creates or
     /// merges a radiation site. Never serialized or hashed.
     generation: u64,
+}
+
+impl RadiationState {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn site_mut_for_test(&mut self, id: RadSiteId) -> Option<&mut RadSite> {
+        self.sites.get_mut(&id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn creation_order_mut_for_test(&mut self) -> &mut Vec<RadSiteId> {
+        &mut self.creation_order
+    }
 }
 
 /// The wire form keeps retail's center-keyed `sites`/`creation_order` in their
@@ -968,7 +1042,7 @@ impl RadiationState {
         self.sites.values()
     }
 
-    pub(crate) fn sites_in_update_order(&self) -> impl Iterator<Item = &RadSite> {
+    pub fn sites_in_update_order(&self) -> impl Iterator<Item = &RadSite> {
         self.creation_order.iter().rev().map(|id| {
             self.sites
                 .get(id)
@@ -1094,7 +1168,7 @@ impl RadiationState {
     /// decay amount times the decay steps the site still had ahead of it.
     /// The division and final store retain native masked zero-step behavior;
     /// ordinary stock DESO sites have five level steps.
-    fn decrease_site_levels(
+    pub fn decrease_site_levels(
         &mut self,
         id: RadSiteId,
         terrain: Option<&ResolvedTerrainGrid>,
@@ -1389,7 +1463,7 @@ impl RadiationState {
     /// total behind and releases only the center registration; a Phobos site
     /// also erases its per-site cell slots. Each changed site light goes to
     /// `lights` in native reverse-creation order.
-    pub(crate) fn tick_decay(
+    pub fn tick_decay(
         &mut self,
         frame: u32,
         rules: &RuleSet,
@@ -1475,7 +1549,7 @@ impl RadiationState {
     /// One decay step: subtract `falloff / level_steps` from every cell of
     /// the square (falloff recomputed from the activation-time level, so each
     /// step removes a constant amount; the subtraction clamps at 0).
-    fn decay_step(
+    pub fn decay_step(
         &mut self,
         id: RadSiteId,
         terrain: Option<&ResolvedTerrainGrid>,
@@ -1616,10 +1690,6 @@ fn sub_site_cell(cells: &mut RadSiteCells, cell: (u16, u16), site: RadSiteId, am
 fn set_site_cell_level(cells: &mut RadSiteCells, cell: (u16, u16), site: RadSiteId, level: i32) {
     store_site_level(cells, cell, site, level.max(0));
 }
-
-#[cfg(all(test, tests_sim_p_s))]
-#[path = "radiation_native_tests.rs"]
-mod native_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "radiation_phobos_tests.rs"]

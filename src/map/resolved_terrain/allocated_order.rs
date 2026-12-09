@@ -178,6 +178,12 @@ impl AllocatedCellOrder {
 pub struct InteriorCells {
     width: u16,
     bits: Vec<u64>,
+    /// Per-row `[x_lo, x_hi)` contiguous allocated span (`x_lo < x_hi` implies
+    /// every `x in x_lo..x_hi` at row `y` is allocated with index `y * width + x`).
+    row_allocated_range: Vec<(u16, u16)>,
+    /// Per-column `[y_lo, y_hi)` contiguous allocated span (`y_lo < y_hi` implies
+    /// every `y in y_lo..y_hi` at column `x` is allocated with index `y * width + x`).
+    col_allocated_range: Vec<(u16, u16)>,
 }
 
 impl InteriorCells {
@@ -200,10 +206,50 @@ impl InteriorCells {
                 }
             }
         }
+        let mut row_allocated_range = vec![(0u16, 0u16); height];
+        for (y, span) in row_allocated_range.iter_mut().enumerate() {
+            if let Some(lo) = (0..width).find(|&x| allocated(x, y)) {
+                let mut hi = lo + 1;
+                while hi < width && allocated(hi, y) {
+                    hi += 1;
+                }
+                *span = (lo as u16, hi as u16);
+            }
+        }
+        let mut col_allocated_range = vec![(0u16, 0u16); width];
+        for (x, span) in col_allocated_range.iter_mut().enumerate() {
+            if let Some(lo) = (0..height).find(|&y| allocated(x, y)) {
+                let mut hi = lo + 1;
+                while hi < height && allocated(x, hi) {
+                    hi += 1;
+                }
+                *span = (lo as u16, hi as u16);
+            }
+        }
         Some(Self {
             width: terrain.width,
             bits,
+            row_allocated_range,
+            col_allocated_range,
         })
+    }
+
+    /// Whether every cell `(x, y)` for `x in x0..=x1` on row `y` is allocated
+    /// (guaranteeing a real regular cell with zero Dummy stamping).
+    #[inline]
+    pub fn row_all_allocated(&self, y: u16, x0: u16, x1: u16) -> bool {
+        self.row_allocated_range
+            .get(usize::from(y))
+            .is_some_and(|&(lo, hi)| x0 <= x1 && x0 >= lo && x1 < hi)
+    }
+
+    /// Whether every cell `(x, y)` for `y in y0..=y1` on column `x` is allocated
+    /// (guaranteeing a real regular cell with zero Dummy stamping).
+    #[inline]
+    pub fn col_all_allocated(&self, x: u16, y0: u16, y1: u16) -> bool {
+        self.col_allocated_range
+            .get(usize::from(x))
+            .is_some_and(|&(lo, hi)| y0 <= y1 && y0 >= lo && y1 < hi)
     }
 
     /// Whether `cell` and its eight neighbours are allocated.

@@ -181,6 +181,7 @@ pub(super) fn restore(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
 #[cfg(all(test,tests_sim_p_s))]
 mod tests {
     use super::*;
+    use crate::sim::control::intent::Order;
 
     #[test]
     fn only_a_vetoed_attack_can_recover_a_distinct_ready_alternative(){

@@ -1,6 +1,7 @@
 //! Original FirstBuildable5051E0 mixed identity gates, not a second selector.
-use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::ruleset::RuleSet;
+use crate::sim::ai_buildable::*;
 
 /// ReadOwners4750D0 and FirstBuildable505230 distinguish a present zero
 /// mask from the constructor's -1. Later empty reads retain that mask.

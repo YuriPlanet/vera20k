@@ -2027,8 +2027,8 @@ fn u24_intervening_goal_is_not_an_unchanged_duplicate(){
 #[cfg(all(test,tests_sim_c_g))]
 #[test]
 fn u25_wait_receipts_preserve_managed_outcomes(){
-    assert_eq!(OrderAdmission::Waiting(ApplyOutcome::NotReady).managed_outcome(),ApplyOutcome::NotReady);
-    assert_eq!(OrderAdmission::Waiting(ApplyOutcome::Rejected).managed_outcome(),ApplyOutcome::Rejected);
+    assert_eq!(OrderAdmission::Waiting(ApplyOutcome::NotReady).managed_receipt(),ManagedReceipt::NotReady);
+    assert_eq!(OrderAdmission::Waiting(ApplyOutcome::Rejected).managed_receipt(),ManagedReceipt::Deferred);
     let mut b=Budget::new(1);
     assert!(b.has_command_slot());
     assert!(b.try_command());

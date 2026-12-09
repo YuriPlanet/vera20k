@@ -150,6 +150,7 @@ impl EntityAtlasCheck {
         !(sprite_atlas::atlas_covers_changes(
             sprite_atlas,
             &objects,
+            sim.has_any_miner(),
             &anims,
             records,
             sim.interner(),
@@ -200,6 +201,7 @@ impl EntityAtlasGrowth {
         if sprite_atlas::atlas_covers_world(
             sprite_atlas,
             sim.entities(),
+            sim.has_any_miner(),
             source.house_colors,
             &coverage.extra_types,
             &coverage.anim_remap_keys,
@@ -233,6 +235,7 @@ impl EntityAtlasGrowth {
         let prepared = sprite_atlas::prepare_sprite_atlas(
             source.max_texture_dimension_2d,
             sim.entities(),
+            sim.has_any_miner(),
             source.asset_manager,
             &palette,
             source.theater_ext,

@@ -75,7 +75,7 @@ pub(crate) use pointer_expiry::lose_projectile_targets;
 pub(crate) use pointer_expiry::notify_anim_pointer_expired;
 pub(crate) use pointer_expiry::shorten_passive_scan_timer;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use reveal::clear_lifecycle_test_events_for_test;
+pub use reveal::clear_lifecycle_test_events_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reveal::trace_lifecycle_for_test;
 pub(crate) use uninit::begin_particle_system_retirement;
@@ -210,7 +210,7 @@ impl TechnoDiscoveryHistory {
     /// `+0x41C`. Discovery and Conceal read the field here; tests read it
     /// through this.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn discovered_by_other_house(self) -> bool {
+    pub const fn discovered_by_other_house(self) -> bool {
         self.discovered_by_other_house
     }
 
@@ -512,7 +512,7 @@ impl<'a> UninitContext<'a> {
     }
 
     /// The same context for one nested call.
-    pub(crate) fn reborrow(&mut self) -> UninitContext<'_> {
+    pub fn reborrow(&mut self) -> UninitContext<'_> {
         UninitContext {
             terrain: self.terrain,
             rules: self.rules,
@@ -594,7 +594,7 @@ pub enum PlacementEvidence {
     FootEntryAdmitted,
 }
 
-pub(crate) struct TargetingSweepReceipt {
+pub struct TargetingSweepReceipt {
     #[cfg(any(test, feature = "test-support"))]
     pub cell_detaches: Vec<crate::sim::combat::combat_aoe::CellTargetDetach>,
 }
@@ -606,7 +606,7 @@ pub(crate) struct TargetingSweepReceipt {
 /// and close it in pairs, so it is balanced at frame boundaries; it is not
 /// saved or hashed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ObjectPlacementScope {
+pub struct ObjectPlacementScope {
     depth: u32,
 }
 
@@ -652,7 +652,7 @@ impl ObjectPlacementScope {
     }
 
     /// How many placement scopes are open.
-    pub(crate) fn depth(&self) -> u32 {
+    pub fn depth(&self) -> u32 {
         self.depth
     }
 
@@ -664,7 +664,7 @@ impl ObjectPlacementScope {
 impl Simulation {
     /// `operation` inside an [`ObjectPlacementScope::open`] bracket.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_object_placement_scope<R>(
+    pub fn with_object_placement_scope<R>(
         &mut self,
         operation: impl FnOnce(&mut Self) -> R,
     ) -> R {
@@ -679,12 +679,12 @@ impl Simulation {
     }
 
     /// How many placement scopes are open (the `0xA8E7AC` nesting dword).
-    pub(crate) fn object_placement_scope_depth(&self) -> u32 {
+    pub fn object_placement_scope_depth(&self) -> u32 {
         self.object_placement_scope.depth()
     }
 }
 
-pub(crate) fn object_placement_scope_active(object_placement_scope_depth: u32) -> bool {
+pub fn object_placement_scope_active(object_placement_scope_depth: u32) -> bool {
     object_placement_scope_depth != 0
 }
 
@@ -709,7 +709,7 @@ impl Simulation {
     /// (`0x005A91E0`); VERA raises it around a convenience spawn's Unlimbo
     /// ([`Self::spawn_object`]), whose buildings stand like a map's. Native's
     /// other readers of the byte keep the clear byte's answer.
-    pub(crate) fn with_buildup_bypass<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
+    pub fn with_buildup_bypass<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
         let saved = std::mem::replace(&mut self.buildup_bypass, true);
         let result = operation(self);
         self.buildup_bypass = saved;
@@ -941,6 +941,18 @@ pub enum LifecycleOutput {
     /// HousePlace4FB328 clears active and saved placement after BuildingSlam.
     BuildingPlacementSucceeded {
         owner: InternedId,
+    },
+    /// HouseClass::Place_Object 0x004FB0E0 returns before either placement
+    /// tail when its factory holds no completed product (or no active
+    /// Construction Yard exists): the success clear 0x004FB328..0x004FB35A and
+    /// the failed-Unlimbo restore 0x004FB395..0x004FB4A0 both stay out. Only
+    /// non-sentinel building PLACE commands emit this fact. The local input
+    /// owner drops only a matching saved pending foundation so its red cells
+    /// leave the terrain without clearing an unrelated cursor.
+    BuildingPlacementRefused {
+        owner: InternedId,
+        category: crate::sim::production::ProductionCategory,
+        cell: (u16, u16),
     },
     /// HouseAbandon4FAB83/4FAB9F clears the local current cursor. The app's
     /// strip owner derives this effect from the admitted House begin/end

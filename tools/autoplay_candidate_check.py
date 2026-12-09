@@ -18,10 +18,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / "tools/autoplay_test_plan.json"
-FOCUSED = ["cargo", "test", "--locked", "-p", "vera20k-core", "--lib",
-           "--features", "test-focus,tests-rules-a-n,tests-sim-a-b,tests-sim-c-g,tests-sim-p-s", "ap0"]
-ARCHITECTURE = ["cargo", "test", "--locked", "-p", "vera20k", "--lib",
-                "--features", "test-focus,tests-root"]
+# Upstream split the former vera20k-core test groups into independent crates.
+# The ap0 suite lives in vera20k-rules and vera20k-sim; use Cargo's
+# package-qualified feature syntax so one invocation still covers both.
+FOCUSED = ["cargo", "test", "--locked", "-p", "vera20k-rules", "-p", "vera20k-sim", "--lib",
+           "--features",
+           "vera20k-rules/test-focus,vera20k-rules/tests-rules-a-n,vera20k-rules/tests-rules-o-z,"
+           "vera20k-sim/test-focus,vera20k-sim/tests-sim-a-b,vera20k-sim/tests-sim-c-g,"
+           "vera20k-sim/tests-sim-p-s", "ap0"]
+# Upstream moved the pinned architecture guards into their own crate.
+ARCHITECTURE = ["cargo", "test", "--locked", "-p", "vera20k-arch-guards", "--lib",
+                "--features", "test-focus,tests-architecture-guards"]
 REQUIRED_ARCHITECTURE = frozenset(['production_dependency_edges_match_frozen_ledger_inventory', 'production_scenario_mode_reads_stay_behind_admission', 'engine_platform_and_process_reads_have_pinned_files', 'engine_per_client_reads_have_pinned_callers', 'sim_names_no_upper_layer_root_even_in_tests', 'sim_ai_layers_depend_one_way'])
 # Explicit, reviewed inputs only: never serialize the entire process environment.
 POLICY_ENV = ("VERA20K_BRAIN", "AUTOPLAY_UCA", "AUTOPLAY_SBE", "AUTOPLAY_HONEST",

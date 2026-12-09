@@ -1028,8 +1028,8 @@ where
 }
 
 /// Compatibility fixtures exercise object construction separately from the generator tail.
-#[cfg(test)]
-pub(crate) fn populate_staged_fixture<F>(
+#[cfg(any(test, feature = "test-support"))]
+pub fn populate_staged_fixture<F>(
     sim: &mut Simulation,
     map_data: &crate::map::map_file::MapFile,
     resolved_terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
@@ -1228,11 +1228,7 @@ where
             overlay_registry,
             generated_inits,
         )?;
-        let miner_count: usize = sim
-            .entities()
-            .values()
-            .filter(|e| e.miner().is_some())
-            .count();
+        let miner_count = sim.substrate.miners.records().len();
         log::info!("Miner components attached: {}", miner_count);
     }
     if authored_overlay_registry.is_none() && !resolved_terrain.tile_animations().is_empty() {
@@ -1250,7 +1246,7 @@ where
             map_data.header.width as i32,
             map_data.header.height as i32,
         );
-        let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
+        let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(
             sim.session(),
             sim.map
                 .resolved_terrain
@@ -1521,7 +1517,7 @@ where
     //read-only definition decision spends no RNG/native IDs and only ORs
     //line bits that neither tiberium valuation nor Recalc changes.
     let bounds =
-        crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim.session(), &terrain);
+        crate::sim::scenario_bootstrap::native_start_bounds_from_session(sim.session(), &terrain);
     sim.trigger_runtime.initialize_cell_trigger_lines(
         bounds,
         &mut terrain,

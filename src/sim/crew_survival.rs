@@ -210,17 +210,7 @@ impl NoSurvivor {
 
 /// The building's foundation cells in `vt+0x108(0)` list order (the order
 /// Phase B walks), from its origin cell.
-pub(crate) fn foundation_cells(
-    rx: u16,
-    ry: u16,
-    foundation: &crate::rules::foundation::Foundation,
-) -> impl Iterator<Item = (u16, u16)> + '_ {
-    foundation.cell_offsets().filter_map(move |(dx, dy)| {
-        let x = u16::try_from(i32::from(rx) + i32::from(dx)).ok()?;
-        let y = u16::try_from(i32::from(ry) + i32::from(dy)).ok()?;
-        Some((x, y))
-    })
-}
+pub(crate) use crate::sim::sim_geo::foundation_cells;
 
 /// The unit gate against `CrewEscape=` (`0x00738218..0x0073822D`: FILD,
 /// FMUL `0x007E3570`, FCOMP `Rules+0x5C0`, `TEST AH,1`). For the stock 50% it

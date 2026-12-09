@@ -89,9 +89,32 @@ impl RuleSet {
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
         rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
         rules.clear_npatch_superweapon_actions();
+        if !rules.phobos {
+            rules.clear_phobos_locomotor_aliases();
+        }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
+    }
+
+    /// A Phobos semantic `Locomotor=` alias is parsed in every build so the
+    /// switch can see it. If the setting, `[General] Phobos=no` or the absence
+    /// of any other Phobos input keeps Phobos off, the alias has no effect:
+    /// restore the type constructor's Teleport seed. Braced CLSIDs never carry
+    /// the flag and keep their value.
+    fn clear_phobos_locomotor_aliases(&mut self) {
+        for object in &mut self.object_list {
+            if object.locomotor_alias {
+                object.locomotor = crate::rules::locomotor_type::DEFAULT_INSTALLED_KIND;
+                object.locomotor_alias = false;
+            }
+        }
+        for warhead in &mut self.warhead_types {
+            if warhead.locomotor_alias {
+                warhead.locomotor = crate::rules::locomotor_type::DEFAULT_INSTALLED_KIND;
+                warhead.locomotor_alias = false;
+            }
+        }
     }
 
     /// A patch action name that survives in a game where NPatch does not play
@@ -1642,7 +1665,6 @@ impl RuleSet {
                 })
             })
             .collect();
-        #[cfg(feature = "phobos")]
         let sw_sidebar = crate::rules::phobos_sw_sidebar::SuperWeaponSidebarGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
         let selection_flash =
@@ -1656,7 +1678,6 @@ impl RuleSet {
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
         let phobos_airburst = crate::rules::phobos_airburst::PhobosAirburstGlobals::from_ini(ini);
-        #[cfg(feature = "phobos")]
         let side_sw_sidebar_art: Vec<
             crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt,
         > = country_side_registry
@@ -1664,7 +1685,13 @@ impl RuleSet {
             .iter()
             .map(|name| {
                 ini.section(name)
-                    .map(crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt::from_section)
+                    .map(|section| {
+                        crate::rules::phobos_switch::phobos_read(|| {
+                            crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt::from_section(
+                                section,
+                            )
+                        })
+                    })
                     .unwrap_or_default()
             })
             .collect();
@@ -2049,7 +2076,6 @@ impl RuleSet {
             ),
             #[cfg(feature = "phobos")]
             side_gdi_positions,
-            #[cfg(feature = "phobos")]
             sw_sidebar,
             #[cfg(feature = "phobos")]
             selection_flash,
@@ -2059,7 +2085,6 @@ impl RuleSet {
             power_plant_enhancer,
             #[cfg(feature = "phobos")]
             phobos_airburst,
-            #[cfg(feature = "phobos")]
             side_sw_sidebar_art,
             side_extensions: country_side_registry.side_extensions,
             side_indices: country_side_registry.side_indices,

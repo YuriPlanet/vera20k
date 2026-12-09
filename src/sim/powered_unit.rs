@@ -122,13 +122,13 @@ pub(crate) const EVA_ROBOT_TANKS_BACK_ONLINE: &str = "EVA_RobotTanksBackOnline";
 /// Removed_From_Game stops it counting (`0x0050269F`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub(crate) struct PoweredCenter {
+pub struct PoweredCenter {
     counted: bool,
 }
 
 impl PoweredCenter {
     /// The building counts among its house's powered centers.
-    pub(crate) const fn is_counted(self) -> bool {
+    pub const fn is_counted(self) -> bool {
         self.counted
     }
 
@@ -458,7 +458,7 @@ impl<'t> PoweredUnits<'t> {
 }
 
 /// `HouseClass @ 0x0050E1B0`: the house counts a powered center.
-pub(crate) fn has_powered_center(houses: &Houses, owner: InternedId) -> bool {
+pub fn has_powered_center(houses: &Houses, owner: InternedId) -> bool {
     houses
         .get(&owner)
         .is_some_and(|house| house.has_powered_center())

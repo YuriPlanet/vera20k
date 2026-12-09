@@ -441,7 +441,7 @@ pub fn initialize_trigger_definitions(
     };
 }
 
-pub(crate) fn trigger_difficulty(
+pub fn trigger_difficulty(
     session: &ScenarioSession,
     triggers: &crate::sim::trigger_runtime::TriggerRuntime,
 ) -> i32 {
@@ -580,7 +580,7 @@ impl Simulation {
 /// Native4AD1B3 ordered CellTags reader. Run after Cell storage is installed
 /// and before authored Techno attachments/Fill. Reads through shared INI
 /// readers; registry/instance order is never taken from a HashMap scan.
-pub(crate) fn install_authored_cell_trigger_tags(
+pub fn install_authored_cell_trigger_tags(
     session: &ScenarioSession,
     rng: &mut SimRng,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
@@ -698,14 +698,14 @@ impl Simulation {
     }
 
     /// Object+34 nonnull gate; dispatch itself owns Tag liveness.
-    #[cfg(test)]
-    pub(crate) fn object_has_trigger_tag(&self, object: u64) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn object_has_trigger_tag(&self, object: u64) -> bool {
         object_has_trigger_tag(&self.trigger_runtime, object)
     }
 }
 
 /// Object+34 nonnull gate; dispatch itself owns Tag liveness.
-pub(crate) fn object_has_trigger_tag(
+pub fn object_has_trigger_tag(
     triggers: &crate::sim::trigger_runtime::TriggerRuntime,
     object: u64,
 ) -> bool {

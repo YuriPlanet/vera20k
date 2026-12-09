@@ -2140,9 +2140,9 @@ impl Brain for AssistBrain {
     }
 
     fn managed_fallback(&mut self, actor: u64,
-        kind: crate::sim::behavior::managed::MicroKind,
-        reason: crate::sim::behavior::managed::FallbackReason, tick: u64) {
-        use crate::sim::behavior::managed::{FallbackReason, MicroKind};
+        kind: crate::sim::control::MicroKind,
+        reason: crate::sim::control::FallbackReason, tick: u64) {
+        use crate::sim::control::{FallbackReason, MicroKind};
         if kind != MicroKind::Retreat || !matches!(reason,
             FallbackReason::NoProgress | FallbackReason::RepeatedNotReady | FallbackReason::Refused)
         { return; }

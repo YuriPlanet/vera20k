@@ -1190,8 +1190,8 @@ mod tests {
             .expect("a barracks");
         let census = ledger(&rules, &sim, owner);
         let obs = Observation::new(&sim, owner);
-        let (ty, _) =
-            pick(&rules, &obs, &census, Item::Repair).expect("a depot the base can build");
+        let (ty, _) = pick_available(&rules, &obs, &census, Item::Repair, &|_, _| true)
+            .expect("a depot the base can build");
         assert!(ty.unit_repair, "the step answers UnitRepair=: {}", ty.id);
     }
 

@@ -51,9 +51,27 @@ pub mod skirmish_modes;
 #[path = "../rng_continuation.rs"]
 pub mod rng_continuation;
 
+// The retail Battle fixtures that load a stock map (`rules::retail_ini_fixture`
+// re-exports them above `map`).
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../retail_battle_fixture.rs"]
+pub mod retail_battle_fixture;
+
 // The layers below, as `crate::...` the way the engine names them.
-use vera20k_rules::{assets, rules};
+use vera20k_rules::assets;
 use vera20k_util::util;
+
+// Rules re-exported with the retail Battle fixtures (which load stock maps)
+// so higher crates can write `use vera20k_map::rules;` without duplicating the shim.
+pub mod rules {
+    pub use vera20k_rules::rules::*;
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub mod retail_ini_fixture {
+        pub use crate::retail_battle_fixture::*;
+        pub use vera20k_rules::rules::retail_ini_fixture::*;
+    }
+}
 
 // Fixture files that library tests read from the checkout.
 #[cfg(any(test, feature = "test-support"))]

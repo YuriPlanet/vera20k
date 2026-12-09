@@ -10,8 +10,9 @@
 use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::picture_hud::{PictureHud, covering};
 use crate::app::presentation::sidebar_build::{
-    CameoStatusLabels, OUTLINE_DEPTH, READY_PAD_X, READY_PAD_Y, build_gclock_stage_instance,
-    place_canvas_crop_in_slot, rect_outline_edges, status_label_fit, superweapon_status_label,
+    CameoStatusLabels, OUTLINE_DEPTH, READY_PAD_X, READY_PAD_Y, build_darken_instance,
+    build_gclock_stage_instance, place_canvas_crop_in_slot, rect_outline_edges, status_label_fit,
+    superweapon_status_label,
 };
 use crate::app::presentation::text_hud::{TextHud, rgb, rounded};
 use crate::app::renderer_state::RendererState;
@@ -24,6 +25,7 @@ use crate::ui::sidebar::Rect;
 pub(crate) struct SwSidebarInstances {
     pub(crate) chrome: Vec<SpriteInstance>,
     pub(crate) cameo: Vec<SpriteInstance>,
+    pub(crate) darken: Vec<SpriteInstance>,
     pub(crate) gclock: Vec<SpriteInstance>,
     pub(crate) hover: Vec<SpriteInstance>,
     pub(crate) overlay: Vec<SpriteInstance>,
@@ -37,6 +39,8 @@ pub(crate) struct SwSidebarHuds {
     chrome: PictureHud,
     /// The buttons' cameos, from the cameo atlas.
     cameo: PictureHud,
+    /// DARKEN.SHP over a cameo whose launch is refused.
+    darken: PictureHud,
     /// Their progress clocks, from the chrome atlas.
     gclock: PictureHud,
     /// The hovered toggle's and button's outlines.
@@ -65,7 +69,12 @@ pub(crate) fn build(
     labels: CameoStatusLabels<'_>,
     ready_tint: [f32; 3],
 ) -> SwSidebarInstances {
-    for pictures in [&mut huds.chrome, &mut huds.cameo, &mut huds.gclock] {
+    for pictures in [
+        &mut huds.chrome,
+        &mut huds.cameo,
+        &mut huds.darken,
+        &mut huds.gclock,
+    ] {
         pictures.begin();
     }
     huds.hover.begin();
@@ -79,6 +88,7 @@ pub(crate) fn build(
     SwSidebarInstances {
         chrome: huds.chrome.finish().to_vec(),
         cameo: huds.cameo.finish().to_vec(),
+        darken: huds.darken.finish().to_vec(),
         gclock: huds.gclock.finish().to_vec(),
         hover: huds.hover.boxes().copied().collect(),
         overlay: huds.labels.boxes().copied().collect(),
@@ -233,13 +243,15 @@ fn draw(
         ) else {
             continue;
         };
-        let mut instance = sprite_cameo(cameo, rect, DEPTH_CAMEO);
+        let instance = sprite_cameo(cameo, rect, DEPTH_CAMEO);
         // `SWButtonClass::Draw` darkens a ready superweapon its owner cannot
         // pay for, or one whose Ares targeting constraints refuse manual fire.
-        // RESIDUAL: Phobos blits DARKEN.SHP with `BlitterFlags::Darken`; VERA
-        // halves the cameo instead.
-        if (entry.view.is_ready && !entry.view.can_afford) || entry.view.constraints_blocked {
-            instance.tint = [0.5, 0.5, 0.5];
+        // Phobos blits DARKEN.SHP with `BlitterFlags::Darken`.
+        if ((entry.view.is_ready && !entry.view.can_afford) || entry.view.constraints_blocked)
+            && let Some(mask) = chrome.and_then(|atlas| atlas.darken.as_ref())
+            && let Some(instance) = build_darken_instance(mask, slot, [0.0, 0.0], 1)
+        {
+            picture(&mut huds.darken, instance);
         }
         picture(&mut huds.cameo, instance);
         if entry.view.display.draw_progress

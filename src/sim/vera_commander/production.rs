@@ -15,65 +15,16 @@
 //! builds transports for the land army first, and warships only where water
 //! reaches the enemy.
 
-use serde::{Deserialize, Serialize};
-
 use super::model::{Force, Kind, Part, Profile, Profiles, edge};
 use super::view::{Memory, View};
 use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
-use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::ExtModules;
-use crate::sim::houses::Houses;
-use crate::sim::intern::{InternedId, StringInterner};
-use crate::sim::production::{ProductionState, buildable_by_player, find_factory};
-use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::world::gated::DebugTools;
-use crate::sim::world::{Simulation, TypeTechLevels, cost_of};
-
-/// The factories' choices, best first: type array indices of each
-/// [`UnitChoiceKind`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Plan {
-    pub unit: Vec<i32>,
-    pub naval: Vec<i32>,
-    pub infantry: Vec<i32>,
-    pub aircraft: Vec<i32>,
-    /// Where war factory and naval yard share one choice (no NPatch): a
-    /// ship before a land unit.
-    pub naval_first: bool,
-    /// Credits the factories leave for the building the base builds next.
-    #[serde(default)]
-    pub reserve: i32,
-    /// For each kind, in [`Plan::spread`]'s order: how many choices come
-    /// first because the house needs them (a construction yard, an
-    /// engineer, transports), and how many after them are about equally
-    /// good.
-    #[serde(default)]
-    pub lead: [u8; 4],
-    #[serde(default)]
-    pub near: [u8; 4],
-}
-
-impl Plan {
-    pub(crate) fn choices(&self, kind: UnitChoiceKind) -> &[i32] {
-        match kind {
-            UnitChoiceKind::Unit => &self.unit,
-            UnitChoiceKind::NavalUnit => &self.naval,
-            UnitChoiceKind::Infantry => &self.infantry,
-            UnitChoiceKind::Aircraft => &self.aircraft,
-        }
-    }
-
-    /// How many of `kind`'s choices come first because the house needs
-    /// them, and how many after them are about equally good.
-    pub(crate) fn spread(&self, kind: UnitChoiceKind) -> (usize, usize) {
-        let slot = kind_slot(kind);
-        (usize::from(self.lead[slot]), usize::from(self.near[slot]))
-    }
-}
+use crate::sim::commander_bridge::player_can_build;
+use crate::sim::commander_state::Plan;
+use crate::sim::intern::InternedId;
+use crate::sim::world::{Simulation, cost_of};
 
 fn kind_slot(kind: UnitChoiceKind) -> usize {
     match kind {
@@ -126,76 +77,6 @@ impl Factories {
         }
         factories
     }
-}
-
-/// A player-rules commander needs an online producer and permission to start
-/// another copy. Historical commanders keep their recorded prerequisite and
-/// factory checks, including the sidebar's treatment of a type at its limit.
-pub(crate) fn player_can_build(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    type_tech_levels: &TypeTechLevels,
-    production: &ProductionState,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    houses: &Houses,
-    triggers: &TriggerRuntime,
-    ext_modules: &ExtModules,
-    rules: &RuleSet,
-    owner: InternedId,
-    object: &ObjectType,
-) -> bool {
-    if houses
-        .get(&owner)
-        .is_some_and(|house| house.commander_uses_player_rules(session.rule_policy()))
-    {
-        return crate::sim::production::player_factory_for_new_order(
-            entities,
-            interner,
-            type_tech_levels,
-            production,
-            session,
-            debug_tools,
-            houses,
-            triggers,
-            ext_modules,
-            rules,
-            owner,
-            object,
-        )
-        .is_some();
-    }
-    buildable_by_player(
-        entities,
-        interner,
-        type_tech_levels,
-        production,
-        session,
-        debug_tools,
-        houses,
-        triggers,
-        ext_modules,
-        rules,
-        owner,
-        object,
-    ) && find_factory(
-        entities,
-        interner,
-        type_tech_levels,
-        production,
-        session,
-        debug_tools,
-        houses,
-        triggers,
-        ext_modules,
-        rules,
-        owner,
-        object,
-        false,
-        false,
-        false,
-    )
-    .is_some()
 }
 
 /// [`player_can_build`] in `sim`.
@@ -261,6 +142,9 @@ pub(crate) struct Situation {
     pub repair_carrier: Option<InternedId>,
     /// A drop would pay with a flying transport the army lacks.
     pub lift_wanted: bool,
+    /// Open seats across staged flying transports waiting at home for combat
+    /// drop infantry (`AirDrops=`).
+    pub lift_seats: i64,
     /// Each front weighs by the root of the army's edge there
     /// (`BalanceFronts=`).
     pub balance: bool,
@@ -681,7 +565,7 @@ pub(crate) fn plan(
             && !situation.wants_engineer
             && !situation.repair_engineer
             && !situation.wants_spy;
-        if infantry_waits && !seats {
+        if infantry_waits && !seats && situation.lift_seats == 0 {
             continue;
         }
         let category = kind.category();
@@ -836,6 +720,25 @@ pub(crate) fn plan(
                     Some(carrier),
                     true,
                 );
+            }
+            // When Nighthawk drop seats are waiting at home, train combat drop
+            // infantry (GIs, Guardian GIs, SEALs, Tanya — never engineers, spies,
+            // dogs, or low-building-DPS snipers) without letting InfantryCredits
+            // or INFANTRY_SHARE stall them.
+            if situation.lift_seats > 0
+                && profile.kind == Kind::Infantry
+                && !profile.spy
+                && profile.size <= 2
+                && (profile.rate_vs_buildings() >= super::army::DROP_MIN_BUILDING_RATE
+                    || profile.c4)
+                && infantry_share < 50
+            {
+                if profile.c4 {
+                    entry.0 = entry.0.saturating_mul(150) / 100;
+                }
+                if !seats {
+                    entry.4 = true;
+                }
             }
             scored.push(entry);
         }

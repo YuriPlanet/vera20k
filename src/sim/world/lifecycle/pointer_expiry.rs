@@ -414,8 +414,8 @@ impl Simulation {
     /// The sweep ([`Self::stop_all_targeting_target`]) for the cell
     /// `(rx, ry)`, as the area-damage, cliff, bridge, foundation and
     /// wall-sale callers make it.
-    #[cfg(test)]
-    pub(crate) fn stop_all_targeting_cell(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stop_all_targeting_cell(
         &mut self,
         rx: u16,
         ry: u16,

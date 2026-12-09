@@ -21,6 +21,7 @@ impl Simulation {
         crate::sim::mission::authority::mission_ready_to_commence(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.houses,
             self.resolved_terrain(),

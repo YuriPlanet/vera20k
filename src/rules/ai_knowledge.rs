@@ -173,9 +173,13 @@ mod tests {
     use crate::rules::combat_capability::{WeaponMatch, weapon_match};
 
     fn fixture() -> RuleSet {
-        RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        // The rules crate cannot reach sim::arena_fixture; build its minimal
+        // clear-ground prefix here with the same INI reader.
+        let mut ini = crate::rules::ini_parser::IniFile::from_str("[Clear]\nBuildable=yes\n");
+        ini.merge(&crate::rules::ini_parser::IniFile::from_str(
             "[VehicleTypes]\n0=GUN\n1=PLATE\n[InfantryTypes]\n0=SOFT\n[GUN]\nStrength=300\nSpeed=5\nPrimary=Rifle\n[PLATE]\nStrength=500\nArmor=heavy\n[SOFT]\nStrength=100\nArmor=none\n[Rifle]\nDamage=100\nROF=30\nRange=8\nWarhead=Hit\nProjectile=Ground\n[Ground]\nAG=yes\nAA=no\nInviso=yes\n[Hit]\nVerses=100%,100%,100%,10%,10%,10%,10%,10%,10%,10%,10%\n"
-        )).expect("knowledge rules")
+        ));
+        RuleSet::from_ini(&ini).expect("knowledge rules")
     }
     #[test]
     fn ap013_absolute_output_is_not_a_normalized_role() {

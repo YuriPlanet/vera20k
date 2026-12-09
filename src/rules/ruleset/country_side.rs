@@ -505,17 +505,13 @@ impl RuleSet {
 
     /// Phobos `WarheadTypeExt::AllowDamageOnSelf.Get([General] ...)`: the
     /// warhead's own nullable value, then the global, defaulting to false.
-    #[cfg(feature = "phobos")]
+    /// The whole answer is off when the Phobos switch is off, including a
+    /// `[General] Phobos=no` game whose sections still carry the keys.
     pub fn allow_damage_on_self_for(&self, warhead: &WarheadType) -> bool {
-        warhead
-            .allow_damage_on_self()
-            .unwrap_or(self.general.allow_damage_on_self)
-    }
-
-    /// Phobos is compiled out: the native `DamageSelf` gate stays final.
-    #[cfg(not(feature = "phobos"))]
-    pub fn allow_damage_on_self_for(&self, _warhead: &WarheadType) -> bool {
-        false
+        self.phobos()
+            && warhead
+                .allow_damage_on_self()
+                .unwrap_or(self.general.allow_damage_on_self)
     }
 
     /// Phobos `WarheadTypeExt::DecloakDamagedTargets.Get([General] ...)`: the
@@ -583,16 +579,14 @@ impl RuleSet {
     /// CanBeSelectedNow (`0x00459C00`) first asks `0x00465D40`, true only for
     /// a 1x1 `UndeploysInto=` type, so retail admits exactly the
     /// `UndeploysInto=` buildings. Phobos's hook makes `0x00465D40` answer true
-    /// during the ID match under `BuildingTypeSelectable`, with Ares loaded.
+    /// during the ID match under `BuildingTypeSelectable`, with Ares and Phobos
+    /// running.
     /// RESIDUAL: with the switch on, native still applies CanBeSelectedNow's
     /// TechnoClass checks (`0x006FC030`); this admits every building of the
     /// type.
     pub fn structure_type_selectable(&self, id: &str) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            if self.ares && self.general.building_type_selectable {
-                return true;
-            }
+        if self.ares && self.phobos && self.general.building_type_selectable {
+            return true;
         }
         self.object(id)
             .is_some_and(|object| object.undeploys_into.is_some())
@@ -630,7 +624,6 @@ impl RuleSet {
 
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` for a native side index.
     /// Missing sides have no artwork, which is valid.
-    #[cfg(feature = "phobos")]
     pub fn side_sw_sidebar_art(
         &self,
         index: i32,

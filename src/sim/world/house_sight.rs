@@ -306,7 +306,7 @@ pub(crate) fn close_alliance_walks(
 /// House's map, so LAN/WOL runs this same owner for each human viewpoint
 /// in House order; the actual client's presentation identity stays local.
 /// Buildings are skipped at this caller. Source: original gamemd.exe.
-pub(crate) fn initialize_scenario_sight(
+pub fn initialize_scenario_sight(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
@@ -725,7 +725,7 @@ pub(super) fn walk_map_sight(
 
 impl Simulation {
     /// [`admit_module_seat_sight`] on the world's owners.
-    pub(crate) fn admit_module_seat_sight(&mut self, seat: InternedId, rules: &RuleSet) {
+    pub fn admit_module_seat_sight(&mut self, seat: InternedId, rules: &RuleSet) {
         admit_module_seat_sight(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -864,7 +864,7 @@ pub(crate) fn admit_module_seat_sight(
 /// footprints that ignored the heights, which the first release after
 /// publication then walked with them, leaving the cells only the reveal
 /// reached counted and published in sight.
-pub(crate) fn sight_height_grid(
+pub fn sight_height_grid(
     fog: &FogState,
     path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,

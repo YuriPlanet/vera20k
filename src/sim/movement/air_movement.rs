@@ -266,7 +266,7 @@ pub(crate) fn is_low_flying_in_query(
 /// missile aircraft ask their Rocket interface+80 instead of Mark/GetHeight.
 /// Existing native comparisons: tools/spatial_oracle/foot_neighbors and
 /// object_flight_height. Missing Rules context cannot dispatch named types.
-pub(crate) fn is_high_flying(
+pub fn is_high_flying(
     entity: &crate::sim::game_entity::GameEntity,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules_context: Option<(
@@ -463,6 +463,17 @@ pub(crate) fn update_fly_height(
     output
 }
 
+/// Fly `+0x34`: the Fly holds a move request. MoveTo sets it; only a
+/// landing at its destination (`0x004CEF5F`) and Stop clear it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn fly_moving(entity: &crate::sim::game_entity::GameEntity) -> bool {
+    entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.fly_runtime())
+        .is_some_and(crate::sim::movement::fly_height::FlyRuntime::moving)
+}
+
 #[cfg(all(test, any(tests_sim_movement, tests_sim_a_b)))]
 pub(crate) mod tests {
     use super::*;
@@ -470,16 +481,6 @@ pub(crate) mod tests {
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::{AirMovePhase, LocomotorState};
     use crate::util::fixed_math::SIM_ONE;
-
-    /// Fly `+0x34`: the Fly holds a move request. MoveTo sets it; only a
-    /// landing at its destination (`0x004CEF5F`) and Stop clear it.
-    pub(crate) fn fly_moving(entity: &GameEntity) -> bool {
-        entity
-            .locomotor
-            .as_ref()
-            .and_then(|locomotor| locomotor.fly_runtime())
-            .is_some_and(crate::sim::movement::fly_height::FlyRuntime::moving)
-    }
 
     #[test]
     fn unit_over_a_depressed_lane_is_grounded_on_the_bridge() {

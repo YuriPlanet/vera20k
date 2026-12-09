@@ -16,7 +16,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::{GameEntity, TechnoConstructorInit};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
-use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -287,11 +286,12 @@ impl Simulation {
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
-            ge.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+            let state = crate::sim::shield::ShieldState::new(
                 name.to_owned(),
                 ty.initial_strength(),
                 ty.strength(),
-            )));
+            );
+            ge.seldom.shield = Some(Box::new(state));
         }
         // The class constructor's one `+0x388` rate write (`Set_ROT`): `ROT=`
         // for a unit (`0x00735579`), an aircraft (`0x00413FE7`) and a building
@@ -436,11 +436,6 @@ impl Simulation {
         }
         install_authored_bridge(ge, origin);
 
-        if let Some(kind) = miner_kind_for_object(obj) {
-            let mcfg = MinerConfig::default();
-            let storage = obj.storage.max(0) as u16;
-            ge.install_miner(Box::new(Miner::new(kind, &mcfg, storage)));
-        }
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
         if obj.passengers > 0 {
             ge.passenger_role_mut()

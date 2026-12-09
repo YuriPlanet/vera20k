@@ -51,6 +51,7 @@ impl Simulation {
     ) -> Result<bool, String> {
         begin_track_end_continuation(
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -72,6 +73,7 @@ impl Simulation {
 /// Process.
 pub(crate) fn begin_track_end_continuation(
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -138,7 +140,7 @@ pub(crate) fn begin_track_end_continuation(
     }
     // 4B05B4..4B05CA: a Unit's +6D1 unload-active latch.
     if entity.category() == EntityCategory::Unit
-        && entity.miner().is_some_and(|miner| miner.unload_active())
+        && miners.get(id).is_some_and(|miner| miner.unload_active())
     {
         return Ok(false);
     }

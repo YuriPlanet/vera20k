@@ -1414,9 +1414,7 @@ impl<'a> Observation<'a> {
     /// and it is the engine's own number, not an opinion.
     pub fn miner_cargo_bales(&self, entity_id: u64) -> Option<u32> {
         self.sim
-            .entities()
-            .get(entity_id)
-            .and_then(|entity| entity.miner())
+            .miner(entity_id)
             .map(|miner| miner.cargo().len() as u32)
     }
 
@@ -1713,11 +1711,7 @@ impl<'a> Observation<'a> {
     /// Whether a harvester's hold is full: it should be on its way to a
     /// refinery, not standing where it filled.
     pub fn miner_cargo_full(&self, entity_id: u64) -> Option<bool> {
-        self.sim
-            .entities()
-            .get(entity_id)
-            .and_then(|entity| entity.miner())
-            .map(|miner| miner.is_full())
+        self.sim.miner(entity_id).map(|miner| miner.is_full())
     }
 
     /// Full strength of a type, from the frozen rules an object was built with.
@@ -4281,6 +4275,7 @@ mod u6_decision_tests {
             let factory = registry.test_factory_mut(owner,category).unwrap();
             factory.set_object_for_test(Some(PendingObject {
                 type_id: ty, entity_id: Some(actor), completion_accounted: false,
+                commander_order: false,
             }));
             factory.set_step_rate_frames_for_test(5);
             factory.set_suspended_for_test(false);

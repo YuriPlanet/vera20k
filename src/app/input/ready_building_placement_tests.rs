@@ -602,9 +602,15 @@ fn submit_current_building(fixture: &mut Fixture, cell: (u16, u16)) -> CommandEn
             ry: cell.1,
         },
     );
-    fixture
-        .input
-        .submit_building_placement(&mut fixture.projection.model, Some(preview));
+    let category = fixture
+        .rules
+        .object(&name)
+        .map(production::category_for_object);
+    fixture.input.submit_building_placement(
+        &mut fixture.projection.model,
+        Some(preview),
+        category,
+    );
     assert!(fixture.input.targeting_mode.is_none());
     assert!(fixture.input.building_placement_preview.is_none());
     assert!(fixture.input.building_placement_issuer().is_none());
@@ -2890,4 +2896,87 @@ fn sentinel_placement_keeps_human_factories_and_current_without_retry_or_eva() {
         assert_current_matches_native(&fixture, native);
         assert_saved_matches_native(&fixture, native);
     }
+}
+
+/// A refused non-sentinel building PLACE must drop only the matching saved
+/// pending foundation (same owner, category, and foundation origin cell) so
+/// its red cells leave the terrain without cancelling an unrelated active
+/// building cursor or another tab/cell pending foundation.
+#[test]
+fn a_refused_place_drops_the_saved_pending_foundation() {
+    let owner = InternedId::from_index(7);
+    let other = InternedId::from_index(8);
+    let mut input = MatchInputState::new(HotkeyBindings::default());
+    let pending_preview = production::BuildingPlacementPreview {
+        rx: 12,
+        ry: 10,
+        width: 2,
+        height: 2,
+        valid: true,
+        in_build_area: true,
+        foundation_visible: true,
+        reason: None,
+        cells: vec![production::BuildingPlacementCell {
+            coord: (12, 10),
+            valid: true,
+            level: 0,
+            slope: 0,
+        }],
+        wall_autofill_cells: vec![],
+    };
+    input.saved_building_placement = Some(super::SavedBuildingPlacement {
+        target: super::BuildingPlacementTarget {
+            type_id: "GAPOWR".to_owned(),
+            product_id: Some(42),
+            owner,
+        },
+        category: Some(ProductionCategory::Building),
+        retry_preview: None,
+        pending_preview: Some(pending_preview.clone()),
+    });
+    assert!(input.pending_building_placement_preview().is_some());
+    // Arm an unrelated Defense building as the active cursor to verify refusal
+    // never cancels active targeting_mode.
+    assert!(input.begin_building_placement("GAPILL", 99, owner));
+    let active_cursor = input.targeting_mode.clone();
+    input.building_placement_preview = Some(pending_preview);
+
+    // Wrong owner, wrong category, and wrong cell all leave saved untouched.
+    for ignored in [
+        LifecycleOutput::BuildingPlacementRefused {
+            owner: other,
+            category: ProductionCategory::Building,
+            cell: (12, 10),
+        },
+        LifecycleOutput::BuildingPlacementRefused {
+            owner,
+            category: ProductionCategory::Defense,
+            cell: (12, 10),
+        },
+        LifecycleOutput::BuildingPlacementRefused {
+            owner,
+            category: ProductionCategory::Building,
+            cell: (14, 10),
+        },
+    ] {
+        assert!(!input.apply_lifecycle_output(&ignored, Some(owner)));
+        assert!(input.saved_building_placement.is_some());
+        assert!(input.pending_building_placement_preview().is_some());
+        assert_eq!(input.targeting_mode, active_cursor);
+    }
+
+    // Matching owner + category + cell drops the saved pending foundation while
+    // keeping the active Defense cursor and its preview intact.
+    assert!(!input.apply_lifecycle_output(
+        &LifecycleOutput::BuildingPlacementRefused {
+            owner,
+            category: ProductionCategory::Building,
+            cell: (12, 10),
+        },
+        Some(owner),
+    ));
+    assert!(input.saved_building_placement.is_none());
+    assert!(input.pending_building_placement_preview().is_none());
+    assert_eq!(input.targeting_mode, active_cursor);
+    assert!(input.building_placement_preview.is_some());
 }

@@ -9,6 +9,7 @@ use crate::sim::combat::{Health, TargetKind};
 use crate::sim::command::Command;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::shield::ShieldState;
 use crate::sim::world::can_undeploy_building_runtime;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
@@ -21,7 +22,39 @@ const MCV_ART: &str = "[GACNST]\nFoundation=4x3\n\
     [GAWEAP]\nFoundation=3x2\n[GAAIRC]\nFoundation=2x2\n[GATECH]\nFoundation=2x2\n";
 
 fn make_recalc_mcv_rules(vector_values: &str) -> RuleSet {
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&recalc_mcv_text(vector_values)),
+        &IniFile::from_str(MCV_ART),
+    )
+    .expect("Recalc deploy fixture")
+}
+
+/// An MCV and its construction yard both bind `TestShield`; the deploy must
+/// carry the MCV's shield points to the building (`SyncShieldToAnother`).
+fn make_shield_mcv_rules() -> RuleSet {
     let text = format!(
+        "{}\n\
+         [ShieldTypes]\n0=TestShield\n\
+         [TestShield]\nStrength=100\nInitialStrength=100\n",
+        recalc_mcv_text("0,0,0")
+            .replace(
+                "[AMCV]\nStrength=450\nSpeed=5\nDeploysInto=GACNST\n",
+                "[AMCV]\nStrength=450\nSpeed=5\nDeploysInto=GACNST\nShieldType=TestShield\n",
+            )
+            .replace(
+                "[GACNST]\nOwner=Americans\n",
+                "[GACNST]\nOwner=Americans\nShieldType=TestShield\n",
+            )
+    );
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&text),
+        &IniFile::from_str(MCV_ART),
+    )
+    .expect("Shield deploy fixture")
+}
+
+fn recalc_mcv_text(vector_values: &str) -> String {
+    format!(
         "[General]\n\
          HarvesterUnit=HARV\n\
          AISlaveMinerNumber={vector_values}\n\
@@ -49,12 +82,7 @@ fn make_recalc_mcv_rules(vector_values: &str) -> RuleSet {
          [GATECH]\nOwner=Americans\nAIBuildThis=no\nStrength=500\n\
          [YAREFN]\nOwner=Americans\nStrength=1000\n\
          [Clear]\nBuildable=yes\n"
-    );
-    RuleSet::from_ini_with_fixed_art_for_test(
-        &IniFile::from_str(&text),
-        &IniFile::from_str(MCV_ART),
     )
-    .expect("Recalc deploy fixture")
 }
 
 fn spawn_infantry(sim: &mut Simulation, type_str: &str, owner: &str, rx: u16, ry: u16) -> u64 {
@@ -136,6 +164,43 @@ fn a_computer_mcv_deploy_turns_the_computers_paranoid() {
         let id = sim.interner.get(computer).unwrap();
         assert_eq!(sim.houses[&id].enemy_house(), Some(player), "{computer}");
     }
+}
+
+#[test]
+fn an_mcv_deploy_moves_the_shield_onto_the_building() {
+    let rules = make_shield_mcv_rules();
+    let mut sim = deploy_sim(&rules);
+    add_house(&mut sim, "Player", true);
+    let mcv = sim
+        .spawn_object("AMCV", "Player", 20, 22, 128, &rules)
+        .expect("spawn MCV");
+    sim.substrate
+        .entities
+        .get_mut(mcv)
+        .expect("MCV")
+        .seldom
+        .shield = Some(Box::new(ShieldState::new(
+        "TestShield".to_owned(),
+        40,
+        100,
+    )));
+    assert!(sim.deploy_mcv(
+        mcv,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let building = sim
+        .substrate
+        .entities
+        .values_of_category(EntityCategory::Structure)
+        .next()
+        .expect("deployed construction yard");
+    assert_eq!(
+        building.seldom.shield.as_ref().map(|shield| shield.hp()),
+        Some(40),
+        "the constructor's full shield must be replaced by the MCV's points"
+    );
 }
 
 fn add_house(sim: &mut Simulation, owner: &str, is_human: bool) {
@@ -837,6 +902,7 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
     mission_host_promote(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),

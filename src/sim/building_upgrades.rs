@@ -45,7 +45,7 @@ use std::collections::BTreeMap;
 /// RuleSet owns the immutable read result; this one runtime owner overlays
 /// those names for every building of the affected type, including later ones.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BuildingUpgradeArtNames {
+pub struct BuildingUpgradeArtNames {
     names: BTreeMap<(InternedId, u8), String>,
 }
 

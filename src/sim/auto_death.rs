@@ -53,7 +53,7 @@ use crate::sim::world::{
 /// one. Saved and hashed as the bare list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub(crate) struct AutoDeathObjects {
+pub struct AutoDeathObjects {
     ids: Vec<u64>,
 }
 

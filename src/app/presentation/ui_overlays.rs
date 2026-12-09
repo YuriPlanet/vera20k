@@ -1982,7 +1982,9 @@ fn shield_bar_instances(
     rules: &RuleSet,
     shape: &crate::render::selection_overlay::CenteredShapeStrip,
     pip_board: Option<&crate::render::selection_overlay::CenteredShapeStrip>,
+    custom_background: Option<&crate::render::selection_overlay::CenteredShapeStrip>,
     building: bool,
+    frame: i32,
     length: i32,
     bracket: (f32, f32),
     bracket_delta: f32,
@@ -1996,7 +1998,7 @@ fn shield_bar_instances(
     };
     // `0x6F65D1`/`0x6F683C` skip the whole shield bar, background included,
     // while the shield is broken and nothing will respawn it.
-    if shield.broken_non_respawning(ty) {
+    if shield.broken_non_respawning(ty, frame) {
         return;
     }
     let globals = rules.shield_globals();
@@ -2038,10 +2040,18 @@ fn shield_bar_instances(
     }
     let base = (bracket.0, bracket.1 + bracket_delta);
     let infantry = entity.category() == EntityCategory::Infantry;
+    let custom = custom_background.is_some();
+    let board = custom_background.or(pip_board);
     if entity.selection.is_selected()
-        && let Some(board) = pip_board
+        && let Some(board) = board
     {
-        let board_frame = if board.frame_count() > 2 { 2 } else { 0 } + usize::from(infantry);
+        let board_frame = if custom {
+            0
+        } else if board.frame_count() > 2 {
+            2 + usize::from(infantry)
+        } else {
+            usize::from(infantry)
+        };
         let offset = length + 1 + if infantry { length + 1 } else { 0 };
         // Phobos DrawShieldBar_Other (0x6F683C) draws PIPBRD with E00;
         // keep its texture/material separate from the following PIPS/600.
@@ -2763,7 +2773,9 @@ pub(crate) fn techno_extras_for_parent(
                 rules,
                 shape,
                 overlay.pipbrd(),
+                None,
                 true,
+                sim.session().binary_frame() as i32,
                 num_pips,
                 bracket,
                 0.0,
@@ -2870,12 +2882,22 @@ pub(crate) fn techno_extras_for_parent(
             .shield()
             .and_then(|shield| rules.shield_type(shield.type_name()))
             .map_or(0.0, |ty| ty.bracket_delta() as f32);
+        let custom_background = entity
+            .shield()
+            .and_then(|shield| rules.shield_type(shield.type_name()))
+            .and_then(|ty| {
+                ty.pips_background()
+                    .or_else(|| rules.shield_globals().pips_background())
+            })
+            .and_then(|name| overlay.shield_background(name));
         shield_bar_instances(
             entity,
             rules,
             shape,
             overlay.pipbrd(),
+            custom_background,
             false,
+            sim.session().binary_frame() as i32,
             num_pips as i32,
             bracket,
             delta + type_delta - 3.0,
@@ -3334,7 +3356,7 @@ fn scale_pip_rows(
             return rows;
         }
         let filled = entity
-            .techno_pip_fill_level(object, rules, None)
+            .techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, None)
             .clamp(0, object.pip_max(rules).max(0))
             .min(PIP_ROW_LIMIT as i32);
         //70A3B7 resets this arm three pixels above the ordinary Y anchor,
@@ -3356,7 +3378,8 @@ fn scale_pip_rows(
         // Phobos `GetControlledCount` may sum `MindControlSize=` instead of
         // the node count; the fill and overload read that effective count.
         let effective = sim.capture_effective_count(entity.stable_id(), rules);
-        let count = entity.techno_pip_fill_level(object, rules, effective);
+        let count =
+            entity.techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, effective);
         //Canonical708C30 owns count/max rounding, including signed numeric
         //boundaries. Draw70A0B5 uses frame1 below fill, frame0 afterward.
         pips.extend(
@@ -3378,7 +3401,7 @@ fn scale_pip_rows(
     //70A1E9..70A340 reads the Techno's Storage (+0x33C) for every
     //PipScale=Tiberium type, with no harvester or slave test: a Yuri Slave
     //shows the load it digs as a War Miner does.
-    let bales = entity.storage_bales();
+    let bales = entity.storage_bales(sim.miner(entity.stable_id()));
     let gems = bales
         .iter()
         .filter(|bale| bale.resource_type == crate::sim::miner::ResourceType::Gem)

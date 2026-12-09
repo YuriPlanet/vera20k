@@ -29,7 +29,7 @@ use crate::sim::world::ObjectSubstrate;
 /// 2 (NE), 3 (SW), 4 (SE) — three corners of the isometric diamond. Sub-cells
 /// 0 (center) and 1 (NW) are never assigned to infantry by the placement function
 /// (FUN_00481180 explicitly skips them: `if (uVar11 != 0 && uVar11 != 1)`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const FUNCTIONAL_SUB_CELLS: [u8; 3] = [2, 3, 4];
 
 pub(crate) fn build_blocker_neighbor_counts_with_overlays(

@@ -1047,7 +1047,7 @@ fn the_retail_policy_leaves_a_teams_members_to_its_script() {
             None,
         )
         .expect("a forming team");
-    sim.team_add_member(team, tank, false, &rules, &mut Default::default());
+    sim.team_add_member(team, tank, false, &rules);
 
     let mut policy = AssistBrain::new(0x5EED);
     let decided = frame_commands(&mut policy, &rules, &sim, owner);

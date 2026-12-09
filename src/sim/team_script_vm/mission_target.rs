@@ -14,7 +14,7 @@ impl Simulation {
     /// setters apply in member order when the world caller's call returns,
     /// after the team's own writes; each later member's preflight answers
     /// before the earlier members' setters ran.
-    pub(crate) fn team_assign_mission_target(
+    pub fn team_assign_mission_target(
         &mut self,
         team_id: u64,
         target: Option<TeamTarget>,
@@ -24,6 +24,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -51,10 +52,11 @@ impl Simulation {
 /// setters apply in member order when the world caller's call returns,
 /// after the team's own writes; each later member's preflight answers
 /// before the earlier members' setters ran.
-pub(crate) fn team_assign_mission_target(
+pub fn team_assign_mission_target(
     playfield_bounds_owner: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -98,6 +100,7 @@ pub(crate) fn team_assign_mission_target(
                     team_member_queue_mission(
                         occupancy,
                         &mut *entities,
+                        miners,
                         interner,
                         houses,
                         resolved_terrain,
@@ -223,6 +226,7 @@ pub(crate) fn team_fire_once_complete(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -243,6 +247,7 @@ pub(crate) fn team_fire_once_complete(
         playfield_bounds,
         occupancy,
         entities,
+        miners,
         call_follow_ups,
         voxel_anims,
         interner,
@@ -280,6 +285,7 @@ pub(crate) fn team_scan_limit(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -297,6 +303,7 @@ pub(crate) fn team_scan_limit(
         playfield_bounds,
         occupancy,
         entities,
+        miners,
         call_follow_ups,
         voxel_anims,
         interner,

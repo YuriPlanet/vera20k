@@ -246,7 +246,12 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
             !entity.seldom.radio_contacts.contains(far),
             "the miner contacted the far refinery at tick {tick}"
         );
-        if entity.miner().expect("miner component").cargo.is_empty() {
+        if sim
+            .miner_of(entity)
+            .expect("miner component")
+            .cargo
+            .is_empty()
+        {
             deposited_at = Some(tick);
             break;
         }
@@ -261,7 +266,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner())
+        .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
         .capacity_bales;
     assert_eq!(
@@ -353,7 +358,12 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
             }
         }
         let entity = sim.substrate.entities.get(miner).expect("miner");
-        if entity.miner().expect("miner component").cargo.is_empty() {
+        if sim
+            .miner_of(entity)
+            .expect("miner component")
+            .cargo
+            .is_empty()
+        {
             deposited = true;
             break;
         }
@@ -368,7 +378,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner())
+        .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
         .capacity_bales;
     assert_eq!(
@@ -388,7 +398,7 @@ fn arm_full_ore_return(sim: &mut Simulation, miner: u64, rules: &crate::rules::r
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner())
+        .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
         .capacity_bales;
     let bales = (0..capacity)

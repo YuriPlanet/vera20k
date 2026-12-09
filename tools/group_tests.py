@@ -34,7 +34,12 @@ SHARED_MARK = '// shared by test groups'
 
 _ATTRIBUTE = re.compile(r'^([ \t]*)#\[cfg\(', re.M)
 _MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
-_TOP_MOD = re.compile(r'^(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.M)
+_TOP_MOD = re.compile(r'^(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]', re.M)
+_MOD_DECL_IN_ROOT = re.compile(
+    r'((?:^[ \t]*#\[[^\]]*\][ \t]*\n)*)[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])',
+    re.M,
+)
+_PATH_STRING = re.compile(r'\bpath\s*=\s*"([^"]+)"')
 _GROUP_TERM = re.compile(r'tests_\w+|any\(\s*tests_\w+(?:\s*,\s*tests_\w+)*\s*,?\s*\)')
 # rustfmt's defaults: max_width and attr_fn_like_width.
 _MAX_WIDTH, _ARGUMENTS_WIDTH = 100, 70
@@ -63,6 +68,8 @@ class Crate:
     crate_root: str = ''    # the library's root file, relative to the checkout
     build_script: str = ''  # relative to the checkout; empty without one
     library: str = ''       # the library target's name, as Cargo names it
+    owned_files: frozenset[str] = frozenset()  # exact repo-relative .rs files owned by this crate
+    owned_dirs: frozenset[str] = frozenset()   # repo-relative directory prefixes (trailing `/`) owned by this crate
 
     @property
     def groups(self) -> list[str]:
@@ -104,6 +111,154 @@ def manifests(root: Path) -> dict[str, tuple[str, str, dict]]:
     return found
 
 
+def _enclosing_inline_mods_with_paths(text: str, offset: int) -> list[tuple[str, str | None]]:
+    """(name, explicit_path) of open inline `mod <name> {` blocks containing OFFSET."""
+    stack: list[tuple[int, str, str | None]] = []
+    depth = 0
+    pos = 0
+    mod_open = re.compile(r'((?:^[ \t]*#\[[^\]]*\][ \t]*\n)*)[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{', re.M)
+    while pos < offset:
+        ch = text[pos]
+        if ch == '/' and pos + 1 < offset and text[pos + 1] == '/':
+            nl = text.find('\n', pos)
+            pos = offset if nl < 0 else nl + 1
+            continue
+        if ch == '"':
+            pos += 1
+            while pos < offset and text[pos] != '"':
+                pos += 2 if text[pos] == '\\' else 1
+            pos += 1
+            continue
+        match = mod_open.match(text, pos)
+        if match and match.end() <= offset:
+            depth += 1
+            paths = _PATH_STRING.findall(match.group(1))
+            stack.append((depth, match.group(2), paths[-1] if paths else None))
+            pos = match.end()
+            continue
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            if stack and stack[-1][0] == depth:
+                stack.pop()
+            depth = max(0, depth - 1)
+        pos += 1
+    return [(name, explicit) for _, name, explicit in stack]
+
+
+def _enclosing_inline_mods(text: str, offset: int) -> list[str]:
+    """Names of open inline `mod <name> {` blocks containing byte/char OFFSET."""
+    return [name for name, _ in _enclosing_inline_mods_with_paths(text, offset)]
+
+
+def _inline_base_dir(root_dir: Path, enclosing: list[tuple[str, str | None]]) -> Path:
+    base = root_dir
+    for name, explicit in enclosing:
+        base = base / explicit if explicit is not None else base / name
+    return base
+
+
+def _root_ownership(root: Path, crate_root: str, text: str) -> tuple[frozenset[str], frozenset[str]]:
+    """Exact files and directory prefixes declared by a crate's library root file."""
+    files: set[str] = set()
+    dirs: set[str] = set()
+    root_dir = Path(crate_root).parent
+    resolved_root = root.resolve()
+
+    def norm_rel(target: Path) -> str | None:
+        try:
+            return target.resolve().relative_to(resolved_root).as_posix()
+        except ValueError:
+            return None
+
+    for match in _MOD_DECL_IN_ROOT.finditer(text):
+        attrs, name, kind = match.group(1), match.group(2), match.group(3)
+        if kind != ';':
+            continue
+        enclosing = _enclosing_inline_mods_with_paths(text, match.start(2))
+        base_dir = _inline_base_dir(root_dir, enclosing)
+        paths = _PATH_STRING.findall(attrs)
+        if paths:
+            for rel_target in paths:
+                target = root / base_dir / rel_target
+                rel_posix = norm_rel(target)
+                if rel_posix is None:
+                    continue
+                files.add(rel_posix)
+                if rel_posix.endswith('/mod.rs'):
+                    dirs.add(rel_posix.removesuffix('mod.rs'))
+                elif rel_posix.endswith('.rs'):
+                    subdir = Path(rel_posix).with_suffix('')
+                    if (root / subdir).is_dir():
+                        dirs.add(subdir.as_posix() + '/')
+        # Also register the default module file when #[cfg_attr(..., path = ...)] only overrides one target.
+        if not paths or 'cfg_attr' in attrs:
+            file_rel = norm_rel(root / base_dir / f'{name}.rs')
+            mod_rel = norm_rel(root / base_dir / name / 'mod.rs')
+            dir_rel = norm_rel(root / base_dir / name)
+            if file_rel:
+                files.add(file_rel)
+            if mod_rel:
+                files.add(mod_rel)
+            if dir_rel and (root / base_dir / name).is_dir():
+                dirs.add(dir_rel + '/')
+
+    # Also own explicit `#[path = "..."]` submodules declared inside those files
+    # (e.g. a leaf module in `vera20k-sim-base` declaring `#[path = "foo_tests.rs"] mod tests;`).
+    pending = sorted(files)
+    seen = set(pending)
+    while pending:
+        rel_file = pending.pop()
+        file_path = root / rel_file
+        if not file_path.is_file():
+            continue
+        file_text = file_path.read_text(encoding='utf-8')
+        parent_dir = Path(rel_file).parent
+        for match in _MOD_DECL_IN_ROOT.finditer(file_text):
+            attrs, kind = match.group(1), match.group(3)
+            if kind != ';':
+                continue
+            for rel_target in _PATH_STRING.findall(attrs):
+                rel_posix = norm_rel(root / parent_dir / rel_target)
+                if rel_posix and rel_posix not in seen:
+                    seen.add(rel_posix)
+                    files.add(rel_posix)
+                    pending.append(rel_posix)
+
+    # Also own the crate's own manifest directory when it lives inside `src/.../`.
+    if root_dir != Path('.') and root_dir != Path('src'):
+        crate_dir = norm_rel(root / root_dir)
+        if crate_dir:
+            dirs.add(crate_dir + '/')
+
+    return frozenset(files), frozenset(dirs)
+
+
+def file_owner(rel_posix: str, crates: dict[str, Crate]) -> Crate | None:
+    """The workspace crate owning repo-relative Rust file REL_POSIX."""
+    for crate in crates.values():
+        if crate.crate_root == rel_posix:
+            return crate
+    for crate in crates.values():
+        if rel_posix in crate.owned_files:
+            return crate
+    best: tuple[int, Crate] | None = None
+    for crate in crates.values():
+        for directory in crate.owned_dirs:
+            if rel_posix.startswith(directory):
+                if best is None or len(directory) > best[0]:
+                    best = (len(directory), crate)
+    if best is not None:
+        return best[1]
+    parts = Path(rel_posix).parts
+    if len(parts) >= 2:
+        top = parts[1].removesuffix('.rs')
+        for crate in crates.values():
+            if top in crate.top_modules:
+                return crate
+    return None
+
+
 def load(root: Path) -> dict[str, Crate]:
     crates = {}
     for package, (manifest, crate_root, data) in manifests(root).items():
@@ -112,11 +267,14 @@ def load(root: Path) -> dict[str, Crate]:
                           key=lambda item: -len(item[0]))
         member = Path(manifest).parent
         build = data['package'].get('build', 'build.rs' if (root / member / 'build.rs').is_file() else '')
+        root_text = (root / crate_root).read_text(encoding='utf-8')
+        owned_files, owned_dirs = _root_ownership(root, crate_root, root_text)
         crates[package] = Crate(
-            package, frozenset(_TOP_MOD.findall((root / crate_root).read_text(encoding='utf-8'))),
+            package, frozenset(_TOP_MOD.findall(root_text)),
             tuple(prefixes), frozenset(data.get('features', {})), manifest, crate_root,
             os.path.normpath(member / build).replace(os.sep, '/') if build else '',
-            data.get('lib', {}).get('name', package.replace('-', '_')))
+            data.get('lib', {}).get('name', package.replace('-', '_')),
+            owned_files, owned_dirs)
     return crates
 
 
@@ -206,21 +364,22 @@ def _attribute_end(text: str, start: int) -> int | None:
 
 def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
     """Every `mod` item behind a cfg that requires `test`, in any crate."""
-    owner = {top: crate for crate in crates.values() for top in crate.top_modules}
     roots = {crate.crate_root: crate.package for crate in crates.values()}
     scripts = {crate.build_script for crate in crates.values()}
     found = []
     for path in sorted((root / 'src').rglob('*.rs')):
         relative = path.relative_to(root)
-        if relative.as_posix() in scripts:
+        rel_posix = relative.as_posix()
+        if rel_posix in scripts:
             continue
-        top = relative.parts[1].removesuffix('.rs')
-        if relative.as_posix() in roots:
-            package, base = roots[relative.as_posix()], ''
-        elif top in owner:
-            package, base = owner[top].package, module_path(relative)
+        is_root = rel_posix in roots
+        if is_root:
+            package, base = roots[rel_posix], ''
         else:
-            continue
+            crate = file_owner(rel_posix, crates)
+            if crate is None:
+                continue
+            package, base = crate.package, module_path(relative)
         text = path.read_bytes().decode('utf-8')
         for match in _ATTRIBUTE.finditer(text):
             start = match.end(1)
@@ -244,9 +403,10 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
             name = _MOD.match(rest, position)
             if not name:
                 continue
+            mod_base = '::'.join(_enclosing_inline_mods(text, start)) if is_root else base
             found.append(TestMod(path, start, end, text.count('\n', 0, start) + 1, match.group(1), terms,
                                  SHARED_MARK in trailer,
-                                 f'{base}::{name.group(1)}' if base else name.group(1), package))
+                                 f'{mod_base}::{name.group(1)}' if mod_base else name.group(1), package))
     return found
 
 

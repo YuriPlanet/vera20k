@@ -176,6 +176,39 @@ impl Simulation {
             None,
         )
     }
+
+    /// [`can_place_building_at`] for a test outside the simulation with an
+    /// explicit owning house and no overlay registry.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn can_place_building_at_for_house_for_test(
+        &self,
+        rules: &RuleSet,
+        ty: &ObjectType,
+        origin: (i16, i16),
+        house: Option<InternedId>,
+    ) -> bool {
+        can_place_building_at(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            rules,
+            None,
+            ty,
+            origin,
+            house,
+            None,
+            None,
+        )
+    }
 }
 
 /// `BuildingTypeClass::CanPlaceAt @ 0x00464AC0`: a `PlaceAnywhere=` type
@@ -190,7 +223,7 @@ impl Simulation {
 /// its isolated query through this same walk and every nested Cell decision.
 /// `lifted` reads the map as it stands while that Unit is lifted for the
 /// test ([`LiftedUnit`]).
-pub(crate) fn can_place_building_at(
+pub fn can_place_building_at(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,

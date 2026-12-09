@@ -201,7 +201,7 @@ impl Clone for CaptureManagerState {
 /// World-owned controller managers. The entity's manager box is a derived
 /// read/save cache; this table is the only gameplay writer.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CaptureManagerStore {
+pub struct CaptureManagerStore {
     records: BTreeMap<u64, CaptureManagerState>,
 }
 
@@ -779,7 +779,7 @@ impl MindControlLink {
     }
 
     /// `+0x2C4` alone, which All_To_Hunt's Dominator arm reads (`0x0050144B`).
-    pub(crate) fn permanent(&self) -> bool {
+    pub fn permanent(&self) -> bool {
         self.permanent
     }
 
@@ -2412,7 +2412,7 @@ impl Simulation {
     /// game.exe's release (`0x004681E0`, RA2 Mode) only clears the victim's
     /// controller and gives it back to its house (announce 1): no ring, no
     /// MindClearedSound, no DecideUnitFate.
-    pub(crate) fn free_unit(
+    pub fn free_unit(
         &mut self,
         controller_id: u64,
         victim_id: u64,
@@ -2836,6 +2836,7 @@ pub(crate) fn decide_unit_fate_tail(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             &*houses,
             map.resolved_terrain.as_ref(),
@@ -2871,7 +2872,7 @@ pub(crate) fn decide_unit_fate_tail(
         &*houses,
         ext_modules,
         unit_owner,
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     ) {
         return;
     }
@@ -2898,7 +2899,8 @@ pub(crate) fn decide_unit_fate_tail(
             playfield_bounds,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &mut substrate.entities, &mut substrate.slave_managers,
+            &mut substrate.entities,
+            &mut substrate.slave_managers,
             &mut substrate.call_follow_ups,
             &substrate.voxel_anims,
             interner,
@@ -2970,6 +2972,7 @@ pub(crate) fn decide_unit_fate_tail(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         &*houses,
         map.resolved_terrain.as_ref(),

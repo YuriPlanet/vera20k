@@ -386,6 +386,7 @@ fn retail_parachute_actual_emitter_matches_original_component_planes() {
                 &gpu.queue,
                 &batch,
                 scene.runtime.simulation.entities(),
+                false,
                 &assets,
                 &theater.unit_palette,
                 "tem",

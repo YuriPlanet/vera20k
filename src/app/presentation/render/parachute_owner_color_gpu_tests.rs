@@ -169,6 +169,7 @@ fn retail_parachute_canopy_uses_each_attached_house_remap_in_gpu_pixels() {
         &gpu.queue,
         &batch,
         sim.entities(),
+        false,
         &assets,
         &palette,
         "tem",

@@ -30,6 +30,7 @@ impl LivePublication<'_> {
         let resolved = &terrain.cells()[index];
         let coord = (resolved.rx, resolved.ry);
         if before.is_some_and(|(_, old)| old != level) {
+            sim.substrate.entities.wake_all();
             publish_cell_lighting_levels(
                 &mut sim.lighting_sources,
                 sim.map.resolved_terrain.as_ref(),
@@ -229,6 +230,7 @@ impl IsoTileFloodHost for LiveTileFlood<'_, '_> {
         );
         let level = terrain.cells()[index].level;
         if level != previous_level {
+            sim.substrate.entities.wake_all();
             sim.lighting_sources
                 .publish(crate::sim::light_sources::LightingEvent::CellLevels {
                     cells: vec![(coord, level)],

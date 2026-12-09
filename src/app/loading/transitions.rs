@@ -91,11 +91,8 @@ pub(crate) fn fallback_map_load_result() -> init::MapLoadResult {
             sidebar_cameo_atlas: None,
             sidebar_chrome: None,
             match_layout_ini: None,
-            #[cfg(feature = "phobos")]
             sw_sidebar_ui: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::default(),
-            #[cfg(feature = "phobos")]
             center_pause_menu_background: false,
-            #[cfg(feature = "phobos")]
             sw_sidebar_art: None,
             outcome_banner_side_art: None,
             end_game_banner: None,
@@ -262,25 +259,22 @@ pub(crate) fn install_world_presentation(
         settings,
         assets.match_layout_ini,
     );
-    #[cfg(feature = "phobos")]
-    {
-        match_state.match_presentation.center_pause_menu_background =
-            assets.center_pause_menu_background;
-        match_state.match_presentation.sw_sidebar_art = assets.sw_sidebar_art;
-        let significance = match_state
-            .match_presentation
-            .sw_sidebar
-            .required_significance;
-        match_state
-            .match_presentation
-            .sw_sidebar
-            .configure(assets.sw_sidebar_ui, significance);
-        match_state
-            .match_presentation
-            .sidebar_projection
-            .model
-            .reset_sw_sidebar();
-    }
+    match_state.match_presentation.center_pause_menu_background =
+        assets.center_pause_menu_background;
+    match_state.match_presentation.sw_sidebar_art = assets.sw_sidebar_art;
+    let significance = match_state
+        .match_presentation
+        .sw_sidebar
+        .required_significance;
+    match_state
+        .match_presentation
+        .sw_sidebar
+        .configure(assets.sw_sidebar_ui, significance);
+    match_state
+        .match_presentation
+        .sidebar_projection
+        .model
+        .reset_sw_sidebar();
     match_state.match_presentation.outcome_banner_side_art = assets.outcome_banner_side_art;
     resolve_status_texts(match_state, rules_source, shell_rules, strings);
     match_state.match_presentation.end_game_banner = assets.end_game_banner;
@@ -470,6 +464,23 @@ pub(crate) fn build_selection_overlay(
             .map(|runtime| &runtime.resources.rules)
     {
         selection_overlay.load_insignia_shapes(
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
+            &renderer.batch_renderer,
+            assets,
+            rules,
+        );
+    }
+    // Phobos shield-board SHPs named by the type or global `Pips.Background`,
+    // retained once per match like the ShieldTypeClass's SHP pointers.
+    if let Some(assets) = process_assets.manager()
+        && let Some(rules) = match_state
+            .sim_runtime
+            .runtime()
+            .map(|runtime| &runtime.resources.rules)
+        && rules.phobos()
+    {
+        selection_overlay.load_shield_backgrounds(
             renderer.gpu.device(),
             renderer.gpu.queue(),
             &renderer.batch_renderer,

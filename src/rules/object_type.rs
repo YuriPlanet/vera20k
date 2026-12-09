@@ -1715,6 +1715,10 @@ pub struct ObjectType {
     // -- Locomotor / movement fields --
     /// Which locomotor class controls this unit's movement (parsed from Locomotor= CLSID).
     pub locomotor: LocomotorKind,
+    /// Whether a Phobos semantic alias selected [`Self::locomotor`]. The
+    /// `RuleSet` clears the kind back to the constructor seed when Phobos is
+    /// off.
+    pub locomotor_alias: bool,
     /// Which terrain cells are traversable (SpeedType= in rules.ini).
     pub speed_type: SpeedType,
     /// Pathfinder routing assumptions (MovementZone= in rules.ini).

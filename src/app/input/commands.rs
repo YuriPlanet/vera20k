@@ -705,18 +705,26 @@ pub(crate) fn place_ready_building_at_cell(
     }
     // LeftUp4ABC09 writes the release Cell before SetPendingFoundation4ABC41.
     // The queued order and pending grid share the resolved foundation origin.
-    let pending_preview = match_state.sim_runtime.runtime().and_then(|runtime| {
-        let rules = &runtime.resources.rules;
-        crate::sim::production::placement_preview_for_owner_with_overlays(
-            &runtime.simulation,
-            rules,
-            &owner,
-            type_id,
-            rx,
-            ry,
-            Some(rules.overlay_registry()),
-        )
-    });
+    let (pending_preview, pending_category) = match_state
+        .sim_runtime
+        .runtime()
+        .map(|runtime| {
+            let rules = &runtime.resources.rules;
+            let preview = crate::sim::production::placement_preview_for_owner_with_overlays(
+                &runtime.simulation,
+                rules,
+                &owner,
+                type_id,
+                rx,
+                ry,
+                Some(rules.overlay_registry()),
+            );
+            let category = rules
+                .object(type_id)
+                .map(crate::sim::production::category_for_object);
+            (preview, category)
+        })
+        .unwrap_or((None, None));
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
     schedule_command(
         platform,
@@ -741,6 +749,7 @@ pub(crate) fn place_ready_building_at_cell(
     match_state.input.submit_building_placement(
         &mut match_state.match_presentation.sidebar_projection.model,
         pending_preview,
+        pending_category,
     );
     log::info!(
         "Ready building placement queued: owner={} type={} cell=({}, {}) execute_tick=current",

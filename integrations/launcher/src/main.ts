@@ -78,15 +78,21 @@ import {
   buildVeraChangesJson,
   classifyLobbyError,
   computeStagingDigestHex,
+  detectRoomEdition,
   getAvailableOnlineModes,
+  getAvailableOnlineModesForEdition,
   getLobbyColor,
   getLobbyColorHex,
   hasNewReleasePhrase,
+  isSafeBareLogicalMapName,
+  normalizeUpgradeCrateLimit,
   parseLobbyChatCommand,
   pickQuickMatchMapIndex,
   resolveOnlineGameMode,
+  resolveOnlineGameModeForEdition,
   resolvePageRecipient,
   resolveQuickMatchPicks,
+  UPGRADE_CRATE_LIMIT_VALUES,
 } from './features/onlineCompat';
 import {
   openSettingsModal,
@@ -99,7 +105,7 @@ import {
   updateLiveDownloadProgressDom,
   type UpdatesUiState,
 } from './features/updateModal';
-import { I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang, type UiLang } from './i18n/translations';
+import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang, type UiLang } from './i18n/translations';
 import {
   renderFlagSvg,
   resolveChatLangFlagCode,
@@ -111,10 +117,18 @@ import {
   computeLiveHudModel,
   formatElapsedMmSs,
   formatQmSearchWindowLabel,
+  selectQuickMatchLocalMaps,
   wrapPoolIndex,
   type FeaturedPoolSeed,
   type QuickMatchPoolItem,
 } from './features/liveHudAndQm';
+import {
+  CREDITS_UI_ENABLED,
+  createCreditsRollController,
+  pickWatchLiveCreditsSpotlight,
+  renderWatchLiveCreditsShowcaseHtml,
+} from './features/creditsRoll';
+import type { ContributorCredit } from './features/creditsData';
 import {
   buildDropOverlayModel,
   classifyDroppedPaths,
@@ -267,13 +281,15 @@ import {
   saveLocalPreviewAvatarId,
 } from './features/avatars';
 import {
+  LAUNCHER_RANK_TIERS,
   RANK_BADGES,
   badgeFromIndex,
   badgeFromOs,
   badgeFromWolPoints,
   computeRankProgress,
+  launcherTierFromBadge,
+  launcherTierFromOs,
   rankBadgeLabel,
-  rankBadgeThresholdLabel,
   renderRankBadgeSvg,
   resolveRankBadge,
 } from './features/rankBadges';
@@ -296,7 +312,11 @@ import {
   type CampaignMedalsMap,
 } from './features/campaignMeta';
 import {
+  ALLIED_RETAIL_SCENARIOS,
   MAX_PINNED_BADGES,
+  PROFILE_SHOWCASE_BADGE_COUNT,
+  SOVIET_RETAIL_SCENARIOS,
+  TOTAL_RETAIL_CAMPAIGN_MISSIONS,
   achievementCategoryLabel,
   achievementDesc,
   achievementName,
@@ -305,6 +325,7 @@ import {
   formatAchievementProgressText,
   formatMasteryDuration,
   loadAchievementRecord,
+  lookupCampaignScenarioMedal,
   lookupMapMastery,
   normalizeMapMasteryKey,
   normalizeMapNameKey,
@@ -316,6 +337,7 @@ import {
   renderAchievementBadgeSvg,
   renderMapMasteryPipsHtml,
   saveAchievementRecord,
+  selectProfileShowcaseBadges,
   summarizeAchievements,
   syncAchievementUnlocks,
   togglePinnedAchievement,
@@ -629,7 +651,10 @@ interface RoomSummary {
   rulesZh: string[];
   rulesDe?: string[];
   previewTeams: { title: string; titleZh: string; titleDe?: string; slots: (PreviewSlot | null)[] }[];
+  isBotTakeover?: boolean;
 }
+
+const STANDING_BOT_LOBBY_ID = '__verabot-open-lobby__';
 
 interface StockRoomMode {
   id: number;
@@ -843,7 +868,7 @@ interface HostMapDraft {
 }
 
 const state = {
-  lang: 'en' as UiLang,
+  lang: DEFAULT_UI_LANG as UiLang,
   topSection: 'multiplayer',
   subTab: 'lobbies',
   inspectorTab: 'map' as 'map' | 'mod',
@@ -971,7 +996,6 @@ const state = {
     myProfile: null as LobbyPlayerProfile | null,
     myProfileLoading: false,
     myProfileLoadedFor: null as string | null,
-    profileSelectedBadgeIdx: null as number | null,
     profileAvatarPickerOpen: false,
     liveChannels: [] as LobbyChannelSummary[],
     liveMatches: [] as LobbyMatchSummary[],
@@ -985,6 +1009,8 @@ const state = {
     seenSeqs: new Set<number>(),
     chatLines: [] as ChatMessage[],
     signInBusy: false,
+    initialSnapshotPending: false,
+    botTakeoverPending: false,
     lastPageSender: null as string | null,
     maintenanceMessage: null as string | null,
     upgradeRequiredMessage: null as string | null,
@@ -996,6 +1022,8 @@ const state = {
       pingsConfirmed: boolean;
       mapPath: string | null;
       mapName: string;
+      backToRoom?: boolean;
+      tournament?: number;
     } | null,
     room: {
       inRoom: false,
@@ -1004,6 +1032,7 @@ const state = {
       isHost: false,
       hostName: '',
       visitingLobby: false,
+      visitLobbyPending: false,
       revision: 0,
       members: [] as { player_id: string; name: string; flags: number }[],
       readyMap: {} as Record<string, boolean>,
@@ -1011,15 +1040,18 @@ const state = {
       mapStatusMap: {} as Record<string, number>,
       hostOptions: null as Record<string, unknown> | null,
       localMapPath: null as string | null,
+      officialMapFileName: null as string | null,
       localMapProbe: null as RoomMapProbeResult | null,
       localMapProbeModeId: null as number | null,
       officialRuleset: null as Record<string, unknown> | null,
+      roomEdition: 'yr' as 'yr' | 'ra2',
       roomProbe: null as { key: string; result: RoomMapProbeResult | null; error: string } | null,
       mapDownloading: false,
       mapUploading: false,
       activeMatchId: null as string | null,
       startPending: false,
       isQuickMatch: false,
+      tournament: null as number | null,
       qmAutoStarted: false,
       stagingDigest: '',
       randomMapMeta: null as Record<string, unknown> | null,
@@ -1577,6 +1609,8 @@ const state = {
       mcvRepacks: true,
       bases: true,
       crates: false,
+      upgradeCrateLimit: 0,
+      extraUpgradeCrates: false,
       fogOfWar: false,
       buildOffAlly: true,
       multiEngineer: false,
@@ -1734,10 +1768,14 @@ function normalizeBackdropMode(raw: string | undefined): BackdropMode {
   return 'full';
 }
 
+// Root font size at 100% UI scale: 1.3 × the 16px browser default.
+const UI_SCALE_BASE_FONT_PX = 20.8;
+
 function applyUiScale(scale: number): void {
   const clamped = normalizeUiScale(scale);
   state.engine.uiScale = clamped;
-  document.documentElement.style.fontSize = `${(clamped / 100) * 16}px`;
+  // Multiply before dividing so the sizes stay round (18.72px … 24.96px).
+  document.documentElement.style.fontSize = `${(clamped * UI_SCALE_BASE_FONT_PX) / 100}px`;
 }
 
 function syncEarthBackdropState(): void {
@@ -2324,8 +2362,81 @@ const menuMusicController = new MenuMusicController({
   onStateChange: () => {
     renderMenuMusicButton();
     syncOpenSettingsMenuMusicUi();
+    creditsRollController.syncMusicDisplay();
   },
 });
+
+const creditsRollController = createCreditsRollController({
+  getLang: () => state.lang,
+  getMusicState: () => {
+    const vol = clampMenuMusicVolume(state.engine.menuMusicVolume);
+    const enabled = state.engine.menuMusicEnabled && vol > 0;
+    const track = menuMusicController.getTrack();
+    const tracks = menuMusicController.getTracks();
+    return {
+      enabled,
+      awaitingGesture: menuMusicController.isAwaitingGesture(),
+      trackTitle: track.title,
+      trackArtist: track.artist || '',
+      trackIndex: menuMusicController.getTrackIndex(),
+      trackCount: tracks.length,
+    };
+  },
+  onToggleMusic: () => {
+    toggleMenuMusicMute();
+  },
+  onNextTrack: () => {
+    skipMenuMusicTrack();
+  },
+  onEnsureMusicPlaying: () => {
+    if (
+      state.engine.menuMusicEnabled &&
+      clampMenuMusicVolume(state.engine.menuMusicVolume) > 0 &&
+      menuMusicController.isAwaitingGesture()
+    ) {
+      menuMusicController.unlockFromUserGesture();
+    }
+  },
+  onClose: () => {
+    syncOrbitViewActionsVisibility();
+  },
+});
+
+let creditsUiEnabled = CREDITS_UI_ENABLED;
+
+function setCreditsUiEnabled(enabled: boolean): void {
+  creditsUiEnabled = enabled;
+  if (!enabled) {
+    watchLiveCreditsSpotlight = null;
+  }
+}
+
+function syncOrbitViewActionsVisibility(): void {
+  const el = document.getElementById('orbit-view-actions');
+  if (!el) return;
+  const visible = state.planetView && !creditsRollController.isOpen();
+  el.setAttribute('aria-hidden', String(!visible));
+}
+
+function syncCreditsRollExternalPause(): void {
+  const hidden = typeof document !== 'undefined' && Boolean(document.hidden);
+  creditsRollController.setPausedExternal(hidden);
+}
+
+function openCreditsRoll(): void {
+  closeLangMenu();
+  closeModal();
+  toggleChatDrawer(false);
+  togglePlayersDrawer(false);
+  syncCreditsRollExternalPause();
+  creditsRollController.open();
+  syncOrbitViewActionsVisibility();
+}
+
+function closeCreditsRoll(): void {
+  creditsRollController.close();
+  syncOrbitViewActionsVisibility();
+}
 
 function syncOpenSettingsMenuMusicUi(): void {
   if (typeof document === 'undefined') return;
@@ -2421,6 +2532,7 @@ function syncMenuMusicState(fromUserGesture = false): void {
   );
   renderMenuMusicButton();
   syncOpenSettingsMenuMusicUi();
+  creditsRollController.syncMusicDisplay();
 }
 
 function setMenuMusicExtraTracks(enabled: boolean): void {
@@ -2693,12 +2805,12 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
       state.pendingDeepLink = action;
       showToast(
         L(
-          `Sign in to VERA Online to join "${action.roomName}"`,
-          `请先登录 VERA Online 以加入房间「${action.roomName}」`,
-          `Bei VERA Online anmelden, um „${action.roomName}“ beizutreten`
+          `Sign in to VERA 20 000 Online to join "${action.roomName}"`,
+          `请先登录 VERA 20 000 Online 以加入房间「${action.roomName}」`,
+          `Bei VERA 20 000 Online anmelden, um „${action.roomName}“ beizutreten`
         ,
-          `ลงชื่อเข้าใช้ VERA Online เพื่อเข้าร่วมห้อง "${action.roomName}"`,
-          `Đăng nhập VERA Online để tham gia phòng "${action.roomName}"`
+          `ลงชื่อเข้าใช้ VERA 20 000 Online เพื่อเข้าร่วมห้อง "${action.roomName}"`,
+          `Đăng nhập VERA 20 000 Online để tham gia phòng "${action.roomName}"`
         ),
         'info'
       );
@@ -2747,12 +2859,12 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
       state.pendingDeepLink = action;
       showToast(
         L(
-          'Sign in to VERA Online to watch this live match',
-          '请先登录 VERA Online 以观战该对局',
-          'Bei VERA Online anmelden, um dieses Live-Match anzusehen'
+          'Sign in to VERA 20 000 Online to watch this live match',
+          '请先登录 VERA 20 000 Online 以观战该对局',
+          'Bei VERA 20 000 Online anmelden, um dieses Live-Match anzusehen'
         ,
-          'ลงชื่อเข้าใช้ VERA Online เพื่อชมแมตช์สดนี้',
-          'Đăng nhập VERA Online để xem trực tiếp trận này'
+          'ลงชื่อเข้าใช้ VERA 20 000 Online เพื่อชมแมตช์สดนี้',
+          'Đăng nhập VERA 20 000 Online để xem trực tiếp trận này'
         ),
         'info'
       );
@@ -3088,13 +3200,12 @@ function resetOnlineLadderAndProfileState(): void {
   state.online.myProfile = null;
   state.online.myProfileLoadedFor = null;
   state.online.myProfileLoading = false;
-  state.online.profileSelectedBadgeIdx = null;
 }
 
 function isGenericRosterPlaceholder(name: string | null | undefined): boolean {
   const n = (name || '').trim();
   if (!n) return true;
-  if (/^(host|forming|open|ranked|unranked|vera online|vera relay|vera20k|system|matchbot|ai)$/i.test(n)) return true;
+  if (/^(host|forming|open|ranked|unranked|vera online|vera 20 000 online|vera relay|vera20k|verabot|system|matchbot|ai)$/i.test(n)) return true;
   if (/^player\s+\d+$/i.test(n)) return true;
   if (/^vera\s+ai\b/i.test(n)) return true;
   if (/^\+\d+\b/.test(n)) return true;
@@ -3576,11 +3687,15 @@ function clearLiveRoomState(): void {
   rm.allReadyNotifiedKey = null;
   rm.mapStatusMap = {};
   rm.hostOptions = null;
+  rm.officialMapFileName = null;
   rm.officialRuleset = null;
+  rm.roomEdition = 'yr';
   rm.roomProbe = null;
   rm.visitingLobby = false;
+  rm.visitLobbyPending = false;
   rm.startPending = false;
   rm.isQuickMatch = false;
+  rm.tournament = null;
   rm.qmAutoStarted = false;
   rm.stagingDigest = '';
   rm.randomMapMeta = null;
@@ -3592,6 +3707,111 @@ function clearLiveRoomState(): void {
   if (state.subTab === 'room') state.subTab = 'lobbies';
 }
 
+function resolveStandingBotLobbyMap(): LocalMapEntry | null {
+  const heck = findMatchingLocalMapForFeatured('heck');
+  if (heck) return heck;
+  if (state.skirmish.mapPath) {
+    const sk = state.localMaps.find((m) => m.path === state.skirmish.mapPath);
+    if (sk) return sk;
+  }
+  return state.localMaps[0] || null;
+}
+
+function buildStandingBotLobby(): RoomSummary {
+  const localMap = resolveStandingBotLobbyMap();
+  const maxPlayers = localMap ? Math.max(2, localMap.maxPlayers || 8) : 8;
+  const format =
+    maxPlayers === 2
+      ? '1v1'
+      : maxPlayers <= 8 && maxPlayers % 2 === 0
+        ? `${maxPlayers / 2}v${maxPlayers / 2}`
+        : `${maxPlayers}P`;
+  const title = L(
+    'VERA 20 000 Open Lobby',
+    'VERA 20 000 开放房间',
+    'VERA 20 000 Offene Lobby',
+    'ห้องเปิด VERA 20 000',
+    'Phòng mở VERA 20 000'
+  );
+  const odds = L(
+    'Bot Host · Join to take over as Host',
+    '机器人房主 · 加入即可接管房主',
+    'Bot-Host · Beitreten & Host übernehmen',
+    'โฮสต์บอท · เข้าร่วมเพื่อรับช่วงโฮสต์',
+    'Chủ phòng Bot · Vào để làm chủ phòng'
+  );
+  const rules = [
+    L(
+      'VeraBOT holds this lobby open — join to take over as Host',
+      'VeraBOT 托管此开放房间 — 加入即可立即接管成为房主',
+      'VeraBOT hält diese Lobby offen — beitreten, um als Host zu übernehmen',
+      'VeraBOT เปิดห้องนี้รอไว้ — เข้าร่วมเพื่อรับช่วงเป็นโฮสต์ได้ทันที',
+      'VeraBOT giữ phòng này mở — vào phòng để nhận quyền chủ phòng ngay'
+    ),
+    L(
+      'Official Ruleset · Ranked',
+      '官方规则 · 排位赛',
+      'Offizielles Regelwerk · Rangliste',
+      'กติกาทางการ · จัดอันดับ',
+      'Luật chính thức · Xếp hạng'
+    ),
+    L(
+      'Live Watching Enabled',
+      '已开启实时观战',
+      'Live-Zuschauen aktiviert',
+      'เปิดการรับชมสดแล้ว',
+      'Đã bật xem trực tiếp'
+    ),
+  ];
+  return {
+    id: STANDING_BOT_LOBBY_ID,
+    status: 'open',
+    mapId: localMap ? guessFeaturedMapId(localMap.name) : 'heck',
+    rawMapName: localMap ? localMap.name : undefined,
+    name: title,
+    nameZh: title,
+    nameDe: title,
+    host: 'VeraBOT',
+    format,
+    mode: 'Battle',
+    users: 1,
+    maxUsers: maxPlayers,
+    ping: state.online.stats?.rttMs ?? 20,
+    region: 'VERA',
+    locked: false,
+    ranked: true,
+    watching: 'Live',
+    mod: null,
+    odds,
+    oddsZh: odds,
+    oddsDe: odds,
+    rules,
+    rulesZh: rules,
+    rulesDe: rules,
+    previewTeams: [
+      {
+        title: 'Team 1',
+        titleZh: '队伍 1',
+        titleDe: 'Team 1',
+        slots: [{ name: 'VeraBOT', os: null, color: '#38BDF8' }, null],
+      },
+      {
+        title: 'Team 2',
+        titleZh: '队伍 2',
+        titleDe: 'Team 2',
+        slots: [null, null],
+      },
+      {
+        title: 'Spectators',
+        titleZh: '观战位',
+        titleDe: 'Zuschauer',
+        slots: [null],
+      },
+    ],
+    isBotTakeover: true,
+  };
+}
+
 function getDisplayLobbies(): RoomSummary[] {
   if (!isLiveOnline()) return state.rooms;
   const openRooms = state.online.liveChannels.map(mapLiveChannelToRoom);
@@ -3600,7 +3820,16 @@ function getDisplayLobbies(): RoomSummary[] {
   const runningRooms = state.online.liveRunning
     .filter((m) => !watchIds.has(m.match_id))
     .map((m) => mapLiveMatchToRoom(m, 'running'));
-  return [...openRooms, ...watchRooms, ...runningRooms];
+  const liveLobbies = [...openRooms, ...watchRooms, ...runningRooms];
+  if (
+    state.online.connected &&
+    !state.online.initialSnapshotPending &&
+    !state.online.room.inRoom &&
+    liveLobbies.length === 0
+  ) {
+    return [buildStandingBotLobby()];
+  }
+  return liveLobbies;
 }
 
 function requestLadderForNames(names: string[]): void {
@@ -3707,7 +3936,13 @@ function getActiveRoomMode(): StockRoomMode {
 }
 
 function isCountryBannedInRoom(country: string): boolean {
+  if (state.online.room.isQuickMatch) {
+    return false;
+  }
   const canon = canonicalStockCountryKey(country) || country;
+  if (state.online.room.inRoom && state.online.room.roomEdition === 'ra2' && canon === 'Yuri') {
+    return true;
+  }
   const bans = state.activeRoom.options.bans;
   if (bans.yuri && canon === 'Yuri') return true;
   if (bans.france && canon === 'France') return true;
@@ -3725,10 +3960,14 @@ function enforceRoomBansOnSeats(): void {
 
 function setActiveRoomGameMode(modeId: number): void {
   const r = state.activeRoom;
-  const mode = getStockRoomModeById(modeId);
-  const onlineMode = resolveOnlineGameMode(mode.id, state.engine.liveProbeJson);
-  r.gameModeId = mode.id;
-  r.modeId = mode.id;
+  const onlineMode = resolveOnlineGameModeForEdition(
+    modeId,
+    state.engine.liveProbeJson,
+    state.online.room.roomEdition
+  );
+  const mode = getStockRoomModeById(onlineMode.id);
+  r.gameModeId = onlineMode.id;
+  r.modeId = onlineMode.id;
   r.mode = mode.name;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
@@ -3736,12 +3975,12 @@ function setActiveRoomGameMode(modeId: number): void {
   if (!onlineMode.allowsAi) {
     r.seats = r.seats.filter((s) => !s.isAi);
   }
-  if (mode.class === 'FreeForAll') {
+  if (onlineMode.class === 'FreeForAll') {
     r.teamsCount = 0;
     r.seats.forEach((s) => {
       s.team = 0;
     });
-  } else if (mode.class === 'Cooperative') {
+  } else if (onlineMode.class === 'Cooperative') {
     r.teamsCount = 0;
     r.allowSpectators = false;
     r.maxUsers = Math.min(r.maxUsers, 2);
@@ -3750,12 +3989,12 @@ function setActiveRoomGameMode(modeId: number): void {
       const ais = r.seats.filter((s) => s.isAi).slice(0, Math.max(0, 2 - humans.length));
       r.seats = [...humans, ...ais];
     }
-  } else if (mode.must_ally && r.teamsCount < 2) {
+  } else if (onlineMode.must_ally && r.teamsCount < 2) {
     r.teamsCount = 2;
     r.seats.forEach((s, i) => {
       s.team = i % 2;
     });
-  } else if (r.teamsCount === 0 && mode.id !== 2) {
+  } else if (r.teamsCount === 0 && onlineMode.id !== 2) {
     r.teamsCount = 2;
     r.seats.forEach((s, i) => {
       s.team = i % 2;
@@ -3767,6 +4006,7 @@ function setActiveRoomGameMode(modeId: number): void {
 
 function resolveDefaultRoomMapPath(): string | null {
   if (state.online.room.localMapPath) return state.online.room.localMapPath;
+  if (state.online.room.isQuickMatch) return null;
   const featured = findMatchingLocalMapForFeatured(state.activeRoom.mapId);
   if (featured) return featured.path;
   if (state.skirmish.mapPath) return state.skirmish.mapPath;
@@ -3778,8 +4018,8 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   const rm = state.online.room;
   const probe = rm.localMapProbe;
   const mode = getActiveRoomMode();
-  const modeDef = resolveOnlineGameMode(mode.id, state.engine.liveProbeJson);
-  const modeIsFfa = mode.class === 'FreeForAll' || !modeDef.allies_allowed || r.teamsCount === 0;
+  const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+  const modeIsFfa = !modeDef.allies_allowed || r.teamsCount === 0;
   const humanSeats = r.seats.filter((s) => !s.isAi);
   const aiSeats = modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
   const allHumans = [
@@ -3847,14 +4087,43 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   const mapCap = probe?.maxStartWaypoints || (MAPS[r.mapId]?.capacity ?? 8);
   const sha = probe?.sourceSha256 || '0'.repeat(64);
   const eff = probe?.effectiveDigest || sha;
-  const mapFileName = probe?.mapFileName || MAPS[r.mapId]?.scenario || 'HECK.MAP';
-  const mapDisplayName = probe?.displayName || mapText(r.mapId).name;
+  const isOfficialMixMap = Boolean(!rm.localMapPath && rm.officialMapFileName);
+  const prevHostMeta = (rm.hostOptions?.map_metadata || {}) as Record<string, unknown>;
+  const prevLaunch = (rm.hostOptions?.launch || {}) as Record<string, unknown>;
+  const prevSelectedMap =
+    typeof prevLaunch.selected_map_file === 'string' ? prevLaunch.selected_map_file.trim() : '';
+  const prevOfficialMatches =
+    isOfficialMixMap &&
+    Boolean(
+      prevSelectedMap &&
+        rm.officialMapFileName &&
+        prevSelectedMap.toLowerCase() === rm.officialMapFileName.toLowerCase()
+    );
+  const preservedOfficialDigest =
+    prevOfficialMatches && typeof prevHostMeta.digest === 'string' && prevHostMeta.digest.trim()
+      ? prevHostMeta.digest.trim()
+      : '';
+  const preservedOfficialDisplayName =
+    prevOfficialMatches &&
+    typeof prevHostMeta.display_name === 'string' &&
+    prevHostMeta.display_name.trim()
+      ? prevHostMeta.display_name.trim()
+      : '';
+  const probedOfficialDisplayName =
+    isOfficialMixMap && rm.officialMapFileName
+      ? getOfficialQuickMatchMaps().find(
+          (m) => m.file.toLowerCase() === rm.officialMapFileName!.toLowerCase()
+        )?.name || ''
+      : '';
+  const mapFileName = probe?.mapFileName || rm.officialMapFileName || MAPS[r.mapId]?.scenario || 'HECK.MAP';
+  const mapDisplayName =
+    preservedOfficialDisplayName || probedOfficialDisplayName || probe?.displayName || mapText(r.mapId).name;
 
   const opts: Record<string, unknown> = {
-    ally_change_allowed: mode.allies_allowed && r.options.allyChangeAllowed,
+    ally_change_allowed: modeDef.allies_allowed && r.options.allyChangeAllowed,
     bases: mode.requires_bases ? true : r.options.bases,
     bridges_destroyable: r.options.bridgesDestroyable,
-    build_off_ally: mode.allies_allowed && r.options.buildOffAlly,
+    build_off_ally: modeDef.allies_allowed && r.options.buildOffAlly,
     crates: r.options.crates,
     default_ai_difficulty: 1,
     fog_of_war: r.options.fogOfWar,
@@ -3873,10 +4142,17 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   if (r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch) {
     opts.teams = Math.min(15, r.teamsCount);
   }
-  // Quick Match plays original rules (`lobby-protocol.md`: refuses host_rules & no_harvester_auto_attack)
+  // Quick Match plays original rules (`lobby-protocol.md`: refuses host_rules, no_harvester_auto_attack & crate options)
   if (!rm.isQuickMatch) {
     if (r.options.noHarvesterAutoAttack) {
       opts.no_harvester_auto_attack = true;
+    }
+    const crateLimit = normalizeUpgradeCrateLimit(r.options.upgradeCrateLimit);
+    if (crateLimit >= 2) {
+      opts.upgrade_crate_limit = crateLimit;
+    }
+    if (r.options.extraUpgradeCrates) {
+      opts.extra_upgrade_crates = true;
     }
     const bans = r.options.bans;
     if (bans.yuri || bans.france || bans.spy || bans.stolenTech) {
@@ -3929,11 +4205,13 @@ function buildHostOptionsPayload(): Record<string, unknown> {
     },
     map_metadata: {
       byte_length: probe?.byteLength ?? 0,
-      // An in-game guest refuses the map when this is not its `[Digest]` entry.
-      digest: probe?.mapDigest ?? '',
+      // An in-game guest refuses the map when this is not its `[Digest]` entry; the lobby also
+      // requires a non-empty string (1..=128 bytes), so preserve the original host's digest on
+      // handover for retail MIX maps that were not read from a loose file on disk.
+      digest: probe?.mapDigest || preservedOfficialDigest || sha.slice(0, 32),
       display_name: mapDisplayName,
       effective_digest: eff,
-      official: false,
+      official: isOfficialMixMap,
       // An in-game guest also refuses it unless this is the map's start count, capped at 30.
       player_capacity: Math.min(mapCap, 30),
       source_sha256: sha,
@@ -3953,28 +4231,54 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   return payload;
 }
 
+function onlineRoomModFolder(isQuickMatch = state.online.room.isQuickMatch): string | null {
+  return isQuickMatch ? null : state.user.activeMod;
+}
+
 async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
   const rm = state.online.room;
-  const mapPath = resolveDefaultRoomMapPath();
+  const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
+  const mapPath = isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath();
   if (!mapPath || !state.engine.veraBin) return null;
   const activeMode = getActiveRoomMode();
-  const modeDef = resolveOnlineGameMode(activeMode.id, state.engine.liveProbeJson);
+  const modeDef = resolveOnlineGameModeForEdition(
+    activeMode.id,
+    state.engine.liveProbeJson,
+    rm.roomEdition
+  );
   if (
-    rm.localMapPath === mapPath &&
+    (isOfficialTarget ? rm.officialMapFileName === mapPath : rm.localMapPath === mapPath) &&
     rm.localMapProbe &&
     rm.localMapProbeModeId === modeDef.id
   ) {
     return rm.localMapProbe;
   }
   try {
-    const probed = await probeRoomMap(
-      state.engine.veraBin,
-      state.engine.ra2Dir,
-      state.user.activeMod,
-      mapPath,
-      modeDef.id
-    );
-    rm.localMapPath = mapPath;
+    const modFolder = onlineRoomModFolder();
+    const probeRoom = roomForProbe(rm.hostOptions);
+    const probed = probeRoom
+      ? await probeRoomMap(
+          state.engine.veraBin,
+          state.engine.ra2Dir,
+          modFolder,
+          mapPath,
+          modeDef.id,
+          probeRoom
+        )
+      : await probeRoomMap(
+          state.engine.veraBin,
+          state.engine.ra2Dir,
+          modFolder,
+          mapPath,
+          modeDef.id
+        );
+    if (isOfficialTarget) {
+      rm.localMapPath = null;
+      rm.officialMapFileName = mapPath;
+    } else {
+      rm.localMapPath = mapPath;
+      rm.officialMapFileName = null;
+    }
     rm.localMapProbe = probed;
     rm.localMapProbeModeId = modeDef.id;
     return probed;
@@ -4018,12 +4322,13 @@ async function probeRoomAgreement(
   retry = false
 ): Promise<RoomMapProbeResult | null> {
   const rm = state.online.room;
+  const modFolder = onlineRoomModFolder();
   const key = JSON.stringify([
     state.engine.veraBin,
     getInstalledEngineVersionString(),
     state.engine.ra2Dir,
     mapPath,
-    state.user.activeMod,
+    modFolder,
     room,
   ]);
   if (rm.roomProbe?.key === key && (rm.roomProbe.result || !retry)) return rm.roomProbe.result;
@@ -4035,7 +4340,7 @@ async function probeRoomAgreement(
     result = await probeRoomMap(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      modFolder,
       mapPath,
       Number(mode?.id ?? 1),
       room
@@ -4074,7 +4379,14 @@ async function publishHostOptions(uploadMapIfNeeded = false): Promise<void> {
   if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom || !state.online.room.isHost) {
     return;
   }
-  await ensureHostMapProbed();
+  const rm = state.online.room;
+  const hadMapTarget = Boolean(
+    (!rm.localMapPath && rm.officialMapFileName) || resolveDefaultRoomMapPath()
+  );
+  const probed = await ensureHostMapProbed();
+  if (state.engine.veraBin && hadMapTarget && !probed) {
+    return;
+  }
   const payload = buildHostOptionsPayload();
   const accepted = state.online.room.hostOptions;
   state.online.room.hostOptions = payload;
@@ -4113,10 +4425,18 @@ async function sendGuestChoice(observer = false): Promise<void> {
   const r = state.activeRoom;
   const me = r.seats.find((s) => s.isMe);
   const row = me ? Math.max(0, r.seats.indexOf(me)) : 0;
-  // Unseated spectators requesting a seat or queue omit color/country so the host assigns a free color & default faction.
+  // Protocol v4 `choices` always requires all 6 fields of `SkirmishLocalSlot` (`validSlot`);
+  // unseated spectators requesting a seat or queue send random country/color so the host assigns a free color.
   const slot: Record<string, unknown> =
     !observer && !me
-      ? {}
+      ? {
+          color_index: 0,
+          color_random: true,
+          country: 0,
+          country_random: true,
+          start_position: 'Auto',
+          team: 'None',
+        }
       : {
           color_index: observer ? OBSERVER_COLOR_INDEX : me?.colorIdx ?? 2,
           color_random: observer ? false : Boolean(me?.colorRandom),
@@ -4142,10 +4462,14 @@ async function syncGuestMapAndReady(
   const rm = state.online.room;
   const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
   const targetSha = String(meta.source_sha256 || '').toLowerCase();
-  const displayName = String(meta.display_name || 'custom.map');
   const launch = (hostOptions.launch || {}) as Record<string, unknown>;
   const modeId = Number(((launch.mode as Record<string, unknown> | undefined)?.id ?? 1));
-  const mapFileName = String(launch.selected_map_file || displayName);
+  const rawSelectedMap = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
+  const isOfficialMap = Boolean(meta.official);
+  const safeOfficialMapName =
+    isOfficialMap && isSafeBareLogicalMapName(rawSelectedMap) ? rawSelectedMap : null;
+  const downloadFileName = isSafeBareLogicalMapName(rawSelectedMap) ? rawSelectedMap : 'custom.map';
+  const room = roomForProbe(hostOptions);
 
   const version =
     state.engine.liveProbeJson?.version ||
@@ -4159,34 +4483,67 @@ async function syncGuestMapAndReady(
     '';
 
   let probeRes: RoomMapProbeResult | null = null;
+  let agreement: RoomMapProbeResult | null = null;
+  const cacheTargetMatches = isOfficialMap
+    ? Boolean(rm.localMapPath || (safeOfficialMapName && rm.officialMapFileName === safeOfficialMapName))
+    : Boolean(rm.localMapPath);
   if (
-    rm.localMapPath &&
+    cacheTargetMatches &&
     rm.localMapProbe &&
     rm.localMapProbe.sourceSha256 === targetSha &&
     rm.localMapProbeModeId === modeId
   ) {
     probeRes = rm.localMapProbe;
   } else if (targetSha.length === 64 && state.engine.veraBin) {
-    // Try downloading / matching local map by SHA-256 automatically
-    rm.mapDownloading = true;
-    renderAll();
-    try {
-      const dl = await downloadRoomMap(state.engine.veraBin, targetSha, mapFileName);
-      rm.localMapPath = dl.path;
-      probeRes = await probeRoomMap(
-        state.engine.veraBin,
-        state.engine.ra2Dir,
-        state.user.activeMod,
-        dl.path,
-        modeId
-      );
-      rm.localMapProbe = probeRes;
-      rm.localMapProbeModeId = modeId;
-    } catch {
-      probeRes = null;
-    } finally {
-      rm.mapDownloading = false;
+    // Retail MIX maps (`official: true`) live inside the local retail MIX archives and are not
+    // uploaded to the lobby; probe them directly by validated bare logical filename first (with
+    // `--room` when available so Classic RA2 rooms resolve under RA2 roots in one pass).
+    if (safeOfficialMapName) {
+      try {
+        const directProbe = room
+          ? await probeRoomAgreement(safeOfficialMapName, room, retry)
+          : await probeRoomMap(
+              state.engine.veraBin,
+              state.engine.ra2Dir,
+              onlineRoomModFolder(),
+              safeOfficialMapName,
+              modeId
+            );
+        if (directProbe && directProbe.sourceSha256 === targetSha) {
+          rm.localMapPath = null;
+          rm.officialMapFileName = safeOfficialMapName;
+          rm.localMapProbe = directProbe;
+          rm.localMapProbeModeId = modeId;
+          probeRes = directProbe;
+          if (room) agreement = directProbe;
+        }
+      } catch {
+        // Fall through to loose-file/lobby download lookup below.
+      }
+    }
+    if (!probeRes) {
+      // Try downloading / matching local map by SHA-256 automatically
+      rm.mapDownloading = true;
       renderAll();
+      try {
+        const dl = await downloadRoomMap(state.engine.veraBin, targetSha, downloadFileName);
+        rm.localMapPath = dl.path;
+        rm.officialMapFileName = null;
+        probeRes = await probeRoomMap(
+          state.engine.veraBin,
+          state.engine.ra2Dir,
+          onlineRoomModFolder(),
+          dl.path,
+          modeId
+        );
+        rm.localMapProbe = probeRes;
+        rm.localMapProbeModeId = modeId;
+      } catch {
+        probeRes = null;
+      } finally {
+        rm.mapDownloading = false;
+        renderAll();
+      }
     }
   }
 
@@ -4197,9 +4554,11 @@ async function syncGuestMapAndReady(
   const hasMap = Boolean(probeRes && (targetSha.length !== 64 || probeRes.sourceSha256 === targetSha));
   // In a room the lobby pinned official rules for, the game reports what it will play there; a
   // player whose game cannot play the room stays unready.
-  const room = roomForProbe(hostOptions);
-  const agreement =
-    room && hasMap && rm.localMapPath ? await probeRoomAgreement(rm.localMapPath, room, retry) : null;
+  const probeMapTarget =
+    rm.localMapPath || (safeOfficialMapName ? rm.officialMapFileName || safeOfficialMapName : null);
+  if (!agreement && room && hasMap && probeMapTarget) {
+    agreement = await probeRoomAgreement(probeMapTarget, room, retry);
+  }
   const mapDigest = hasMap && probeRes ? probeRes.sourceSha256 : '';
   const effDigest = hasMap && probeRes ? probeRes.effectiveDigest : '0'.repeat(64);
   const verToSend = agreement?.version || probeRes?.version || version;
@@ -4256,15 +4615,47 @@ function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<
   if (displayName) {
     r.mapId = guessFeaturedMapId(displayName);
   }
+  // Synchronously reconcile official MIX map state so a host handover before async
+  // `syncGuestMapAndReady` completes never drops or replaces the room's retail MIX map.
+  const targetSha = String(meta.source_sha256 || '').toLowerCase();
+  const rawSelected = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
+  const nextOfficialMap =
+    Boolean(meta.official) && isSafeBareLogicalMapName(rawSelected) ? rawSelected : null;
+  if (nextOfficialMap) {
+    if (rm.officialMapFileName !== nextOfficialMap || rm.localMapPath !== null) {
+      rm.officialMapFileName = nextOfficialMap;
+      rm.localMapPath = null;
+      if (targetSha.length === 64 && rm.localMapProbe?.sourceSha256 !== targetSha) {
+        rm.localMapProbe = null;
+        rm.localMapProbeModeId = null;
+      }
+    }
+  } else {
+    const hadOfficial = Boolean(rm.officialMapFileName);
+    rm.officialMapFileName = null;
+    if (
+      (hadOfficial && !rm.localMapPath) ||
+      (targetSha.length === 64 && rm.localMapProbe && rm.localMapProbe.sourceSha256 !== targetSha)
+    ) {
+      rm.localMapProbe = null;
+      rm.localMapProbeModeId = null;
+    }
+  }
   const hasExplicitTeams = typeof opts.teams === 'number';
   r.teamsCount = hasExplicitTeams ? Math.max(0, Math.min(15, Number(opts.teams))) : 0;
   const launchMode = (launch.mode || {}) as Record<string, unknown>;
+  rm.roomEdition = detectRoomEdition(rm.officialRuleset, launchMode);
   const resolvedMode =
     typeof launchMode.id === 'number'
       ? getStockRoomModeById(launchMode.id)
       : launchMode.class === 'FreeForAll' || (!hasExplicitTeams && r.teamsCount === 0)
         ? STOCK_ROOM_MODES[1]
         : STOCK_ROOM_MODES[0];
+  const resolvedOnlineMode = resolveOnlineGameModeForEdition(
+    resolvedMode.id,
+    state.engine.liveProbeJson,
+    rm.roomEdition
+  );
   if (r.gameModeId !== resolvedMode.id || r.modeId !== resolvedMode.id) {
     rm.localMapProbe = null;
     rm.localMapProbeModeId = null;
@@ -4281,6 +4672,8 @@ function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<
   r.options.mcvRepacks = Boolean(opts.mcv_redeploy ?? true);
   r.options.bases = Boolean(opts.bases ?? true);
   r.options.crates = Boolean(opts.crates ?? false);
+  r.options.upgradeCrateLimit = normalizeUpgradeCrateLimit(opts.upgrade_crate_limit);
+  r.options.extraUpgradeCrates = Boolean(opts.extra_upgrade_crates ?? false);
   r.options.fogOfWar = Boolean(opts.fog_of_war ?? false);
   r.options.buildOffAlly = Boolean(opts.build_off_ally ?? true);
   r.options.multiEngineer = Boolean(opts.multi_engineer ?? false);
@@ -4393,8 +4786,8 @@ function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<
     });
   });
 
-  // Preserve teams for native VERA20k Battle rooms that omit `opts.teams` while assigning explicit `slot.team`
-  if (!hasExplicitTeams && maxExplicitTeam >= 0 && resolvedMode.allies_allowed) {
+  // Preserve teams for native VERA20k Battle / RA2 FreeForAll rooms that omit `opts.teams` while assigning explicit `slot.team`
+  if (!hasExplicitTeams && maxExplicitTeam >= 0 && resolvedOnlineMode.allies_allowed) {
     r.teamsCount = Math.max(2, Math.min(15, maxExplicitTeam + 1));
   }
 
@@ -4432,6 +4825,10 @@ function resolveRoomRandomPicksBeforeStart(): boolean {
   const r = state.activeRoom;
   let changed = false;
   const selectable = getSelectableCountries();
+  const allowedCountries = selectable.filter(
+    (c) => !isCountryBannedInRoom(c.label) && !isCountryBannedInRoom(c.name || '')
+  );
+  const countryPool = allowedCountries.length > 0 ? allowedCountries : selectable;
   const usedColors = new Set<number>();
   for (const s of r.seats) {
     if (!s.colorRandom) usedColors.add(s.colorIdx);
@@ -4445,9 +4842,9 @@ function resolveRoomRandomPicksBeforeStart(): boolean {
   };
   const seenConcrete = new Set<number>();
   for (const s of r.seats) {
-    if (s.country === 'Random' && selectable.length > 0) {
-      const idx = Math.floor(Math.random() * selectable.length);
-      s.country = countryIndexToLabel(selectable[idx].index, false);
+    if ((s.country === 'Random' || isCountryBannedInRoom(s.country)) && countryPool.length > 0) {
+      const idx = Math.floor(Math.random() * countryPool.length);
+      s.country = countryIndexToLabel(countryPool[idx].index, false);
       changed = true;
     }
     if (s.colorRandom || (r.seats.length <= 8 && seenConcrete.has(s.colorIdx))) {
@@ -4538,7 +4935,9 @@ async function startOnlineRoomMatch(): Promise<void> {
       throw new Error('Select a valid local map before starting the online match.');
     }
     const room = roomForProbe(rm.hostOptions);
-    const agreement = room && rm.localMapPath ? await probeRoomAgreement(rm.localMapPath, room, true) : null;
+    const agreementMapTarget = rm.localMapPath || rm.officialMapFileName;
+    const agreement =
+      room && agreementMapTarget ? await probeRoomAgreement(agreementMapTarget, room, true) : null;
     if (room && !agreement) {
       throw new Error(rm.roomProbe?.error || 'VERA20k could not probe this room.');
     }
@@ -4569,6 +4968,8 @@ async function startOnlineRoomMatch(): Promise<void> {
 async function handleGameStartedEvent(payload: Record<string, unknown>): Promise<void> {
   const rm = state.online.room;
   rm.startPending = false;
+  rm.visitingLobby = false;
+  rm.visitLobbyPending = false;
   const matchId = String(payload.match_id || '');
   rm.activeMatchId = matchId;
   triggerLobbyCue(
@@ -4611,6 +5012,8 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
   const mapMeta = (hostOpts.map_metadata || {}) as Record<string, unknown>;
   const mapName = String(mapMeta.display_name || mapText(state.activeRoom.mapId).name);
   if (rm.localMapPath) recordRecentMap(rm.localMapPath);
+  const backToRoom = !rm.isQuickMatch;
+  const tournament = rm.tournament ?? (rm.isQuickMatch ? 1 : 0);
   if (matchId) {
     const usersArr = Array.isArray(payload.users) ? payload.users : [];
     state.online.resumableMatch = {
@@ -4621,6 +5024,8 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       pingsConfirmed: false,
       mapPath: rm.localMapPath,
       mapName,
+      backToRoom,
+      tournament,
     };
   }
   showToast(
@@ -4639,10 +5044,12 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
     const res = await launchOnlineMatch(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      onlineRoomModFolder(rm.isQuickMatch),
       payload,
       hostOpts,
-      rm.localMapPath
+      rm.localMapPath,
+      backToRoom,
+      tournament > 0 ? tournament : undefined
     );
     showToast(
       L(
@@ -4708,12 +5115,14 @@ async function triggerResumeOnlineMatch(): Promise<void> {
     const res = await resumeOnlineMatch(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      onlineRoomModFolder(rmMatch.backToRoom === false || state.online.room.isQuickMatch),
       rmMatch.matchId,
       rmMatch.gameStarted,
       rmMatch.hostOptions,
       rmMatch.pings,
-      rmMatch.mapPath
+      rmMatch.mapPath,
+      rmMatch.backToRoom ?? !state.online.room.isQuickMatch,
+      rmMatch.tournament ?? (state.online.room.tournament ?? (state.online.room.isQuickMatch ? 1 : 0))
     );
     state.online.room.activeMatchId = rmMatch.matchId;
     showToast(
@@ -4733,9 +5142,32 @@ async function triggerResumeOnlineMatch(): Promise<void> {
     showToast(msg, 'warning');
     if (msg.toLowerCase().includes('unknown_match') || msg.toLowerCase().includes('404') || msg.toLowerCase().includes('409')) {
       state.online.resumableMatch = null;
+      if (state.online.room.inRoom && state.online.room.isQuickMatch) {
+        clearLiveRoomState();
+        if (state.online.connected) {
+          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+            .then((r) => applyLobbyEvents(r))
+            .catch(() => {});
+        }
+      }
       renderAll();
     }
   }
+}
+
+function getOfficialQuickMatchMaps(): { file: string; name: string }[] {
+  if (state.user.activeMod) return [];
+  const raw = state.engine.liveProbeJson?.quick_match_maps;
+  if (!Array.isArray(raw)) return [];
+  const out: { file: string; name: string }[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const file = typeof item.file === 'string' ? item.file.trim() : '';
+    if (!isSafeBareLogicalMapName(file)) continue;
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : file;
+    out.push({ file, name });
+  }
+  return out;
 }
 
 function applyResolvedQuickMatchSetup(): void {
@@ -4760,22 +5192,45 @@ function applyResolvedQuickMatchSetup(): void {
   r.options.superweapons = false;
   r.options.mcvRepacks = true;
   r.options.noHarvesterAutoAttack = false;
+  r.options.upgradeCrateLimit = 0;
+  r.options.extraUpgradeCrates = false;
   r.options.terrainDeformation = false;
   r.options.buildingQueue = false;
   r.options.superweaponLimit = 0;
+  r.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
+  rm.officialMapFileName = null;
+  rm.roomEdition = 'yr';
   rm.randomMapMeta = null;
   rm.stagingDigest = '';
   rm.localMapProbe = null;
   rm.localMapProbeModeId = null;
 
-  // Deterministic 2P map pick (`seed % count`, docs/en/lobby-protocol.md)
-  const local2p = state.localMaps.filter((m) => m.maxPlayers === 2);
-  if (local2p.length > 0) {
+  // Deterministic 2P map pick (`seed % count`, docs/en/lobby-protocol.md):
+  // Prefer the engine-probed official retail 2-player Battle pool (`quick_match_maps`, matching
+  // in-game `official_duel`) so Launcher and in-game WOL players always share retail maps with
+  // zero map transfer; fall back to eligible local 2P loose maps for older engine binaries.
+  const official2p = getOfficialQuickMatchMaps();
+  const local2p = selectQuickMatchLocalMaps({
+    localMaps: state.localMaps,
+    hdPreviews: state.hdPreviews,
+    cardPreviews: state.mapCardPreviews,
+  });
+  if (official2p.length > 0) {
+    const picked = official2p[pickQuickMatchMapIndex(paired.seed, official2p.length)];
+    rm.localMapPath = null;
+    rm.officialMapFileName = picked.file;
+    rm.localMapProbe = null;
+    r.mapId = guessFeaturedMapId(picked.name || picked.file);
+  } else if (local2p.length > 0) {
     const picked = local2p[pickQuickMatchMapIndex(paired.seed, local2p.length)];
     rm.localMapPath = picked.path;
+    rm.officialMapFileName = null;
     rm.localMapProbe = null;
     r.mapId = guessFeaturedMapId(picked.name || picked.filename);
   } else {
+    rm.localMapPath = null;
+    rm.officialMapFileName = null;
+    rm.localMapProbe = null;
     const featured2p = Object.values(MAPS).filter((m) => m.capacity === 2 || m.spawns.length === 2);
     if (featured2p.length > 0) {
       const picked = featured2p[pickQuickMatchMapIndex(paired.seed, featured2p.length)];
@@ -4827,6 +5282,7 @@ async function handleQuickMatchPairing(qmData: {
   host: { name: string; country: number; color: number };
   guest: { name: string; country: number; color: number };
 }): Promise<void> {
+  invalidatePendingBotTakeover();
   leaveQuickMatchQueueIfActive(false);
   state.online.qm.paired = qmData;
   state.online.room.isQuickMatch = true;
@@ -4865,8 +5321,11 @@ async function handleQuickMatchPairing(qmData: {
 
   try {
     if (isHost) {
+      if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
+        await ensureQuickMatchProbeReady();
+      }
       state.online.room.seed = qmData.seed;
-      const ev = await createLobbyRoom(roomName, 2, '', true, 1);
+      const ev = await createLobbyRoom(roomName, 2, '', true, 1, true);
       applyLobbyEvents(ev);
     } else {
       const ev = await joinPairedQuickMatch(roomName);
@@ -4874,6 +5333,7 @@ async function handleQuickMatchPairing(qmData: {
     }
   } catch (err) {
     state.online.room.isQuickMatch = false;
+    state.online.room.tournament = null;
     showToast(
       L(
         `Quick Match join failed: ${String(err)}`,
@@ -4920,7 +5380,21 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
       if (chName === 'Lob_41_2') {
         state.online.members = parsedMembers;
         if (p.visit === true) {
-          state.online.room.visitingLobby = true;
+          state.online.room.visitLobbyPending = false;
+          if (
+            state.online.room.inRoom &&
+            state.subTab === 'room' &&
+            state.chatChannel === 'room'
+          ) {
+            state.online.room.visitingLobby = false;
+            if (isTauriRuntime() && state.online.connected && state.online.features.includes('visit_lobby')) {
+              void sendLobbyCommand('end_visit', {})
+                .then((r) => applyLobbyEvents(r))
+                .catch(() => {});
+            }
+          } else {
+            state.online.room.visitingLobby = true;
+          }
         } else {
           leaveQuickMatchQueueIfActive(false);
         }
@@ -4937,6 +5411,10 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         rm.inRoom = true;
         rm.channelName = chName;
         rm.channelId = String(ch?.id || chName);
+        rm.tournament = ch && ch.tournament !== undefined ? Number(ch.tournament) || 0 : null;
+        if (ch && ch.game_flags !== undefined) {
+          rm.isQuickMatch = (Number(ch.game_flags) & 0x1800) !== 0;
+        }
         rm.members = parsedMembers;
         rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
         rm.isHost = rm.hostName.toLowerCase() === myNick;
@@ -4945,6 +5423,8 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         rm.mapStatusMap = {};
         rm.activeMatchId = null;
         rm.startPending = false;
+        rm.visitingLobby = false;
+        rm.visitLobbyPending = false;
         if (ev.kind === 'room_reopened') {
           rm.roomChatLines.push({
             time: formatTimeFromEpoch(),
@@ -4960,6 +5440,20 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
             ),
           });
         } else {
+          rm.officialMapFileName = null;
+          rm.roomEdition = 'yr';
+          if (ev.kind === 'created') {
+            rm.officialRuleset = null;
+            rm.hostOptions = null;
+            rm.roomProbe = null;
+          }
+          if (!rm.isHost) {
+            rm.localMapPath = null;
+            rm.localMapProbe = null;
+            rm.localMapProbeModeId = null;
+            rm.officialRuleset = null;
+            rm.roomProbe = null;
+          }
           rm.roomChatLines = [
             {
               time: formatTimeFromEpoch(),
@@ -4983,7 +5477,11 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         );
         const prevAiSeats =
           ev.kind === 'room_reopened' &&
-          resolveOnlineGameMode(getActiveRoomMode().id, state.engine.liveProbeJson).allowsAi
+          resolveOnlineGameModeForEdition(
+            getActiveRoomMode().id,
+            state.engine.liveProbeJson,
+            rm.roomEdition
+          ).allowsAi
             ? r.seats.filter((s) => s.isAi).map((s) => ({ ...s, ready: true }))
             : [];
         r.joined = true;
@@ -5314,6 +5812,7 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
             if (wasSeated) promoteRoomQueue();
           } else {
             let seat = state.activeRoom.seats.find((s) => s.name === from);
+            const newlySeated = !seat;
             if (!seat) {
               const openSlots = Math.max(
                 0,
@@ -5373,11 +5872,20 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
               const nextCountry = countryIndexToLabel(Number(slot.country ?? 0), Boolean(slot.country_random));
               seat.country = isCountryBannedInRoom(nextCountry) ? 'Random' : nextCountry;
             }
-            if (typeof slot.color_index === 'number') {
-              seat.colorIdx = getLobbyColor(slot.color_index).index;
-            }
-            if (slot.color_random !== undefined) {
-              seat.colorRandom = Boolean(slot.color_random);
+            if (
+              newlySeated &&
+              (Boolean(slot.color_random) || slot.color_index === OBSERVER_COLOR_INDEX)
+            ) {
+              // Keep the free non-colliding color picked above when an unseated spectator claims a seat
+              // (launcher spectators send color_random: true; native engine spectators send color_index: 8).
+              seat.colorRandom = false;
+            } else {
+              if (typeof slot.color_index === 'number') {
+                seat.colorIdx = getLobbyColor(slot.color_index).index;
+              }
+              if (slot.color_random !== undefined) {
+                seat.colorRandom = Boolean(slot.color_random);
+              }
             }
             if (slot.start_position !== undefined) {
               const startObj = slot.start_position as Record<string, unknown> | string | undefined;
@@ -5878,6 +6386,7 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
   const prevUrl = state.online.lobbyUrl;
   const prevAccount = state.online.account;
   const prevConnected = state.online.connected;
+  const prevPlayerId = state.online.playerId;
   state.online.connected = status.connected;
   state.online.streamMode = status.streamMode || (status.connected ? 'ws' : 'offline');
   if (status.lobbyUrl) state.online.lobbyUrl = status.lobbyUrl;
@@ -5893,10 +6402,12 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
     state.user.isGuest = !status.account;
     const identityChanged =
       !prevConnected ||
+      prevPlayerId !== status.playerId ||
       prevNick !== status.nickname ||
       prevUrl !== state.online.lobbyUrl ||
       prevAccount !== status.account;
     if (identityChanged) {
+      invalidatePendingBotTakeover();
       if (prevUrl !== state.online.lobbyUrl) {
         resetOnlineLadderAndProfileState();
       } else {
@@ -5904,7 +6415,6 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
         state.online.myProfile = null;
         state.online.myProfileLoadedFor = null;
         state.online.myProfileLoading = false;
-        state.online.profileSelectedBadgeIdx = null;
       }
       if (isLiveOnline()) {
         resetLiveUserLadderStats();
@@ -5927,6 +6437,9 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
     state.online.pendingLadderNames.clear();
     requestLadderForNames(ladderSeed);
   } else if (!status.connected) {
+    initialSnapshotSeq += 1;
+    state.online.initialSnapshotPending = false;
+    invalidatePendingBotTakeover();
     state.online.members = [];
     state.online.buddies.clear();
     state.online.seenSeqs.clear();
@@ -5947,6 +6460,7 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
 }
 
 function applyLobbySnapshot(snap: LobbySnapshotEvent): void {
+  state.online.initialSnapshotPending = false;
   state.online.liveChannels = snap.channels || [];
   state.online.liveMatches = snap.matches || [];
   state.online.liveRunning = snap.running || [];
@@ -6074,12 +6588,12 @@ async function performSignIn(
   if (!isTauriRuntime()) {
     showToast(
       L(
-        'VERA Online sign-in requires the native desktop app',
-        'VERA Online 登录需要在原生桌面端应用中使用',
-        'Die VERA-Online-Anmeldung erfordert die native Desktop-App'
+        'VERA 20 000 Online sign-in requires the native desktop app',
+        'VERA 20 000 Online 登录需要在原生桌面端应用中使用',
+        'Die Anmeldung bei VERA 20 000 Online erfordert die native Desktop-App'
       ,
-        'การลงชื่อเข้าใช้ VERA Online ต้องใช้แอปเดสก์ท็อป',
-        'Đăng nhập VERA Online yêu cầu ứng dụng máy tính'
+        'การลงชื่อเข้าใช้ VERA 20 000 Online ต้องใช้แอปเดสก์ท็อป',
+        'Đăng nhập VERA 20 000 Online yêu cầu ứng dụng máy tính'
       ),
       'info'
     );
@@ -6130,6 +6644,8 @@ async function performSignIn(
         text: `MOTD: ${status.motd}`,
       });
     }
+    const snapshotSeq = ++initialSnapshotSeq;
+    state.online.initialSnapshotPending = true;
     applyLobbyStatus(status);
     void persistConfig();
     void fetchRememberedAccount(state.online.lobbyUrl)
@@ -6138,20 +6654,27 @@ async function performSignIn(
       })
       .catch(() => {});
     void refreshLobbySnapshot()
-      .then((snap) => applyLobbySnapshot(snap))
-      .catch(() => {});
+      .then((snap) => {
+        if (snapshotSeq !== initialSnapshotSeq || !state.online.connected) return;
+        applyLobbySnapshot(snap);
+      })
+      .catch(() => {
+        if (snapshotSeq !== initialSnapshotSeq) return;
+        state.online.initialSnapshotPending = false;
+        renderAll();
+      });
     if (!state.online.catalog) {
       state.online.catalogLastFailedMs = 0;
       void ensureOnlineMapCatalog(false, true);
     }
     showToast(
       L(
-        `Connected to VERA Online as ${status.nickname || ''}`,
-        `已登录 VERA Online：${status.nickname || ''}`,
-        `Bei VERA Online angemeldet als ${status.nickname || ''}`
+        `Connected to VERA 20 000 Online as ${status.nickname || ''}`,
+        `已登录 VERA 20 000 Online：${status.nickname || ''}`,
+        `Bei VERA 20 000 Online angemeldet als ${status.nickname || ''}`
       ,
-        `เชื่อมต่อ VERA Online ในชื่อ ${status.nickname || ''}`,
-        `Đã đăng nhập VERA Online với tên ${status.nickname || ''}`
+        `เชื่อมต่อ VERA 20 000 Online ในชื่อ ${status.nickname || ''}`,
+        `Đã đăng nhập VERA 20 000 Online với tên ${status.nickname || ''}`
       ),
       'success'
     );
@@ -6190,6 +6713,9 @@ async function performSignIn(
 }
 
 function clearLocalOnlineSessionState(): void {
+  initialSnapshotSeq += 1;
+  state.online.initialSnapshotPending = false;
+  invalidatePendingBotTakeover();
   state.online.connected = false;
   state.online.streamMode = 'offline';
   state.online.playerId = null;
@@ -6223,10 +6749,12 @@ async function performSignOut(): Promise<void> {
     // ignore
   }
   clearLocalOnlineSessionState();
-  showToast(L('Signed out of VERA Online', '已退出 VERA Online', 'Von VERA Online abgemeldet', 'ออกจากระบบ VERA Online แล้ว', 'Đã đăng xuất VERA Online'), 'info');
+  showToast(L('Signed out of VERA 20 000 Online', '已退出 VERA 20 000 Online', 'Von VERA 20 000 Online abgemeldet', 'ออกจากระบบ VERA 20 000 Online แล้ว', 'Đã đăng xuất VERA 20 000 Online'), 'info');
   renderAll();
   void refreshOnlinePublicData();
 }
+
+let watchLaunchPending = false;
 
 async function triggerRealWatchMatch(matchId: string): Promise<void> {
   if (!isTauriRuntime()) {
@@ -6240,6 +6768,19 @@ async function triggerRealWatchMatch(matchId: string): Promise<void> {
         'Xem trực tiếp qua relay yêu cầu ứng dụng máy tính'
       ),
       'info'
+    );
+    return;
+  }
+  if (watchLaunchPending || state.engine.running) {
+    showToast(
+      L(
+        'VERA20k is already running — close the active game before watching another match',
+        'VERA20k 正在运行 — 请先关闭当前对局再观战其他比赛',
+        'VERA20k läuft bereits — schließe das aktive Spiel, bevor du ein anderes Match ansiehst',
+        'VERA20k กำลังทำงานอยู่ — ปิดเกมที่เปิดอยู่ก่อนรับชมแมตช์อื่น',
+        'VERA20k đang chạy — hãy đóng trận hiện tại trước khi xem trận khác'
+      ),
+      'warning'
     );
     return;
   }
@@ -6262,6 +6803,7 @@ async function triggerRealWatchMatch(matchId: string): Promise<void> {
     openAccountModal();
     return;
   }
+  watchLaunchPending = true;
   try {
     showToast(
       L(
@@ -6293,6 +6835,8 @@ async function triggerRealWatchMatch(matchId: string): Promise<void> {
     );
   } catch (err) {
     showToast(String(err), 'warning');
+  } finally {
+    watchLaunchPending = false;
   }
 }
 
@@ -6522,7 +7066,7 @@ function localizeCountryLabel(label: string, rawName?: string): string {
 
 function localizeGameModeLabel(rawMode: string | null | undefined, lang: UiLang = state.lang): string {
   const clean = (rawMode || '').trim();
-  const bundle = I18N[lang] || I18N.en;
+  const bundle = I18N[lang] || I18N[DEFAULT_UI_LANG];
   const gm = bundle.gameModes;
   if (!clean) return gm[1];
   const low = clean.toLowerCase();
@@ -6914,8 +7458,7 @@ function renderTeamMenuOptionsHtml(
   seats: readonly TeamSeatView[],
   mustAlly: boolean,
   maxTeams: number,
-  includeCoreTools = true,
-  placeholder?: string
+  includeCoreTools = true
 ): string {
   const tt = tr().teamTools;
   const refusals = getTeamToolRefusals(seats, mustAlly, maxTeams);
@@ -6923,8 +7466,9 @@ function renderTeamMenuOptionsHtml(
     const ref = refusals[tool];
     return `<option value="${tool}" ${ref ? 'disabled' : ''}>${esc(formatTeamToolLabel(tool, ref))}</option>`;
   };
+  // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
-    <option value="" selected disabled>${esc(placeholder || tt.quickTeamSetup)}</option>
+    <option value="" selected disabled>${esc(tt.quickTeamSetup)}</option>
     ${includeCoreTools ? `${opt('starts')}${opt('colors')}${opt('balance')}` : ''}
     <optgroup label="${esc(tt.quickTeamsHeading)}">
       ${TEAM_PRESET_IDS.map((p) => opt(p)).join('')}
@@ -6934,7 +7478,6 @@ function renderTeamMenuOptionsHtml(
 
 function renderSeatMenuOptionsHtml(
   counts: SeatCounts,
-  placeholder?: string,
   extraActions: readonly SeatActionItem[] = []
 ): string {
   const tt = tr().teamTools;
@@ -6944,8 +7487,9 @@ function renderSeatMenuOptionsHtml(
     if (removeIdx >= 0) items.splice(removeIdx, 0, ...extraActions);
     else items.push(...extraActions);
   }
+  // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
-    <option value="" selected disabled>${esc(placeholder || tt.bulkSeatActions)}</option>
+    <option value="" selected disabled>${esc(tt.bulkSeatActions)}</option>
     ${items
       .map(
         (item) =>
@@ -6953,6 +7497,12 @@ function renderSeatMenuOptionsHtml(
       )
       .join('')}
   `;
+}
+
+// The team bar's lists always show their name, so each is as wide as that name rather than its
+// longest action (see .name-sized-select): the bar keeps its size as seats fill, close and open.
+function renderNameSizedSelectHtml(id: string, name: string, optionsHtml: string): string {
+  return `<span class="name-sized-select"><span class="name-sized-select-name text-xs" aria-hidden="true">${esc(name)}</span><select id="${id}" class="inline-select h-7 pl-2 text-xs text-[#9ac4ec] cursor-pointer" title="${esc(name)}">${optionsHtml}</select></span>`;
 }
 
 function nextAiNumber(existingNames: readonly string[]): number {
@@ -7895,6 +8445,16 @@ function flushInspectMapCardBatch(): void {
           }
         }
       }
+      if (state.subTab === 'quickmatch') {
+        const affectsQm =
+          state.localMaps.some((m) => m.maxPlayers === 2 && returned.has(m.path)) ||
+          getQuickMatchShowcasePool().items.some(
+            (it) => Boolean(it.localEntry?.path && returned.has(it.localEntry.path))
+          );
+        if (affectsQm) {
+          patchQmPoolShowcaseDom();
+        }
+      }
       if (
         items.some((i) => Boolean(i.dataUrl)) &&
         (state.subTab === 'replays' || state.subTab === 'lobbies' || state.subTab === 'watch')
@@ -8246,11 +8806,44 @@ async function refreshLocalCatalogs(): Promise<void> {
 }
 
 let activeEngineProbeSeq = 0;
+let activeEngineProbePromise: Promise<void> | null = null;
 let lastVersionProbedBin: string | null = null;
+
+async function ensureQuickMatchProbeReady(): Promise<void> {
+  if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
+    return;
+  }
+  while (
+    !state.engine.liveProbeJson &&
+    state.engine.probing &&
+    activeEngineProbePromise &&
+    !state.user.activeMod
+  ) {
+    await activeEngineProbePromise;
+  }
+  if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
+    return;
+  }
+  const seq = activeEngineProbeSeq;
+  const probeBin = state.engine.veraBin;
+  const probeLang = state.lang;
+  try {
+    const probe = await runVeraProbe(probeBin, state.engine.ra2Dir, null, null, probeLang);
+    if (seq === activeEngineProbeSeq && !state.user.activeMod && state.engine.veraBin === probeBin) {
+      state.engine.liveProbeJson = probe;
+      if (typeof probe.version === 'string' && !state.engine.versionStr) {
+        state.engine.versionStr = probe.version;
+      }
+    }
+  } catch {
+    // Fall back gracefully if the engine binary cannot be probed right now.
+  }
+}
 
 async function refreshEngineProbe(silent = false): Promise<void> {
   if (!state.engine.veraBin || !isTauriRuntime()) {
     activeEngineProbeSeq += 1;
+    activeEngineProbePromise = null;
     const wasProbing = state.engine.probing;
     state.engine.probing = false;
     lastVersionProbedBin = null;
@@ -8275,7 +8868,8 @@ async function refreshEngineProbe(silent = false): Promise<void> {
   const seq = ++activeEngineProbeSeq;
   const probeBin = state.engine.veraBin;
   const probeLang = state.lang;
-  const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
+  const run = (async () => {
+    const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
   if (binChanged) {
     state.engine.versionStr = null;
   }
@@ -8350,10 +8944,14 @@ async function refreshEngineProbe(silent = false): Promise<void> {
     if (seq === activeEngineProbeSeq && !silent) showToast(String(err), 'warning');
   } finally {
     if (seq === activeEngineProbeSeq) {
+      activeEngineProbePromise = null;
       state.engine.probing = false;
       renderAll();
     }
   }
+  })();
+  activeEngineProbePromise = run;
+  return run;
 }
 
 function buildAchievementEvalContext(): AchievementEvalContext {
@@ -8569,27 +9167,71 @@ function handleEngineExit(ev: EngineExitEvent): void {
     openEnhancedExitDiagModal(ev, getPostMatchContext());
   }
   renderAll();
-  if (state.online.room.activeMatchId) {
+  const isOnlinePlayerExit = ev.mode === 'online' && !ev.watch;
+  if (isOnlinePlayerExit) {
+    const hadActiveMatch = Boolean(state.online.room.activeMatchId);
     state.online.room.activeMatchId = null;
-    const cleanlyFinished =
-      ev.result === 'won' ||
-      ev.result === 'lost' ||
-      ev.result === 'draw' ||
-      (ev.result === 'quit' && ev.exitCode === 0);
-    if (cleanlyFinished) {
-      state.online.resumableMatch = null;
-    } else if (state.online.resumableMatch) {
-      showToast(
-        L(
-          'Match exited abnormally — click "Reconnect to Match" to resume',
-          '对局意外中断 — 可点击「重连对局」恢复比赛',
-          'Match unerwartet beendet — klicke „Wiederverbinden“, um fortzusetzen'
-        ,
-          'แมตช์หลุดผิดปกติ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อเล่นต่อ',
-          'Trận đấu thoát bất thường — nhấn "Kết nối lại trận" để tiếp tục'
-        ),
-        'warning'
-      );
+    if (hadActiveMatch) {
+      const cleanlyFinished =
+        ev.result === 'won' ||
+        ev.result === 'lost' ||
+        ev.result === 'draw' ||
+        (ev.result === 'quit' && ev.exitCode === 0);
+      const qmFinishedOrDisconnected =
+        state.online.room.inRoom &&
+        state.online.room.isQuickMatch &&
+        (cleanlyFinished || ev.result === 'disconnected');
+      const prevResumable = state.online.resumableMatch;
+      if (cleanlyFinished) {
+        state.online.resumableMatch = null;
+      } else if (state.online.resumableMatch) {
+        showToast(
+          L(
+            'Match exited abnormally — click "Reconnect to Match" to resume',
+            '对局意外中断 — 可点击「重连对局」恢复比赛',
+            'Match unerwartet beendet — klicke „Wiederverbinden“, um fortzusetzen'
+          ,
+            'แมตช์หลุดผิดปกติ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อเล่นต่อ',
+            'Trận đấu thoát bất thường — nhấn "Kết nối lại trận" để tiếp tục'
+          ),
+          'warning'
+        );
+      }
+      // Quick Match rooms never reopen after a match; exit cleanly back to the public lobby.
+      // A successful `join Lob_41_2` proves the lobby already cleared `session.match_id` (so
+      // clear any stale Reconnect banner); a `409 match_active` proves the match is still live
+      // on the server, so restore the Reconnect banner cleanly.
+      if (qmFinishedOrDisconnected) {
+        clearLiveRoomState();
+        renderAll();
+        if (state.online.connected) {
+          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+            .then((r) => {
+              state.online.resumableMatch = null;
+              applyLobbyEvents(r);
+              renderAll();
+            })
+            .catch((err) => {
+              const msg = String(err || '');
+              if (msg.toLowerCase().includes('match_active')) {
+                if (prevResumable) {
+                  state.online.resumableMatch = prevResumable;
+                  renderAll();
+                }
+                showToast(
+                  L(
+                    'Match is still active on the lobby — click "Reconnect to Match" to rejoin',
+                    '大厅中对局仍在进行 — 请点击「重连对局」返回比赛',
+                    'Match ist in der Lobby noch aktiv — klicke „Wiederverbinden“',
+                    'แมตช์ยังดำเนินอยู่บนล็อบบี้ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อกลับเข้าสู่เกม',
+                    'Trận đấu vẫn đang diễn ra trên sảnh — nhấn "Kết nối lại trận" để vào lại'
+                  ),
+                  'warning'
+                );
+              }
+            });
+        }
+      }
     }
     if (state.online.connected) {
       if (!state.user.isGuest) {
@@ -8664,6 +9306,7 @@ function openRandomMapModal(
     await refreshLocalCatalogs();
     if (target === 'room' && hasActiveRoom()) {
       state.online.room.localMapPath = outputPath;
+      state.online.room.officialMapFileName = null;
       state.online.room.localMapProbe = null;
       state.online.room.localMapProbeModeId = null;
       state.online.room.randomMapMeta = null;
@@ -9454,6 +10097,7 @@ function togglePlanetView(): void {
     btn.classList.toggle('drawer-toggle-active', state.planetView);
   }
   renderLiveActivityHud();
+  syncOrbitViewActionsVisibility();
 }
 
 let langMenuCleanup: (() => void) | null = null;
@@ -9470,13 +10114,14 @@ function closeLangMenu(): void {
 }
 
 function setUiLang(lang: UiLang): void {
-  const next = normalizeUiLang(lang) ?? 'en';
+  const next = normalizeUiLang(lang) ?? DEFAULT_UI_LANG;
   closeLangMenu();
   if (state.lang === next) return;
   state.lang = next;
   document.documentElement.lang = state.lang;
   void persistConfig();
   renderAll();
+  creditsRollController.refreshLocale();
   if (
     isTauriRuntime() &&
     state.engine.veraBin &&
@@ -9614,18 +10259,50 @@ function toggleLangMenu(): void {
   };
 }
 
-function maybeVisitLobbyIfSeated(targetSub: string): void {
+function maybeStartLobbyVisit(): void {
   if (
-    targetSub === 'lobbies' &&
     isTauriRuntime() &&
     state.online.connected &&
     state.online.room.inRoom &&
     !state.online.room.visitingLobby &&
+    !state.online.room.visitLobbyPending &&
     state.online.features.includes('visit_lobby')
   ) {
+    state.online.room.visitLobbyPending = true;
     void sendLobbyCommand('visit_lobby', {})
       .then((ev) => applyLobbyEvents(ev))
+      .catch(() => {})
+      .finally(() => {
+        state.online.room.visitLobbyPending = false;
+      });
+  }
+}
+
+function maybeEndLobbyVisit(): void {
+  state.online.room.visitLobbyPending = false;
+  if (
+    isTauriRuntime() &&
+    state.online.connected &&
+    state.online.room.inRoom &&
+    state.online.room.visitingLobby &&
+    state.online.features.includes('visit_lobby')
+  ) {
+    state.online.room.visitingLobby = false;
+    void sendLobbyCommand('end_visit', {})
+      .then((ev) => applyLobbyEvents(ev))
       .catch(() => {});
+  }
+}
+
+function maybeVisitLobbyIfSeated(targetSub: string): void {
+  if (targetSub === 'room') {
+    if (state.chatChannel === 'room') {
+      maybeEndLobbyVisit();
+    }
+    return;
+  }
+  if (targetSub === 'lobbies') {
+    maybeStartLobbyVisit();
   }
 }
 
@@ -9636,17 +10313,18 @@ function setTopSection(section: string, preferredSub?: string): void {
   const subs = getSubTabsFor(norm);
   const nextSub =
     preferredSub && subs.some((s) => s.id === preferredSub) ? preferredSub : subs[0].id;
-  maybeVisitLobbyIfSeated(nextSub);
   state.subTab = nextSub;
+  if (nextSub === 'room') state.chatChannel = 'room';
+  maybeVisitLobbyIfSeated(nextSub);
   if (nextSub === 'profile' || nextSub === 'badges') void ensureMyProfileLoaded(false);
   renderAll();
 }
 
 function setSubTab(id: string): void {
   if (state.planetView) togglePlanetView();
-  maybeVisitLobbyIfSeated(id);
   state.subTab = id;
   if (id === 'room') state.chatChannel = 'room';
+  maybeVisitLobbyIfSeated(id);
   if (id === 'profile' || id === 'badges') void ensureMyProfileLoaded(false);
   renderAll();
 }
@@ -9660,6 +10338,7 @@ function openActiveRoom(): void {
   state.topSection = 'multiplayer';
   state.subTab = 'room';
   state.chatChannel = 'room';
+  maybeEndLobbyVisit();
   renderAll();
 }
 
@@ -9682,7 +10361,10 @@ function ensureQuickMatchSearchTimerStarted(): void {
   }
 }
 
+let qmQueueStartSeq = 0;
+
 function stopQuickMatchSearchTimer(): void {
+  qmQueueStartSeq += 1;
   state.qm.searching = false;
   state.qm.elapsed = 0;
   if (state.qm.timerHandle) {
@@ -9838,11 +10520,11 @@ function renderChrome(): void {
   const langBtn = document.getElementById('lang-toggle-btn');
   if (langBtn) {
     const langTitle = L(
-      'Language (EN / DE / 中文 / ไทย / VI)',
-      '切换界面语言 (EN / DE / 中文 / ไทย / VI)',
-      'Sprache wählen (EN / DE / 中文 / ไทย / VI)',
-      'เลือกภาษา (EN / DE / 中文 / ไทย / VI)',
-      'Chọn ngôn ngữ (EN / DE / 中文 / ไทย / VI)'
+      'Language (中文 / EN / DE / ไทย / VI)',
+      '切换界面语言 (中文 / EN / DE / ไทย / VI)',
+      'Sprache wählen (中文 / EN / DE / ไทย / VI)',
+      'เลือกภาษา (中文 / EN / DE / ไทย / VI)',
+      'Chọn ngôn ngữ (中文 / EN / DE / ไทย / VI)'
     );
     langBtn.innerHTML = `${renderFlagSvg(uiLangFlagCode(state.lang), {
       cover: true,
@@ -9909,6 +10591,28 @@ function renderChrome(): void {
     pvBtn.setAttribute('aria-pressed', String(state.planetView));
     pvBtn.classList.toggle('drawer-toggle-active', state.planetView);
   }
+  const orbitCreditsBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
+  if (orbitCreditsBtn) {
+    orbitCreditsBtn.classList.toggle('hidden', !creditsUiEnabled);
+    orbitCreditsBtn.classList.toggle('inline-flex', creditsUiEnabled);
+    if (creditsUiEnabled) {
+      orbitCreditsBtn.innerHTML = `<span aria-hidden="true">▶</span><span>${esc(
+        L('Roll Credits', '播放制作人员名单', 'Abspann starten', 'เล่นเครดิต', 'Chạy Danh Sách Đóng Góp')
+      )}</span>`;
+      orbitCreditsBtn.onclick = () => openCreditsRoll();
+    } else {
+      orbitCreditsBtn.innerHTML = '';
+      orbitCreditsBtn.onclick = null;
+    }
+  }
+  const orbitShowUiBtn = document.getElementById('orbit-show-ui-btn') as HTMLButtonElement | null;
+  if (orbitShowUiBtn) {
+    orbitShowUiBtn.textContent = t.showUi;
+    orbitShowUiBtn.onclick = () => {
+      if (state.planetView) togglePlanetView();
+    };
+  }
+  syncOrbitViewActionsVisibility();
 
   const topTabs = [
     { id: 'campaign', label: t.nav.campaign },
@@ -10198,10 +10902,8 @@ function wireOnlineStatusAlerts(container: HTMLElement): void {
 
 function renderVeraOnlineCoverPanelHtml(opts: {
   imgId: string;
-  statusDotId?: string;
   captionId?: string;
   panelClass: string;
-  statusDotClass: string;
   captionPaddingClass?: string;
 }): string {
   return `
@@ -10212,33 +10914,27 @@ function renderVeraOnlineCoverPanelHtml(opts: {
         draggable="false"
         alt="${esc(
           L(
-            'Special Agent Tanya — VERA Online cover art',
-            '谭雅特工 — VERA Online 封面插画',
-            'Spezialagentin Tanya — VERA-Online-Cover',
-            'สายลับพิเศษทันย่า — ภาพปก VERA Online',
-            'Đặc vụ Tanya — Ảnh bìa VERA Online'
+            'Special Agent Tanya — VERA 20 000 Online cover art',
+            '谭雅特工 — VERA 20 000 Online 封面插画',
+            'Spezialagentin Tanya — Titelbild für VERA 20 000 Online',
+            'สายลับพิเศษทันย่า — ภาพปก VERA 20 000 Online',
+            'Đặc vụ Tanya — Ảnh bìa VERA 20 000 Online'
           )
         )}"
         class="w-full h-full md:absolute md:inset-0 object-cover object-[center_8%] md:object-top"
       />
       <div class="vera-online-cover-scrim absolute inset-0 pointer-events-none"></div>
       <div class="absolute inset-x-0 bottom-0 ${opts.captionPaddingClass || 'p-4'} pointer-events-none flex items-end justify-between gap-2">
-        <div class="space-y-1">
-          <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] bg-[#040d1e]/78 border border-[#5cb0ff]/40 backdrop-blur-sm">
-            <span${opts.statusDotId ? ` id="${opts.statusDotId}"` : ''} class="w-1.5 h-1.5 rounded-full ${opts.statusDotClass}"></span>
-            <span class="text-[10px] font-mono font-bold uppercase tracking-[0.18em] text-[#bfe2ff]">VERA ONLINE</span>
-          </div>
-          <div${opts.captionId ? ` id="${opts.captionId}"` : ''} class="hidden md:block text-[11px] font-medium text-[#d8ecff]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-            ${esc(
-              L(
-                'Ranked Ladder · Global Lobbies · Live Relay',
-                '排位天梯 · 全球大厅 · 实时中继',
-                'Rangliste · Globale Lobbys · Live-Relay',
-                'จัดอันดับ · ล็อบบี้โลก · รีเลย์สด',
-                'Xếp hạng · Sảnh toàn cầu · Relay trực tiếp'
-              )
-            )}
-          </div>
+        <div${opts.captionId ? ` id="${opts.captionId}"` : ''} class="hidden md:block text-[11px] font-medium text-[#d8ecff]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+          ${esc(
+            L(
+              'Ranked Ladder · Global Lobbies · Live Relay',
+              '排位天梯 · 全球大厅 · 实时中继',
+              'Rangliste · Globale Lobbys · Live-Relay',
+              'จัดอันดับ · ล็อบบี้โลก · รีเลย์สด',
+              'Xếp hạng · Sảnh toàn cầu · Relay trực tiếp'
+            )
+          )}
         </div>
       </div>
     </div>
@@ -10252,11 +10948,62 @@ function renderOpenLobbies(stage: HTMLElement): void {
   const rows = getFilteredLobbies();
   const statusAlertsHtml = renderOnlineStatusAlertsHtml();
 
-  if (isLiveOnline() && (!state.online.connected || allLobbies.length === 0)) {
+  if (isLiveOnline() && !state.online.connected) {
+    setHtmlPreservingImages(
+      stage,
+      `
+      <div class="w-full max-w-[1040px] mx-auto flex flex-col lg:flex-1 lg:min-h-0 lg:justify-center">
+        ${statusAlertsHtml}
+        <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+        </div>
+
+        <div id="vera-online-login-screen" class="floating-glass rounded-[6px] lg:flex-1 min-h-0 md:min-h-[360px] lg:min-h-0 lg:max-h-[620px] overflow-hidden flex flex-col md:flex-row">
+          ${renderVeraOnlineCoverPanelHtml({
+            imgId: 'online-login-cover-art',
+            captionId: 'online-login-cover-caption',
+            panelClass: 'h-52 md:h-auto md:w-[330px] lg:w-[390px]',
+            captionPaddingClass: 'p-4 lg:p-5',
+          })}
+          <div class="flex-1 min-w-0 min-h-0 overflow-y-auto flex flex-col">
+            <div class="my-auto p-6 sm:p-8 lg:p-11 text-left">
+              <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight title-glow">
+                VERA 20 000 Online
+              </h2>
+              <p class="mt-2.5 max-w-md text-[13px] text-[#9ec4ea] leading-relaxed">
+                ${esc(
+                  L(
+                    'Sign in or continue as a guest to browse live lobbies, chat, and play online.',
+                    '登录或以访客身份加入，浏览实时公开房间、参与聊天并在线对战。',
+                    'Melde dich an oder spiele als Gast, um Live-Lobbys zu durchsuchen, zu chatten und online zu spielen.',
+                    'ลงชื่อเข้าใช้หรือเข้าเล่นแบบผู้เยี่ยมชมเพื่อดูห้องสด แชท และแข่งขันออนไลน์',
+                    'Đăng nhập hoặc vào nhanh với tư cách khách để duyệt phòng, trò chuyện và đấu trực tuyến.'
+                  )
+                )}
+              </p>
+
+              <div class="mt-6 flex flex-wrap items-center gap-3">
+                <button id="empty-lobby-signin" class="btn-amber h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(ou.signInBtn)}</button>
+                <button id="empty-lobby-guest" class="btn-cobalt h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(ou.playAsGuestBtn)}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+    );
+
+    document.getElementById('empty-lobby-signin')?.addEventListener('click', () => openOnlineAuthModal());
+    document.getElementById('empty-lobby-guest')?.addEventListener('click', () => {
+      void performSignIn({ mode: 'guest', nickname: state.user.name });
+    });
+    wireOnlineStatusAlerts(stage);
+    return;
+  }
+
+  if (isLiveOnline() && allLobbies.length === 0) {
     const st = state.online.stats;
     const watchCount = state.online.liveMatches.length;
-    const isUp = Boolean(st?.ok || state.online.connected);
-    const isSignedOutLogin = !state.online.connected;
     const statusStatsHtml = st
       ? `
         <span class="text-[#44678e]">·</span>
@@ -10266,11 +11013,7 @@ function renderOpenLobbies(stage: HTMLElement): void {
       `
       : '';
     const secondaryLinksHtml = `
-      ${
-        state.online.connected
-          ? `<button id="empty-lobby-chat" class="ghost-action h-7 px-2.5 cursor-pointer">${esc(L('Global Chat', '全球聊天', 'Globaler Chat', 'แชทโลก', 'Chat chung'))}</button><span class="text-[#3e5f85]">·</span>`
-          : ''
-      }
+      <button id="empty-lobby-chat" class="ghost-action h-7 px-2.5 cursor-pointer">${esc(L('Global Chat', '全球聊天', 'Globaler Chat', 'แชทโลก', 'Chat chung'))}</button><span class="text-[#3e5f85]">·</span>
       ${
         watchCount > 0
           ? `<button id="empty-lobby-watch" class="ghost-action h-7 px-2.5 text-[#7ec6ff] cursor-pointer">${esc(L(`Watch Live (${watchCount})`, `观战直播 (${watchCount})`, `Live zuschauen (${watchCount})`, `ชมสด (${watchCount})`, `Xem trực tiếp (${watchCount})`))}</button><span class="text-[#3e5f85]">·</span>`
@@ -10283,122 +11026,63 @@ function renderOpenLobbies(stage: HTMLElement): void {
 
     setHtmlPreservingImages(
       stage,
-      isSignedOutLogin
-        ? `
-        <div class="w-full max-w-[1040px] mx-auto flex flex-col lg:flex-1 lg:min-h-0 lg:justify-center">
-          ${statusAlertsHtml}
-          <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
-            <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-            <button id="empty-lobby-refresh" class="ghost-action h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#9ec4ea] hover:text-white cursor-pointer">
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
-              <span>${esc(tr().engineUi.refreshBtn)}</span>
-            </button>
-          </div>
-
-          <div id="vera-online-login-screen" class="floating-glass rounded-[6px] lg:flex-1 min-h-0 md:min-h-[360px] lg:min-h-0 lg:max-h-[620px] overflow-hidden flex flex-col md:flex-row">
-            ${renderVeraOnlineCoverPanelHtml({
-              imgId: 'online-login-cover-art',
-              statusDotId: 'online-login-cover-status-dot',
-              captionId: 'online-login-cover-caption',
-              panelClass: 'h-52 md:h-auto md:w-[330px] lg:w-[390px]',
-              statusDotClass: isUp
-                ? 'bg-[#36e388] shadow-[0_0_6px_#36e388]'
-                : 'bg-[#f59e0b] shadow-[0_0_6px_#f59e0b]',
-              captionPaddingClass: 'p-4 lg:p-5',
-            })}
-            <div class="flex-1 min-w-0 min-h-0 overflow-y-auto flex flex-col">
-              <div class="my-auto p-6 sm:p-8 lg:p-11 text-left">
-                <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight title-glow">
-                  ${esc(L('Join VERA Online', '加入 VERA Online', 'VERA Online beitreten', 'เข้าร่วม VERA Online', 'Tham gia VERA Online'))}
-                </h2>
-                <p class="mt-2.5 max-w-md text-[13px] text-[#9ec4ea] leading-relaxed">
-                  ${esc(
-                    L(
-                      'Sign in or continue as a guest to browse live lobbies, chat, and play online.',
-                      '登录或以访客身份加入，浏览实时公开房间、参与聊天并在线对战。',
-                      'Melde dich an oder spiele als Gast, um Live-Lobbys zu durchsuchen, zu chatten und online zu spielen.',
-                      'ลงชื่อเข้าใช้หรือเข้าเล่นแบบผู้เยี่ยมชมเพื่อดูห้องสด แชท และแข่งขันออนไลน์',
-                      'Đăng nhập hoặc vào nhanh với tư cách khách để duyệt phòng, trò chuyện và đấu trực tuyến.'
-                    )
-                  )}
-                </p>
-
-                <div class="mt-6 flex flex-wrap items-center gap-3">
-                  <button id="empty-lobby-signin" class="btn-amber h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(ou.signInBtn)}</button>
-                  <button id="empty-lobby-guest" class="btn-cobalt h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(ou.playAsGuestBtn)}</button>
-                </div>
-
-                <div class="mt-6 pt-5 border-t border-[#52a0f2]/20 flex flex-wrap items-center gap-1 text-xs text-[#7ea4cc]">
-                  ${secondaryLinksHtml}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
       `
-        : `
-        ${statusAlertsHtml}
-        <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-          <button id="empty-lobby-refresh" class="ghost-action h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#9ec4ea] hover:text-white cursor-pointer">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
-            <span>${esc(tr().engineUi.refreshBtn)}</span>
-          </button>
+      ${statusAlertsHtml}
+      <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+        <button id="empty-lobby-refresh" class="ghost-action h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#9ec4ea] hover:text-white cursor-pointer">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
+          <span>${esc(tr().engineUi.refreshBtn)}</span>
+        </button>
+      </div>
+
+      <div class="floating-glass rounded-[6px] flex-1 min-h-[300px] lg:max-h-[820px] p-8 flex flex-col items-center justify-center text-center">
+        <div class="flex flex-wrap items-center justify-center gap-2 text-xs text-[#8cb6df] mb-4">
+          <span class="inline-flex items-center gap-1.5 text-[#d8eeff] font-medium">
+            <span class="w-2 h-2 rounded-full bg-[#36e388] shadow-[0_0_8px_rgba(54,227,136,0.85)]"></span>
+            <span>VERA 20 000 Online</span>
+          </span>
+          ${statusStatsHtml}
         </div>
 
-        <div class="floating-glass rounded-[6px] flex-1 min-h-[300px] lg:max-h-[820px] p-8 flex flex-col items-center justify-center text-center">
-          <div class="flex flex-wrap items-center justify-center gap-2 text-xs text-[#8cb6df] mb-4">
-            <span class="inline-flex items-center gap-1.5 text-[#d8eeff] font-medium">
-              <span class="w-2 h-2 rounded-full ${isUp ? 'bg-[#36e388] shadow-[0_0_8px_rgba(54,227,136,0.85)]' : 'bg-[#f59e0b]'}"></span>
-              <span>${esc(isUp ? 'VERA Online' : L('Connecting…', '连接中…', 'Verbinde…', 'กำลังเชื่อมต่อ…', 'Đang kết nối…'))}</span>
-            </span>
-            ${statusStatsHtml}
-          </div>
+        <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight">
+          ${esc(
+            state.online.initialSnapshotPending
+              ? L('Loading open lobbies…', '正在加载开放房间…', 'Offene Lobbys werden geladen…', 'กำลังโหลดห้องที่เปิดอยู่…', 'Đang tải danh sách phòng mở…')
+              : L('No open lobbies right now', '当前暂无开放大厅', 'Aktuell keine offenen Lobbys', 'ยังไม่มีห้องที่เปิดอยู่ในขณะนี้', 'Hiện chưa có phòng mở nào')
+          )}
+        </h2>
+        <p class="mt-2 max-w-md text-[13px] text-[#8eb5dc] leading-relaxed">
+          ${esc(
+            L(
+              'Host a room to get a match started, or queue for Quick Match.',
+              '创建一个房间发起对局，或直接进入快速匹配。',
+              'Erstelle einen Raum für ein Match oder starte die Schnellspiel-Suche.',
+              'สร้างห้องเพื่อเริ่มการแข่งขัน หรือเข้าคิวจับคู่ด่วนทันที',
+              'Tạo phòng để bắt đầu trận mới hoặc tìm trận Đấu Nhanh.'
+            )
+          )}
+        </p>
 
-          <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            ${esc(L('No open lobbies right now', '当前暂无开放大厅', 'Aktuell keine offenen Lobbys', 'ยังไม่มีห้องที่เปิดอยู่ในขณะนี้', 'Hiện chưa có phòng mở nào'))}
-          </h2>
-          <p class="mt-2 max-w-md text-[13px] text-[#8eb5dc] leading-relaxed">
-            ${esc(
-              L(
-                'Host a room to get a match started, or queue for Quick Match.',
-                '创建一个房间发起对局，或直接进入快速匹配。',
-                'Erstelle einen Raum für ein Match oder starte die Schnellspiel-Suche.',
-                'สร้างห้องเพื่อเริ่มการแข่งขัน หรือเข้าคิวจับคู่ด่วนทันที',
-                'Tạo phòng để bắt đầu trận mới hoặc tìm trận Đấu Nhanh.'
-              )
-            )}
-          </p>
-
-          <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-            <button id="empty-lobby-create" class="btn-amber h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(t.createLobby)}</button>
-            <button id="empty-lobby-qm" class="btn-cobalt h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(tr().subNav.quickmatch)}</button>
-          </div>
-
-          <div class="mt-5 flex flex-wrap items-center justify-center gap-1 text-xs text-[#7ea4cc]">
-            ${secondaryLinksHtml}
-          </div>
+        <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <button id="empty-lobby-create" class="btn-amber h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(t.createLobby)}</button>
+          <button id="empty-lobby-qm" class="btn-cobalt h-10 px-6 rounded-[4px] text-xs font-bold uppercase tracking-wider cursor-pointer">${esc(tr().subNav.quickmatch)}</button>
         </div>
-      `
+
+        <div class="mt-5 flex flex-wrap items-center justify-center gap-1 text-xs text-[#7ea4cc]">
+          ${secondaryLinksHtml}
+        </div>
+      </div>
+    `
     );
 
     document.getElementById('empty-lobby-refresh')?.addEventListener('click', () => {
-      if (state.online.connected) {
-        void refreshLobbySnapshot()
-          .then((snap) => {
-            applyLobbySnapshot(snap);
-            showToast(L('Live lobbies refreshed', '大厅列表已刷新', 'Live-Lobbys aktualisiert', 'รีเฟรชรายการห้องสดแล้ว', 'Đã làm mới danh sách phòng'), 'success');
-          })
-          .catch((e) => showToast(String(e), 'warning'));
-      } else {
-        void refreshOnlinePublicData().then(() =>
-          showToast(L('Server stats refreshed', '服务器状态已刷新', 'Serverstatus aktualisiert', 'รีเฟรชสถานะเซิร์ฟเวอร์แล้ว', 'Đã làm mới trạng thái máy chủ'), 'success')
-        );
-      }
-    });
-    document.getElementById('empty-lobby-signin')?.addEventListener('click', () => openOnlineAuthModal());
-    document.getElementById('empty-lobby-guest')?.addEventListener('click', () => {
-      void performSignIn({ mode: 'guest', nickname: state.user.name });
+      void refreshLobbySnapshot()
+        .then((snap) => {
+          applyLobbySnapshot(snap);
+          showToast(L('Live lobbies refreshed', '大厅列表已刷新', 'Live-Lobbys aktualisiert', 'รีเฟรชรายการห้องสดแล้ว', 'Đã làm mới danh sách phòng'), 'success');
+        })
+        .catch((e) => showToast(String(e), 'warning'));
     });
     document.getElementById('empty-lobby-create')?.addEventListener('click', () => openCreateRoomModal());
     document.getElementById('empty-lobby-qm')?.addEventListener('click', () => setSubTab('quickmatch'));
@@ -10462,16 +11146,21 @@ function renderOpenLobbies(stage: HTMLElement): void {
   const isQueued = state.queuedRunningIds.has(selQueueKey) || state.queuedRunningIds.has(sel.id);
   const primaryCtaLabel =
     sel.status === 'open'
-      ? isCurrent
-        ? t.returnToLobby
-        : sel.mod
-          ? t.requiresMod
-          : t.joinLobby
+      ? sel.isBotTakeover
+        ? state.online.botTakeoverPending
+          ? L('Taking Over…', '正在接管房主…', 'Übernehme Host…', 'กำลังรับช่วงโฮสต์…', 'Đang nhận quyền chủ…')
+          : L('Join & Take Over', '加入并接管房主', 'Beitreten & Host übernehmen', 'เข้าร่วมและรับช่วงโฮสต์', 'Vào phòng & Làm chủ')
+        : isCurrent
+          ? t.returnToLobby
+          : sel.mod
+            ? t.requiresMod
+            : t.joinLobby
       : sel.status === 'watch'
         ? t.watchStream
         : isQueued
           ? t.leaveQueue
           : t.queueForMatch;
+  const primaryCtaDisabled = Boolean(sel.isBotTakeover && state.online.botTakeoverPending);
 
   setHtmlPreservingImages(
     stage,
@@ -10546,6 +11235,7 @@ function renderOpenLobbies(stage: HTMLElement): void {
                           </div>
                           <div class="flex items-center gap-1.5 text-xs leading-tight">
                             <span class="font-mono text-[#84c4ff]">${esc(r.format)}</span>
+                            ${r.isBotTakeover ? `<span class="px-1 py-px rounded-[2px] font-mono text-[10px] font-bold uppercase bg-[#0d284d]/90 border border-[#5cb6ff]/50 text-[#8fd4ff]">BOT</span>` : ''}
                             ${r.ranked ? `<span class="text-[#fbbf24]">★</span>` : ''}
                             ${r.status === 'watch' ? `<span class="text-[#ff6b6b] font-mono font-semibold">${esc(t.badgeLive)}</span>` : ''}
                             ${qd ? `<span class="text-[#5ee89c] font-semibold">${esc(t.badgeQueued)}</span>` : ''}
@@ -10696,9 +11386,9 @@ function renderOpenLobbies(stage: HTMLElement): void {
     </div>
 
     <div class="shrink-0 mt-4 flex flex-wrap items-center gap-3">
-      <button id="cta-primary-lobby" class="btn-amber h-11 px-9 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(primaryCtaLabel)}</button>
-      <button id="cta-create-lobby" class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(t.createLobby)}</button>
-      ${sel.status === 'open' ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}
+      <button id="cta-primary-lobby" ${primaryCtaDisabled ? 'disabled' : ''} class="btn-amber h-11 px-9 rounded-[3px] text-sm font-bold uppercase ${primaryCtaDisabled ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(primaryCtaLabel)}</button>
+      <button id="cta-create-lobby" ${state.online.botTakeoverPending ? 'disabled' : ''} class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase ${state.online.botTakeoverPending ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(t.createLobby)}</button>
+      ${sel.status === 'open' && !sel.isBotTakeover ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}
     </div>
   `
   );
@@ -10978,8 +11668,15 @@ function renderRoomStudio(stage: HTMLElement): void {
   const roomMapCap = rm.localMapPath && roomPreview.localEntry ? roomPreview.localEntry.maxPlayers : map.capacity;
   const roomMapTheater = rm.localMapPath && roomPreview.localEntry ? roomPreview.localEntry.theater : map.theater;
   const roomMode = getActiveRoomMode();
-  const roomOnlineMode = resolveOnlineGameMode(roomMode.id, state.engine.liveProbeJson);
-  const availableRoomModes = getAvailableOnlineModes(state.engine.liveProbeJson);
+  const roomOnlineMode = resolveOnlineGameModeForEdition(
+    roomMode.id,
+    state.engine.liveProbeJson,
+    rm.roomEdition
+  );
+  const availableRoomModes = getAvailableOnlineModesForEdition(
+    state.engine.liveProbeJson,
+    rm.roomEdition
+  );
   const roomModeOptions = availableRoomModes.some((m) => m.id === roomMode.id)
     ? availableRoomModes
     : [...availableRoomModes, roomOnlineMode];
@@ -11050,6 +11747,7 @@ function renderRoomStudio(stage: HTMLElement): void {
     (r.options.bans.spy ? 1 : 0) +
     (r.options.bans.stolenTech ? 1 : 0) +
     (r.options.superweaponLimit >= 2 ? 1 : 0) +
+    (r.options.upgradeCrateLimit >= 2 ? 1 : 0) +
     (r.options.terrainDeformation ? 1 : 0) +
     (r.options.buildingQueue ? 1 : 0) +
     (!r.allowSpectators ? 1 : 0);
@@ -11110,9 +11808,9 @@ function renderRoomStudio(stage: HTMLElement): void {
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
-        <!-- Quiet, uncluttered single-row header bar -->
-        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div class="flex items-center gap-1 shrink-0">
+        <!-- Quiet, uncluttered header bar: it wraps onto a second row rather than hide tools in a narrow window -->
+        <div id="room-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-1">
             <select id="room-teams-sel" ${roomTeamDisabled ? 'disabled' : ''} class="inline-select h-7 w-auto min-w-[5.8rem] pl-2 text-xs font-semibold text-white shrink-0 cursor-pointer ${roomTeamDisabled ? 'opacity-45' : ''}">
               ${roomTeamOptions
                 .map((n) => {
@@ -11140,19 +11838,20 @@ function renderRoomStudio(stage: HTMLElement): void {
             ${roomSharesBases ? `<span class="ml-1 text-[11px] font-mono text-[#5ef0a2] whitespace-nowrap shrink-0">${esc(t.sharedBases)}</span>` : ''}
             ${roomOverStartCap ? `<span class="ml-1 text-[11px] font-mono text-[#fbbf24] whitespace-nowrap shrink-0">${esc(t.tooManyStarts(startsNeeded, roomMapCap))}</span>` : ''}
           </div>
-          <div class="flex items-center gap-0.5 shrink-0">
+          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
             <button id="room-balance-btn" ${!isHost || roomMode.class === 'Cooperative' ? 'disabled' : ''} title="${esc(t.balanceOs)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${!isHost || roomMode.class === 'Cooperative' ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="room-starts-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="room-colors-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
             ${
               isHost
-                ? `<span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
-                  <select id="room-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-                    ${renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false, L('Presets', '快捷分队', 'Vorlagen', 'จัดทีมด่วน', 'Chia đội'))}
-                  </select>
-                  <select id="room-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-                    ${renderSeatMenuOptionsHtml(roomSeatCounts, L('Seats', '座位', 'Plätze', 'ที่นั่ง', 'Chỗ ngồi'))}
-                  </select>`
+                ? `<div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
+                  ${renderNameSizedSelectHtml(
+                    'room-team-menu',
+                    tr().teamTools.quickTeamSetup,
+                    renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false)
+                  )}
+                  ${renderNameSizedSelectHtml('room-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(roomSeatCounts))}
+                </div>`
                 : ''
             }
           </div>
@@ -11450,13 +12149,14 @@ function renderRoomStudio(stage: HTMLElement): void {
             ${renderRoomSwitch('data-opt-toggle="mcvRepacks"', t.optMcvRepacks, r.options.mcvRepacks, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="bases"', tr().engineUi.optBases, roomMode.requires_bases ? true : r.options.bases, !isHost || roomMode.requires_bases)}
             ${renderRoomSwitch('data-opt-toggle="crates"', tr().engineUi.optCrates, r.options.crates, !isHost)}
+            ${renderRoomSwitch('data-opt-toggle="extraUpgradeCrates"', t.optExtraUpgradeCrates, r.options.extraUpgradeCrates, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="fogOfWar"', tr().engineUi.optFogOfWar, r.options.fogOfWar, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="buildOffAlly"', tr().engineUi.optBuildOffAlly, roomMode.allies_allowed && r.options.buildOffAlly, !isHost || !roomMode.allies_allowed)}
+            ${renderRoomSwitch('data-opt-toggle="buildOffAlly"', tr().engineUi.optBuildOffAlly, roomOnlineMode.allies_allowed && r.options.buildOffAlly, !isHost || !roomOnlineMode.allies_allowed)}
             ${renderRoomSwitch('data-opt-toggle="multiEngineer"', tr().engineUi.optMultiEngineer, r.options.multiEngineer, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="harvesterTruce"', tr().engineUi.optHarvesterTruce, r.options.harvesterTruce, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="noHarvesterAutoAttack"', t.optNoHarv, r.options.noHarvesterAutoAttack, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="bridgesDestroyable"', tr().engineUi.optBridgeDestroy, r.options.bridgesDestroyable, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="allyChangeAllowed"', tr().engineUi.optAlliesAllowed, roomMode.allies_allowed && r.options.allyChangeAllowed, !isHost || !roomMode.allies_allowed)}
+            ${renderRoomSwitch('data-opt-toggle="allyChangeAllowed"', tr().engineUi.optAlliesAllowed, roomOnlineMode.allies_allowed && r.options.allyChangeAllowed, !isHost || !roomOnlineMode.allies_allowed)}
           </div>
               `
               : `
@@ -11479,6 +12179,19 @@ function renderRoomStudio(stage: HTMLElement): void {
                     <option value="0" ${r.options.superweaponLimit === 0 ? 'selected' : ''}>${esc(t.swLimitOff)}</option>
                     ${Array.from({ length: 19 }, (_, i) => i + 2)
                       .map((n) => `<option value="${n}" ${r.options.superweaponLimit === n ? 'selected' : ''}>${n}</option>`)
+                      .join('')}
+                  </select>
+                </label>
+                <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
+                  <span class="truncate">${esc(t.upgradeCrateLimit)}</span>
+                  <select id="room-crate-limit-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
+                    <option value="0" ${r.options.upgradeCrateLimit === 0 ? 'selected' : ''}>${esc(t.upgradeCrateLimitOff)}</option>
+                    ${(r.options.upgradeCrateLimit >= 2 &&
+                    !(UPGRADE_CRATE_LIMIT_VALUES as readonly number[]).includes(r.options.upgradeCrateLimit)
+                      ? [...UPGRADE_CRATE_LIMIT_VALUES, r.options.upgradeCrateLimit].sort((a, b) => a - b)
+                      : UPGRADE_CRATE_LIMIT_VALUES
+                    )
+                      .map((n) => `<option value="${n}" ${r.options.upgradeCrateLimit === n ? 'selected' : ''}>${n}</option>`)
                       .join('')}
                   </select>
                 </label>
@@ -11759,6 +12472,19 @@ function renderRoomStudio(stage: HTMLElement): void {
       if (liveRoom && !isHost) return;
       const v = Number((e.target as HTMLSelectElement).value);
       state.activeRoom.options.superweaponLimit = v >= 2 && v <= 20 ? v : 0;
+      state.activeRoom.revision++;
+      renderAll();
+      syncAfterRoomEdit(false);
+    };
+  }
+  const roomCrateLimitSel = document.getElementById('room-crate-limit-sel') as HTMLSelectElement | null;
+  if (roomCrateLimitSel) {
+    roomCrateLimitSel.value = String(state.activeRoom.options.upgradeCrateLimit);
+    roomCrateLimitSel.onchange = (e) => {
+      if (liveRoom && !isHost) return;
+      state.activeRoom.options.upgradeCrateLimit = normalizeUpgradeCrateLimit(
+        (e.target as HTMLSelectElement).value
+      );
       state.activeRoom.revision++;
       renderAll();
       syncAfterRoomEdit(false);
@@ -12393,7 +13119,10 @@ function renderQuickMatch(stage: HTMLElement): void {
   qmShowcaseHdUnsub = subscribeHdPreview((donePath) => {
     if (state.subTab !== 'quickmatch') return;
     const pool = getQuickMatchShowcasePool();
-    if (pool.items.some((it) => it.localEntry?.path === donePath)) {
+    const isCandidateLocal2p = state.localMaps.some(
+      (m) => m.path === donePath && m.maxPlayers === 2
+    );
+    if (isCandidateLocal2p || pool.items.some((it) => it.localEntry?.path === donePath)) {
       patchQmPoolShowcaseDom();
     }
   });
@@ -12450,6 +13179,8 @@ function renderQuickMatch(stage: HTMLElement): void {
   });
 }
 
+let watchLiveCreditsSpotlight: ContributorCredit[] | null = null;
+
 function renderWatchLive(stage: HTMLElement): void {
   const t = tr().watch;
   const ou = tr().onlineUi;
@@ -12457,6 +13188,13 @@ function renderWatchLive(stage: HTMLElement): void {
     ? state.online.liveMatches.map((m) => mapLiveMatchToRoom(m, 'watch'))
     : state.rooms.filter((r) => r.status === 'watch');
   const watchPreviewIdx = buildCurrentMapPreviewIndex();
+  if (creditsUiEnabled && liveRooms.length === 0) {
+    if (!watchLiveCreditsSpotlight) {
+      watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
+    }
+  } else {
+    watchLiveCreditsSpotlight = null;
+  }
 
   setHtmlPreservingImages(
     stage,
@@ -12464,45 +13202,66 @@ function renderWatchLive(stage: HTMLElement): void {
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
       ${
-        isLiveOnline()
+        creditsUiEnabled || isLiveOnline()
           ? `<div class="flex items-center gap-2">
-              ${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
-              <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>
+              ${
+                creditsUiEnabled
+                  ? `<button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
+                      <span aria-hidden="true">▶</span>
+                      <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
+                    </button>`
+                  : ''
+              }
+              ${
+                isLiveOnline()
+                  ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
+                     <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                  : ''
+              }
             </div>`
           : ''
       }
     </div>
     ${
       liveRooms.length === 0
-        ? `<div class="floating-glass rounded-[4px] flex-1 min-h-[300px] lg:max-h-[820px] p-8 flex flex-col items-center justify-center text-center gap-4">
-            <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
-            <p class="text-xs text-[#92b8e2] max-w-md">
-              ${esc(
-                !state.online.connected && isLiveOnline()
-                  ? L(
-                      'Sign in with a VERA Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
-                      '请先登录 VERA Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
-                      'Melde dich mit einem VERA Online-Konto an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
-                    ,
-                      'ลงชื่อเข้าใช้บัญชี VERA Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
-                      'Đăng nhập tài khoản VERA Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
-                    )
-                  : L(
-                      'Whenever a watchable multiplayer match is running on VERA Online, it will appear here with one-click VERA20k relay spectating.',
-                      '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
-                      'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA Online läuft, erscheint es hier zum direkten Zuschauen.'
-                    ,
-                      'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
-                      'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
-                    )
-              )}
-            </p>
-            <div class="flex items-center gap-2">
+        ? `<div class="flex-1 min-h-0 overflow-y-auto pr-1">
+            <div id="watch-empty-panel" class="floating-glass rounded-[4px] overflow-hidden">
+              <div class="p-6 sm:p-7 flex flex-col items-center justify-center text-center gap-3.5">
+                <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
+                <p class="text-xs text-[#92b8e2] max-w-md">
+                  ${esc(
+                    !state.online.connected && isLiveOnline()
+                      ? L(
+                          'Sign in with a VERA 20 000 Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
+                          '请先登录 VERA 20 000 Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
+                          'Melde dich mit einem Konto für VERA 20 000 Online an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
+                        ,
+                          'ลงชื่อเข้าใช้บัญชี VERA 20 000 Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
+                          'Đăng nhập tài khoản VERA 20 000 Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
+                        )
+                      : L(
+                          'Whenever a watchable multiplayer match is running on VERA 20 000 Online, it will appear here with one-click VERA20k relay spectating.',
+                          '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
+                          'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA 20 000 Online läuft, erscheint es hier zum direkten Zuschauen.'
+                        ,
+                          'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
+                          'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA 20 000 Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
+                        )
+                  )}
+                </p>
+                <div class="flex flex-wrap items-center justify-center gap-2">
+                  ${
+                    !state.online.connected && isLiveOnline()
+                      ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
+                         <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
+                      : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                  }
+                </div>
+              </div>
               ${
-                !state.online.connected && isLiveOnline()
-                  ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
-                     <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
-                  : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                creditsUiEnabled
+                  ? renderWatchLiveCreditsShowcaseHtml(state.lang, { spotlight: watchLiveCreditsSpotlight ?? undefined })
+                  : ''
               }
             </div>
           </div>`
@@ -12607,6 +13366,10 @@ function renderWatchLive(stage: HTMLElement): void {
     void performSignIn({ mode: 'guest', nickname: state.user.name });
   });
   const doRefresh = () => {
+    if (creditsUiEnabled && liveRooms.length === 0) {
+      watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
+      renderWatchLive(stage);
+    }
     if (state.online.connected) {
       if (!state.online.catalog) {
         state.online.catalogLastFailedMs = 0;
@@ -12623,6 +13386,11 @@ function renderWatchLive(stage: HTMLElement): void {
   wirePreviewFallbackImages(stage);
   document.getElementById('watch-refresh-btn')?.addEventListener('click', doRefresh);
   document.getElementById('watch-empty-refresh')?.addEventListener('click', doRefresh);
+  document.getElementById('watch-header-credits-btn')?.addEventListener('click', () => openCreditsRoll());
+  document.getElementById('watch-open-credits-btn')?.addEventListener('click', () => openCreditsRoll());
+  document.getElementById('watch-open-replays-btn')?.addEventListener('click', () => {
+    setTopSection('replays', 'replays');
+  });
 }
 
 function renderLeaderboard(stage: HTMLElement): void {
@@ -12782,7 +13550,10 @@ function renderLeaderboard(stage: HTMLElement): void {
     });
     document.getElementById('lb-signin-btn')?.addEventListener('click', () => openOnlineAuthModal());
     document.getElementById('lb-open-profile-btn')?.addEventListener('click', () => setSubTab('profile'));
-    document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => openAccountModal('install'));
+    document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => {
+      state.online.profileAvatarPickerOpen = true;
+      setSubTab('profile');
+    });
     stage.querySelectorAll<HTMLElement>('[data-player-card]').forEach((el) => {
       el.onclick = () => openPlayerCard(el.dataset.playerCard!);
     });
@@ -12850,10 +13621,33 @@ function renderLeaderboard(stage: HTMLElement): void {
     renderAll();
   };
   document.getElementById('lb-open-profile-btn')?.addEventListener('click', () => setSubTab('profile'));
-  document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => openAccountModal('install'));
+  document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => {
+    state.online.profileAvatarPickerOpen = true;
+    setSubTab('profile');
+  });
   stage.querySelectorAll<HTMLElement>('[data-player-card]').forEach((el) => {
     el.onclick = () => openPlayerCard(el.dataset.playerCard!);
   });
+}
+
+function openMasteredMapInLauncher(key: string): void {
+  const mastery = state.achievements.record.mapMastery[key];
+  if (!mastery) return;
+  const aliasSet = new Set(mastery.aliases);
+  const localMatch = state.localMaps.find((lm) => {
+    const k1 = normalizeMapPathKey(lm.path);
+    const k2 = normalizeMapPathKey(lm.filename);
+    const k3 = normalizeMapNameKey(lm.name);
+    return (k1 && aliasSet.has(k1)) || (k2 && aliasSet.has(k2)) || (k3 && aliasSet.has(k3));
+  });
+  if (localMatch) {
+    setSkirmishMapPath(localMatch.path);
+    setTopSection('skirmish', 'skirmish');
+  } else {
+    state.librarySearch = mastery.displayName;
+    state.mapLibView = (state.online.catalog?.maps.length ?? 0) > 0 ? 'online' : 'featured';
+    setTopSection('library', 'maps');
+  }
 }
 
 function renderProfile(stage: HTMLElement): void {
@@ -12877,12 +13671,6 @@ function renderProfile(stage: HTMLElement): void {
       ? prof?.os ?? (selfLadder && (selfLadder.os > 0 || selfLadder.rank > 0) ? selfLadder.os : state.user.rank > 0 ? state.user.os : null)
       : null
     : state.user.os;
-  const effectiveRank: number | null = live
-    ? connected && !isGuestLive
-      ? prof?.rank ?? (selfLadder && selfLadder.rank > 0 ? selfLadder.rank : state.user.rank > 0 ? state.user.rank : null)
-      : null
-    : state.user.rank;
-  const effectiveRankedTotal = prof?.ranked ?? state.online.leaderboard?.total ?? null;
   const effectiveWins = live
     ? connected && !isGuestLive
       ? prof?.wins ?? selfLadder?.wins ?? state.user.wins
@@ -12893,30 +13681,24 @@ function renderProfile(stage: HTMLElement): void {
       ? prof?.losses ?? selfLadder?.losses ?? state.user.losses
       : 0
     : state.user.losses;
-  const effectiveDc = prof?.disconnects ?? 0;
   const totalGames = effectiveWins + effectiveLosses;
-  const winRate = totalGames > 0 ? Math.round((effectiveWins / totalGames) * 100) : null;
 
-  const currentBadge = !live
-    ? resolveRankBadge(state.user.badge)
+  const currentTier = !live
+    ? effectiveOs != null
+      ? launcherTierFromOs(effectiveOs)
+      : launcherTierFromBadge(state.user.badge)
     : hasLiveBadge
-      ? prof?.badge != null
-        ? badgeFromIndex(prof.badge)
-        : effectiveOs != null
-          ? badgeFromOs(effectiveOs, effectiveRank)
-          : resolveRankBadge(selfLadder?.badge || state.user.badge)
-      : RANK_BADGES[0];
-
-  const progress = computeRankProgress(effectiveOs, hasCurrentRank ? currentBadge : RANK_BADGES[0], effectiveRank);
-  const inspectedIdx =
-    state.online.profileSelectedBadgeIdx != null
-      ? state.online.profileSelectedBadgeIdx
-      : currentBadge.index;
-  const inspectedBadge = badgeFromIndex(inspectedIdx);
+      ? effectiveOs != null
+        ? launcherTierFromOs(effectiveOs)
+        : prof?.badge != null
+          ? launcherTierFromBadge(prof.badge)
+          : launcherTierFromBadge(selfLadder?.badge || state.user.badge)
+      : LAUNCHER_RANK_TIERS[0];
+  const currentBadge = currentTier.badge;
   const activeAvatar = resolveAvatar(state.user.avatarId);
 
   const recentGames =
-    prof?.games?.slice(0, 8) ||
+    prof?.games?.slice(0, 4) ||
     (!live
       ? [
           { map: mapText('heck').name, mode: '4v4 Team', won: true, os: 34.8, change: 1.4, ended: 0, season: 4, sides: 2, size: 8, teams: [] },
@@ -12926,123 +13708,158 @@ function renderProfile(stage: HTMLElement): void {
         ]
       : []);
 
-  const trendSeries: number[] =
-    prof?.trend && prof.trend.length >= 2
-      ? prof.trend.slice(-24).map((pt) => pt.os)
-      : !live
-        ? [28.4, 29.1, 28.8, 30.2, 31.0, 30.6, 31.8, 32.4, 32.1, 33.2, 33.9, 33.4, 34.8]
-        : [];
-  let trendSparkHtml = '';
-  if (trendSeries.length >= 2) {
-    const minV = Math.min(...trendSeries);
-    const maxV = Math.max(...trendSeries);
-    const span = Math.max(1, maxV - minV);
-    const delta = trendSeries[trendSeries.length - 1] - trendSeries[0];
-    const pts = trendSeries
-      .map((v, i) => {
-        const x = 6 + (i / (trendSeries.length - 1)) * 228;
-        const y = 38 - ((v - minV) / span) * 30;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
-    const lastY = (38 - ((trendSeries[trendSeries.length - 1] - minV) / span) * 30).toFixed(1);
-    trendSparkHtml = `
-      <div class="recessed-panel rounded-[3px] px-3 py-2.5 flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="text-[11px] uppercase tracking-wider text-[#84aed8] font-semibold">${esc(L('OS Rating Trend', 'OS 评分走势', 'OS-Wertungsverlauf', 'แนวโน้มคะแนน OS', 'Xu hướng điểm OS'))}</div>
-          <div class="font-mono text-xs mt-0.5 ${delta >= 0 ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${delta >= 0 ? `+${delta.toFixed(2)}` : delta.toFixed(2)} OS</div>
-        </div>
-        <svg width="240" height="44" viewBox="0 0 240 44" class="shrink-0 max-w-[60%]">
-          <polyline points="${pts}" fill="none" stroke="#5cc0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-          <circle cx="234" cy="${lastY}" r="3.2" fill="#9ae0ff" />
-        </svg>
-      </div>
-    `;
-  }
-
   const pastSeasons = prof?.seasons?.slice(0, 4) || [];
   const statusPillHtml = live
     ? connected
       ? isGuestLive
-        ? `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#2a1f0b]/85 border border-[#f59e0b]/45 text-[#fcd34d]">${esc(L('GUEST SESSION', '访客会话', 'GASTSITZUNG', 'เซสชันผู้เยี่ยมชม', 'PHIÊN KHÁCH'))}</span>`
-        : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0b2a1c]/85 border border-[#36e388]/45 text-[#5ef0a2]">${esc(L('ONLINE · RANKED', '已连接 VERA Online', 'ONLINE · RANGLISTE', 'ออนไลน์ · จัดอันดับ', 'TRỰC TUYẾN · XẾP HẠNG'))}</span>`
-      : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0c1d38]/85 border border-[#52a0f2]/35 text-[#8cb4de]">${esc(ou.offlineLabel.toUpperCase())}</span>`
-    : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0d274c]/85 border border-[#5cb6ff]/45 text-[#8fd0ff]">${esc(L('COMMANDER PREVIEW', '指挥官预览', 'KOMMANDANTEN-VORSCHAU', 'ตัวอย่างโปรไฟล์ผู้บัญชาการ', 'XEM TRƯỚC CHỈ HUY'))}</span>`;
+        ? `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#2a1f0b]/85 border border-[#f59e0b]/45 text-[#fcd34d]">${esc(L('GUEST', '访客', 'GAST', 'ผู้เยี่ยมชม', 'KHÁCH'))}</span>`
+        : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0b2a1c]/85 border border-[#36e388]/45 text-[#5ef0a2]">${esc(L('ONLINE', '在线', 'ONLINE', 'ออนไลน์', 'TRỰC TUYẾN'))}</span>`
+      : ''
+    : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0d274c]/85 border border-[#5cb6ff]/45 text-[#8fd0ff]">${esc(L('PREVIEW', '预览', 'VORSCHAU', 'ตัวอย่าง', 'XEM TRƯỚC'))}</span>`;
 
   const { items: profileAchievements, summary: profileAchSummary } = getEvaluatedAchievements();
-  const pinnedProfileBadges = state.achievements.record.pinnedIds
-    .map((id) => profileAchievements.find((a) => a.def.id === id && a.unlocked))
-    .filter((a): a is EvaluatedAchievement => Boolean(a));
+  const showcaseProfileBadges = selectProfileShowcaseBadges(
+    profileAchievements,
+    state.achievements.record.pinnedIds,
+    PROFILE_SHOWCASE_BADGE_COUNT
+  );
+  const campaignClears = profileAchSummary.alliedCampaignClears + profileAchSummary.sovietCampaignClears;
+  const skirmishWins = state.achievements.record.skirmishWins;
+  const masteredMapsCount = profileAchSummary.masteredMapsCount;
+  const topMasteredMaps = Object.values(state.achievements.record.mapMastery)
+    .filter((m) => m.wins > 0)
+    .sort((a, b) => b.brutalWins - a.brutalWins || b.wins - a.wins || b.lastWonAt - a.lastWonAt)
+    .slice(0, 4);
+
+  const alliedStyle = getCampaignFactionStyle('allied');
+  const sovietStyle = getCampaignFactionStyle('soviet');
+  const difficultyLabel = (diff: 0 | 1 | 2 | undefined): string => {
+    if (diff === 2) return L('Brutal', '冷酷', 'Brutal', 'โหดเหี้ยม', 'Tàn khốc');
+    if (diff === 1) return L('Normal', '中等', 'Mittel', 'ปกติ', 'Bình thường');
+    if (diff === 0) return L('Easy', '简单', 'Leicht', 'ง่าย', 'Dễ');
+    return L('Not cleared', '未通关', 'Nicht abgeschlossen', 'ยังไม่ผ่าน', 'Chưa hoàn thành');
+  };
+  const renderCampaignMissionPips = (
+    scenarios: readonly string[],
+    faction: 'allied' | 'soviet'
+  ): string =>
+    scenarios
+      .map((sc, idx) => {
+        const medal = lookupCampaignScenarioMedal(state.campaign.medals, sc);
+        const flavor = getMissionFlavor(sc);
+        const missionTitle = L(
+          flavor.nameEn,
+          flavor.nameZh,
+          flavor.nameDe,
+          flavor.nameTh,
+          flavor.nameVi
+        );
+        const tip = `#${idx + 1} ${missionTitle} · ${difficultyLabel(medal)}`;
+        const cls =
+          medal === 2
+            ? 'bg-[#3b2806]/88 border-[#fbbf24]/70 text-[#fde68a]'
+            : medal === 1
+              ? faction === 'allied'
+                ? 'bg-[#103666]/88 border-[#60b8ff]/65 text-[#e6f4ff]'
+                : 'bg-[#4a141c]/88 border-[#f87171]/65 text-[#ffe4e6]'
+              : medal === 0
+                ? 'bg-[#2c1c12]/82 border-[#d97706]/55 text-[#fdba74]'
+                : 'bg-[#061224]/72 border-[#52a0f2]/20 text-[#5c7fa6] hover:border-[#52a0f2]/45 hover:text-[#9cc6ee]';
+        return `<button type="button" data-prof-open-campaign="${esc(sc)}" data-prof-open-faction="${faction}" title="${esc(tip)}" aria-label="${esc(tip)}" class="h-8 rounded-[3px] border font-mono text-xs font-semibold flex items-center justify-center transition cursor-pointer ${cls}">${
+          medal === 2 ? '★' : idx + 1
+        }</button>`;
+      })
+      .join('');
+
+  const headerActionsHtml = live
+    ? connected
+      ? `<div class="flex items-center gap-2">
+          ${
+            !isGuestLive
+              ? (() => {
+                  const refreshingLbl = L('Refreshing…', '刷新中…', 'Aktualisiert…', 'กำลังรีเฟรช…', 'Đang làm mới…');
+                  const idleLbl = tr().engineUi.refreshBtn;
+                  const sizeLbl = pickLongestLabel(idleLbl, refreshingLbl);
+                  return `<button id="prof-refresh-btn" type="button" data-size-label="${esc(sizeLbl)}" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer stable-label-btn" ${state.online.myProfileLoading ? 'disabled' : ''}><span>${esc(
+                    state.online.myProfileLoading ? refreshingLbl : idleLbl
+                  )}</span></button>`;
+                })()
+              : ''
+          }
+          <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
+            L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+          )}</button>
+          <button id="prof-signout-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.signOutBtn)}</button>
+        </div>`
+      : `<div class="flex items-center gap-2">
+          <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
+            L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+          )}</button>
+          <button id="prof-signin-btn" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
+        </div>`
+    : '';
+
+  const onlineConnLabel =
+    live && connected
+      ? `<span class="text-[#4a6f98]">·</span><span class="font-mono text-[#7ca4ce]">${esc(
+          `${state.online.streamMode === 'ws' ? ou.connectedWs : ou.connectedPoll} · ${lobbyHostLabel()}`
+        )}</span>`
+      : '';
+
+  const identityRankPrefix = hasCurrentRank
+    ? `<span class="font-semibold text-[#9ad4ff]">${esc(rankBadgeLabel(currentBadge, state.lang))}</span><span class="text-[#4a6f98]">·</span>`
+    : live && connected
+      ? `<span class="text-[#7fa8d4]">${esc(L('Unranked', '未定级', 'Ungewertet', 'ยังไม่มีอันดับ', 'Chưa xếp hạng'))}</span><span class="text-[#4a6f98]">·</span>`
+      : '';
+
+  const nameSyncTooltip = L(
+    'Click to rename — synced to config.toml [profile] name and offline skirmish seat',
+    '点击修改昵称 — 同步到 config.toml [profile] name 与单机遭遇战席位',
+    'Zum Umbenennen klicken — wird mit config.toml [profile] name und dem Offline-Gefechtssitz synchronisiert',
+    'คลิกเพื่อเปลี่ยนชื่อ — ซิงก์กับ config.toml [profile] name และที่นั่งศึกประลองออฟไลน์',
+    'Nhấp để đổi tên — đồng bộ với config.toml [profile] name và vị trí Giao tranh ngoại tuyến'
+  );
+
+  const nameDisplayWidthCh = (val: string) =>
+    Math.max(7, Math.min(24, [...val].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0) + 2));
+
+  const activeEl = document.activeElement;
+  const liveNameDraft =
+    !(live && connected) && activeEl instanceof HTMLInputElement && activeEl.id === 'prof-player-name'
+      ? activeEl.value
+      : null;
+  const shownNameInputValue = liveNameDraft ?? displayName;
+
+  const showMasteredMapsInActivity =
+    !state.online.myProfileLoading && recentGames.length === 0 && topMasteredMaps.length > 0;
 
   stage.innerHTML = `
-    <div class="shrink-0 mb-3 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(L('COMMANDER PROFILE', '指挥官档案', 'KOMMANDANTENPROFIL', 'โปรไฟล์ผู้บัญชาการ', 'HỒ SƠ CHỈ HUY'))}</h1>
-        <p class="text-xs text-[#9ec4ea] mt-1">${esc(
-          L(
-            'VERA20k military rank insignia, ladder progression, and service record',
-            'VERA20k 军衔徽章、天梯晋升进度与近期排位战绩',
-            'VERA20k-Rangabzeichen, Ranglisten-Fortschritt und Dienstakte',
-            'เหรียญยศทางทหารของ VERA20k ความคืบหน้าจัดอันดับ และบันทึกการรบ',
-            'Cấp hiệu quân sự VERA20k, tiến trình leo hạng và hồ sơ chiến tích'
-          )
-        )}</p>
-      </div>
-      <div class="flex items-center gap-2">
-        ${
-          live && connected && !isGuestLive
-            ? (() => {
-                const refreshingLbl = L('Refreshing…', '刷新中…', 'Aktualisiert…', 'กำลังรีเฟรช…', 'Đang làm mới…');
-                const idleLbl = tr().engineUi.refreshBtn;
-                const sizeLbl = pickLongestLabel(idleLbl, refreshingLbl);
-                return `<button id="prof-refresh-btn" type="button" data-size-label="${esc(sizeLbl)}" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer stable-label-btn" ${state.online.myProfileLoading ? 'disabled' : ''}><span>${esc(
-                  state.online.myProfileLoading ? refreshingLbl : idleLbl
-                )}</span></button>`;
-              })()
-            : ''
-        }
-        ${
-          live && !connected
-            ? `<button id="prof-signin-btn" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>`
-            : live && connected
-              ? `<button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(L('Account', '账号管理', 'Konto', 'บัญชี', 'Tài khoản'))}</button>`
-              : ''
-        }
-        <button id="prof-settings-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(L('Settings', '设置与引擎', 'Einstellungen', 'ตั้งค่า', 'Cài đặt'))}</button>
-      </div>
+    <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3 w-full max-w-[1040px] mx-auto">
+      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(L('COMMANDER PROFILE', '指挥官档案', 'KOMMANDANTENPROFIL', 'โปรไฟล์ผู้บัญชาการ', 'HỒ SƠ CHỈ HUY'))}</h1>
+      ${headerActionsHtml}
     </div>
 
-    <div class="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto lg:max-h-[860px] pr-0.5">
-      <!-- Commander Hero Header -->
-      <section class="floating-glass rounded-[4px] p-4 space-y-3.5 shrink-0">
+    <div class="min-h-0 overflow-y-auto flex flex-col gap-3 w-full max-w-[1040px] mx-auto pr-0.5">
+      <!-- Commander Hero -->
+      <section class="floating-glass rounded-[4px] p-3.5 space-y-2.5 shrink-0">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div class="flex items-center gap-3.5 min-w-0">
-            <button id="prof-avatar-toggle" type="button" class="portrait-frame w-[68px] h-[68px] rounded-[4px] overflow-hidden relative group cursor-pointer shrink-0" title="${esc(L('Click to switch commander portrait', '点击更换指挥官头像', 'Klicken, um das Kommandantenporträt zu wechseln', 'คลิกเพื่อเปลี่ยนภาพประจำตัวผู้บัญชาการ', 'Nhấp để đổi ảnh đại diện chỉ huy'))}">
+            <button id="prof-avatar-toggle" type="button" class="portrait-frame w-[60px] h-[60px] rounded-[4px] overflow-hidden relative group cursor-pointer shrink-0" title="${esc(L('Click to switch commander portrait', '点击更换指挥官头像', 'Klicken, um das Kommandantenporträt zu wechseln', 'คลิกเพื่อเปลี่ยนภาพประจำตัวผู้บัญชาการ', 'Nhấp để đổi ảnh đại diện chỉ huy'))}">
               <img src="${esc(currentAvatarUrl())}" alt="${esc(displayName)}" class="w-full h-full object-cover group-hover:brightness-110 transition" />
               <span class="absolute inset-x-0 bottom-0 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[#040c1a]/82 text-[#bfe2ff] opacity-0 group-hover:opacity-100 transition-opacity text-center">${esc(L('Edit', '换头像', 'Ändern', 'เปลี่ยน', 'Đổi'))}</span>
             </button>
-            <div class="shrink-0 ${hasCurrentRank ? '' : 'opacity-45'}">${renderRankBadgeSvg(currentBadge, 56, { lang: state.lang, className: hasCurrentRank ? 'rank-badge-hero' : '' })}</div>
+            ${hasCurrentRank ? `<div class="shrink-0">${renderRankBadgeSvg(currentBadge, 44, { lang: state.lang, className: 'rank-badge-hero', title: rankBadgeLabel(currentBadge, state.lang) })}</div>` : ''}
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="text-lg sm:text-xl font-bold text-white tracking-wide truncate">${esc(displayName)}</span>
+                ${
+                  live && connected
+                    ? `<span class="text-lg sm:text-xl font-bold text-white tracking-wide truncate">${esc(displayName)}</span>`
+                    : `<input id="prof-player-name" type="text" value="${esc(shownNameInputValue)}" maxlength="32" style="width:${nameDisplayWidthCh(shownNameInputValue)}ch" aria-label="${esc(L('Commander Name', '指挥官昵称', 'Kommandantenname', 'ชื่อผู้บัญชาการ', 'Tên chỉ huy'))}" title="${esc(nameSyncTooltip)}" placeholder="${esc(L('Commander Name', '指挥官昵称', 'Kommandantenname', 'ชื่อผู้บัญชาการ', 'Tên chỉ huy'))}" class="bg-transparent border border-transparent hover:border-[#52a0f2]/35 focus:bg-[#061326]/90 focus:border-[#5cb6ff]/70 rounded-[3px] px-1.5 -ml-1.5 py-0.5 text-lg sm:text-xl font-bold text-white tracking-wide outline-none transition max-w-full" />`
+                }
                 ${statusPillHtml}
               </div>
               <div class="flex flex-wrap items-center gap-2 mt-0.5 text-xs">
-                <span class="font-semibold ${hasCurrentRank ? 'text-[#9ad4ff]' : 'text-[#7fa8d4]'}">${esc(
-                  hasCurrentRank
-                    ? rankBadgeLabel(currentBadge, state.lang)
-                    : isGuestLive
-                      ? L('Guest (Unranked)', '访客（未定级）', 'Gast (Ungewertet)', 'ผู้เยี่ยมชม (ไม่มีอันดับ)', 'Khách (Chưa xếp hạng)')
-                      : live && !connected
-                        ? L('Sign in to sync rank', '登录后同步军衔', 'Anmelden zum Rang-Abgleich', 'เข้าสู่ระบบเพื่อซิงก์ยศ', 'Đăng nhập để đồng bộ cấp hiệu')
-                        : L('Unranked', '未定级', 'Ungewertet', 'ยังไม่มีอันดับ', 'Chưa xếp hạng')
-                )}</span>
-                ${
-                  hasCurrentRank
-                    ? `<span class="text-[#4a6f98]">·</span><span class="font-mono text-[#7fa8d4]">${esc(rankBadgeThresholdLabel(currentBadge, state.lang))}</span>`
-                    : ''
-                }
-                <span class="text-[#4a6f98]">·</span>
+                ${identityRankPrefix}
                 <button id="prof-avatar-link" type="button" class="text-[#7ec6ff] hover:text-white underline-offset-2 hover:underline cursor-pointer">${esc(
                   L(
                     `Portrait: ${avatarLabel(activeAvatar, state.lang)}`,
@@ -13052,281 +13869,253 @@ function renderProfile(stage: HTMLElement): void {
                     `Ảnh đại diện: ${avatarLabel(activeAvatar, state.lang)}`
                   )
                 )}</button>
+                ${onlineConnLabel}
               </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-4 gap-2 shrink-0 w-full sm:w-auto">
-            <div class="recessed-panel rounded-[3px] px-3 py-2 text-center min-w-[74px]">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">OS</div>
-              <div class="font-mono text-base font-bold text-[#7cc8ff] mt-0.5">${effectiveOs != null ? effectiveOs.toFixed(1) : '—'}</div>
-            </div>
-            <div class="recessed-panel rounded-[3px] px-3 py-2 text-center min-w-[74px]">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('RANK', '排名', 'RANG', 'อันดับ', 'HẠNG'))}</div>
-              <div class="font-mono text-base font-bold text-white mt-0.5">${effectiveRank ? `#${effectiveRank}` : '—'}</div>
-              ${effectiveRank && effectiveRankedTotal ? `<div class="text-[10px] font-mono text-[#6e94bc]">/ ${effectiveRankedTotal}</div>` : ''}
-            </div>
-            <div class="recessed-panel rounded-[3px] px-3 py-2 text-center min-w-[74px]">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('W – L', '胜 – 负', 'S – N', 'ชนะ – แพ้', 'THẮNG – THUA'))}</div>
-              <div class="font-mono text-base font-bold text-white mt-0.5">${totalGames > 0 || !live ? `${effectiveWins}–${effectiveLosses}` : '—'}</div>
-              ${effectiveDc > 0 ? `<div class="text-[10px] font-mono text-[#f59e0b]">${effectiveDc} DC</div>` : ''}
-            </div>
-            <div class="recessed-panel rounded-[3px] px-3 py-2 text-center min-w-[74px]">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('WIN %', '胜率', 'SIEG %', 'อัตราชนะ', 'TỈ LỆ THẮNG'))}</div>
-              <div class="font-mono text-base font-bold mt-0.5 ${winRate != null && winRate >= 55 ? 'text-[#5ef0a2]' : 'text-[#d8ecff]'}">${winRate != null ? `${winRate}%` : '—'}</div>
-            </div>
+          <!-- Personal Progress Counters (Campaign / Badges / Skirmish / Maps) -->
+          <div class="flex items-stretch divide-x divide-[#52a0f2]/25 shrink-0">
+            <button id="prof-kpi-campaign" type="button" class="px-3 first:pl-0 py-0.5 text-center min-w-[74px] cursor-pointer group" title="${esc(L('Open Campaign', '前往战役', 'Kampagne öffnen', 'เปิดแคมเปญ', 'Mở Chiến dịch'))}">
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce] group-hover:text-[#bfe2ff] transition">${esc(L('CAMPAIGN', '战役', 'KAMPAGNE', 'แคมเปญ', 'CHIẾN DỊCH'))}</div>
+              <div class="font-mono text-base font-bold text-white mt-0.5">${campaignClears}<span class="text-xs font-normal text-[#6e94bc]">/${TOTAL_RETAIL_CAMPAIGN_MISSIONS}</span></div>
+            </button>
+            <button id="prof-kpi-badges" type="button" class="px-3 py-0.5 text-center min-w-[74px] cursor-pointer group" title="${esc(L('Open Badges', '查看全部徽章', 'Abzeichen öffnen', 'เปิดเหรียญตรา', 'Mở Huy hiệu'))}">
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce] group-hover:text-[#bfe2ff] transition">${esc(L('BADGES', '成就徽章', 'ABZEICHEN', 'เหรียญตรา', 'HUY HIỆU'))}</div>
+              <div class="font-mono text-base font-bold text-[#7cc8ff] mt-0.5">${profileAchSummary.unlocked}<span class="text-xs font-normal text-[#6e94bc]">/${profileAchSummary.total}</span></div>
+            </button>
+            <button id="prof-kpi-skirmish" type="button" class="px-3 py-0.5 text-center min-w-[70px] cursor-pointer group" title="${esc(L('Play Skirmish', '前往遭遇战', 'Gefecht spielen', 'เล่นศึกประลอง', 'Chơi Giao tranh'))}">
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce] group-hover:text-[#bfe2ff] transition">${esc(L('SKIRMISH', '遭遇战', 'GEFECHT', 'ศึกประลอง', 'GIAO TRANH'))}</div>
+              <div class="font-mono text-base font-bold text-white mt-0.5">${skirmishWins}</div>
+            </button>
+            <button id="prof-kpi-maps" type="button" class="px-3 last:pr-0 py-0.5 text-center min-w-[66px] cursor-pointer group" title="${esc(L('Browse Maps', '浏览地图库', 'Karten ansehen', 'ดูแผนที่', 'Xem Bản đồ'))}">
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce] group-hover:text-[#bfe2ff] transition">${esc(L('MAPS', '精通地图', 'KARTEN', 'แผนที่', 'BẢN ĐỒ'))}</div>
+              <div class="font-mono text-base font-bold text-[#d8ecff] mt-0.5">${masteredMapsCount}</div>
+            </button>
           </div>
         </div>
 
         <!-- Inline Portrait Picker Drawer (collapsible) -->
         ${
           state.online.profileAvatarPickerOpen
-            ? `<div class="recessed-panel rounded-[3px] p-3 space-y-2 border border-[#5cb6ff]/35">
+            ? `<div id="prof-avatar-picker" class="recessed-panel rounded-[3px] p-3 space-y-2 border border-[#5cb6ff]/35">
                 <div class="flex items-center justify-between gap-2 text-xs">
-                  <span class="font-semibold text-[#cbe6ff]">${esc(L('Choose Commander Portrait (14)', '选择指挥官头像（共 14 款）', 'Kommandantenporträt wählen (14)', 'เลือกภาพประจำตัวผู้บัญชาการ (14 แบบ)', 'Chọn ảnh đại diện chỉ huy (14 mẫu)'))}</span>
-                  <button id="prof-avatar-close" type="button" class="text-[#82a8d4] hover:text-white cursor-pointer text-xs">${esc(L('Done', '收起', 'Fertig', 'เสร็จสิ้น', 'Xong'))}</button>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="font-semibold text-[#8cb6e4] uppercase tracking-wider text-[11px]">${esc(L('Commander Portrait', '指挥官头像', 'Kommandantenporträt', 'ภาพประจำตัวผู้บัญชาการ', 'Ảnh đại diện chỉ huy'))}</span>
+                    <span id="prof-avatar-name" class="text-[#d6ebff] font-medium truncate">${esc(avatarLabel(activeAvatar, state.lang))}</span>
+                  </div>
+                  <button id="prof-avatar-close" type="button" class="text-[#82a8d4] hover:text-white cursor-pointer text-xs shrink-0">${esc(L('Done', '收起', 'Fertig', 'เสร็จสิ้น', 'Xong'))}</button>
                 </div>
-                <div class="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
+                <div class="grid grid-cols-7 sm:grid-cols-14 gap-1.5" role="radiogroup" aria-label="${esc(L('Choose Commander Portrait', '选择指挥官头像', 'Kommandantenporträt wählen', 'เลือกภาพประจำตัวผู้บัญชาการ', 'Chọn ảnh đại diện chỉ huy'))}">
                   ${COMMANDER_AVATARS.map((av) => {
                     const isSel = av.id === activeAvatar.id;
                     const lbl = avatarLabel(av, state.lang);
-                    return `<button type="button" data-profile-avatar="${esc(av.id)}" title="${esc(lbl)}" aria-label="${esc(lbl)}" class="avatar-tile cursor-pointer ${isSel ? 'active' : ''}"><img src="${esc(av.src)}" alt="${esc(lbl)}" loading="lazy" /></button>`;
+                    return `<button type="button" data-profile-avatar="${esc(av.id)}" role="radio" aria-checked="${isSel ? 'true' : 'false'}" title="${esc(lbl)}" aria-label="${esc(lbl)}" class="avatar-tile cursor-pointer ${isSel ? 'active' : ''}"><img src="${esc(av.src)}" alt="${esc(lbl)}" loading="lazy" /></button>`;
                   }).join('')}
                 </div>
               </div>`
             : ''
         }
+      </section>
 
-        <!-- Pinned Achievement Badges Showcase -->
-        <div id="prof-pinned-badges" class="pt-2 border-t border-[#52a0f2]/20 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+      <!-- Accomplishments Showcase (6 Visual Medallions) -->
+      <section id="prof-pinned-badges" class="floating-glass rounded-[4px] p-3.5 space-y-2.5 shrink-0">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
-            <span class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8] shrink-0">${esc(
-              L(
-                `Achievement Badges (${profileAchSummary.unlocked}/${profileAchSummary.total})`,
-                `成就徽章 (${profileAchSummary.unlocked}/${profileAchSummary.total})`,
-                `Abzeichen (${profileAchSummary.unlocked}/${profileAchSummary.total})`,
-                `เหรียญตรา (${profileAchSummary.unlocked}/${profileAchSummary.total})`,
-                `Huy hiệu (${profileAchSummary.unlocked}/${profileAchSummary.total})`
-              )
-            )}</span>
-            ${
-              pinnedProfileBadges.length > 0
-                ? pinnedProfileBadges
-                    .map(
-                      (b) => `
-                  <button type="button" data-prof-open-badge="${esc(b.def.id)}" class="pinned-badge-slot rounded-[3px] px-2 py-1 inline-flex items-center gap-1.5 cursor-pointer" title="${esc(achievementDesc(b.def, state.lang))}">
-                    ${renderAchievementBadgeSvg(b.def, true, 22, { lang: state.lang })}
-                    <span class="text-xs font-semibold text-[#e6f3ff] whitespace-nowrap">${esc(achievementName(b.def, state.lang))}</span>
-                  </button>`
-                    )
-                    .join('')
-                : `<span class="text-[11px] text-[#7ca6d2]">${esc(
-                    L(
-                      'No badges pinned yet — pin up to 3 in Collection',
-                      '尚未置顶徽章 — 可在典藏中挑选最多 3 枚展示',
-                      'Noch keine Abzeichen angepinnt — bis zu 3 in Sammlung anpinnen',
-                      'ยังไม่ได้ปักหมุดเหรียญตรา — ปักหมุดได้สูงสุด 3 เหรียญในคอลเลกชัน',
-                      'Chưa ghim huy hiệu — có thể ghim tối đa 3 huy hiệu trong Bộ sưu tập'
-                    )
-                  )}</span>`
-            }
+            <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Accomplishments', '荣誉与成就', 'Errungenschaften', 'ความสำเร็จ', 'Thành Tựu'))}</h2>
+            <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${profileAchSummary.unlocked} / ${profileAchSummary.total}</span>
           </div>
           <button id="prof-open-badges-btn" type="button" class="text-xs text-[#7ec6ff] hover:text-white cursor-pointer shrink-0">${esc(
-            L('Collection →', '管理徽章 →', 'Sammlung →', 'จัดการในคอลเลกชัน →', 'Bộ sưu tập →')
+            L('All Badges →', '全部徽章 →', 'Alle Abzeichen →', 'เหรียญตราทั้งหมด →', 'Tất cả Huy hiệu →')
           )}</button>
         </div>
 
-        <!-- Next Rank Progress Bar -->
-        <div class="pt-1 border-t border-[#52a0f2]/20 space-y-1.5">
-          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="flex items-center gap-1.5 text-[#c8e2fc] font-medium">
-              ${renderRankBadgeSvg(progress.current, 16, { lang: state.lang })}
-              <span>${esc(L(progress.summaryEn, progress.summaryZh, progress.summaryDe, progress.summaryTh, progress.summaryVi))}</span>
-            </span>
-            ${
-              progress.next
-                ? `<span class="flex items-center gap-1.5 font-mono text-[11px] text-[#88b8e6]">
-                    <span>${esc(L('Next:', '下一军衔：', 'Nächster:', 'ยศถัดไป:', 'Tiếp theo:'))}</span>
-                    ${renderRankBadgeSvg(progress.next, 16, { lang: state.lang })}
-                    <span class="text-white font-sans font-semibold">${esc(rankBadgeLabel(progress.next, state.lang))}</span>
-                  </span>`
-                : `<span class="font-mono text-[11px] text-[#fcd34d]">★ ${esc(L('MAX RANK', '最高军衔', 'HÖCHSTER RANG', 'ยศสูงสุด', 'CẤP CAO NHẤT'))}</span>`
-            }
-          </div>
-          <div class="h-2 rounded-full bg-[#050e1e] border border-[#52a0f2]/25 overflow-hidden">
-            <div class="h-full rounded-full transition-all duration-300 ${
-              progress.isTopRank
-                ? 'bg-gradient-to-r from-[#a855f7] via-[#fbbf24] to-[#fde68a]'
-                : 'bg-gradient-to-r from-[#1d6ee0] via-[#4fb3ff] to-[#8be0ff]'
-            }" style="width:${progress.progressPct}%"></div>
-          </div>
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+          ${showcaseProfileBadges
+            .map((item) => {
+              const name = achievementName(item.def, state.lang);
+              const desc = achievementDesc(item.def, state.lang);
+              const subText = item.unlocked
+                ? achievementCategoryLabel(item.def.category, state.lang)
+                : formatAchievementProgressText(item);
+              const tooltip = `${name} · ${achievementTierLabel(item.def.tier, state.lang)} — ${desc}`;
+              return `
+                <button type="button" data-prof-open-badge="${esc(item.def.id)}" title="${esc(tooltip)}" class="achievement-card tier-${item.def.tier} ${
+                  item.unlocked ? 'unlocked' : 'locked'
+                } rounded-[4px] px-2 py-2 flex flex-col items-center text-center gap-1 cursor-pointer relative overflow-hidden min-w-0">
+                  ${
+                    item.pinned
+                      ? `<span class="absolute top-1.5 right-1.5 text-[10px] leading-none text-[#fbbf24]" aria-hidden="true">★</span>`
+                      : item.unlocked
+                        ? `<span class="absolute top-1.5 right-1.5 text-[10px] leading-none text-[#5ef0a2]" aria-hidden="true">✓</span>`
+                        : ''
+                  }
+                  ${renderAchievementBadgeSvg(item.def, item.unlocked, 32, { lang: state.lang })}
+                  <span class="text-xs font-medium leading-tight truncate w-full ${
+                    item.unlocked ? 'text-[#eef6ff]' : 'text-[#b4ceea]'
+                  }">${esc(name)}</span>
+                  <span class="text-[10px] font-mono leading-tight truncate w-full ${
+                    item.unlocked ? 'text-[#88b8e6]' : 'text-[#88b0d8]'
+                  }">${esc(subText)}</span>
+                  ${
+                    !item.unlocked && item.progressPct > 0
+                      ? `<span class="absolute inset-x-0 bottom-0 h-[2px] bg-[#050e1e]/80" aria-hidden="true"><span class="block h-full bg-[#52a0f2]" style="width:${item.progressPct}%"></span></span>`
+                      : ''
+                  }
+                </button>
+              `;
+            })
+            .join('')}
         </div>
       </section>
 
-      <!-- Lower Split: 10-Rank Insignia Ladder + Service Record -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1 min-h-0">
-        <!-- 10 Canonical Rank Badges -->
-        <section class="lg:col-span-7 floating-glass rounded-[4px] p-4 flex flex-col gap-3 min-h-0">
+      <!-- Lower Split: Campaign Progress (Allied & Soviet 14 Missions) + Recent Matches / Mastered Maps -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 shrink-0">
+        <!-- Campaign Progress -->
+        <section id="prof-campaign-progress" class="floating-glass rounded-[4px] p-3.5 space-y-3 flex flex-col justify-between">
           <div class="flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Classic Rank Insignia Ladder (10 Tiers)', '红警 2 / 尤里的复仇 经典军衔徽章（共 10 级）', 'Klassische Rangabzeichen-Stufen (10 Ränge)', 'ลำดับเหรียญยศคลาสสิก (10 ขั้น)', 'Bậc Cấp Hiệu Quân Sự Cổ Điển (10 Cấp)'))}</h2>
-              <p class="text-[11px] text-[#84aed8] mt-0.5">${esc(
-                L(
-                  'Select any insignia to inspect VERA20k OS & classic WOL thresholds',
-                  '点击任意徽章查看 VERA20k OS 门槛与经典 WOL 积分对应值',
-                  'Abzeichen wählen, um VERA20k-OS- & klassische WOL-Schwellen anzuzeigen',
-                  'คลิกที่เหรียญยศเพื่อดูเกณฑ์คะแนน OS ของ VERA20k และแต้ม WOL ดั้งเดิม',
-                  'Chọn bất kỳ cấp hiệu nào để xem mốc điểm OS VERA20k & điểm WOL cổ điển'
-                )
-              )}</p>
+            <div class="flex items-center gap-2 min-w-0">
+              <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Campaign', '战役进度', 'Kampagne', 'แคมเปญ', 'Chiến Dịch'))}</h2>
+              <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${campaignClears} / ${TOTAL_RETAIL_CAMPAIGN_MISSIONS}</span>
             </div>
-            <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${hasCurrentRank ? `${currentBadge.index + 1} / 10` : '0 / 10'}</span>
+            <button id="prof-open-campaign-btn" type="button" class="text-xs text-[#7ec6ff] hover:text-white cursor-pointer shrink-0">${esc(
+              L('Campaign →', '前往战役 →', 'Kampagne →', 'ไปที่แคมเปญ →', 'Chiến dịch →')
+            )}</button>
           </div>
 
-          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            ${RANK_BADGES.map((b) => {
-              const isCurrent = hasCurrentRank && b.index === currentBadge.index;
-              const isEarned = hasCurrentRank && b.index <= currentBadge.index;
-              const isInspected = b.index === inspectedBadge.index;
-              const tierCls = isCurrent ? 'current' : isEarned ? 'earned' : 'locked';
-              return `
-                <button type="button" data-profile-badge-idx="${b.index}" class="rank-tier-card ${tierCls} ${isInspected ? 'selected' : ''} rounded-[4px] p-2.5 flex flex-col items-center text-center gap-1.5 cursor-pointer relative">
-                  ${isCurrent ? `<span class="absolute top-1 right-1 px-1 py-px rounded-[2px] text-[9px] font-mono font-bold uppercase bg-[#1f62bd]/90 text-[#e4f4ff]">${esc(L('YOU', '当前', 'DU', 'คุณ', 'BẠN'))}</span>` : ''}
-                  ${renderRankBadgeSvg(b, 38, { lang: state.lang })}
-                  <div class="text-xs font-semibold text-white leading-tight line-clamp-1">${esc(L(b.shortEn, b.nameZh, b.shortDe, b.shortTh, b.shortVi))}</div>
-                  <div class="text-[10px] font-mono text-[#84b2e0]">${esc(rankBadgeThresholdLabel(b, state.lang))}</div>
-                </button>
-              `;
-            }).join('')}
-          </div>
-
-          <!-- Selected Badge Inspector Footer -->
-          <div id="prof-badge-inspector" class="recessed-panel rounded-[3px] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 mt-auto">
-            <div class="flex items-center gap-3 min-w-0">
-              ${renderRankBadgeSvg(inspectedBadge, 34, { lang: state.lang })}
-              <div class="min-w-0">
-                <div class="text-sm font-bold text-white flex items-center gap-2">
-                  <span>${esc(rankBadgeLabel(inspectedBadge, state.lang))}</span>
-                  <span class="text-[11px] font-mono text-[#7ca6d2]">#${inspectedBadge.index + 1}</span>
-                </div>
-                <div class="text-xs text-[#92bae4]">${esc(
-                  L(
-                    `VERA20k Ladder: ${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · Classic WOL: ${inspectedBadge.wolPoints}+ pts`,
-                    `VERA20k 晋升门槛：${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · 经典 WOL 积分：${inspectedBadge.wolPoints}+`,
-                    `VERA20k-Rangliste: ${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · Klassisches WOL: ${inspectedBadge.wolPoints}+ Pkt.`,
-                    `จัดอันดับ VERA20k: ${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · WOL ดั้งเดิม: ${inspectedBadge.wolPoints}+ แต้ม`,
-                    `Xếp hạng VERA20k: ${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · WOL cổ điển: ${inspectedBadge.wolPoints}+ điểm`
-                  )
-                )}</div>
+          <div class="space-y-3">
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="inline-flex items-center gap-2 font-semibold text-[#cbe6ff]">
+                  <span class="w-5 h-5 inline-flex items-center justify-center [&>svg]:w-5 [&>svg]:h-5">${alliedStyle.crestSvg}</span>
+                  <span>${esc(L('Allied', '盟军战役', 'Alliierte', 'สัมพันธมิตร', 'Đồng Minh'))}</span>
+                </span>
+                <span class="font-mono text-[11px] text-[#7cc2ff]">${profileAchSummary.alliedCampaignClears} / ${ALLIED_RETAIL_SCENARIOS.length}</span>
+              </div>
+              <div class="grid grid-cols-7 gap-1.5">
+                ${renderCampaignMissionPips(ALLIED_RETAIL_SCENARIOS, 'allied')}
               </div>
             </div>
-            <span class="text-[11px] font-mono px-2 py-0.5 rounded-[2px] ${
-              hasCurrentRank && inspectedBadge.index <= currentBadge.index
-                ? 'bg-[#0b2a1c]/80 border border-[#36e388]/40 text-[#5ef0a2]'
-                : 'bg-[#091830]/80 border border-[#52a0f2]/25 text-[#84aed8]'
-            }">${esc(
-              !hasCurrentRank
-                ? L('UNRANKED', '未定级', 'UNGEWERTET', 'ยังไม่มีอันดับ', 'CHƯA XẾP HẠNG')
-                : inspectedBadge.index === currentBadge.index
-                  ? L('CURRENT RANK', '当前军衔', 'AKTUELLER RANG', 'ยศปัจจุบัน', 'CẤP HIỆN TẠI')
-                  : inspectedBadge.index < currentBadge.index
-                    ? L('UNLOCKED ✓', '已解锁 ✓', 'FREIGESCHALTET ✓', 'ปลดล็อกแล้ว ✓', 'ĐÃ MỞ KHÓA ✓')
-                    : L('LOCKED', '未解锁', 'GESPERRT', 'ยังไม่ปลดล็อก', 'ĐANG KHÓA')
-            )}</span>
+
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="inline-flex items-center gap-2 font-semibold text-[#fecaca]">
+                  <span class="w-5 h-5 inline-flex items-center justify-center [&>svg]:w-5 [&>svg]:h-5">${sovietStyle.crestSvg}</span>
+                  <span>${esc(L('Soviet', '苏军战役', 'Sowjets', 'โซเวียต', 'Xô Viết'))}</span>
+                </span>
+                <span class="font-mono text-[11px] text-[#fca5a5]">${profileAchSummary.sovietCampaignClears} / ${SOVIET_RETAIL_SCENARIOS.length}</span>
+              </div>
+              <div class="grid grid-cols-7 gap-1.5">
+                ${renderCampaignMissionPips(SOVIET_RETAIL_SCENARIOS, 'soviet')}
+              </div>
+            </div>
           </div>
         </section>
 
-        <!-- Service Record (Recent Games + Past Seasons) -->
-        <section class="lg:col-span-5 floating-glass rounded-[4px] p-4 flex flex-col gap-3 min-h-0">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Service Record', '排位服役记录', 'Dienstakte', 'บันทึกประวัติการรบ', 'Hồ Sơ Chiến Tích'))}</h2>
-            <button id="prof-open-lb-btn" type="button" class="text-xs text-[#7ec6ff] hover:text-white cursor-pointer">${esc(L('Leaderboard →', '查看天梯榜 →', 'Rangliste →', 'ตารางอันดับ →', 'Bảng xếp hạng →'))}</button>
+        <!-- Recent Matches / Mastered Maps (No OS clutter) -->
+        <section id="prof-recent-activity" class="floating-glass rounded-[4px] p-3.5 space-y-2.5 flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(
+                showMasteredMapsInActivity
+                  ? L('Mastered Maps', '精通地图', 'Gemeisterte Karten', 'แผนที่เชี่ยวชาญ', 'Bản Đồ Tinh Thông')
+                  : L('Recent Matches', '近期对局', 'Letzte Partien', 'แมตช์ล่าสุด', 'Trận Gần Đây')
+              )}</h2>
+              ${
+                showMasteredMapsInActivity
+                  ? `<span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${masteredMapsCount}</span>`
+                  : totalGames > 0 || !live
+                    ? `<span class="font-mono text-[11px] text-[#84aed8] shrink-0">${esc(
+                        L(
+                          `${effectiveWins}W – ${effectiveLosses}L`,
+                          `${effectiveWins} 胜 – ${effectiveLosses} 负`,
+                          `${effectiveWins}S – ${effectiveLosses}N`,
+                          `ชนะ ${effectiveWins} – แพ้ ${effectiveLosses}`,
+                          `${effectiveWins}T – ${effectiveLosses}B`
+                        )
+                      )}</span>`
+                    : ''
+              }
+            </div>
+            <button id="prof-open-lb-btn" type="button" class="text-xs text-[#7ec6ff] hover:text-white cursor-pointer shrink-0">${esc(L('Leaderboard →', '查看天梯榜 →', 'Rangliste →', 'ตารางอันดับ →', 'Bảng xếp hạng →'))}</button>
           </div>
 
-          ${trendSparkHtml}
-
-          <div class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
-            ${
-              state.online.myProfileLoading
-                ? `<div class="py-8 text-center text-xs font-mono text-[#84b0dc]">${esc(L('Loading live profile from VERA Online…', '正在从 VERA Online 加载排位档案…', 'Lade Live-Profil von VERA Online…', 'กำลังโหลดโปรไฟล์จาก VERA Online…', 'Đang tải hồ sơ từ VERA Online…'))}</div>`
-                : recentGames.length > 0
-                  ? `
-                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8]">${esc(L('Recent Ranked Matches', '最近排位对局', 'Letzte Ranglistenspiele', 'แมตช์จัดอันดับล่าสุด', 'Trận đấu xếp hạng gần đây'))}</div>
-                    <div class="space-y-1.5">
-                      ${recentGames
+          ${
+            state.online.myProfileLoading
+              ? `<div class="py-3 text-xs font-mono text-[#84b0dc]">${esc(L('Loading profile from VERA 20 000 Online…', '正在从 VERA 20 000 Online 加载档案…', 'Lade Profil von VERA 20 000 Online…', 'กำลังโหลดโปรไฟล์จาก VERA 20 000 Online…', 'Đang tải hồ sơ từ VERA 20 000 Online…'))}</div>`
+              : recentGames.length > 0
+                ? `<div class="space-y-1.5">
+                    ${recentGames
+                      .map(
+                        (g) => `
+                      <div class="recessed-panel rounded-[3px] px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <span class="font-medium text-[#e4f2ff] truncate">${esc(g.map || localizeGameModeLabel(g.mode))}</span>
+                          <span class="text-[11px] text-[#7ca4ce] shrink-0">${esc(localizeGameModeLabel(g.mode))}</span>
+                        </div>
+                        <span class="font-mono text-[11px] font-bold shrink-0 ${g.won ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${esc(g.won ? L('WIN', '胜', 'SIEG', 'ชนะ', 'THẮNG') : L('LOSS', '负', 'NIED.', 'แพ้', 'THUA'))}</span>
+                      </div>
+                    `
+                      )
+                      .join('')}
+                  </div>`
+                : topMasteredMaps.length > 0
+                  ? `<div class="space-y-1.5">
+                      ${topMasteredMaps
                         .map(
-                          (g) => `
-                        <div class="recessed-panel rounded-[3px] px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                          <div class="min-w-0">
-                            <div class="font-medium text-[#e4f2ff] truncate">${esc(g.map || localizeGameModeLabel(g.mode))}</div>
-                            <div class="text-[11px] text-[#7ca4ce]">${esc(localizeGameModeLabel(g.mode))}${g.season ? ` · S${g.season}` : ''}</div>
+                          (m) => `
+                        <div class="recessed-panel rounded-[3px] px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+                          <div class="min-w-0 flex items-center gap-2">
+                            <span class="font-medium text-[#e4f2ff] truncate">${esc(m.displayName)}</span>
+                            <span class="font-mono text-[11px] text-[#84aed8] shrink-0">${esc(L(`${m.wins}W`, `${m.wins} 胜`, `${m.wins}S`, `ชนะ ${m.wins}`, `${m.wins}T`))}${m.brutalWins > 0 ? ' ★' : ''}${m.fastWins > 0 ? ' ⚡' : ''}</span>
                           </div>
-                          <div class="text-right font-mono shrink-0">
-                            <div class="font-bold ${g.won ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${esc(g.won ? L('WIN', '胜', 'SIEG', 'ชนะ', 'THẮNG') : L('LOSS', '负', 'NIED.', 'แพ้', 'THUA'))} ${g.change >= 0 ? `+${g.change.toFixed(1)}` : g.change.toFixed(1)}</div>
-                            <div class="text-[10px] text-[#7ea8d4]">OS ${g.os.toFixed(1)}</div>
-                          </div>
+                          <button type="button" data-prof-play-map="${esc(m.key)}" class="btn-steel h-6 px-2 rounded-[2px] text-[11px] font-semibold uppercase cursor-pointer shrink-0">${esc(
+                            L('Play', '游玩', 'Spielen', 'เล่น', 'Chơi')
+                          )}</button>
                         </div>
                       `
                         )
                         .join('')}
-                    </div>
-                  `
-                  : `<div class="recessed-panel rounded-[3px] p-5 text-center space-y-2.5">
-                      <div class="text-xs font-semibold text-white">${esc(
-                        live && !connected
-                          ? L(
-                              'Sign in to sync your live rank & match history',
-                              '登录 VERA Online 同步你的军衔与战绩',
-                              'Anmelden, um Live-Rang & Spielverlauf zu synchronisieren',
-                              'เข้าสู่ระบบเพื่อซิงก์ยศและประวัติการแข่งขันของคุณ',
-                              'Đăng nhập để đồng bộ cấp hiệu & lịch sử đấu'
-                            )
-                          : isGuestLive
-                            ? L('Guest sessions are unranked', '访客会话不记录排位军衔', 'Gastsitzungen sind ungewertet', 'เซสชันผู้เยี่ยมชมจะไม่นับคะแนนจัดอันดับ', 'Phiên khách không tính điểm xếp hạng')
-                            : L('No ranked matches recorded yet', '尚无排位对局记录', 'Noch keine Ranglistenspiele aufgezeichnet', 'ยังไม่มีประวัติแมตช์จัดอันดับ', 'Chưa có trận xếp hạng nào được ghi nhận')
-                      )}</div>
-                      <p class="text-xs text-[#8cb4de]">${esc(
-                        L(
-                          'Play Quick Match or ranked multiplayer rooms to earn OS rating and display your insignia across all lobbies and rooms.',
-                          '在快速匹配或多人排位房完成对局即可获得 OS 评分，并在所有大厅与房间内展示你的军衔徽章。',
-                          'Spiele Schnellspiele oder gewertete Räume, um OS-Wertung zu sammeln und dein Rangabzeichen in allen Lobbys anzuzeigen.',
-                          'เล่นจับคู่ด่วนหรือห้องจัดอันดับเพื่อสะสมคะแนน OS และแสดงเหรียญยศของคุณในทุกห้องออนไลน์',
-                          'Tham gia Đấu Nhanh hoặc phòng xếp hạng để nhận điểm OS và hiển thị cấp hiệu trong mọi phòng chờ.'
-                        )
-                      )}</p>
-                      <div class="pt-1 flex justify-center gap-2">
-                        ${
-                          live && !connected
-                            ? `<button id="prof-empty-signin" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>`
-                            : `<button id="prof-empty-qm" type="button" class="btn-cobalt h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().subNav.quickmatch)}</button>`
-                        }
-                      </div>
                     </div>`
-            }
+                  : live && !connected
+                    ? `<div class="py-2 text-xs text-[#8cb4de] leading-relaxed">${esc(
+                        L(
+                          'Sign in to sync online matches, or win Skirmish games to track your favorite maps here.',
+                          '登录 VERA 20 000 Online 同步近期线上对局，或游玩单机遭遇战记录你的精通地图。',
+                          'Melde dich an, um Online-Partien zu synchronisieren, oder gewinne Gefechte, um deine Lieblingskarten hier zu verfolgen.',
+                          'เข้าสู่ระบบเพื่อซิงก์ประวัติแมตช์ออนไลน์ หรือชนะศึกประลองเพื่อบันทึกแผนที่โปรดที่นี่',
+                          'Đăng nhập để đồng bộ trận trực tuyến, hoặc thắng Giao tranh để lưu bản đồ yêu thích tại đây.'
+                        )
+                      )}</div>`
+                    : `<div class="py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8cb4de]">
+                        <span>${esc(
+                          isGuestLive
+                            ? L('Guest sessions are unranked.', '访客会话不记录线上对局。', 'Gastsitzungen sind ungewertet.', 'เซสชันผู้เยี่ยมชมไม่บันทึกประวัติออนไลน์', 'Phiên khách không lưu lịch sử trực tuyến.')
+                            : L('No online matches recorded yet.', '尚无线下或线上对局记录。', 'Noch keine Online-Partien aufgezeichnet.', 'ยังไม่มีประวัติแมตช์ออนไลน์', 'Chưa có trận trực tuyến nào.')
+                        )}</span>
+                        <button id="prof-empty-qm" type="button" class="btn-cobalt h-7 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().subNav.quickmatch)}</button>
+                      </div>`
+          }
 
-            ${
-              pastSeasons.length > 0
-                ? `<div class="pt-2 border-t border-[#52a0f2]/20 space-y-1.5">
-                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8]">${esc(L('Past Season Finishes', '历史赛季荣誉', 'Frühere Saisonabschlüsse', 'ผลงานซีซันที่ผ่านมา', 'Thành tích các mùa trước'))}</div>
-                    ${pastSeasons
-                      .map((s) => {
-                        const sb = badgeFromIndex(s.badge);
-                        return `
-                          <div class="recessed-panel rounded-[3px] px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
-                            <span class="flex items-center gap-2 min-w-0">
-                              ${renderRankBadgeSvg(sb, 20, { lang: state.lang })}
-                              <span class="font-semibold text-white">${esc(L(`Season ${s.season}`, `第 ${s.season} 赛季`, `Saison ${s.season}`, `ซีซัน ${s.season}`, `Mùa ${s.season}`))}</span>
-                              <span class="text-[#8cb4de] truncate">${esc(rankBadgeLabel(sb, state.lang))}</span>
-                            </span>
-                            <span class="font-mono text-[#7cc8ff] shrink-0">#${s.rank}/${s.total} · ${s.os.toFixed(1)}</span>
-                          </div>
-                        `;
-                      })
-                      .join('')}
-                  </div>`
-                : ''
-            }
-          </div>
+          ${
+            pastSeasons.length > 0
+              ? `<div class="pt-2 mt-auto border-t border-[#52a0f2]/18 flex flex-wrap items-center gap-2 text-xs">
+                  <span class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8] shrink-0">${esc(L('Past Seasons', '历史赛季', 'Frühere Saisons', 'ซีซันที่ผ่านมา', 'Các mùa trước'))}</span>
+                  ${pastSeasons
+                    .map((s) => {
+                      const sb = (Number.isFinite(s.os) ? launcherTierFromOs(s.os) : launcherTierFromBadge(s.badge)).badge;
+                      return `
+                        <div class="recessed-panel rounded-[3px] px-2.5 py-1 inline-flex items-center gap-1.5 text-xs">
+                          ${renderRankBadgeSvg(sb, 16, { lang: state.lang })}
+                          <span class="font-semibold text-white">S${s.season}</span>
+                          <span class="font-mono text-[#7cc8ff]">#${s.rank}/${s.total}</span>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+              : ''
+          }
         </section>
       </div>
     </div>
@@ -13336,16 +14125,119 @@ function renderProfile(stage: HTMLElement): void {
     void ensureMyProfileLoaded(true);
   });
   document.getElementById('prof-signin-btn')?.addEventListener('click', () => openOnlineAuthModal());
-  document.getElementById('prof-empty-signin')?.addEventListener('click', () => openOnlineAuthModal());
-  document.getElementById('prof-account-btn')?.addEventListener('click', () => openOnlineAuthModal('manage'));
-  document.getElementById('prof-settings-btn')?.addEventListener('click', () => openAccountModal('install'));
+  const profAccountBtn = document.getElementById('prof-account-btn') as HTMLButtonElement | null;
+  profAccountBtn?.addEventListener('click', async () => {
+    if (profAccountBtn.disabled) return;
+    profAccountBtn.disabled = true;
+    try {
+      if (isTauriRuntime()) {
+        await persistConfig();
+      }
+      openOnlineAuthModal('manage');
+    } finally {
+      profAccountBtn.disabled = false;
+    }
+  });
+  const profSignOutBtn = document.getElementById('prof-signout-btn') as HTMLButtonElement | null;
+  profSignOutBtn?.addEventListener('click', async () => {
+    if (profSignOutBtn.disabled) return;
+    profSignOutBtn.disabled = true;
+    try {
+      if (isTauriRuntime()) {
+        await persistConfig();
+      }
+      await performSignOut();
+    } finally {
+      profSignOutBtn.disabled = false;
+    }
+  });
+  const profNameInput = document.getElementById('prof-player-name') as HTMLInputElement | null;
+  if (profNameInput) {
+    const commitName = () => {
+      if (live && connected) return;
+      const nm = profNameInput.value.trim().slice(0, 32);
+      if (nm && nm !== state.user.name) {
+        state.user.name = nm;
+        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
+        if (humanSeat) humanSeat.name = nm;
+        const avatarImg = document.querySelector<HTMLImageElement>('#prof-avatar-toggle img');
+        if (avatarImg) avatarImg.alt = nm;
+        void persistConfig();
+        renderChrome();
+      }
+      profNameInput.value = state.user.name;
+      profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
+    };
+    profNameInput.addEventListener('input', () => {
+      profNameInput.style.width = `${nameDisplayWidthCh(profNameInput.value)}ch`;
+    });
+    profNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        profNameInput.blur();
+      } else if (e.key === 'Escape') {
+        profNameInput.value = state.user.name;
+        profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
+        profNameInput.blur();
+      }
+    });
+    profNameInput.addEventListener('change', commitName);
+    profNameInput.addEventListener('blur', commitName);
+  }
+  const openAllBadges = () => {
+    state.achievements.category = 'all';
+    state.achievements.statusFilter = 'all';
+    setTopSection('library', 'badges');
+  };
+  const openCampaignMission = (scenarioStem?: string, faction?: 'allied' | 'soviet'): void => {
+    state.campaign.search = '';
+    if (scenarioStem) {
+      const targetStem = scenarioStem.trim().toUpperCase();
+      const ct = tr().campaign;
+      const groups = buildCampaignUiGroups(getProbeCampaigns(), {
+        alliedTag: ct.alliedTag,
+        sovietTag: ct.sovietTag,
+        lang: state.lang,
+      });
+      const stripStem = (s: string) =>
+        normalizeCampaignScenarioKey(s).replace(/\.(MAP|YRM|MPR|MMX)$/i, '');
+      let matchedGroup = groups.find((g) => g.missions.some((m) => stripStem(m.scenario) === targetStem));
+      let matchedMission = matchedGroup?.missions.find((m) => stripStem(m.scenario) === targetStem);
+      if (!matchedGroup && faction) {
+        matchedGroup = groups.find((g) => g.faction === faction);
+        matchedMission = matchedGroup?.missions[0];
+      }
+      if (matchedGroup) {
+        state.campaign.selectedCampaignId = matchedGroup.id;
+        if (matchedMission) {
+          state.campaign.selectedScenario = matchedMission.scenario;
+        }
+      }
+    }
+    setTopSection('campaign', 'campaign');
+  };
+  document.getElementById('prof-kpi-campaign')?.addEventListener('click', () => openCampaignMission());
+  document.getElementById('prof-kpi-badges')?.addEventListener('click', openAllBadges);
+  document.getElementById('prof-kpi-skirmish')?.addEventListener('click', () => setTopSection('skirmish', 'skirmish'));
+  document.getElementById('prof-kpi-maps')?.addEventListener('click', () => setTopSection('library', 'maps'));
+  document.getElementById('prof-open-campaign-btn')?.addEventListener('click', () => openCampaignMission());
+  stage.querySelectorAll<HTMLButtonElement>('[data-prof-open-campaign]').forEach((btn) => {
+    btn.onclick = () => {
+      const fac = btn.dataset.profOpenFaction === 'soviet' ? 'soviet' : btn.dataset.profOpenFaction === 'allied' ? 'allied' : undefined;
+      openCampaignMission(btn.dataset.profOpenCampaign, fac);
+    };
+  });
+  stage.querySelectorAll<HTMLButtonElement>('[data-prof-play-map]').forEach((btn) => {
+    btn.onclick = () => {
+      if (btn.dataset.profPlayMap) openMasteredMapInLauncher(btn.dataset.profPlayMap);
+    };
+  });
   document.getElementById('prof-open-lb-btn')?.addEventListener('click', () => setSubTab('leaderboard'));
   document.getElementById('prof-empty-qm')?.addEventListener('click', () => setSubTab('quickmatch'));
-  document.getElementById('prof-open-badges-btn')?.addEventListener('click', () => {
-    setTopSection('library', 'badges');
-  });
+  document.getElementById('prof-open-badges-btn')?.addEventListener('click', openAllBadges);
   stage.querySelectorAll<HTMLButtonElement>('[data-prof-open-badge]').forEach((btn) => {
     btn.onclick = () => {
+      state.achievements.category = 'all';
+      state.achievements.statusFilter = 'all';
       if (btn.dataset.profOpenBadge) {
         state.achievements.selectedId = btn.dataset.profOpenBadge;
       }
@@ -13364,20 +14256,18 @@ function renderProfile(stage: HTMLElement): void {
     renderAll();
   });
 
+  const profAvatarNameEl = document.getElementById('prof-avatar-name');
   stage.querySelectorAll<HTMLButtonElement>('[data-profile-avatar]').forEach((btn) => {
+    const id = btn.dataset.profileAvatar!;
+    const av = resolveAvatar(id);
+    btn.addEventListener('mouseenter', () => {
+      if (profAvatarNameEl) profAvatarNameEl.textContent = avatarLabel(av, state.lang);
+    });
+    btn.addEventListener('mouseleave', () => {
+      if (profAvatarNameEl) profAvatarNameEl.textContent = avatarLabel(resolveAvatar(state.user.avatarId), state.lang);
+    });
     btn.onclick = () => {
-      const nextId = normalizeAvatarId(btn.dataset.profileAvatar);
-      state.user.avatarId = nextId;
-      saveLocalPreviewAvatarId(nextId);
-      void persistConfig();
-      renderAll();
-    };
-  });
-
-  stage.querySelectorAll<HTMLButtonElement>('[data-profile-badge-idx]').forEach((btn) => {
-    btn.onclick = () => {
-      state.online.profileSelectedBadgeIdx = Number(btn.dataset.profileBadgeIdx);
-      renderAll();
+      selectUserAvatar(id);
     };
   });
 }
@@ -13497,6 +14387,7 @@ function getOnlineMapVisual(
 function applyOnlineMapToActiveRoom(path: string, name: string): void {
   if (isLiveOnline() && state.online.room.inRoom && !state.online.room.isHost) return;
   state.online.room.localMapPath = path;
+  state.online.room.officialMapFileName = null;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
   state.online.room.randomMapMeta = null;
@@ -14571,11 +15462,11 @@ function renderBadgesCollection(stage: HTMLElement): void {
         )}</h1>
         <p class="text-xs text-[#9ec4ea] mt-1">${esc(
           L(
-            'Earn tactical medallions across Skirmish, Campaign, Maps, and VERA Online — pin up to 3 to your Profile',
-            '在遭遇战、战役、地图精通与 VERA Online 中解锁战术勋章，可置顶最多 3 枚至指挥官档案',
-            'Verdiene taktische Medaillen in Gefecht, Kampagne, Karten & VERA Online — pinne bis zu 3 ans Profil',
-            'สะสมเหรียญตราจากศึกประลอง แคมเปญ แผนที่ และ VERA Online — ปักหมุดได้สูงสุด 3 เหรียญบนโปรไฟล์',
-            'Nhận huy hiệu chiến thuật qua Giao tranh, Chiến dịch, Bản đồ & VERA Online — ghim tối đa 3 huy hiệu lên Hồ sơ'
+            'Earn tactical medallions across Skirmish, Campaign, Maps, and VERA 20 000 Online — pin up to 3 to your Profile',
+            '在遭遇战、战役、地图精通与 VERA 20 000 Online 中解锁战术勋章，可置顶最多 3 枚至指挥官档案',
+            'Verdiene taktische Medaillen in Gefecht, Kampagne, Karten & VERA 20 000 Online — pinne bis zu 3 ans Profil',
+            'สะสมเหรียญตราจากศึกประลอง แคมเปญ แผนที่ และ VERA 20 000 Online — ปักหมุดได้สูงสุด 3 เหรียญบนโปรไฟล์',
+            'Nhận huy hiệu chiến thuật qua Giao tranh, Chiến dịch, Bản đồ & VERA 20 000 Online — ghim tối đa 3 huy hiệu lên Hồ sơ'
           )
         )}</p>
       </div>
@@ -15002,24 +15893,7 @@ function renderBadgesCollection(stage: HTMLElement): void {
 
   stage.querySelectorAll<HTMLButtonElement>('[data-ach-play-map]').forEach((btn) => {
     btn.onclick = () => {
-      const key = btn.dataset.achPlayMap || '';
-      const mastery = state.achievements.record.mapMastery[key];
-      if (!mastery) return;
-      const aliasSet = new Set(mastery.aliases);
-      const localMatch = state.localMaps.find((lm) => {
-        const k1 = normalizeMapPathKey(lm.path);
-        const k2 = normalizeMapPathKey(lm.filename);
-        const k3 = normalizeMapNameKey(lm.name);
-        return (k1 && aliasSet.has(k1)) || (k2 && aliasSet.has(k2)) || (k3 && aliasSet.has(k3));
-      });
-      if (localMatch) {
-        setSkirmishMapPath(localMatch.path);
-        setTopSection('skirmish', 'skirmish');
-      } else {
-        state.librarySearch = mastery.displayName;
-        state.mapLibView = (state.online.catalog?.maps.length ?? 0) > 0 ? 'online' : 'featured';
-        setSubTab('maps');
-      }
+      if (btn.dataset.achPlayMap) openMasteredMapInLauncher(btn.dataset.achPlayMap);
     };
   });
 }
@@ -15130,6 +16004,9 @@ function renderModsProbe(stage: HTMLElement): void {
   stage.querySelectorAll<HTMLButtonElement>('[data-select-mod]').forEach((b) => {
     b.onclick = () => {
       state.user.activeMod = b.dataset.selectMod || null;
+      if (state.user.activeMod && isQuickMatchQueued()) {
+        leaveQuickMatchQueueIfActive(true);
+      }
       state.engine.liveProbeJson = null;
       state.campaign.search = '';
       void persistConfig();
@@ -15850,8 +16727,9 @@ function renderSkirmishPreview(stage: HTMLElement): void {
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <!-- LEFT COLUMN: CLEAN ROSTER BOARD (mirrors Active Room) -->
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
-        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div class="flex items-center gap-1 shrink-0">
+        <!-- Wraps onto a second row rather than hide tools in a narrow window, as the room's bar does -->
+        <div id="sk-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-1">
             <select id="sk-teams-sel" ${isFfaMode ? 'disabled' : ''} class="inline-select h-7 w-auto min-w-[5.8rem] pl-2 text-xs font-semibold text-white shrink-0 cursor-pointer ${isFfaMode ? 'opacity-45' : ''}">
               ${teamCountOptions
                 .map((n) => {
@@ -15874,17 +16752,18 @@ function renderSkirmishPreview(stage: HTMLElement): void {
             <button id="sk-add-ai" ${sk.seats.length >= maxSeats ? 'disabled' : ''} class="ghost-action h-7 px-2 text-xs font-medium text-[#7ec6ff] whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length >= maxSeats ? 'opacity-35 cursor-not-allowed' : ''}">${esc(eu.addAiBtn)}</button>
             <span class="text-[11px] font-mono ${skExtraSpawns ? 'text-[#5ef0a2]' : 'text-[#6a90b8]'} whitespace-nowrap shrink-0 pl-1" title="${esc(skExtraSpawns ? L(`Beyond ${mapWaypoints} map waypoints — extra AIs auto-spawn across open map space`, `已超出地图 ${mapWaypoints} 个出生点，超出 AI 将由引擎自动分配空地出生`, `Über ${mapWaypoints} Karten-Startpunkte hinaus — zusätzliche KIs starten automatisch auf freiem Gelände`, `เกินจำนวนจุดเกิดของแผนที่ (${mapWaypoints} จุด) — AI ส่วนเกินจะสุ่มเกิดบนพื้นที่ว่างอัตโนมัติ`, `Vượt quá ${mapWaypoints} điểm xuất phát của bản đồ — AI dư sẽ tự xuất hiện ở vùng đất trống`) : '')}">${sk.seats.length}/${maxSeats}</span>
           </div>
-          <div class="flex items-center gap-0.5 shrink-0">
+          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
             <button id="sk-balance-btn" ${sk.seats.length < 2 || isFfaMode ? 'disabled' : ''} title="${esc(tr().teamTools.balanceTeams)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 || isFfaMode ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="sk-starts-btn" ${sk.seats.length < 2 ? 'disabled' : ''} title="${esc(rTr.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="sk-colors-btn" ${teamsInUse(skSeatViews).length < 2 ? 'disabled' : ''} title="${esc(rTr.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${teamsInUse(skSeatViews).length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
-            <span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
-            <select id="sk-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-              ${renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true, L('Presets', '快捷分队', 'Vorlagen', 'จัดทีมด่วน', 'Chia đội'))}
-            </select>
-            <select id="sk-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-              ${renderSeatMenuOptionsHtml(skSeatCounts, L('Seats', '座位', 'Plätze', 'ที่นั่ง', 'Chỗ ngồi'), skExtraSeatActions)}
-            </select>
+            <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
+              ${renderNameSizedSelectHtml(
+                'sk-team-menu',
+                tr().teamTools.quickTeamSetup,
+                renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)
+              )}
+              ${renderNameSizedSelectHtml('sk-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions))}
+            </div>
           </div>
         </div>
 
@@ -16449,17 +17328,10 @@ function togglePlayersDrawer(force?: boolean): void {
 function setChatChannel(ch: 'lobby' | 'room'): void {
   state.chatChannel = ch;
   if (state.chatOpen) state.chatUnread[ch] = false;
-  if (
-    isTauriRuntime() &&
-    ch === 'lobby' &&
-    state.online.connected &&
-    state.online.room.inRoom &&
-    !state.online.room.visitingLobby &&
-    state.online.features.includes('visit_lobby')
-  ) {
-    void sendLobbyCommand('visit_lobby', {})
-      .then((ev) => applyLobbyEvents(ev))
-      .catch(() => {});
+  if (ch === 'lobby') {
+    maybeStartLobbyVisit();
+  } else if (state.subTab === 'room') {
+    maybeEndLobbyVisit();
   }
   renderChatHeaderIndicators();
   renderChatDrawer();
@@ -16761,9 +17633,192 @@ function openJoinPasswordModal(roomName: string): void {
   });
 }
 
+let botTakeoverSeq = 0;
+let cancelPendingBotTakeover: (() => void) | null = null;
+let initialSnapshotSeq = 0;
+
+function invalidatePendingBotTakeover(): void {
+  botTakeoverSeq += 1;
+  state.online.botTakeoverPending = false;
+  const rollback = cancelPendingBotTakeover;
+  cancelPendingBotTakeover = null;
+  if (rollback) rollback();
+}
+
+async function takeOverBotLobby(): Promise<void> {
+  if (!isLiveOnline()) return;
+  if (!state.online.connected) {
+    openOnlineAuthModal('signin');
+    return;
+  }
+  if (state.online.room.inRoom) {
+    openActiveRoom();
+    return;
+  }
+  if (state.online.botTakeoverPending) return;
+
+  const seq = ++botTakeoverSeq;
+  const startPlayerId = state.online.playerId;
+  const nick = (state.online.nickname || state.user.name || 'Commander').trim() || 'Commander';
+  const roomName = `${nick}'s_game`;
+  const pickedMode = getStockRoomModeById(1);
+  const boundMap = resolveStandingBotLobbyMap();
+  const prevChannelId = state.online.room.channelId;
+  const prevOnlineRoom = {
+    localMapPath: state.online.room.localMapPath,
+    officialMapFileName: state.online.room.officialMapFileName,
+    localMapProbe: state.online.room.localMapProbe,
+    localMapProbeModeId: state.online.room.localMapProbeModeId,
+    officialRuleset: state.online.room.officialRuleset,
+    roomEdition: state.online.room.roomEdition,
+    hostOptions: state.online.room.hostOptions,
+    roomProbe: state.online.room.roomProbe,
+    randomMapMeta: state.online.room.randomMapMeta,
+    stagingDigest: state.online.room.stagingDigest,
+    seed: state.online.room.seed,
+    isQuickMatch: state.online.room.isQuickMatch,
+    tournament: state.online.room.tournament,
+  };
+  const prevActiveRoom = {
+    gameModeId: state.activeRoom.gameModeId,
+    modeId: state.activeRoom.modeId,
+    mode: state.activeRoom.mode,
+    teamsCount: state.activeRoom.teamsCount,
+    watching: state.activeRoom.watching,
+    allowSpectators: state.activeRoom.allowSpectators,
+    ranked: state.activeRoom.ranked,
+    queue: [...state.activeRoom.queue],
+    spectatorQueue: [...state.activeRoom.spectatorQueue],
+    mapId: state.activeRoom.mapId,
+  };
+
+  let rolledBack = false;
+  const rollbackOptimisticRoom = (): void => {
+    if (rolledBack) return;
+    rolledBack = true;
+    if (state.online.room.channelId === prevChannelId && !state.online.room.inRoom) {
+      state.online.room.localMapPath = prevOnlineRoom.localMapPath;
+      state.online.room.officialMapFileName = prevOnlineRoom.officialMapFileName;
+      state.online.room.localMapProbe = prevOnlineRoom.localMapProbe;
+      state.online.room.localMapProbeModeId = prevOnlineRoom.localMapProbeModeId;
+      state.online.room.officialRuleset = prevOnlineRoom.officialRuleset;
+      state.online.room.roomEdition = prevOnlineRoom.roomEdition;
+      state.online.room.hostOptions = prevOnlineRoom.hostOptions;
+      state.online.room.roomProbe = prevOnlineRoom.roomProbe;
+      state.online.room.randomMapMeta = prevOnlineRoom.randomMapMeta;
+      state.online.room.stagingDigest = prevOnlineRoom.stagingDigest;
+      state.online.room.seed = prevOnlineRoom.seed;
+      state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
+      state.online.room.tournament = prevOnlineRoom.tournament;
+      state.activeRoom.gameModeId = prevActiveRoom.gameModeId;
+      state.activeRoom.modeId = prevActiveRoom.modeId;
+      state.activeRoom.mode = prevActiveRoom.mode;
+      state.activeRoom.teamsCount = prevActiveRoom.teamsCount;
+      state.activeRoom.watching = prevActiveRoom.watching;
+      state.activeRoom.allowSpectators = prevActiveRoom.allowSpectators;
+      state.activeRoom.ranked = prevActiveRoom.ranked;
+      state.activeRoom.queue = prevActiveRoom.queue;
+      state.activeRoom.spectatorQueue = prevActiveRoom.spectatorQueue;
+      state.activeRoom.mapId = prevActiveRoom.mapId;
+    }
+  };
+
+  cancelPendingBotTakeover = rollbackOptimisticRoom;
+  state.online.botTakeoverPending = true;
+  state.activeRoom.gameModeId = pickedMode.id;
+  state.activeRoom.modeId = pickedMode.id;
+  state.activeRoom.mode = pickedMode.name;
+  state.activeRoom.teamsCount = 2;
+  state.activeRoom.watching = 'live';
+  state.activeRoom.allowSpectators = pickedMode.observers_allowed;
+  state.activeRoom.ranked = true;
+  state.activeRoom.queue = [];
+  state.activeRoom.spectatorQueue = [];
+  state.online.room.isQuickMatch = false;
+  state.online.room.tournament = 0;
+  state.online.room.localMapProbe = null;
+  state.online.room.localMapProbeModeId = null;
+  state.online.room.officialRuleset = null;
+  state.online.room.roomEdition = 'yr';
+  state.online.room.hostOptions = null;
+  state.online.room.roomProbe = null;
+  state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
+  if (boundMap) {
+    state.online.room.localMapPath = boundMap.path;
+    state.online.room.officialMapFileName = null;
+    state.online.room.randomMapMeta = null;
+    state.online.room.stagingDigest = '';
+    state.activeRoom.mapId = guessFeaturedMapId(boundMap.name);
+    ensureHdPreview(boundMap.path, true);
+  } else {
+    state.online.room.localMapPath = null;
+    state.online.room.officialMapFileName = null;
+    state.online.room.randomMapMeta = null;
+    state.online.room.stagingDigest = '';
+    state.activeRoom.mapId = 'heck';
+  }
+  renderAll();
+
+  try {
+    const ev = await createLobbyRoom(roomName, 30, '', true, 0);
+    if (seq !== botTakeoverSeq) return;
+    if (!state.online.connected || state.online.playerId !== startPlayerId) {
+      if (!state.online.connected) rollbackOptimisticRoom();
+      return;
+    }
+    applyLobbyEvents(ev);
+    if (!state.online.room.inRoom) {
+      rollbackOptimisticRoom();
+      return;
+    }
+    if (state.online.room.isHost && !state.online.room.isQuickMatch) {
+      state.online.room.roomChatLines.push({
+        time: formatTimeFromEpoch(),
+        from: 'System',
+        system: true,
+        text: L(
+          "You took over VeraBOT's lobby — you are now Host.",
+          '你已接管 VeraBOT 的开放房间，现在你是房主。',
+          'Du hast die Lobby von VeraBOT übernommen — du bist jetzt Host.',
+          'คุณรับช่วงห้องจาก VeraBOT แล้ว — ตอนนี้คุณเป็นโฮสต์',
+          'Bạn đã tiếp quản phòng của VeraBOT — hiện bạn là chủ phòng.'
+        ),
+      });
+      showToast(
+        L(
+          "Took over VeraBOT's lobby — you are now Host",
+          '已接管 VeraBOT 房间，你现在是房主',
+          'Lobby von VeraBOT übernommen — du bist jetzt Host',
+          'รับช่วงห้องจาก VeraBOT แล้ว — คุณเป็นโฮสต์แล้ว',
+          'Đã tiếp quản phòng VeraBOT — bạn là chủ phòng'
+        ),
+        'success'
+      );
+    }
+  } catch (err) {
+    if (seq !== botTakeoverSeq) return;
+    rollbackOptimisticRoom();
+    if (state.online.connected && state.online.playerId === startPlayerId) {
+      showToast(String(err), 'warning');
+    }
+  } finally {
+    if (seq === botTakeoverSeq) {
+      if (cancelPendingBotTakeover === rollbackOptimisticRoom) {
+        cancelPendingBotTakeover = null;
+      }
+      state.online.botTakeoverPending = false;
+      renderAll();
+    }
+  }
+}
+
 function triggerLobbyPrimary(id: string): void {
   const r = getDisplayLobbies().find((x) => x.id === id);
   if (!r) return;
+  if (r.isBotTakeover) {
+    void takeOverBotLobby();
+    return;
+  }
   if (r.status === 'watch') {
     openWatchLaunchModal(id);
     return;
@@ -16819,7 +17874,7 @@ function triggerLobbyPrimary(id: string): void {
 
 function joinAsSpectator(id: string): void {
   const r = getDisplayLobbies().find((x) => x.id === id);
-  if (!r || r.status !== 'open') return;
+  if (!r || r.status !== 'open' || r.isBotTakeover) return;
   if (isLiveOnline()) {
     if (!state.online.connected) {
       openOnlineAuthModal('signin');
@@ -17359,6 +18414,7 @@ function useMapInRoom(id: string): void {
   const matched = findMatchingLocalMapForFeatured(id);
   if (matched) {
     state.online.room.localMapPath = matched.path;
+    state.online.room.officialMapFileName = null;
     state.online.room.localMapProbe = null;
     state.online.room.localMapProbeModeId = null;
   }
@@ -17385,7 +18441,21 @@ function toggleQuickMatch(): void {
         .catch(() => {});
       return;
     }
+    if (state.user.activeMod) {
+      showToast(
+        L(
+          'Quick Match plays the original game. Select Original YR (No Mod) in Mods first, then try again.',
+          '快速匹配仅使用原版游戏。请先在“模组”中选择原版尤里的复仇（无模组），然后重试。',
+          'Schnellspiel spielt das Originalspiel. Wähle zuerst Original-YR (Kein Mod) unter Mods und versuche es erneut.',
+          'จับคู่ด่วนใช้เกมต้นฉบับเท่านั้น กรุณาเลือก YR ต้นฉบับ (ไม่มีม็อด) ในหน้าม็อดก่อนแล้วลองอีกครั้ง',
+          'Đấu Nhanh chỉ chơi bản gốc. Hãy chọn YR Gốc (Không Mod) trong mục Mod trước rồi thử lại.'
+        ),
+        'warning'
+      );
+      return;
+    }
     stopQuickMatchSearchTimer();
+    const startSeq = ++qmQueueStartSeq;
     qm.elapsed = 0;
     state.online.qm.statusLines = [
       L(
@@ -17401,14 +18471,32 @@ function toggleQuickMatch(): void {
     renderAll();
     const cou = countryLabelToIndex(qm.country);
     const col = qm.colorIdx;
-    void startQuickMatchQueue(cou, col)
-      .then((ev) => applyLobbyEvents(ev))
-      .catch((err) => {
+    const enterQueue = (): void => {
+      if (startSeq !== qmQueueStartSeq || !state.qm.searching) return;
+      if (state.user.activeMod) {
         stopQuickMatchSearchTimer();
         state.online.qm.inQueue = false;
-        showToast(String(err), 'warning');
         renderAll();
-      });
+        return;
+      }
+      void startQuickMatchQueue(cou, col)
+        .then((ev) => {
+          if (startSeq !== qmQueueStartSeq) return;
+          applyLobbyEvents(ev);
+        })
+        .catch((err) => {
+          if (startSeq !== qmQueueStartSeq) return;
+          stopQuickMatchSearchTimer();
+          state.online.qm.inQueue = false;
+          showToast(String(err), 'warning');
+          renderAll();
+        });
+    };
+    if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson) {
+      void ensureQuickMatchProbeReady().finally(enterQueue);
+    } else {
+      enterQueue();
+    }
     return;
   }
 
@@ -17455,6 +18543,9 @@ function createModalSession(): {
 
 function openModal(html: string): HTMLElement {
   closeLangMenu();
+  if (creditsRollController.isOpen()) {
+    closeCreditsRoll();
+  }
   activeModalCleanup?.();
   activeModalCleanup = null;
   modalGeneration += 1;
@@ -17808,6 +18899,7 @@ function openOnlineMapLightbox(initialEntry: OnlineCatalogMap): void {
 }
 
 function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): void {
+  if (isLiveOnline() && state.online.botTakeoverPending) return;
   if (isLiveOnline() && !state.online.connected) {
     if (opts?.preselectedMap) {
       hostRoomWithMap(opts.preselectedMap);
@@ -17904,11 +18996,14 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
       const prevChannelId = state.online.room.channelId;
       const prevOnlineRoom = {
         localMapPath: state.online.room.localMapPath,
+        officialMapFileName: state.online.room.officialMapFileName,
         localMapProbe: state.online.room.localMapProbe,
         localMapProbeModeId: state.online.room.localMapProbeModeId,
         randomMapMeta: state.online.room.randomMapMeta,
         stagingDigest: state.online.room.stagingDigest,
         seed: state.online.room.seed,
+        isQuickMatch: state.online.room.isQuickMatch,
+        tournament: state.online.room.tournament,
       };
       const prevActiveRoom = {
         gameModeId: state.activeRoom.gameModeId,
@@ -17931,11 +19026,14 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
       state.activeRoom.ranked = ranked;
       state.activeRoom.queue = [];
       state.activeRoom.spectatorQueue = [];
+      state.online.room.isQuickMatch = false;
+      state.online.room.tournament = 0;
       state.online.room.localMapProbe = null;
       state.online.room.localMapProbeModeId = null;
       state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
       if (boundMap) {
         state.online.room.localMapPath = boundMap.path;
+        state.online.room.officialMapFileName = null;
         state.online.room.randomMapMeta = null;
         state.online.room.stagingDigest = '';
         state.activeRoom.mapId = guessFeaturedMapId(boundMap.name);
@@ -17948,7 +19046,10 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
         applyLobbyEvents(ev);
       } catch (err) {
         if (state.online.room.channelId === prevChannelId) {
+          state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
+          state.online.room.tournament = prevOnlineRoom.tournament;
           state.online.room.localMapPath = prevOnlineRoom.localMapPath;
+          state.online.room.officialMapFileName = prevOnlineRoom.officialMapFileName;
           state.online.room.localMapProbe = prevOnlineRoom.localMapProbe;
           state.online.room.localMapProbeModeId = prevOnlineRoom.localMapProbeModeId;
           state.online.room.randomMapMeta = prevOnlineRoom.randomMapMeta;
@@ -18007,6 +19108,7 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
     enterRoom(room, false);
     if (boundMap) {
       state.online.room.localMapPath = boundMap.path;
+      state.online.room.officialMapFileName = null;
       state.online.room.localMapProbe = null;
       state.online.room.localMapProbeModeId = null;
       state.online.room.randomMapMeta = null;
@@ -18366,6 +19468,7 @@ function openMapPickerModal(): void {
 
   const selectLocalMap = (path: string, name: string) => {
     state.online.room.localMapPath = path;
+    state.online.room.officialMapFileName = null;
     state.online.room.localMapProbe = null;
     state.online.room.localMapProbeModeId = null;
     state.online.room.randomMapMeta = null;
@@ -18920,12 +20023,8 @@ function openOnlineAuthModal(
       <div class="glass-modal rounded-[4px] w-[min(94vw,820px)] max-h-[88vh] md:min-h-[min(500px,82vh)] flex flex-col md:flex-row overflow-hidden">
         ${renderVeraOnlineCoverPanelHtml({
           imgId: 'auth-cover-art',
-          statusDotId: 'auth-cover-status-dot',
           captionId: 'auth-cover-caption',
           panelClass: 'h-44 md:h-auto md:w-[276px] lg:w-[336px]',
-          statusDotClass: state.online.connected
-            ? 'bg-[#36e388] shadow-[0_0_6px_#36e388]'
-            : 'bg-[#60b8ff] shadow-[0_0_6px_#60b8ff]',
         })}
         <div class="flex-1 min-w-0 flex flex-col min-h-0">
           <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-2">
@@ -19571,47 +20670,13 @@ function renderLaunchOverlay(): void {
 }
 
 function openAccountModal(initialTab: SettingsTab = 'install'): void {
-  const buildOnlineInfo = () => {
-    const s = tr().settings;
-    const ou = tr().onlineUi;
-    const onlineSubline = isTauriRuntime()
-      ? state.online.connected
-        ? `${state.online.streamMode === 'ws' ? ou.connectedWs : ou.connectedPoll} · ${lobbyHostLabel()}`
-        : `${ou.offlineLabel} · ${lobbyHostLabel()}`
-      : state.user.isGuest
-        ? s.guestSession
-        : `S4 #${state.user.rank} · OS ${state.user.os}`;
-    const accountBtnLabel = isTauriRuntime()
-      ? state.online.connected
-        ? ou.signOutBtn
-        : ou.signInBtn
-      : state.user.isGuest
-        ? s.signIn
-        : s.guestMode;
-    return {
-      connected: state.online.connected,
-      nickname: state.online.nickname,
-      lobbyUrl: state.online.lobbyUrl,
-      onlineSubline,
-      accountBtnLabel,
-    };
-  };
-
   openSettingsModal(
     {
       get lang() {
         return state.lang;
       },
-      get avatarId() {
-        return state.user.avatarId;
-      },
-      get avatarUrl() {
-        return currentAvatarUrl();
-      },
-      onSelectAvatar: (nextId: string) => selectUserAvatar(nextId),
-      user: state.user,
       get online() {
-        return buildOnlineInfo();
+        return { lobbyUrl: state.online.lobbyUrl };
       },
       engine: state.engine,
       get updateSummary() {
@@ -19641,31 +20706,6 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
       refreshEngineProbe,
       refreshLocalCatalogs,
       triggerRealDirectLaunch,
-      onManageAccount: async () => {
-        if (isTauriRuntime()) {
-          await persistConfig();
-        }
-        openOnlineAuthModal('manage');
-      },
-      onAccountAction: async () => {
-        if (isTauriRuntime()) {
-          await persistConfig();
-          if (state.online.connected) {
-            await performSignOut();
-            openAccountModal('install');
-          } else {
-            openOnlineAuthModal('signin');
-          }
-          return;
-        }
-        state.user.isGuest = !state.user.isGuest;
-        state.user.name = state.user.isGuest ? 'Guest04219' : 'Commander';
-        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
-        if (humanSeat) humanSeat.name = state.user.name;
-        void persistConfig();
-        renderAll();
-        openAccountModal('install');
-      },
       onLobbyUrlChange: (nextUrl: string) => {
         if (nextUrl !== state.online.lobbyUrl) {
           state.online.lobbyUrl = nextUrl;
@@ -19676,11 +20716,6 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
           state.onlinePreviewFailed.clear();
           state.onlineMapVisibleLimit = 60;
         }
-      },
-      onPlayerNameChange: (name: string) => {
-        state.user.name = name.slice(0, 32);
-        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
-        if (humanSeat) humanSeat.name = state.user.name;
       },
       onPickBin: async () => {
         const picked = await pickVeraBinaryDialog();
@@ -19802,6 +20837,11 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
           showToast(String(err), 'warning');
         }
       },
+      onOpenCredits: creditsUiEnabled
+        ? () => {
+            openCreditsRoll();
+          }
+        : undefined,
       onAfterSave: () => {
         if (!state.engine.ra2Dir) {
           state.engine.ra2Valid = false;
@@ -19830,7 +20870,7 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
 function openCommandPalette(): void {
   const cmds: { label: string; hint: string; fn: () => void; silentClick?: boolean }[] = [
     {
-      label: L('Sign In / VERA Online Account', '登录 / 管理 VERA Online 账号', 'Anmelden / VERA-Online-Konto', 'เข้าสู่ระบบ / บัญชี VERA Online', 'Đăng nhập / Tài khoản VERA Online'),
+      label: L('Sign In / VERA 20 000 Online Account', '登录 / 管理 VERA 20 000 Online 账号', 'Anmelden / Konto für VERA 20 000 Online', 'เข้าสู่ระบบ / บัญชี VERA 20 000 Online', 'Đăng nhập / Tài khoản VERA 20 000 Online'),
       hint: L('Cloudflare', '在线', 'Online', 'ออนไลน์', 'Trực tuyến'),
       fn: () => { closeModal(); openOnlineAuthModal(); },
     },
@@ -20093,16 +21133,36 @@ function openCommandPalette(): void {
       hint: L('Visual', '视图', 'Ansicht', 'มุมมอง', 'Hiển thị'),
       fn: () => { closeModal(); togglePlanetView(); },
     },
+    ...(creditsUiEnabled
+      ? [
+          {
+            label: L(
+              'Watch VERA20K Orbital Credits Roll',
+              '观看 VERA20K 轨道制作人员滚动名单',
+              'VERA20K Orbitalen Abspann ansehen',
+              'ชมเครดิตผู้พัฒนา VERA20K เหนือวงโคจร',
+              'Xem Danh Sách Đóng Góp Quỹ Đạo VERA20K'
+            ),
+            hint: L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'),
+            fn: () => { openCreditsRoll(); },
+          },
+        ]
+      : []),
     {
       label: L(
-        'Cycle Language (EN / DE / 中文 / ไทย / VI)',
-        '循环切换语言 (EN / DE / 中文 / ไทย / VI)',
-        'Sprache durchschalten (EN / DE / 中文 / ไทย / VI)',
-        'สลับภาษา (EN / DE / 中文 / ไทย / VI)',
-        'Chuyển đổi ngôn ngữ (EN / DE / 中文 / ไทย / VI)'
+        'Cycle Language (中文 / EN / DE / ไทย / VI)',
+        '循环切换语言 (中文 / EN / DE / ไทย / VI)',
+        'Sprache durchschalten (中文 / EN / DE / ไทย / VI)',
+        'สลับภาษา (中文 / EN / DE / ไทย / VI)',
+        'Chuyển đổi ngôn ngữ (中文 / EN / DE / ไทย / VI)'
       ),
       hint: 'i18n',
       fn: () => { closeModal(); toggleUiLang(); },
+    },
+    {
+      label: '语言：简体中文 (Chinese)',
+      hint: state.lang === 'zh-CN' ? '✓ 中文' : '中文',
+      fn: () => { closeModal(); setUiLang('zh-CN'); },
     },
     {
       label: 'Language: English (EN)',
@@ -20113,11 +21173,6 @@ function openCommandPalette(): void {
       label: 'Sprache: Deutsch (DE / German)',
       hint: state.lang === 'de' ? '✓ DE' : 'DE',
       fn: () => { closeModal(); setUiLang('de'); },
-    },
-    {
-      label: '语言：简体中文 (Chinese)',
-      hint: state.lang === 'zh-CN' ? '✓ 中文' : '中文',
-      fn: () => { closeModal(); setUiLang('zh-CN'); },
     },
     {
       label: 'ภาษา: ไทย (TH / Thai)',
@@ -20320,6 +21375,9 @@ function renderAll(): void {
   }
   if (state.subTab !== 'quickmatch') {
     cleanupQuickMatchObservers();
+  }
+  if (state.subTab !== 'watch') {
+    watchLiveCreditsSpotlight = null;
   }
   renderChrome();
   const stage = document.getElementById('main-stage')!;
@@ -20559,6 +21617,7 @@ function wireStaticListeners(): void {
     if (e.key === 'Escape') {
       hideFileDropOverlay();
       closeLangMenu();
+      closeCreditsRoll();
       closeModal();
       toggleChatDrawer(false);
       togglePlayersDrawer(false);
@@ -20585,6 +21644,7 @@ function wireStaticListeners(): void {
     document.addEventListener('visibilitychange', () => {
       earthCtrl?.setPaused('doc-hidden', document.hidden);
       menuMusicController.setPaused('doc-hidden', document.hidden);
+      syncCreditsRollExternalPause();
       if (document.hidden) {
         launcherWindowFocused = false;
         hideFileDropOverlay();
@@ -20762,6 +21822,9 @@ async function boot(): Promise<void> {
 
   if (!isTauriRuntime()) {
     syncMenuMusicState();
+    if (urlView === 'credits') {
+      openCreditsRoll();
+    }
     return;
   }
 
@@ -20769,6 +21832,9 @@ async function boot(): Promise<void> {
   await onEngineStarted((runningState) => {
     state.engine.running = runningState;
     state.engine.handoffPhase = 'starting';
+    if (creditsRollController.isOpen()) {
+      closeCreditsRoll();
+    }
     syncEarthBackdropState();
     syncMenuMusicState();
     renderAll();
@@ -20911,6 +21977,13 @@ async function boot(): Promise<void> {
     syncMenuMusicState();
   }
 
+  if (urlView === 'credits') {
+    openCreditsRoll();
+  } else if (creditsRollController.isOpen()) {
+    creditsRollController.refreshLocale();
+    creditsRollController.syncMusicDisplay();
+  }
+
   const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
   if (det) {
     if (!state.engine.veraBin && det.veraBin) state.engine.veraBin = det.veraBin;
@@ -21033,17 +22106,26 @@ export const __test = {
   openOnlineAuthModal,
   openPlayerCard,
   ensureMyProfileLoaded,
+  performSignIn,
   performSignOut,
+  joinAsSpectator,
+  leaveActiveRoom,
   triggerResumeOnlineMatch,
   ensureHostMapProbed,
   toggleRoomJoinQueue,
   toggleQuickMatch,
   togglePlanetView,
+  creditsRollController,
+  openCreditsRoll,
+  closeCreditsRoll,
+  setCreditsUiEnabled,
   stopQuickMatchSearchTimer,
   cleanupQuickMatchObservers,
   renderLiveActivityHud,
   patchQuickMatchLiveDom,
   applyResolvedQuickMatchSetup,
+  resolveRoomRandomPicksBeforeStart,
+  syncGuestMapAndReady,
   startOnlineRoomMatch,
   publishHostOptions,
   syncAchievementsNow,

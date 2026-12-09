@@ -60,7 +60,7 @@ pub(crate) struct IonBlast {
 
 /// The live IonBlastClass vector, in constructor order.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct IonBlasts(Vec<IonBlast>);
+pub struct IonBlasts(Vec<IonBlast>);
 
 /// Dominator ripples between installed worlds. A live world advances them
 /// in Logic (55B64B); the load dialog and shell never visit that pass.

@@ -468,7 +468,7 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn techno_limbo_with_rules(
+    pub fn techno_limbo_with_rules(
         &mut self,
         stable_id: u64,
         rules: &RuleSet,

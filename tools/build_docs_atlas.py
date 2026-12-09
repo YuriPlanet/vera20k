@@ -252,9 +252,13 @@ ANCHOR = re.compile(r'<a\s+[^>]*id="([^"]+)"', re.I)
 FENCE = re.compile(r"^```", re.M)
 LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 HEAD = re.compile(r"^#{1,6}\s+", re.M)
-# A heading that introduces a Residuals section. Both spellings are listed
-# because Chinese canonical pages and translated headings use "残留".
-RESIDUAL_HEADING = re.compile(r"(?i)residual|残留|残渣|遗留")
+# A section that records unfinished scope: residuals, or the synonyms pages
+# use for the same thing ("Not included", "Not covered", "尚未支持", ...).
+RESIDUAL_HEADING = re.compile(
+    r"(?i)residual|not\s+included|not\s+covered|not\s+ported|"
+    r"out\s+of\s+scope|content\s+not\s+in\s+this\s+document|remaining|"
+    r"残留|残渣|遗留|未包含|未覆盖|未移植|未完成|未列入|不在本文|尚未"
+)
 
 
 def strip_front(text: str) -> str:
@@ -375,7 +379,11 @@ def clean_inline(s: str) -> str:
 
 
 def residual_headings(body: str) -> list[str]:
-    """Headings that introduce a Residuals section, without code-fence false hits."""
+    """Section headings that record unfinished or out-of-scope work.
+
+    Titles are deliberately ignored: a draft can say "尚未提交" without
+    listing a residual section.
+    """
     headings = []
     in_fence = False
     for raw in body.splitlines():
@@ -385,7 +393,7 @@ def residual_headings(body: str) -> list[str]:
             continue
         if in_fence:
             continue
-        match = re.match(r"^#{1,6}\s+(.*?)\s*$", line)
+        match = re.match(r"^#{2,6}\s+(.*?)\s*$", line)
         if match:
             title = clean_inline(match.group(1))
             if title and RESIDUAL_HEADING.search(title):

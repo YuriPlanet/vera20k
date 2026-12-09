@@ -89,9 +89,9 @@ const ONE: u64 = 0x3FF0_0000_0000_0000;
 /// Native state byte `+0x50`.
 pub(crate) const STATE_GROUND: i32 = 0;
 pub(crate) const STATE_ASCEND: i32 = 1;
-pub(crate) const STATE_HOLD: i32 = 2;
+pub const STATE_HOLD: i32 = 2;
 pub(crate) const STATE_TRANSLATE: i32 = 3;
-pub(crate) const STATE_DESCEND: i32 = 4;
+pub const STATE_DESCEND: i32 = 4;
 /// State 5, the crash fall (`0x0054CA90`).
 pub(crate) const STATE_CRASH: i32 = 5;
 /// State 6, set by the crash's impact; the jump table at `0x0054B19C` runs no
@@ -142,7 +142,7 @@ impl JumpjetFlightParams {
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn speed(&self) -> i32 {
+    pub const fn speed(&self) -> i32 {
         self.speed
     }
 
@@ -205,7 +205,7 @@ impl JumpjetFlightParams {
     /// `SpeedMultiplier` (`factor`, truncated toward zero), which the speed
     /// cap, the target speeds and the speed fraction then read; 1.0 leaves
     /// them as linked.
-    pub(crate) fn with_speed_factor(mut self, factor: f64) -> Self {
+    pub fn with_speed_factor(mut self, factor: f64) -> Self {
         if factor != 1.0 {
             self.speed = (f64::from(self.speed) * factor) as i32;
         }
@@ -271,7 +271,7 @@ impl JumpjetFlight {
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn facing_mut(&mut self) -> &mut FacingClass {
+    pub fn facing_mut(&mut self) -> &mut FacingClass {
         &mut self.facing
     }
 
@@ -307,7 +307,7 @@ impl JumpjetFlight {
 
     /// A fixture's target height.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_target_height_for_test(&mut self, target_height: i32) {
+    pub fn set_target_height_for_test(&mut self, target_height: i32) {
         self.target_height = target_height;
     }
 

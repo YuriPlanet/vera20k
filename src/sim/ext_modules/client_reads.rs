@@ -223,6 +223,7 @@ impl ClientView<'_> {
             occupancy: &self.runtime.simulation.substrate.occupancy,
             raw_occupation: &self.runtime.simulation.substrate.raw_cell_occupation,
             entities: &self.runtime.simulation.substrate.entities,
+            miners: &self.runtime.simulation.substrate.miners,
             bombs: &self.runtime.simulation.bombs,
             voxel_anims: &self.runtime.simulation.substrate.voxel_anims,
             interner: &self.runtime.simulation.interner,
@@ -852,6 +853,6 @@ const fn module_source(source: Source) -> ModuleSource {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_ext))]
 #[path = "client_reads_tests.rs"]
 mod tests;

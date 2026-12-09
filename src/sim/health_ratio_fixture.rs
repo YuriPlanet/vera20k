@@ -51,7 +51,7 @@ pub struct Row {
     pub output: Output,
 }
 
-pub(crate) fn decode(bits: &str) -> f64 {
+pub fn decode(bits: &str) -> f64 {
     f64::from_bits(u64::from_str_radix(bits, 16).expect("native f64 bits"))
 }
 

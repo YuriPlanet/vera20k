@@ -236,7 +236,7 @@ impl GameOptions {
     /// Full_Init686BA2 clears FogOfWar before Read_SpecialFlags6B8E69..6B8E89
     /// reads the map key. A multiplayer launch installs its option instead
     /// (0x00686BE3..0x00686C0E).
-    pub(super) fn install_campaign_startup(
+    pub fn install_campaign_startup(
         &mut self,
         launch_options: Option<&Self>,
         authored_fog_of_war: Option<bool>,
@@ -262,7 +262,7 @@ impl GameOptions {
     /// only the offline ingress timing and rejects values the dialog cannot
     /// emit rather than fabricating a clamp. VERA additionally admits its
     /// 90-tick preset through this same command owner.
-    pub(crate) fn apply_in_game_speed(&mut self, speed: u8) -> bool {
+    pub fn apply_in_game_speed(&mut self, speed: u8) -> bool {
         if !is_selectable_game_speed(speed) {
             return false;
         }
@@ -361,7 +361,7 @@ impl GameOptions {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use super::{GameOptions, RoomBans};
     use crate::rules::ini_parser::IniFile;

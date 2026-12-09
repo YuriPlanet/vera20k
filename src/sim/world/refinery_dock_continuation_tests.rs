@@ -316,7 +316,7 @@ fn compare(s: &Scene, native: &Value, context: &str) {
         .pending_entry()
         .map(|id| s.name(id))
         .unwrap_or(Value::Null);
-    let storage = e.miner().map_or_else(
+    let storage = s.sim.miner_of(e).map_or_else(
         || json!([0.0, 0.0, 0.0, 0.0]),
         |m| {
             json!([
@@ -353,8 +353,8 @@ fn compare(s: &Scene, native: &Value, context: &str) {
         "stage":[stage.value(),stage.timer().start_frame(),stage.timer().duration(),stage.rate()],
         "stage_changed":stage_raw["changed"],"stage_step":stage_raw["increment"],
         "facing":{"desired":e.body_facing.destination(),"start":e.body_facing.start_word(),"timer_start":e.body_facing.timer_start_frame().map_or(-1,|n|n as i32),"duration":e.body_facing.timer_duration()},
-        "unloading":u8::from(e.miner().is_some_and(|m|m.unload_active())),
-        "harvesting":u8::from(e.miner().is_some_and(|m|m.harvesting())),
+        "unloading":u8::from(s.sim.miner_of(e).is_some_and(|m|m.unload_active())),
+        "harvesting":u8::from(s.sim.miner_of(e).is_some_and(|m|m.harvesting())),
         "storage":storage,"balance":house.economy().credits(),"score":house.economy().score(),
         "scenario_rng":{"disabled":view.disabled,"index_a":view.index_a,"index_b":view.index_b,"state":view.words}
     });
@@ -444,6 +444,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             mission_host_promote(
                 &s.sim.substrate.occupancy,
                 &mut s.sim.substrate.entities,
+            &s.sim.substrate.miners,
                 &s.sim.interner,
                 &s.sim.houses,
                 s.sim.map.resolved_terrain.as_ref(),

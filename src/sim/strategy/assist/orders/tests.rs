@@ -2,6 +2,11 @@ use super::*;
 
 use crate::sim::world::Simulation;
 
+// The garrison ceiling used by the two historical fixture tests below. The
+// production rule since moved to per-building seat counts; these tests keep
+// their own small constant so they still describe a bounded garrison.
+const GARRISON_MAX: usize = 4;
+
 /// A snapshot arena for the steps that do not read the scenario's own
 /// layering: the repository's own `ini/`, so this holds without `RA2_DIR`.
 fn snapshot(seed: u64) -> Option<(Simulation, RuleSet)> {

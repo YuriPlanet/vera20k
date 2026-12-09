@@ -1,0 +1,485 @@
+use super::*;
+
+use crate::rules::ini_parser::IniFile;
+
+use crate::sim::combat::threat_posed::live_threat_posed;
+use crate::sim::intern::test_interner;
+
+/// The scan's ally memo remembers as many owners as it has room for and
+/// answers any further owner by asking again, with the same answer.
+#[test]
+fn ally_memo_asks_again_for_owners_past_its_room() {
+    let mut interner = test_interner();
+    let owners: Vec<_> = (0..=OwnerMemo::OWNERS)
+        .map(|index| interner.intern(&format!("House{index}")))
+        .collect();
+    let mut memo = OwnerMemo::default();
+    let mut asks = 0;
+    for _ in 0..2 {
+        for (index, &owner) in owners.iter().enumerate() {
+            let ally = memo.answer(owner, || {
+                asks += 1;
+                index % 3 == 0
+            });
+            assert_eq!(ally, index % 3 == 0);
+        }
+    }
+    assert_eq!(asks, OwnerMemo::OWNERS + 2);
+}
+
+/// A Hunt's flat walk loads and scores only the objects its id and owner
+/// gates pass ([`flat_walk_admits`]): 300 of the hunter's own conscripts
+/// leave a one-object list, too short to score side by side, and the
+/// enemy tank is still the pick.
+#[test]
+fn a_hunt_walk_scores_only_what_its_owner_gates_pass() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 64);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let rhino = sim
+        .spawn_object("HTNK", "Russians", 18, 16, 64, rules)
+        .expect("rhino");
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 16, 16, 64, rules)
+        .expect("tank");
+    for index in 0..300u16 {
+        sim.spawn_object(
+            "E2",
+            "Russians",
+            20 + index % 30,
+            30 + index / 30,
+            64,
+            rules,
+        )
+        .expect("conscript");
+    }
+    let walks = FLAT_WALKS_SIDE_BY_SIDE.get();
+    let pick = sim
+        .greatest_threat_represented_with_bridge_state(
+            rules,
+            None,
+            rhino,
+            crate::sim::combat::threat_range::ScanMission::Hunt,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id);
+    assert_eq!(pick, Some(tank));
+    assert_eq!(
+        FLAT_WALKS_SIDE_BY_SIDE.get(),
+        walks,
+        "the walk scored the conscripts"
+    );
+}
+
+#[test]
+fn occupied_scan_bound_matches_original_override_slice() {
+    super::super::garrison_oracle_tests::for_each_native_case(
+        |case, scanner, object, entities, rules, interner| {
+            let previous = case["input"]["previous_ring"].as_i64().unwrap() as i32;
+            assert_eq!(
+                i64::from(scan_radius_cells(
+                    scanner,
+                    object,
+                    rules,
+                    ScanRange::Hard(previous * 256),
+                    [0, 0],
+                    entities,
+                    interner,
+                )),
+                case["ring_bound_cells"].as_i64().unwrap(),
+                "{}",
+                case["input"]["name"],
+            );
+        },
+    );
+}
+
+/// Executes the bound selected by the native Greatest_Threat interior
+/// slice, with supplied type/weapon/cargo state. This corpus does not
+/// execute the later cell walk or the occupied-building override.
+#[test]
+fn scan_bound_matches_original_weapon_selection_slice() {
+    use crate::sim::passenger::{PassengerCargo, PassengerRole};
+    use serde_json::Value;
+
+    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/threat_scan_bound.json",
+    ))
+    .unwrap();
+    let rows = corpus["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 65);
+    // The corpus supplies runtime leptons, not authored INI values.
+    // ReadRange treats exactly -1 cell as "retain default"; a half-lepton
+    // lower value avoids that sentinel and still truncates to raw -256.
+    let cells = |leptons: &Value| {
+        let raw = leptons.as_i64().unwrap();
+        if raw == -256 {
+            -256.5 / 256.0
+        } else {
+            raw as f64 / 256.0
+        }
+    };
+    let enabled = |value: &Value| {
+        value
+            .as_bool()
+            .unwrap_or_else(|| value.as_i64().unwrap() != 0)
+    };
+    for row in rows {
+        let input = &row["input"];
+        let name = input["name"].as_str().unwrap();
+        let mut infantry = String::new();
+        let mut vehicles = String::from("0=TRN\n");
+        let mut sections = String::new();
+        let mut expected_weapon_ranges = Vec::new();
+        let mut weapons = |owner: &str, spec: &Value, turreted: bool| {
+            let mut keys = String::new();
+            for (slot, key) in [
+                ("slot0", if turreted { "Weapon1" } else { "Primary" }),
+                ("slot1", if turreted { "Weapon2" } else { "Secondary" }),
+                ("slot2", "Weapon3"),
+                (
+                    "elite_slot0",
+                    if turreted {
+                        "EliteWeapon1"
+                    } else {
+                        "ElitePrimary"
+                    },
+                ),
+                (
+                    "elite_slot1",
+                    if turreted {
+                        "EliteWeapon2"
+                    } else {
+                        "EliteSecondary"
+                    },
+                ),
+                ("elite_slot2", "EliteWeapon3"),
+            ] {
+                // Non-turreted types expose only Primary/Secondary. Their
+                // supplied third native slot is deliberately not consulted.
+                if !turreted && matches!(slot, "slot2" | "elite_slot2") {
+                    continue;
+                }
+                if spec[slot].is_number() {
+                    expected_weapon_ranges.push((
+                        format!("{owner}{slot}"),
+                        spec[slot].as_i64().unwrap() as i32,
+                    ));
+                    keys += &format!("{key}={owner}{slot}\n");
+                    sections += &format!(
+                        "[{owner}{slot}]\nDamage=10\nWarhead=WH\nRange={}\n",
+                        cells(&spec[slot]),
+                    );
+                }
+            }
+            keys
+        };
+        let turret_count = input["turret_count"].as_i64().unwrap();
+        let transport_weapons = weapons("TRN", &input["weapons"], turret_count > 0);
+        let open_topped = enabled(&input["open_topped"]);
+        let mut types = format!(
+            "[TRN]\nStrength=100\nTurretCount={turret_count}\nWeaponCount=3\n\
+             OpenTopped={open_topped}\nIsGattling={}\nUnderwater={}\nOrganic={}\n\
+             SelfHealing={}\nGuardRange={}\nAirRangeBonus={}\n{transport_weapons}",
+            enabled(&input["is_gattling"]),
+            enabled(&input["underwater"]),
+            enabled(&input["organic"]),
+            enabled(&input["self_healing"]),
+            cells(&input["guard_range"]),
+            cells(&input["air_range_bonus"]),
+        );
+        let riders = input["passengers"].as_array().unwrap();
+        for (index, rider) in riders.iter().enumerate() {
+            let kind = format!("P{index}");
+            let turret_count = rider["turret_count"].as_i64().unwrap();
+            let keys = weapons(&kind, rider, turret_count > 0);
+            if rider["class"] == "unit" {
+                vehicles += &format!("{}={kind}\n", index + 1);
+            } else {
+                infantry += &format!("{index}={kind}\n");
+            }
+            types += &format!(
+                "[{kind}]\nStrength=100\nTurretCount={turret_count}\nWeaponCount=3\n{keys}"
+            );
+        }
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[InfantryTypes]\n{infantry}[VehicleTypes]\n{vehicles}{types}{sections}\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )))
+        .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        for (weapon, expected) in expected_weapon_ranges {
+            assert_eq!(
+                rules
+                    .weapon(&weapon)
+                    .unwrap_or_else(|| panic!("{name}: missing supplied weapon {weapon}"))
+                    .range_leptons,
+                expected,
+                "{name}: supplied {weapon} runtime range",
+            );
+        }
+        let object = rules.object("TRN").unwrap();
+        for (field, parsed) in [
+            ("guard_range", object.guard_range),
+            ("air_range_bonus", object.air_range_bonus),
+        ] {
+            assert_eq!(
+                parsed.map_or(0, |range| range.to_bits() >> 8),
+                input[field].as_i64().unwrap() as i32,
+                "{name}: supplied {field} runtime range",
+            );
+        }
+        let configure = |entity: &mut GameEntity, spec: &Value| {
+            entity
+                .veterancy
+                .set_rank_for_test((spec["veterancy"].as_f64().unwrap() * 100.0) as u16);
+            entity.set_gunner_selection_for_test(
+                spec["current_weapon"].as_i64().unwrap() as i32,
+                -1,
+            );
+        };
+        let mut entities = EntityStore::new();
+        let mut cargo = PassengerCargo::new(5, 100.0);
+        for (index, rider) in riders.iter().enumerate().rev() {
+            let id = 10 + index as u64;
+            let category = if rider["class"] == "unit" {
+                EntityCategory::Unit
+            } else {
+                EntityCategory::Infantry
+            };
+            let mut passenger = GameEntity::test_default_of_category(
+                id,
+                &format!("P{index}"),
+                "Test",
+                0,
+                0,
+                category,
+            );
+            configure(&mut passenger, rider);
+            passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(1, open_topped));
+            entities.insert(passenger);
+            cargo.board_forced_chain(&[(id, 1.0)]);
+        }
+        let mut scanner = GameEntity::test_default(1, "TRN", "Test", 0, 0);
+        configure(&mut scanner, input);
+        scanner.set_passenger_role_for_test(PassengerRole::transport(cargo));
+        let interner = test_interner();
+        let ranges = std::array::from_fn(|index| {
+            super::super::combat_weapon::weapon_range(
+                &scanner,
+                object,
+                index as i32,
+                &entities,
+                &rules,
+                &interner,
+            )
+        });
+        let range = match input["threat_range"].as_i64().unwrap() {
+            0 => ScanRange::CanFireAt,
+            leptons => ScanRange::Hard(leptons as i32),
+        };
+        assert_eq!(
+            i64::from(scan_radius_cells(
+                &scanner, object, &rules, range, ranges, &entities, &interner,
+            )),
+            row["ring_bound_cells"].as_i64().unwrap(),
+            "{name}",
+        );
+    }
+}
+
+/// Supplied gunner state through SetGunnerWeapon, then the production
+/// Guard scanner: a slot beyond 0/1 can reach a target their ring bound
+/// would never visit. Candidate acceptance still uses the selected weapon.
+#[test]
+fn guarding_ifv_scans_to_its_selected_gunners_range() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=FV\n1=TARGET\n\
+         [FV]\nStrength=200\nArmor=light\nTurretCount=4\nWeaponCount=3\n\
+         Weapon1=SHORT\nWeapon2=MEDIUM\nWeapon3=LONG\n\
+         [TARGET]\nStrength=200\nArmor=heavy\nPrimary=SHORT\nThreatPosed=10\n\
+         [WeaponTypes]\n0=SHORT\n1=MEDIUM\n2=LONG\n\
+         [SHORT]\nRange=4\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [MEDIUM]\nRange=6\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [LONG]\nRange=12\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [SHOT]\nInviso=yes\nAG=yes\nAA=no\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let object = rules.object("FV").unwrap();
+    assert!(object.guard_range.is_none());
+    for (slot, distance, expected) in [(2, 9, true), (0, 9, false), (2, 13, false)] {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let ifv = sim
+            .spawn_object("FV", "Americans", 10, 16, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("TARGET", "Russians", 10 + distance, 16, 0, &rules)
+            .unwrap();
+        // The player has seen the enemy: the campaign scan gate needs +0x41B.
+        crate::sim::arena_fixture::discover(&mut sim, target);
+        sim.substrate
+            .entities
+            .get_mut(ifv)
+            .unwrap()
+            .set_gunner_weapon(slot, object, rules.ares());
+        let pick = crate::sim::world::greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.bombs,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            ifv,
+            super::super::ScanMission::Guard,
+            None,
+        )
+        .and_then(super::super::TargetKind::object_id);
+        assert_eq!(
+            pick,
+            expected.then_some(target),
+            "gunner slot {slot}, target {distance} cells away",
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(ifv)
+                .unwrap()
+                .current_weapon_number(),
+            slot,
+            "the scan only reads gunner selection",
+        );
+    }
+}
+
+#[test]
+fn air_prepass_mask_uses_resolved_ifv_slot_elite_fallback_and_gattling_pair() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=FV\n1=GATT\n\
+         [FV]\nTurretCount=4\nWeaponCount=3\nWeapon1=GROUND\nWeapon2=AIR\nWeapon3=GROUND\nEliteWeapon3=AIR\n\
+         [GATT]\nTurretCount=1\nIsGattling=yes\nWeaponCount=3\nWeapon1=GROUND\nWeapon2=AIR\nWeapon3=GROUND\n\
+         [WeaponTypes]\n0=GROUND\n1=AIR\n[GROUND]\nProjectile=AG\n[AIR]\nProjectile=AA\n\
+         [AG]\nAG=yes\nAA=no\n[AA]\nAG=yes\nAA=yes\n"
+    )).unwrap();
+    for (kind, slot, veterancy, expected) in [
+        ("FV", 0, 0, false),
+        ("FV", 1, 0, true),
+        ("FV", 2, 0, false),
+        ("FV", 2, 200, true),
+        ("FV", 0, 200, false),
+        ("GATT", 2, 0, true),
+    ] {
+        let obj = rules.object(kind).unwrap();
+        let mut entity = GameEntity::test_default(1, kind, "Americans", 5, 5);
+        entity.veterancy.set_rank_for_test(veterancy);
+        entity.set_gunner_selection_for_test(slot, -1);
+        let entities = EntityStore::new();
+        let interner = test_interner();
+        assert_eq!(
+            passive_scan_class_bits(&rules, obj, attacker_facts(&entity, obj), |index| {
+                get_weapon(&entity, obj, index, &entities, &rules, &interner)
+            }) & 4
+                != 0,
+            expected,
+            "{kind} slot{slot} veterancy{veterancy}"
+        );
+    }
+}
+
+/// Original708B40 reads the installed tank's type threat when the
+/// building is empty. Building+2E4 is the reciprocal tank-bunker link.
+/// Executed branches: spatial_oracle/base_defense_response.json.
+#[test]
+fn native_base_response_threat_uses_the_empty_bunkers_installed_tank() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BUNKER\n[VehicleTypes]\n0=TANK\n\
+         [BUNKER]\nStrength=100\nThreatPosed=31\n\
+         [TANK]\nStrength=100\nThreatPosed=7\n",
+    ))
+    .unwrap();
+    let mut building = GameEntity::test_default_of_category(
+        1,
+        "BUNKER",
+        "Owner",
+        5,
+        5,
+        EntityCategory::Structure,
+    );
+    building.bunker.set_bunker_occupant_for_test(Some(2));
+    let tank = GameEntity::test_default(2, "TANK", "Owner", 5, 5);
+    let mut entities = EntityStore::new();
+    entities.insert(building);
+    entities.insert(tank);
+    assert_eq!(
+        live_threat_posed(
+            entities.get(1).unwrap(),
+            rules.object("BUNKER"),
+            &entities,
+            &rules,
+            &test_interner(),
+        ),
+        7,
+    );
+}
+
+#[test]
+fn vhp_scan_matches_original_integer_slices() {
+    let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/vhp_scan.json",
+    ))
+    .unwrap();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 498);
+    for row in rows {
+        let mode = match row["mode"].as_i64().unwrap() {
+            0 => VhpScan::None,
+            1 => VhpScan::Normal,
+            2 => VhpScan::Strong,
+            _ => unreachable!(),
+        };
+        let integer = |key: &str| row[key].as_i64().unwrap() as i32;
+        let optional = |key: &str| row[key].as_i64().map(|value| value as i32);
+        if let Some(bits) = row["float_score_bits"].as_str() {
+            let native = crate::util::native_x87::NativeF64Bits::from_bits(
+                u64::from_str_radix(bits, 16).unwrap(),
+            );
+            let score = ScoreX87::load_f64(native);
+            assert_eq!(truncate_score(score), integer("score"), "{row}");
+        }
+        let rejected = rejects_vhp_candidate(mode, integer("estimated"));
+        assert_eq!(rejected, row["early_rejected"].as_bool().unwrap(), "{row}");
+        let score = adjust_vhp_score(
+            mode,
+            integer("estimated"),
+            integer("strength"),
+            integer("score"),
+        );
+        assert_eq!(score, integer("adjusted"), "{row}");
+        assert_eq!(finish_score(score), optional("score_accepted"), "{row}");
+        assert_eq!(
+            if rejected { None } else { finish_score(score) },
+            optional("combined"),
+            "{row}"
+        );
+    }
+}

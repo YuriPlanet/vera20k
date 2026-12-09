@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08",
+  "generated": "2026-12-09",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -529,8 +529,8 @@
     },
     "de/phobos-center-pause-menu.md": {
       "source": "en/phobos-center-pause-menu.md",
-      "sourceHash": "7b7ae30ab1b75084ecc4f79b3f592cc92b72c61fdf210b698e4b82eab0431d68",
-      "translationHash": "ae8a3530637d4934a06621010e6ef5ae63188c0e8efd60a9a00822743ae840cf"
+      "sourceHash": "d8db796783e400894ca08eca7e789e04d739de8c90412efd336b8f4e9fff2537",
+      "translationHash": "9a78c2eed0453f7f6f6b4f5a7f2f43eb7460ebf4b647a109c50f7c37a7c5fce1"
     },
     "de/phobos-critical-hit.md": {
       "source": "en/phobos-critical-hit.md",
@@ -1239,8 +1239,8 @@
     },
     "zh-CN/index.md": {
       "source": "en/index.md",
-      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
-      "translationHash": "87f5929e1d50dc7d9e51335bec87994630f6e41fffcb1c333ae2d534c2fe4316"
+      "sourceHash": "cea3edb6ba58be937379739fcba0df488c678c907d7b5b9eeb36fb5c91e80f8d",
+      "translationHash": "2ca54759cd6c7f7342b0b8de1f2d0bb74616a915e74f4ee8cd477ac289f8a61b"
     },
     "zh-CN/ini-commander-personalities.md": {
       "source": "en/ini-commander-personalities.md",
@@ -1399,8 +1399,8 @@
     },
     "zh-CN/phobos-center-pause-menu.md": {
       "source": "en/phobos-center-pause-menu.md",
-      "sourceHash": "7b7ae30ab1b75084ecc4f79b3f592cc92b72c61fdf210b698e4b82eab0431d68",
-      "translationHash": "fdc32f1601c144f616df818d63ee76f2ca37a256111c2bb1f466b16c5afdc3e9"
+      "sourceHash": "d8db796783e400894ca08eca7e789e04d739de8c90412efd336b8f4e9fff2537",
+      "translationHash": "9f77ddc3251ff28578af7de6382126de5621a24ad890196f36b18444ff4a6c43"
     },
     "zh-CN/phobos-critical-hit.md": {
       "source": "en/phobos-critical-hit.md",
@@ -1534,8 +1534,8 @@
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
-      "sourceHash": "2e08195bacc31e58b0495693366eff713af53c61fa7916215e902d38e9322e22",
-      "translationHash": "63b085fb0af836bcb514a3e600822a1bc33554614f58fab9148c9403ad7786a5"
+      "sourceHash": "ad4781d646ddaf7a5e361f648c4ec6a6ad1ee57fa30e18f0e58b9cb979207060",
+      "translationHash": "f8190e00f0d9a030f39f27a8bb43b11f976f584197be5211e2867cbe411f3074"
     },
     "zh-CN/primary-rotation.md": {
       "source": "en/primary-rotation.md",

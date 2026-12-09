@@ -10,7 +10,7 @@ use crate::sim::timer::CdTimer;
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
 )]
-pub(crate) enum DoorPhase {
+pub enum DoorPhase {
     #[default]
     ClosedStable,
     Opening,
@@ -23,7 +23,7 @@ pub(crate) enum DoorPhase {
 /// presentation progress and the timer's unused auxiliary word remain outside
 /// this gameplay owner. Constructor4A50F0 initializes neither of those words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DoorClass {
+pub struct DoorClass {
     timer: CdTimer,
     total_ticks: i32,
     phase: DoorPhase,
@@ -36,7 +36,8 @@ impl Default for DoorClass {
 }
 
 impl DoorClass {
-    pub(crate) const fn at_frame(frame: u32) -> Self {
+    #[inline]
+    pub const fn at_frame(frame: u32) -> Self {
         Self {
             timer: CdTimer::started(frame as i32, 0),
             total_ticks: 0,
@@ -44,12 +45,14 @@ impl DoorClass {
         }
     }
 
-    pub(crate) const fn phase(self) -> DoorPhase {
+    #[inline]
+    pub const fn phase(self) -> DoorPhase {
         self.phase
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn timer_fields(self) -> (i32, i32, i32) {
+    #[inline]
+    pub const fn timer_fields(self) -> (i32, i32, i32) {
         (
             self.timer.start_frame(),
             self.timer.duration(),
@@ -60,13 +63,15 @@ impl DoorClass {
     ///4A51F0/4A5240 always arm a transition, including zero duration. A
     /// request for the already stable direction is the sole no-op. Due and
     /// stable are separate: TechnoAI6FA5BE..D6 calls Finish at its own slot.
-    pub(crate) fn open(&mut self, ticks: u32, frame: u32) {
+    #[inline]
+    pub fn open(&mut self, ticks: u32, frame: u32) {
         if self.phase != DoorPhase::OpenStable {
             self.start(ticks, frame, DoorPhase::Opening);
         }
     }
 
-    pub(crate) fn close(&mut self, ticks: u32, frame: u32) {
+    #[inline]
+    pub fn close(&mut self, ticks: u32, frame: u32) {
         if self.phase != DoorPhase::ClosedStable {
             self.start(ticks, frame, DoorPhase::Closing);
         }
@@ -81,7 +86,8 @@ impl DoorClass {
     ///4A5290 retains the original anchor, replaces the duration with total
     /// minus the live remainder, and flips the direction. It does not finish
     /// a now-due transition itself.
-    pub(crate) fn reverse(&mut self, frame: u32) {
+    #[inline]
+    pub fn reverse(&mut self, frame: u32) {
         let phase = match self.phase {
             DoorPhase::Opening => DoorPhase::Closing,
             DoorPhase::Closing => DoorPhase::Opening,
@@ -98,7 +104,8 @@ impl DoorClass {
     /// `(total - remaining) / total` from the live timer and the total its
     /// Open or Close armed (a Reverse keeps the total), or 1.0 for a stable
     /// door or a zero total. Presentation only.
-    pub(crate) fn draw_progress(self, frame: u32) -> f64 {
+    #[inline]
+    pub fn draw_progress(self, frame: u32) -> f64 {
         if !matches!(self.phase, DoorPhase::Opening | DoorPhase::Closing) || self.total_ticks == 0 {
             return 1.0;
         }
@@ -110,20 +117,23 @@ impl DoorClass {
 
     /// Whether the door stands open or closed, so [`Self::advances`] is false
     /// at every frame.
-    pub(crate) fn rests(&self) -> bool {
+    #[inline]
+    pub fn rests(&self) -> bool {
         !matches!(self.phase, DoorPhase::Opening | DoorPhase::Closing)
     }
 
     /// Whether [`Self::advance`] finishes a transition at `frame`: an opening
     /// or closing door whose timer ran out. A stable door keeps its phase.
-    pub(crate) fn advances(&self, frame: u32) -> bool {
+    #[inline]
+    pub fn advances(&self, frame: u32) -> bool {
         matches!(self.phase, DoorPhase::Opening | DoorPhase::Closing)
             && self.timer.expired(frame as i32)
     }
 
     ///4A5150 followed by4A5360. Finish changes only the active byte;
     /// duration, total and anchor survive stable state and snapshot restore.
-    pub(crate) fn advance(&mut self, frame: u32) {
+    #[inline]
+    pub fn advance(&mut self, frame: u32) {
         if self.advances(frame) {
             self.phase = match self.phase {
                 DoorPhase::Opening => DoorPhase::OpenStable,

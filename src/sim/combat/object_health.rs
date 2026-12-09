@@ -35,7 +35,7 @@ impl Health {
     /// completed repair (an engineer's, the repair step's or the depot's), a
     /// spawn reload and a slave heal store the type's Strength; map
     /// admission, conversion and crew survival store their computed value.
-    pub(crate) fn set(&mut self, value: i32) {
+    pub fn set(&mut self, value: i32) {
         self.current = value;
     }
 
@@ -56,8 +56,9 @@ impl Health {
     /// ObjectClass::GetHealthRatio (gamemd.exe 0x005F5C60..0x005F5C7F).
     /// Signed loads and PC53/chop division; zero Strength keeps the native
     /// masked infinity/NaN result for the caller's actual comparison/conversion.
+    #[inline]
     pub fn ratio(self, strength: i32) -> crate::util::native_x87::MaskedX87Value {
-        X87::div(X87::load_i32(self.current), X87::load_i32(strength))
+        crate::sim::sim_geo::health_ratio(self.current, strength)
     }
 
     /// ObjectClass::SetHealthFraction5F5C80..5F5CC5, called by installed

@@ -1637,7 +1637,7 @@ impl LightningStorm {
         }
     }
 
-    pub(crate) fn globals_for_test(
+    pub fn globals_for_test(
         &self,
     ) -> (bool, bool, i32, i32, i32, (i16, i16), Option<InternedId>) {
         (

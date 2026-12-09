@@ -295,11 +295,11 @@ impl HouseAiProduction {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn mode(&self) -> i32 {
+    pub const fn mode(&self) -> i32 {
         self.mode
     }
 
-    pub(crate) const fn building_choice(&self) -> i32 {
+    pub const fn building_choice(&self) -> i32 {
         self.building_choice
     }
 
@@ -311,15 +311,16 @@ impl HouseAiProduction {
 
     /// `BuildingClass::Factory_AI`'s refused naval building (`0x00450220`).
     /// Whether the house still chooses naval buildings.
-    pub(crate) const fn naval_allowed(&self) -> bool {
+    pub const fn naval_allowed(&self) -> bool {
         self.naval_allowed
     }
 
-    pub(crate) fn forbid_naval(&mut self) {
+    #[doc(hidden)]
+    pub fn forbid_naval(&mut self) {
         self.naval_allowed = false;
     }
 
-    pub(crate) fn allow_naval(&mut self) {
+    pub fn allow_naval(&mut self) {
         self.naval_allowed = true;
     }
 
@@ -330,7 +331,8 @@ impl HouseAiProduction {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
+    #[doc(hidden)]
+    pub fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
         self.mode = mode;
         self.building_choice = building_choice;
         self.naval_allowed = naval_allowed;
@@ -468,7 +470,7 @@ pub(crate) fn update_production_choices(
         &*houses,
         ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
     ) {
         return;
     }
@@ -2351,7 +2353,7 @@ pub(crate) fn node_satisfied(
 /// `BaseClass @ 0x0042E820`: the house's building of the node's type whose
 /// top-left cell is the node's cell. The `PowersUpBuilding=` arm is dormant
 /// (module residual).
-pub(crate) fn node_building(
+pub fn node_building(
     substrate: &ObjectSubstrate,
     owner: InternedId,
     node: &BasePlanNode,

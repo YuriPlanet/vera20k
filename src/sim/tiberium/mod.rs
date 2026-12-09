@@ -5,7 +5,7 @@
 //! tiberium type and its raw 0..=11 density byte; there is no second store.
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) mod test_support;
+pub mod test_support;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use test_support::TestPlacementContext as PlaceTiberiumContext;
 
@@ -142,7 +142,7 @@ pub struct TiberiumPlacementObjectContext<'a> {
 }
 
 impl<'a> TiberiumPlacementObjectContext<'a> {
-    pub(crate) fn new(
+    pub fn new(
         entities: &'a EntityStore,
         occupancy: &'a OccupancyGrid,
         raw_occupation: &'a RawCellOccupationGrid,
@@ -161,7 +161,7 @@ impl<'a> TiberiumPlacementObjectContext<'a> {
     }
 
     /// The ground object-list view of this context.
-    pub(crate) fn object_view(&self) -> NativeCellObjectView<'a> {
+    pub fn object_view(&self) -> NativeCellObjectView<'a> {
         NativeCellObjectView::new(self.occupancy, self.terrain_object_cells)
     }
 }
@@ -195,7 +195,7 @@ impl<'a> NativeCellObjectView<'a> {
 
     /// `CellClass+0xE4 FirstObject != 0`: a terrain object or any member of
     /// the cell's ground object list (the bridge list is `AltObject`).
-    pub(crate) fn ground_object_present(&self, cell: (u16, u16)) -> bool {
+    pub fn ground_object_present(&self, cell: (u16, u16)) -> bool {
         self.terrain_object_cells.contains_key(&cell)
             || self.occupancy.count_on_layer(
                 cell.0,
@@ -205,7 +205,7 @@ impl<'a> NativeCellObjectView<'a> {
     }
 
     /// Every cell whose ground object list is non-empty.
-    pub(crate) fn occupied_ground_cells(&self) -> impl Iterator<Item = (u16, u16)> + 'a {
+    pub fn occupied_ground_cells(&self) -> impl Iterator<Item = (u16, u16)> + 'a {
         self.terrain_object_cells.keys().copied().chain(
             self.occupancy
                 .occupied_cells_on_layer(crate::sim::movement::locomotor::MovementLayer::Ground),
@@ -238,7 +238,7 @@ impl<'a> NewTiberiumAdmission<'a> {
     }
 }
 
-pub(crate) fn resolved_cell_accepts_tiberium(cell: &ResolvedTerrainCell) -> bool {
+pub fn resolved_cell_accepts_tiberium(cell: &ResolvedTerrainCell) -> bool {
     !cell.outside_playfield
         && cell.allows_tiberium
         && cell.slope_type == 0
@@ -290,7 +290,7 @@ pub(crate) fn live_cell_rejects_tiberium(
 /// Cell's coordinate. A valid loaded map allocates every admitted diamond
 /// cell, so a dummy cannot become a new resource target. Original edge
 /// refusal controls: tools/spatial_oracle/ore_queue.md.
-pub(crate) fn admit_new_tiberium_target(
+pub fn admit_new_tiberium_target(
     overlay_grid: &OverlayGrid,
     source_object_cells: &std::collections::BTreeSet<(u16, u16)>,
     admission: NewTiberiumAdmission<'_>,

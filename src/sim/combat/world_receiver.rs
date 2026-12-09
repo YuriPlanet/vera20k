@@ -29,6 +29,7 @@ mod web_burst;
 
 #[path = "receiver_radiation.rs"]
 mod receiver_radiation;
+pub(crate) use receiver_radiation::foot_radiation_globally_possible;
 
 #[path = "receiver_death.rs"]
 mod receiver_death;
@@ -118,7 +119,7 @@ use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use receiver_fixture_gates::append_fixture_tiberium;
 use receiver_fixture_gates::receiver_tick;
 pub(super) use receiver_fixture_gates::{
@@ -136,7 +137,8 @@ impl Simulation {
     /// would widen `commit_entity`'s frame, which the 2 MB Tag chain test
     /// bounds in unoptimized builds.
     #[inline(never)]
-    pub(crate) fn respond_to_base_attack(
+    #[doc(hidden)]
+    pub fn respond_to_base_attack(
         &mut self,
         rules: &RuleSet,
         site: BaseDefenseResponseCallSite,
@@ -202,9 +204,9 @@ fn respond_to_base_attack(
     victim_id: u64,
     attacker_id: u64,
 ) {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let _ = receiver_fixture;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = receiver_fixture.as_mut() {
         let victim = entities
             .get(victim_id)
@@ -227,7 +229,8 @@ fn respond_to_base_attack(
         playfield_bounds,
         playfield_size_height,
         occupancy,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         bombs,
         call_follow_ups,
         voxel_anims,
@@ -383,7 +386,7 @@ pub(crate) fn collect_area(
                 world.map.bridge_state.as_ref(),
                 playfield_bounds,
             );
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let mut deferred_prelude = world.receiver_fixture.as_mut().map(|fixture| {
                 super::receiver_fixture::DeferredCellPrelude {
                     amount: (!world.session.no_damage())
@@ -392,12 +395,12 @@ pub(crate) fn collect_area(
                     deferred: &mut fixture.deferred_tiberium,
                 }
             });
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let prelude: &mut dyn combat_aoe::AoECellPrelude = match deferred_prelude.as_mut() {
                 Some(deferred) => deferred,
                 None => &mut prelude,
             };
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let prelude: &mut dyn combat_aoe::AoECellPrelude = &mut prelude;
             let mut context = combat_aoe::AoELayerContext {
                 occupancy: Some(&world.substrate.occupancy),
@@ -472,7 +475,7 @@ pub(crate) fn collect_area(
 /// house and the warhead's id.
 /// `affects_tiberium` gates only the per-cell Reduce_Tiberium call at
 /// `0x00489648..0x00489665` (original gamemd.exe); all other area effects remain active.
-pub(crate) fn apply_area_damage(
+pub fn apply_area_damage(
     world: &mut Simulation,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -510,8 +513,8 @@ pub(crate) fn apply_area_damage(
 /// What one [`apply_area_damage`] or [`apply_area_damage_in_run`] changed
 /// besides its receivers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct AreaDamageApply {
-    pub(crate) bridge_state_changed: bool,
+pub struct AreaDamageApply {
+    pub bridge_state_changed: bool,
     /// Phobos `WarheadTypeExt::Crit_Active`: a damage-animation selection that
     /// follows the area damage reads it for the `Crit.AnimList` swap.
     pub(crate) crit_active: bool,
@@ -590,7 +593,7 @@ pub(crate) fn apply_area_damage_in_run(
         run.effects(),
     );
     let mut effects = DeathEffects::default();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     append_fixture_tiberium(
         &mut world.receiver_fixture,
         &mut effects.tiberium_reduction_requests,
@@ -807,7 +810,7 @@ pub(super) fn commit_smudges(
 }
 
 #[derive(Default)]
-pub(crate) struct ReceiverRun<'a> {
+pub struct ReceiverRun<'a> {
     pub(crate) handled_deaths: Vec<u64>,
     pub(super) finalizing_terrain: BTreeSet<u64>,
     pub(crate) navigation_changed_cells: Vec<(u16, u16)>,
@@ -842,7 +845,7 @@ impl<'a> ReceiverRun<'a> {
 }
 
 /// For tests: [`commit_area_with_dispatch`]'s death effects.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn commit_area(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -1216,7 +1219,7 @@ pub(crate) fn commit_terrain(
     (effects, caller_damage.read(&world.voxel_type_damage, rules))
 }
 
-pub(crate) fn commit_entities(
+pub fn commit_entities(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     damage_events: &[EntityDamageEvent],
@@ -1550,7 +1553,7 @@ fn commit_entity(
         // before gamemd's receiver body and replaces `args->Damage` with the
         // surviving damage. The stage owns the mutation here, before the
         // otherwise-immutable resolver is entered.
-        let shield_receipt = {
+        let mut shield_receipt = {
             let warhead = world.interner.warhead_type(event.warhead_ref, rules);
             let target = world.substrate.entities.get(target_id);
             match (target, warhead) {
@@ -1565,12 +1568,36 @@ fn commit_entity(
                         target.phobos_armor_multiplier(),
                     );
                     let input = event.damage;
+                    let scope_depth = world.object_placement_scope_depth();
+                    let mut shield_world = crate::sim::shield::ShieldWorld {
+                        object_placement_scope_depth: scope_depth,
+                        substrate: &mut world.substrate,
+                        interner: &mut world.interner,
+                        terrain_objects: &mut world.terrain_objects,
+                        ore_growth_config: &world.ore_growth_config,
+                        ore_growth_state: &mut world.ore_growth_state,
+                        houses: &world.houses,
+                        house_alliances: &world.house_alliances,
+                        session: &world.session,
+                        rng: &mut world.scenario_rng,
+                        native_unique_ids: &mut world.native_unique_ids,
+                        lifecycle_test_events: &mut world.lifecycle_test_events,
+                        sounds: &mut world.sound_events,
+                        projectiles: &mut world.projectiles,
+                        waves: &mut world.waves,
+                        resolved_terrain: &mut world.map.resolved_terrain,
+                        shared_cell_dummy: &world.map.shared_cell_dummy,
+                        overlay_grid: &mut world.map.overlay_grid,
+                        smudge_grid_slot: &mut world.map.smudge_grid,
+                        dirty_cells: &mut world.dirty_cells,
+                        alpha_shapes: &mut world.alpha_shapes,
+                        fog: &mut world.fog,
+                        expiry_listeners: &mut world.expiry_listeners,
+                        power_states: &world.power_states,
+                    };
                     crate::sim::shield::pre_receive_damage(
-                        &mut world.substrate.entities,
-                        &world.interner,
-                        &world.session,
-                        &world.house_alliances,
-                        &world.houses,
+                        &mut shield_world,
+                        &mut world.combat_light_requests,
                         rules,
                         event,
                         input,
@@ -1604,6 +1631,29 @@ fn commit_entity(
                 current_tick,
                 sound_enabled,
             );
+        }
+
+        if shield_receipt
+            .as_ref()
+            .is_some_and(|receipt| !receipt.break_shots.is_empty())
+        {
+            // `BreakShield`'s `TechnoExt::FireWeaponAtSelf`
+            // (`ShieldClass.cpp:858..859` -> `WeaponTypeExt::DetonateAt`):
+            // the break weapon detonates on the shield owner inside the
+            // receive stage, before the native receiver body. Commit through
+            // this run; a break weapon that hits its own carrier re-enters
+            // the shield stage on the already-broken state.
+            let shots = std::mem::take(
+                &mut shield_receipt
+                    .as_mut()
+                    .expect("the outer test holds a receipt")
+                    .break_shots,
+            );
+            let detonations =
+                crate::sim::shield::shield_break_detonations(&mut world.interner, shots, rules);
+            let commit = commit_projectiles(world, run, &detonations, rules, overlay_registry);
+            death.append(commit.effects);
+            under_attack_events.extend(commit.under_attack_events);
         }
 
         let ares_initially_positive = shield_receipt
@@ -3982,7 +4032,7 @@ fn emit_detonation_receivers<'r>(
                 ),
                 run.effects(),
             );
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             append_fixture_tiberium(
                 &mut world.receiver_fixture,
                 &mut out.effects.tiberium_reduction_requests,

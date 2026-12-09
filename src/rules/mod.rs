@@ -146,7 +146,6 @@ mod phobos_prone_speed_tests;
 pub mod phobos_airburst;
 #[cfg(feature = "phobos")]
 pub mod phobos_fly_wobble;
-#[cfg(feature = "phobos")]
 pub mod phobos_pause_menu;
 #[cfg(feature = "phobos")]
 pub mod phobos_placement_preview;
@@ -155,7 +154,6 @@ pub mod phobos_crit;
 pub mod phobos_power_plant_enhancer;
 #[cfg(feature = "phobos")]
 pub mod phobos_selection_flash;
-#[cfg(feature = "phobos")]
 pub mod phobos_sw_sidebar;
 #[cfg(feature = "phobos")]
 pub mod phobos_warhead_anim;
@@ -215,6 +213,7 @@ pub mod compatibility;
 pub mod animation_sequence;
 pub mod art_data;
 pub mod art_problems;
+pub mod asset_binding;
 pub mod bridge_warheads;
 pub mod building_extra_power;
 /// What a unit type can do, derived from its own rules keys.

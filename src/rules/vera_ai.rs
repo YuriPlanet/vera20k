@@ -249,6 +249,10 @@ pub struct BrainTuning {
     /// infiltration, C4 sabotage, synced airstrikes, and defense-routed
     /// harvester hunts.
     pub multi_tactics: bool,
+    /// Virtual Ore Purifiers added to the Brutal commander's ore and gems
+    /// deposits (each adds `PurifierBonus=`), stacking with real Ore
+    /// Purifiers; `0` means no virtual purifiers.
+    pub virtual_purifiers: i32,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -320,6 +324,7 @@ impl Default for BrainTuning {
             smart_macro: true,
             expand_bases: true,
             multi_tactics: false,
+            virtual_purifiers: 0,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -393,6 +398,7 @@ impl BrainTuning {
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
+            virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -683,5 +689,41 @@ mod tests {
         assert_ne!(vera(&rules), vec![1, 2, 3]);
         rules.set_ra2_for_test(true);
         assert_eq!(vera(&rules), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn virtual_purifiers_defaults_to_zero_built_in_is_one_and_clamps_invalid() {
+        assert_eq!(BrainTuning::default().virtual_purifiers, 0);
+        assert_eq!(VeraAiRules::built_in().brain_tuning().virtual_purifiers, 1);
+        assert_eq!(
+            VeraAiRules::from_text("[VeraAIBrain]\n")
+                .brain_tuning()
+                .virtual_purifiers,
+            0
+        );
+        assert_eq!(
+            VeraAiRules::from_text("[VeraAIBrain]\nVirtualPurifiers=0\n")
+                .brain_tuning()
+                .virtual_purifiers,
+            0
+        );
+        assert_eq!(
+            VeraAiRules::from_text("[VeraAIBrain]\nVirtualPurifiers=-3\n")
+                .brain_tuning()
+                .virtual_purifiers,
+            0
+        );
+        assert_eq!(
+            VeraAiRules::from_text("[VeraAIBrain]\nVirtualPurifiers=invalid\n")
+                .brain_tuning()
+                .virtual_purifiers,
+            0
+        );
+        assert_eq!(
+            VeraAiRules::from_text("[VeraAIBrain]\nVirtualPurifiers=2\n")
+                .brain_tuning()
+                .virtual_purifiers,
+            2
+        );
     }
 }

@@ -674,7 +674,7 @@ pub(super) fn find_idle_silo(
 /// type's non-null `SW.Warhead` else the payload's warhead, and its
 /// nonnegative `SW.Damage` else the payload's damage. `None` without a
 /// payload.
-pub(crate) fn ares_payload_hit<'r>(
+pub fn ares_payload_hit<'r>(
     rules: &'r RuleSet,
     sw: &SuperWeaponType,
 ) -> Option<(

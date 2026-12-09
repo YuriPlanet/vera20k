@@ -1112,6 +1112,7 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 231..234 | 0.3.0: 7.2 modifiable, 7.5 houses, 7.7 types | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
 | 235..238 | 0.4.0: 7.10 client nodes | 235 `ArtFrame`, 236 `ArtFrames`, 237 `ArtSpeed`, 238 `ArtLoop` |
 | 239 | 0.4.3: 7.1 objects | 239 `OnMap` |
+| 240 | 0.5.0: 7.8 global references (RFC 6j) | 240 `SeatHouse` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1385,9 +1386,12 @@ Global rules reference (kind 4) for scenario and global state.
 | `IonStormActive` | bool | R | all | v1 |
 | `GameSpeed` | int | R | all | v1 |
 | `AutomationAllowed` | bool | R | all | v1 |
+| `SeatHouse` | house reference | R | sim | v1 |
 | Numeric global keys | See 7.7 | R | all | later |
 
 `GameSpeed` uses the game speed levels of the game options. Read-only in version 1.
+
+`SeatHouse` (0.5.0): for a bot module, the house of the seat it plays ([RFC 6j](0001-wasm-extension-modules.md#6j-bot-seats)), also after that house is defeated. Mod and map modules read 0.
 
 ### 7.9 Triggers, tags, teams and superweapons
 

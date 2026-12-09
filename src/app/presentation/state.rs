@@ -231,7 +231,6 @@ pub(crate) struct MatchPresentationState {
     pub(crate) show_flash_on_selecting: bool,
     /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground` (default no),
     /// applied to the active-game shell's background rectangle.
-    #[cfg(feature = "phobos")]
     pub(crate) center_pause_menu_background: bool,
     /// Phobos `[Phobos] ShowPowerPlantEnhancerRange` (source default false):
     /// the client half of the placement-time enhancer ring switch.
@@ -244,10 +243,8 @@ pub(crate) struct MatchPresentationState {
         std::cell::RefCell<super::placement_preview::PlacementPreviewArt>,
     /// Phobos left superweapon sidebar: `uimd.ini` settings, toggle state,
     /// filtered order and computed geometry.
-    #[cfg(feature = "phobos")]
     pub(crate) sw_sidebar: super::sw_sidebar::SwSidebarState,
     /// Loaded `[SIDE] SuperWeaponSidebar.*PCX` atlas for the current match.
-    #[cfg(feature = "phobos")]
     pub(crate) sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
     /// PBEACON/RDRBEACN in each beacon row's House Convert, loaded with the
     /// world (`Init_BeaconArt 0x004309D0`).
