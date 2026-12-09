@@ -767,8 +767,6 @@ pub(super) fn commit_smudges(
     }
 }
 
-mod area_detonation;
-
 #[derive(Default)]
 pub struct ReceiverRun<'a> {
     pub(crate) handled_deaths: Vec<u64>,

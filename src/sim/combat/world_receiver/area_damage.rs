@@ -26,7 +26,11 @@ pub fn apply_area_damage(
     origin: (u64, Option<InternedId>, InternedId),
     effects: &mut FrameEffects<'_>,
 ) -> AreaDamageApply {
-    super::area_detonation::before_damage(world, rules, impact, warhead, origin.1);
+    // Ares `WarheadTypeExt::Detonate` runs this boundary before
+    // `MapClass::DamageArea`, so a warhead's own `AttachEffect` - an armour
+    // multiplier included - reaches the target for that same strike.
+    world.ares_apply_ripples([impact.x, impact.y, impact.z], warhead);
+    world.apply_ares_attach_effect_detonation(impact, origin.1, warhead, rules);
     let mut run = ReceiverRun::default().with_effects(effects);
     let mut pings = Vec::new();
     let (mut death, crit_active, area_result) = apply_area_damage_in_run(
@@ -42,17 +46,20 @@ pub fn apply_area_damage(
         None,
         &mut pings,
     );
-    super::area_detonation::after_damage(
-        world,
+    // The curtain grant and EMP follow the receivers: neither changes the
+    // damage this strike deals. Ares' curtain branch would deal it again, so
+    // the grant passes zero and a curtain warhead bites once.
+    world.apply_ares_iron_curtain_detonation(
         &mut run,
+        impact,
+        origin.1,
+        warhead,
+        0,
         rules,
         overlay_registry,
-        impact,
-        warhead,
-        origin.0,
-        origin.1,
         &mut death,
     );
+    world.apply_ares_emp_detonation(impact, Some(origin.0), warhead, rules, run.effects());
     let navigation = run.finish();
     let receipt = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
     AreaDamageApply {
