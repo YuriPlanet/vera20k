@@ -867,43 +867,36 @@ impl ObjectType {
     }
 
     /// Phobos `PlacementPreview=` (per building type).
-    #[cfg(feature = "phobos")]
     pub fn placement_preview(&self) -> bool {
         self.placement_preview
     }
 
     /// Phobos `PlacementPreview.Shape=`.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_shape(&self) -> Option<&str> {
         self.placement_preview_shape.as_deref()
     }
 
     /// Phobos `PlacementPreview.ShapeFrame=`.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_shape_frame(&self) -> Option<i32> {
         self.placement_preview_shape_frame
     }
 
     /// Phobos `PlacementPreview.Offset=` in leptons.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_offset(&self) -> [i32; 3] {
         self.placement_preview_offset
     }
 
     /// Phobos `PlacementPreview.Remap=`.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_remap(&self) -> bool {
         self.placement_preview_remap
     }
 
     /// Phobos `PlacementPreview.Palette=`.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_palette(&self) -> Option<&str> {
         self.placement_preview_palette.as_deref()
     }
 
     /// Phobos `PlacementPreview.Translucency=`; `None` inherits the global.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_translucency(
         &self,
     ) -> Option<crate::rules::phobos_placement_preview::Translucency> {

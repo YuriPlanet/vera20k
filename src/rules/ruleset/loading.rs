@@ -1633,7 +1633,6 @@ impl RuleSet {
                 crate::rules::attach_effect::AttachEffectGlobals::from_ini(ini),
             )
         };
-        #[cfg(feature = "phobos")]
         let placement_preview_globals =
             crate::rules::phobos_placement_preview::PlacementPreviewGlobals::from_ini(ini);
         let radiation = {
@@ -2188,7 +2187,6 @@ impl RuleSet {
             digital_display_globals,
             attach_effect_types,
             attach_effect_globals,
-            #[cfg(feature = "phobos")]
             placement_preview_globals,
             skirmish_color_mode,
             radar_event_config,

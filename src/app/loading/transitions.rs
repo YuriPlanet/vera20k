@@ -361,7 +361,6 @@ pub(crate) fn install_world_presentation(
     ));
     // Phobos placement preview strips embed the active theater's palette and
     // the local house colour; a map load invalidates them.
-    #[cfg(feature = "phobos")]
     match_state
         .match_presentation
         .placement_preview_art
@@ -464,6 +463,23 @@ pub(crate) fn build_selection_overlay(
             .map(|runtime| &runtime.resources.rules)
     {
         selection_overlay.load_insignia_shapes(
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
+            &renderer.batch_renderer,
+            assets,
+            rules,
+        );
+    }
+    // Phobos shield-board SHPs named by the type or global `Pips.Background`,
+    // retained once per match like the ShieldTypeClass's SHP pointers.
+    if let Some(assets) = process_assets.manager()
+        && let Some(rules) = match_state
+            .sim_runtime
+            .runtime()
+            .map(|runtime| &runtime.resources.rules)
+        && rules.phobos()
+    {
+        selection_overlay.load_shield_backgrounds(
             renderer.gpu.device(),
             renderer.gpu.queue(),
             &renderer.batch_renderer,

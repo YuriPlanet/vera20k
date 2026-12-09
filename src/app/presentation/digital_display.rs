@@ -189,7 +189,7 @@ pub(crate) fn digital_display_instances(
                     .shield()
                     .and_then(|s| rules.shield_type(s.type_name())),
             )
-            .is_some_and(|(shield, ty)| !shield.broken_non_respawning(ty));
+            .is_some_and(|(shield, ty)| !shield.broken_non_respawning(ty, frame));
         let mut position = if is_building {
             building_bracket(entity, object, rules, display.anchor_building)
         } else {

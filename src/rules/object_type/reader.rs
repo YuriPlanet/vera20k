@@ -320,45 +320,46 @@ impl ObjectType {
                     .read_phobos_nullable_double("OpenTransport.DamageMultiplier", None)
                     .map(|value| value as f32)
             }),
-            #[cfg(feature = "phobos")]
             placement_preview: category == ObjectCategory::Building
-                && section.read_bool("PlacementPreview", true),
-            #[cfg(feature = "phobos")]
+                && phobos_read(|| section.read_bool("PlacementPreview", true)),
             placement_preview_shape: if category == ObjectCategory::Building {
-                section
-                    .read_name("PlacementPreview.Shape", 0x100)
-                    .map(str::to_owned)
+                phobos_read(|| {
+                    section
+                        .read_name("PlacementPreview.Shape", 0x100)
+                        .map(str::to_owned)
+                })
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
             placement_preview_shape_frame: if category == ObjectCategory::Building {
-                section.read_phobos_nullable_int("PlacementPreview.ShapeFrame", None)
+                phobos_read(|| {
+                    section.read_phobos_nullable_int("PlacementPreview.ShapeFrame", None)
+                })
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
             placement_preview_offset: if category == ObjectCategory::Building {
-                section.read_coord3("PlacementPreview.Offset", [0, -15, 1])
+                phobos_read(|| section.read_coord3("PlacementPreview.Offset", [0, -15, 1]))
             } else {
                 [0, -15, 1]
             },
-            #[cfg(feature = "phobos")]
             placement_preview_remap: category != ObjectCategory::Building
-                || section.read_bool("PlacementPreview.Remap", true),
-            #[cfg(feature = "phobos")]
+                || phobos_read(|| section.read_bool("PlacementPreview.Remap", true)),
             placement_preview_palette: if category == ObjectCategory::Building {
-                section
-                    .read_name("PlacementPreview.Palette", 0x100)
-                    .map(str::to_owned)
+                phobos_read(|| {
+                    section
+                        .read_name("PlacementPreview.Palette", 0x100)
+                        .map(str::to_owned)
+                })
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
             placement_preview_translucency: if category == ObjectCategory::Building {
-                section
-                    .read_phobos_nullable_int("PlacementPreview.Translucency", None)
-                    .map(crate::rules::phobos_placement_preview::Translucency::from_int)
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_int("PlacementPreview.Translucency", None)
+                        .map(crate::rules::phobos_placement_preview::Translucency::from_int)
+                })
             } else {
                 None
             },

@@ -490,32 +490,24 @@ pub(crate) fn shield_tint(
     simulation: &Simulation,
     rules: &RuleSet,
 ) -> (u16, i32) {
-    #[cfg(feature = "phobos")]
-    {
-        let Some(shield) = entity.shield().filter(|shield| shield.is_active()) else {
-            return (0, 0);
-        };
-        let Some(shield_type) = rules.shield_type(shield.type_name()) else {
-            return (0, 0);
-        };
-        if !shield_type.has_tint() {
-            return (0, 0);
-        }
-        let bucket = viewer_bucket(entity, simulation);
-        if !shield_type.tint_visible_to_houses().contains(bucket) {
-            return (0, 0);
-        }
-        let word = shield_type
-            .tint_color()
-            .map_or(0, |(red, green, blue)| rgb565_word([red, green, blue]));
-        let intensity = (shield_type.tint_intensity() * 1000.0) as i32;
-        (word, intensity)
+    let Some(shield) = entity.shield().filter(|shield| shield.is_active()) else {
+        return (0, 0);
+    };
+    let Some(shield_type) = rules.shield_type(shield.type_name()) else {
+        return (0, 0);
+    };
+    if !shield_type.has_tint() {
+        return (0, 0);
     }
-    #[cfg(not(feature = "phobos"))]
-    {
-        let _ = (entity, simulation, rules);
-        (0, 0)
+    let bucket = viewer_bucket(entity, simulation);
+    if !shield_type.tint_visible_to_houses().contains(bucket) {
+        return (0, 0);
     }
+    let word = shield_type
+        .tint_color()
+        .map_or(0, |(red, green, blue)| rgb565_word([red, green, blue]));
+    let intensity = (shield_type.tint_intensity() * 1000.0) as i32;
+    (word, intensity)
 }
 
 /// `ApplyCustomTintValues`'s viewer bucket: the current player sees its own
@@ -1552,7 +1544,11 @@ impl MatchLighting {
                     self.queue_area(old.as_ref(), self.detail_level, &mut dirty);
                     self.queue_area(source.as_ref(), self.detail_level, &mut dirty);
                 }
-                LightingEvent::Radiation { site, center, source } => {
+                LightingEvent::Radiation {
+                    site,
+                    center,
+                    source,
+                } => {
                     let old = match source {
                         Some(source) => self.radiation.insert(*site, source.clone()),
                         None => self.radiation.remove(site),

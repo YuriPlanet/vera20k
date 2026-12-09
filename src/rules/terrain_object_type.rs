@@ -107,10 +107,10 @@ pub struct TerrainObjectType {
     pub snow_occupation_bits: i32,
     /// Art `Foundation=`. Defaults to 1x1 until art.ini merge patches it.
     pub foundation: String,
-    /// Phobos `TerrainTypeExt`'s five `SpawnsTiberium.*` fields. Absent without
-    /// the Phobos capability, which is also how a retail build behaves: the
-    /// stock spawner keeps its own-cell-neighbour spread and Riparius fallback.
-    #[cfg(feature = "phobos")]
+    /// Phobos `TerrainTypeExt`'s five `SpawnsTiberium.*` fields. Always present
+    /// for layered parsing; [`crate::rules::ruleset::RuleSet::phobos`] decides
+    /// whether the spawner consumes them. With the switch off the stock
+    /// spawner keeps its own-cell-neighbour spread and Riparius fallback.
     #[serde(default = "PhobosSpawnsTiberium::ctor")]
     pub spawns_tiberium_ext: PhobosSpawnsTiberium,
     /// TerrainType+2B8 is null after71DAF1, independently of index+298.
@@ -204,7 +204,6 @@ impl TerrainObjectType {
                 .to_string(),
             occupy_list_bound: read_state.has_occupy_list(),
             shape_requested: image.theater() || !image.shp_loads().is_empty(),
-            #[cfg(feature = "phobos")]
             spawns_tiberium_ext: PhobosSpawnsTiberium::ctor(),
         };
         read_state.project_into(&mut terrain, image);
@@ -316,7 +315,6 @@ impl TerrainObjectType {
 ///
 /// Constructor defaults are `Body.h`'s initializer list: type 0, range 1, one
 /// growth stage 3, one cell per animation 1 and no particle (-1).
-#[cfg(feature = "phobos")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PhobosSpawnsTiberium {
     /// `SpawnsTiberium.Type=`: the `[Tiberiums]` index the spawner germinates.
@@ -332,7 +330,6 @@ pub struct PhobosSpawnsTiberium {
     pub particle: Option<String>,
 }
 
-#[cfg(feature = "phobos")]
 impl PhobosSpawnsTiberium {
     /// `TerrainTypeExt`'s member initializers.
     pub const fn ctor() -> Self {
@@ -355,22 +352,26 @@ impl PhobosSpawnsTiberium {
         section: &IniSection,
         mut find_particle: impl FnMut(&str) -> Option<String>,
     ) {
-        let _phobos = crate::rules::ares_switch::not_ares_reads();
-        self.tiberium_type = section.read_ares_int("SpawnsTiberium.Type", self.tiberium_type);
-        self.range = section.read_ares_int("SpawnsTiberium.Range", self.range);
-        self.growth_stage =
-            section.read_ares_partial_int_pair("SpawnsTiberium.GrowthStage", self.growth_stage);
-        self.cells_per_anim =
-            section.read_ares_partial_int_pair("SpawnsTiberium.CellsPerAnim", self.cells_per_anim);
-        if let Some(name) = section.read_name("SpawnsTiberium.Particle", 2048) {
-            // Phobos TemplateDef.h ValueableIdx::Read updates only on a found
-            // index or an explicit blank sentinel; an unknown name retains.
-            if let Some(particle) = find_particle(name) {
-                self.particle = Some(particle);
-            } else if crate::rules::ini_parser::is_native_none_type_name(name) {
-                self.particle = None;
+        // These five keys are Phobos readers: finding one turns the per-game
+        // Phobos switch on, and `RuleSet::phobos` then decides whether the
+        // spawner consumes the values.
+        crate::rules::phobos_switch::phobos_read(|| {
+            self.tiberium_type = section.read_ares_int("SpawnsTiberium.Type", self.tiberium_type);
+            self.range = section.read_ares_int("SpawnsTiberium.Range", self.range);
+            self.growth_stage =
+                section.read_ares_partial_int_pair("SpawnsTiberium.GrowthStage", self.growth_stage);
+            self.cells_per_anim = section
+                .read_ares_partial_int_pair("SpawnsTiberium.CellsPerAnim", self.cells_per_anim);
+            if let Some(name) = section.read_name("SpawnsTiberium.Particle", 2048) {
+                // Phobos TemplateDef.h ValueableIdx::Read updates only on a found
+                // index or an explicit blank sentinel; an unknown name retains.
+                if let Some(particle) = find_particle(name) {
+                    self.particle = Some(particle);
+                } else if crate::rules::ini_parser::is_native_none_type_name(name) {
+                    self.particle = None;
+                }
             }
-        }
+        });
     }
 }
 
@@ -402,7 +403,6 @@ pub struct TerrainTypeReadState {
     legal_target: bool,
     /// Phobos reads its extension at the end of the same ReadINI pass, so the
     /// per-pass retention belongs to this state, not the merged section.
-    #[cfg(feature = "phobos")]
     #[serde(default = "PhobosSpawnsTiberium::ctor")]
     spawns_tiberium_ext: PhobosSpawnsTiberium,
 }
@@ -419,7 +419,6 @@ impl TerrainTypeReadState {
             is_logic: true,
             is_veinhole: false,
             legal_target: false,
-            #[cfg(feature = "phobos")]
             spawns_tiberium_ext: PhobosSpawnsTiberium::ctor(),
         }
     }
@@ -496,14 +495,12 @@ impl TerrainTypeReadState {
         terrain.occupy_list_bound = self.has_occupy_list();
         terrain.shape_requested = image.theater() || !image.shp_loads().is_empty();
         terrain.radar_color_read_passes.clone_from(&self.reads);
-        #[cfg(feature = "phobos")]
         terrain
             .spawns_tiberium_ext
             .clone_from(&self.spawns_tiberium_ext);
     }
 
     /// The `TerrainTypeExt::LoadFromINI @ 0x0071E0A6` half of this ReadINI pass.
-    #[cfg(feature = "phobos")]
     pub(crate) fn read_phobos_pass(
         &mut self,
         section: &crate::rules::ini_parser::IniSection,

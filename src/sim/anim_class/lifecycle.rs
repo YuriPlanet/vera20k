@@ -126,6 +126,23 @@ impl Simulation {
             rules,
         )
     }
+
+    /// [`scalar_delete_anim`] on the world's owners, for a synchronous
+    /// `UnInit` a shield's `KillAnim` reaches.
+    pub(crate) fn scalar_delete_anim(&mut self, id: AnimId) {
+        scalar_delete_anim(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.map.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+        );
+    }
 }
 
 pub fn destroy_anim_with_context(

@@ -804,7 +804,7 @@ pub(crate) fn spread_tiberium(
 
 /// Phobos `TerrainTypeExt`'s live `SpawnsTiberium.*` context for one forced
 /// spread: the fields `CellClass_SpreadTiberium_CellSpread @ 0x48381D` reads.
-/// Only a Phobos build ever builds one; the stock scan keeps `None`.
+/// Only the Phobos switch builds one; the stock scan keeps `None`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpawnerSpread {
     /// `SpawnsTiberium.Type=`: the `[Tiberiums]` index used as the fallback.

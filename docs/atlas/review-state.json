@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-06",
+  "generated": "2026-12-10",
   "files": {
     "en/npatch.md": {
       "status": "ok",
@@ -408,6 +408,54 @@
       "note": "AI translation review against the English source; machine-first note kept",
       "hash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4",
       "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-placement-preview.md": {
+      "status": "ok",
+      "note": "AI review after implementation and placement-preview test map verification",
+      "hash": "b302f0890ab425989543141363396f3ccd77a1cdd7e35595cbe6908e174f2090",
+      "updated": "2026-12-09T16:38:23Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-placement-preview.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "d1ee8f6672a66e67502c39b5993171016e37bca3d18facbf3c6801d7f9d586e3",
+      "updated": "2026-12-09T16:38:23Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-placement-preview.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "e68e02a46217214ecb57c4b0c357586a0b4850d003991207fe869b314b471fdf",
+      "updated": "2026-12-09T16:38:23Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-ore-spawners.md": {
+      "status": "ok",
+      "note": "AI review after runtime Phobos ore spawner port and support tags",
+      "hash": "04ac02baf162e3f05eacd3ebc507db100a4bdec2b2b622a939b85bb1becbbf5e",
+      "updated": "2026-12-09T17:24:30Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-ore-spawners.md": {
+      "status": "ok",
+      "note": "AI review after runtime Phobos ore spawner port and support tags",
+      "hash": "d9f60d13559a3738270b64082445b794f56d71debf0060d877386d37fa247cbd",
+      "updated": "2026-12-09T17:24:30Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ore-spawners.md": {
+      "status": "ok",
+      "note": "AI review after runtime Phobos ore spawner port and support tags",
+      "hash": "63194dc36778ec74d286a1097c76f89d9badddb93e9282c0ec8d91e05bc2bfd5",
+      "updated": "2026-12-09T17:24:30Z",
       "ai": true,
       "human": false
     }

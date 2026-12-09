@@ -36,7 +36,6 @@ use super::terrain_picture::{
 /// One isolated pass for the Phobos placement preview artwork. The texture is
 /// owned by a `RefCell` cache, so the pass must end inside this call and the
 /// caller recreates its own pass afterwards.
-#[cfg(feature = "phobos")]
 fn draw_placement_ghost_pass(
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
@@ -1112,7 +1111,6 @@ pub(super) fn dispatch_draw_passes(
     // Phobos placement preview artwork (`0x6D528A`), after the PLACE cells.
     // The texture lives behind the cache's RefCell borrow, so end this pass
     // before releasing the guard and recreate it for the following stages.
-    #[cfg(feature = "phobos")]
     if let Some((buffer, count)) = pool.get("placement_ghost")
         && count > 0
     {
