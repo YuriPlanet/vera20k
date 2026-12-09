@@ -1,12 +1,53 @@
+import contextlib
 import importlib.util
+import io
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location('pr_guard', Path(__file__).resolve().parents[1] / 'pr_guard.py')
 pr_guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pr_guard)
+
+
+def fake_gh(login: str | None, default_accepted: set[str] | None, paths=('src/lib.rs',)):
+    """`gh` for a PR by `contributor` while `other` has an AGENTS.md commit on the default branch.
+
+    None for `login` or `default_accepted` makes that call fail.
+    """
+    view = {'author': {'login': 'contributor'}, 'baseRefName': 'main', 'body': '', 'commits': [],
+            'files': [{'path': p} for p in paths], 'headRefName': 'feature/x', 'headRefOid': 'f' * 40,
+            'headRepositoryOwner': {'login': 'contributor'}, 'maintainerCanModify': True, 'title': 'Fix x'}
+    history = [{'sha': 'a' * 40, 'author': {'login': 'hrusten'}, 'commit': {'author': {'email': 'h@example'}}},
+               {'sha': 'b' * 40, 'author': {'login': 'other'}, 'commit': {'author': {'email': 'o@example'}}}]
+
+    def gh(*args):
+        if args[:2] == ('pr', 'view'):
+            return json.dumps(view)
+        if args[:2] == ('pr', 'diff'):
+            return ''
+        if args[:2] == ('api', 'user') and login is not None:
+            return login + '\n'
+        if args[1] == f'repos/{pr_guard.REPO}/contents/{pr_guard.GUARD_PATH}' and default_accepted is not None:
+            return 'ACCEPTED_AGENTS_COMMITS: set[str] = {' + ', '.join(map(repr, sorted(default_accepted))) + '}\n'
+        if args[1] == f'repos/{pr_guard.REPO}/commits?path=AGENTS.md&per_page=100':
+            return json.dumps(history)
+        raise subprocess.CalledProcessError(1, ['gh', *args])
+    return gh
+
+
+def run_guard(*fake_args, **fake_kwargs) -> tuple[int, str]:
+    report = io.StringIO()
+    with mock.patch.object(pr_guard, 'gh', fake_gh(*fake_args, **fake_kwargs)), \
+            mock.patch.object(pr_guard, 'watchlist', return_value=[]), \
+            mock.patch.object(pr_guard, 'sim_scale_files', return_value=[]), \
+            contextlib.redirect_stdout(report):
+        code = pr_guard.main(['1'])
+    return code, report.getvalue()
+
 
 DIFF = '''diff --git a/tools/x.py b/tools/x.py
 index 1..2 100644
@@ -76,6 +117,41 @@ class PrGuardTest(unittest.TestCase):
         self.assertEqual(pr_guard.maintainer_only_findings(paths, 'hrusten', {'hrusten', 'bot'}, 'hrusten'),
                          ['src/AGENTS.md changed by bot'])
         self.assertEqual(pr_guard.maintainer_only_findings(['src/lib.rs'], 'other', {'other'}, 'hrusten'), [])
+
+    def test_default_branch_agents_commits_stop_only_the_maintainer(self):
+        code, report = run_guard('hrusten', set())
+        self.assertEqual(code, 2)
+        self.assertIn('STOP: AGENTS.md commits on the default branch', report)
+        self.assertIn('bbbbbbbbb by other', report)
+        self.assertNotIn('aaaaaaaaa', report)
+        # Nobody else can accept it, so another maintainer only gets it listed.
+        code, report = run_guard('maintainer2', set())
+        self.assertEqual(code, 0)
+        self.assertNotIn('STOP: AGENTS.md', report)
+        self.assertIn('bbbbbbbbb by other', report)
+        self.assertEqual(run_guard(None, set())[0], 0)
+        # A PR's own AGENTS.md edit still stops everyone.
+        code, report = run_guard('maintainer2', {'b' * 40}, paths=('AGENTS.md',))
+        self.assertEqual(code, 2)
+        self.assertIn('AGENTS.md changed by contributor', report)
+
+    def test_accepted_commits_come_from_the_default_branch(self):
+        # Accepted on the default branch: passes in a checkout whose list lacks it.
+        self.assertEqual(run_guard('hrusten', {'b' * 40})[0], 0)
+        with mock.patch.object(pr_guard, 'ACCEPTED_AGENTS_COMMITS', {'b' * 40}):
+            # This checkout's own entry does not count while the default branch lacks it.
+            self.assertEqual(run_guard('hrusten', set())[0], 2)
+            code, report = run_guard('hrusten', None)
+        # When the default branch's list can't be read, this checkout's is used, and said so.
+        self.assertEqual(code, 0)
+        self.assertIn("this checkout's list", report)
+
+    def test_accepted_commits_are_read_without_running_the_source(self):
+        source = Path(pr_guard.__file__).read_text(encoding='utf-8')
+        self.assertEqual(pr_guard.accepted_commits(source), pr_guard.ACCEPTED_AGENTS_COMMITS)
+        for bad in ("ACCEPTED_AGENTS_COMMITS: set[str] = {__import__('os').getcwd()}\n", 'OTHER = 1\n'):
+            with self.assertRaises(ValueError):
+                pr_guard.accepted_commits(bad)
 
     def test_sim_scale_files_lists_touched_rust_files_marked_on_the_base(self):
         files = {'src/sim/batch.rs': '//! Proposed Sim-scale deviation from native order.\n',
