@@ -231,34 +231,38 @@ fn class_turn_dispatches_the_active_piggyback_instance() {
 }
 
 #[test]
-fn retail_all01_facing_scripts_reach_the_shared_turn_owner() {
-    let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    let map =
-        crate::map::map_file::MapFile::from_bytes(assets.get_ref("ALL01UMD.MAP").unwrap()).unwrap();
-    let registry = crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(
-        &assets,
-        &map.ini,
+fn facing_script_decodes_from_a_scenario_and_reaches_the_shared_turn_owner() {
+    // No retail map or AIMD authors action 42; ALL01UMD.MAP contains no
+    // facing script. Exercise the authored path with a scenario script instead
+    // of asserting data the retail files do not contain.
+    let scenario =
+        IniFile::from_str("[ScriptTypes]\n0=SCENARIO_FACING\n[SCENARIO_FACING]\n0=42,3\n");
+    let registry = crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
+        &IniFile::empty(),
+        &scenario,
         RulePolicy::stock_campaign(),
-    )
-    .unwrap();
-    let scripts: Vec<_> = registry
+    );
+    let script = registry
         .scripts
         .iter()
-        .filter(|script| script.actions.iter().any(|action| action.action_id == 42))
-        .collect();
-    assert!(!scripts.is_empty(), "ALL01 registers facing scripts");
+        .find(|script| script.id == "SCENARIO_FACING")
+        .expect("scenario script is decoded");
+    assert_eq!(script.source, TeamAiDefinitionSource::Scenario);
+    assert_eq!(script.actions.len(), 1);
+    assert_eq!(script.actions[0].action_id, 42);
+    assert_eq!(script.actions[0].argument, 3);
     for ares_way in [false, true] {
         assert!(action_is_ported(42, ares_way));
     }
-    // The actual authored octants go through the production script decoder,
-    // and the caller compares a raw direction word rather than type ROT.
-    assert!(
-        scripts
-            .iter()
-            .flat_map(|script| &script.actions)
-            .filter(|action| action.action_id == 42)
-            .all(|action| (0..=7).contains(&action.argument))
-    );
+
+    let rules = RuleSet::from_ini(&IniFile::empty()).unwrap();
+    let mut interner = crate::sim::intern::test_interner();
+    let (vm, _diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
+    let installed = vm
+        .scripts_values_for_test()
+        .find(|script| interner.resolve(script.id) == "SCENARIO_FACING")
+        .expect("scenario script reaches the VM");
+    assert_eq!(installed.actions.len(), 1);
+    assert_eq!(installed.actions[0].action_id, 42);
+    assert_eq!(installed.actions[0].argument, 3);
 }
