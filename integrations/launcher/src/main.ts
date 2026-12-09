@@ -13202,7 +13202,7 @@ function renderWatchLive(stage: HTMLElement): void {
                         )
                   )}
                 </p>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center justify-center gap-2">
                   ${
                     !state.online.connected && isLiveOnline()
                       ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>

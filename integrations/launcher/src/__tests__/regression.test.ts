@@ -8667,7 +8667,20 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
       expect(document.getElementById('watch-open-replays-btn')).not.toBeNull();
       expect(document.getElementById('watch-header-credits-btn')).not.toBeNull();
-      assertNoDuplicateIds('empty watch live unified panel');
+      assertNoDuplicateIds('empty watch live unified panel (connected)');
+
+      // Signed-out empty Watch Live also keeps sign-in/guest actions and credits inside the single panel
+      app.state.online.connected = false;
+      app.setTopSection('multiplayer', 'watch');
+      const signedOutPanel = document.getElementById('watch-empty-panel');
+      expect(signedOutPanel).not.toBeNull();
+      expect(signedOutPanel!.contains(document.getElementById('watch-empty-signin'))).toBe(true);
+      expect(signedOutPanel!.contains(document.getElementById('watch-empty-guest'))).toBe(true);
+      expect(signedOutPanel!.contains(document.getElementById('watch-credits-showcase'))).toBe(true);
+      expect(document.querySelectorAll('#main-stage .floating-glass').length).toBe(1);
+      assertNoDuplicateIds('empty watch live unified panel (signed out)');
+      app.state.online.connected = true;
+      app.setTopSection('multiplayer', 'watch');
 
       document.getElementById('watch-open-credits-btn')!.click();
       expect(app.creditsRollController.isOpen()).toBe(true);
@@ -8742,6 +8755,7 @@ describe('Frontend regression suite', () => {
         } as any,
       ];
       app.setTopSection('multiplayer', 'watch');
+      expect(document.getElementById('watch-empty-panel')).toBeNull();
       expect(document.getElementById('watch-credits-showcase')).toBeNull();
       const headerCreditsBtn = document.getElementById('watch-header-credits-btn') as HTMLButtonElement | null;
       expect(headerCreditsBtn).not.toBeNull();
