@@ -999,6 +999,7 @@ const state = {
     seenSeqs: new Set<number>(),
     chatLines: [] as ChatMessage[],
     signInBusy: false,
+    initialSnapshotPending: false,
     botTakeoverPending: false,
     lastPageSender: null as string | null,
     maintenanceMessage: null as string | null,
@@ -3795,7 +3796,12 @@ function getDisplayLobbies(): RoomSummary[] {
     .filter((m) => !watchIds.has(m.match_id))
     .map((m) => mapLiveMatchToRoom(m, 'running'));
   const liveLobbies = [...openRooms, ...watchRooms, ...runningRooms];
-  if (state.online.connected && !state.online.room.inRoom && liveLobbies.length === 0) {
+  if (
+    state.online.connected &&
+    !state.online.initialSnapshotPending &&
+    !state.online.room.inRoom &&
+    liveLobbies.length === 0
+  ) {
     return [buildStandingBotLobby()];
   }
   return liveLobbies;
@@ -5197,6 +5203,7 @@ async function handleQuickMatchPairing(qmData: {
   host: { name: string; country: number; color: number };
   guest: { name: string; country: number; color: number };
 }): Promise<void> {
+  invalidatePendingBotTakeover();
   leaveQuickMatchQueueIfActive(false);
   state.online.qm.paired = qmData;
   state.online.room.isQuickMatch = true;
@@ -5348,6 +5355,11 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         } else {
           rm.officialMapFileName = null;
           rm.roomEdition = 'yr';
+          if (ev.kind === 'created') {
+            rm.officialRuleset = null;
+            rm.hostOptions = null;
+            rm.roomProbe = null;
+          }
           if (!rm.isHost) {
             rm.localMapPath = null;
             rm.localMapProbe = null;
@@ -6287,6 +6299,7 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
   const prevUrl = state.online.lobbyUrl;
   const prevAccount = state.online.account;
   const prevConnected = state.online.connected;
+  const prevPlayerId = state.online.playerId;
   state.online.connected = status.connected;
   state.online.streamMode = status.streamMode || (status.connected ? 'ws' : 'offline');
   if (status.lobbyUrl) state.online.lobbyUrl = status.lobbyUrl;
@@ -6302,10 +6315,12 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
     state.user.isGuest = !status.account;
     const identityChanged =
       !prevConnected ||
+      prevPlayerId !== status.playerId ||
       prevNick !== status.nickname ||
       prevUrl !== state.online.lobbyUrl ||
       prevAccount !== status.account;
     if (identityChanged) {
+      invalidatePendingBotTakeover();
       if (prevUrl !== state.online.lobbyUrl) {
         resetOnlineLadderAndProfileState();
       } else {
@@ -6336,6 +6351,9 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
     state.online.pendingLadderNames.clear();
     requestLadderForNames(ladderSeed);
   } else if (!status.connected) {
+    initialSnapshotSeq += 1;
+    state.online.initialSnapshotPending = false;
+    invalidatePendingBotTakeover();
     state.online.members = [];
     state.online.buddies.clear();
     state.online.seenSeqs.clear();
@@ -6356,6 +6374,7 @@ function applyLobbyStatus(status: SessionStatusEvent): void {
 }
 
 function applyLobbySnapshot(snap: LobbySnapshotEvent): void {
+  state.online.initialSnapshotPending = false;
   state.online.liveChannels = snap.channels || [];
   state.online.liveMatches = snap.matches || [];
   state.online.liveRunning = snap.running || [];
@@ -6539,6 +6558,8 @@ async function performSignIn(
         text: `MOTD: ${status.motd}`,
       });
     }
+    const snapshotSeq = ++initialSnapshotSeq;
+    state.online.initialSnapshotPending = true;
     applyLobbyStatus(status);
     void persistConfig();
     void fetchRememberedAccount(state.online.lobbyUrl)
@@ -6547,8 +6568,15 @@ async function performSignIn(
       })
       .catch(() => {});
     void refreshLobbySnapshot()
-      .then((snap) => applyLobbySnapshot(snap))
-      .catch(() => {});
+      .then((snap) => {
+        if (snapshotSeq !== initialSnapshotSeq || !state.online.connected) return;
+        applyLobbySnapshot(snap);
+      })
+      .catch(() => {
+        if (snapshotSeq !== initialSnapshotSeq) return;
+        state.online.initialSnapshotPending = false;
+        renderAll();
+      });
     if (!state.online.catalog) {
       state.online.catalogLastFailedMs = 0;
       void ensureOnlineMapCatalog(false, true);
@@ -6599,6 +6627,9 @@ async function performSignIn(
 }
 
 function clearLocalOnlineSessionState(): void {
+  initialSnapshotSeq += 1;
+  state.online.initialSnapshotPending = false;
+  invalidatePendingBotTakeover();
   state.online.connected = false;
   state.online.streamMode = 'offline';
   state.online.playerId = null;
@@ -6618,7 +6649,6 @@ function clearLocalOnlineSessionState(): void {
   state.online.liveRunning = [];
   state.online.resumableMatch = null;
   state.online.lastPageSender = null;
-  state.online.botTakeoverPending = false;
   state.online.qm.inQueue = false;
   stopQuickMatchSearchTimer();
   state.pendingHostMap = null;
@@ -10876,7 +10906,11 @@ function renderOpenLobbies(stage: HTMLElement): void {
         </div>
 
         <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight">
-          ${esc(L('No open lobbies right now', '当前暂无开放大厅', 'Aktuell keine offenen Lobbys', 'ยังไม่มีห้องที่เปิดอยู่ในขณะนี้', 'Hiện chưa có phòng mở nào'))}
+          ${esc(
+            state.online.initialSnapshotPending
+              ? L('Loading open lobbies…', '正在加载开放房间…', 'Offene Lobbys werden geladen…', 'กำลังโหลดห้องที่เปิดอยู่…', 'Đang tải danh sách phòng mở…')
+              : L('No open lobbies right now', '当前暂无开放大厅', 'Aktuell keine offenen Lobbys', 'ยังไม่มีห้องที่เปิดอยู่ในขณะนี้', 'Hiện chưa có phòng mở nào')
+          )}
         </h2>
         <p class="mt-2 max-w-md text-[13px] text-[#8eb5dc] leading-relaxed">
           ${esc(
@@ -11213,7 +11247,7 @@ function renderOpenLobbies(stage: HTMLElement): void {
 
     <div class="shrink-0 mt-4 flex flex-wrap items-center gap-3">
       <button id="cta-primary-lobby" ${primaryCtaDisabled ? 'disabled' : ''} class="btn-amber h-11 px-9 rounded-[3px] text-sm font-bold uppercase ${primaryCtaDisabled ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(primaryCtaLabel)}</button>
-      <button id="cta-create-lobby" class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(t.createLobby)}</button>
+      <button id="cta-create-lobby" ${state.online.botTakeoverPending ? 'disabled' : ''} class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase ${state.online.botTakeoverPending ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(t.createLobby)}</button>
       ${sel.status === 'open' && !sel.isBotTakeover ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}
     </div>
   `
@@ -17321,6 +17355,18 @@ function openJoinPasswordModal(roomName: string): void {
   });
 }
 
+let botTakeoverSeq = 0;
+let cancelPendingBotTakeover: (() => void) | null = null;
+let initialSnapshotSeq = 0;
+
+function invalidatePendingBotTakeover(): void {
+  botTakeoverSeq += 1;
+  state.online.botTakeoverPending = false;
+  const rollback = cancelPendingBotTakeover;
+  cancelPendingBotTakeover = null;
+  if (rollback) rollback();
+}
+
 async function takeOverBotLobby(): Promise<void> {
   if (!isLiveOnline()) return;
   if (!state.online.connected) {
@@ -17333,6 +17379,8 @@ async function takeOverBotLobby(): Promise<void> {
   }
   if (state.online.botTakeoverPending) return;
 
+  const seq = ++botTakeoverSeq;
+  const startPlayerId = state.online.playerId;
   const nick = (state.online.nickname || state.user.name || 'Commander').trim() || 'Commander';
   const roomName = `${nick}'s_game`;
   const pickedMode = getStockRoomModeById(1);
@@ -17343,6 +17391,10 @@ async function takeOverBotLobby(): Promise<void> {
     officialMapFileName: state.online.room.officialMapFileName,
     localMapProbe: state.online.room.localMapProbe,
     localMapProbeModeId: state.online.room.localMapProbeModeId,
+    officialRuleset: state.online.room.officialRuleset,
+    roomEdition: state.online.room.roomEdition,
+    hostOptions: state.online.room.hostOptions,
+    roomProbe: state.online.room.roomProbe,
     randomMapMeta: state.online.room.randomMapMeta,
     stagingDigest: state.online.room.stagingDigest,
     seed: state.online.room.seed,
@@ -17361,6 +17413,37 @@ async function takeOverBotLobby(): Promise<void> {
     mapId: state.activeRoom.mapId,
   };
 
+  let rolledBack = false;
+  const rollbackOptimisticRoom = (): void => {
+    if (rolledBack) return;
+    rolledBack = true;
+    if (state.online.room.channelId === prevChannelId && !state.online.room.inRoom) {
+      state.online.room.localMapPath = prevOnlineRoom.localMapPath;
+      state.online.room.officialMapFileName = prevOnlineRoom.officialMapFileName;
+      state.online.room.localMapProbe = prevOnlineRoom.localMapProbe;
+      state.online.room.localMapProbeModeId = prevOnlineRoom.localMapProbeModeId;
+      state.online.room.officialRuleset = prevOnlineRoom.officialRuleset;
+      state.online.room.roomEdition = prevOnlineRoom.roomEdition;
+      state.online.room.hostOptions = prevOnlineRoom.hostOptions;
+      state.online.room.roomProbe = prevOnlineRoom.roomProbe;
+      state.online.room.randomMapMeta = prevOnlineRoom.randomMapMeta;
+      state.online.room.stagingDigest = prevOnlineRoom.stagingDigest;
+      state.online.room.seed = prevOnlineRoom.seed;
+      state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
+      state.activeRoom.gameModeId = prevActiveRoom.gameModeId;
+      state.activeRoom.modeId = prevActiveRoom.modeId;
+      state.activeRoom.mode = prevActiveRoom.mode;
+      state.activeRoom.teamsCount = prevActiveRoom.teamsCount;
+      state.activeRoom.watching = prevActiveRoom.watching;
+      state.activeRoom.allowSpectators = prevActiveRoom.allowSpectators;
+      state.activeRoom.ranked = prevActiveRoom.ranked;
+      state.activeRoom.queue = prevActiveRoom.queue;
+      state.activeRoom.spectatorQueue = prevActiveRoom.spectatorQueue;
+      state.activeRoom.mapId = prevActiveRoom.mapId;
+    }
+  };
+
+  cancelPendingBotTakeover = rollbackOptimisticRoom;
   state.online.botTakeoverPending = true;
   state.activeRoom.gameModeId = pickedMode.id;
   state.activeRoom.modeId = pickedMode.id;
@@ -17374,6 +17457,10 @@ async function takeOverBotLobby(): Promise<void> {
   state.online.room.isQuickMatch = false;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
+  state.online.room.officialRuleset = null;
+  state.online.room.roomEdition = 'yr';
+  state.online.room.hostOptions = null;
+  state.online.room.roomProbe = null;
   state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
   if (boundMap) {
     state.online.room.localMapPath = boundMap.path;
@@ -17393,10 +17480,17 @@ async function takeOverBotLobby(): Promise<void> {
 
   try {
     const ev = await createLobbyRoom(roomName, 30, '', true, 0);
-    if (!state.online.connected) return;
-    leaveQuickMatchQueueIfActive(false);
+    if (seq !== botTakeoverSeq) return;
+    if (!state.online.connected || state.online.playerId !== startPlayerId) {
+      if (!state.online.connected) rollbackOptimisticRoom();
+      return;
+    }
     applyLobbyEvents(ev);
-    if (state.online.room.inRoom && state.online.room.isHost) {
+    if (!state.online.room.inRoom) {
+      rollbackOptimisticRoom();
+      return;
+    }
+    if (state.online.room.isHost && !state.online.room.isQuickMatch) {
       state.online.room.roomChatLines.push({
         time: formatTimeFromEpoch(),
         from: 'System',
@@ -17421,30 +17515,19 @@ async function takeOverBotLobby(): Promise<void> {
       );
     }
   } catch (err) {
-    if (state.online.room.channelId === prevChannelId) {
-      state.online.room.localMapPath = prevOnlineRoom.localMapPath;
-      state.online.room.officialMapFileName = prevOnlineRoom.officialMapFileName;
-      state.online.room.localMapProbe = prevOnlineRoom.localMapProbe;
-      state.online.room.localMapProbeModeId = prevOnlineRoom.localMapProbeModeId;
-      state.online.room.randomMapMeta = prevOnlineRoom.randomMapMeta;
-      state.online.room.stagingDigest = prevOnlineRoom.stagingDigest;
-      state.online.room.seed = prevOnlineRoom.seed;
-      state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
-      state.activeRoom.gameModeId = prevActiveRoom.gameModeId;
-      state.activeRoom.modeId = prevActiveRoom.modeId;
-      state.activeRoom.mode = prevActiveRoom.mode;
-      state.activeRoom.teamsCount = prevActiveRoom.teamsCount;
-      state.activeRoom.watching = prevActiveRoom.watching;
-      state.activeRoom.allowSpectators = prevActiveRoom.allowSpectators;
-      state.activeRoom.ranked = prevActiveRoom.ranked;
-      state.activeRoom.queue = prevActiveRoom.queue;
-      state.activeRoom.spectatorQueue = prevActiveRoom.spectatorQueue;
-      state.activeRoom.mapId = prevActiveRoom.mapId;
+    if (seq !== botTakeoverSeq) return;
+    rollbackOptimisticRoom();
+    if (state.online.connected && state.online.playerId === startPlayerId) {
+      showToast(String(err), 'warning');
     }
-    showToast(String(err), 'warning');
   } finally {
-    state.online.botTakeoverPending = false;
-    renderAll();
+    if (seq === botTakeoverSeq) {
+      if (cancelPendingBotTakeover === rollbackOptimisticRoom) {
+        cancelPendingBotTakeover = null;
+      }
+      state.online.botTakeoverPending = false;
+      renderAll();
+    }
   }
 }
 
@@ -18503,6 +18586,7 @@ function openOnlineMapLightbox(initialEntry: OnlineCatalogMap): void {
 }
 
 function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): void {
+  if (isLiveOnline() && state.online.botTakeoverPending) return;
   if (isLiveOnline() && !state.online.connected) {
     if (opts?.preselectedMap) {
       hostRoomWithMap(opts.preselectedMap);
@@ -21758,7 +21842,10 @@ export const __test = {
   openOnlineAuthModal,
   openPlayerCard,
   ensureMyProfileLoaded,
+  performSignIn,
   performSignOut,
+  joinAsSpectator,
+  leaveActiveRoom,
   triggerResumeOnlineMatch,
   ensureHostMapProbed,
   toggleRoomJoinQueue,
