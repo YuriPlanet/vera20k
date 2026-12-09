@@ -88,12 +88,12 @@ impl Simulation {
     /// ObjectClass::UnInit represented ordering on the rules an empty INI
     /// reads to.  Physical removal is deferred.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn uninit(&mut self, stable_id: u64) {
+    pub fn uninit(&mut self, stable_id: u64) {
         self.uninit_with_context(stable_id, UninitContext::default());
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn uninit_with_rules(&mut self, stable_id: u64, rules: &RuleSet) {
+    pub fn uninit_with_rules(&mut self, stable_id: u64, rules: &RuleSet) {
         self.uninit_with_context(stable_id, UninitContext::new(rules));
     }
 
@@ -1568,7 +1568,7 @@ impl Simulation {
     /// The pending-delete drain of test fixtures, on the rules an empty INI
     /// reads to (see [`Self::process_pending_delete_with`]).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn process_pending_delete(&mut self) {
+    pub fn process_pending_delete(&mut self) {
         self.process_pending_delete_with(
             crate::rules::ruleset::RuleSet::empty_for_test(),
             &mut FrameEffects::default(),

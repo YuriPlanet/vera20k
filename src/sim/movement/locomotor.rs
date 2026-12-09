@@ -563,7 +563,7 @@ impl LocomotorState {
         }
     }
 
-    pub(crate) fn jumpjet_runtime_mut(
+    pub fn jumpjet_runtime_mut(
         &mut self,
     ) -> Option<&mut super::jumpjet_movement::JumpjetRuntime> {
         match (self.kind, &mut self.runtime_payload) {
@@ -805,7 +805,7 @@ impl LocomotorState {
     }
 
     /// The suspended object a piggyback displaced, with any stash of its own.
-    pub(crate) fn piggyback(&self) -> &Option<StashedLocomotor> {
+    pub fn piggyback(&self) -> &Option<StashedLocomotor> {
         &self.piggyback
     }
 
@@ -920,7 +920,7 @@ impl LocomotorState {
     }
 
     /// The type's `MovementZone=`.
-    pub(crate) fn movement_zone(&self) -> MovementZone {
+    pub fn movement_zone(&self) -> MovementZone {
         self.movement_zone
     }
 

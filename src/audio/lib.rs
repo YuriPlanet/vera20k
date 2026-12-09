@@ -35,8 +35,10 @@
 pub mod audio;
 
 // The engine's layers, as `crate::...` the way the client names them.
-use vera20k_core::{assets, rules, sim, util};
+use vera20k_rules::{assets, rules};
+use vera20k_sim::sim;
+use vera20k_util::util;
 
 // Fixture files that library tests read from the checkout.
 #[cfg(test)]
-use vera20k_core::test_fixture;
+use vera20k_rules::test_fixture;

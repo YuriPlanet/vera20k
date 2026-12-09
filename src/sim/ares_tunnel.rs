@@ -57,7 +57,7 @@ struct TunnelNetwork {
 
 /// Every House's tunnel networks (HouseExt `+0x64`), in creation order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresTunnels {
+pub struct AresTunnels {
     networks: Vec<TunnelNetwork>,
 }
 

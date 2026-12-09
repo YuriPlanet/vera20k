@@ -99,7 +99,7 @@ fn nav_com_is(entity: &crate::sim::game_entity::GameEntity, object: u64) -> bool
 
 /// The reason a `Per_Cell_Process` call passes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PerCellReason {
+pub enum PerCellReason {
     /// Drive/Ship turn completion: the Foot body and Techno tail skip it
     /// (`0x004D85DE`, `0x006F509D`).
     TurnComplete,
@@ -164,7 +164,7 @@ fn foot_is_leaving_map(
 impl Simulation {
     /// The virtual call: the Unit or Infantry override, else the Foot body.
     /// Returns whether the Infantry override changed a bridge.
-    pub(crate) fn per_cell_process(
+    pub fn per_cell_process(
         &mut self,
         id: u64,
         reason: PerCellReason,

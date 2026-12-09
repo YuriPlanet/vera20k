@@ -14,9 +14,9 @@ use super::{Axis, Phase};
 #[path = "publication_tests.rs"]
 mod tests;
 
-pub(crate) type CellCoord = (i16, i16);
+pub type CellCoord = (i16, i16);
 
-pub(crate) trait BridgePublicationHost {
+pub trait BridgePublicationHost {
     /// Stable allocation identity; a shared dummy remains the same identity
     /// when another lookup changes its coordinate.
     type Cell: Copy;

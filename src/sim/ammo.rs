@@ -180,12 +180,12 @@ impl TechnoAmmo {
 
     /// Install a fixture's Ammo.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_current_for_test(&mut self, current: i32) {
+    pub fn set_current_for_test(&mut self, current: i32) {
         self.current = current;
     }
 
     /// Aircraft `+0x6CC`.
-    pub(crate) const fn dock(&self) -> Option<u64> {
+    pub const fn dock(&self) -> Option<u64> {
         self.dock
     }
 

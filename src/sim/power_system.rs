@@ -295,7 +295,7 @@ impl PowerState {
 
     /// House+2A4/+2AC.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn blackout_timer_for_test(&self) -> crate::sim::timer::CdTimer {
+    pub fn blackout_timer_for_test(&self) -> crate::sim::timer::CdTimer {
         self.blackout_timer
     }
 
@@ -474,7 +474,7 @@ impl PowerState {
 /// only through `PowerState`'s operations.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub(crate) struct PowerStates {
+pub struct PowerStates {
     by_house: BTreeMap<InternedId, PowerState>,
 }
 
@@ -509,7 +509,7 @@ impl PowerStates {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn map_mut_for_test(&mut self) -> &mut BTreeMap<InternedId, PowerState> {
+    pub fn map_mut_for_test(&mut self) -> &mut BTreeMap<InternedId, PowerState> {
         &mut self.by_house
     }
 

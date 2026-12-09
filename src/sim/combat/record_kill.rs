@@ -368,7 +368,7 @@ fn award_ares_kill_experience(
 /// RecordKill always books immediately; this controls only whether the
 /// callback closes VERA's [`KillRecord`] guard.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KillCallback {
+pub enum KillCallback {
     Terminal,
     OwnerChange,
 }
@@ -377,7 +377,7 @@ pub(crate) enum KillCallback {
 /// This is the actual incoming pointer kind, not a guessed source-owner
 /// projection. Both native Tag prefixes forward a NULL source argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KillSource {
+pub enum KillSource {
     Techno(Option<u64>),
     House(Option<InternedId>),
 }
@@ -573,7 +573,7 @@ impl crate::sim::world::Simulation {
     /// as a sale is no death. A terminal one first raises the Wasm module
     /// `FatalDamage` (RFC 0001 appendix 4.3) on a victim that still has
     /// Strength: `value` that Strength, `id` −1, `other` the killer.
-    pub(crate) fn record_the_kill(
+    pub fn record_the_kill(
         &mut self,
         victim_id: u64,
         source: KillSource,
@@ -929,7 +929,7 @@ fn raise_ares_destroyed_by_house(
 /// ([`Self::clear`]); the construction boundary clears the guard
 /// ([`Self::reset_constructed`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct KillRecord {
+pub struct KillRecord {
     #[serde(skip)]
     killed_by: Option<InternedId>,
     #[serde(default)]

@@ -89,7 +89,7 @@ impl ClientOutbox {
         self.notifies.is_empty() && self.sim_events.is_empty()
     }
 
-    pub(super) fn push_notify(&mut self, notify: ClientNotify) {
+    pub fn push_notify(&mut self, notify: ClientNotify) {
         push_bounded(&mut self.notifies, notify);
     }
 

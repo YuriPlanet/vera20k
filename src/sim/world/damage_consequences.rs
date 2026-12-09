@@ -120,7 +120,7 @@ impl DamageConsequences {
 
     /// The receiver fixture's combat pass result, whose radiation and death
     /// sounds the pass already delivered.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn ordinary(
         mut effects: DeathEffects,
         under_attack_events: Vec<UnderAttackEvent>,

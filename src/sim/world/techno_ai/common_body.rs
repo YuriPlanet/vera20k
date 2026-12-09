@@ -169,7 +169,7 @@ fn veterancy_promotion_step(
 /// The unit arm's tail after the add (`0x6FA85A..0x6FA89D`) retires the damage
 /// smoke when the object holds one; [`Simulation::retire_damage_smoke_after_self_heal`]
 /// is that owner, shared with [`house_heal_arm`] and [`self_heal_step`].
-pub(super) fn house_self_heal_step(
+pub fn house_self_heal_step(
     interner: &StringInterner,
     session: &ScenarioSession,
     substrate: &mut ObjectSubstrate,

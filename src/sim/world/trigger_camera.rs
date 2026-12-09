@@ -15,8 +15,8 @@ impl Simulation {
     /// invalid coordinates stamp the same process CellClass Dummy in order.
     /// Native executable controls for the downstream FocusOn/TacticalAI:
     /// tools/input_oracle/fast_scroll.{py,json,meta.json}.
-    #[cfg(test)]
-    pub(crate) fn trigger_waypoint_ground_coord(&self, index: i32) -> Option<[i32; 3]> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trigger_waypoint_ground_coord(&self, index: i32) -> Option<[i32; 3]> {
         trigger_waypoint_ground_coord(&self.session, self.map.resolved_terrain.as_ref(), index)
     }
 }
@@ -97,8 +97,8 @@ impl Simulation {
     /// Eleven original Steam gamemd controls cover aliases, both deck
     /// flags, signed levels/slopes and the shared Dummy. Scenario CRTs derive
     /// B054BC=416; the Cell coordinate kernel owns all height arithmetic.
-    #[cfg(test)]
-    pub(crate) fn trigger_waypoint_location(&self, index: i32) -> Option<[i32; 3]> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trigger_waypoint_location(&self, index: i32) -> Option<[i32; 3]> {
         trigger_waypoint_location(&self.session, self.map.resolved_terrain.as_ref(), index)
     }
 }
@@ -110,7 +110,7 @@ impl Simulation {
 /// Eleven original Steam gamemd controls cover aliases, both deck
 /// flags, signed levels/slopes and the shared Dummy. Scenario CRTs derive
 /// B054BC=416; the Cell coordinate kernel owns all height arithmetic.
-pub(crate) fn trigger_waypoint_location(
+pub fn trigger_waypoint_location(
     session: &ScenarioSession,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     index: i32,

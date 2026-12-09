@@ -71,7 +71,7 @@ tests-util = []
 
 CORE_MANIFEST = '''
 [package]
-name = "vera20k-core"
+name = "vera20k-sim"
 
 [lib]
 path = "core_lib.rs"
@@ -88,6 +88,8 @@ sim-world = ["sim::world"]
 sim-world-techno = ["sim::world::techno"]
 
 [features]
+dev-overlays = []
+test-support = []
 test-focus = []
 tests-assets = []
 tests-release-save-tests = []
@@ -141,7 +143,7 @@ class TestPrFastPlan(unittest.TestCase):
         self.assertTrue(plan.run_rust)
         self.assertFalse(plan.run_python_tools)
         self.assertEqual(plan.crate_runs, (pr_fast_plan.CrateRun(
-            'vera20k-core', ('sim-combat',), 'dev-overlays,test-support,test-focus,tests-sim-combat',
+            'vera20k-sim', ('sim-combat',), 'dev-overlays,test-support,test-focus,tests-sim-combat',
             ('sim::combat',)),))
         self.assertEqual(plan.client_guard_features, '')
         self.assertEqual(plan.client_diff_filters, ())
@@ -157,7 +159,7 @@ class TestPrFastPlan(unittest.TestCase):
             self.root,
             ['src/sim/trigger_runtime/mod.rs', 'src/sim/world/techno_ai/mod.rs'],
         )
-        run = plan.run_for('vera20k-core')
+        run = plan.run_for('vera20k-sim')
         self.assertEqual(run.groups, ('sim-trigger', 'sim-world-techno'))
         # Must NOT append `::`, which would miss `sim::trigger_runtime::*` and `sim::world::techno_ai::*`.
         self.assertEqual(run.filters, ('sim::trigger', 'sim::world::techno'))
@@ -167,7 +169,7 @@ class TestPrFastPlan(unittest.TestCase):
         # A split crate's run enables what the crates above it enable on it.
         self.assertEqual(plan.run_for('vera20k-util'), pr_fast_plan.CrateRun(
             'vera20k-util', ('util',), 'test-support,test-focus,tests-util', ('util::',)))
-        self.assertEqual(plan.run_for('vera20k-core').groups, ('sim-combat',))
+        self.assertEqual(plan.run_for('vera20k-sim').groups, ('sim-combat',))
         # A file a build script includes belongs to its own crate's group.
         plan = pr_fast_plan.plan_for_files(self.root, ['src/util/sha256.rs'])
         self.assertEqual([run.package for run in plan.crate_runs], ['vera20k-util'])
@@ -193,8 +195,8 @@ class TestPrFastPlan(unittest.TestCase):
     def test_path_attribute_maps_included_file_to_declaring_modules_group(self):
         plan = pr_fast_plan.plan_for_files(self.root, ['src/rules/infantry_pip_tests.rs'])
         # Path stem starts with `i` (rules-a-n), but `src/rules/object_type.rs` includes it in rules-o-z.
-        self.assertEqual(plan.run_for('vera20k-core').groups, ('rules-o-z',))
-        self.assertEqual(plan.run_for('vera20k-core').features,
+        self.assertEqual(plan.run_for('vera20k-sim').groups, ('rules-o-z',))
+        self.assertEqual(plan.run_for('vera20k-sim').features,
                          'dev-overlays,test-support,test-focus,tests-rules-o-z')
 
     def test_more_than_two_groups_caps_diff_tests_to_keep_ci_fast(self):
@@ -208,7 +210,7 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertTrue(plan.run_rust)
         self.assertEqual(plan.crate_runs, ())
-        self.assertTrue(any('skipping diff-scoped vera20k-core tests' in note for note in plan.notes))
+        self.assertTrue(any('skipping diff-scoped vera20k-sim tests' in note for note in plan.notes))
 
     def test_cargo_manifest_edit_runs_rust_gate_and_python_tools_without_narrow_groups(self):
         for manifest in ('Cargo.toml', 'src/Cargo.toml', 'Cargo.lock'):
@@ -252,7 +254,7 @@ class TestPrFastPlan(unittest.TestCase):
                 'tools/save_compatibility/fixtures/v0.4.0.sav',
             ],
         )
-        self.assertEqual(combined.run_for('vera20k-core').groups, ('sim', 'sim-combat'))
+        self.assertEqual(combined.run_for('vera20k-sim').groups, ('sim', 'sim-combat'))
         self.assertEqual(combined.save_guard_filters, (pr_fast_plan.RELEASE_SAVE_TESTS_FILTER,))
         self.assertEqual(combined.client_diff_filters, ())
 
@@ -366,8 +368,8 @@ class TestPrFastPlan(unittest.TestCase):
             code = pr_fast_plan.main(['--files', 'src/net/mod.rs', '--github-output', str(out_file)])
         self.assertEqual(code, 0)
         parsed = json.loads(buf.getvalue())
-        run = {'package': 'vera20k-core', 'groups': ['net'],
-               'features': 'dev-overlays,test-support,test-focus,tests-net', 'filters': ['net::']}
+        run = {'package': 'vera20k-net', 'groups': ['net'],
+               'features': 'test-support,test-focus,tests-net', 'filters': ['net::']}
         self.assertEqual(parsed['crate_test_runs'], [run])
         self.assertIn(f'crate_test_runs={json.dumps([run], separators=(",", ":"))}\n',
                       out_file.read_text(encoding='utf-8'))
@@ -394,7 +396,7 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(
             {run.package: run.groups for run in plan.crate_runs},
-            {'vera20k-rules': ('rules-o-z',), 'vera20k-core': ('rules-in-core',)},
+            {'vera20k-rules': ('rules-o-z',), 'vera20k-headless': ('rules-in-core',)},
         )
         self.assertEqual(plan.client_groups, ('app-input-a-c',))
 
@@ -402,7 +404,7 @@ class TestPrFastPlan(unittest.TestCase):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])
         self.assertEqual(
             {run.package: run.groups for run in plan.crate_runs},
-            {'vera20k-rules': ('rules-o-z',), 'vera20k-core': ('rules-in-core',)},
+            {'vera20k-rules': ('rules-o-z',), 'vera20k-headless': ('rules-in-core',)},
         )
 
     def test_real_repo_map_change_also_runs_the_map_tests_that_need_the_engine(self):
@@ -411,7 +413,25 @@ class TestPrFastPlan(unittest.TestCase):
                 plan = pr_fast_plan.plan_for_files(REPO_ROOT, [path])
                 self.assertEqual(
                     {run.package: run.groups for run in plan.crate_runs},
-                    {'vera20k-map': ('map',), 'vera20k-core': ('map-in-core',)},
+                    {'vera20k-map': ('map',), 'vera20k-headless': ('map-in-core',)},
+                )
+
+    def test_real_repo_split_engine_crates_route_edits_to_their_own_crate(self):
+        cases = (
+            ('src/sim/rng.rs', {'vera20k-sim-base': ('sim-base',)}),
+            ('src/sim/base_plan_generation.rs', {'vera20k-sim': ('sim-a-b',)}),
+            ('src/net/lockstep.rs', {'vera20k-net': ('net',)}),
+            ('src/skirmish_launch/mod.rs', {'vera20k-skirmish-launch': ('skirmish-launch',)}),
+            ('src/play_cli/mod.rs', {'vera20k-play-cli': ('play-cli',)}),
+            ('src/headless_scenario/mod.rs', {'vera20k-headless': ('scenario',)}),
+            ('src/sim_in_headless/world/ice_tests.rs', {'vera20k-headless': ('sim-headless-world',)}),
+        )
+        for path, expected in cases:
+            with self.subTest(path=path):
+                plan = pr_fast_plan.plan_for_files(REPO_ROOT, [path])
+                self.assertEqual(
+                    {run.package: run.groups for run in plan.crate_runs},
+                    expected,
                 )
 
 

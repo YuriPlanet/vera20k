@@ -15,7 +15,7 @@ use super::{Miner, MinerConfig, miner_kind_for_object};
 /// Authoritative entity→Miner records. The entity's box is a derived
 /// read/save cache; this table is the only gameplay writer.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct MinerStore {
+pub struct MinerStore {
     records: BTreeMap<u64, Miner>,
 }
 

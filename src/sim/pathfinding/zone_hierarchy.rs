@@ -155,7 +155,7 @@ const ZONE_BASE_COSTS: [i32; passability::TERRAIN_TYPE_COUNT] = [1, 0, 0, 1, 1, 
 /// top level. `zone_type` is the reduced 0..7 type consumed by the movement-zone
 /// passability matrix and base-cost table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ZoneRecord {
+pub struct ZoneRecord {
     pub zone_id: ZoneId,
     pub parent: ZoneId,
     pub zone_type: u8,
@@ -199,7 +199,7 @@ impl ZoneRecord {
 
 /// Ordered edge record. The order inside a zone's edge list is load-bearing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ZoneEdgeRecord {
+pub struct ZoneEdgeRecord {
     pub neighbor: ZoneId,
     pub flag: u8,
 }
@@ -284,7 +284,7 @@ impl ZoneLevelGraph {
         }
     }
 
-    pub(crate) fn record_slot_count(&self) -> usize {
+    pub fn record_slot_count(&self) -> usize {
         self.records.len()
     }
 
@@ -334,12 +334,12 @@ impl ZoneLevelGraph {
     }
 
     #[inline]
-    pub(crate) fn record(&self, zone: ZoneId) -> Option<ZoneRecord> {
+    pub fn record(&self, zone: ZoneId) -> Option<ZoneRecord> {
         self.records.get(zone as usize).copied().flatten()
     }
 
     #[inline]
-    pub(crate) fn edges(&self, zone: ZoneId) -> &[ZoneEdgeRecord] {
+    pub fn edges(&self, zone: ZoneId) -> &[ZoneEdgeRecord] {
         self.edges
             .get(zone as usize)
             .map(Vec::as_slice)
@@ -360,7 +360,7 @@ impl ZoneLevelGraph {
         self.cell_zone_ids.get(idx).copied().unwrap_or(ZONE_INVALID)
     }
 
-    pub(crate) fn cell_zone_ids(&self) -> &[ZoneId] {
+    pub fn cell_zone_ids(&self) -> &[ZoneId] {
         &self.cell_zone_ids
     }
 
@@ -421,7 +421,7 @@ impl ZoneLevelGraph {
         &mut self.cell_zone_ids
     }
 
-    pub(crate) fn native_padding_zone(&self, index: usize) -> ZoneId {
+    pub fn native_padding_zone(&self, index: usize) -> ZoneId {
         self.native_padding_zone_ids
             .get(&index)
             .copied()

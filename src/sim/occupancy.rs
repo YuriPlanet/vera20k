@@ -24,7 +24,7 @@ use crate::util::fixed_math::SimFixed;
 /// UnitClass vehicle-occupation bit in both CellClass occupation planes.
 pub(crate) const VEHICLE_OCCUPATION_BIT: u8 = 0x20;
 /// Generic ObjectClass occupation bit used by landed AircraftClass objects.
-pub(crate) const OBJECT_OCCUPATION_BIT: u8 = 0x40;
+pub const OBJECT_OCCUPATION_BIT: u8 = 0x40;
 pub(crate) const BUILDING_OCCUPATION_BIT: u8 = 0x80;
 
 /// Object identities on a CellClass ground/deck list. Terrain remains owned
@@ -244,7 +244,7 @@ impl RawCellOccupation {
 /// Identity of the CellClass holding a raw byte. All missing map slots share
 /// one receiver; stamping its coordinate never changes this storage key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RawCellKey {
+pub enum RawCellKey {
     Real(u16, u16),
     Dummy,
 }
@@ -342,7 +342,7 @@ impl EntryCellTouchLog {
 }
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RawCellOccupationGrid {
+pub struct RawCellOccupationGrid {
     cells: CellMap<RawCellOccupation>,
     // The process-global fallback Cell is not Scenario save payload. Map
     // Resize reconstructs it: Cell47BC2D/30 owners=-1,47BD95/9B raw bytes=0.
@@ -398,7 +398,7 @@ impl RawCellOccupationGrid {
         &mut self.dummy
     }
 
-    pub(crate) fn bits_at(&self, key: RawCellKey, layer: MovementLayer) -> u8 {
+    pub fn bits_at(&self, key: RawCellKey, layer: MovementLayer) -> u8 {
         self.occupant_at(key, layer).0
     }
 
@@ -509,7 +509,7 @@ impl RawCellOccupationGrid {
         ))
     }
 
-    pub(crate) fn mark_ground(&mut self, rx: u16, ry: u16, mask: u8) {
+    pub fn mark_ground(&mut self, rx: u16, ry: u16, mask: u8) {
         self.mark_ground_at(RawCellKey::Real(rx, ry), mask);
     }
 
@@ -550,7 +550,7 @@ impl RawCellOccupationGrid {
         }
     }
 
-    pub(crate) fn ground_bits(&self, rx: u16, ry: u16) -> u8 {
+    pub fn ground_bits(&self, rx: u16, ry: u16) -> u8 {
         self.cells.get(&(rx, ry)).map_or(0, |cell| cell.ground)
     }
 
@@ -584,7 +584,7 @@ impl RawCellOccupationGrid {
         self.write_occupant(key, MovementLayer::Ground, mask, None, false);
     }
 
-    pub(crate) fn mark_deck(&mut self, rx: u16, ry: u16, mask: u8) {
+    pub fn mark_deck(&mut self, rx: u16, ry: u16, mask: u8) {
         if mask != 0 {
             self.writes = self.writes.wrapping_add(1);
             self.entry_dirty.note(rx, ry);
@@ -600,8 +600,8 @@ impl RawCellOccupationGrid {
         self.update_and_prune(rx, ry, |cell| cell.deck &= !mask);
     }
 
-    #[cfg(test)]
-    pub(crate) fn deck_bits(&self, rx: u16, ry: u16) -> u8 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn deck_bits(&self, rx: u16, ry: u16) -> u8 {
         self.cells.get(&(rx, ry)).map_or(0, |cell| cell.deck)
     }
 
@@ -659,7 +659,7 @@ impl RawCellOccupationGrid {
 /// An absent entry is exactly zero; wrapping increments that reach zero and
 /// guarded decrements that reach zero remove the sparse entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct HiddenOccupationGrid {
+pub struct HiddenOccupationGrid {
     cells: CellMap<u32>,
 }
 
@@ -1129,7 +1129,7 @@ impl CellOccupancy {
     }
 
     /// Infantry occupants on a given layer, preserving layer-list order.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn infantry(&self, layer: MovementLayer) -> impl Iterator<Item = (u64, u8)> + '_ {
         self.as_slice()
             .iter()
@@ -1564,7 +1564,7 @@ impl OccupancyGrid {
 
     /// Remove an entity from a cell, walking ALL layers. No-op if entity not found.
     /// For structures, caller must invoke once per foundation cell.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn remove(&mut self, rx: u16, ry: u16, entity_id: u64) {
         self.bump_generation();
         self.entry_dirty.note(rx, ry);

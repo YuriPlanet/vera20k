@@ -51,9 +51,6 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_heap::NativeHeap;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, X87Ordering};
 
-#[cfg(all(test, any(tests_sim_h_o, tests_sim_world_c_o)))]
-pub(crate) mod queue_oracle_tests;
-
 /// The `1e-05` double at `0x007E3810` every tiberium percentage gate compares
 /// against (`CanGrowTiberium @ 0x00483620`, `CanSpreadTiberium @ 0x00483690`,
 /// `GrowthProcessor @ 0x00722F00`, `SpreadProcessor @ 0x00722440`).
@@ -177,7 +174,7 @@ impl OreGrowthConfig {
     }
 
     /// Re-read the gates for the scenario being loaded ([`Self::resolve`]).
-    pub(crate) fn reload_for_scenario(
+    pub fn reload_for_scenario(
         &mut self,
         basic: &BasicSection,
         session: &crate::sim::scenario_session::ScenarioSession,
@@ -286,6 +283,24 @@ pub enum NativeQueueInsert {
 }
 
 impl NativeTiberiumQueue {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_parts_for_test(
+        entries: Vec<NativeTiberiumQueueEntry>,
+        heap: NativeHeap<u32>,
+    ) -> Self {
+        Self { entries, heap }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn entries_for_test(&self) -> &[NativeTiberiumQueueEntry] {
+        &self.entries
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn heap_slice_for_test(&self) -> &[u32] {
+        self.heap.as_slice()
+    }
+
     pub fn with_capacity(capacity: u32) -> Self {
         Self {
             entries: Vec::new(),
@@ -303,7 +318,7 @@ impl NativeTiberiumQueue {
     }
 
     /// Entry-array counter (`+0x10C` / `+0xF0`).
-    fn array_len(&self) -> usize {
+    pub fn array_len(&self) -> usize {
         self.entries.len()
     }
 
@@ -529,6 +544,16 @@ pub struct OreGrowthState {
 }
 
 impl OreGrowthState {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn native_tiberium_for_test(&self) -> &NativeTiberiumState {
+        &self.native_tiberium
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn native_tiberium_mut_for_test(&mut self) -> &mut NativeTiberiumState {
+        &mut self.native_tiberium
+    }
+
     /// Empty growth and spread state for a map of the given dimensions.
     pub fn new(map_width: u16, map_height: u16) -> Self {
         Self {
@@ -1174,8 +1199,8 @@ fn growth_queue_priority_delay(raw: u32) -> i32 {
 }
 
 impl Simulation {
-    #[cfg(test)]
-    pub(crate) fn tick_native_growth_driver(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tick_native_growth_driver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
@@ -1309,8 +1334,8 @@ pub(crate) fn tick_native_growth_driver(
 }
 
 impl Simulation {
-    #[cfg(test)]
-    pub(crate) fn process_native_growth_for_type_with_placement(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn process_native_growth_for_type_with_placement(
         &mut self,
         type_id: TiberiumTypeId,
         rules: &RuleSet,
@@ -1570,8 +1595,8 @@ pub(crate) fn process_native_growth_for_type_with_placement(
 }
 
 impl Simulation {
-    #[cfg(test)]
-    pub(crate) fn tick_native_spread_driver(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tick_native_spread_driver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
@@ -1701,8 +1726,8 @@ pub(crate) fn tick_native_spread_driver(
 }
 
 impl Simulation {
-    #[cfg(test)]
-    pub(crate) fn process_native_spread_for_type_with_placement(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn process_native_spread_for_type_with_placement(
         &mut self,
         type_id: TiberiumTypeId,
         rules: &RuleSet,

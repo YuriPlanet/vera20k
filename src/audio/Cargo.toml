@@ -23,18 +23,27 @@ audio = ["audio"]
 
 [features]
 # Browser builds: one AudioContext fed from rodio's mixer (`audio::web_output`).
-wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
+wasm = [
+    "vera20k-util/wasm",
+    "vera20k-rules/wasm",
+    "vera20k-sim/wasm",
+    "dep:wasm-bindgen",
+    "dep:js-sys",
+    "dep:web-sys",
+]
 # The replay-to-video renderer's audio capture; the client forwards its own
 # feature of the same name.
 video = []
 # Test helpers other crates' tests use; their dev-dependencies enable it.
-test-support = ["vera20k-core/test-support"]
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-sim/test-support"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-audio = []
 
 [dependencies]
-vera20k-core = { path = ".." }
+vera20k-util = { path = "../util" }
+vera20k-rules = { path = "../rules" }
+vera20k-sim = { path = "../sim" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
@@ -48,9 +57,9 @@ js-sys = { version = "0.3", optional = true }
 web-sys = { version = "0.3", optional = true, features = ["AudioContext", "BaseAudioContext"] }
 
 [dev-dependencies]
-# The features the workspace's test build enables on core, so this crate's own
-# test run shares that build of it.
-vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+vera20k-util = { path = "../util", features = ["test-support"] }
+vera20k-rules = { path = "../rules", features = ["test-support"] }
+vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
 
 [lints]
 workspace = true

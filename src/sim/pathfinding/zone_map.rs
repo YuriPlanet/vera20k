@@ -123,7 +123,7 @@ impl ZoneMap {
 
     /// The ground-layer zone ID array (test fixtures only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn zone_ids_slice(&self) -> &[ZoneId] {
+    pub fn zone_ids_slice(&self) -> &[ZoneId] {
         &self.zone_ids
     }
 
@@ -699,7 +699,7 @@ impl ZoneGrid {
     /// topology. Native permits an unchecked movement-row access, but Rust has
     /// no sound equivalent for that undefined read, so a non-concrete row or a
     /// missing cluster entry fails explicitly.
-    pub(crate) fn get_zone_id_nonbridge_native(
+    pub fn get_zone_id_nonbridge_native(
         &self,
         coord: (i32, i32),
         movement_zone: MovementZone,
@@ -898,7 +898,7 @@ impl ZoneGrid {
 
     /// The native projected endpoint can address padding or a linear alias.
     /// Ordinary A* expansion keeps its represented-cell lookup on the graph.
-    pub(crate) fn hierarchy_zone_at_native(
+    pub fn hierarchy_zone_at_native(
         &self,
         level: usize,
         coord: (u16, u16),
@@ -931,7 +931,7 @@ impl ZoneGrid {
             previous.map_or(1, |zones| zones.hierarchy_replaces.wrapping_add(1));
     }
 
-    pub(crate) fn bridge_records(&self) -> &[crate::sim::bridge_state::BridgeEndpointRecord] {
+    pub fn bridge_records(&self) -> &[crate::sim::bridge_state::BridgeEndpointRecord] {
         &self.bridge_records
     }
 
@@ -1088,7 +1088,7 @@ impl ZoneGrid {
                 == Some(&terrain.cell(x, y).map_or(0, |cell| cell.level))
     }
 
-    pub(crate) fn refresh_base_cell_attributes_at(
+    pub fn refresh_base_cell_attributes_at(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         x: u16,
@@ -1115,7 +1115,7 @@ impl ZoneGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn base_movement_class_at(&self, x: u16, y: u16) -> Option<u8> {
+    pub fn base_movement_class_at(&self, x: u16, y: u16) -> Option<u8> {
         if x >= self.width || y >= self.height {
             return None;
         }
@@ -1137,7 +1137,7 @@ impl ZoneGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn base_topology_mut_for_test(&mut self) -> &mut zone_build::BaseZoneTopology {
+    pub fn base_topology_mut_for_test(&mut self) -> &mut zone_build::BaseZoneTopology {
         self.base_topology_mut()
     }
 

@@ -12,10 +12,10 @@ pub enum Family {
     Low,
 }
 
-pub(crate) type Rect = [i32; 4];
+pub type Rect = [i32; 4];
 
 /// The cell reads of [`hut_anchor`].
-pub(crate) trait HutCells {
+pub trait HutCells {
     type Cell: Copy;
     type Error;
     fn lookup(&mut self, requested: CellCoord) -> Self::Cell;
@@ -191,7 +191,7 @@ pub(crate) fn restore_span<H: RepairHost>(
 /// lies two steps back from the first cell without 0x400. Returns the anchor
 /// and the walk direction, 6 for a 0x800 starter and 0 otherwise; `None`
 /// where native returns (no starter, or a fourth 0x400 cell, `0x005742FE`).
-pub(crate) fn hut_anchor<H: HutCells>(
+pub fn hut_anchor<H: HutCells>(
     host: &mut H,
     input: CellCoord,
 ) -> Result<Option<(CellCoord, u8)>, H::Error> {

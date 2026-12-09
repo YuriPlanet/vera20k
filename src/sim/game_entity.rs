@@ -43,7 +43,7 @@ mod wire;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
-pub(in crate::sim) use wire::{GameEntityWire, GameEntityWireRef};
+pub use wire::{GameEntityWire, GameEntityWireRef};
 
 use crate::sim::object_fall::ObjectFallState;
 
@@ -488,7 +488,8 @@ pub struct GameEntity {
     pub bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
     /// Infantry fear/prone runtime. `None` for non-infantry entities.
     #[serde(default)]
-    pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
+    #[doc(hidden)]
+    pub infantry: Option<crate::sim::infantry::InfantryRuntime>,
     /// Optional body-rocking state only. Drive/Ship slope transitions belong
     /// to their typed locomotor payloads. This defaults to `None` and becomes
     /// present only when an explicit body-rocking producer activates it.
@@ -595,7 +596,8 @@ pub struct BuildingPart {
     ///
     /// [`PoweredCenter`]: crate::sim::powered_unit::PoweredCenter
     #[serde(default)]
-    pub(crate) building_powered_center: crate::sim::powered_unit::PoweredCenter,
+    #[doc(hidden)]
+    pub building_powered_center: crate::sim::powered_unit::PoweredCenter,
     /// HasEngineer (`BuildingClass+0x6CC`), a [`HasEngineer`] that
     /// `sim::building_art` owns.
     ///
@@ -631,7 +633,8 @@ pub struct BuildingPart {
     ///
     /// [`C4Detonation`]: crate::sim::c4_plant::C4Detonation
     #[serde(default)]
-    pub(crate) pending_c4_detonation: crate::sim::c4_plant::C4Detonation,
+    #[doc(hidden)]
+    pub pending_c4_detonation: crate::sim::c4_plant::C4Detonation,
     /// A building's HasBeenCaptured byte (`BuildingClass+0x6E3`), a
     /// [`HasBeenCaptured`] that `crew_survival` owns.
     ///
@@ -821,10 +824,12 @@ pub struct Seldom {
     /// `sim::vision` owns.
     ///
     /// [`SightFacts`]: crate::sim::vision::SightFacts
-    pub(crate) sight: crate::sim::vision::SightFacts,
+    #[doc(hidden)]
+    pub sight: crate::sim::vision::SightFacts,
     /// Foot65C/664 high-flying sight refresh timer, virtualized per viewer.
     /// Independent of the retained sight-admission latch and stored footprint.
-    pub(crate) sight_refresh_timers: crate::sim::vision::SightRefreshTimers,
+    #[doc(hidden)]
+    pub sight_refresh_timers: crate::sim::vision::SightRefreshTimers,
     // --- Bool markers (were zero-size ECS components) ---
     /// IsSelected (`ObjectClass+0x83`), a [`Selection`] that the Select and
     /// Deselect owners (`world::world_commands`) write.
@@ -874,7 +879,8 @@ pub struct Seldom {
     ///
     /// [`DropCredit`]: crate::sim::locomotor_lift::DropCredit
     #[serde(default)]
-    pub(crate) drop_credit: crate::sim::locomotor_lift::DropCredit,
+    #[doc(hidden)]
+    pub drop_credit: crate::sim::locomotor_lift::DropCredit,
     /// Techno+0x1F8, a [`SetterForceReassign`] that `movement::track_path`
     /// owns.
     ///
@@ -912,7 +918,8 @@ pub struct Seldom {
     ///
     /// [`AiSellRepair`]: crate::sim::production::AiSellRepair
     #[serde(default)]
-    pub(crate) ai_sell_repair: crate::sim::production::AiSellRepair,
+    #[doc(hidden)]
+    pub ai_sell_repair: crate::sim::production::AiSellRepair,
     /// Techno `+0x4F8`, a [`DeployVoiceSuppression`] that
     /// `world::selection_voice` owns.
     ///
@@ -935,10 +942,12 @@ pub struct Seldom {
     /// Techno+3B8 burst and +43C radial launch indices, owned by
     /// `combat::burst`. Only the burst index resets on a null target.
     #[serde(default)]
-    pub(crate) weapon_burst: crate::sim::combat::burst::WeaponBurst,
+    #[doc(hidden)]
+    pub weapon_burst: crate::sim::combat::burst::WeaponBurst,
     /// Foot+68E automatic charging-target intent, owned by `sim::tesla_charging`.
     #[serde(default)]
-    pub(crate) tesla_charger: crate::sim::tesla_charging::TeslaCharger,
+    #[doc(hidden)]
+    pub tesla_charger: crate::sim::tesla_charging::TeslaCharger,
     /// Runtime-only Foot bridge mismatch latch (`FootClass+0x68b` in YR).
     #[serde(default)]
     pub(crate) runtime_bridge_transition:
@@ -1525,7 +1534,7 @@ impl GameEntity {
     }
 
     /// Mutations remain on the shared ammo owner, rather than a caller's copy.
-    pub(crate) fn ammo_mut(&mut self) -> Option<&mut TechnoAmmo> {
+    pub fn ammo_mut(&mut self) -> Option<&mut TechnoAmmo> {
         self.seldom.ammo.as_mut()
     }
 
@@ -1775,7 +1784,7 @@ impl GameEntity {
         self.seldom.door.timer_fields()
     }
 
-    pub(crate) fn open_door(&mut self, ticks: u32, frame: u32) {
+    pub fn open_door(&mut self, ticks: u32, frame: u32) {
         self.seldom.door.open(ticks, frame);
     }
 
@@ -2049,7 +2058,7 @@ impl GameEntity {
     }
 
     /// Constructor House identity, preserved across ownership transfers and load.
-    pub(crate) fn initial_owner(&self) -> InternedId {
+    pub fn initial_owner(&self) -> InternedId {
         self.seldom.initial_owner
     }
 
@@ -2267,7 +2276,7 @@ impl GameEntity {
         self.cloak.as_deref_mut()
     }
 
-    pub(crate) fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
+    pub fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
         let _ = self.note_names();
         self.cloak = cloak;
     }
@@ -2344,7 +2353,7 @@ impl GameEntity {
     }
 
     /// AbstractClass+10, the native UniqueID.
-    pub(crate) fn native_unique_id(&self) -> i32 {
+    pub fn native_unique_id(&self) -> i32 {
         self.seldom.native_unique_id
     }
 
@@ -2914,7 +2923,7 @@ impl GameEntity {
         self.fall.falling()
     }
 
-    pub(crate) fn was_dropped_as_bomb(&self) -> bool {
+    pub fn was_dropped_as_bomb(&self) -> bool {
         self.fall.dropped_as_bomb()
     }
 
@@ -3022,7 +3031,7 @@ impl GameEntity {
     }
 
     /// DropAsBomb5F416A/71 writes neither Location nor FallRate nor +84.
-    pub(crate) fn begin_bomb_fall(&mut self) {
+    pub fn begin_bomb_fall(&mut self) {
         self.fall.begin_bomb();
     }
 
@@ -3038,7 +3047,7 @@ impl GameEntity {
         self.fall.drop_parachute_as_bomb();
     }
 
-    pub(crate) fn finish_fall(&mut self) {
+    pub fn finish_fall(&mut self) {
         if self.fall.falling() {
             self.fall.finish();
         }
@@ -3195,7 +3204,7 @@ impl GameEntity {
 
     /// Wave (0x75F3F3) and area damage (0x4899F1) both require a live,
     /// cell-marked object outside limbo with positive health.
-    pub(crate) fn is_live_on_map(&self) -> bool {
+    pub fn is_live_on_map(&self) -> bool {
         self.lifecycle.object_alive()
             && self.lifecycle.cell_marked()
             && !self.lifecycle.in_limbo()
@@ -3215,7 +3224,7 @@ impl GameEntity {
     /// `TechnoClass::AI_Update`'s `+0xC4` increment (`0x006FA646`) once per
     /// visit. A sleeping building's relight sample (`0x00450A47`) is current
     /// (`BuildingArt::tint_sample_is_current`), which its visits keep as it is.
-    pub(crate) fn settle_sleep(&mut self, owed: u32) {
+    pub fn settle_sleep(&mut self, owed: u32) {
         self.mission.add_owed_ai_visits(owed);
     }
 

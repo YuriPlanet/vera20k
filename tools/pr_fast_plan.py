@@ -36,8 +36,8 @@ def base_features(crate: group_tests.Crate) -> tuple[str, ...]:
         return CORE_BASE_FEATURES
     return tuple(name for name in SPLIT_BASE_FEATURES if name in crate.features)
 
-# Engine crate and test group that own `release_save_tests` (compiled without `app`).
-SAVE_GUARD_PACKAGE = 'vera20k-core'
+# Engine crate and test group that own `release_save_tests` (compiled without `app` or `net`).
+SAVE_GUARD_PACKAGE = 'vera20k-sim'
 SAVE_GUARD_GROUP = 'release-save-tests'
 
 SAVE_FIXTURES_PREFIX = 'tools/save_compatibility/fixtures/'
@@ -92,7 +92,6 @@ WIDE_RUST_FILES = frozenset({
     'rust-toolchain.toml',
     'src/Cargo.toml',
     'src/core_lib.rs',
-    'src/core_build.rs',
     'src/lib.rs',
     'src/main.rs',
     'src/test_group_cfgs.rs',
@@ -189,7 +188,6 @@ def _path_attr_owners(
     if not src_dir.is_dir():
         return {}
     resolved_root = root.resolve()
-    top_owner = {top: crate for crate in crates.values() for top in crate.top_modules}
     crate_roots = {crate.crate_root: crate.package for crate in crates.values()}
     owners: dict[str, list[tuple[str, str]]] = {}
 
@@ -200,15 +198,15 @@ def _path_attr_owners(
         if rel_posix in scripts:
             # A build script's `#[path]` includes are no modules of its crate.
             continue
-        top = rel.parts[1].removesuffix('.rs')
-        if rel_posix in crate_roots:
+        is_root = rel_posix in crate_roots
+        if is_root:
             crate = crates[crate_roots[rel_posix]]
             base = ''
-        elif top in top_owner:
-            crate = top_owner[top]
-            base = group_tests.module_path(rel)
         else:
-            continue
+            crate = group_tests.file_owner(rel_posix, crates)
+            if crate is None:
+                continue
+            base = group_tests.module_path(rel)
         text = path.read_text(encoding='utf-8')
         if '#[path' not in text:
             continue
@@ -227,12 +225,19 @@ def _path_attr_owners(
             mod_match = _MOD_DECL.match(text, pos)
             if not mod_match:
                 continue
-            target_path = (path.parent / target_rel).resolve()
+            if is_root:
+                enclosing = group_tests._enclosing_inline_mods_with_paths(text, match.start())
+                base_dir = group_tests._inline_base_dir(path.parent, enclosing)
+                target_path = (base_dir / target_rel).resolve()
+                mod_base = '::'.join(name for name, _ in enclosing)
+            else:
+                target_path = (path.parent / target_rel).resolve()
+                mod_base = base
             try:
                 target_posix = target_path.relative_to(resolved_root).as_posix()
             except ValueError:
                 continue
-            full_mod = f'{base}::{mod_match.group(1)}' if base else mod_match.group(1)
+            full_mod = f'{mod_base}::{mod_match.group(1)}' if mod_base else mod_match.group(1)
             group = crate.group_of(full_mod)
             if group is not None:
                 entry = (crate.package, group)
@@ -269,16 +274,12 @@ def _crate_and_groups(
         return []
     if rel_path in path_owners:
         return path_owners[rel_path]
-    parts = Path(rel_path).parts
-    if len(parts) < 2:
+    crate = group_tests.file_owner(rel_path, crates)
+    if crate is None:
         return []
-    top = parts[1].removesuffix('.rs')
-    for crate in crates.values():
-        if top in crate.top_modules:
-            mod = group_tests.module_path(Path(rel_path))
-            group = crate.group_of(mod)
-            return [(crate.package, group)] if group is not None else []
-    return []
+    mod = group_tests.module_path(Path(rel_path))
+    group = crate.group_of(mod)
+    return [(crate.package, group)] if group is not None else []
 
 
 def _libtest_filter(prefix: str, crate: group_tests.Crate) -> str:

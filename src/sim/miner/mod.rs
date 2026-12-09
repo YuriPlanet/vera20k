@@ -47,7 +47,7 @@ mod refinery_reach_tests;
 #[path = "store_tests.rs"]
 mod store_tests;
 
-pub(crate) use self::harvest_mission::mission_harvest;
+pub use self::harvest_mission::mission_harvest;
 pub(crate) use self::miner_system::extract_bale;
 pub(crate) use self::refinery_dock::{
     clear_unload_anim_for_destination, clear_unload_latch, drain_first_slot, mission_unload,

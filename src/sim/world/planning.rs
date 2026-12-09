@@ -71,7 +71,7 @@ use std::hash::{Hash, Hasher};
 use crate::util::lookup_hash::LookupMap;
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct PlanningState {
+pub struct PlanningState {
     next_node: u64,
     nodes: BTreeMap<u64, PlanningNode>,
     // Derived coordinate index; mutations are centralized in insert/remove_node.

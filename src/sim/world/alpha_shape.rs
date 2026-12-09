@@ -103,7 +103,7 @@ struct AlphaShape {
 /// the front, in the order the previous odd frame's updates appended them,
 /// where Ares' vector erase shifts every later shape. The order is the same.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct AlphaShapes {
+pub struct AlphaShapes {
     shapes: VecDeque<AlphaShape>,
 }
 

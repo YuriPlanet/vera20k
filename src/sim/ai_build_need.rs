@@ -93,7 +93,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 thread_local! {
     /// Observation only: the [`manage_build_queue`] calls on this thread
     /// while a test holds `Some`.
-    pub(crate) static MANAGE_CALLS: std::cell::Cell<Option<u32>> =
+    pub static MANAGE_CALLS: std::cell::Cell<Option<u32>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -101,14 +101,14 @@ thread_local! {
 /// BuildRefinery=` and `BuildWeapons=` types (`HouseClass::
 /// FirstBuildableFromArray @ 0x005051E0`) and its first `[General]
 /// HarvesterUnit=` (the `Owner=` scan each body inlines).
-struct EconomyTypes<'r> {
-    refinery: Option<&'r ObjectType>,
-    war_factory: Option<&'r ObjectType>,
-    harvester: Option<&'r ObjectType>,
+pub struct EconomyTypes<'r> {
+    pub refinery: Option<&'r ObjectType>,
+    pub war_factory: Option<&'r ObjectType>,
+    pub harvester: Option<&'r ObjectType>,
 }
 
 impl<'r> EconomyTypes<'r> {
-    fn of(
+    pub fn of(
         interner: &StringInterner,
         session: &ScenarioSession,
         rules: &'r RuleSet,
@@ -250,7 +250,7 @@ fn ra2_can_make_money(
 /// - both, with a destination: a war factory and the harvester's price, or a
 ///   base and the war factory's and the harvester's, or the refinery's;
 /// - both, without one: a base and more than the refinery's price.
-fn can_make_money(
+pub fn can_make_money(
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -316,7 +316,7 @@ fn can_make_money(
 ///   without both): when that is the building choice (`+0x564C`), as for the
 ///   harvester with the factory holding that building; otherwise when its
 ///   price exceeds the money.
-pub(crate) fn check_build_need(
+pub fn check_build_need(
     entities: &EntityStore,
     interner: &StringInterner,
     production: &ProductionState,
@@ -481,7 +481,7 @@ fn refinery_under_construction(
 /// in FactoryClass::Array order whose object (`FactoryClass::GetObject @
 /// 0x004CA160`) `holds` accepts by its type (`0x004FDB0E..0x004FDB79`,
 /// `0x004FDC0C..0x004FDC70`).
-fn balance_owed(
+pub fn balance_owed(
     interner: &StringInterner,
     production: &ProductionState,
     rules: &RuleSet,
@@ -855,6 +855,3 @@ fn restart_production(
 #[path = "ai_build_need_tests.rs"]
 mod tests;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "ai_build_need_retail_tests.rs"]
-mod retail_tests;

@@ -151,6 +151,35 @@ class TestGroupTests(unittest.TestCase):
             b'pub fn a() {}\r\npub fn b() {}\r\n#[cfg(all(test, tests_sim))]\r\nmod tests {}\r\n',
         )
 
+    def test_nested_split_crate_with_path_modules_owns_only_its_declared_files(self):
+        (self.root / 'Cargo.toml').write_text(
+            '[package]\nname = "vera20k"\n\n[workspace]\nmembers = ["src", "src/sim/base"]\n',
+            encoding='utf-8',
+        )
+        files = {
+            'src/sim/base/Cargo.toml': (
+                '[package]\nname = "vera20k-sim-base"\nbuild = "../../groups_build.rs"\n\n'
+                '[lib]\npath = "lib.rs"\n\n[package.metadata.test-groups]\n'
+                'sim-base = ["sim"]\n\n[features]\ntest-focus = []\ntests-sim-base = []\n'
+            ),
+            'src/sim/base/lib.rs': '#[path = ".."]\npub mod sim {\n    pub mod rng;\n}\n',
+            'src/sim/rng.rs': '#[cfg(test)]\nmod tests {}\n',
+            'src/sim/base_plan.rs': '#[cfg(test)]\nmod tests {}\n',
+            'src/sim/mod.rs': 'pub mod ammo;\npub mod base_plan;\n',
+            'src/groups_build.rs': 'fn main() {}\n',
+        }
+        for name, text in files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text, encoding='utf-8')
+        crates = group_tests.load(self.root)
+        by_file = {
+            mod.path.relative_to(self.root).as_posix(): mod.package
+            for mod in group_tests.test_modules(self.root, crates)
+        }
+        self.assertEqual(by_file['src/sim/rng.rs'], 'vera20k-sim-base')
+        self.assertEqual(by_file['src/sim/base_plan.rs'], 'vera20k-core')
+        self.assertEqual(by_file['src/sim/ammo.rs'], 'vera20k-core')
+
 
 if __name__ == '__main__':
     unittest.main()

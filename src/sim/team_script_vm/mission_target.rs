@@ -14,7 +14,7 @@ impl Simulation {
     /// setters apply in member order when the world caller's call returns,
     /// after the team's own writes; each later member's preflight answers
     /// before the earlier members' setters ran.
-    pub(crate) fn team_assign_mission_target(
+    pub fn team_assign_mission_target(
         &mut self,
         team_id: u64,
         target: Option<TeamTarget>,
@@ -51,7 +51,7 @@ impl Simulation {
 /// setters apply in member order when the world caller's call returns,
 /// after the team's own writes; each later member's preflight answers
 /// before the earlier members' setters ran.
-pub(crate) fn team_assign_mission_target(
+pub fn team_assign_mission_target(
     playfield_bounds_owner: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,

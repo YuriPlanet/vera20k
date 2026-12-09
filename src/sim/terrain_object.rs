@@ -1217,7 +1217,7 @@ impl TerrainObjectStore {
 /// container and its transfers exist only in tests.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Default, Clone)]
-pub(crate) struct TerrainAreaState {
+pub struct TerrainAreaState {
     store: TerrainObjectStore,
     raw_occupation: RawCellOccupationGrid,
     navigation_changed_cells: Vec<(u16, u16)>,

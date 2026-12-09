@@ -154,7 +154,7 @@ pub(crate) fn remove_house_self_heal(
 /// written the new owner by then, which is why an earlier version that read
 /// the entity's current owner back never took the counters off the house
 /// that lost the building.
-pub(crate) fn remove_old_owner_self_heal(
+pub fn remove_old_owner_self_heal(
     entities: &EntityStore,
     interner: &StringInterner,
     houses: &mut Houses,
@@ -697,7 +697,7 @@ impl Simulation {
         );
     }
 
-    pub(crate) fn change_owner_with_rules(
+    pub fn change_owner_with_rules(
         &mut self,
         stable_id: u64,
         new_owner: InternedId,
@@ -713,7 +713,7 @@ impl Simulation {
     /// FreeUnit (`0x004720D5`), PsyDom's permanent capture, Ares'
     /// ApplyPermaMC and Dominator transfer. The transfer is the same; only
     /// the Wasm module `HouseTransferred` record says why (`value` 1).
-    pub(crate) fn change_owner_by_mind_control(
+    pub fn change_owner_by_mind_control(
         &mut self,
         stable_id: u64,
         new_owner: InternedId,

@@ -170,7 +170,7 @@ impl Simulation {
     /// rejects any unmatched modeled native pointer, cleans only deliberate
     /// weak/derived identities, and reconstructs skipped indexes in dependency
     /// order.
-    pub(crate) fn restore_after_snapshot_load(&mut self) -> Result<(), SnapshotRestoreError> {
+    pub fn restore_after_snapshot_load(&mut self) -> Result<(), SnapshotRestoreError> {
         let retain_continuation = retains_snapshot_continuation(&self.session);
         // Wasm extension modules come back with their memory and globals;
         // no module code runs.
@@ -512,7 +512,7 @@ impl Simulation {
     /// through the dynamic terrain cells above, and its overlay identity and
     /// state byte through OverlayGrid.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn restore_map_authority_after_snapshot_load(
+    pub fn restore_map_authority_after_snapshot_load(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,

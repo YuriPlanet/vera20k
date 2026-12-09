@@ -73,6 +73,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: Phase 4b pure Anim evaluation reads only AnimStore, \
          PendingDeleteQueue, and AnimTypeRuntimeConfig, deferring cell/world anims",
     ),
+    ("sim/base/lib.rs", 1, "declares the `parallel` module"),
     (
         "sim/combat/greatest_threat.rs",
         1,

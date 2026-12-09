@@ -16,9 +16,9 @@
 
 mod aircraft_guard;
 mod building_missile;
-mod building_missions;
+pub mod building_missions;
 mod building_retaliation;
-mod common_body;
+pub mod common_body;
 mod foot_patrol;
 pub(crate) use building_missions::AresPrismForwarding;
 #[cfg(any(test, feature = "test-support"))]
@@ -57,11 +57,11 @@ pub(crate) use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
 pub(in crate::sim::world) use mission_handlers::SteadyHandler;
 pub(in crate::sim::world) use mission_handlers::steady_due_handler;
-pub(crate) use mission_handlers::techno_unlimbo_idle_mode;
+pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
 pub(crate) use scan_batch::ScanBatch;
-pub(crate) use target_scan::PassiveScan;
+pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
@@ -71,7 +71,8 @@ pub(super) use target_scan::{
 };
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
-use target_scan::{can_acquire_target, passive_acquire_step};
+use target_scan::can_acquire_target;
+pub use target_scan::passive_acquire_step;
 
 use super::{FrameAdvanceError, techno_ai_cloak, turret_rotate_sound};
 use super::{FrameEffects, ObjectKind, ObjectSubstrate, Simulation, bounce_terrain};
@@ -91,9 +92,9 @@ use crate::sim::world::SimSoundEvent;
 /// It holds the frame's effects handle by value; callers lend it as
 /// `&mut ObjectAiCtx`.
 #[derive(Default)]
-pub(crate) struct ObjectAiCtx<'a> {
-    pub(crate) effects: super::FrameEffects<'a>,
-    pub(crate) overlay_registry: Option<&'a OverlayTypeRegistry>,
+pub struct ObjectAiCtx<'a> {
+    pub effects: super::FrameEffects<'a>,
+    pub overlay_registry: Option<&'a OverlayTypeRegistry>,
 }
 
 impl ObjectAiCtx<'_> {
@@ -368,7 +369,7 @@ impl Simulation {
     /// AI-counter increment and queued-mission promotion at the verified
     /// per-category AI position (see `Simulation::mission_host_promote`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
+    pub fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
         self.object_ai_stage_with(rules, &mut ObjectAiCtx::default());
     }
 }
@@ -1259,7 +1260,7 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_visit_one(
+    pub fn object_ai_visit_one(
         &mut self,
         id: u64,
         rules: Option<&RuleSet>,
@@ -2125,10 +2126,6 @@ fn techno_ai_shell(
 mod tests;
 
 #[cfg(all(test, tests_sim_world_techno))]
-#[path = "techno_ai_selfheal_tests.rs"]
-mod selfheal_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai_selfheal_oracle_tests.rs"]
 mod selfheal_oracle_tests;
 
@@ -2140,24 +2137,10 @@ mod signed_health_tests;
 #[path = "techno_ai/ares_self_heal_tests.rs"]
 mod ares_self_heal_tests;
 
-#[cfg(test)] // shared by test groups
-#[path = "techno_ai/bridge_target_layer_tests.rs"]
-mod bridge_target_layer_tests;
-
-#[cfg(test)] // shared by test groups
-#[path = "techno_ai/bridge_engineer_entry_tests.rs"]
-mod bridge_engineer_entry_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "techno_ai/bridge_low_repair_tests.rs"]
-mod bridge_low_repair_tests;
-
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/mirage_disguise_tests.rs"]
 mod mirage_disguise_tests;
 
-#[cfg(any(test, feature = "test-support"))]
-use super::bridge_test_evidence;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_absolute_coord;
@@ -2200,21 +2183,21 @@ pub(crate) use building_missions::building_admits_target;
 pub(crate) use building_retaliation::building_c4_alarm;
 pub(crate) use building_retaliation::building_hit_retaliation;
 pub(crate) use common_body::{object_seen_by, object_visible_on_known_cell};
-#[cfg(test)]
-pub(crate) use mission_handlers::infantry_idle_guard_pick_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub use mission_handlers::infantry_idle_guard_pick_for_test;
 pub(crate) use scan_batch::answer_batched_direct_scans;
-pub(crate) use scan_batch::batch_target_scans;
+pub use scan_batch::batch_target_scans;
 pub(in crate::sim::world) use scan_batch::batched_scan_objects;
 pub(in crate::sim::world) use scan_batch::batched_scans;
-#[cfg(test)]
-pub(crate) use scan_batch::batched_scans_used;
+#[cfg(any(test, feature = "test-support"))]
+pub use scan_batch::batched_scans_used;
 pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
 pub(crate) use target_scan::engage_check;
 pub(crate) use target_scan::greatest_threat_represented;
-pub(crate) use target_scan::selected_weapon_fire_error;
+pub use target_scan::selected_weapon_fire_error;
 pub(crate) use target_scan::target_check;
 
 #[cfg(all(test, tests_sim_world_techno))]

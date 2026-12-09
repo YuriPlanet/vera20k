@@ -544,7 +544,7 @@ impl crate::sim::game_entity::GameEntity {
     }
 
     /// Techno `+0x27C`, the Chronosphere's warp latch.
-    pub(crate) fn chrono_warp_latch(&self) -> bool {
+    pub fn chrono_warp_latch(&self) -> bool {
         self.chrono_warp().is_some_and(ChronoWarp::latched)
     }
 

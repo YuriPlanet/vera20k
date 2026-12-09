@@ -15,22 +15,6 @@ mod campaign_house_bootstrap_tests;
 mod scenario_house_name_retail_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
-#[path = "scenario_launch_identity_retail_tests.rs"]
-mod scenario_launch_identity_retail_tests;
-
-#[cfg(all(test, tests_sim_p_s))]
-#[path = "scenario_fillsilos_retail_tests.rs"]
-mod scenario_fillsilos_retail_tests;
-
-#[cfg(all(test, tests_sim_p_s))]
-#[path = "scenario_special_money_retail_tests.rs"]
-mod scenario_special_money_retail_tests;
-
-#[cfg(all(test, tests_sim_p_s))]
-#[path = "building_ai_sale_tag_retail_tests.rs"]
-mod building_ai_sale_tag_retail_tests;
-
-#[cfg(all(test, tests_sim_p_s))]
 #[path = "scenario_vera_ai_retail_tests.rs"]
 mod scenario_vera_ai_retail_tests;
 

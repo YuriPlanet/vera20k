@@ -178,7 +178,7 @@ pub(crate) const CODE2_CHAIN_MAX_HOPS: usize = 10;
 /// jams (4.0), and urgency 2 routes around (1000.0); urgency 0 asks
 /// `chain_jams` whether the traffic ahead jams (4.0) or clears, keeping the
 /// class base (1.0).
-pub(crate) fn code2_multiplier<E>(
+pub fn code2_multiplier<E>(
     urgency: u8,
     chain_jams: impl FnOnce() -> Result<bool, E>,
 ) -> Result<i32, E> {
@@ -1609,11 +1609,11 @@ pub struct PathCell {
 /// sub-cell allocator picks a free slot. Stock `rulesmd.ini` gives 56 of 60
 /// temperate terrain types `TemperateOccupationBits=4` (a single bit), so most
 /// tree cells hold two infantry; only `=7` closes the cell.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const INFANTRY_SUBCELL_MASK: u8 = 0x1C;
 
 /// Whether a terrain object with these cell-plane bits closes the cell to infantry.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn terrain_object_blocks_infantry(cell_bits: u8) -> bool {
     cell_bits & INFANTRY_SUBCELL_MASK == INFANTRY_SUBCELL_MASK
 }
@@ -1631,7 +1631,7 @@ impl PathCell {
         self.ground_level as i8 as i16
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn effective_cell_z_for_layer(&self, layer: MovementLayer) -> u8 {
         match layer {
             MovementLayer::Bridge => self.bridge_deck_level_if_any().unwrap_or(self.ground_level),
@@ -1966,7 +1966,7 @@ impl PathGrid {
     /// to infantry when its mask fills every functional sub-cell. Any other
     /// blocking clause (cliff, overlay, `ground_walk_blocked`, destroyed bridge)
     /// still blocks.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_walkable_for_infantry(&self, x: u16, y: u16) -> bool {
         if x >= self.width || y >= self.height {
             return false;
@@ -2138,7 +2138,7 @@ impl PathGrid {
 
     /// Read-only counterpart of the one-cell publisher. Ordinary Enter/Exit
     /// usually recomputes unchanged terrain; retain the shared grid Arc then.
-    pub(crate) fn resolved_cell_is_current(
+    pub fn resolved_cell_is_current(
         &self,
         cell: &crate::map::resolved_terrain::ResolvedTerrainCell,
         overlays: Option<&OverlayGrid>,

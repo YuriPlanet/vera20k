@@ -27,7 +27,7 @@ Das Layout `0xE22F31C7` speichert die Phobos-Vorgabe für Häuser und die Zugpar
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k-core --no-default-features --features test-support --lib sim::snapshot::release_save_tests::
+python -m tools.cargo_run -- test --locked -p vera20k-sim --no-default-features --features test-support --lib sim::snapshot::release_save_tests::
 python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::save_write_tests::
 python -m tools.cargo_run -- test --locked -p vera20k-ui -p vera20k-i18n --lib -- ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```

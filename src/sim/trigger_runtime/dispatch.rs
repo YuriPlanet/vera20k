@@ -519,14 +519,14 @@ impl Simulation {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn tag_dispatch_trace_for_test(
+pub fn tag_dispatch_trace_for_test(
     triggers: &crate::sim::trigger_runtime::TriggerRuntime,
 ) -> &[(usize, i32)] {
     &triggers.dispatch_trace
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn clear_tag_dispatch_trace_for_test(
+pub fn clear_tag_dispatch_trace_for_test(
     triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
 ) {
     triggers.dispatch_trace.clear();
@@ -541,7 +541,7 @@ pub(crate) fn trigger_local_is_set_for_test(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn cell_trigger_tag_for_test(
+pub fn cell_trigger_tag_for_test(
     triggers: &crate::sim::trigger_runtime::TriggerRuntime,
     cell: crate::map::cell_index::NativeCellIdentity,
 ) -> Option<usize> {

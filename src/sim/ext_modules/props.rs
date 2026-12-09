@@ -116,16 +116,16 @@ const RELATION_NEUTRAL: i64 = 3;
 /// one in a direct `get` (the property then answers `Unsupported`).
 /// A client module's viewpoint is always its own house (RFC 10).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct View {
+pub struct View {
     /// The viewpoint house's array index: the query's house, or its
     /// viewpoint object's owner.
-    pub(crate) house: Option<usize>,
+    pub house: Option<usize>,
     /// The query's viewpoint object, which object viewpoint properties
     /// (`Engage`) read for.
-    pub(crate) object: Option<u64>,
+    pub object: Option<u64>,
     /// The query's TechnoType ID, which `Placeable` places (cells queries
     /// only).
-    pub(crate) placing: Option<u32>,
+    pub placing: Option<u32>,
 }
 
 impl View {
@@ -690,7 +690,7 @@ pub(super) fn type_name(rules: &RuleSet, kind: i32, id: u32) -> Result<Option<&s
 
 /// A type's property (appendix 7.7). A wildcard or unknown ID is invalid;
 /// a name kind without properties answers `Unsupported`.
-pub(super) fn type_property(
+pub fn type_property(
     rules: &RuleSet,
     kind: i32,
     id: u32,

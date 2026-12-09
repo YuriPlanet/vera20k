@@ -100,7 +100,7 @@ pub const MAX_UNITS_PER_FRAME: usize = 4096;
 
 /// An order waiting for the command step (RFC 6g "Timing").
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) struct PendingOrder {
+pub struct PendingOrder {
     /// The house array index.
     house: usize,
     /// The frame it was issued in; it executes in the next command step.

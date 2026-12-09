@@ -49,7 +49,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 
 // --- Internal submodules ---
-pub(crate) mod at_coord;
+pub mod at_coord;
 mod building_coordinate;
 pub(crate) use building_coordinate::exit_coordinate as building_exit_coordinate;
 pub(crate) use building_coordinate::{factory_exit_track_coordinate, war_factory_exit_cell};
@@ -60,8 +60,8 @@ pub(crate) use foot_approach::{
     ApproachBatch, ApproachThreatMemoCache, answer_batched_approaches, approach_target_is_noop,
 };
 mod foot_coordinate;
-pub(crate) mod foot_mark;
-mod foot_path;
+pub mod foot_mark;
+pub mod foot_path;
 pub(crate) use foot_path::foot_can_reach_navigation_cell;
 #[cfg(all(test, tests_sim_movement))]
 mod foot_path_window_tests;
@@ -70,7 +70,7 @@ pub(crate) use drive_locomotion::drive_do_turn;
 pub(crate) mod approach_oracle_seam;
 pub(crate) use foot_path::Code2Chain;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use foot_path::FindPathResult;
+pub use foot_path::FindPathResult;
 #[cfg(test)]
 pub(crate) use foot_path::FootPathOutcome;
 pub(crate) use foot_path::coord_cell;
@@ -78,8 +78,8 @@ pub(crate) use track_fresh::{BlockingObject, ProcessMovementArgs};
 mod foot_range_stop;
 mod foot_speed;
 pub mod ground_pose;
-pub(crate) mod infantry_action;
-pub(crate) mod infantry_entry;
+pub mod infantry_action;
+pub mod infantry_entry;
 mod infantry_jumpjet_destination;
 mod infantry_scatter;
 pub(crate) mod locomotor_owner;
@@ -93,22 +93,22 @@ pub(crate) mod movement_bridge;
 mod movement_commands;
 mod movement_path;
 mod movement_step;
-pub(crate) mod movement_tick;
+pub mod movement_tick;
 mod nav_list;
-pub(crate) mod navcom;
+pub mod navcom;
 pub(crate) mod parallel_pass;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use navcom::set_walk_destination_coord;
-pub(crate) use navcom::{building_dock_cell, building_dock_coordinate, nav_target_coordinate};
+pub use navcom::{building_dock_cell, building_dock_coordinate, nav_target_coordinate};
 #[cfg(test)] // shared by test groups
 pub(crate) mod fresh_oracle_seam;
-pub(crate) mod path_batch;
+pub mod path_batch;
 pub use path_batch::PathBatchStats;
-mod path_markers;
+pub mod path_markers;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use path_markers::fixture_path_replay;
 mod per_cell;
-pub(crate) use per_cell::PerCellReason;
+pub use per_cell::PerCellReason;
 pub(crate) mod ready_producer;
 mod scatter;
 #[cfg(test)]
@@ -165,8 +165,8 @@ pub use facing_class::FacingClass;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use drive_locomotion::{DriveLocomotionRuntime, ShipLocomotionRuntime};
-#[cfg(test)]
-pub(crate) use foot_speed::owner_current_speed_from_fraction;
+#[cfg(any(test, feature = "test-support"))]
+pub use foot_speed::owner_current_speed_from_fraction;
 pub use foot_speed::owner_speed_bonus;
 pub use foot_speed::{SpeedRules, owner_current_speed};
 
@@ -176,24 +176,24 @@ pub(crate) use movement_commands::can_accept_destination;
 pub use movement_commands::movement_goal_cell;
 #[cfg(test)]
 pub(crate) use movement_commands::prepare_walk_destination;
-pub(crate) use navcom::target_cell_coord;
-#[cfg(test)]
-pub(crate) use navcom::track_stop_moving;
+pub use navcom::target_cell_coord;
+#[cfg(any(test, feature = "test-support"))]
+pub use navcom::track_stop_moving;
 // Legacy batch tick used by focused movement fixtures.
 pub(crate) use foot_approach::owns_foot_approach;
-pub(crate) use foot_coordinate::foot_current_coordinate;
-pub(crate) use foot_coordinate::foot_navigation_coordinate;
+pub use foot_coordinate::foot_current_coordinate;
+pub use foot_coordinate::foot_navigation_coordinate;
 pub(crate) use foot_coordinate::foot_should_be_on_bridge;
 #[cfg(test)]
 pub(crate) use foot_path::estimate_zone_cost;
 pub(crate) use foot_path::estimate_zone_cost_in_query;
 #[cfg(test)]
 pub(crate) use foot_path::find_path_goal_for_answer;
-pub(crate) use foot_path::foot_allows_outside_playfield;
+pub use foot_path::foot_allows_outside_playfield;
 pub(crate) use foot_path::foot_is_in_same_zone_as;
 pub(crate) use foot_path::foot_path_request_runs;
-#[cfg(test)]
-pub(crate) use foot_path::foot_path_zone_precheck;
+#[cfg(any(test, feature = "test-support"))]
+pub use foot_path::foot_path_zone_precheck;
 pub(crate) use foot_path::foot_stop_driver;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use foot_speed::current_speed_for_test;
@@ -348,8 +348,6 @@ mod balloon_hover_tests;
 pub(crate) mod bridge_layer_oracle_tests;
 #[cfg(all(test, tests_sim_movement))]
 mod ground_pose_tests;
-#[cfg(all(test, tests_sim_movement))]
-mod movement_bridge_retail_tests;
 #[cfg(all(test, tests_sim_movement))]
 mod movement_tests;
 

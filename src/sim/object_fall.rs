@@ -4,7 +4,7 @@
 /// updates the rate after movement and landing callbacks; landing clears only
 /// +8D.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ObjectFallState {
+pub struct ObjectFallState {
     rate: i32,
     /// Object+84 is the retained attached-Anim flag, consumed by ObjectAI5F3FB2.
     /// Retail gamemd.exe SetOwnerObject424B50 sets it and the last normal
@@ -38,73 +38,88 @@ impl crate::util::sparse::SparseDefault for ObjectFallState {
 }
 
 impl ObjectFallState {
-    pub(crate) fn parachute_animation(&self) -> Option<u64> {
+    #[inline]
+    pub fn parachute_animation(&self) -> Option<u64> {
         self.parachute_animation
     }
 
-    pub(crate) fn set_parachute_animation(&mut self, animation: Option<u64>) {
+    #[inline]
+    pub fn set_parachute_animation(&mut self, animation: Option<u64>) {
         self.parachute_animation = animation;
     }
 
     /// ObjectClass::AnimPointerExpired5F6DA0 and PointerExpired's
     /// control-insensitive5F5268 arm clear only the matching held identity.
-    pub(crate) fn parachute_animation_expired(&mut self, animation: u64) {
+    #[inline]
+    pub fn parachute_animation_expired(&mut self, animation: u64) {
         if self.parachute_animation == Some(animation) {
             self.parachute_animation = None;
         }
     }
-    pub(crate) fn falling(&self) -> bool {
+    #[inline]
+    pub fn falling(&self) -> bool {
         self.falling
     }
-    pub(crate) fn rate(&self) -> i32 {
+    #[inline]
+    pub fn rate(&self) -> i32 {
         self.rate
     }
-    pub(crate) fn parachuted(&self) -> bool {
+    #[inline]
+    pub fn parachuted(&self) -> bool {
         self.parachuted
     }
-    pub(crate) fn set_attached_anim_flag(&mut self, attached: bool) {
+    #[inline]
+    pub fn set_attached_anim_flag(&mut self, attached: bool) {
         self.parachuted = attached;
     }
-    pub(crate) fn dropped_as_bomb(&self) -> bool {
+    #[inline]
+    pub fn dropped_as_bomb(&self) -> bool {
         self.dropped_as_bomb
     }
 
-    pub(crate) fn begin_bomb(&mut self) {
+    #[inline]
+    pub fn begin_bomb(&mut self) {
         self.falling = true;
         self.dropped_as_bomb = true;
     }
 
     /// Ares 3.0 ObjectClass_SpawnParachuted_Animation (10047C60, hook
     /// 0x5F5ADD) raises +8F alone for an `IsBomb` Foot's paradrop.
-    pub(crate) fn mark_bomb(&mut self) {
+    #[inline]
+    pub fn mark_bomb(&mut self) {
         self.dropped_as_bomb = true;
     }
 
     /// Ares 3.0 LogicClass_Update_1000 (100680F0, hook 0x55AFB3) under
     /// CanMakeStuffUp: FallRate +2C becomes 0 and +8F rises.
-    pub(crate) fn drop_parachute_as_bomb(&mut self) {
+    #[inline]
+    pub fn drop_parachute_as_bomb(&mut self) {
         self.rate = 0;
         self.dropped_as_bomb = true;
     }
 
     /// Paradrop5F5965 and FlamingGuy425BFC write +8D without resetting the
     /// retained rate or attached-Anim flag.
-    pub(crate) fn begin_fall(&mut self) {
+    #[inline]
+    pub fn begin_fall(&mut self) {
         self.falling = true;
     }
-    pub(crate) fn finish(&mut self) {
+    #[inline]
+    pub fn finish(&mut self) {
         self.falling = false;
     }
 
     /// Whether [`Self::observe_falling_edge`] copies +8D over +8E: they differ.
-    pub(crate) fn falling_edge_pending(&self) -> bool {
+    #[inline]
+    pub fn falling_edge_pending(&self) -> bool {
         self.falling != self.was_falling
     }
 
     /// FootClass::AI `0x004DAB3C..0x004DABC2`: when +8D differs from +8E it
     /// is copied over. True for the start of a DropAsBomb fall (+8F), the only
     /// edge on which `VoiceFalling=` plays (`0x004DAB67`).
-    pub(crate) fn observe_falling_edge(&mut self) -> bool {
+    #[inline]
+    pub fn observe_falling_edge(&mut self) -> bool {
         if !self.falling_edge_pending() {
             return false;
         }
@@ -118,7 +133,8 @@ impl ObjectFallState {
     /// Ares 3.0 ObjectClass_Update_MaxFallRate (10049BA0, hook 0x5F3FB2)
     /// steps such an object by 1 either way; `ares` is the caller's
     /// `RuleSet::ares_form`.
-    pub(crate) fn advance_rate(&mut self, parachute_cap: i32, free_fall_cap: i32, ares: bool) {
+    #[inline]
+    pub fn advance_rate(&mut self, parachute_cap: i32, free_fall_cap: i32, ares: bool) {
         if ares {
             let cap = if self.parachuted {
                 parachute_cap
@@ -135,7 +151,8 @@ impl ObjectFallState {
     /// (+0x88) in place of +84 selects the type's `FallRate.*` step and cap
     /// (`rules_caps` the Rules `ParachuteMaxFallRate` and
     /// `NoParachuteMaxFallRate`), `max(cap, FallRate - step)`.
-    pub(crate) fn advance_techno_rate(
+    #[inline]
+    pub fn advance_techno_rate(
         &mut self,
         fall: &crate::rules::ares_techno_type::FallRateTypeRules,
         rules_caps: [i32; 2],
@@ -157,19 +174,21 @@ impl ObjectFallState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_falling_for_test(&mut self, falling: bool) {
+    #[inline]
+    pub fn set_falling_for_test(&mut self, falling: bool) {
         self.falling = falling;
         self.parachuted = falling;
         self.rate = 0;
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_rate_for_test(&mut self, rate: i32) {
+    #[inline]
+    pub fn set_rate_for_test(&mut self, rate: i32) {
         self.rate = rate;
     }
 }
 
-#[cfg(all(test, tests_sim_h_o))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use super::ObjectFallState;
 

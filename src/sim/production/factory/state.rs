@@ -115,7 +115,7 @@ impl ProductionState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn factories_mut(&mut self) -> &mut FactoryRegistry {
+    pub fn factories_mut(&mut self) -> &mut FactoryRegistry {
         self.factories_mut_for_test()
     }
 

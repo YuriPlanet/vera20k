@@ -142,7 +142,7 @@ impl WalkAdmissionRequest {
     }
 }
 
-pub(crate) struct FootPathRequest {
+pub struct FootPathRequest {
     pub(crate) entity_id: u64,
     pub(crate) destination: crate::sim::components::DriveCoord,
     /// Find_Path's third argument: 0 for an ordinary request, 1 or 2 from the
@@ -213,7 +213,7 @@ impl FootPathRequest {
     /// A Drive/Ship `Find_Path(cell, append, urgency)` issued inside
     /// Process_Movement (`track_fresh`): the no-queue arm, the code-2 ladder
     /// and the last-word extension.
-    pub(crate) fn track(
+    pub fn track(
         entities: &EntityStore,
         entity_id: u64,
         destination: crate::sim::components::DriveCoord,
@@ -620,7 +620,7 @@ fn advance_ordinary_mover(
 /// fixtures without an overlay grid, mobiles).
 /// Debug checks compare against a fresh sum. No cache data is saved or hashed.
 #[derive(Clone, Default)]
-pub(crate) struct MovementPassCache {
+pub struct MovementPassCache {
     blocker: BlockerPlaneCache,
 }
 

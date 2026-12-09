@@ -1,4 +1,4 @@
-use super::EstimatedHealth;
+use crate::sim::estimated_health::EstimatedHealth;
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::Simulation;

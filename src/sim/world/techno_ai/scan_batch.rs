@@ -164,7 +164,7 @@ use crate::util::fixed_math::SimFixed;
 /// serde-skipped: saves encode `Option<ScanBatch>` as the setting alone, the
 /// same bytes the retired empty struct wrote.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ScanBatch {
+pub struct ScanBatch {
     /// Sorted `(object_id, payload_index)` index (`u32::MAX` once taken).
     /// Keeping payloads in a flat reusable slab eliminates per-scan `Box`
     /// heap allocations and `madvise` drops in `take_batched_scan`.
@@ -188,7 +188,7 @@ pub(crate) struct ScanBatch {
     #[serde(skip)]
     blink_started: bool,
     /// Answers scans took.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     used: usize,
 }
@@ -1185,7 +1185,7 @@ pub(super) fn take_batched_scan(
     };
     let outcome = holds.then(|| std::mem::take(&mut answer.outcome));
     batch.index[index].1 = TAKEN_PAYLOAD;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         if outcome.is_some() {
             scan_batch_slot.as_mut().unwrap().used += 1;
@@ -1222,8 +1222,8 @@ pub(super) fn turn_scan_finds_nothing(
 }
 
 /// Answers scans took.
-#[cfg(test)]
-pub(crate) fn batched_scans_used(
+#[cfg(any(test, feature = "test-support"))]
+pub fn batched_scans_used(
     scan_batch: Option<&crate::sim::world::techno_ai::ScanBatch>,
 ) -> usize {
     scan_batch.map_or(0, |batch| batch.used)

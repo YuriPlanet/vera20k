@@ -166,7 +166,7 @@ impl Position {
     /// SetLocation, SetHeight (`0x005F5FFF`, `0x005F6047`), SetZ (`0x005F607A`,
     /// `0x005F6092`) and the fall in `ObjectClass::AI` (`0x005F3F52`,
     /// `0x005F3F60`) store it.
-    pub(crate) fn put_z(&mut self, z: i32) {
+    pub fn put_z(&mut self, z: i32) {
         self.exact_z_leptons = Some(z);
     }
 
@@ -1011,7 +1011,7 @@ pub(crate) fn entity_distance_to(
 /// [`target_get_coords`]) through
 /// [`crate::util::native_x87::object_distance`], less a building Target's
 /// foundation. None where either object is gone.
-pub(crate) fn object_distance_to(
+pub fn object_distance_to(
     entities: &crate::sim::entity_store::EntityStore,
     voxel_anims: &VoxelAnimStore,
     terrain_objects: &TerrainObjectStore,
@@ -1169,7 +1169,7 @@ impl Simulation {
 /// cell through Mark(UP) and rejoins it through Mark(DOWN) around the
 /// write (`0x004DB83F..0x004DB866`); either way [`foot_set_location`]
 /// does the write and the OpenTopped riders.
-pub(crate) fn foot_set_location_marked(
+pub fn foot_set_location_marked(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,

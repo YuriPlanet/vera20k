@@ -197,7 +197,7 @@ impl Host<'_, '_> {
 
     /// `trigger_create`: checks every event, clause and action, then adds
     /// the trigger to the trigger runtime.
-    pub(super) fn create_trigger(&mut self, def: &TriggerDef) -> Result<(i64, Status), Invalid> {
+    pub fn create_trigger(&mut self, def: &TriggerDef) -> Result<(i64, Status), Invalid> {
         if let Some(status) = super::decide::check_decide_key(def, self.rules)? {
             return Ok((0, status));
         }
@@ -313,7 +313,7 @@ impl Host<'_, '_> {
         }
     }
 
-    pub(super) fn remove_trigger(&mut self, reference: i64) -> Result<Status, Invalid> {
+    pub fn remove_trigger(&mut self, reference: i64) -> Result<Status, Invalid> {
         let Some(handle) = self.trigger_handle(reference)? else {
             return Ok(Status::Gone);
         };
@@ -470,7 +470,7 @@ impl Simulation {
     /// call its slot is out of the list, and a placeholder stream serves:
     /// reads draw nothing. Reads reach no lent owner, so no frame effects
     /// are lent.
-    pub(super) fn with_module_host<R>(
+    pub fn with_module_host<R>(
         &mut self,
         rules: &RuleSet,
         source: ModuleSource,

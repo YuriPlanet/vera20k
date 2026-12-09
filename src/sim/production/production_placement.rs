@@ -346,7 +346,7 @@ pub(crate) fn cycle_active_producer_for_owner_category<'k>(
 /// One HouseClass::Place_Production4FB0E0 owner. A building PLACE uses
 /// its clicked type/cell; mobile type_index=-1 resolves the current category
 /// head when the queued event executes, not the object held when Strip issued it.
-pub(crate) fn place_production_with_overlays<'k>(
+pub fn place_production_with_overlays<'k>(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: impl Into<InternKey<'k>>,

@@ -153,7 +153,7 @@ impl BounceState {
     /// A fixture's body from the native BounceClass fields, in their
     /// layout order (`+0x00`..`+0x40`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_native_for_test(
+    pub fn from_native_for_test(
         elasticity: NativeF64Bits,
         gravity: NativeF64Bits,
         angular_velocity_magnitude: NativeF64Bits,

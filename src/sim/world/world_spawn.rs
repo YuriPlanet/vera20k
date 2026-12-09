@@ -97,7 +97,7 @@ use crate::sim::world::spotlight::set_spotlight_behavior;
 use crate::sim::world::world_spawn::construction::construct_resolved_runtime_techno;
 use crate::sim::world::world_spawn::construction::construct_runtime_techno;
 use crate::util::fixed_math::SimFixed;
-pub(crate) use construction::entity_object_type;
+pub use construction::entity_object_type;
 pub(crate) use construction::is_evacuation_civilian;
 
 #[derive(Clone, Copy)]
@@ -1314,7 +1314,7 @@ impl Simulation {
 /// body and queues Guard (`0x0044D6DC..0x0044D6F1`). Neither commences,
 /// and native returns false on both arms. Native execution:
 /// `tools/spatial_oracle/building_guard_attack.json` (`unlimbo` rows).
-pub(crate) fn building_enter_idle_mode(
+pub fn building_enter_idle_mode(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     interner: &StringInterner,
@@ -2013,7 +2013,7 @@ impl Simulation {
     /// object, without repeating its constructor draw, manager initialization
     /// or Add_Tracking. Failure restores this same identity to limbo so a
     /// caller may try another coordinate.
-    pub(crate) fn reveal_constructed_object_at_height(
+    pub fn reveal_constructed_object_at_height(
         &mut self,
         stable_id: u64,
         rx: u16,

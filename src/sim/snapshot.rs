@@ -341,7 +341,7 @@ pub struct GameSnapshot {
     // Core fixtures inspect individual stages of this same wire field.
     #[cfg(any(test, feature = "test-support"))]
     #[serde(deserialize_with = "deserialize_simulation")]
-    pub(crate) sim: Simulation,
+    pub sim: Simulation,
     /// Presentation-owned Techno+3CA waterline shorts by stable entity ID.
     /// Original AbstractLoad410380 reads the raw object, then FootLoad4DB60D
     /// and no-init Foot4D3540 preserve this short (naval_lifetime_controls).

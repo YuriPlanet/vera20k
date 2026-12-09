@@ -9,7 +9,7 @@
 
 /// One frame's ordered facts of one kind.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct FrameChannel<T> {
+pub struct FrameChannel<T> {
     facts: Vec<T>,
 }
 
@@ -57,12 +57,12 @@ impl<T> FrameChannel<T> {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn clear_for_test(&mut self) {
+    pub fn clear_for_test(&mut self) {
         self.facts.clear();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn take_for_test(&mut self) -> Vec<T> {
+    pub fn take_for_test(&mut self) -> Vec<T> {
         std::mem::take(&mut self.facts)
     }
 }
