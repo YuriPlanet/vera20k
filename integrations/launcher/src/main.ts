@@ -4215,6 +4215,10 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   return payload;
 }
 
+function onlineRoomModFolder(isQuickMatch = state.online.room.isQuickMatch): string | null {
+  return isQuickMatch ? null : state.user.activeMod;
+}
+
 async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
   const rm = state.online.room;
   const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
@@ -4234,12 +4238,13 @@ async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
     return rm.localMapProbe;
   }
   try {
+    const modFolder = onlineRoomModFolder();
     const probeRoom = roomForProbe(rm.hostOptions);
     const probed = probeRoom
       ? await probeRoomMap(
           state.engine.veraBin,
           state.engine.ra2Dir,
-          state.user.activeMod,
+          modFolder,
           mapPath,
           modeDef.id,
           probeRoom
@@ -4247,7 +4252,7 @@ async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
       : await probeRoomMap(
           state.engine.veraBin,
           state.engine.ra2Dir,
-          state.user.activeMod,
+          modFolder,
           mapPath,
           modeDef.id
         );
@@ -4301,12 +4306,13 @@ async function probeRoomAgreement(
   retry = false
 ): Promise<RoomMapProbeResult | null> {
   const rm = state.online.room;
+  const modFolder = onlineRoomModFolder();
   const key = JSON.stringify([
     state.engine.veraBin,
     getInstalledEngineVersionString(),
     state.engine.ra2Dir,
     mapPath,
-    state.user.activeMod,
+    modFolder,
     room,
   ]);
   if (rm.roomProbe?.key === key && (rm.roomProbe.result || !retry)) return rm.roomProbe.result;
@@ -4318,7 +4324,7 @@ async function probeRoomAgreement(
     result = await probeRoomMap(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      modFolder,
       mapPath,
       Number(mode?.id ?? 1),
       room
@@ -4483,7 +4489,7 @@ async function syncGuestMapAndReady(
           : await probeRoomMap(
               state.engine.veraBin,
               state.engine.ra2Dir,
-              state.user.activeMod,
+              onlineRoomModFolder(),
               safeOfficialMapName,
               modeId
             );
@@ -4510,7 +4516,7 @@ async function syncGuestMapAndReady(
         probeRes = await probeRoomMap(
           state.engine.veraBin,
           state.engine.ra2Dir,
-          state.user.activeMod,
+          onlineRoomModFolder(),
           dl.path,
           modeId
         );
@@ -5022,7 +5028,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
     const res = await launchOnlineMatch(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      onlineRoomModFolder(rm.isQuickMatch),
       payload,
       hostOpts,
       rm.localMapPath,
@@ -5093,7 +5099,7 @@ async function triggerResumeOnlineMatch(): Promise<void> {
     const res = await resumeOnlineMatch(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      onlineRoomModFolder(rmMatch.backToRoom === false || state.online.room.isQuickMatch),
       rmMatch.matchId,
       rmMatch.gameStarted,
       rmMatch.hostOptions,
@@ -5134,6 +5140,7 @@ async function triggerResumeOnlineMatch(): Promise<void> {
 }
 
 function getOfficialQuickMatchMaps(): { file: string; name: string }[] {
+  if (state.user.activeMod) return [];
   const raw = state.engine.liveProbeJson?.quick_match_maps;
   if (!Array.isArray(raw)) return [];
   const out: { file: string; name: string }[] = [];
@@ -5298,6 +5305,9 @@ async function handleQuickMatchPairing(qmData: {
 
   try {
     if (isHost) {
+      if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
+        await ensureQuickMatchProbeReady();
+      }
       state.online.room.seed = qmData.seed;
       const ev = await createLobbyRoom(roomName, 2, '', true, 1, true);
       applyLobbyEvents(ev);
@@ -8774,11 +8784,37 @@ async function refreshLocalCatalogs(): Promise<void> {
 }
 
 let activeEngineProbeSeq = 0;
+let activeEngineProbePromise: Promise<void> | null = null;
 let lastVersionProbedBin: string | null = null;
+
+async function ensureQuickMatchProbeReady(): Promise<void> {
+  if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
+    return;
+  }
+  if (state.engine.probing && activeEngineProbePromise) {
+    await activeEngineProbePromise;
+    return;
+  }
+  const seq = activeEngineProbeSeq;
+  const probeBin = state.engine.veraBin;
+  const probeLang = state.lang;
+  try {
+    const probe = await runVeraProbe(probeBin, state.engine.ra2Dir, null, null, probeLang);
+    if (seq === activeEngineProbeSeq && !state.user.activeMod && state.engine.veraBin === probeBin) {
+      state.engine.liveProbeJson = probe;
+      if (typeof probe.version === 'string' && !state.engine.versionStr) {
+        state.engine.versionStr = probe.version;
+      }
+    }
+  } catch {
+    // Fall back gracefully if the engine binary cannot be probed right now.
+  }
+}
 
 async function refreshEngineProbe(silent = false): Promise<void> {
   if (!state.engine.veraBin || !isTauriRuntime()) {
     activeEngineProbeSeq += 1;
+    activeEngineProbePromise = null;
     const wasProbing = state.engine.probing;
     state.engine.probing = false;
     lastVersionProbedBin = null;
@@ -8803,7 +8839,8 @@ async function refreshEngineProbe(silent = false): Promise<void> {
   const seq = ++activeEngineProbeSeq;
   const probeBin = state.engine.veraBin;
   const probeLang = state.lang;
-  const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
+  const run = (async () => {
+    const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
   if (binChanged) {
     state.engine.versionStr = null;
   }
@@ -8878,10 +8915,14 @@ async function refreshEngineProbe(silent = false): Promise<void> {
     if (seq === activeEngineProbeSeq && !silent) showToast(String(err), 'warning');
   } finally {
     if (seq === activeEngineProbeSeq) {
+      activeEngineProbePromise = null;
       state.engine.probing = false;
       renderAll();
     }
   }
+  })();
+  activeEngineProbePromise = run;
+  return run;
 }
 
 function buildAchievementEvalContext(): AchievementEvalContext {
@@ -10291,7 +10332,10 @@ function ensureQuickMatchSearchTimerStarted(): void {
   }
 }
 
+let qmQueueStartSeq = 0;
+
 function stopQuickMatchSearchTimer(): void {
+  qmQueueStartSeq += 1;
   state.qm.searching = false;
   state.qm.elapsed = 0;
   if (state.qm.timerHandle) {
@@ -18328,7 +18372,21 @@ function toggleQuickMatch(): void {
         .catch(() => {});
       return;
     }
+    if (state.user.activeMod) {
+      showToast(
+        L(
+          'Quick Match plays the original game. Select Original YR (No Mod) in Mods first, then try again.',
+          '快速匹配仅使用原版游戏。请先在“模组”中选择原版尤里的复仇（无模组），然后重试。',
+          'Schnellspiel spielt das Originalspiel. Wähle zuerst Original-YR (Kein Mod) unter Mods und versuche es erneut.',
+          'จับคู่ด่วนใช้เกมต้นฉบับเท่านั้น กรุณาเลือก YR ต้นฉบับ (ไม่มีม็อด) ในหน้าม็อดก่อนแล้วลองอีกครั้ง',
+          'Đấu Nhanh chỉ chơi bản gốc. Hãy chọn YR Gốc (Không Mod) trong mục Mod trước rồi thử lại.'
+        ),
+        'warning'
+      );
+      return;
+    }
     stopQuickMatchSearchTimer();
+    const startSeq = ++qmQueueStartSeq;
     qm.elapsed = 0;
     state.online.qm.statusLines = [
       L(
@@ -18344,14 +18402,26 @@ function toggleQuickMatch(): void {
     renderAll();
     const cou = countryLabelToIndex(qm.country);
     const col = qm.colorIdx;
-    void startQuickMatchQueue(cou, col)
-      .then((ev) => applyLobbyEvents(ev))
-      .catch((err) => {
-        stopQuickMatchSearchTimer();
-        state.online.qm.inQueue = false;
-        showToast(String(err), 'warning');
-        renderAll();
-      });
+    const enterQueue = (): void => {
+      if (startSeq !== qmQueueStartSeq || !state.qm.searching || state.user.activeMod) return;
+      void startQuickMatchQueue(cou, col)
+        .then((ev) => {
+          if (startSeq !== qmQueueStartSeq) return;
+          applyLobbyEvents(ev);
+        })
+        .catch((err) => {
+          if (startSeq !== qmQueueStartSeq) return;
+          stopQuickMatchSearchTimer();
+          state.online.qm.inQueue = false;
+          showToast(String(err), 'warning');
+          renderAll();
+        });
+    };
+    if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson) {
+      void ensureQuickMatchProbeReady().finally(enterQueue);
+    } else {
+      enterQueue();
+    }
     return;
   }
 

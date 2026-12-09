@@ -9674,6 +9674,111 @@ describe('Frontend regression suite', () => {
       });
       expect(app.state.online.room.isQuickMatch).toBe(false);
       expect(app.state.online.room.tournament).toBe(0);
+
+      // Quick Match refuses queueing when a mod is active (matching Native WOL VERA:QuickMatchNoMod),
+      // and awaits an initial --probe when liveProbeJson is null before calling startQuickMatchQueue.
+      const prevMod = app.state.user.activeMod;
+      const prevSearching = app.state.qm.searching;
+      const prevInQueue = app.state.online.qm.inQueue;
+      try {
+        app.state.online.room.inRoom = false;
+        app.state.qm.searching = false;
+        app.state.online.qm.inQueue = false;
+        app.state.user.activeMod = 'mo336';
+        mocks.startQuickMatchQueue.mockClear();
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+        expect(app.state.qm.searching).toBe(false);
+
+        // Even if a mod is toggled after pairing, Quick Match launches with modFolder=null (--no-mod).
+        mocks.launchOnlineMatch.mockClear();
+        app.state.online.room.inRoom = true;
+        app.state.online.room.isQuickMatch = true;
+        app.state.online.room.tournament = 1;
+        app.applyLobbyEvents({
+          cursor: 10001,
+          events: [
+            {
+              sequence: 10001,
+              kind: 'game_started',
+              payload: {
+                match_id: '44444444-2222-3333-4444-555555555555',
+                users: [{ name: 'LauncherHost' }, { name: 'WolGuest' }],
+              },
+            },
+          ],
+        });
+        await flushAsync();
+        expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+          '/bin/vera20k',
+          '/game/ra2',
+          null,
+          expect.objectContaining({ match_id: '44444444-2222-3333-4444-555555555555' }),
+          expect.any(Object),
+          null,
+          false,
+          1
+        );
+
+        // When liveProbeJson is null, Start Quick Match runs --probe first and only then queues.
+        app.state.user.activeMod = null;
+        app.state.online.room.inRoom = false;
+        app.state.online.room.isQuickMatch = false;
+        app.state.engine.liveProbeJson = null;
+        let resolveProbe!: (v: Record<string, unknown>) => void;
+        mocks.runVeraProbe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveProbe = resolve as (v: Record<string, unknown>) => void;
+            })
+        );
+        mocks.startQuickMatchQueue.mockResolvedValueOnce({ events: [] });
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+        resolveProbe({
+          version: '0.4.8:abc',
+          rules_digest: 'r'.repeat(64),
+          quick_match_maps: [{ file: 'XMP29U2.MAP', name: 'The Alamo (2)' }],
+        });
+        await flushAsync();
+        await flushAsync();
+        expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(1);
+        expect(
+          (app.state.engine.liveProbeJson as { quick_match_maps?: unknown[] } | null)?.quick_match_maps?.length
+        ).toBe(1);
+
+        // Cancelling while --probe is still in flight aborts before startQuickMatchQueue is called.
+        app.state.qm.searching = false;
+        app.state.online.qm.inQueue = false;
+        app.state.engine.liveProbeJson = null;
+        mocks.startQuickMatchQueue.mockClear();
+        mocks.cancelQuickMatchQueue.mockResolvedValueOnce({ events: [] });
+        let resolveCanceledProbe!: (v: Record<string, unknown>) => void;
+        mocks.runVeraProbe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveCanceledProbe = resolve as (v: Record<string, unknown>) => void;
+            })
+        );
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        // Click Cancel while probe is still pending
+        document.getElementById('qm-cancel-btn')!.click();
+        resolveCanceledProbe({
+          version: '0.4.8:abc',
+          rules_digest: 'r'.repeat(64),
+          quick_match_maps: [{ file: 'XMP29U2.MAP', name: 'The Alamo (2)' }],
+        });
+        await flushAsync();
+        await flushAsync();
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+      } finally {
+        app.state.user.activeMod = prevMod;
+        app.state.qm.searching = prevSearching;
+        app.state.online.qm.inQueue = prevInQueue;
+      }
     } finally {
       mocks.probeRoomMap.mockReset();
       mocks.sendLobbyCommand.mockReset();
