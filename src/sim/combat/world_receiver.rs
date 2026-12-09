@@ -467,48 +467,8 @@ pub(crate) fn collect_area(
     )
 }
 
-/// `Apply_area_damage @ 0x00489280` outside a damage transaction (an
-/// anim's landing at `0x00423EAB`, the Psychic Dominator at `0x0053B16B`, a
-/// bomb's fuse at `0x006FA712`):
-/// the area's receivers around `impact` committed in order, then area rocking
-/// (`0x00489B49`) and bridge damage (`0x00489E87`). `origin` is the source object, the source
-/// house and the warhead's id.
-/// `affects_tiberium` gates only the per-cell Reduce_Tiberium call at
-/// `0x00489648..0x00489665` (original gamemd.exe); all other area effects remain active.
-pub fn apply_area_damage(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    impact: ProjectileCoord,
-    damage: i32,
-    warhead: &WarheadType,
-    affects_tiberium: bool,
-    origin: (u64, Option<InternedId>, InternedId),
-    effects: &mut FrameEffects<'_>,
-) -> AreaDamageApply {
-    let mut run = ReceiverRun::default().with_effects(effects);
-    let mut pings = Vec::new();
-    let (death, crit_active, area_result) = apply_area_damage_in_run(
-        world,
-        &mut run,
-        rules,
-        overlay_registry,
-        impact,
-        damage,
-        warhead,
-        affects_tiberium,
-        origin,
-        None,
-        &mut pings,
-    );
-    let navigation = run.finish();
-    let receipt = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
-    AreaDamageApply {
-        bridge_state_changed: receipt.bridge_state_changed,
-        crit_active,
-        area_result,
-    }
-}
+mod area_damage;
+pub use area_damage::apply_area_damage;
 
 /// What one [`apply_area_damage`] or [`apply_area_damage_in_run`] changed
 /// besides its receivers.
