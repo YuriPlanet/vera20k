@@ -109,7 +109,7 @@ impl MapPictures {
             }
         };
         let output = super::picture_path(&folder, &sha256);
-        if let Some(picture) = super::read_png(&output) {
+        if let Some(picture) = super::read_kept_png(&output) {
             return Some(picture);
         }
         if let Some(map) = map.filter(|_| draw) {
@@ -214,9 +214,10 @@ impl MapPictures {
 
     #[cfg(not(target_os = "android"))]
     fn finish_picture(&mut self, sha256: String, output: &std::path::Path) -> bool {
-        // A file is not a picture: a run that failed can leave the corrupt
-        // picture it was to replace, and counting that as drawn would read it,
-        // fail to decode it, and start the run again, over and over.
+        // A file is not a picture: the corrupt picture a run was to replace
+        // stays when it could not be removed (`read_kept_png`), and counting
+        // that as drawn would read it, fail to decode it, and start the run
+        // again, over and over.
         let drawn = super::read_png(output).is_some();
         if !drawn {
             log::warn!("Could not draw the map picture {sha256} (logs/map-picture.log has why)");
@@ -255,8 +256,9 @@ impl MapPictures {
         if let Some((request, started)) = &self.pending {
             // The end first: a helper that has ended wrote its PNG before.
             let ended = super::helper_done_with_request();
-            // Decode it: a corrupt picture left by an earlier run is not a
-            // result, and must not keep a map from being drawn again.
+            // Decode it: a corrupt picture that could not be removed
+            // (`read_kept_png`) is not a result, and must not keep a map from
+            // being drawn again.
             let drawn = super::read_png(&request.output).is_some();
             if !drawn && !ended && started.elapsed() < RUN_TIMEOUT {
                 return (Some(Instant::now() + POLL_INTERVAL), false);
