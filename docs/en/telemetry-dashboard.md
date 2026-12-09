@@ -18,13 +18,32 @@ python -m tools.cargo_run -- build --locked --profile fast -p vera20k --features
 VERA_TELEMETRY_ADDR=127.0.0.1:9741 "$(python -m tools.cargo_run --resolve vera20k --profile fast)"
 ```
 
-On PowerShell, after the build:
+From the checkout root, with the build above already made, one block does the
+whole launch — stop a previous instance, set the environment, start the game,
+wait for its URL, open the page:
 
 ```powershell
-$env:VERA_TELEMETRY_ADDR = "127.0.0.1:9741"
-& (python -m tools.cargo_run --resolve vera20k --profile fast)
-Start-Process (Get-Content logs\dashboard-url.txt)   # once the run has started
+cd <checkout-root>                                  # the checkout you built in
+Get-Process vera20k -ErrorAction SilentlyContinue | Stop-Process -Force
+Remove-Item logs\dashboard-url.txt -ErrorAction SilentlyContinue
+
+$env:RA2_DIR = '<retail install>'                   # e.g. H:\Red-Alert-2-Yuris-Revenge
+$env:VERA_TELEMETRY_ADDR = '127.0.0.1:9741'
+$env:RA2_QUICKPLAY = 'GoldSt.mmx'                   # any skirmish map
+$env:RA2_QUICKPLAY_AI_COUNT = '3'
+
+$exe = python -m tools.cargo_run --resolve vera20k --profile fast
+Start-Process -FilePath $exe -WorkingDirectory (Get-Location)
+
+$deadline = (Get-Date).AddSeconds(90)
+while (-not (Test-Path logs\dashboard-url.txt) -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 2
+}
+Start-Process (Get-Content logs\dashboard-url.txt)
 ```
+
+The game loads and waits at its first frame; press **Start** in the page. Set
+`$env:RA2_HOLD_MATCH_START = '0'` to start it as it loads.
 
 The launch prints `Read-only telemetry dashboard: <url>` to its terminal, and
 every launch also writes that URL to `logs/dashboard-url.txt` — the place to

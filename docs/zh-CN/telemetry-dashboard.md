@@ -13,13 +13,29 @@ python -m tools.cargo_run -- build --locked --profile fast -p vera20k --features
 VERA_TELEMETRY_ADDR=127.0.0.1:9741 "$(python -m tools.cargo_run --resolve vera20k --profile fast)"
 ```
 
-PowerShell 下，构建之后：
+在检出根目录、且上面已经构建过之后，这一段能把整套启动做完——停掉上一局、设好环境、启动游戏、等地址文件出现、打开页面：
 
 ```powershell
-$env:VERA_TELEMETRY_ADDR = "127.0.0.1:9741"
-& (python -m tools.cargo_run --resolve vera20k --profile fast)
-Start-Process (Get-Content logs\dashboard-url.txt)   # 启动之后
+cd <检出目录>                                        # 就是你构建的那个检出
+Get-Process vera20k -ErrorAction SilentlyContinue | Stop-Process -Force
+Remove-Item logs\dashboard-url.txt -ErrorAction SilentlyContinue
+
+$env:RA2_DIR = '<零售版目录>'                        # 例如 H:\Red-Alert-2-Yuris-Revenge
+$env:VERA_TELEMETRY_ADDR = '127.0.0.1:9741'
+$env:RA2_QUICKPLAY = 'GoldSt.mmx'                    # 任意遭遇战地图
+$env:RA2_QUICKPLAY_AI_COUNT = '3'
+
+$exe = python -m tools.cargo_run --resolve vera20k --profile fast
+Start-Process -FilePath $exe -WorkingDirectory (Get-Location)
+
+$deadline = (Get-Date).AddSeconds(90)
+while (-not (Test-Path logs\dashboard-url.txt) -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 2
+}
+Start-Process (Get-Content logs\dashboard-url.txt)
 ```
+
+游戏加载后停在第一帧，在页面里点「开始对局」；加上 `$env:RA2_HOLD_MATCH_START = '0'` 则加载即开始。
 
 启动时终端会打印 `Read-only telemetry dashboard: <url>`，每次启动也会把同一个地址写进 `logs/dashboard-url.txt`——双击启动、窗口化启动这类没有终端可读的场合，就看这个文件。地址片段里是本次会话的凭证：页面会消费掉它，所以刷新要重新用完整地址。服务只回应匹配的本机 Host、Origin 与凭证，只提供固定页面资源，并拒绝绑定到非回环地址。这个地址等于当前对局及其日志的访问权；关掉游戏即失效。
 
