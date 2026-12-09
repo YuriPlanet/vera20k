@@ -2828,7 +2828,9 @@ Type=BogusType
         assert_eq!(stock.action.as_deref(), Some("PsychicReveal"));
         assert_eq!(stock.range, 7.0);
         assert_eq!(stock.line_multiplier, 2);
-        assert_eq!(stock.money_amount, 0);
+        // Phobos's SWTypeExt reads `Money.Amount` even without Ares; only its
+        // affordability gate consumes the value when Phobos plays.
+        assert_eq!(stock.money_amount, -500);
         assert!(stock.generic_warhead.is_none());
         assert!(stock.unit_delivery.is_none());
     }
