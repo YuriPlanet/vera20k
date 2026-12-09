@@ -110,7 +110,8 @@ jobs:
       - name: Check (libraries and binaries)
         run: cargo check --locked --workspace --lib --bins
       - name: Architecture guards
-        run: cargo test --locked -p vera20k-arch-guards --lib --no-fail-fast -- architecture_guards::
+        run: |
+          cargo test --locked -p vera20k-arch-guards --lib --no-fail-fast -- architecture_guards::
       - name: Frozen player save check
         env:
           SAVE_GUARD_PACKAGE: ${{ needs.plan.outputs.save_guard_package }}
