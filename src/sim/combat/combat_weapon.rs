@@ -84,7 +84,7 @@ impl WeaponSlot {
 /// The modeled fields of a native WeaponStruct, borrowed at the query point.
 /// An existing record may have no WeaponType and still retain its FLH.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct WeaponRecord<'a> {
+pub struct WeaponRecord<'a> {
     pub weapon_id: Option<&'a str>,
     pub flh: crate::rules::flh::Flh,
     /// `weapon_id` as the type's RuleSet resolved it.
@@ -420,7 +420,7 @@ pub(crate) fn controlled_transport_house(
 /// as no weapon (native would read past the array — UNCHECKED, unreachable
 /// with stock data).
 #[inline]
-pub(crate) fn weapon_for_index(
+pub fn weapon_for_index(
     obj: &ObjectType,
     veterancy: u16,
     index: i32,

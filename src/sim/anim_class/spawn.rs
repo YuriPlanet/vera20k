@@ -1285,8 +1285,8 @@ impl Simulation {
     /// TAction8 DropZoneFlare6E1CC0: its tail waypoint, inline ground/bridge
     ///coordinate, Rules+147C, then Anim421EA0(delay0,loop1,flags600). The
     ///post-constructor +198 write leaves first Start and DropZone reveal live.
-    #[cfg(test)]
-    pub(crate) fn trigger_drop_zone_flare(&mut self, rules: &RuleSet, waypoint: i32) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trigger_drop_zone_flare(&mut self, rules: &RuleSet, waypoint: i32) -> bool {
         trigger_drop_zone_flare(
             self.object_placement_scope_depth(),
             &mut self.substrate,

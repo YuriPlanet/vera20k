@@ -102,7 +102,7 @@ const ANIM_Z_ADJUST: i32 = -10;
 /// `HouseExt::IsAnyFirestormActive` (`0x100C19F4`, saved with the House
 /// globals by `10021AC0`/`10022400`), the gate of every firestorm hook.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FirestormHouses {
+pub struct FirestormHouses {
     active: BTreeSet<InternedId>,
 }
 

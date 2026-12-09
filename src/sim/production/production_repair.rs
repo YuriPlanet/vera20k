@@ -136,7 +136,7 @@ impl RepairByte {
 ///   campaign for a house no human controls (`0x00440B7A`), and so does an
 ///   MCV deploy for a computer house (`0x007397F4`, [`Self::make_repairable`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AiSellRepair {
+pub struct AiSellRepair {
     was_attacked_by_enemy: bool,
     ai_sellable: bool,
     ai_repairable: bool,
@@ -144,7 +144,7 @@ pub(crate) struct AiSellRepair {
 
 impl AiSellRepair {
     /// `+0x3D1`: a hostile hit landed and the object survived.
-    pub(crate) const fn was_attacked_by_enemy(self) -> bool {
+    pub const fn was_attacked_by_enemy(self) -> bool {
         self.was_attacked_by_enemy
     }
 

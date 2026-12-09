@@ -34,7 +34,7 @@ pub(crate) struct Registration {
 
 /// What `ini_register` registered and the strings records carry.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct IniNames {
+pub struct IniNames {
     /// In registration order.
     registrations: Vec<Registration>,
     /// The event registrations' indices in `registrations`; an event's ID
@@ -114,7 +114,7 @@ impl IniNames {
     }
 
     /// A registered event's ID by name, from any source.
-    pub(crate) fn event_id(&self, name: &str) -> Option<i32> {
+    pub fn event_id(&self, name: &str) -> Option<i32> {
         self.find(INI_EVENT, name).map(|r| r.key)
     }
 
@@ -151,7 +151,7 @@ impl IniNames {
             .map(|i| i as i32 + 1)
     }
 
-    pub(crate) fn string(&self, id: i32) -> Option<&str> {
+    pub fn string(&self, id: i32) -> Option<&str> {
         let index = usize::try_from(id.checked_sub(1)?).ok()?;
         self.strings.get(index).map(String::as_str)
     }

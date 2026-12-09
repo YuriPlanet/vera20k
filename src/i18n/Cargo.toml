@@ -44,10 +44,9 @@ icu_locale_core = { version = "2.4", default-features = false }
 sys-locale = "0.3"
 
 [dev-dependencies]
-# Tests read the retail install's cameos through the engine's fixtures.
-# The features the workspace's test build enables on core, so this crate's
-# own test run shares that build of it.
-vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+# Tests read the retail install's cameos through the rules and map fixtures.
+vera20k-rules = { path = "../rules", features = ["test-support"] }
+vera20k-map = { path = "../map", features = ["test-support"] }
 
 [lints]
 workspace = true

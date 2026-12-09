@@ -53,10 +53,10 @@ pub struct SkirmishLaunchApplyResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedSkirmishSlot {
     pub owner_name: String,
-    pub(crate) country: LaunchCountry,
+    pub country: LaunchCountry,
     pub color_index: u8,
-    pub(crate) start_position: LaunchStartPosition,
-    pub(crate) team: LaunchTeam,
+    pub start_position: LaunchStartPosition,
+    pub team: LaunchTeam,
     pub is_human: bool,
     pub observer: bool,
     /// The humans who control this House, its leader first; empty for AI.
@@ -64,7 +64,7 @@ pub struct NormalizedSkirmishSlot {
     pub controllers: Vec<LaunchController>,
     /// A human node's handle, CreateHouses' source for House+0x1602A.
     pub handle: Option<String>,
-    pub(crate) difficulty: HouseDifficulty,
+    pub difficulty: HouseDifficulty,
     /// The commander this house must get, if any.
     ///
     /// Reserved seam: no UI offers it yet, so every launch path passes `None`
@@ -79,7 +79,7 @@ pub struct NormalizedSkirmishSlot {
     /// (`[General] VeraAI=`). Always false for a human.
     pub original_ai: bool,
     /// A replay or comparison may seat the earlier VERA team AI.
-    pub(crate) previous_vera: bool,
+    pub previous_vera: bool,
 }
 
 /// One human controlling a launch House.

@@ -78,25 +78,25 @@ use vera20k_wasm_ext::{
     TABLE_ACTION, TABLE_NAME_KIND, TABLE_PROPERTY, TABLE_SCOPE, property_name,
 };
 
-mod actions;
+pub mod actions;
 mod cells;
-mod chains;
-mod claims;
-mod client_outbox;
+pub mod chains;
+pub mod claims;
+pub mod client_outbox;
 pub mod client_reads;
 mod control;
-mod decide;
+pub mod decide;
 mod events;
-mod held;
-mod ini_names;
+pub mod held;
+pub mod ini_names;
 mod ini_start;
-mod ini_triggers;
-mod messages;
-pub(crate) mod modifiers;
-mod motion;
-mod orders;
+pub mod ini_triggers;
+pub mod messages;
+pub mod modifiers;
+pub mod motion;
+pub mod orders;
 mod paths;
-pub(crate) mod projectiles;
+pub mod projectiles;
 mod props;
 mod rules;
 mod supers;
@@ -122,8 +122,7 @@ pub use orders::{CheckedOrder, check_client_order};
 pub(crate) use paths::{
     approach_point_answer, approach_point_ask, path_found_answer, path_found_ask,
 };
-pub(crate) use props::View;
-use props::type_property;
+pub use props::{View, type_property};
 use rules::check_notify_collision;
 pub use rules::{MapUi, PreparedExtModules, WasmPolicy};
 pub(crate) use unit_ai::{idle_mission_answer, idle_mission_ask};
@@ -199,7 +198,7 @@ pub const ONCE_BUDGET: u64 = 5_000_000;
 
 /// Module log lines kept for `take_log`; older ones are dropped, so a
 /// chatty module cannot grow memory over a match.
-const LOG_KEPT: usize = 256;
+pub const LOG_KEPT: usize = 256;
 /// Module log lines shown to the players per frame; the rest go only to the
 /// log file.
 const MAX_SHOWN_LOG_LINES: u32 = 8;
@@ -237,7 +236,7 @@ pub const fn house_ref(index: usize) -> i64 {
 /// 2^46) and every house reference (bit 47 clear).
 const SUPER_REF_BIT: i64 = 1 << 46;
 
-pub(crate) const fn super_ref(house: usize, index: usize) -> i64 {
+pub const fn super_ref(house: usize, index: usize) -> i64 {
     SUPER_REF_BIT | ((house as i64) << 16) | index as i64
 }
 
@@ -389,12 +388,12 @@ const DIGEST_ROTATION: usize = 15;
 /// so the digests agree wherever the memory does.
 /// A derived cache of the memory, saved with it (`SavedSlot::digests`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-struct PageDigests(Vec<u32>);
+pub struct PageDigests(pub Vec<u32>);
 
 impl PageDigests {
     /// Every page of `memory` digested now.
-    #[cfg(test)]
-    fn of(memory: &[u8]) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn of(memory: &[u8]) -> Self {
         Self(
             memory
                 .chunks(vera20k_wasm_ext::PAGE_BYTES)
@@ -406,7 +405,7 @@ impl PageDigests {
     /// Digests this frame's share of a memory of `len` bytes (see the type),
     /// copying only the pages due with `read(offset, page)`: a browser
     /// module's memory lives outside the engine's.
-    fn refresh(&mut self, len: usize, frame: u32, mut read: impl FnMut(usize, &mut [u8]) -> bool) {
+    pub fn refresh(&mut self, len: usize, frame: u32, mut read: impl FnMut(usize, &mut [u8]) -> bool) {
         const PAGE: usize = vera20k_wasm_ext::PAGE_BYTES;
         self.0.resize(len / PAGE, 0);
         let phase = frame as usize % DIGEST_ROTATION;
@@ -432,7 +431,7 @@ impl PageDigests {
 
 /// XXH32 with seed 0, which reads the page by little-endian words (RFC
 /// 15.1, item 7; <https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md>).
-fn page_digest(page: &[u8]) -> u32 {
+pub fn page_digest(page: &[u8]) -> u32 {
     const P: [u32; 5] = [
         0x9E37_79B1,
         0x85EB_CA77,
@@ -672,13 +671,83 @@ impl ExtModules {
     }
 
     /// Each loaded module's memory size in bytes (`memory.size`).
-    #[cfg(test)]
-    pub(crate) fn memory_bytes(&self) -> Vec<usize> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn memory_bytes(&self) -> Vec<usize> {
         self.slots.iter().map(|s| s.module.memory_len()).collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slot_memory_for_test(&self, slot: usize) -> Vec<u8> {
+        self.slots[slot].module.memory()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slot_rng_state_for_test(&self, slot: usize) -> u64 {
+        self.slots[slot].rng.state()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slot_frame_budget_for_test(&self, slot: usize) -> u64 {
+        self.slots[slot].frame_budget
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_slot_frame_budget_for_test(&mut self, slot: usize, budget: u64) {
+        self.slots[slot].frame_budget = budget;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn charge_slot_frame_ops_for_test(&mut self, slot: usize, frame: u32, used: u64) {
+        self.slots[slot].charge_frame_ops(frame, used);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn vars_for_test(&self) -> &VarStore {
+        &self.vars
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn vars_mut_for_test(&mut self) -> &mut VarStore {
+        &mut self.vars
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ini_for_test(&self) -> &ini_names::IniNames {
+        &self.ini
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn projectiles_for_test(&self) -> &projectiles::ModuleProjectiles {
+        &self.projectiles
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn claims_for_test(&self) -> &claims::DomainClaims {
+        &self.claims
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn modifiers_mut_for_test(&mut self) -> &mut ModifierStore {
+        &mut self.modifiers
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_rules_ini_for_test(&mut self, rules_ini: Option<IniFile>) {
+        self.rules_ini = rules_ini;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_controller_for_test(&mut self, controller: bool) {
+        self.controller = controller;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_automation_allowed_for_test(&mut self, allowed: bool) {
+        self.automation_allowed = allowed;
+    }
+
     /// Keeps `line`, dropping the oldest past [`LOG_KEPT`].
-    fn keep_log(&mut self, line: String) {
+    pub fn keep_log(&mut self, line: String) {
         if self.log.len() >= LOG_KEPT {
             self.log.remove(0);
         }
@@ -748,7 +817,7 @@ impl ExtModules {
     /// multiplayer frame checksum, then one over the modifiers and the
     /// declared variables' values when any are held. Byte-wise, in handle and
     /// key order, so 32- and 64-bit platforms agree.
-    pub(crate) fn checksum_digests(&self) -> impl Iterator<Item = u32> + '_ {
+    pub fn checksum_digests(&self) -> impl Iterator<Item = u32> + '_ {
         let modules = self.slots.iter().map(|slot| {
             let globals = slot.module.globals().iter().flat_map(|g| g.to_le_bytes());
             fnv1a(globals.chain(slot.digests.bytes()))
@@ -889,21 +958,21 @@ fn fnv1a(bytes: impl Iterator<Item = u8>) -> u32 {
 }
 
 /// Reference kinds (appendix "References"): bits 48..52 of a reference.
-const REF_KIND_SHIFT: u32 = 48;
+pub const REF_KIND_SHIFT: u32 = 48;
 const REF_TYPE: i64 = 1;
 const REF_CELL: i64 = 2;
-const REF_WAYPOINT: i64 = 3;
+pub const REF_WAYPOINT: i64 = 3;
 const REF_GLOBAL: i64 = 4;
 /// References are below 2^53.
 const REF_LIMIT: i64 = 1 << 53;
 
 /// A type reference: name kind and ID.
-pub(crate) const fn type_ref(kind: i32, id: u32) -> i64 {
+pub const fn type_ref(kind: i32, id: u32) -> i64 {
     (REF_TYPE << REF_KIND_SHIFT) | ((kind as i64) << 32) | id as i64
 }
 
 /// A cell reference, in cells.
-pub(crate) const fn cell_ref(x: u16, y: u16) -> i64 {
+pub const fn cell_ref(x: u16, y: u16) -> i64 {
     (REF_CELL << REF_KIND_SHIFT) | ((x as i64) << 16) | y as i64
 }
 
@@ -1011,24 +1080,24 @@ const fn category_value(category: EntityCategory) -> i64 {
 
 /// The host a module sees during one call: the simulation, whose slot list
 /// lacks the calling module's slot for the call, and that module's own state.
-struct Host<'a, 'f> {
-    sim: &'a mut Simulation,
-    rules: &'a RuleSet,
+pub struct Host<'a, 'f> {
+    pub sim: &'a mut Simulation,
+    pub rules: &'a RuleSet,
     /// For the owners a write or action reaches (ChangeOwner, ...).
-    overlay_registry: Option<&'a OverlayTypeRegistry>,
-    frame_effects: &'a mut FrameEffects<'f>,
-    rng: &'a mut SimRng,
-    source: ModuleSource,
+    pub overlay_registry: Option<&'a OverlayTypeRegistry>,
+    pub frame_effects: &'a mut FrameEffects<'f>,
+    pub rng: &'a mut SimRng,
+    pub source: ModuleSource,
     /// The calling module's queued orders.
-    orders: &'a mut Vec<orders::PendingOrder>,
+    pub orders: &'a mut Vec<orders::PendingOrder>,
     /// The merged rules text (`rules_get`).
-    rules_ini: Option<&'a IniFile>,
+    pub rules_ini: Option<&'a IniFile>,
 }
 
 impl Host<'_, '_> {
     /// What this call's reads (`get`, `find`, `var_get`, filter clauses)
     /// go through: the simulation, read-only, with no client gate.
-    fn reader(&self) -> Reader<'_> {
+    pub fn reader(&self) -> Reader<'_> {
         Reader {
             playfield_bounds: self.sim.playfield_bounds(),
             object_placement_scope_depth: self.sim.object_placement_scope_depth(),
@@ -1069,7 +1138,7 @@ impl Host<'_, '_> {
 /// through it too (`app::ui_modules::reads`), behind their visibility gate,
 /// on whatever runtime the app reads (possibly the presentation copy).
 #[derive(Clone, Copy)]
-pub(crate) struct Reader<'a> {
+pub struct Reader<'a> {
     pub(crate) playfield_bounds: Option<PlayfieldBounds>,
     pub(crate) object_placement_scope_depth: u32,
     pub(crate) occupancy: &'a OccupancyGrid,
@@ -1121,7 +1190,7 @@ pub(crate) trait ReadGate {
 
 /// `has_kind`, the same in every call (the rules stage included); client
 /// modules answer the simulation's tables with it too.
-pub(crate) fn has_kind(rules: &RuleSet, table: i32, id: i32) -> bool {
+pub fn has_kind(rules: &RuleSet, table: i32, id: i32) -> bool {
     match table {
         vera20k_wasm_ext::triggers::TABLE_EVENT => {
             events::raises(rules, id)
@@ -1256,7 +1325,7 @@ fn variable_name(vars: &VarStore, id: i32) -> Result<(String, Status), Invalid> 
 }
 
 /// TechnoType `id`: an index into the rules' type registry.
-pub(crate) fn techno_type(
+pub fn techno_type(
     rules: &RuleSet,
     id: i32,
 ) -> Option<&crate::rules::object_type::ObjectType> {
@@ -1938,7 +2007,7 @@ impl Reader<'_> {
     }
 
     /// A property, as `get` reads it: without a viewpoint.
-    pub(crate) fn read(&self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
+    pub fn read(&self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         self.read_in(reference, prop, View::default())
     }
 
@@ -1947,7 +2016,7 @@ impl Reader<'_> {
     /// house, or an object: `Engage` reads for it, the house properties for
     /// its owner). A direct `get` has none, and the viewpoint properties
     /// answer `Unsupported` there.
-    pub(crate) fn read_in(
+    pub fn read_in(
         &self,
         reference: i64,
         prop: i32,
@@ -2505,7 +2574,7 @@ fn stock_variable(scope: i64, var: i32) -> Result<(bool, u32), Invalid> {
 
 /// The holder of declared variable `var` that `scope` names (`None`
 /// when gone); a wrong scope or unknown variable is invalid.
-fn module_var_holder(
+pub fn module_var_holder(
     entities: &EntityStore,
     houses: &Houses,
     ext_modules: &crate::sim::ext_modules::ExtModules,
@@ -3114,7 +3183,7 @@ fn stop_reason(reason: String, last_log: Option<&str>) -> String {
 }
 
 /// Stops a module for good. Its completed effects stay (RFC section 3).
-fn disable_ext_module(
+pub fn disable_ext_module(
     trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
     triggers: &mut TriggerRuntime,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
@@ -3147,87 +3216,32 @@ fn disable_ext_module(
         .emit_all([crate::sim::trigger_runtime::TriggerEffect::ExtModuleStopped { reason }]);
 }
 
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_tests.rs"]
-mod tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_trigger_tests.rs"]
-mod trigger_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_action_tests.rs"]
-mod action_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_ini_trigger_tests.rs"]
-mod ini_trigger_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_decide_tests.rs"]
-mod decide_tests;
-
-#[cfg(all(test, tests_sim_c_g, tests_sim_production))]
+#[cfg(all(test, tests_sim_production))]
 pub(crate) fn veto_queued_type_for_test(handle: u32) -> Vec<u8> {
-    decide_tests::module(
-        vera20k_wasm_ext::decide::EVENT_PRODUCTION_QUEUED,
-        decide_tests::REFUSE,
-        type_ref(vera20k_wasm_ext::NAME_TECHNO_TYPE, handle),
-    )
+    let target = type_ref(vera20k_wasm_ext::NAME_TECHNO_TYPE, handle);
+    let kind = vera20k_wasm_ext::decide::EVENT_PRODUCTION_QUEUED;
+    let mut def = 0i64.to_le_bytes().to_vec();
+    for value in [2, 7, 0, 5, 1, 0, kind, 0, 0, -1] {
+        def.extend(value.to_le_bytes());
+    }
+    def.extend(0i64.to_le_bytes());
+    def.extend([0; 8]);
+    let bytes = def.iter().map(|b| format!("\\{b:02x}")).collect::<String>();
+    wat::parse_str(format!(
+        r#"(module
+  (import "vera:sim@1.0" "trigger_create" (func $create (param i32 i32 i32) (result i32)))
+  (import "vera:sim@1.0" "trigger_bind" (func $bind (param i64 i64) (result i32)))
+  (@custom "vera.delivery" "\01\00\04\00\00\a0\00\00\00")
+  (memory (export "memory") 1)
+  (data (i32.const 2048) "{bytes}")
+  (func (export "on_scenario_start")
+    (i32.store (i32.const 76) (call $create (i32.const 2048) (i32.const {len}) (i32.const 64)))
+    (i32.store (i32.const 72) (call $bind (i64.load (i32.const 64)) (i64.const {target}))))
+  (func (export "on_decide") (param $ptr i32) (param $count i32)
+    (i64.store offset=136 (local.get $ptr) (i64.const 0))
+    (i32.store offset=144 (local.get $ptr) (i32.const 1))))"#,
+        len = def.len(),
+    ))
+    .expect("test module parses")
 }
 
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_flight_tests.rs"]
-mod flight_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_death_tests.rs"]
-mod death_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_unit_ai_tests.rs"]
-mod unit_ai_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_event_tests.rs"]
-mod event_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_ini_register_tests.rs"]
-mod ini_register_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_claim_tests.rs"]
-mod claim_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_drive_tests.rs"]
-mod drive_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_waypoint_tests.rs"]
-mod waypoint_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_order_tests.rs"]
-mod order_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_on_map_tests.rs"]
-mod on_map_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_control_tests.rs"]
-mod control_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_production_tests.rs"]
-mod production_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_movement_tests.rs"]
-mod movement_tests;
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "ext_modules_message_tests.rs"]
-mod message_tests;

@@ -237,7 +237,7 @@ pub(crate) fn building_has_clear_foundation_exit(
 
 ///Read an actual retained pair, including sentinel/padding. Factory Unload
 ///reads element10 directly rather than walking the terminated exit list.
-pub(crate) fn foundation_exit_pair(
+pub fn foundation_exit_pair(
     foundation: &crate::rules::foundation::Foundation,
     index: usize,
 ) -> Option<(i32, i32)> {

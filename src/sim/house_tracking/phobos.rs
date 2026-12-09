@@ -14,7 +14,7 @@ pub(crate) struct PhobosPlacement {
 /// Hooks.cpp's Enabled/IsBeingDeleted controls. Only synchronous loading and
 /// UnInit change these; stable save/tick boundaries are enabled at depth zero.
 #[derive(Debug, Clone)]
-pub(crate) struct PhobosLimboControl {
+pub struct PhobosLimboControl {
     enabled: bool,
     deletion_depth: u32,
 }

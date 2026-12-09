@@ -221,7 +221,7 @@ pub fn rebuild_lighting_sources_for_test(
 /// (`+0x6E4`, [`Self::light_building`] at Grand_Opening) and, in a
 /// campaign, each other, which its Unlimbo lit (`0x00440D4D`). The
 /// outgoing timeline restarts empty.
-pub(crate) fn rebuild_lighting_sources_after_load(
+pub fn rebuild_lighting_sources_after_load(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,

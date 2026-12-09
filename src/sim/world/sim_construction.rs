@@ -190,7 +190,7 @@ pub fn rule_handles(
 
 impl Simulation {
     /// The rule handles, or `None` before `resolve_type_handles` has run.
-    pub(crate) fn resolved_rule_handles(
+    pub fn resolved_rule_handles(
         &self,
     ) -> Option<crate::sim::type_handle_table::ResolvedRuleHandles> {
         self.rule_handles

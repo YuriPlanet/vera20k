@@ -184,30 +184,27 @@ mod seat_sight_tests;
 mod house_sight;
 #[path = "object_sight.rs"]
 mod object_sight;
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "sight_cadence_tests.rs"]
-mod sight_cadence_tests;
 pub(crate) use house_sight::admit_alliance_sight;
 pub(crate) use house_sight::admit_module_seat_sight;
 pub(crate) use house_sight::close_alliance_walks;
-pub(crate) use house_sight::initialize_scenario_sight;
+pub use house_sight::initialize_scenario_sight;
 pub(crate) use house_sight::open_alliance_walks;
 pub(crate) use house_sight::release_alliance_sight;
 pub(crate) use house_sight::rereveal_sight_to_current_house;
 pub(crate) use house_sight::reveal_sight_to_current_house;
-pub(crate) use house_sight::sight_height_grid;
+pub use house_sight::sight_height_grid;
 pub(super) use house_sight::update_initial_house_sight;
 use house_sight::walk_map_sight;
 pub(crate) use object_sight::read_sight_reveal_config;
 pub(crate) use object_sight::refresh_object_sight;
 pub(crate) use object_sight::refresh_object_sight_border;
 use object_sight::refresh_object_sight_border_on;
-pub(crate) use object_sight::refresh_sight_sources;
+pub use object_sight::refresh_sight_sources;
 use object_sight::release_object_sight_event;
-pub(crate) use object_sight::release_object_sight_with_context;
+pub use object_sight::release_object_sight_with_context;
 pub(crate) use object_sight::reveal_object_sight_on_unlimbo;
-pub(crate) use object_sight::reveal_uncached_object_sight;
-pub(crate) use object_sight::sight_reveal_config;
+pub use object_sight::reveal_uncached_object_sight;
+pub use object_sight::sight_reveal_config;
 use object_sight::update_object_sight_for_viewers;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use object_sight::update_object_sight_in_view;
@@ -216,7 +213,7 @@ use object_sight::walk_source_sight;
 
 /// [`Simulation::sight_height_grid`]'s answer, a handle that borrows nothing
 /// from the simulation, so it can cross the reveal's `&mut` calls.
-pub(crate) struct SightHeights(SightLevels);
+pub struct SightHeights(SightLevels);
 
 enum SightLevels {
     /// `RevealByHeight=no`, or no map to read.
@@ -246,24 +243,24 @@ impl SightHeights {
 
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
-struct RevealCalls {
+pub struct RevealCalls {
     /// `MapClass::RevealArea` entries, including the ones its house gate
     /// rejects before any cell.
-    map_calls: usize,
-    walks: Vec<Vec<(u16, u16)>>,
-    border_scans: Vec<((u16, u16, i32), i32)>,
+    pub map_calls: usize,
+    pub walks: Vec<Vec<(u16, u16)>>,
+    pub border_scans: Vec<((u16, u16, i32), i32)>,
     /// Actual567DA0 receiver calls, in order.
-    border_receivers: Vec<(u16, u16)>,
-    border_ground_after: Vec<i8>,
-    discovery_queries: std::collections::BTreeSet<(u16, u16)>,
-    notifications: Vec<((u16, u16), bool)>,
+    pub border_receivers: Vec<(u16, u16)>,
+    pub border_ground_after: Vec<i8>,
+    pub discovery_queries: std::collections::BTreeSet<(u16, u16)>,
+    pub notifications: Vec<((u16, u16), bool)>,
     /// Map578100 receiver calls.
-    edge_visits: usize,
-    edge_notifications: Vec<(bool, (u16, u16), bool)>,
+    pub edge_visits: usize,
+    pub edge_notifications: Vec<(bool, (u16, u16), bool)>,
     /// [`Simulation::sight_reveal_config`] builds.
-    settings_reads: usize,
+    pub settings_reads: usize,
     /// Footprints UpdateReveal derived for a map that admitted its source.
-    footprints: usize,
+    pub footprints: usize,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -272,7 +269,7 @@ thread_local! {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-fn trace_reveal_calls<T>(run: impl FnOnce() -> T) -> (T, RevealCalls) {
+pub fn trace_reveal_calls<T>(run: impl FnOnce() -> T) -> (T, RevealCalls) {
     REVEAL_CALLS.with_borrow_mut(|trace| {
         assert!(trace.is_none(), "nested RevealArea traces");
         *trace = Some(RevealCalls::default());
@@ -515,7 +512,7 @@ impl Simulation {
     /// invokes that same complete update immediately, at any frame. Each
     /// represented viewer has its own native map plane and notification
     /// history; another viewer's pending state never supplies this one.
-    pub(super) fn tick_pending_shroud_conceal(&mut self, mut context: UninitContext<'_>) {
+    pub fn tick_pending_shroud_conceal(&mut self, mut context: UninitContext<'_>) {
         if (self.session.binary_frame() as i32) % 120 != 0 {
             return;
         }
@@ -571,7 +568,7 @@ impl Simulation {
     /// each map [`ConcealArea::conceal_next_map`] conceals, and
     /// [`Self::tick_pending_shroud_conceal`] for every map on each 120th
     /// frame.
-    pub(crate) fn update_shroud_edges(
+    pub fn update_shroud_edges(
         &mut self,
         viewer: crate::sim::intern::InternedId,
         context: UninitContext<'_>,
@@ -1318,7 +1315,7 @@ impl Simulation {
 /// before the next spiral cell. A final0/final1 pair retains knowledge
 /// without a sustained sight source. Executed controls live in
 /// tools/spatial_oracle/trigger_action_values and reveal_area.
-pub(crate) fn reveal_area(
+pub fn reveal_area(
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
@@ -1435,7 +1432,7 @@ pub(crate) fn reveal_area(
 /// `viewer`'s plane: in a network game every human plane, since each
 /// peer is its own player's native client; otherwise only the admitted
 /// local player's.
-pub(crate) fn reveal_notifies_viewer(
+pub fn reveal_notifies_viewer(
     session: &ScenarioSession,
     houses: &Houses,
     viewer: InternedId,
@@ -3325,7 +3322,7 @@ fn regrow_fog_at_cell(
 
 impl Simulation {
     /// Full_Init687C63 ->5866C0 freezes never-mapped cells after map setup.
-    pub(crate) fn initialize_fog_of_war(&mut self, context: UninitContext<'_>) {
+    pub fn initialize_fog_of_war(&mut self, context: UninitContext<'_>) {
         initialize_fog_of_war(
             self.playfield_bounds(),
             self.playfield_size_height(),

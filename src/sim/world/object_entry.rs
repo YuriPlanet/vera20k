@@ -57,10 +57,6 @@ mod unit_entry_tests;
 mod infantry_entry_priority_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
-#[path = "wall_entry_tests.rs"]
-mod wall_entry_tests;
-
-#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "plain_entry_tests.rs"]
 mod plain_entry_tests;
 
@@ -704,7 +700,7 @@ pub(crate) fn infantry_can_enter(
 /// Native comparisons: tools/spatial_oracle/unit_entry* corpora.
 /// Search and movement share this fallible read context. Canonical Map
 /// queries can still stamp the shared off-map Dummy; they are not cloned.
-pub(crate) fn foot_can_enter(
+pub fn foot_can_enter(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,
@@ -1007,7 +1003,7 @@ impl Simulation {
     /// (`0x0071911D`). Each decides what an answer VERA cannot read (`Err`)
     /// means for it; native has no such state. Teleport refuses the request.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn mover_can_enter(
+    pub fn mover_can_enter(
         &self,
         id: u64,
         cell: (i16, i16),
@@ -1395,7 +1391,7 @@ impl<'a> EntryMover<'a> {
 /// One live Foot receiver's +1AC with its own facts resolved once. Find_Path's
 /// search (`0x00429F54`) asks it for every neighbour; a single query goes
 /// through `Simulation::foot_can_enter`, which builds one per call.
-pub(crate) struct FootEntryReceiver<'a> {
+pub struct FootEntryReceiver<'a> {
     live: EntryReadContext<'a>,
     mover: EntryMover<'a>,
 }
@@ -1419,7 +1415,7 @@ impl FootEntryReceiver<'_> {
             .spatial_threat_at_padded_index(index)
     }
 
-    pub(crate) fn can_enter(
+    pub fn can_enter(
         &self,
         cell: Cell,
         args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
@@ -1450,7 +1446,7 @@ impl FootEntryReceiver<'_> {
 /// against one unchanged world (a Find_Path search), reading kept
 /// `facts` ([`EntryFacts`]) when it has them.
 #[inline]
-pub(crate) fn foot_entry_receiver<'a>(
+pub fn foot_entry_receiver<'a>(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &'a OccupancyGrid,

@@ -201,7 +201,7 @@ impl Clone for CaptureManagerState {
 /// World-owned controller managers. The entity's manager box is a derived
 /// read/save cache; this table is the only gameplay writer.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CaptureManagerStore {
+pub struct CaptureManagerStore {
     records: BTreeMap<u64, CaptureManagerState>,
 }
 

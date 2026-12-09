@@ -71,9 +71,6 @@ mod phobos_attack;
 #[path = "actions/phobos_move.rs"]
 mod phobos_move;
 
-#[cfg(all(test, tests_sim_t_z))]
-#[path = "idle_animation_tests.rs"]
-mod idle_animation_tests;
 use super::team_ai::{member_awaits_join_up, member_is_live_joined};
 use super::{TeamScriptAction, TeamScriptRefusal, TeamScriptState, TeamTarget, script_action_at};
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -151,9 +148,8 @@ use crate::sim::world::selected_weapon_fire_error;
 mod mission_target;
 #[path = "scout_houses.rs"]
 mod scout_houses;
-pub(crate) use mission_target::{
-    team_assign_mission_target, team_fire_once_complete, team_scan_limit,
-};
+pub use mission_target::team_assign_mission_target;
+pub(crate) use mission_target::{team_fire_once_complete, team_scan_limit};
 #[path = "coordinate_move.rs"]
 mod coordinate_move;
 use crate::sim::building_entry::foot_enter_nearest_occupiable;
@@ -163,27 +159,11 @@ use crate::sim::team_script_vm::team_ai::team_member_join_up;
 use crate::sim::world::WorldMap;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 pub(super) use coordinate_move::team_mission_threat;
-pub(super) use coordinate_move::team_phobos_attack_mission;
+pub use coordinate_move::team_phobos_attack_mission;
 pub(super) use coordinate_move::team_phobos_move_mission;
 #[cfg(all(test, tests_sim_t_z))]
 pub(super) use coordinate_move::team_quarry_mission;
 pub(super) use coordinate_move::team_quarry_threat;
-
-#[cfg(all(test, tests_sim_t_z))]
-#[path = "scout_tests.rs"]
-mod scout_tests;
-
-#[cfg(all(test, tests_sim_t_z))]
-#[path = "scout_houses_tests.rs"]
-mod scout_houses_tests;
-
-#[cfg(all(test, tests_sim_t_z))]
-#[path = "result_tests.rs"]
-mod result_tests;
-
-#[cfg(all(test, tests_sim_t_z))]
-#[path = "spy_waypoint_tests.rs"]
-mod spy_waypoint_tests;
 
 impl TeamScriptState {
     /// TeamFlash6EF5F0 walks +54/+5D8 head first and writes signed Techno+F0.
@@ -222,7 +202,7 @@ impl Simulation {
 /// Whether the dispatch has a port of `action_id`'s handler. Mode-specific
 /// residuals can still refuse a path (Script22 currently admits single player).
 /// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
-pub(super) const fn action_is_ported(action_id: i32, ares: bool) -> bool {
+pub const fn action_is_ported(action_id: i32, ares: bool) -> bool {
     matches!(action_id, 0..=64) || (ares && matches!(action_id, 67 | 68))
 }
 
@@ -251,8 +231,8 @@ impl Simulation {
     /// Returns `true` when the script step destroyed the team or ran an action
     /// outside the pure-order allowlist so [`super::parallel_team::TeamPassPrep`]
     /// invalidates its precomputed centers and recruit buckets.
-    #[cfg(test)]
-    pub(super) fn team_step_script(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn team_step_script(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
@@ -405,8 +385,8 @@ impl Simulation {
     }
 
     /// The jump table's cases.
-    #[cfg(test)]
-    fn team_run_action(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn team_run_action(
         &mut self,
         team_id: u64,
         action: TeamScriptAction,
@@ -2026,7 +2006,7 @@ impl Simulation {
 /// selected allocation's coordinates; a miss retains its invalid request
 /// as the Dummy token. Later virtual queries read that allocation's live
 /// state through the shared target-coordinate owner.
-pub(super) fn canonical_team_cell(
+pub fn canonical_team_cell(
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     (x, y): (i16, i16),
 ) -> TeamTarget {
@@ -3076,7 +3056,7 @@ impl Simulation {
     /// With no unit left waiting, the action is finished (`0x006ED74E`); a
     /// team with no members finishes it at once (`0x006ED4E1`). A deployed
     /// unit leaves the team as it becomes the building.
-    fn team_action_deploy(
+    pub fn team_action_deploy(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
@@ -4984,9 +4964,6 @@ mod force_facing_tests;
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "removal_actions_tests.rs"]
 mod removal_tests;
-#[cfg(all(test, tests_sim_t_z))]
-#[path = "actions_tests.rs"]
-mod tests;
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "transport_actions_tests.rs"]
 mod transport_tests;

@@ -2063,8 +2063,8 @@ fn infantry_idle_guard_pick(
 }
 
 /// [`infantry_idle_guard_pick`] for `id`, for the Wasm module tests.
-#[cfg(test)]
-pub(crate) fn infantry_idle_guard_pick_for_test(
+#[cfg(any(test, feature = "test-support"))]
+pub fn infantry_idle_guard_pick_for_test(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -2239,7 +2239,7 @@ pub(crate) fn enter_idle_mode(
 /// RESIDUALS, beside those on [`foot_enter_idle_mode_selection`]:
 /// - a Harvester or Weeder vehicle takes its own arm (`0x00738BD8`,
 ///   `Simulation::unit_enter_idle_mode`).
-pub(crate) fn techno_unlimbo_idle_mode(
+pub fn techno_unlimbo_idle_mode(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,

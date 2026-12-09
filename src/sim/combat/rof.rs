@@ -93,7 +93,7 @@ impl RearmTimer {
     }
 
     /// Start it: the writers listed on [`RearmTimer`].
-    pub(crate) fn start(&mut self, current_frame: i32, duration: i32) {
+    pub fn start(&mut self, current_frame: i32, duration: i32) {
         self.timer.start(current_frame, duration);
     }
 

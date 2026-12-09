@@ -412,7 +412,7 @@ impl Simulation {
     /// The object's coordinate for its sounds. Sound owners hold no terrain,
     /// so an object without an exact coordinate uses its stored level.
     /// The object's Location (`Object+0x9C`), where its sounds play.
-    pub(crate) fn movement_sound_world(
+    pub fn movement_sound_world(
         entity: &crate::sim::game_entity::GameEntity,
     ) -> crate::sim::anim_class::AnimWorldCoord {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
@@ -520,7 +520,7 @@ pub(crate) fn tick_scenario_lighting_transition(
     }
 }
 
-pub(super) fn tick_ore_growth_rungs(
+pub fn tick_ore_growth_rungs(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
@@ -651,8 +651,8 @@ impl Simulation {
     /// the path view before the next object; retain render dirty receipts.
     /// The Recalc's neighbour reads stayed inside each Mark
     /// (`OverlayRecalc::DeferOrdinary`), so the batch makes none.
-    #[cfg(test)]
-    pub(crate) fn publish_tiberium_cells(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn publish_tiberium_cells(
         &mut self,
         rules: &RuleSet,
         registry: &crate::rules::overlay_types::OverlayTypeRegistry,
@@ -1104,7 +1104,7 @@ impl Simulation {
     /// Production consumes trigger effects through `SimFrameOutput`; only
     /// fixture replay and trigger tests drain them directly.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn drain_trigger_effects(&mut self) -> Vec<TriggerEffect> {
+    pub fn drain_trigger_effects(&mut self) -> Vec<TriggerEffect> {
         self.trigger_effects.take_for_test()
     }
 }

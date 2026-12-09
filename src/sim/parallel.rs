@@ -161,7 +161,7 @@ pub fn map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<
 /// items first keeps the slowest from running alone at the end, the indices
 /// do not wait for it, and a thread whose items were short is not idle while
 /// another's is long. `work` also gets the item's index.
-pub(crate) fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
+pub fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
     items: &[T],
     work: impl Fn(usize, &T) -> A + Sync,
     len: usize,
@@ -252,14 +252,14 @@ pub fn map_with<T: Sync, S: Clone + Send, R: Send>(
 }
 
 /// The indices below `len` that `keep` selects, in ascending order.
-pub(crate) fn select_indices(len: usize, keep: impl Fn(usize) -> bool + Sync) -> Vec<usize> {
+pub fn select_indices(len: usize, keep: impl Fn(usize) -> bool + Sync) -> Vec<usize> {
     filter_map_indices(len, |index| keep(index).then_some(index))
 }
 
 /// `work`'s answers for every index `0..len`, in ascending index order,
 /// writing directly into one pre-allocated output vector.
 #[cfg(test)]
-pub(crate) fn map_indices<R: Send>(len: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+pub fn map_indices<R: Send>(len: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
     if caller_takes() {
         return pulled_dense(Takes::chunked(len), (), |(), index| work(index));
     }
@@ -270,7 +270,7 @@ pub(crate) fn map_indices<R: Send>(len: usize, work: impl Fn(usize) -> R + Sync)
 /// per-worker local initialization `init` invoked once on each participating
 /// thread (supporting `!Send` guards such as `SharedCellDummy::detach` held
 /// across a worker's items).
-pub(crate) fn map_indices_with_worker_init<S, R: Send>(
+pub fn map_indices_with_worker_init<S, R: Send>(
     len: usize,
     init: impl Fn() -> S + Sync,
     work: impl Fn(&mut S, usize) -> R + Sync,
@@ -286,7 +286,7 @@ pub(crate) fn map_indices_with_worker_init<S, R: Send>(
 
 /// `pick`'s answers for the indices below `len` it answers, in ascending
 /// index order.
-pub(crate) fn filter_map_indices<R: Send>(
+pub fn filter_map_indices<R: Send>(
     len: usize,
     pick: impl Fn(usize) -> Option<R> + Sync,
 ) -> Vec<R> {
@@ -298,7 +298,7 @@ pub(crate) fn filter_map_indices<R: Send>(
 }
 
 /// `work` on every item in place.
-pub(crate) fn for_each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Sync) {
+pub fn for_each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Sync) {
     if !caller_takes() {
         return items.par_iter_mut().for_each(&work);
     }
@@ -323,7 +323,7 @@ pub(crate) fn for_each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Syn
 }
 
 /// Whether `test` holds for any index below `len`.
-pub(crate) fn any_index(len: usize, test: impl Fn(usize) -> bool + Sync) -> bool {
+pub fn any_index(len: usize, test: impl Fn(usize) -> bool + Sync) -> bool {
     if !caller_takes() {
         return (0..len).into_par_iter().any(&test);
     }
@@ -739,7 +739,7 @@ fn enlist<'scope, S, T, L, P>(
     });
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};

@@ -67,8 +67,8 @@ impl Simulation {
     /// The live CellClass level of a cell in the terrain the simulation owns,
     /// or `None` without terrain or off the map. Bridge-body and cliff writes
     /// update it, so readers never see a load-time copy.
-    #[cfg(test)]
-    pub(crate) fn terrain_cell_level(&self, rx: u16, ry: u16) -> Option<u8> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terrain_cell_level(&self, rx: u16, ry: u16) -> Option<u8> {
         terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry)
     }
 }
@@ -76,7 +76,7 @@ impl Simulation {
 /// The live CellClass level of a cell in the terrain the simulation owns,
 /// or `None` without terrain or off the map. Bridge-body and cliff writes
 /// update it, so readers never see a load-time copy.
-pub(crate) fn terrain_cell_level(
+pub fn terrain_cell_level(
     terrain: Option<&ResolvedTerrainGrid>,
     rx: u16,
     ry: u16,
@@ -471,7 +471,7 @@ impl Simulation {
         );
         let terrain_navigation_changed_cells = run.finish();
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = self.receiver_fixture.as_mut() {
             let changed = commit.effects.bridge_state_changed;
             fixture
@@ -1317,7 +1317,7 @@ impl Simulation {
     /// Unlike Apply_area_damage, a direct call has no collected area or area-wide
     /// Iron Curtain isolation decision. Nested deaths, world mutations and their
     /// publication finish before a live cell-list caller reads its successor.
-    pub(crate) fn commit_direct_damage_receiver(
+    pub fn commit_direct_damage_receiver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1409,7 +1409,7 @@ pub fn receive_own_health_c4(
 impl Simulation {
     /// Terrain counterpart of a direct object receiver. Native bridge fallout
     /// forces Object damage, while Terrain's Wood/Immune gate still applies.
-    pub(crate) fn commit_direct_terrain_damage_receiver(
+    pub fn commit_direct_terrain_damage_receiver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1445,7 +1445,7 @@ impl Simulation {
     /// CellClass/object-list order; the combat helper enters a nested
     /// DeathWeapon before advancing to the next hit.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn commit_noncombat_aoe_hits(
+    pub fn commit_noncombat_aoe_hits(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1462,7 +1462,7 @@ impl Simulation {
 
     /// World-owned entry for a complete non-combat Apply_area_damage receiver
     /// vector, including TerrainClass records in captured object-list order.
-    pub(crate) fn commit_noncombat_aoe_receivers(
+    pub fn commit_noncombat_aoe_receivers(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,

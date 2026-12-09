@@ -134,8 +134,8 @@ impl Simulation {
     /// and sole6E8A90 constructor; the Simulation resolves House and the
     /// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
     /// while House AI supplies itself, as4F8AAD does.
-    #[cfg(test)]
-    pub(crate) fn create_team(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn create_team(
         &mut self,
         team_type: InternedId,
         explicit_owner: Option<InternedId>,
@@ -161,7 +161,7 @@ impl Simulation {
 /// and sole6E8A90 constructor; the Simulation resolves House and the
 /// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
 /// while House AI supplies itself, as4F8AAD does.
-pub(crate) fn create_team(
+pub fn create_team(
     object_placement_scope_depth: u32,
     interner: &StringInterner,
     session: &ScenarioSession,

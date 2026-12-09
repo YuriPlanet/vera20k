@@ -55,7 +55,7 @@ struct RegisteredBuilding {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct HouseBaseState {
+pub struct HouseBaseState {
     registrations: Vec<RegisteredBuilding>,
     /// Native House+68 (DynamicVectorClass, Items `+0x6C`, Count `+0x78`):
     /// Unlimbo appends (`0x00441553..0x00441594`), pointer expiry and
@@ -260,7 +260,7 @@ impl HouseBaseState {
     }
 
     /// House+140 in vector order.
-    pub(crate) fn factory_plants(&self) -> &[u64] {
+    pub fn factory_plants(&self) -> &[u64] {
         &self.plants
     }
 

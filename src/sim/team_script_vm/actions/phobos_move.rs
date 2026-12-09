@@ -80,7 +80,7 @@ impl Simulation {
     /// `ScriptExt::SetCloseEnoughDistance` (action 12001): a positive
     /// argument is a cell count; a non-positive one restores
     /// `[General] CloseEnough=` / `LeptonsPerCell`.
-    pub(super) fn team_action_phobos_modify_target_distance(
+    pub fn team_action_phobos_modify_target_distance(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -101,7 +101,7 @@ impl Simulation {
 
     /// `ScriptExt::SetMoveMissionEndMode` (action 12002): only 0..=2 is
     /// stored; an invalid argument leaves the previous mode untouched.
-    pub(super) fn team_action_phobos_set_move_mission_end_mode(
+    pub fn team_action_phobos_set_move_mission_end_mode(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -114,7 +114,7 @@ impl Simulation {
         }
     }
 
-    pub(super) fn team_action_phobos_move(
+    pub fn team_action_phobos_move(
         &mut self,
         team_id: u64,
         action_id: i32,

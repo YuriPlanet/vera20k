@@ -56,7 +56,7 @@ pub(super) struct PendingMessage {
 
 /// The waiting messages and the rate counts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(super) struct ClientMessages {
+pub struct ClientMessages {
     /// In arrival order (per source; sources interleave freely).
     pending: Vec<PendingMessage>,
     /// Per (house index, source): the frames of the messages accepted in
@@ -65,13 +65,13 @@ pub(super) struct ClientMessages {
 }
 
 impl ClientMessages {
-    pub(super) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.pending.is_empty() && self.recent.is_empty()
     }
 
     /// Counts a message from `house` to `source` on `frame` if the rate
     /// allows it; false (nothing counted) if it does not.
-    pub(super) fn admit(&mut self, house: u32, source: ModuleSource, frame: u32) -> bool {
+    pub fn admit(&mut self, house: u32, source: ModuleSource, frame: u32) -> bool {
         let frames = self.recent.entry((house, source)).or_default();
         frames.retain(|&at| at <= frame && frame - at < MESSAGE_WINDOW);
         let this_frame = frames.iter().filter(|&&at| at == frame).count();
@@ -86,7 +86,7 @@ impl ClientMessages {
     }
 
     /// Forgets counts older than the window, so an idle match keeps none.
-    pub(super) fn prune(&mut self, frame: u32) {
+    pub fn prune(&mut self, frame: u32) {
         self.recent.retain(|_, frames| {
             frames.retain(|&at| at <= frame && frame - at < MESSAGE_WINDOW);
             !frames.is_empty()

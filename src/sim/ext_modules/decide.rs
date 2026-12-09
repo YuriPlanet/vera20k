@@ -854,7 +854,7 @@ pub(crate) enum CommandAdmission {
 }
 
 /// A yes/no result: 1 or 0; anything else keeps the previous result.
-pub(crate) fn allow(answer: i64) -> Option<i64> {
+pub fn allow(answer: i64) -> Option<i64> {
     matches!(answer, 0 | 1).then_some(answer)
 }
 
@@ -862,6 +862,6 @@ pub(crate) fn allow(answer: i64) -> Option<i64> {
 /// 2 allows past the technology, country and prerequisite gates (the room
 /// bans, `AllowType` forbids and build limits still hold); anything else
 /// keeps the previous result.
-pub(crate) fn allow_or_grant(answer: i64) -> Option<i64> {
+pub fn allow_or_grant(answer: i64) -> Option<i64> {
     matches!(answer, 0..=2).then_some(answer)
 }

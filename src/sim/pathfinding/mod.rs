@@ -33,5 +33,3 @@ pub use self::core::*;
 #[cfg(test)] // shared by test groups
 #[path = "zone_map_tests.rs"]
 mod zone_map_tests;
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
-mod zone_threat_retail_tests;

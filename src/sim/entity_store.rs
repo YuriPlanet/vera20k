@@ -845,7 +845,7 @@ impl EntityStore {
 
     /// The frame `stable_id` sleeps until and its note, if it is asleep.
     #[inline]
-    pub(crate) fn sleeps_until(&self, stable_id: u64) -> Option<(u32, u8)> {
+    pub fn sleeps_until(&self, stable_id: u64) -> Option<(u32, u8)> {
         let cell = self.cell(stable_id)?;
         (cell.wake_at != 0).then_some((cell.wake_at, cell.note))
     }
@@ -967,7 +967,7 @@ impl EntityStore {
 
     /// The unsettled AI visits `stable_id` is owed in the dense sleep column,
     /// which `MissionCom::ai_counter` does not hold yet ([`GameEntity::settle_sleep`]).
-    pub(crate) fn owed_visits(&self, stable_id: u64) -> u32 {
+    pub fn owed_visits(&self, stable_id: u64) -> u32 {
         self.cell(stable_id).map_or(0, |cell| cell.owed)
     }
 
@@ -2220,7 +2220,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub(super) fn body_frame_counter_mut(
+    pub fn body_frame_counter_mut(
         &mut self,
         stable_id: u64,
     ) -> Option<&mut BodyFrameCounter> {
@@ -2444,7 +2444,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub(super) fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
+    pub fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
         let slot = self.slot(stable_id)? as usize;
         self.wake_slot(slot);
         Some(self.cols.hot.move_sound_mut(slot))
@@ -3008,7 +3008,7 @@ impl EntityStore {
     /// live ownership changes use the world lifecycle and `change_owner` below.
     /// Replacing a stored entity wholesale is unsupported: remove/insert through
     /// the owning lifecycle instead so its indexes and registrations are updated.
-    pub(super) fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
+    pub fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
         let slot = self.slot(stable_id)? as usize;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
@@ -3283,7 +3283,7 @@ impl EntityStore {
     /// Update an already-stored entity's `animation` field in tests while keeping
     /// the dense `has_animation` column in sync.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_animation_for_test(
+    pub fn set_animation_for_test(
         &mut self,
         stable_id: u64,
         animation: Option<crate::sim::animation::Animation>,

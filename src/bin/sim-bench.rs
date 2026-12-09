@@ -1473,7 +1473,7 @@ fn main() -> Result<(), String> {
             .ticks
             .and_then(|n| u32::try_from(n.get()).ok())
             .ok_or("replay frame count is out of range")?;
-        let replay = vera20k_core::sim::replay::ReplayRunner::record_authored_match(
+        let replay = vera20k_core::headless_scenario::record_authored_match(
             &mut scene,
             vera20k_core::sim::replay::ReplayLaunchInput::Slots(&launch),
             frames,

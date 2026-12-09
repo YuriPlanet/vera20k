@@ -30,7 +30,7 @@ use super::miner_system::{
 
 /// One Unit Mission_Harvest73E5E0 call. Timer admission and its epilogue
 /// belong to the common dispatcher, not this handler.
-pub(crate) fn mission_harvest(
+pub fn mission_harvest(
     sim: &mut Simulation,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,

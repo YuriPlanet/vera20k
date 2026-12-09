@@ -31,9 +31,9 @@ const MAX_TRIGGERS_PER_SOURCE: usize = 256;
 const MAX_OBJECT_POLLS_PER_SOURCE: usize = 16;
 
 /// A module may deliver one frame's worth before its backlog is checked.
-pub(crate) const MAX_RECORDS_PER_FRAME: usize = 1024;
-pub(crate) const MAX_BACKLOG_RECORDS: usize = 16 * MAX_RECORDS_PER_FRAME;
-pub(crate) const MAX_QUEUED_RECORDS: usize = MAX_BACKLOG_RECORDS + MAX_RECORDS_PER_FRAME;
+pub const MAX_RECORDS_PER_FRAME: usize = 1024;
+pub const MAX_BACKLOG_RECORDS: usize = 16 * MAX_RECORDS_PER_FRAME;
+pub const MAX_QUEUED_RECORDS: usize = MAX_BACKLOG_RECORDS + MAX_RECORDS_PER_FRAME;
 
 fn object_polls(scope: TriggerScope, events: &[EventDef]) -> usize {
     if !matches!(scope, TriggerScope::Object { .. }) {
@@ -57,7 +57,7 @@ fn object_polls(scope: TriggerScope, events: &[EventDef]) -> usize {
 /// What a trigger's events bind to (RFC 6a): every event of one trigger
 /// shares it, which `trigger_create` checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) enum TriggerScope {
+pub enum TriggerScope {
     /// House, logic and global raised events, `Timer` alone, superweapon
     /// launches and global polls: no binding, one instance.
     Global,
@@ -71,7 +71,7 @@ pub(crate) enum TriggerScope {
 
 /// One module trigger's definition and switches.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ModuleTrigger {
+pub struct ModuleTrigger {
     /// The module that made it, whose queue its module actions fill.
     pub(crate) source: ModuleSource,
     /// The house array index of `TriggerDef.house`; `None` takes the
@@ -109,6 +109,16 @@ const fn no_decide_key() -> i32 {
 }
 
 impl ModuleTrigger {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn actions_for_test(&self) -> &[ActionDef] {
+        &self.actions
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_ini_for_test(&self) -> bool {
+        self.ini
+    }
+
     /// A trigger whose events need no binding.
     pub(crate) fn is_global(&self) -> bool {
         self.scope == TriggerScope::Global
@@ -144,7 +154,7 @@ struct Instance {
 /// A chained firing past the chain caps, fired with its original record at
 /// the start of the next module phase (RFC section 5, "Chains").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DeferredFiring {
+pub struct DeferredFiring {
     pub(crate) trigger: u64,
     pub(crate) holder: u64,
     /// The record as raised; `key` and `house` are set when it fires.
@@ -164,7 +174,7 @@ struct Queue {
 /// The registry. Every map is keyed by creation serial or type ID, so
 /// iteration, saves and the hash follow creation order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ModuleTriggers {
+pub struct ModuleTriggers {
     triggers: BTreeMap<u64, ModuleTrigger>,
     /// Bound object (creation serial) to its triggers.
     objects: BTreeMap<u64, BTreeSet<u64>>,
@@ -254,7 +264,7 @@ impl ModuleTriggers {
     }
 
     /// Replaces the `ProductionAllowed` grants with a step's answers.
-    pub(crate) fn set_production_grants(&mut self, grants: BTreeSet<(u32, u32)>) {
+    pub fn set_production_grants(&mut self, grants: BTreeSet<(u32, u32)>) {
         self.production_grants = grants;
     }
 
@@ -300,7 +310,7 @@ impl ModuleTriggers {
         self.triggers.keys().copied().collect()
     }
 
-    pub(crate) fn get(&self, handle: u64) -> Option<&ModuleTrigger> {
+    pub fn get(&self, handle: u64) -> Option<&ModuleTrigger> {
         self.triggers.get(&handle)
     }
 
@@ -537,7 +547,7 @@ impl ModuleTriggers {
     }
 
     /// The deferred firings of the triggers `source` made.
-    pub(crate) fn deferred_of(&self, source: ModuleSource) -> usize {
+    pub fn deferred_of(&self, source: ModuleSource) -> usize {
         self.deferred
             .iter()
             .filter(|f| {
@@ -584,7 +594,7 @@ impl ModuleTriggers {
     /// The triggers with an event of `kind` bound to `subject`, to its
     /// TechnoType or to one of the weapon, warhead and projectile types in
     /// `weapons` (name kind, ID), in creation order.
-    pub(crate) fn bound(
+    pub fn bound(
         &self,
         kind: i32,
         subject: u64,
@@ -693,7 +703,7 @@ impl ModuleTriggers {
             .is_some_and(|state| state.done)
     }
 
-    pub(crate) fn enqueue(&mut self, source: ModuleSource, record: EventRecord) {
+    pub fn enqueue(&mut self, source: ModuleSource, record: EventRecord) {
         let queue = self.queues.entry(source).or_default();
         if queue.records.len() == MAX_QUEUED_RECORDS {
             queue.overflowed = true;
@@ -741,7 +751,7 @@ impl ModuleTriggers {
         taken
     }
 
-    pub(crate) fn queued(&self, source: ModuleSource) -> usize {
+    pub fn queued(&self, source: ModuleSource) -> usize {
         self.queues.get(&source).map_or(0, |q| q.records.len())
     }
 

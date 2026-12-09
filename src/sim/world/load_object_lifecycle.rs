@@ -115,7 +115,7 @@ pub enum LoadOverlayLifecycleError {
 /// It owns Overlay readiness/destruction; substrate owns every deferred ticket.
 /// Gameplay and Tag/Trigger callbacks therefore retain native interleaving.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct LoadObjectLifecycle {
+pub struct LoadObjectLifecycle {
     objects: BTreeMap<LoadOverlayHandle, LoadOverlayObject>,
     object_registry: Vec<LoadOverlayHandle>,
     pointer_expiration_registry: Vec<LoadOverlayHandle>,
@@ -128,12 +128,12 @@ pub(crate) struct LoadObjectLifecycle {
 }
 
 impl LoadObjectLifecycle {
-    pub(crate) fn has_overlay(&self, id: u64) -> bool {
+    pub fn has_overlay(&self, id: u64) -> bool {
         self.objects.contains_key(&LoadOverlayHandle(id))
     }
     /// Retained physical identities participate in the shared object-ID
     /// namespace even after their Logic/cell publication has ended.
-    pub(crate) fn retained_overlay_ids(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn retained_overlay_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.objects.keys().map(|handle| handle.0)
     }
     pub(crate) fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
@@ -345,7 +345,7 @@ impl LoadObjectLifecycle {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn registry_counts(&self) -> [usize; 5] {
+    pub fn registry_counts(&self) -> [usize; 5] {
         [
             self.object_registry.len(),
             self.pointer_expiration_registry.len(),

@@ -31,7 +31,7 @@ pub(crate) mod receive;
 /// target, gathered by the caller (`0x00701939..0x007019E3`, see
 /// [`receive::defence_divides`]).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DefenceDivisors {
+pub struct DefenceDivisors {
     /// `HouseClass::GetArmorMultForType @ 0x0050BD30`: the owner's HouseType
     /// float for the target's category (`ArmorInfantryMult=`, `ArmorUnitsMult=`,
     /// `ArmorAircraftMult=`, `ArmorBuildingsMult=`, or `ArmorDefensesMult=` for

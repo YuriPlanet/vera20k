@@ -61,7 +61,7 @@ where
         let map_sha256 = replay.standalone_startup()?.map_sha256();
         let map_beside = map_beside_replay(&path, &replay.header.map_name, map_sha256)?;
         let receipt =
-            crate::sim::replay::ReplayRunner::verify(&retail_dir, &replay, map_beside.as_deref())?;
+            crate::headless_scenario::verify_replay(&retail_dir, &replay, map_beside.as_deref())?;
         println!("{}", serde_json::to_string(&receipt)?);
         Ok(0)
     })())

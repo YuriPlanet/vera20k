@@ -76,7 +76,7 @@ struct BuildingFireStub {
     calls: Vec<(u64, BuildingShot, i32)>,
 }
 
-pub(crate) fn with_building_fire_stub<T>(
+pub fn with_building_fire_stub<T>(
     rearm: Option<i32>,
     run: impl FnOnce() -> T,
 ) -> (T, Vec<(u64, BuildingShot, i32)>) {
@@ -189,7 +189,7 @@ pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct BaseDefenseResponseTraceEntry {
+pub struct BaseDefenseResponseTraceEntry {
     pub(crate) site: BaseDefenseResponseCallSite,
     pub(crate) victim_id: u64,
     pub(crate) health: i32,
@@ -197,7 +197,7 @@ pub(crate) struct BaseDefenseResponseTraceEntry {
 }
 
 #[derive(Default)]
-pub(crate) struct FixtureTrace {
+pub struct FixtureTrace {
     pub(crate) entries: Vec<BaseDefenseResponseTraceEntry>,
     pub(crate) constructed_anims: Vec<ConstructedAnimObservation>,
 }
@@ -223,7 +223,7 @@ fn constructed_anims(world: &Simulation) -> Vec<ConstructedAnimObservation> {
 }
 
 /// Fixture omissions, never serialized or installed on a returned world.
-pub(crate) struct FixturePolicy {
+pub struct FixturePolicy {
     pub(crate) current_tick: u64,
     pub(crate) require_playfield_membership: bool,
     pub(crate) fog_enabled: bool,
@@ -424,7 +424,7 @@ impl combat_aoe::AoECellPrelude for DeferredCellPrelude<'_> {
     }
 }
 
-pub(crate) fn tick_combat(
+pub fn tick_combat(
     entities: &mut EntityStore,
     occupancy: &mut OccupancyGrid,
     rules: &RuleSet,
@@ -456,7 +456,7 @@ pub(crate) fn tick_combat(
     )
 }
 
-pub(crate) fn tick_combat_with_fog(
+pub fn tick_combat_with_fog(
     entities: &mut EntityStore,
     occupancy: &mut OccupancyGrid,
     rules: &RuleSet,
@@ -506,7 +506,7 @@ pub(crate) fn tick_combat_with_fog(
     )
 }
 
-pub(crate) fn tick_combat_with_fog_and_main_rng(
+pub fn tick_combat_with_fog_and_main_rng(
     entities: &mut EntityStore,
     occupancy: &mut OccupancyGrid,
     rules: &RuleSet,
@@ -562,7 +562,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng(
     )
 }
 
-pub(crate) fn commit_damage_events(
+pub fn commit_damage_events(
     damage_events: &[EntityDamageEvent],
     entities: &mut EntityStore,
     occupancy: &mut OccupancyGrid,
@@ -616,7 +616,7 @@ pub(crate) fn commit_damage_events(
     )
 }
 
-pub(crate) fn commit_area_damage_receivers(
+pub fn commit_area_damage_receivers(
     receivers: &[combat_aoe::AreaDamageReceiver],
     entities: &mut EntityStore,
     occupancy: &mut OccupancyGrid,
@@ -670,7 +670,7 @@ pub(crate) fn commit_area_damage_receivers(
     )
 }
 
-pub(crate) fn handle_entity_deaths(
+pub fn handle_entity_deaths(
     entities: &mut EntityStore,
     occupancy: &mut OccupancyGrid,
     rules: &RuleSet,
@@ -724,7 +724,7 @@ pub(crate) fn handle_entity_deaths(
     )
 }
 
-pub(crate) fn emit_projectile_detonations(
+pub fn emit_projectile_detonations(
     detonations: &[ProjectileDetonation],
     entities: &mut EntityStore,
     occupancy: &OccupancyGrid,
@@ -780,7 +780,7 @@ pub(crate) fn emit_projectile_detonations(
     )
 }
 
-pub(crate) fn resolve_attacker_fire(
+pub fn resolve_attacker_fire(
     snap: &AttackerSnapshot,
     entities: &mut EntityStore,
     rules: &RuleSet,

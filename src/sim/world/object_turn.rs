@@ -80,7 +80,7 @@ use crate::sim::world::world_spawn::entity_object_type;
 /// so large per-tick vectors retain heap capacity across ticks instead of
 /// triggering `malloc`/`madvise` churn every frame. Never serialized or hashed.
 #[derive(Default)]
-pub(crate) struct PassScratch {
+pub struct PassScratch {
     initial_logic: Vec<u64>,
     initial_slots: Vec<Option<crate::sim::entity_store::EntitySlot>>,
     non_entities: Vec<u64>,
@@ -991,7 +991,7 @@ impl Simulation {
     /// live object turns, or the tube turn that replaces it. This exposes no
     /// alternate physics or callback loop.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn process_ground_locomotor_for_test(
+    pub fn process_ground_locomotor_for_test(
         &mut self,
         id: u64,
         rules: Option<&RuleSet>,

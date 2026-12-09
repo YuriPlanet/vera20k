@@ -1376,7 +1376,7 @@ impl Simulation {
     /// [`teleport_move_to`]: super::teleport_movement::teleport_move_to
     /// [`hover_move_to`]: super::hover::hover_move_to
     /// [`set_walk_destination_coord`]: super::navcom::set_walk_destination_coord
-    pub(crate) fn set_unit_destination(
+    pub fn set_unit_destination(
         &mut self,
         id: u64,
         requested: NavTargetRef,

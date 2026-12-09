@@ -92,7 +92,7 @@ type ApproachThreatMemoKey = (
 /// unchanged). Invalidated automatically whenever `ZoneHierarchy::generation()`
 /// or `HouseState::spatial_threat_generation()` changes, and cleared at pass end.
 #[derive(Debug, Default)]
-pub(crate) struct ApproachThreatMemoCache {
+pub struct ApproachThreatMemoCache {
     hierarchy_generation: (u64, u64),
     entries: LookupMap<ApproachThreatMemoKey, ThreatPrecheckMemo>,
 }
@@ -243,7 +243,7 @@ struct BatchedApproach {
 /// Transient per-pass parallel cache of `approach_foot_target` ring searches
 /// (VERA-only, never serialized or hashed; cleared at pass end).
 #[derive(Debug, Default)]
-pub(crate) struct ApproachBatch {
+pub struct ApproachBatch {
     answers: Vec<(u64, Option<BatchedApproach>)>,
     hierarchy_gen: (u64, u64),
     building_changes: u64,
@@ -1359,7 +1359,7 @@ impl Simulation {
     /// (`0x004D68E7..0x004D6A58`) drops the Target and sets the passable cell
     /// nearest it. Retail's slotless movers (the Chrono Miner, an MCV) take
     /// no attack order; engineers, spies and the War Miner carry a weapon.
-    pub(crate) fn approach_foot_target(
+    pub fn approach_foot_target(
         &mut self,
         id: u64,
         rules: &RuleSet,

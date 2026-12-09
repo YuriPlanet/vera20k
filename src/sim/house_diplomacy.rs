@@ -104,7 +104,7 @@ use crate::sim::world::{FrameEffects, ParanoidMaps, Simulation};
 /// The native ScenarioInit counter is nonzero during ReadScenarioINI's House
 /// pass (ordinary campaign prior2). CanAlly501540 then bypasses live-world
 /// defeated/count gates; MakeAlly4F9B70 writes only the sender's ally mask.
-pub(crate) enum HouseAllianceAdmission<'a> {
+pub enum HouseAllianceAdmission<'a> {
     ScenarioInitialization { roster: &'a HouseRoster },
     Admitted(HouseAllianceMap),
 }
@@ -604,7 +604,7 @@ impl Simulation {
     /// This retains the threat dependency of4F9BB9/4FA062/4FA0D5. The fresh
     /// ScenarioInit arm precedes every Techno, so live target/anger/paranoid
     /// sight effects cannot run. Live CanAlly/EVA remain outside that bound.
-    pub(crate) fn install_house_alliances(
+    pub fn install_house_alliances(
         &mut self,
         admission: HouseAllianceAdmission<'_>,
         rules: &RuleSet,
@@ -1037,7 +1037,7 @@ impl Simulation {
 /// `HouseClass::Make_Ally @ 0x004F9B70`. Only the ALLY event passes
 /// `announce` (`0x004C6E1E`); Paranoid, the triggers and the launch
 /// alliances pass 0.
-pub(crate) fn make_ally(
+pub fn make_ally(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
@@ -1358,7 +1358,7 @@ fn maps_keyed_like(
 
 /// `HouseClass::Make_Enemy @ 0x004F9F90`. Only the ALLY event passes
 /// `announce` (`0x004C6E08`).
-pub(crate) fn make_enemy(
+pub fn make_enemy(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,

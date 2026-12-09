@@ -326,7 +326,7 @@ impl Stat {
     /// takes only an `Override` of its defined bits, a colour only an
     /// `Override` of `0xRRGGBB`, and `TintIntensity` only an `Add`
     /// (appendix 7.2).
-    pub(super) fn admits(self, op: ModifierOp, value: i64) -> bool {
+    pub fn admits(self, op: ModifierOp, value: i64) -> bool {
         match (self, self.unit()) {
             (_, Unit::Mask) => op == ModifierOp::Override && value & !IMMUNITY_MASK == 0,
             (_, Unit::Color) => op == ModifierOp::Override && value & !COLOR_MASK == 0,
@@ -529,7 +529,7 @@ impl GameEntity {
 
     /// The speed stage of GetCurrentSpeed: Phobos' AttachEffect product and
     /// the module modifiers.
-    pub(crate) fn effect_speed_multiplier(&self) -> f64 {
+    pub fn effect_speed_multiplier(&self) -> f64 {
         self.with_module_modifiers(Stat::Speed, self.phobos_speed_multiplier())
     }
 
@@ -696,7 +696,7 @@ impl GameEntity {
 
     /// A wired property's effective value, raw: `fixed` for factors and
     /// amounts, leptons, or 0/1 for a flag.
-    pub(super) fn effective_stat(&self, stat: Stat) -> i64 {
+    pub fn effective_stat(&self, stat: Stat) -> i64 {
         let value = self.with_module_modifiers(stat, stat.phobos(self));
         (value * stat.scale()).round() as i64
     }
@@ -772,7 +772,7 @@ impl ModifierStore {
     /// Adds `modifier` as `handle`, replacing the member of its group that
     /// the same origin put on the same object. `None`, and nothing changed,
     /// when the origin holds its quota; else the replaced modifiers.
-    pub(super) fn insert(
+    pub fn insert(
         &mut self,
         entities: &mut EntityStore,
         houses: &mut Houses,

@@ -226,7 +226,7 @@ impl Houses {
     /// module seats, in place of any other ([`Self::module_seats`] field
     /// docs; `ext_modules::claims::sync_module_seats` passes the claimed
     /// ones). Returns those that were not seats before, in House order.
-    pub(crate) fn seat_module_houses(
+    pub fn seat_module_houses(
         &mut self,
         indices: impl IntoIterator<Item = usize>,
     ) -> Vec<InternedId> {

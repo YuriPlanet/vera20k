@@ -25,7 +25,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 /// alliances and interner. Debug builds check each remembered answer against
 /// a fresh one. Never saved or hashed.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RevealViewers {
+pub struct RevealViewers {
     /// The pass's client maps, from `begin` to `end`; answers are remembered
     /// while it is set.
     pass_clients: Option<Arc<[InternedId]>>,

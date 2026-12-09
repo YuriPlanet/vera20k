@@ -292,7 +292,7 @@ const SPECIAL_ANIM_SLOT: u8 = 10;
 
 ///4509D0 runs once before Techno AI. The native type/control owner decides
 /// Stage/ready, including idle and sale; neither mission steps its own clock.
-pub(super) fn update_animation(
+pub fn update_animation(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -1144,7 +1144,7 @@ fn rate_delay(scenario_rng: &mut SimRng, frames: i32, multiplier: i32) -> i32 {
 }
 
 /// Where [`mission_guard`] left `BuildingClass::Mission_Guard`.
-enum GuardVisit {
+pub enum GuardVisit {
     /// It returned this delay.
     Done(i32),
     /// It goes on to the reload query and the Rate tail
@@ -1155,7 +1155,7 @@ enum GuardVisit {
 
 /// `BuildingClass::Mission_Guard` (`0x004496B0`) up to the reload query
 /// (`0x00449970`).
-fn mission_guard(
+pub fn mission_guard(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1343,7 +1343,7 @@ fn mission_guard(
 
 /// `BuildingClass::Mission_Guard`'s tail (`0x00449970..0x00449A36`): the
 /// reload query, then the Rate draw.
-fn mission_guard_rate_tail(
+pub fn mission_guard_rate_tail(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1517,7 +1517,7 @@ fn mission_attack(
 /// which answers `None`;
 /// otherwise SelectWeapon (`0x0044AFF2`) and `+0x6DD = 1` (`0x0044B008`),
 /// answering the target and weapon.
-fn attack_prelude(
+pub fn attack_prelude(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1596,7 +1596,7 @@ fn attack_prelude(
 
 /// Mission_Attack's arm for GetFireError's `code` (the table at
 /// `0x0044B728`): its actions, then its return.
-fn attack_arm(
+pub fn attack_arm(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
@@ -1985,7 +1985,7 @@ fn advance_turret_anim(substrate: &mut ObjectSubstrate, id: u64) {
 ///   shot (`0x0043FEE9..0x0043FF67`: `Frame - LastFireFrame`, signed, whatever
 ///   the target), then `+0x148` again while the value is above 0
 ///   (`0x0043FF6C..0x0043FF8B`).
-pub(super) fn gattling_idle(
+pub fn gattling_idle(
     interner: &StringInterner,
     session: &ScenarioSession,
     substrate: &mut ObjectSubstrate,
@@ -2798,7 +2798,7 @@ fn aim_turret(
 /// (`vt+0x3AC`, `0x006F7780`) is dropped; an aircraft only while it is low
 /// (`AircraftClass 0x0041B980`, the V3 and Dreadnought rockets asking their
 /// locomotor: [`crate::sim::movement::air_movement::is_low_flying`]).
-pub(super) fn range_drop(
+pub fn range_drop(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -2899,7 +2899,7 @@ pub(super) fn range_drop(
 /// (vt+0x3AC), including its overlay line-of-fire checks. Other objects
 /// admit every target here.
 ///
-pub(crate) fn building_admits_target(
+pub fn building_admits_target(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -3037,16 +3037,8 @@ impl crate::sim::world::ObjectSubstrate {
 }
 
 #[cfg(all(test, tests_sim_world_techno))]
-#[path = "building_missions_tests.rs"]
-mod tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
 #[path = "prism_support_tests.rs"]
 mod prism_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "building_gattling_tests.rs"]
-mod gattling_tests;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "building_construction_tests.rs"]

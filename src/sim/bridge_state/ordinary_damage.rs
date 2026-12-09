@@ -5,11 +5,12 @@
 //! Native executable corpora: tools/spatial_oracle/bridge_ordinary_damage
 //! and tools/spatial_oracle/shrapnel_damage/scalar.
 use super::Axis;
-use super::ordinary::{OrdinaryBridgeHost, centered, member, north_south, offset};
-use super::publication::CellCoord;
+pub use super::ordinary::OrdinaryBridgeHost;
+use super::ordinary::{centered, member, north_south, offset};
+pub use super::publication::CellCoord;
 use super::ramp_repair::Family;
 
-pub(crate) trait OrdinaryDamageHost: OrdinaryBridgeHost {
+pub trait OrdinaryDamageHost: OrdinaryBridgeHost {
     fn notify_span(&mut self, first: CellCoord, end: CellCoord) -> Result<(), Self::Error>;
 
     /// Whether collapsing a bridge section also collapses any same-axis body
@@ -24,7 +25,7 @@ pub(crate) trait OrdinaryDamageHost: OrdinaryBridgeHost {
 /// `SharedCellDummy` hosts cannot walk or allocate without bound.
 const MAX_SPAN_SCAN_STEPS: usize = 1024;
 
-pub(crate) fn damage<H: OrdinaryDamageHost>(
+pub fn damage<H: OrdinaryDamageHost>(
     host: &mut H,
     input: CellCoord,
     family: Family,

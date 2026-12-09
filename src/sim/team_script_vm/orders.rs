@@ -208,7 +208,7 @@ pub(super) fn team_member_clear_target(
 }
 
 /// `vt+0x3C8` `Assign_Target(target)`.
-pub(super) fn team_member_assign_target(
+pub fn team_member_assign_target(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,

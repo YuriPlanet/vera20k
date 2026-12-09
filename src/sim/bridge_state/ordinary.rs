@@ -3,7 +3,7 @@
 use super::publication::CellCoord;
 use super::ramp_repair::{Family, Rect};
 
-pub(crate) trait OrdinaryBridgeHost {
+pub trait OrdinaryBridgeHost {
     type Cell: Copy;
     type Error;
     fn lookup(&mut self, coord: CellCoord) -> Self::Cell;

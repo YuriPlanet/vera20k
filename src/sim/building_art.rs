@@ -2821,13 +2821,13 @@ mod body_tests {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn slot_test_fixture() -> (Simulation, RuleSet, u64) {
+pub fn slot_test_fixture() -> (Simulation, RuleSet, u64) {
     slot_test_fixture_with("")
 }
 
 /// [`slot_test_fixture`] with more keys on the building's rules section.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn slot_test_fixture_with(building_rules: &str) -> (Simulation, RuleSet, u64) {
+pub fn slot_test_fixture_with(building_rules: &str) -> (Simulation, RuleSet, u64) {
     use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
     let art_ini = IniFile::from_str(
         "[B]\nActiveAnim=N\nActiveAnimDamaged=D\nActiveAnimGarrisoned=G\n[N]\nLoopCount=-1\nRate=150\nRandomRate=450,150\nStopSound=OLDSTOP\n[D]\nLoopCount=-1\nRate=300\nRandomRate=900,300\n[G]\nLoopCount=-1\nRate=450\n",

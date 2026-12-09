@@ -161,7 +161,7 @@ pub(crate) struct FireAnswer {
 /// answers match. Never saved or hashed; a copy of the world starts without
 /// one.
 #[derive(Debug, Default)]
-pub(crate) struct FireAnswers {
+pub struct FireAnswers {
     /// Gattling tails the passes planned side by side so far
     /// ([`GattlingTail`]), and those that charge the stage, for sim-bench
     /// and tests.

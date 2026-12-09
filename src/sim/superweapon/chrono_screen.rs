@@ -23,7 +23,7 @@ pub enum ChronoScreenCommand {
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
-pub(crate) struct ChronoScreenState {
+pub struct ChronoScreenState {
     phase: u8,
     remaining: i32,
     duration: i32,
@@ -31,7 +31,7 @@ pub(crate) struct ChronoScreenState {
 }
 
 impl ChronoScreenState {
-    pub(crate) const fn active(&self) -> bool {
+    pub const fn active(&self) -> bool {
         self.phase != 0
     }
 

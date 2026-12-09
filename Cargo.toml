@@ -20,12 +20,55 @@ publish = false
 # sits in `src/` or a module folder under it, so rustc still names every source
 # file `src/...`.
 [workspace]
-members = ["src", "src/architecture_guards", "src/util", "src/assets", "src/rules", "src/map", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+members = [
+    "src",
+    "src/architecture_guards",
+    "src/util",
+    "src/assets",
+    "src/rules",
+    "src/map",
+    "src/sim/base",
+    "src/skirmish_launch",
+    "src/sim",
+    "src/net",
+    "src/headless_scenario",
+    "src/play_cli",
+    "src/i18n",
+    "src/ui",
+    "src/audio",
+    "src/render",
+    "src/asset_tools",
+    "crates/gui",
+    "crates/wasm-ext",
+    "services/relay-protocol",
+    "services/relay",
+    "android/lib_main",
+    "android/lib_mappic",
+]
 # The Tauri desktop launcher keeps its own Cargo workspace and lockfile under
 # integrations/launcher/src-tauri so engine builds and CI do not pull in Tauri/WebKitGTK.
 exclude = ["integrations/launcher/src-tauri"]
 # Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
-default-members = [".", "src", "src/architecture_guards", "src/util", "src/assets", "src/rules", "src/map", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools"]
+default-members = [
+    ".",
+    "src",
+    "src/architecture_guards",
+    "src/util",
+    "src/assets",
+    "src/rules",
+    "src/map",
+    "src/sim/base",
+    "src/skirmish_launch",
+    "src/sim",
+    "src/net",
+    "src/headless_scenario",
+    "src/play_cli",
+    "src/i18n",
+    "src/ui",
+    "src/audio",
+    "src/render",
+    "src/asset_tools",
+]
 
 [workspace.package]
 # Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
@@ -436,6 +479,15 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-arch-guards]
+debug = false
+
+[profile.test.package.vera20k-skirmish-launch]
+debug = false
+
+[profile.test.package.vera20k-net]
+debug = false
+
+[profile.test.package.vera20k-play-cli]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

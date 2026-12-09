@@ -13,7 +13,7 @@ use super::{Miner, MinerConfig, miner_kind_for_object};
 
 /// Authoritative entity→Miner records.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct MinerStore {
+pub struct MinerStore {
     records: BTreeMap<u64, Miner>,
 }
 

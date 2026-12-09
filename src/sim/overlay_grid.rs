@@ -312,7 +312,7 @@ impl OverlayGrid {
 
     /// Borrow the exact live CellClass identity/state pair for one load-time
     /// Recalc. Runtime-only owner metadata is deliberately excluded.
-    pub(crate) fn finalized_map_cell(&self, rx: u16, ry: u16) -> Option<FinalizedOverlayCell> {
+    pub fn finalized_map_cell(&self, rx: u16, ry: u16) -> Option<FinalizedOverlayCell> {
         index_of(self.width, self.height, rx, ry).map(|index| {
             let cell = &self.cells[index];
             FinalizedOverlayCell::from_parts(
@@ -448,7 +448,7 @@ impl OverlayGrid {
 
     /// Read cell at (rx, ry). Returns default (no overlay) for out-of-bounds.
     /// Every cell in row-major order (`ry * width + rx`).
-    pub(crate) fn cells(&self) -> &crate::util::synced::ChunkedVec<OverlayCell> {
+    pub fn cells(&self) -> &crate::util::synced::ChunkedVec<OverlayCell> {
         &self.cells
     }
 
@@ -525,7 +525,7 @@ impl OverlayGrid {
 
     /// Read the retained wall and Foot contribution plane. All-zero is
     /// authoritative and must not fall back to a final-identity scan.
-    pub(crate) fn retained_neighbor_counts(&self) -> &crate::util::synced::ChunkedVec<u8> {
+    pub fn retained_neighbor_counts(&self) -> &crate::util::synced::ChunkedVec<u8> {
         &self.retained_neighbor_counts
     }
 
@@ -1065,7 +1065,7 @@ impl OverlayGrid {
         }
     }
 
-    pub(crate) fn set_wall_owner(&mut self, rx: u16, ry: u16, owner: InternedId) {
+    pub fn set_wall_owner(&mut self, rx: u16, ry: u16, owner: InternedId) {
         self.bump_mutation_epoch();
         if let Some(idx) = index_of(self.width, self.height, rx, ry) {
             self.cells[idx].wall_owner = Some(owner);
@@ -1295,7 +1295,7 @@ pub(crate) enum WallDirtyStep {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WallPointerTarget {
+pub enum WallPointerTarget {
     Real(u16, u16),
     SharedDummy,
 }
@@ -1514,7 +1514,7 @@ pub fn damage_wall_overlay(
 /// CellClass lookup state so each terminal removal reverses exactly one
 /// wrapping eight-neighbor wall contribution, including fixed-stride aliases.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn damage_wall_overlay_with_terrain(
+pub fn damage_wall_overlay_with_terrain(
     overlay_grid: &mut OverlayGrid,
     registry: &OverlayTypeRegistry,
     resolved_terrain: Option<&mut ResolvedTerrainGrid>,

@@ -83,7 +83,7 @@ impl TrackProgress {
     }
 
     /// See the field.
-    pub(crate) const fn residual(&self) -> i32 {
+    pub const fn residual(&self) -> i32 {
         self.residual
     }
 

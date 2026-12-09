@@ -27,7 +27,7 @@ impl Simulation {
     /// `Lagging_Units @ 0x006EBF50` is not consulted: it answers false
     /// unless `+0x7C` is set, which only `0x006EC119` would do, from no
     /// reachable path.
-    pub(in crate::sim::team_script_vm) fn team_coordinate_move(
+    pub fn team_coordinate_move(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
@@ -573,7 +573,7 @@ pub(in crate::sim::team_script_vm) fn team_quarry_mission(
 /// order, target type or `[AITargetTypes]` filter and leader-wide agent mode.
 /// `OnlyTargetHouseEnemy=` resolves to the leader house's current enemy; with
 /// no enemy the filter is off, as in Phobos (`EnemyHouseIndex >= 0`).
-pub(in crate::sim::team_script_vm) fn team_phobos_attack_mission(
+pub fn team_phobos_attack_mission(
     teams: &TeamScriptVm,
     team_id: u64,
     target: Option<crate::sim::combat::PhobosTargetType>,

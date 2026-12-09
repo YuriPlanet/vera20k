@@ -1401,7 +1401,7 @@ fn garrison_parts<'a>(
 /// The class `PerCellProcess` arm that takes a passenger aboard. Each runs
 /// [`board_passenger`], which keeps their native differences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BoardingArm {
+pub enum BoardingArm {
     /// `InfantryClass::PerCellProcess`'s building arm, after the building
     /// answered DOCK_NOW (`0x0051A2AD..0x0051A39D`).
     InfantryBuilding,
@@ -1448,7 +1448,7 @@ impl BoardingArm {
 /// Every arm ends with the passenger's vt+0x11C, which repeats the
 /// discovery clear its Limbo already made, so nothing follows it here.
 /// Answers whether the passenger went in.
-pub(crate) fn board_passenger(
+pub fn board_passenger(
     sim: &mut Simulation,
     rules: &RuleSet,
     pax_id: u64,

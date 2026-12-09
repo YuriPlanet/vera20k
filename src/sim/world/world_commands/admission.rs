@@ -29,8 +29,8 @@ use crate::sim::world::world_orders::control_projection;
 
 impl Simulation {
     /// Direct owner comparison for component fixtures.
-    #[cfg(test)]
-    pub(crate) fn entity_owned_by_id(&self, command_owner: &str, stable_id: u64) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn entity_owned_by_id(&self, command_owner: &str, stable_id: u64) -> bool {
         entity_owned_by_id(
             &self.substrate.entities,
             &self.interner,
@@ -43,8 +43,8 @@ impl Simulation {
 }
 
 /// Direct owner comparison for component fixtures.
-#[cfg(test)]
-pub(crate) fn entity_owned_by_id(
+#[cfg(any(test, feature = "test-support"))]
+pub fn entity_owned_by_id(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,

@@ -614,7 +614,7 @@ pub(crate) fn start_module_push(
 }
 
 /// `SetFacing` on object `id` (module docs).
-pub(crate) fn module_set_facing(
+pub fn module_set_facing(
     entities: &mut EntityStore,
     binary_frame: u32,
     id: u64,
@@ -647,12 +647,12 @@ fn isqrt(n: u64) -> u64 {
 }
 
 /// Push arithmetic the movement tests (`ext_modules_movement_tests`) check.
-#[cfg(all(test, tests_sim_c_g))]
-pub(crate) mod tests_support {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests_support {
     use super::*;
 
     /// The per-frame shares of a push of `total` over `frames`.
-    pub(crate) fn push_steps(total: [i32; 2], frames: u16) -> Vec<[i32; 2]> {
+    pub fn push_steps(total: [i32; 2], frames: u16) -> Vec<[i32; 2]> {
         let mut motions = ModuleMotions::default();
         motions.pushes.insert(
             1,
@@ -665,7 +665,7 @@ pub(crate) mod tests_support {
         std::iter::from_fn(|| motions.next_push_step(1)).collect()
     }
 
-    pub(crate) fn check_isqrt() {
+    pub fn check_isqrt() {
         assert_eq!(isqrt(0), 0);
         assert_eq!(isqrt(15), 3);
         assert_eq!(isqrt(16), 4);

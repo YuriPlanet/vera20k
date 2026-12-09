@@ -896,7 +896,7 @@ impl WaveStore {
         self.waves.get(&id)
     }
 
-    pub(crate) fn get_mut(&mut self, id: u64) -> Option<&mut Wave> {
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut Wave> {
         let stored = self.waves.len();
         let wave = self.waves.get_mut(&id)?;
         self.touched.note(id, stored);

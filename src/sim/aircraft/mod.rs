@@ -34,13 +34,9 @@ mod trailer;
 #[cfg(all(test, tests_sim_a_b))]
 mod ai_head_tests;
 #[cfg(all(test, tests_sim_a_b))]
-mod dock_cycle_tests;
-#[cfg(all(test, tests_sim_a_b))]
 mod foot_mission_tests;
 #[cfg(all(test, tests_sim_a_b))]
 mod release_tests;
-#[cfg(all(test, tests_sim_a_b))]
-mod team_strike_tests;
 #[cfg(all(test, tests_sim_a_b))]
 mod trailer_tests;
 
@@ -119,7 +115,7 @@ pub fn tick_aircraft_missions(
 
 /// Mission+0xBC as Mission_Move's and Mission_Attack's switches read it; a
 /// value past a byte reads as a state past each of their cases.
-pub(crate) fn handler_state(entity: &GameEntity) -> u8 {
+pub fn handler_state(entity: &GameEntity) -> u8 {
     u8::try_from(entity.mission.handler_state()).unwrap_or(u8::MAX)
 }
 

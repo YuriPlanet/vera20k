@@ -109,5 +109,4 @@ mod house_state_tests;
 mod lifecycle_and_occupancy_tests;
 mod map_restore_tests;
 mod object_state_tests;
-mod player_load_retail_tests;
 mod references_tests;

@@ -13,7 +13,7 @@ use super::ramp_repair::Family;
 mod tests;
 
 #[derive(Clone, Copy)]
-pub(crate) struct CellFields {
+pub struct CellFields {
     pub flags: u32,
     pub tile: i32,
     pub overlay: i32,
@@ -22,7 +22,7 @@ pub(crate) struct CellFields {
 }
 
 /// The live cell reads ApplyDamageToCell's driver selection makes.
-pub(crate) trait CellReader {
+pub trait CellReader {
     type Cell: Copy;
     fn fields(&self, cell: Self::Cell) -> CellFields;
     /// Read self/+2C's current coordinate, then perform the native GetCell.
@@ -119,7 +119,7 @@ pub(crate) fn dispatch<H: DamageHost>(
 
 /// ApplyDamageToCell 00587180 chooses its driver again on every invocation;
 /// the caller's A/B block does not force the concrete/wooden family.
-pub(crate) fn select_driver<H: CellReader>(host: &mut H, cell: H::Cell) -> Option<DispatchPath> {
+pub fn select_driver<H: CellReader>(host: &mut H, cell: H::Cell) -> Option<DispatchPath> {
     let fields = host.fields(cell);
     if ordinary::standing(fields.overlay, Family::Low) {
         return Some(DispatchPath::LowDirect);
