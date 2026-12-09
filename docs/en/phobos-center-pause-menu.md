@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Optional Phobos centred pause-menu background"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos centred pause-menu background
 
 Every VERA20K build has this Phobos feature. Setting
