@@ -8669,6 +8669,16 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('watch-header-credits-btn')).not.toBeNull();
       assertNoDuplicateIds('empty watch live unified panel (connected)');
 
+      // Background renderAll() while staying on Watch Live keeps the current 6 spotlight cards steady
+      const readWatchSpotlight = () =>
+        Array.from(document.querySelectorAll('#watch-credits-showcase .grid > div > div:first-child')).map(
+          (el) => el.textContent?.trim() || ''
+        );
+      const spotlightBeforePoll = readWatchSpotlight();
+      expect(spotlightBeforePoll.length).toBe(6);
+      app.renderAll();
+      expect(readWatchSpotlight()).toEqual(spotlightBeforePoll);
+
       // Signed-out empty Watch Live also keeps sign-in/guest actions and credits inside the single panel
       app.state.online.connected = false;
       app.setTopSection('multiplayer', 'watch');

@@ -124,8 +124,10 @@ import {
 } from './features/liveHudAndQm';
 import {
   createCreditsRollController,
+  pickWatchLiveCreditsSpotlight,
   renderWatchLiveCreditsShowcaseHtml,
 } from './features/creditsRoll';
+import type { ContributorCredit } from './features/creditsData';
 import {
   buildDropOverlayModel,
   classifyDroppedPaths,
@@ -13149,6 +13151,8 @@ function renderQuickMatch(stage: HTMLElement): void {
   });
 }
 
+let watchLiveCreditsSpotlight: ContributorCredit[] | null = null;
+
 function renderWatchLive(stage: HTMLElement): void {
   const t = tr().watch;
   const ou = tr().onlineUi;
@@ -13156,6 +13160,13 @@ function renderWatchLive(stage: HTMLElement): void {
     ? state.online.liveMatches.map((m) => mapLiveMatchToRoom(m, 'watch'))
     : state.rooms.filter((r) => r.status === 'watch');
   const watchPreviewIdx = buildCurrentMapPreviewIndex();
+  if (liveRooms.length === 0) {
+    if (!watchLiveCreditsSpotlight) {
+      watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
+    }
+  } else {
+    watchLiveCreditsSpotlight = null;
+  }
 
   setHtmlPreservingImages(
     stage,
@@ -13211,7 +13222,7 @@ function renderWatchLive(stage: HTMLElement): void {
                   }
                 </div>
               </div>
-              ${renderWatchLiveCreditsShowcaseHtml(state.lang)}
+              ${renderWatchLiveCreditsShowcaseHtml(state.lang, { spotlight: watchLiveCreditsSpotlight ?? undefined })}
             </div>
           </div>`
         : `<div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 overflow-y-auto flex-1 min-h-0 lg:max-h-[860px] pr-1 content-start">
@@ -13315,6 +13326,10 @@ function renderWatchLive(stage: HTMLElement): void {
     void performSignIn({ mode: 'guest', nickname: state.user.name });
   });
   const doRefresh = () => {
+    if (liveRooms.length === 0) {
+      watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
+      renderWatchLive(stage);
+    }
     if (state.online.connected) {
       if (!state.online.catalog) {
         state.online.catalogLastFailedMs = 0;
@@ -21312,6 +21327,9 @@ function renderAll(): void {
   }
   if (state.subTab !== 'quickmatch') {
     cleanupQuickMatchObservers();
+  }
+  if (state.subTab !== 'watch') {
+    watchLiveCreditsSpotlight = null;
   }
   renderChrome();
   const stage = document.getElementById('main-stage')!;

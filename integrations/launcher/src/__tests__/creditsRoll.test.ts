@@ -10,15 +10,19 @@ import {
   UPSTREAM_EXTENSIONS,
 } from '../features/creditsData';
 import {
+  CREDITS_CONTRIBUTOR_POOL,
   CREDITS_MAX_FRAME_DT_SEC,
   CREDITS_SPEED_OPTIONS,
+  WATCH_LIVE_SPOTLIGHT_COUNT,
   buildCreditsTrackHtml,
   clampCreditsOffset,
   computeCreditsProgress,
   createCreditsRollController,
   getCreditsCopy,
   nextCreditsSpeed,
+  pickWatchLiveCreditsSpotlight,
   renderWatchLiveCreditsShowcaseHtml,
+  shuffleContributors,
   stepCreditsOffset,
   type CreditsMusicSnapshot,
 } from '../features/creditsRoll';
@@ -134,17 +138,18 @@ describe('Orbital credits scroll math & 5-language localization', () => {
       expect(trackHtml).toContain('This product includes software developed by the Ares Contributors.');
       expect(trackHtml).toContain('Electronic Arts');
 
-      // Project lead appears at the bottom — after contributors, upstream, media, and thanks, right before closing card
-      const coreIdx = trackHtml.indexOf('1372704087');
-      const communityIdx = trackHtml.indexOf('zhonglijiezhao');
+      // Project lead appears at the bottom — after all randomized contributors, upstream, media, and thanks, right before closing card
+      const contributorAIdx = trackHtml.indexOf('1372704087');
+      const contributorBIdx = trackHtml.indexOf('zhonglijiezhao');
       const upstreamIdx = trackHtml.indexOf('This product includes software developed by the Ares Contributors.');
       const mediaIdx = trackHtml.indexOf('vitalezzz');
       const thanksIdx = trackHtml.indexOf('OpenRA');
       const leadIdx = trackHtml.indexOf('Halvor Nikolai Rusten');
       const closingIdx = trackHtml.indexOf('Electronic Arts');
-      expect(coreIdx).toBeGreaterThan(-1);
-      expect(communityIdx).toBeGreaterThan(coreIdx);
-      expect(upstreamIdx).toBeGreaterThan(communityIdx);
+      expect(contributorAIdx).toBeGreaterThan(-1);
+      expect(contributorBIdx).toBeGreaterThan(-1);
+      expect(upstreamIdx).toBeGreaterThan(contributorAIdx);
+      expect(upstreamIdx).toBeGreaterThan(contributorBIdx);
       expect(mediaIdx).toBeGreaterThan(upstreamIdx);
       expect(thanksIdx).toBeGreaterThan(mediaIdx);
       expect(leadIdx).toBeGreaterThan(thanksIdx);
@@ -177,14 +182,78 @@ describe('Orbital credits scroll math & 5-language localization', () => {
       expect(showcaseHtml).not.toContain('floating-glass');
       expect(showcaseHtml).toContain('id="watch-open-credits-btn"');
       expect(showcaseHtml).toContain('id="watch-open-replays-btn"');
-      expect(showcaseHtml).toContain('1372704087');
-      expect(showcaseHtml).toContain('Phobos extensions');
       expect(showcaseHtml).not.toContain('hrusten');
+      const showcaseHost = document.createElement('div');
+      showcaseHost.innerHTML = showcaseHtml;
+      const spotlightHandles = Array.from(showcaseHost.querySelectorAll('#watch-credits-showcase .grid > div > div:first-child')).map(
+        (el) => el.textContent?.trim() || ''
+      );
+      const validHandles = new Set(CREDITS_CONTRIBUTOR_POOL.map((c) => c.handle));
+      expect(spotlightHandles.length).toBe(WATCH_LIVE_SPOTLIGHT_COUNT);
+      expect(new Set(spotlightHandles).size).toBe(WATCH_LIVE_SPOTLIGHT_COUNT);
+      for (const h of spotlightHandles) {
+        expect(validHandles.has(h), `Unexpected showcase handle ${h}`).toBe(true);
+      }
       expect(showcaseHtml).not.toMatch(/\b187\s*(?:PRs|个\s*PR|PR)\b/);
       for (const forbidden of ['Now:', '进行中：', 'Aktiv:', 'กำลังทำ:', 'Đang làm:']) {
         expect(showcaseHtml).not.toContain(forbidden);
       }
     }
+  });
+
+  it('randomizes the 51 non-lead contributor locations across both the credits roll and Watch Live spotlight', () => {
+    const makePrng = (seed: number) => {
+      let s = seed >>> 0;
+      return () => {
+        s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+        return s / 0x100000000;
+      };
+    };
+
+    expect(CREDITS_CONTRIBUTOR_POOL.length).toBe(CREDITS_METADATA.contributorCount - 1);
+
+    // Non-mutating shuffle preserves exact membership and handles out-of-range RNG values
+    const origHandles = CREDITS_CONTRIBUTOR_POOL.map((c) => c.handle);
+    const shuffledA = shuffleContributors(CREDITS_CONTRIBUTOR_POOL, makePrng(11));
+    const shuffledB = shuffleContributors(CREDITS_CONTRIBUTOR_POOL, makePrng(29));
+    expect(CREDITS_CONTRIBUTOR_POOL.map((c) => c.handle)).toEqual(origHandles);
+    expect(new Set(shuffledA.map((c) => c.handle))).toEqual(new Set(origHandles));
+    expect(shuffledA.map((c) => c.handle)).not.toEqual(origHandles);
+    expect(shuffledA.map((c) => c.handle)).not.toEqual(shuffledB.map((c) => c.handle));
+
+    const weirdRngVals = [Number.NaN, -5, 1.5, 0.5];
+    let idx = 0;
+    const clampedShuffle = shuffleContributors(['a', 'b', 'c', 'd'], () => weirdRngVals[idx++ % weirdRngVals.length]);
+    expect(new Set(clampedShuffle)).toEqual(new Set(['a', 'b', 'c', 'd']));
+
+    // buildCreditsTrackHtml renders all contributors in the randomized order with lead still at the bottom
+    const extractTrackHandles = (html: string) => {
+      const div = document.createElement('div');
+      div.innerHTML = html;
+      return Array.from(div.querySelectorAll('.credits-person-handle')).map((el) => el.textContent?.trim() || '');
+    };
+    const handlesA = extractTrackHandles(buildCreditsTrackHtml('en', { rng: makePrng(101) }));
+    const handlesB = extractTrackHandles(buildCreditsTrackHtml('en', { rng: makePrng(202) }));
+    expect(handlesA.length).toBe(CREDITS_METADATA.contributorCount);
+    expect(handlesA[handlesA.length - 1]).toBe(PROJECT_LEAD.handle);
+    expect(handlesB[handlesB.length - 1]).toBe(PROJECT_LEAD.handle);
+    expect(handlesA.slice(0, -1)).not.toEqual(handlesB.slice(0, -1));
+    expect(handlesA.slice(0, -1)).not.toEqual(origHandles);
+
+    // Watch Live spotlight samples randomly across both former core and community contributors
+    const spot1 = pickWatchLiveCreditsSpotlight(6, makePrng(7));
+    const spot2 = pickWatchLiveCreditsSpotlight(6, makePrng(42));
+    expect(spot1.length).toBe(6);
+    expect(spot2.length).toBe(6);
+    expect(spot1.map((c) => c.handle)).not.toEqual(spot2.map((c) => c.handle));
+    const communitySet = new Set(COMMUNITY_CONTRIBUTORS.map((c) => c.handle));
+    const sampledAcrossDraws = [
+      ...pickWatchLiveCreditsSpotlight(6, makePrng(1)),
+      ...pickWatchLiveCreditsSpotlight(6, makePrng(2)),
+      ...pickWatchLiveCreditsSpotlight(6, makePrng(3)),
+    ];
+    expect(sampledAcrossDraws.some((c) => communitySet.has(c.handle))).toBe(true);
+    expect(sampledAcrossDraws.every((c) => c.handle !== PROJECT_LEAD.handle)).toBe(true);
   });
 });
 
@@ -284,10 +353,17 @@ describe('Orbital credits controller DOM lifecycle & controls', () => {
     loopBtn.click();
     expect(ctrl.getState().loop).toBe(false);
 
-    // Locale refresh updates labels while keeping the overlay open
+    // Locale refresh updates labels while keeping the overlay open and preserving the current shuffled contributor order
+    const handlesBeforeLocale = Array.from(
+      document.querySelectorAll('#credits-roll-overlay .credits-person-handle')
+    ).map((el) => el.textContent?.trim() || '');
     lang = 'zh-CN';
     ctrl.refreshLocale();
     expect(document.getElementById('credits-roll-overlay')?.textContent).toContain('轨道制作人员名单');
+    const handlesAfterLocale = Array.from(
+      document.querySelectorAll('#credits-roll-overlay .credits-person-handle')
+    ).map((el) => el.textContent?.trim() || '');
+    expect(handlesAfterLocale).toEqual(handlesBeforeLocale);
 
     // Restart resets offset to 0 and resumes playback
     ctrl.restart();
@@ -441,6 +517,39 @@ describe('Orbital credits controller DOM lifecycle & controls', () => {
     // Closing restores focus to the trigger button
     ctrl.close();
     expect(document.activeElement).toBe(triggerBtn);
+  });
+
+  it('re-shuffles contributor order on each fresh open() of the credits roll controller', () => {
+    let seed = 17;
+    const rng = () => {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const ctrl = createCreditsRollController({
+      getLang: () => 'en',
+      getMusicState: () => musicState,
+      onToggleMusic: vi.fn(),
+      onNextTrack: vi.fn(),
+      rng,
+    });
+    const readOrder = () =>
+      Array.from(document.querySelectorAll('#credits-roll-overlay .credits-person-handle')).map(
+        (el) => el.textContent?.trim() || ''
+      );
+
+    ctrl.open();
+    const firstOrder = readOrder();
+    ctrl.close();
+
+    ctrl.open();
+    const secondOrder = readOrder();
+    ctrl.close();
+
+    expect(firstOrder.length).toBe(CREDITS_METADATA.contributorCount);
+    expect(secondOrder.length).toBe(CREDITS_METADATA.contributorCount);
+    expect(firstOrder.slice(0, -1)).not.toEqual(secondOrder.slice(0, -1));
+    expect(firstOrder[firstOrder.length - 1]).toBe(PROJECT_LEAD.handle);
+    expect(secondOrder[secondOrder.length - 1]).toBe(PROJECT_LEAD.handle);
   });
 
   it('starts paused with reduced-motion notice when prefers-reduced-motion matches', () => {

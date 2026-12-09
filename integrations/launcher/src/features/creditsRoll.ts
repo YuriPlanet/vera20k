@@ -20,6 +20,32 @@ export const CREDITS_KEY_STEP_PX = 96;
 export const CREDITS_LOOP_PAUSE_MS = 1400;
 export const CREDITS_DRAG_CLICK_THRESHOLD_PX = 6;
 
+export const CREDITS_CONTRIBUTOR_POOL: readonly ContributorCredit[] = [
+  ...CORE_CONTRIBUTORS,
+  ...COMMUNITY_CONTRIBUTORS,
+];
+
+export const WATCH_LIVE_SPOTLIGHT_COUNT = 6;
+
+export function shuffleContributors<T>(items: readonly T[], rng: () => number = Math.random): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const raw = rng();
+    const clamped = Number.isFinite(raw) ? Math.min(0.999999999999, Math.max(0, raw)) : 0;
+    const j = Math.floor(clamped * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+export function pickWatchLiveCreditsSpotlight(
+  count = WATCH_LIVE_SPOTLIGHT_COUNT,
+  rng: () => number = Math.random
+): ContributorCredit[] {
+  const safeCount = Math.max(0, Math.min(CREDITS_CONTRIBUTOR_POOL.length, Math.floor(count)));
+  return shuffleContributors(CREDITS_CONTRIBUTOR_POOL, rng).slice(0, safeCount);
+}
+
 export interface CreditsMusicSnapshot {
   enabled: boolean;
   awaitingGesture?: boolean;
@@ -36,6 +62,7 @@ export interface CreditsRollHostCallbacks {
   onNextTrack: () => void;
   onEnsureMusicPlaying?: () => void;
   onClose?: () => void;
+  rng?: () => number;
 }
 
 export interface CreditsRollState {
@@ -118,10 +145,8 @@ interface CreditsCopy {
   statsMergedPrs: string;
   statsSnapshot: string;
   secLead: string;
-  secCore: string;
-  secCoreSub: string;
-  secCommunity: string;
-  secCommunitySub: string;
+  secContributors: string;
+  secContributorsSub: string;
   secUpstream: string;
   secUpstreamSub: string;
   secMedia: string;
@@ -190,33 +215,19 @@ export function getCreditsCopy(lang: UiLang): CreditsCopy {
       'ผู้ก่อตั้งและผู้ดูแลหลัก',
       'Người Sáng Lập & Duy Trì Chính'
     ),
-    secCore: L(
-      'Core & Subsystem Contributors',
-      '核心模块与主要贡献者',
-      'Kern- & Subsystem-Mitwirkende',
-      'ผู้ร่วมพัฒนาหลักและระบบย่อย',
-      'Đóng Góp Cốt Lõi & Phân Hệ'
+    secContributors: L(
+      'VERA20K Contributors',
+      'VERA20K 贡献者',
+      'VERA20K-Mitwirkende',
+      'ผู้ร่วมพัฒนา VERA20K',
+      'Người Đóng Góp VERA20K'
     ),
-    secCoreSub: L(
-      'Simulation parity, extensions, multiplayer, WebAssembly, Android, HD art, and tooling',
-      '仿真还原、扩展支持、多人联机、WebAssembly、Android、高清画质与开发工具',
-      'Simulationsparität, Erweiterungen, Mehrspieler, WebAssembly, Android, HD-Grafik & Werkzeuge',
-      'ซิมูเลชัน ส่วนเสริม มัลติเพลเยอร์ WebAssembly Android กราฟิก HD และเครื่องมือ',
-      'Mô phỏng chuẩn gốc, tiện ích mở rộng, trực tuyến, WebAssembly, Android, đồ họa HD và công cụ'
-    ),
-    secCommunity: L(
-      'Engine, Gameplay & Platform Contributors',
-      '引擎、玩法与平台贡献者',
-      'Engine-, Gameplay- & Plattform-Mitwirkende',
-      'ผู้ร่วมพัฒนาเอนจิน เกมเพลย์ และแพลตฟอร์ม',
-      'Đóng Góp Engine, Lối Chơi & Nền Tảng'
-    ),
-    secCommunitySub: L(
-      'Every merged fix, localization, port, and contribution that shaped VERA20K',
-      '每一项合并修复、本地化、平台移植与塑造 VERA20K 的社区贡献',
-      'Jeder Fix, jede Übersetzung, jeder Port und jeder Beitrag, der VERA20K formt',
-      'ทุกการแก้ไข การแปลภาษา การพอร์ต และทุกผลงานที่ร่วมสร้าง VERA20K',
-      'Mọi bản sửa lỗi, bản địa hóa, cổng nền tảng và đóng góp đã xây dựng nên VERA20K'
+    secContributorsSub: L(
+      'Shown in random order — every contributor across simulation, extensions, multiplayer, WebAssembly, Android, art, localization, and tooling',
+      '随机顺序展示 — 涵盖仿真还原、扩展支持、多人联机、WebAssembly、Android、美术、本地化与开发工具的全部贡献者',
+      'In zufälliger Reihenfolge — alle Mitwirkenden aus Simulation, Erweiterungen, Mehrspieler, WebAssembly, Android, Grafik, Übersetzung & Werkzeugen',
+      'แสดงแบบสุ่มลำดับ — ผู้ร่วมพัฒนาทุกคนด้านซิมูเลชัน ส่วนเสริม มัลติเพลเยอร์ WebAssembly Android กราฟิก การแปลภาษา และเครื่องมือ',
+      'Hiển thị theo thứ tự ngẫu nhiên — toàn bộ người đóng góp về mô phỏng, tiện ích mở rộng, trực tuyến, WebAssembly, Android, đồ họa, bản địa hóa và công cụ'
     ),
     secUpstream: L(
       'Upstream Extensions & Original Modding Authors',
@@ -325,8 +336,12 @@ function renderContributorCardHtml(c: ContributorCredit, copy: CreditsCopy, comp
   `;
 }
 
-export function buildCreditsTrackHtml(lang: UiLang): string {
+export function buildCreditsTrackHtml(
+  lang: UiLang,
+  opts?: { contributors?: readonly ContributorCredit[]; rng?: () => number }
+): string {
   const copy = getCreditsCopy(lang);
+  const contributors = opts?.contributors ?? shuffleContributors(CREDITS_CONTRIBUTOR_POOL, opts?.rng);
   return `
     <div class="credits-spacer-top" aria-hidden="true"></div>
 
@@ -342,21 +357,12 @@ export function buildCreditsTrackHtml(lang: UiLang): string {
       </div>
     </section>
 
-    <!-- Core & Subsystem Contributors -->
+    <!-- VERA20K Contributors (Randomized Order) -->
     <section class="credits-section">
-      <h2 class="credits-section-title">${escHtml(copy.secCore)}</h2>
-      <p class="credits-section-sub">${escHtml(copy.secCoreSub)}</p>
-      <div class="credits-core-list">
-        ${CORE_CONTRIBUTORS.map((c) => renderContributorCardHtml(c, copy, false)).join('')}
-      </div>
-    </section>
-
-    <!-- Engine, Gameplay & Platform Contributors -->
-    <section class="credits-section">
-      <h2 class="credits-section-title">${escHtml(copy.secCommunity)}</h2>
-      <p class="credits-section-sub">${escHtml(copy.secCommunitySub)}</p>
+      <h2 class="credits-section-title">${escHtml(copy.secContributors)}</h2>
+      <p class="credits-section-sub">${escHtml(copy.secContributorsSub)}</p>
       <div class="credits-community-grid">
-        ${COMMUNITY_CONTRIBUTORS.map((c) => renderContributorCardHtml(c, copy, true)).join('')}
+        ${contributors.map((c) => renderContributorCardHtml(c, copy, true)).join('')}
       </div>
     </section>
 
@@ -451,10 +457,13 @@ export function buildCreditsTrackHtml(lang: UiLang): string {
  * Embedded showcase section rendered inside the empty Watch Live panel so visitors
  * have something worth watching even when no multiplayer relay match is running.
  */
-export function renderWatchLiveCreditsShowcaseHtml(lang: UiLang): string {
+export function renderWatchLiveCreditsShowcaseHtml(
+  lang: UiLang,
+  opts?: { spotlight?: readonly ContributorCredit[]; rng?: () => number }
+): string {
   const L = (en: string, zh: string, de: string, th: string, vi: string) =>
     pickLang(lang, en, zh, de, th, vi);
-  const spotlight = CORE_CONTRIBUTORS.slice(0, 6);
+  const spotlight = opts?.spotlight ?? pickWatchLiveCreditsSpotlight(WATCH_LIVE_SPOTLIGHT_COUNT, opts?.rng);
 
   return `
     <section id="watch-credits-showcase" class="border-t border-[#52a0f2]/25 bg-[#040c1a]/32 p-4 sm:p-5 text-left space-y-3.5">
@@ -573,6 +582,7 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
   let overlayEl: HTMLElement | null = null;
   let refs: CachedOverlayRefs | null = null;
   let previousFocusedEl: HTMLElement | null = null;
+  let activeContributors: ContributorCredit[] = [];
 
   let pointerDragActive = false;
   let pointerStartY = 0;
@@ -824,7 +834,7 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
       <div class="credits-roll-vignette" aria-hidden="true"></div>
       <div id="credits-roll-viewport" class="credits-roll-viewport">
         <div id="credits-roll-track" class="credits-roll-track">
-          ${buildCreditsTrackHtml(lang)}
+          ${buildCreditsTrackHtml(lang, { contributors: activeContributors })}
         </div>
       </div>
 
@@ -933,6 +943,7 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
     offsetPx = 0;
     maxOffsetPx = 0;
     playing = !prefersReducedMotion();
+    activeContributors = shuffleContributors(CREDITS_CONTRIBUTOR_POOL, callbacks.rng);
     document.body.classList.add('credits-roll-active');
     renderOverlayDom();
     window.addEventListener('keydown', onWindowKeyDown, true);
@@ -970,6 +981,7 @@ export function createCreditsRollController(callbacks: CreditsRollHostCallbacks)
       overlayEl = null;
     }
     refs = null;
+    activeContributors = [];
     const toRestore = previousFocusedEl;
     previousFocusedEl = null;
     if (toRestore && toRestore.isConnected) {
