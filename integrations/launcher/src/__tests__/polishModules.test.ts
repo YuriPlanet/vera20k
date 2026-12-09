@@ -22,6 +22,7 @@ import { AUDIO_CUE_SPECS, getAudioCueLabel } from '../features/audioCues';
 import { BUILTIN_SKIRMISH_PRESETS, presetLabel } from '../features/presets';
 import { buildDiscordRoomInviteText, buildDiscordSeedInviteText } from '../features/invites';
 import { computePreflightStatus, renderPreflightBannerHtml, type PreflightEngineSnapshot } from '../features/preflight';
+import { openPostMatchModal } from '../features/postMatch';
 import {
   ALL_FLAG_CODES,
   renderFlagSvg,
@@ -30,7 +31,7 @@ import {
   uiLangFlagCode,
 } from '../features/flags';
 import { CHAT_TRANSLATION_LANGUAGES } from '../features/rmgAndChat';
-import type { LocalMapEntry, OnlineCatalogMap, ProbeCampaign } from '../backend/tauriBridge';
+import type { EngineExitEvent, LocalMapEntry, OnlineCatalogMap, ProbeCampaign } from '../backend/tauriBridge';
 
 const sampleLocal: LocalMapEntry = {
   path: '/Maps/tour_of_egypt.yrm',
@@ -564,6 +565,52 @@ describe('campaignMeta', () => {
     const pfStatus = computePreflightStatus(pfSnap, null, 'de');
     expect(pfStatus.items[0].detail).toBe('Programmdatei nicht festgelegt');
     expect(renderPreflightBannerHtml('de', pfSnap, true, false)).toContain('VERA20k');
+    const pfStatusEn = computePreflightStatus(pfSnap, null, 'en');
+    expect(pfStatusEn.items[2].detail).toBe('Retail YR');
+    expect(pfStatusEn.items[2].detail).not.toMatch(/vanilla/i);
+
+    // Post-match summary modal labels unmodded launches as Retail Yuri's Revenge (never Vanilla)
+    let postMatchHtml = '';
+    const sampleExit: EngineExitEvent = {
+      pid: 42,
+      mode: 'skirmish',
+      label: 'Tour of Egypt',
+      runDir: '/tmp/run',
+      exitCode: 0,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 125,
+      frames: 1875,
+      watch: false,
+      logTail: null,
+    };
+    const postMatchCtx = {
+      lang: 'en' as const,
+      isTauri: false,
+      veraBin: null,
+      veraDataDir: null,
+      versionStr: null,
+      probeJson: null,
+      openModal: (html: string) => {
+        postMatchHtml = html;
+        const el = document.createElement('div');
+        el.innerHTML = html;
+        return el;
+      },
+      closeModal: () => {},
+      showToast: () => {},
+      onWatchReplay: () => {},
+      onRematch: () => {},
+      onOpenFolder: async () => {},
+      onExportDiagZip: async () => null,
+    };
+    openPostMatchModal(sampleExit, { mode: 'skirmish', mapName: 'Tour of Egypt', modFolder: null, startedEpochMs: 1700000000000 }, null, postMatchCtx);
+    expect(postMatchHtml).toContain("Retail Yuri's Revenge");
+    expect(postMatchHtml).not.toMatch(/vanilla/i);
+    openPostMatchModal(sampleExit, { mode: 'skirmish', mapName: 'Tour of Egypt', modFolder: 'MentalOmega', startedEpochMs: 1700000000000 }, null, postMatchCtx);
+    expect(postMatchHtml).toContain('MentalOmega');
 
     // Inline SVG flags: all 22 codes valid XML with zero id="", localized CSF labels, prototype-key & XSS safe
     expect(uiLangFlagCode('en')).toBe('us');
