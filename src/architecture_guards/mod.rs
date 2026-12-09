@@ -4369,8 +4369,8 @@ fn test_gated_files_excludes_architecture_guards_crate_and_path_modules() {
         "split architecture_guards/shared_state.rs must remain test-gated"
     );
     assert!(
-        gated.contains("sim_in_headless/world/ice_tests.rs"),
-        "#[path = \"../sim_in_headless/mod.rs\"] module under multiline cfg containing `mod` must remain test-gated"
+        gated.contains("sim/scenario_tests/world/ice_tests.rs"),
+        "a module under a multiline test cfg (`sim::scenario_tests`) must remain test-gated"
     );
 }
 

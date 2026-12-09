@@ -6,7 +6,7 @@ use crate::headless_scenario::SIM_TICK_MS;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::DriveCoord;
-use crate::sim_in_headless::world::bridge_test_evidence::{
+use crate::sim::scenario_tests::world::bridge_test_evidence::{
     assert_navigation_fields_equal, damage_anytown_concrete, load_anytown_concrete as loaded,
     navigation_authority, rebuilt_graphs, repair_anytown_concrete, restored_retail, save_scene,
 };
@@ -19,7 +19,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     let sim = scene.sim();
     let result = json!({
         "phase": phase, "frame": sim.session.binary_frame(),
-        "navigation": crate::sim_in_headless::world::bridge_test_evidence::navigation_snapshot(
+        "navigation": crate::sim::scenario_tests::world::bridge_test_evidence::navigation_snapshot(
             sim.map.zone_grid.as_ref(), sim.map.resolved_terrain.as_ref(), sim.map.bridge_state.as_ref(), sim.map.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (49..=59).flat_map(|y| (84..=90).map(move |x| (x,y))),
         ),
         "entities": sim.entities().values().filter(|e|
@@ -37,7 +37,9 @@ fn retail_starting_mtnk_attack_publishes_concrete_damage_collapse_and_target_cle
     if crate::rules::retail_ini_fixture::retail_assets().is_none() {
         return;
     }
-    crate::sim_in_headless::world::bridge_test_evidence::visit_starting_mtnk_concrete_attack(|_, _, _| {});
+    crate::sim::scenario_tests::world::bridge_test_evidence::visit_starting_mtnk_concrete_attack(
+        |_, _, _| {},
+    );
 }
 
 #[test]

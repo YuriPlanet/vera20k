@@ -55,6 +55,7 @@ fn checked_budget(key: &str, value: i64, ceiling: u64) -> Result<u64, String> {
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::native_processing::{ExtRulesHook, ExtRulesLayer};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::headless_scenario::ScenarioModules;
 
 /// How a mod lets map modules show interface (`[VeraWasm] MapUI=`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -411,6 +412,52 @@ const fn source_of(layer: ExtRulesLayer) -> ModuleSource {
     match layer {
         ExtRulesLayer::Mod => ModuleSource::Mod,
         ExtRulesLayer::Map => ModuleSource::Map,
+    }
+}
+
+/// The modules of a scenario load (`ScenarioPlugins::prepare_modules`):
+/// `mod_module`, else the selected mod's `rules.wasm` in `assets`, then the
+/// map's, under the rules root `mod_rules` the load selected.
+pub fn prepare_scenario_modules(
+    assets: &crate::assets::asset_manager::AssetManager,
+    mod_module: Option<&[u8]>,
+    mod_rules: &IniFile,
+    map: &IniFile,
+    player_budget: u32,
+    mod_ai_seats: usize,
+    automation_allowed: bool,
+) -> Result<Box<dyn ScenarioModules>, String> {
+    let mod_file;
+    let mod_module = match mod_module {
+        Some(bytes) => Some(bytes),
+        None => {
+            mod_file = PreparedExtModules::read_mod_file(assets)?;
+            mod_file.as_deref()
+        }
+    };
+    let mut prepared =
+        PreparedExtModules::load(mod_rules, mod_module, map, player_budget, mod_ai_seats)
+            .map_err(|error| format!("Wasm extension module: {error}"))?;
+    prepared.set_automation_allowed(automation_allowed);
+    Ok(Box::new(prepared))
+}
+
+impl ScenarioModules for PreparedExtModules {
+    fn add_launch_bots(
+        &mut self,
+        launch: &crate::skirmish_launch::SkirmishLaunchSession,
+    ) -> Result<(), String> {
+        PreparedExtModules::add_launch_bots(self, launch)
+    }
+
+    fn install(
+        self: Box<Self>,
+        sim: &mut crate::sim::world::Simulation,
+        rules: &RuleSet,
+        rules_ini: IniFile,
+    ) -> Result<(), String> {
+        use super::SimExtModulesExt;
+        sim.install_scenario_ext_modules(rules, *self, rules_ini)
     }
 }
 

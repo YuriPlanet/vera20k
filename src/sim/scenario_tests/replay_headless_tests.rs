@@ -8,20 +8,6 @@ fn authored_ai_match_reconstructs_and_checks_actual_command_hashes() {
     authored_match_reconstructs(crate::skirmish_launch::AiDifficulty::Normal, false, false);
 }
 
-#[test]
-#[ignore = "slow; records and rebuilds each generation of Brutal VERA AI with retail assets"]
-fn current_and_pre_commander_brutal_replays_reconstruct_the_recorded_ai() {
-    crate::test_fixture::on_game_stack(|| {
-        for (previous, legacy_rules) in [(false, false), (false, true), (true, true)] {
-            authored_match_reconstructs(
-                crate::skirmish_launch::AiDifficulty::Hard,
-                previous,
-                legacy_rules,
-            );
-        }
-    });
-}
-
 fn authored_match_reconstructs(
     difficulty: crate::skirmish_launch::AiDifficulty,
     previous: bool,

@@ -6,7 +6,9 @@ use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim_in_headless::world::bridge_test_evidence::{load_shrapnel as loaded_shrapnel, save_scene};
+use crate::sim::scenario_tests::world::bridge_test_evidence::{
+    load_shrapnel as loaded_shrapnel, save_scene,
+};
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::sim_state_access::rng_state;
 use serde_json::{Value, json};

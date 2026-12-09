@@ -3,7 +3,7 @@ use super::{AmbientAnims, command_paid_fv, prepared_paid_scene};
 use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
 use crate::rules::mission_data::MissionType;
 use crate::sim::mission::MissionId;
-use crate::sim_in_headless::world::bridge_test_evidence::{
+use crate::sim::scenario_tests::world::bridge_test_evidence::{
     assert_navigation_fields_equal, navigation_authority, rebuilt_graphs, restored_retail,
     retail_anytown_map_bytes, save_scene,
 };

@@ -19,8 +19,10 @@ use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::scenario_tests::world::bridge_test_evidence::{
+    load_shrapnel, repair_shrapnel_wood,
+};
 use crate::sim::timer::CdTimer;
-use crate::sim_in_headless::world::bridge_test_evidence::{load_shrapnel, repair_shrapnel_wood};
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
 use crate::sim::world::lifecycle::LifecycleTestEvent;

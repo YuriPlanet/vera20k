@@ -86,6 +86,7 @@ pub(crate) mod factory_owners;
 pub(crate) mod flashing;
 pub mod frame_profile;
 pub mod game_entity;
+pub mod headless_scenario; // a retail map loaded into a Simulation, no GPU or window
 pub(crate) mod house_threat;
 pub(crate) mod hunter_seeker;
 pub(crate) mod kamikaze; // missiles out of their launcher's control (0x00ABC5F8)
@@ -268,5 +269,15 @@ mod ares_bugfixes_buffer_tests;
 // Ares 3.0 AnimTypeExt damage.
 #[cfg(all(test, tests_sim_a_b))]
 mod ares_anim_type_tests;
+// Tests that drive whole retail scenarios through `headless_scenario`.
+#[cfg(all(
+    test,
+    any(
+        tests_sim_headless_retail,
+        tests_sim_headless_movement,
+        tests_sim_headless_world
+    )
+))]
+mod scenario_tests;
 
 pub(crate) mod airstrike;

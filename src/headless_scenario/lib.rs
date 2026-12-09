@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! VERA20k headless scenario loader and scenario-backed integration tests
-//! (`vera20k-headless`).
+//! VERA20k headless scenario loading with the simulation modules and drivers,
+//! and the tests that need them (`vera20k-headless`).
 //!
-//! Sits above `vera20k-sim` and `vera20k-skirmish-launch` without depending on
-//! `vera20k-net`, `vera20k-play-cli`, or `app`.
+//! Sits above `vera20k-sim`, `vera20k-sim-commander` and `vera20k-sim-ext`
+//! without depending on `vera20k-net`, `vera20k-play-cli`, or `app`.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -28,15 +28,18 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
 compile_error!("browser builds require --features wasm");
 
-use vera20k_map::{map, rules};
+use vera20k_map::rules;
 #[cfg(test)]
-use vera20k_map::{rng_continuation, skirmish_modes};
+use vera20k_map::{map, rng_continuation, skirmish_modes};
 use vera20k_rules::assets;
 pub(crate) mod sim {
     pub use vera20k_sim::sim::*;
+    #[cfg(test)]
     pub use vera20k_sim_ext::sim::ext_modules;
 }
-use vera20k_skirmish_launch::{bot_files, skirmish_launch};
+#[cfg(test)]
+use vera20k_skirmish_launch::bot_files;
+use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -55,16 +58,3 @@ mod rules_in_core;
 #[cfg(all(test, tests_map_in_core))]
 #[path = "../map_in_core/mod.rs"]
 mod map_in_core;
-
-// Simulation tests that drive whole retail scenarios through `headless_scenario`.
-#[cfg(all(
-    test,
-    any(
-        tests_sim_headless_retail,
-        tests_sim_ext_modules,
-        tests_sim_headless_movement,
-        tests_sim_headless_world
-    )
-))]
-#[path = "../sim_in_headless/mod.rs"]
-mod sim_in_headless;

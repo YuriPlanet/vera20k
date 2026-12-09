@@ -1,4 +1,5 @@
-//! One normal paid Iraqi DESO opening shared by core and client witnesses.
+//! One normal paid Iraqi DESO opening shared by core and client witnesses. The scene has
+//! no module and no VERA AI house, and loads without them ([`super::driverless`]).
 //!
 //! The profile is an ordinary App discovery, not native timing/RNG goldens.
 //! Factory/exit, Infantry51F6E0/521320, Bullet and RadSite owners all execute;
@@ -36,7 +37,7 @@ pub fn visit_paid_deso_light_lifecycle(
     let map = launch.selected_map_file.as_deref().unwrap().to_owned();
     let retail =
         std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("physical retail root"));
-    let mut scene = super::load_session(
+    let mut scene = super::driverless::load_session(
         &retail,
         &map,
         profile["seed"].as_u64().unwrap() as u32,

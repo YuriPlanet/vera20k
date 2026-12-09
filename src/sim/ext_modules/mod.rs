@@ -118,7 +118,7 @@ pub use actions::{ActionContext, run_action};
 pub use orders::{CheckedOrder, check_client_order};
 pub use props::{View, type_property};
 use rules::check_notify_collision;
-pub use rules::{MapUi, PreparedExtModules, WasmPolicy};
+pub use rules::{MapUi, PreparedExtModules, WasmPolicy, prepare_scenario_modules};
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;

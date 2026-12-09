@@ -1,7 +1,7 @@
-//! Simulation tests that drive whole retail scenarios through `headless_scenario`.
-//!
-//! Hosted in `vera20k-headless` so `vera20k-sim` compiles and validates without
-//! depending on `headless_scenario`, `net`, or `app`.
+//! Simulation tests that drive whole retail scenarios through `headless_scenario`,
+//! loaded without the modules and drivers of the crates above (`driverless`). A
+//! computer house that plays VERA AI's commander stays idle here; the tests that
+//! need its think, or a module, run in `vera20k-headless`.
 
 #[cfg(all(test, tests_sim_headless_retail))]
 mod ai_build_need_retail_tests;
@@ -11,8 +11,6 @@ mod aircraft;
 mod building_ai_sale_tag_retail_tests;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod combat;
-#[cfg(all(test, tests_sim_ext_modules))]
-mod ext_modules;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod locomotor_lift_tests;
 #[cfg(all(test, tests_sim_headless_retail))]
@@ -39,8 +37,6 @@ mod scenario_launch_identity_retail_tests;
 mod scenario_special_money_retail_tests;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod skirmish_cheats_retail_tests;
-#[cfg(all(test, tests_sim_headless_retail))]
-mod snapshot;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod spy_infiltration_retail_tests;
 #[cfg(all(test, tests_sim_headless_retail))]

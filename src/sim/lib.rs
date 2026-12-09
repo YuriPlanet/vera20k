@@ -39,3 +39,8 @@ use vera20k_rules::test_fixture;
 
 #[path = "mod.rs"]
 pub mod sim;
+
+// This crate's tests load scenarios without the modules and drivers of the
+// crates above it.
+#[cfg(test)]
+use sim::headless_scenario::driverless as headless_scenario;

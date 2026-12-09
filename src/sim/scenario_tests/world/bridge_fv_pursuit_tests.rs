@@ -2,10 +2,10 @@
 use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
-use crate::sim::world::TickLane;
-use crate::sim_in_headless::world::bridge_test_evidence::{
+use crate::sim::scenario_tests::world::bridge_test_evidence::{
     load_anytown_concrete, load_anytown_concrete_from_path,
 };
+use crate::sim::world::TickLane;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::util::fixed_math::SimFixed;
@@ -247,7 +247,7 @@ fn retained_behind_animations(scene: &HeadlessScenario) -> AmbientAnims {
 }
 
 fn prepared_paid_scene(stage: &str, map_path: Option<&Path>) -> (HeadlessScenario, AmbientAnims) {
-    use crate::sim_in_headless::world::bridge_test_evidence::{
+    use crate::sim::scenario_tests::world::bridge_test_evidence::{
         damage_anytown_concrete, repair_anytown_concrete,
     };
     let mut scene = map_path.map_or_else(load_anytown_concrete, load_anytown_concrete_from_path);

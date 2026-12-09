@@ -5,7 +5,7 @@
 use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::command::{Command, CommandEnvelope};
-use crate::sim_in_headless::world::bridge_test_evidence::{
+use crate::sim::scenario_tests::world::bridge_test_evidence::{
     assert_navigation_fields_equal, damage_shrapnel_wood, load_shrapnel, navigation_authority,
     navigation_snapshot, rebuilt_graphs, repair_shrapnel_wood, restored_retail, save_scene,
 };

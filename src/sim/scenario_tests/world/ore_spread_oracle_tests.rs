@@ -2,7 +2,7 @@
 //! authoritative frame entry. Native bodies/inputs: spatial_oracle/ore_queue.md.
 use super::*;
 use crate::sim::ore_growth::OreGrowthConfig;
-use crate::sim_in_headless::ore_growth::queue_oracle_tests::{
+use crate::sim::scenario_tests::ore_growth::queue_oracle_tests::{
     SuppliedFixture, compare_cells, compare_dummy, compare_overlay_state, compare_state, corpus,
     prepare_native_dummy, supplied_fixture,
 };

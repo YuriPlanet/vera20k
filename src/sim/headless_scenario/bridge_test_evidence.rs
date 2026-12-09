@@ -1,5 +1,6 @@
 //! Terrain/navigation evidence and snapshot restoration shared by physical bridge witnesses.
-use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
+//! Its scenes have no module and no VERA AI house, and load without them ([`super::driverless`]).
+use super::driverless::{HeadlessScenario, SIM_TICK_MS};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::command::{Command, CommandEnvelope};
@@ -105,7 +106,7 @@ pub(crate) fn navigation_snapshot(
 }
 
 pub(crate) fn restored_retail(
-    scenario: &crate::headless_scenario::HeadlessScenario,
+    scenario: &HeadlessScenario,
     pristine: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     bytes: &[u8],
 ) -> Simulation {
@@ -157,10 +158,7 @@ pub(crate) fn restored_retail(
     restored
 }
 
-pub(crate) fn save_scene(
-    scene: &crate::headless_scenario::HeadlessScenario,
-    name: &str,
-) -> Vec<u8> {
+pub(crate) fn save_scene(scene: &HeadlessScenario, name: &str) -> Vec<u8> {
     crate::sim::snapshot::GameSnapshot::save_validated(
         scene.sim(),
         scene.map.ini.content_hash(),
@@ -208,7 +206,7 @@ pub fn visit_starting_mtnk_concrete_attack(
         serde_json::to_value(selected.source).unwrap()["source_sha256"],
         "7a390de363f79743dd54897a49302869a795f839f3387ff03e8c0b70a519e17e"
     );
-    let mut scene = crate::headless_scenario::load_session(
+    let mut scene = super::driverless::load_session(
         &retail,
         &map,
         profile["seed"].as_u64().unwrap() as u32,
@@ -401,13 +399,13 @@ pub fn visit_starting_mtnk_concrete_attack(
 pub(crate) fn load_anytown_concrete() -> HeadlessScenario {
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
     let map = std::env::var("VERA20K_ANYTOWN_MAP").unwrap_or_else(|_| "XMP03T4.MAP".to_owned());
-    crate::headless_scenario::load(&retail, &map, 0).unwrap()
+    super::driverless::load(&retail, &map, 0).unwrap()
 }
 
 pub(crate) fn load_anytown_concrete_from_path(path: &std::path::Path) -> HeadlessScenario {
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
     let map = path.to_string_lossy();
-    crate::headless_scenario::load(&retail, &map, 0).unwrap()
+    super::driverless::load(&retail, &map, 0).unwrap()
 }
 
 pub(crate) fn retail_anytown_map_bytes() -> Vec<u8> {
@@ -431,7 +429,7 @@ pub(crate) fn retail_anytown_map_bytes() -> Vec<u8> {
 pub(crate) fn load_shrapnel() -> HeadlessScenario {
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
     let map = std::env::var("VERA20K_SHRAPNEL_MAP").unwrap_or_else(|_| "XShrapnel.MAP".to_owned());
-    crate::headless_scenario::load(&retail, &map, 0x0B21_D6E5).unwrap()
+    super::driverless::load(&retail, &map, 0x0B21_D6E5).unwrap()
 }
 
 pub(crate) fn damage_anytown_concrete(scene: &mut HeadlessScenario) -> bool {
@@ -515,7 +513,7 @@ pub fn visit_retail_high_bridge_stages(
         ),
     };
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
-    let mut scene = crate::headless_scenario::load(&retail, map, 0x0B21_D6E5).unwrap();
+    let mut scene = super::driverless::load(&retail, map, 0x0B21_D6E5).unwrap();
     let facts = |scene: &HeadlessScenario, point: (u16, u16)| {
         scene
             .sim()
