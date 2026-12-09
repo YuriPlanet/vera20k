@@ -1115,6 +1115,7 @@ fn compute_pure_unit(
         &facing,
         obj.turret_rot,
         binary_frame,
+        view.rules.ra2(),
     );
     // A Drive or Ship unit whose hull turns is moving
     // (`DriveLocomotionClass::Is_Moving_Now`), and a mover is not ready to
