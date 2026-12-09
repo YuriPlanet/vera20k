@@ -166,8 +166,7 @@ impl MapPictures {
 
     /// Take a finished run and start the next while the menus show
     /// (`menus_shown`). The next poll, and whether a run drew a new picture,
-    /// which replaces the black, or the map's own preview, on the screen
-    /// showing it.
+    /// which replaces the map's own preview on the screen showing it.
     #[cfg(not(target_os = "android"))]
     pub(crate) fn poll(
         &mut self,
@@ -212,6 +211,7 @@ impl MapPictures {
         (next, drawn)
     }
 
+    #[cfg(not(target_os = "android"))]
     fn finish_picture(&mut self, sha256: String, output: &std::path::Path) -> bool {
         // A file is not a picture: a run that failed can leave the corrupt
         // picture it was to replace, and counting that as drawn would read it,
@@ -415,8 +415,8 @@ fn end(mut child: std::process::Child) {
 /// Whether the picture of `file_name` is being drawn, by the helper process on
 /// Android or the child run on the desktop, or waits for its turn: the
 /// picture of its bytes as [`MapPictures::picture_for_map`] last read them,
-/// which a copy under another name shares. Maps without a thumbnail show a
-/// black placeholder while they wait.
+/// which a copy under another name shares. Meanwhile the menus' preview box
+/// shows the map's own preview, if it has one.
 pub(crate) fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
     let Some(identity) = pictures.identities.get(&file_name.to_ascii_lowercase()) else {
         return false;
@@ -454,6 +454,7 @@ pub(crate) fn stop_for_exit(pictures: &mut MapPictures) {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn corrupt_output_fails_the_render_and_blocks_another_worker() {
         let root = tempfile::tempdir().unwrap();
@@ -469,7 +470,6 @@ mod tests {
             MapPictureRequest::for_menus("map.yrm".into(), sha256, output),
         );
         assert!(pictures.wanted.is_none());
-        #[cfg(not(target_os = "android"))]
         assert!(pictures.running.is_none());
     }
 
@@ -491,6 +491,7 @@ mod tests {
         assert!(pictures.running.is_none());
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn a_complete_png_is_accepted_even_without_a_success_status() {
         let root = tempfile::tempdir().unwrap();

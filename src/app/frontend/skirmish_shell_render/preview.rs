@@ -183,7 +183,6 @@ pub(super) fn selected_preview_texture_is_current(
     platform: &PlatformState,
     preview: Option<&SkirmishPreviewTexture>,
     settings: &RetailOptionsProfile,
-    maps: &Maps,
     selected_map_idx: usize,
     preview_box: RectPx,
 ) -> bool {
@@ -428,7 +427,6 @@ pub(super) fn ensure_map_preview_texture(
             platform,
             shell_art.map_preview(),
             settings,
-            maps,
             selected_map_idx,
             preview_box,
         )
