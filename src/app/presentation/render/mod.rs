@@ -1761,7 +1761,6 @@ fn upload_to_gpu(
     pool.upload_strokes("ground_strokes", &ui.ground_strokes);
     pool.upload("software_cursor", &software_cursor);
     pool.upload("placement", &ui.placement);
-    #[cfg(feature = "phobos")]
     pool.upload("placement_ghost", &ui.placement_ghost);
     pool.upload_strokes("factory_rally_first", &ui.factory_rally_first);
     pool.upload_strokes("target_lines", &ui.target_line);

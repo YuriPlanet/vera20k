@@ -1388,7 +1388,6 @@ impl App {
                                 loaded_radar_housing: None,
                                 selection_overlay: None,
                                 digital_display_enabled: phobos_client.digital_display_enabled,
-                                #[cfg(feature = "phobos")]
                                 show_placement_preview: phobos_client.show_placement_preview,
                                 #[cfg(feature = "phobos")]
                                 show_flash_on_selecting: phobos_client.show_flash_on_selecting,
@@ -1396,7 +1395,6 @@ impl App {
                                 #[cfg(feature = "phobos")]
                                 show_power_plant_enhancer_range: phobos_client
                                     .show_power_plant_enhancer_range,
-                                #[cfg(feature = "phobos")]
                                 placement_preview_art: Default::default(),
                                 sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState {
                                     required_significance: phobos_client
