@@ -1228,11 +1228,7 @@ where
             overlay_registry,
             generated_inits,
         )?;
-        let miner_count: usize = sim
-            .entities()
-            .values()
-            .filter(|e| e.miner().is_some())
-            .count();
+        let miner_count = sim.substrate.miners.records().len();
         log::info!("Miner components attached: {}", miner_count);
     }
     if authored_overlay_registry.is_none() && !resolved_terrain.tile_animations().is_empty() {

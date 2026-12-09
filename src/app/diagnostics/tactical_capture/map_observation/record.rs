@@ -195,7 +195,7 @@ impl TacticalCaptureSession {
                 } else {
                     None
                 };
-                let miner = entity.miner().map(|miner| {
+                let miner = runtime.simulation.miner(entity.stable_id()).map(|miner| {
                     json!({"cargo_bales": miner.cargo().len(),
                         "capacity_bales": miner.capacity_bales(),
                         "unload_active": miner.unload_active(),

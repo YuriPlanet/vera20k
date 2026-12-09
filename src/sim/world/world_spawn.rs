@@ -12,6 +12,7 @@ pub(in crate::sim) use construction::TypeProjectionWrite;
 pub(crate) use construction::{CrushableFacts, MoverFacts, TypeFacts};
 
 use crate::sim::house_tracking::HouseTracking;
+use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
 use crate::sim::world::FrameEffects;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1128,7 +1129,8 @@ fn constructed_upgrade_host(
             object_placement_scope.depth(),
             occupancy,
             raw_occupation,
-            entities, slave_managers,
+            entities,
+            slave_managers,
             interner,
             terrain_objects,
             session,
@@ -2180,7 +2182,8 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -2254,7 +2257,8 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities, &mut self.substrate.slave_managers,
+            &mut self.substrate.entities,
+            &mut self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -2756,7 +2760,15 @@ impl Simulation {
         substrate.import_capture_manager_cache(stable_id);
         substrate.import_spawn_manager_cache(stable_id);
         substrate.import_cloak_cache(stable_id);
-        substrate.import_miner_cache(stable_id);
+        if let Some(object) = obj
+            && let Some(kind) = miner_kind_for_object(object)
+        {
+            let storage = object.storage.max(0) as u16;
+            substrate.install_miner_record(
+                stable_id,
+                Miner::new(kind, &MinerConfig::default(), storage),
+            );
+        }
         // Phobos TechnoExt::InitializeState, hook 0x006F42F7: every Foot
         // requests the owner's existing tech-tree tail for Aux/NegTechnos.
         #[cfg(feature = "phobos")]
@@ -2956,7 +2968,8 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -3030,7 +3043,8 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities, &mut self.substrate.slave_managers,
+            &mut self.substrate.entities,
+            &mut self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -3263,7 +3277,8 @@ fn constructor_unlimbo_placement(
             object_placement_scope_depth,
             occupancy,
             raw_occupation,
-            entities, slave_managers,
+            entities,
+            slave_managers,
             interner,
             terrain_objects,
             session,
@@ -3290,7 +3305,8 @@ fn constructor_unlimbo_placement(
                     object_placement_scope_depth,
                     occupancy,
                     raw_occupation,
-                    entities, slave_managers,
+                    entities,
+                    slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -3323,7 +3339,8 @@ fn constructor_unlimbo_placement(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,

@@ -407,6 +407,7 @@ impl PassScans<'_> {
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
         entities: &EntityStore,
+        miners: &crate::sim::miner::MinerStore,
         bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
@@ -475,6 +476,7 @@ impl PassScans<'_> {
             occupancy,
             raw_occupation,
             entities,
+            miners,
             bombs,
             voxel_anims,
             interner,
@@ -499,6 +501,7 @@ impl PassScans<'_> {
                 scan_ahead(
                     occupancy,
                     entities,
+                    miners,
                     bombs,
                     voxel_anims,
                     interner,
@@ -535,6 +538,7 @@ impl PassScans<'_> {
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
         entities: &EntityStore,
+        miners: &crate::sim::miner::MinerStore,
         bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
@@ -606,8 +610,7 @@ impl PassScans<'_> {
                 .object()
                 .and_then(|pick| entities.get(pick))
                 .map(|pick| {
-                    let c =
-                        crate::sim::movement::ground_pose::position_world_coord(&pick.position);
+                    let c = crate::sim::movement::ground_pose::position_world_coord(&pick.position);
                     (
                         Some((
                             pick.owner(),
@@ -760,6 +763,7 @@ pub(crate) fn answer_batched_direct_scans(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -802,6 +806,7 @@ pub(crate) fn answer_batched_direct_scans(
             occupancy,
             raw_occupation,
             entities,
+            miners,
             bombs,
             voxel_anims,
             interner,
@@ -891,6 +896,7 @@ pub(in crate::sim::world) fn release_batched_scan_pick(
 fn scan_ahead(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -923,6 +929,7 @@ fn scan_ahead(
     }
     if let Some(post) = super::mission_handlers::foot_area_guard_scan_ahead(
         entities,
+        miners,
         voxel_anims,
         interner,
         terrain_objects,

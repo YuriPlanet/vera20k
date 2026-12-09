@@ -522,14 +522,18 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
             resource_type: ResourceType::Ore,
             value: 25,
         }];
+        let mut miner_record = None;
         if slave {
             *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
             let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
             miner.set_cargo_for_test(cargo);
-            entity.install_miner(Box::new(miner));
+            miner_record = Some(miner);
         }
         sim.substrate.entities.insert(entity);
+        if let Some(miner) = miner_record {
+            sim.substrate.install_miner_record(1, miner);
+        }
         super::super::adopt_manager_caches_for_test(&mut sim);
         // Native loading resets Scenario RNG to Seed(0). Keep that
         // independent rule out of this cargo persistence/hash comparison.
@@ -538,17 +542,25 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         let bytes = GameSnapshot::save(&sim, 0, 0, "native cargo identity", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         assert_eq!(restored.state_hash(), hash);
-        let entity = restored.substrate.entities.get_mut(1).unwrap();
         let mut cargo = if slave {
-            entity.seldom.slave.cargo().to_vec()
+            restored
+                .substrate
+                .entities
+                .get(1)
+                .unwrap()
+                .seldom
+                .slave
+                .cargo()
+                .to_vec()
         } else {
-            entity.miner().unwrap().cargo().to_vec()
+            restored.miner(1).unwrap().cargo().to_vec()
         };
         assert_eq!(cargo[0].tiberium_type, TiberiumTypeId(2));
         // Same presentation/value/amount; only the native slot differs.
         cargo[0].tiberium_type = TiberiumTypeId(0);
         if slave {
-            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            *restored.substrate.entities.get_mut(1).unwrap().seldom.slave =
+                crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
             restored
                 .substrate
@@ -567,10 +579,8 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     parent.set_techno_ctor_random_word_for_test(0x1111);
     let slav = sim.intern("SLAV");
     sim.substrate.entities.insert(parent);
-    sim.substrate.install_slave_manager_record(
-        1,
-        SlaveManager::new(slav, [Some(2), Some(3)], 500, 25, 7),
-    );
+    sim.substrate
+        .install_slave_manager_record(1, SlaveManager::new(slav, [Some(2), Some(3)], 500, 25, 7));
     for (stable_id, word) in [(2, 0x2222), (3, 0x3333)] {
         let mut slave =
             crate::sim::game_entity::GameEntity::test_default(stable_id, "SLAV", "Americans", 4, 5);

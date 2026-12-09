@@ -216,7 +216,7 @@ pub(crate) fn mission_unload(
         return 5;
     }
     // C 0x0073DFBD: the first pass arms the stage and the latch.
-    let unloading = entity.miner().is_some_and(|miner| miner.unload_active);
+    let unloading = sim.miner(id).is_some_and(|miner| miner.unload_active());
     if !unloading {
         sim.substrate
             .entities
@@ -700,7 +700,10 @@ pub(crate) fn per_cell_release_dock_contact(
             && entity.mission.effective() != unload
             && entity.mission.current() != enter
             && entity.mission.queued() != enter
-            && !entity.miner().is_some_and(|miner| miner.unload_active);
+            && !substrate
+                .miners
+                .get(id)
+                .is_some_and(|miner| miner.unload_active());
         let dock = armed
             && entity
                 .seldom

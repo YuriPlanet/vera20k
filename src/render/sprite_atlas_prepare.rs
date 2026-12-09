@@ -54,6 +54,7 @@ mod chunk_tests {
 pub fn prepare_sprite_atlas(
     max_texture_dimension_2d: u32,
     entities: &crate::sim::entity_store::EntityStore,
+    has_miners: bool,
     asset_manager: &AssetManager,
     palette: &Palette,
     theater_ext: &str,
@@ -1215,9 +1216,7 @@ pub fn prepare_sprite_atlas(
                 // it emptied the frame's page (`sprite_atlas_budget.rs`).
                 #[cfg(picture_budget)]
                 if let Some((bytes, canvas)) = redraw_by_file.remove(&file) {
-                    prepared_pictures
-                        .redraw
-                        .push((file.clone(), bytes, canvas));
+                    prepared_pictures.redraw.push((file.clone(), bytes, canvas));
                 }
                 if let Some(hd) = hd_by_file.remove(&file) {
                     prepared_pictures.hd_sources.push((file, hd));
@@ -1363,8 +1362,8 @@ pub fn prepare_sprite_atlas(
 
     // Step 2b: Render the harvest overlay frames once harvesters exist. Uses
     // anim.pal (effect palette) — no house color remap.
-    let load_harvest_overlay = !previous_atlas.is_some_and(|atlas| atlas.harvest_overlay_loaded)
-        && entities.values().any(|e| e.miner().is_some());
+    let load_harvest_overlay =
+        !previous_atlas.is_some_and(|atlas| atlas.harvest_overlay_loaded) && has_miners;
     if load_harvest_overlay {
         raster.harvest_overlay = harvest_overlay_source(asset_manager);
     }

@@ -1324,6 +1324,35 @@ impl Simulation {
         substrate_mut_for_test(&mut self.substrate)
     }
 
+    /// The world-owned harvester record of `id`.
+    pub fn miner(&self, id: u64) -> Option<&crate::sim::miner::Miner> {
+        self.substrate.miners.get(id)
+    }
+
+    /// The harvester record of `entity`, for a caller holding the entity.
+    pub fn miner_of(
+        &self,
+        entity: &crate::sim::game_entity::GameEntity,
+    ) -> Option<&crate::sim::miner::Miner> {
+        self.miner(entity.stable_id())
+    }
+
+    /// Whether any entity carries a harvester record.
+    pub fn has_any_miner(&self) -> bool {
+        !self.substrate.miners.is_empty()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_miner_record_for_test(&mut self, id: u64, miner: crate::sim::miner::Miner) {
+        self.substrate.install_miner_record(id, miner);
+    }
+
+    /// The world-owned harvester record of `id`, for an inconsistency fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn miner_record_mut_for_test(&mut self, id: u64) -> Option<&mut crate::sim::miner::Miner> {
+        self.substrate.miners.get_mut(id)
+    }
+
     /// The world-owned slave manager of `master`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn slave_manager_record_for_test(
