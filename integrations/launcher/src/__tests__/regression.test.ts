@@ -8663,8 +8663,15 @@ describe('Frontend regression suite', () => {
       expect(hiddenOrbitBtn).not.toBeNull();
       expect(hiddenOrbitBtn!.classList.contains('hidden')).toBe(true);
       expect(hiddenOrbitBtn!.classList.contains('inline-flex')).toBe(false);
+      expect(hiddenOrbitBtn!.innerHTML).toBe('');
+      expect(hiddenOrbitBtn!.onclick).toBeNull();
+      app.togglePlanetView();
+      expect(document.getElementById('orbit-view-actions')!.getAttribute('aria-hidden')).toBe('false');
+      (document.getElementById('orbit-show-ui-btn') as HTMLButtonElement).click();
+      expect(app.state.planetView).toBe(false);
       app.openAccountModal('launcher');
       expect(document.getElementById('ln-open-credits-btn')).toBeNull();
+      expect(document.getElementById('modal-root')?.textContent).not.toContain('VERA20K Credits & Contributors');
       app.closeModal();
       app.openCommandPalette();
       const hiddenCmdBtns = [...document.querySelectorAll<HTMLButtonElement>('#cmd-list [data-cmd-pos]')];

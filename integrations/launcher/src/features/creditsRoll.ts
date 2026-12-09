@@ -23,7 +23,8 @@ export const CREDITS_DRAG_CLICK_THRESHOLD_PX = 6;
 /**
  * Feature toggle for user-facing Credits Roll UI entry points across the launcher
  * (Watch Live, Orbit View, Settings, and Command Palette). Kept false while hidden
- * so the implementation and randomized contributor data remain intact in code.
+ * so the implementation and randomized contributor data remain intact in code
+ * (dev `?view=credits` preview URL still opens the overlay directly).
  */
 export const CREDITS_UI_ENABLED = false;
 

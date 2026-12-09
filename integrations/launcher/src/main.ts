@@ -13190,22 +13190,26 @@ function renderWatchLive(stage: HTMLElement): void {
     `
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-      <div class="flex items-center gap-2">
-        ${
-          creditsUiEnabled
-            ? `<button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
-                <span aria-hidden="true">▶</span>
-                <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
-              </button>`
-            : ''
-        }
-        ${
-          isLiveOnline()
-            ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
-               <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
-            : ''
-        }
-      </div>
+      ${
+        creditsUiEnabled || isLiveOnline()
+          ? `<div class="flex items-center gap-2">
+              ${
+                creditsUiEnabled
+                  ? `<button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
+                      <span aria-hidden="true">▶</span>
+                      <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
+                    </button>`
+                  : ''
+              }
+              ${
+                isLiveOnline()
+                  ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
+                     <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                  : ''
+              }
+            </div>`
+          : ''
+      }
     </div>
     ${
       liveRooms.length === 0
