@@ -1810,8 +1810,16 @@ impl ObjectType {
     /// 3.0 BuildingClass_CanBeSelectedNow_MassSelectable 10013CF0 lets
     /// `MassSelectable=` override it.
     pub fn band_selectable(&self) -> bool {
-        self.building_type_ext
-            .mass_selectable(self.is_1x1_with_undeploy())
+        self.band_selectable_in(false)
+    }
+
+    /// [`Self::band_selectable`], where VERA's `PerFactoryQueues=yes` makes a
+    /// factory (`Factory=`) mass selectable unless `MassSelectable=no` says
+    /// otherwise (docs/multi-factory-production-spec.md 2.3).
+    pub fn band_selectable_in(&self, per_factory_queues: bool) -> bool {
+        self.building_type_ext.mass_selectable(
+            self.is_1x1_with_undeploy() || (per_factory_queues && self.has_factory()),
+        )
     }
 
     /// The slot the per-class House and HouseType factor getters select by the

@@ -1302,6 +1302,9 @@ fn hash_production(
         b"live-production-rules-v1".hash(hasher);
         production.live_rules().hash(hasher);
     }
+    // VERA `PerFactoryQueues=yes`: the orders waiting for a factory; none in
+    // stock play, which keeps its hash.
+    production.hash_demands(hasher);
 
     // Live ore/gem identity and quantity are folded by `hash_overlay_grid`.
     ore_growth_config.hash_enabled(hasher);

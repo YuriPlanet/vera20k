@@ -588,8 +588,11 @@ impl RuleSet {
         if self.ares && self.phobos && self.general.building_type_selectable {
             return true;
         }
-        self.object(id)
-            .is_some_and(|object| object.undeploys_into.is_some())
+        // VERA `PerFactoryQueues=yes`: T also selects factories of a type.
+        self.object(id).is_some_and(|object| {
+            object.undeploys_into.is_some()
+                || (self.general.per_factory_queues && object.has_factory())
+        })
     }
 
     /// Phobos `[AudioVisual] MissingCameo=`: the file a cameo with no art

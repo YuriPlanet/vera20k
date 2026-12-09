@@ -18,6 +18,7 @@ mod factory;
 mod factory_ai;
 mod factory_lifecycle;
 mod live_rules;
+mod per_factory;
 mod production_placement;
 mod production_queue;
 mod production_refinery;
@@ -51,6 +52,14 @@ pub(crate) use self::factory_lifecycle::{
 };
 pub use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
+pub use self::per_factory::{
+    Demand, PlayerFactorySlotView, cancel_demand, factories_able_to_take, next_taker,
+    player_factory_slots_for_owner, queue_demand,
+};
+pub(crate) use self::per_factory::{
+    deliver_completed_per_factory_mobiles, publish_completed_per_factory_buildings,
+    pull_waiting_demands, suspend_at_factory,
+};
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{

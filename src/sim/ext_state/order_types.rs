@@ -175,9 +175,13 @@ pub fn command_request(
             cell: Some((rx, ry)),
             id: -1,
         }),
-        Command::QueueProduction { type_id } => house(9, None, techno(type_id)),
-        Command::SuspendProduction { .. } => house(10, None, -1),
-        Command::CancelProductionByType { type_id, .. } => house(11, None, techno(type_id)),
+        Command::QueueProduction { type_id }
+        | Command::QueueProductionAtFactory { type_id, .. } => house(9, None, techno(type_id)),
+        Command::SuspendProduction { .. } | Command::SuspendProductionAtFactory { .. } => {
+            house(10, None, -1)
+        }
+        Command::CancelProductionByType { type_id, .. }
+        | Command::CancelProductionAtFactory { type_id, .. } => house(11, None, techno(type_id)),
         Command::PlaceReadyBuilding { type_id, rx, ry } => {
             house(12, Some((rx, ry)), techno(type_id))
         }

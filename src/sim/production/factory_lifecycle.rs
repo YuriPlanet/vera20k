@@ -10,7 +10,8 @@
 use super::CancelOutcome;
 use super::can_build::{check_build_limit, find_factory};
 use super::factory::{
-    AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build, object_time_to_build,
+    AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build,
+    held_time_to_build_with_speed, object_time_to_build_with_speed,
 };
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::ProductionCategory;
@@ -496,7 +497,8 @@ pub(super) fn start_active_production(
         .entities
         .get_mut(stable_id)?
         .record_production_start_price(start_price);
-    let time_to_build = object_time_to_build(
+    let single_factory_speed = matches!(holder, FactoryHolder::PlayerBuilding(..));
+    let time_to_build = object_time_to_build_with_speed(
         &sim.interner,
         &sim.houses,
         &sim.power_states,
@@ -504,6 +506,7 @@ pub(super) fn start_active_production(
         rules,
         owner_id,
         obj,
+        single_factory_speed,
     );
     let frame = sim.session.binary_frame();
     let money = crate::sim::credit_income::available_money(&sim.houses, owner_id);
@@ -1207,7 +1210,7 @@ pub(super) fn record_last_built(
 /// cannot combine an entity ID with another owner's type or factory category.
 pub(super) struct ReadyFactoryObject {
     owner: InternedId,
-    category: ProductionCategory,
+    holder: FactoryHolder,
     entity_id: u64,
 }
 
@@ -1222,11 +1225,16 @@ impl ReadyFactoryObject {
         production: &mut ProductionState,
         session: &ScenarioSession,
     ) {
-        production.edit_factories().complete_production(
-            self.owner,
-            self.category,
-            session.binary_frame(),
-        );
+        production
+            .edit_factories()
+            .complete_production_holder(self.holder, session.binary_frame());
+    }
+
+    /// VERA `PerFactoryQueues=yes`: the factory slot the placed building
+    /// came from, which [`super::per_factory::promote_or_remove_holder`]
+    /// frees in place of the House abandon below.
+    pub(super) fn per_factory_holder(&self) -> Option<FactoryHolder> {
+        matches!(self.holder, FactoryHolder::PlayerBuilding(..)).then_some(self.holder)
     }
 
     /// HousePlace4FB2C7 abandons only AFTER radio C4FB2AD. A consumed upgrade
@@ -1257,19 +1265,35 @@ pub(super) fn ready_object(
     category: ProductionCategory,
     type_id: InternedId,
 ) -> Option<ReadyFactoryObject> {
-    let object = production
+    if let Some(object) = production
         .factories()
-        .view(owner, category)?
-        .complete_object()?;
-    if object.type_id != type_id {
-        return None;
+        .view(owner, category)
+        .and_then(|v| v.complete_object())
+        && object.type_id == type_id
+        && let Some(entity_id) = object.entity_id.filter(|&id| entities.contains(id))
+    {
+        return Some(ReadyFactoryObject {
+            owner,
+            holder: FactoryHolder::House(owner, category),
+            entity_id,
+        });
     }
-    let entity_id = object.entity_id.filter(|&id| entities.contains(id))?;
-    Some(ReadyFactoryObject {
-        owner,
-        category,
-        entity_id,
-    })
+    for (building_id, factory) in production
+        .factories()
+        .player_building_factories(owner, category)
+    {
+        if let Some(object) = factory.view().complete_object()
+            && object.type_id == type_id
+            && let Some(entity_id) = object.entity_id.filter(|&id| entities.contains(id))
+        {
+            return Some(ReadyFactoryObject {
+                owner,
+                holder: FactoryHolder::PlayerBuilding(building_id, category),
+                entity_id,
+            });
+        }
+    }
+    None
 }
 
 /// Read-only identity of a completed building held by the existing House
@@ -1999,8 +2023,9 @@ pub(in crate::sim) fn refresh_factory_rates_for_house(
         .holders_insertion_ordered()
         .filter(|(_, factory)| factory.owner() == owner)
         .map(|(holder, factory)| {
+            let single_factory_speed = matches!(holder, FactoryHolder::PlayerBuilding(..));
             let time = factory.object().map_or(0, |held| {
-                held_time_to_build(
+                held_time_to_build_with_speed(
                     entities,
                     interner,
                     houses,
@@ -2008,6 +2033,7 @@ pub(in crate::sim) fn refresh_factory_rates_for_house(
                     production.live_rules(),
                     rules,
                     held,
+                    single_factory_speed,
                 )
             });
             (holder, time)
@@ -2078,6 +2104,20 @@ pub fn validate_restored_factory_state(
                     .is_some_and(|object| object.completion_accounted)
                 {
                     return Err(fail(owner, "building factory accounted a completion"));
+                }
+            }
+            FactoryHolder::PlayerBuilding(building, key_category) => {
+                if category != key_category {
+                    return Err(fail(owner, "registry key disagrees with factory category"));
+                }
+                let held_by_owner = entities.get(building).is_some_and(|entity| {
+                    entity.category() == EntityCategory::Structure && entity.owner() == owner
+                });
+                if !held_by_owner {
+                    return Err(fail(
+                        owner,
+                        "player building factory is absent or another house's",
+                    ));
                 }
             }
         }
@@ -2193,6 +2233,21 @@ pub fn validate_restored_factory_state(
         if spawn_alias || slave_alias {
             return Err(fail(owner, "factory root aliases a held constructor child"));
         }
+    }
+    // VERA `PerFactoryQueues=yes`: each waiting order's owner and type. Its
+    // scope may name a factory gone since; the next pull drops it.
+    for demand in production.demands() {
+        let owner = demand.owner();
+        if interner.try_resolve(owner).is_none() {
+            return Err(fail(
+                owner,
+                "waiting order's owner is absent from the interner",
+            ));
+        }
+        interner
+            .try_resolve(demand.type_id())
+            .and_then(|name| rules.object_in_category(demand.category().object_category(), name))
+            .ok_or_else(|| fail(owner, "waiting order's type is absent from bound rules"))?;
     }
     Ok(())
 }

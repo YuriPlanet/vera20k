@@ -202,6 +202,7 @@ mod tests {
 
     fn item(type_id: InternedId, state: BuildQueueState) -> QueueItemView {
         QueueItemView {
+            source: crate::sim::production::QueueItemSource::House,
             type_id,
             display_name: String::new(),
             queue_category: ProductionCategory::Infantry,
