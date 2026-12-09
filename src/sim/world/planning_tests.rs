@@ -64,17 +64,41 @@ fn destroying_a_token_keeps_the_others_in_registration_order() {
             actor,
         );
     }
-    assert_eq!(sim.planning.token_order, [7, 9, 5]);
-    assert_eq!(
-        sim.planning
-            .registered_tokens
-            .iter()
-            .copied()
-            .collect::<Vec<_>>(),
-        [5, 7, 9]
-    );
+    assert_eq!(sim.planning.token_order_for_test(), [7, 9, 5]);
+    assert_eq!(sim.planning.registered_tokens_for_test(), [5, 7, 9]);
     super::initialize_planning_token(&mut sim.planning, 3);
-    assert_eq!(sim.planning.token_order, [7, 9, 5, 3]);
+    assert_eq!(sim.planning.token_order_for_test(), [7, 9, 5, 3]);
+}
+
+#[test]
+fn tombstoned_token_compaction_preserves_order_and_save_codec_roundtrip() {
+    let mut sim = Simulation::new();
+    for actor in 1..=300u64 {
+        super::initialize_planning_token(&mut sim.planning, actor);
+    }
+    // Remove > half of the 300 tokens to trigger lazy compaction (> 256 && live*2 < len).
+    for actor in (1..=300u64).filter(|a| a % 3 != 0) {
+        super::destroy_planning_token(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.planning,
+            actor,
+        );
+    }
+    let expected: Vec<u64> = (1..=300u64).filter(|a| a % 3 == 0).collect();
+    assert_eq!(sim.planning.token_order_for_test(), expected);
+    assert_eq!(sim.planning.registered_tokens_for_test(), expected);
+    // Re-add one token at the end, then verify save_codec wire round-trip.
+    super::initialize_planning_token(&mut sim.planning, 999);
+    let mut expected_after = expected;
+    expected_after.push(999);
+    assert_eq!(sim.planning.token_order_for_test(), expected_after);
+    let encoded = crate::util::save_codec::serialize(&sim.planning).expect("save_codec serialize");
+    let decoded: super::PlanningState =
+        crate::util::save_codec::deserialize(&encoded).expect("save_codec deserialize");
+    assert_eq!(decoded.token_order_for_test(), expected_after);
+    assert_eq!(decoded.registered_tokens_for_test(), expected_after);
 }
 
 fn path(pending: i32, loop_start: Option<usize>) -> PlanningPath {

@@ -239,6 +239,9 @@ pub(crate) struct RelaySpawn {
     /// `[Relay] Cursor`: where the launcher's reading of its session's
     /// events ended; this game reads the events after it. 0 without it.
     pub(crate) cursor: u64,
+    /// `[Relay] BackToRoom`: whether `finish` asks the lobby to return this
+    /// player to their game room for a rematch (`back_to_room: true`).
+    pub(crate) back_to_room: bool,
     /// `[Relay] Room` (docs/en/spawn.md "Online rooms"): the room this
     /// match plays, whose mode settings, options and seats
     /// [`SpawnRequest::read`] put in the session.
@@ -266,6 +269,7 @@ impl std::fmt::Debug for RelaySpawn {
             .field("admission_timeout", &self.admission_timeout)
             .field("resume", &self.resume)
             .field("cursor", &self.cursor)
+            .field("back_to_room", &self.back_to_room)
             .field(
                 "room",
                 &self
@@ -370,8 +374,6 @@ impl SpawnRequest {
         // names as UTF-8. Retail IniFile::from_bytes instead widens bytes.
         let text = crate::util::file_system::read_to_string(path)
             .with_context(|| format!("cannot read CnCNet launch file {}", path.display()))?;
-        let mut request = Self::parse(&text)
-            .with_context(|| format!("invalid CnCNet launch file {}", path.display()))?;
         // The browser's in-memory paths are rooted already, and
         // `std::path::absolute` is unsupported on wasm32-unknown-unknown
         // (where `is_absolute` also requires a Windows-style prefix).
@@ -381,6 +383,9 @@ impl SpawnRequest {
             std::path::absolute(path)?
         };
         let directory = absolute.parent().context("launch file has no directory")?;
+        let ra2_room = peek_ra2_room(&text, directory);
+        let mut request = Self::parse_for_edition(&text, ra2_room)
+            .with_context(|| format!("invalid CnCNet launch file {}", path.display()))?;
         if let Some(file) = request.room_file.take() {
             let room = crate::app::spawn_room::SpawnRoom::read(&directory.join(file))?;
             let SpawnGame::Network(network) = &mut request.game else {
@@ -393,8 +398,16 @@ impl SpawnRequest {
             relay.room = Some(room);
         }
         match &mut request.game {
-            SpawnGame::Skirmish(session) => resolve_client_map(directory, session)?,
-            SpawnGame::Network(network) => resolve_client_map(directory, &mut network.session)?,
+            SpawnGame::Skirmish(session) => resolve_client_map(directory, session, None)?,
+            SpawnGame::Network(network) => {
+                let room_map = match &network.transport {
+                    SpawnTransport::Relay(relay) => {
+                        relay.room.as_ref().and_then(|room| room.map_name())
+                    }
+                    SpawnTransport::Direct(_) => None,
+                };
+                resolve_client_map(directory, &mut network.session, room_map)?;
+            }
             SpawnGame::Campaign(campaign) => {
                 // Keep the logical mission identity for MISSIONMD/MAPSELMD.
                 // Campaign startup resolves loose files from this directory;
@@ -403,6 +416,21 @@ impl SpawnRequest {
             }
         }
         Ok(request)
+    }
+
+    /// Whether `[Relay] Room` pins classic Red Alert 2 (`Some(true)`) or
+    /// Yuri's Revenge (`Some(false)`); `None` outside room launches.
+    pub(crate) fn room_ra2_mode(&self) -> Option<bool> {
+        let SpawnGame::Network(network) = &self.game else {
+            return None;
+        };
+        let SpawnTransport::Relay(relay) = &network.transport else {
+            return None;
+        };
+        relay
+            .room
+            .as_ref()
+            .map(|room| room.official_ruleset.is_ra2())
     }
 
     /// `[Relay] Room` is read beside the launch file ([`Self::read`]): a
@@ -419,9 +447,19 @@ impl SpawnRequest {
     /// GameMode: the rows are known once the game loaded them, when
     /// [`Self::admit_loaded_modes`] reads the launch again.
     pub(crate) fn parse(text: &str) -> Result<Self> {
-        Self::parse_with_modes(text, &|_| {
-            SkirmishLaunchMode::stock(crate::skirmish_launch::BATTLE_MODE_ID)
-        })
+        Self::parse_for_edition(text, false)
+    }
+
+    fn parse_for_edition(text: &str, ra2_room: bool) -> Result<Self> {
+        Self::parse_with_modes(
+            text,
+            &|_| SkirmishLaunchMode::stock(crate::skirmish_launch::BATTLE_MODE_ID),
+            if ra2_room {
+                &SkirmishLaunchMode::stock_ra2
+            } else {
+                &SkirmishLaunchMode::stock
+            },
+        )
     }
 
     /// Spawner.cpp sets `MPGameModeClass::Get(MPModeIndex)`, else `Get(1)`,
@@ -432,13 +470,17 @@ impl SpawnRequest {
         let SpawnGame::Skirmish(admitted) = &self.game else {
             return Ok(self);
         };
-        let mut request = Self::parse_with_modes(&self.text, &|id| {
-            if modes.is_empty() {
-                SkirmishLaunchMode::stock(id)
-            } else {
-                mode_by_id(modes, id).map(SkirmishLaunchMode::from_game_mode)
-            }
-        })?;
+        let mut request = Self::parse_with_modes(
+            &self.text,
+            &|id| {
+                if modes.is_empty() {
+                    SkirmishLaunchMode::stock(id)
+                } else {
+                    mode_by_id(modes, id).map(SkirmishLaunchMode::from_game_mode)
+                }
+            },
+            &SkirmishLaunchMode::stock,
+        )?;
         if let SpawnGame::Skirmish(session) = &mut request.game {
             session.selected_map_file = admitted.selected_map_file.clone();
         }
@@ -482,7 +524,11 @@ impl SpawnRequest {
         Ok(())
     }
 
-    fn parse_with_modes(text: &str, offline_row: ModeRow<'_>) -> Result<Self> {
+    fn parse_with_modes(
+        text: &str,
+        offline_row: ModeRow<'_>,
+        network_row: ModeRow<'_>,
+    ) -> Result<Self> {
         let ini = IniFile::from_str(text.trim_start_matches('\u{feff}'));
         let settings = ini
             .section("Settings")
@@ -569,14 +615,15 @@ impl SpawnRequest {
                 build_off_ally: boolean(settings, "BuildOffAlly", false)?,
             })
         } else if multiplayer {
-            // *(VERA)* Network launches keep the stock rows `--probe` lists.
+            // *(VERA)* Network launches keep the stock rows `--probe` lists
+            // (classic RA2 rows when `[Relay] Room` pins an RA2 release).
             let mut session = skirmish(
                 &ini,
                 settings,
                 scenario,
                 game_speed,
                 player_count,
-                &SkirmishLaunchMode::stock,
+                network_row,
             )?;
             let transport = transport(&ini, settings, &session)?;
             if let SpawnTransport::Relay(relay) = &transport {
@@ -645,28 +692,59 @@ impl SpawnRequest {
     }
 }
 
-fn resolve_client_map(directory: &Path, session: &mut SkirmishLaunchSession) -> Result<()> {
+fn peek_ra2_room(text: &str, directory: &Path) -> bool {
+    let ini = IniFile::from_str(text.trim_start_matches('\u{feff}'));
+    let Some(relay) = ini.section("Relay") else {
+        return false;
+    };
+    if !relay.is_present("Room") {
+        return false;
+    }
+    let Ok(file) = self::text(relay, "Room") else {
+        return false;
+    };
+    if !crate::map::source::is_logical_name(&file) || file.contains(['/', '\\']) {
+        return false;
+    }
+    crate::app::spawn_room::SpawnRoom::read(&directory.join(file))
+        .is_ok_and(|room| room.official_ruleset.is_ra2())
+}
+
+fn resolve_client_map(
+    directory: &Path,
+    session: &mut SkirmishLaunchSession,
+    room_map: Option<&str>,
+) -> Result<()> {
     // The client writes the final map beside spawn.ini, not in the
     // separate retail asset root. Require that exact file: falling
     // back to an old retail spawnmap.ini could start the wrong game.
-    let scenario = directory.join(
-        session
-            .selected_map_file
-            .as_deref()
-            .expect("parsed scenario"),
-    );
-    ensure!(
-        crate::util::file_system::is_file(&scenario),
-        "client map not found: {}",
-        scenario.display()
-    );
-    session.selected_map_file = Some(
-        scenario
-            .to_str()
-            .context("client map path is not UTF-8")?
-            .to_owned(),
-    );
-    Ok(())
+    let raw = session
+        .selected_map_file
+        .as_deref()
+        .expect("parsed scenario");
+    let scenario = directory.join(raw);
+    if crate::util::file_system::is_file(&scenario) {
+        session.selected_map_file = Some(
+            scenario
+                .to_str()
+                .context("client map path is not UTF-8")?
+                .to_owned(),
+        );
+        return Ok(());
+    }
+    // An official retail MIX map in a `[Relay] Room` launch is named directly
+    // by its logical filename (`Scenario=HECK.MAP`) instead of staging a copy
+    // beside `spawn.ini`; `load_network_map_ini` resolves it from the retail
+    // folder and MIX archives and `ExpectedMapDigest` checks its SHA-256.
+    if room_map.is_some_and(|expected| expected.eq_ignore_ascii_case(raw))
+        && !raw.eq_ignore_ascii_case("spawnmap.ini")
+        && crate::map::source::is_logical_name(raw)
+        && !raw.contains(['/', '\\'])
+    {
+        session.selected_map_file = Some(raw.to_owned());
+        return Ok(());
+    }
+    bail!("client map not found: {}", scenario.display());
 }
 
 /// House slot `MultiN` is index N-1: the local human is house 0, `[OtherK]`
@@ -1286,6 +1364,10 @@ fn transport(
                 !relay.is_present("ResumePings") && !relay.is_present("ResumeCursor"),
                 "[Relay] ResumePings and ResumeCursor cannot go with a watch ticket"
             );
+            ensure!(
+                !relay.is_present("BackToRoom"),
+                "[Relay] BackToRoom cannot go with a watch ticket"
+            );
             // The lobby's watch decoder checks the ticket's and certificate's
             // match and the key widths; a watch ticket names no source.
             crate::app::shell_wol::decode_external_watch_grant(
@@ -1354,6 +1436,7 @@ fn transport(
         } else {
             0
         };
+        let back_to_room = boolean(relay, "BackToRoom", false)?;
         return Ok(SpawnTransport::Relay(RelaySpawn {
             address,
             match_id,
@@ -1370,6 +1453,7 @@ fn transport(
             admission_timeout: crate::util::time::Duration::from_secs(admission_timeout as u64),
             resume,
             cursor,
+            back_to_room,
             room: None,
         }));
     }

@@ -187,6 +187,7 @@ struct ActiveSession {
     cursor: u64,
     stream_mode: String,
     active_match_id: Option<String>,
+    watch_started: HashMap<String, Value>,
 }
 
 #[derive(Clone)]
@@ -196,6 +197,39 @@ pub struct LobbyManager {
     stop_tx: Arc<Mutex<Option<watch::Sender<bool>>>>,
     /// When the session's relay probe passes are due (relay_probes.rs).
     probes: Arc<std::sync::Mutex<ProbeSchedule>>,
+    /// Serializes live watch setup so double-clicks cannot overwrite or unwatch an active watch.
+    watch_in_flight: Arc<AtomicBool>,
+}
+
+struct WatchInFlightGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for WatchInFlightGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+fn try_begin_watch_launch(
+    running: &RunningEngine,
+    in_flight: &Arc<AtomicBool>,
+) -> Result<WatchInFlightGuard, String> {
+    if running.busy() {
+        return Err(
+            "VERA20k is already running. Close the active game before watching another match."
+                .to_string(),
+        );
+    }
+    if in_flight
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("A live watch launch is already in progress.".to_string());
+    }
+    Ok(WatchInFlightGuard {
+        flag: Arc::clone(in_flight),
+    })
 }
 
 impl Default for LobbyManager {
@@ -210,6 +244,7 @@ impl Default for LobbyManager {
             session: Arc::new(Mutex::new(None)),
             stop_tx: Arc::new(Mutex::new(None)),
             probes: Arc::new(std::sync::Mutex::new(ProbeSchedule::default())),
+            watch_in_flight: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -1188,6 +1223,7 @@ impl LobbyManager {
             cursor: 0,
             stream_mode: "connecting".to_string(),
             active_match_id: None,
+            watch_started: HashMap::new(),
         };
 
         {
@@ -1268,7 +1304,7 @@ impl LobbyManager {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Not signed in to VERA Online.".to_string())?;
+                .ok_or_else(|| "Not signed in to VERA 20 000 Online.".to_string())?;
             (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
         };
 
@@ -1315,6 +1351,7 @@ impl LobbyManager {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }
+                record_watch_started_events(&mut sess.watch_started, &events);
             }
         }
 
@@ -1333,7 +1370,7 @@ impl LobbyManager {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Sign in to VERA Online to use translation.".to_string())?;
+                .ok_or_else(|| "Sign in to VERA 20 000 Online to use translation.".to_string())?;
             (sess.lobby_url.clone(), sess.token.clone())
         };
 
@@ -1358,7 +1395,7 @@ impl LobbyManager {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Not signed in to VERA Online.".to_string())?;
+                .ok_or_else(|| "Not signed in to VERA 20 000 Online.".to_string())?;
             (sess.lobby_url.clone(), sess.token.clone())
         };
 
@@ -1422,11 +1459,13 @@ impl LobbyManager {
         mod_folder: Option<&str>,
         match_id: &str,
     ) -> Result<LaunchResponse, String> {
+        let _watch_guard = try_begin_watch_launch(running, &self.watch_in_flight)?;
+
         let (base, player_id, token) = {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Sign in to VERA Online to watch live matches.".to_string())?;
+                .ok_or_else(|| "Sign in to VERA 20 000 Online to watch live matches.".to_string())?;
             (
                 sess.lobby_url.clone(),
                 sess.player_id.clone(),
@@ -1434,115 +1473,131 @@ impl LobbyManager {
             )
         };
 
+        {
+            let mut guard = self.session.lock().await;
+            if let Some(sess) = guard.as_mut() {
+                sess.watch_started.remove(match_id);
+            }
+        }
+
         let reply = self
             .send_command(app, "watch", json!({ "match_id": match_id }))
             .await?;
 
-        let watch_ev = reply
-            .events
-            .iter()
-            .find(|e| e.get("kind").and_then(|k| k.as_str()) == Some("watch_started"))
-            .and_then(|e| e.get("payload"))
-            .ok_or_else(|| "Lobby did not return a watch_started grant for this match.".to_string())?;
+        let launch_result: Result<LaunchResponse, String> = async {
+            let watch_ev = self
+                .await_watch_started(app, match_id, &reply.events)
+                .await?;
 
-        // Resolve or download custom map if non-official
-        let map_meta = watch_ev
-            .get("options")
-            .and_then(|o| o.get("map_metadata"));
-        let source_sha = map_meta
-            .and_then(|m| m.get("source_sha256"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let is_official_map = map_meta
-            .and_then(|m| m.get("official"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let display_name = map_meta
-            .and_then(|m| m.get("display_name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("Live Match");
-
-        let staged_map_path = if source_sha.len() == 64 {
-            match self
-                .ensure_match_map_downloaded(
-                    &base,
-                    &token,
-                    vera_bin,
-                    Some(ra2_dir),
-                    match_id,
-                    source_sha,
-                )
-                .await
-            {
-                Ok(p) => Some(p),
-                Err(_) if is_official_map => None,
-                Err(e) => return Err(format!("Failed to prepare match map: {e}")),
-            }
-        } else {
-            None
-        };
-
-        let scenario_override = if staged_map_path.is_none() && is_official_map {
-            watch_ev
+            // Resolve or download custom map if non-official
+            let map_meta = watch_ev
                 .get("options")
-                .and_then(|o| o.get("launch"))
-                .and_then(|l| l.get("selected_map_file"))
+                .and_then(|o| o.get("map_metadata"));
+            let source_sha = map_meta
+                .and_then(|m| m.get("source_sha256"))
                 .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-        } else {
-            None
-        };
+                .unwrap_or("");
+            let is_official_map = map_meta
+                .and_then(|m| m.get("official"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let display_name = map_meta
+                .and_then(|m| m.get("display_name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Live Match");
 
-        let room_json = launch_room_json(watch_ev, &Value::Null);
-        if let Some(room_json) = &room_json {
-            // A watcher's launcher may never have probed this room: its game would lack the
-            // room's official ruleset, which the probe fetches.
-            let (bin, ra2, mod_owned, room_owned, service_url) = (
-                vera_bin.to_string(),
-                ra2_dir.to_string(),
-                mod_folder.map(String::from),
-                room_json.clone(),
-                base.clone(),
-            );
-            tauri::async_runtime::spawn_blocking(move || {
-                run_room_probe(
-                    &bin,
-                    Some(&ra2),
-                    mod_owned.as_deref(),
-                    None,
-                    &room_owned,
-                    &service_url,
-                )
-            })
-            .await
-            .map_err(|e| format!("Probe task failed: {e}"))??;
+            let watch_opts = watch_ev.get("options").unwrap_or(&Value::Null);
+            let staged_map_path = if official_scenario_override(watch_opts, &None).is_none()
+                && source_sha.len() == 64
+            {
+                match self
+                    .ensure_match_map_downloaded(
+                        &base,
+                        &token,
+                        vera_bin,
+                        Some(ra2_dir),
+                        match_id,
+                        source_sha,
+                    )
+                    .await
+                {
+                    Ok(p) => Some(p),
+                    Err(_) if is_official_map => None,
+                    Err(e) => return Err(format!("Failed to prepare match map: {e}")),
+                }
+            } else {
+                None
+            };
+
+            let scenario_override = official_scenario_override(watch_opts, &staged_map_path);
+
+            let room_json = launch_room_json(&watch_ev, &Value::Null);
+            if let Some(room_json) = &room_json {
+                // A watcher's launcher may never have probed this room: its game would lack the
+                // room's official ruleset, which the probe fetches.
+                let (bin, ra2, mod_owned, room_owned, service_url) = (
+                    vera_bin.to_string(),
+                    ra2_dir.to_string(),
+                    mod_folder.map(String::from),
+                    room_json.clone(),
+                    base.clone(),
+                );
+                tauri::async_runtime::spawn_blocking(move || {
+                    run_room_probe(
+                        &bin,
+                        Some(&ra2),
+                        mod_owned.as_deref(),
+                        None,
+                        &room_owned,
+                        &service_url,
+                    )
+                })
+                .await
+                .map_err(|e| format!("Probe task failed: {e}"))??;
+            }
+            let room = RelayRoomKeys {
+                room: room_json.is_some(),
+                cursor: self.session_cursor().await,
+                back_to_room: false,
+            };
+            let spawn_ini = build_watch_spawn_ini_with_scenario(
+                &watch_ev,
+                &player_id,
+                &base,
+                &token,
+                scenario_override,
+                room,
+            )?;
+            let label = format!("Watch: {display_name}");
+
+            spawn_engine_managed_with_room(
+                app,
+                running,
+                vera_bin,
+                ra2_dir,
+                mod_folder,
+                Some(&spawn_ini),
+                staged_map_path.as_deref(),
+                room_json.as_deref(),
+                "watch",
+                &label,
+            )
         }
-        let room = RelayRoomKeys {
-            room: room_json.is_some(),
-            cursor: self.session_cursor().await,
-        };
-        let spawn_ini = build_watch_spawn_ini_with_scenario(
-            watch_ev,
-            &player_id,
-            &base,
-            &token,
-            scenario_override,
-            room,
-        )?;
-        let label = format!("Watch: {display_name}");
+        .await;
 
-        let launch_res = spawn_engine_managed_with_room(
-            app,
-            running,
-            vera_bin,
-            ra2_dir,
-            mod_folder,
-            Some(&spawn_ini),
-            staged_map_path.as_deref(),
-            room_json.as_deref(),
-            "watch",
-            &label,
-        )?;
+        let launch_res = match launch_result {
+            Ok(res) => res,
+            Err(err) => {
+                // Release the lobby watch slot so failed watch setup never leaves `session.watching`
+                // dangling, unless another watch process somehow became active concurrently.
+                if running.current().is_none_or(|st| st.mode != "watch") {
+                    let _ = self
+                        .send_command(app, "unwatch", json!({ "match_id": match_id }))
+                        .await;
+                }
+                return Err(err);
+            }
+        };
 
         // Spawn background watch-ticket renewal loop (`renew_watch` every 150s) + `unwatch` on exit
         // (docs/en/spawn.md: -SPAWN watchers poll `/v1/events` for `watch_renewed` and never call renew/unwatch).
@@ -1590,6 +1645,49 @@ impl LobbyManager {
         });
 
         Ok(launch_res)
+    }
+
+    async fn await_watch_started(
+        &self,
+        app: &AppHandle,
+        match_id: &str,
+        initial_events: &[Value],
+    ) -> Result<Value, String> {
+        if let Some(payload) = find_watch_started_payload(initial_events, match_id) {
+            let mut guard = self.session.lock().await;
+            if let Some(sess) = guard.as_mut() {
+                sess.watch_started.remove(match_id);
+            }
+            return Ok(payload);
+        }
+        // The lobby's `POST /v1/commands` returns already-pending unread events first
+        // (`pendingResponse`), queuing `watch_started` at the next cursor, and the concurrent
+        // WebSocket stream may consume it in parallel. Drain /v1/events and check recorded grants.
+        for _ in 0..8 {
+            if let Some(payload) = {
+                let mut guard = self.session.lock().await;
+                guard
+                    .as_mut()
+                    .and_then(|sess| sess.watch_started.remove(match_id))
+            } {
+                return Ok(payload);
+            }
+            if let Err(poll_err) = self.poll_events_once(app).await {
+                if self.session.lock().await.is_none() {
+                    return Err(poll_err);
+                }
+            }
+            if let Some(payload) = {
+                let mut guard = self.session.lock().await;
+                guard
+                    .as_mut()
+                    .and_then(|sess| sess.watch_started.remove(match_id))
+            } {
+                return Ok(payload);
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        Err("Lobby did not return a watch_started grant for this match.".to_string())
     }
 
     pub async fn create_room(
@@ -1700,7 +1798,7 @@ impl LobbyManager {
         let (base, token) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Not signed in to VERA Online.".to_string());
+                return Err("Not signed in to VERA 20 000 Online.".to_string());
             };
             (sess.lobby_url.clone(), sess.token.clone())
         };
@@ -1757,24 +1855,33 @@ impl LobbyManager {
                     .await
                     .as_ref()
                     .map(|sess| sess.lobby_url.clone())
-                    .ok_or("Sign in to VERA Online to probe a room.")?;
+                    .ok_or("Sign in to VERA 20 000 Online to probe a room.")?;
                 Some((room_file_json(room)?, lobby_url))
             }
             None => None,
         };
         let path = Path::new(map_path);
-        if !path.is_file() {
-            return Err(format!("Map file not found: {map_path}"));
-        }
-        let bytes = fs::read(path).map_err(|e| format!("Failed to read map: {e}"))?;
-        let byte_length = bytes.len() as u64;
-        let file_sha256 = hex::encode(Sha256::digest(&bytes));
-        let map_digest = map_digest_entry(&bytes);
-        let map_file_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("custom.map")
-            .to_string();
+        let (mut byte_length, file_sha256, map_digest, map_file_name) =
+            if is_bare_logical_map_name(map_path) {
+                // Retail MIX/MMX/YRO maps (e.g. `XMP03T4.MAP`, `BayOPigs.mmx`) are always passed
+                // as bare logical names so `vera20k --probe --map <name>` resolves them from the
+                // retail directory and MIX archives without colliding with CWD files or running
+                // INI digest parsing on raw binary `.mmx`/`.yro` container bytes.
+                (0u64, String::new(), String::new(), map_path.to_string())
+            } else if path.is_file() {
+                let bytes = fs::read(path).map_err(|e| format!("Failed to read map: {e}"))?;
+                let byte_length = bytes.len() as u64;
+                let file_sha256 = hex::encode(Sha256::digest(&bytes));
+                let map_digest = map_digest_entry(&bytes);
+                let map_file_name = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("custom.map")
+                    .to_string();
+                (byte_length, file_sha256, map_digest, map_file_name)
+            } else {
+                return Err(format!("Map file not found: {map_path}"));
+            };
 
         let bin_owned = vera_bin.to_string();
         let ra2_owned = ra2_dir.map(String::from);
@@ -1824,12 +1931,21 @@ impl LobbyManager {
             }
         }
         let map_obj = probe.get("map");
+        if byte_length == 0 {
+            byte_length = map_obj
+                .and_then(|m| m.get("byte_length"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+        }
         let source_sha256 = map_obj
             .and_then(|m| m.get("source_sha256"))
             .and_then(|v| v.as_str())
             .filter(|s| s.len() == 64)
             .unwrap_or(&file_sha256)
             .to_ascii_lowercase();
+        if source_sha256.len() != 64 {
+            return Err(format!("Map not found in retail archives: {map_path}"));
+        }
         let effective_digest = map_obj
             .and_then(|m| m.get("effective_digest"))
             .and_then(|v| v.as_str())
@@ -1939,7 +2055,7 @@ impl LobbyManager {
         let (base, token) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Not signed in to VERA Online.".to_string());
+                return Err("Not signed in to VERA 20 000 Online.".to_string());
             };
             (sess.lobby_url.clone(), sess.token.clone())
         };
@@ -2051,11 +2167,12 @@ impl LobbyManager {
         game_started: &Value,
         host_options: &Value,
         map_path: Option<&str>,
+        back_to_room: Option<bool>,
     ) -> Result<LaunchResponse, String> {
         let (base, player_id, nickname, token) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA Online before launching a multiplayer match.".to_string());
+                return Err("Sign in to VERA 20 000 Online before launching a multiplayer match.".to_string());
             };
             (
                 sess.lobby_url.clone(),
@@ -2089,7 +2206,11 @@ impl LobbyManager {
             .filter(|p| !p.trim().is_empty() && Path::new(p).is_file())
             .map(String::from);
 
-        if staged_map_path.is_none() && expected_sha.len() == 64 && !match_id.is_empty() {
+        if staged_map_path.is_none()
+            && official_scenario_override(host_options, &staged_map_path).is_none()
+            && expected_sha.len() == 64
+            && !match_id.is_empty()
+        {
             if let Ok(dl) = self
                 .ensure_match_map_downloaded(
                     &base,
@@ -2105,12 +2226,14 @@ impl LobbyManager {
             }
         }
 
+        let scenario_override = official_scenario_override(host_options, &staged_map_path);
         let room_json = launch_room_json(game_started, host_options);
         let room = RelayRoomKeys {
             room: room_json.is_some(),
             cursor: self.session_cursor().await,
+            back_to_room: back_to_room.unwrap_or(room_json.is_some()),
         };
-        let spawn_ini = build_player_relay_spawn_ini_with_resume(
+        let spawn_ini = build_player_relay_spawn_ini_with_resume_and_scenario(
             game_started,
             host_options,
             &player_id,
@@ -2118,6 +2241,7 @@ impl LobbyManager {
             &base,
             &token,
             None,
+            scenario_override,
             room,
         )?;
         let label = format!("Online: {display_name}");
@@ -2157,6 +2281,7 @@ impl LobbyManager {
         host_options: &Value,
         pings: &[u32],
         map_path: Option<&str>,
+        back_to_room: Option<bool>,
     ) -> Result<LaunchResponse, String> {
         let parsed_uuid = Uuid::parse_str(match_id.trim())
             .map_err(|_| "Invalid match_id UUID for resume.".to_string())?;
@@ -2165,7 +2290,7 @@ impl LobbyManager {
         let (base, player_id, nickname, token) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA Online before resuming a match.".to_string());
+                return Err("Sign in to VERA 20 000 Online before resuming a match.".to_string());
             };
             (
                 sess.lobby_url.clone(),
@@ -2229,7 +2354,10 @@ impl LobbyManager {
         let mut staged_map_path = map_path
             .filter(|p| !p.trim().is_empty() && Path::new(p).is_file())
             .map(String::from);
-        if staged_map_path.is_none() && expected_sha.len() == 64 {
+        if staged_map_path.is_none()
+            && official_scenario_override(host_options, &staged_map_path).is_none()
+            && expected_sha.len() == 64
+        {
             if let Ok(dl) = self
                 .ensure_match_map_downloaded(
                     &base,
@@ -2245,6 +2373,7 @@ impl LobbyManager {
             }
         }
 
+        let scenario_override = official_scenario_override(host_options, &staged_map_path);
         let resume_cfg = RelayResumeConfig {
             pings: pings.to_vec(),
             cursor: resume_cursor,
@@ -2254,8 +2383,9 @@ impl LobbyManager {
         let room = RelayRoomKeys {
             room: room_json.is_some(),
             cursor: None,
+            back_to_room: back_to_room.unwrap_or(room_json.is_some()),
         };
-        let spawn_ini = build_player_relay_spawn_ini_with_resume(
+        let spawn_ini = build_player_relay_spawn_ini_with_resume_and_scenario(
             &patched_start,
             host_options,
             &player_id,
@@ -2263,6 +2393,7 @@ impl LobbyManager {
             &base,
             &token,
             Some(&resume_cfg),
+            scenario_override,
             room,
         )?;
         let label = format!("Reconnect: {display_name}");
@@ -2795,6 +2926,7 @@ impl LobbyManager {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }
+                record_watch_started_events(&mut sess.watch_started, &events);
                 for ev in &events {
                     let kind = ev.get("kind").and_then(|k| k.as_str()).unwrap_or("");
                     match kind {
@@ -2835,7 +2967,7 @@ impl LobbyManager {
         let (base, token, cursor) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA Online before resuming a match.".to_string());
+                return Err("Sign in to VERA 20 000 Online before resuming a match.".to_string());
             };
             (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
         };
@@ -3120,6 +3252,38 @@ pub fn format_quick_match_request(country_idx: i32, color_idx: i32) -> String {
 pub struct RelayRoomKeys {
     pub room: bool,
     pub cursor: Option<u64>,
+    pub back_to_room: bool,
+}
+
+fn find_watch_started_payload(events: &[Value], match_id: &str) -> Option<Value> {
+    events
+        .iter()
+        .filter(|e| e.get("kind").and_then(|k| k.as_str()) == Some("watch_started"))
+        .filter_map(|e| e.get("payload"))
+        .rfind(|p| p.get("match_id").and_then(|v| v.as_str()) == Some(match_id))
+        .cloned()
+}
+
+fn record_watch_started_events(store: &mut HashMap<String, Value>, events: &[Value]) {
+    for ev in events {
+        if ev.get("kind").and_then(|k| k.as_str()) != Some("watch_started") {
+            continue;
+        }
+        let Some(payload) = ev.get("payload") else {
+            continue;
+        };
+        let Some(mid) = payload
+            .get("match_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if store.len() >= 16 && !store.contains_key(mid) {
+            store.clear();
+        }
+        store.insert(mid.to_string(), payload.clone());
+    }
 }
 
 /// The room file the game reads (VERA20k `docs/en/spawn.md`, "Online rooms"): the room's
@@ -3150,7 +3314,7 @@ fn launch_room_json(event: &Value, host_options: &Value) -> Option<String> {
 /// Why a room probe failed when the player's game is too old for rooms: it refuses the probe's
 /// room arguments, or reports no `room`.
 const GAME_WITHOUT_ROOMS: &str =
-    "This VERA20k build cannot play VERA Online rooms: update the game.";
+    "This VERA20k build cannot play VERA 20 000 Online rooms: update the game.";
 
 /// `vera20k --probe` with the room file the game reads ([room_file_json]), written to a scratch
 /// file. Besides reporting what the game will tell the room, the probe fetches the room's
@@ -3348,6 +3512,56 @@ pub fn build_player_relay_spawn_ini(
     )
 }
 
+fn is_windows_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    let upper = stem.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON" | "CONIN$" | "CONOUT$" | "PRN" | "AUX" | "NUL"
+    ) {
+        return true;
+    }
+    let bytes = upper.as_bytes();
+    bytes.len() == 4
+        && (bytes.starts_with(b"COM") || bytes.starts_with(b"LPT"))
+        && bytes[3].is_ascii_digit()
+}
+
+fn is_bare_logical_map_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed == name
+        && !trimmed.chars().any(|c| c.is_control())
+        && !trimmed.contains(['/', '\\', ':'])
+        && trimmed != "."
+        && trimmed != ".."
+        && !trimmed.eq_ignore_ascii_case("spawnmap.ini")
+        && !is_windows_reserved_device_name(trimmed)
+}
+
+fn official_scenario_override<'a>(
+    host_options: &'a Value,
+    staged_map_path: &Option<String>,
+) -> Option<&'a str> {
+    if staged_map_path.is_some() {
+        return None;
+    }
+    let is_official_map = host_options
+        .get("map_metadata")
+        .and_then(|m| m.get("official"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !is_official_map {
+        return None;
+    }
+    host_options
+        .get("launch")
+        .and_then(|l| l.get("selected_map_file"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| is_bare_logical_map_name(s))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build_player_relay_spawn_ini_with_resume(
     game_started: &Value,
@@ -3359,6 +3573,31 @@ pub fn build_player_relay_spawn_ini_with_resume(
     resume: Option<&RelayResumeConfig>,
     room: RelayRoomKeys,
 ) -> Result<String, String> {
+    build_player_relay_spawn_ini_with_resume_and_scenario(
+        game_started,
+        host_options,
+        local_player_id,
+        local_nickname,
+        service_url,
+        token,
+        resume,
+        None,
+        room,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_player_relay_spawn_ini_with_resume_and_scenario(
+    game_started: &Value,
+    host_options: &Value,
+    local_player_id: &str,
+    local_nickname: &str,
+    service_url: &str,
+    token: &str,
+    resume: Option<&RelayResumeConfig>,
+    scenario_override: Option<&str>,
+    room: RelayRoomKeys,
+) -> Result<String, String> {
     build_relay_spawn_ini_inner(
         game_started,
         host_options,
@@ -3368,7 +3607,7 @@ pub fn build_player_relay_spawn_ini_with_resume(
         token,
         false,
         resume,
-        None,
+        scenario_override,
         room,
     )
 }
@@ -3655,6 +3894,20 @@ fn build_relay_spawn_ini_inner(
                 .unwrap_or(true)
         )
     ));
+    if let Some(limit) = opts
+        .get("upgrade_crate_limit")
+        .and_then(|v| v.as_u64())
+        .filter(|&v| (2..=1024).contains(&v))
+    {
+        lines.push(format!("UpgradeCrateLimit={limit}"));
+    }
+    if opts
+        .get("extra_upgrade_crates")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        lines.push("ExtraUpgradeCrates=Yes".to_string());
+    }
     if !opponents.is_empty() {
         lines.push(format!("AIPlayers={}", opponents.len()));
     }
@@ -3791,6 +4044,9 @@ fn build_relay_spawn_ini_inner(
     }
     if room.room {
         lines.push(format!("Room={ROOM_FILE}"));
+    }
+    if !is_watch && room.back_to_room {
+        lines.push("BackToRoom=Yes".to_string());
     }
     if let Some(cursor) = room.cursor.filter(|_| resume.is_none()) {
         lines.push(format!("Cursor={cursor}"));
@@ -4434,6 +4690,7 @@ mod tests {
         let room = RelayRoomKeys {
             room: true,
             cursor: Some(4096),
+            back_to_room: false,
         };
         let ini = build_player_relay_spawn_ini_with_resume(
             &gs,
@@ -4677,5 +4934,202 @@ mod tests {
         assert!(build_delete_account_body("Halvor", Some("p"), Some("123456")).is_err());
         assert!(build_delete_account_body("Halvor", None, Some("   ")).is_err());
         assert!(build_delete_account_body("Halvor", None, None).is_err());
+    }
+
+    #[test]
+    fn official_retail_map_scenario_and_crate_options_write_to_relay_spawn_ini() {
+        assert!(is_bare_logical_map_name("HECK.MAP"));
+        assert!(is_bare_logical_map_name("BAYOFPG.MAP"));
+        assert!(is_bare_logical_map_name("BayOPigs.mmx"));
+        for bad in [
+            "",
+            " ",
+            "../HECK.MAP",
+            "dir/HECK.MAP",
+            "dir\\HECK.MAP",
+            "\\\\attacker\\share\\HECK.MAP",
+            "C:HECK.MAP",
+            "..",
+            ".",
+            "spawnmap.ini",
+            "SPAWNMAP.INI",
+            "CON",
+            "nul.map",
+            "COM1",
+            "LPT9.map",
+            "bad\x07name.map",
+        ] {
+            assert!(!is_bare_logical_map_name(bad), "expected false for {bad:?}");
+        }
+
+        let (gs, mut opts) = two_player_match(77);
+        opts["map_metadata"] = json!({ "official": true, "display_name": "Heck Freezes Over" });
+        opts["launch"]["selected_map_file"] = json!("HECK.MAP");
+        opts["launch"]["options"]["upgrade_crate_limit"] = json!(16);
+        opts["launch"]["options"]["extra_upgrade_crates"] = json!(true);
+
+        assert_eq!(official_scenario_override(&opts, &None), Some("HECK.MAP"));
+        assert_eq!(
+            official_scenario_override(&opts, &Some("/tmp/HECK.MAP".to_string())),
+            None
+        );
+
+        let mut unofficial = opts.clone();
+        unofficial["map_metadata"]["official"] = json!(false);
+        assert_eq!(official_scenario_override(&unofficial, &None), None);
+
+        let ini = build_player_relay_spawn_ini_with_resume_and_scenario(
+            &gs,
+            &opts,
+            "p0",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            None,
+            official_scenario_override(&opts, &None),
+            RelayRoomKeys {
+                room: true,
+                cursor: Some(12),
+                back_to_room: true,
+            },
+        )
+        .unwrap();
+        assert!(ini.contains("Scenario=HECK.MAP\n"));
+        assert!(ini.contains("UpgradeCrateLimit=16\n"));
+        assert!(ini.contains("ExtraUpgradeCrates=Yes\n"));
+        assert!(ini.contains("Room=room.json\nBackToRoom=Yes\nCursor=12\n"));
+
+        let watch_ini = build_watch_spawn_ini_with_scenario(
+            &json!({
+                "match_id": gs["match_id"],
+                "seed": gs["seed"],
+                "version": gs["version"],
+                "rules_digest": gs["rules_digest"],
+                "relay": gs["relay"],
+                "users": gs["users"],
+                "options": opts,
+            }),
+            "watcher-1",
+            "https://lobby.vera20k.org",
+            "tok",
+            official_scenario_override(&opts, &None),
+            RelayRoomKeys {
+                room: true,
+                cursor: Some(12),
+                back_to_room: true,
+            },
+        )
+        .unwrap();
+        assert!(watch_ini.contains("Scenario=HECK.MAP\n"));
+        assert!(!watch_ini.contains("BackToRoom="));
+
+        // Watch event extraction matches the requested match_id and records delayed batches cleanly.
+        let pending_only = vec![json!({
+            "sequence": 10,
+            "kind": "member_joined",
+            "payload": { "member": { "name": "Other" } }
+        })];
+        assert!(find_watch_started_payload(&pending_only, "m-target").is_none());
+        let delayed_batch = vec![
+            json!({
+                "sequence": 11,
+                "kind": "watch_started",
+                "payload": { "match_id": "m-other", "seed": 1 }
+            }),
+            json!({
+                "sequence": 12,
+                "kind": "watch_started",
+                "payload": { "match_id": "m-target", "seed": 2 }
+            }),
+            json!({
+                "sequence": 13,
+                "kind": "watch_started",
+                "payload": { "match_id": "m-target", "seed": 3 }
+            }),
+        ];
+        assert_eq!(
+            find_watch_started_payload(&delayed_batch, "m-target")
+                .and_then(|v| v.get("seed").and_then(|s| s.as_i64())),
+            Some(3),
+            "newest watch_started for match_id wins when multiple exist in one batch"
+        );
+        let mut recorded = HashMap::new();
+        record_watch_started_events(&mut recorded, &delayed_batch);
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(
+            recorded.remove("m-target").and_then(|v| v.get("seed").and_then(|s| s.as_i64())),
+            Some(3)
+        );
+
+        // Watch launch guard rejects busy engines and concurrent double-clicks before touching lobby.
+        let running = RunningEngine::default();
+        let in_flight = Arc::new(AtomicBool::new(false));
+        {
+            let _guard = try_begin_watch_launch(&running, &in_flight).unwrap();
+            assert!(try_begin_watch_launch(&running, &in_flight).is_err());
+        }
+        assert!(try_begin_watch_launch(&running, &in_flight).is_ok());
+        running.try_reserve("Watch: Live").unwrap();
+        assert!(try_begin_watch_launch(&running, &in_flight).is_err());
+        running.cancel_reservation();
+        assert!(try_begin_watch_launch(&running, &in_flight).is_ok());
+
+        // Resumed matches emit BackToRoom=Yes only when back_to_room is true (custom rooms, not QM).
+        let resume = RelayResumeConfig {
+            pings: vec![24, 38],
+            cursor: 90,
+        };
+        let resumed_custom = build_player_relay_spawn_ini_with_resume_and_scenario(
+            &gs,
+            &opts,
+            "pid-host",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            Some(&resume),
+            None,
+            RelayRoomKeys {
+                room: true,
+                cursor: Some(12),
+                back_to_room: true,
+            },
+        )
+        .unwrap();
+        assert!(resumed_custom.contains("BackToRoom=Yes\n"));
+        assert!(resumed_custom.contains("ResumePings=24,38\nResumeCursor=90\n"));
+        assert!(!resumed_custom.contains("Cursor=12\n"));
+        let resumed_qm = build_player_relay_spawn_ini_with_resume_and_scenario(
+            &gs,
+            &opts,
+            "pid-host",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            Some(&resume),
+            None,
+            RelayRoomKeys {
+                room: true,
+                cursor: Some(12),
+                back_to_room: false,
+            },
+        )
+        .unwrap();
+        assert!(!resumed_qm.contains("BackToRoom="));
+
+        let (gs2, opts2) = two_player_match(88);
+        let default_ini = build_player_relay_spawn_ini_with_resume(
+            &gs2,
+            &opts2,
+            "p0",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            None,
+            RelayRoomKeys::default(),
+        )
+        .unwrap();
+        assert!(default_ini.contains("Scenario=spawnmap.ini\n"));
+        assert!(!default_ini.contains("UpgradeCrateLimit="));
+        assert!(!default_ini.contains("ExtraUpgradeCrates="));
     }
 }

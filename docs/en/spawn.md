@@ -258,6 +258,7 @@ keys make the game play the room as an in-game player's game does:
 [Relay]
 Room=room.json   ; the room's options, in spawn.ini's folder
 Cursor=4096      ; where the launcher stopped reading the session's events
+BackToRoom=Yes   ; optional: ask the lobby for `room_reopened` on `finish` (custom rooms)
 ```
 
 `Room` names a file in spawn.ini's folder (a name without a folder, at most 256 KiB) that holds
@@ -289,8 +290,11 @@ cannot play is refused. So is a campaign room (an authored campaign or Co-op), w
   host left a Random country or colour is refused, naming the seat: hosts settle them before the
   start;
 - names the map as the room does (`selected_map_file`), since every player's world hashes that
-  name, except in a random-map room (below);
-- loads the [official ruleset](lobby-protocol.md#official-online-rulesets) the lobby pinned: from
+  name, except in a random-map room (below); when `Scenario` matches that bare logical map name and
+  no loose copy is staged beside `spawn.ini`, the game resolves the retail MIX map directly and
+  verifies `ExpectedMapDigest` against it;
+- selects classic Red Alert 2 or Yuri's Revenge from the room's pinned `official_ruleset`,
+  overriding `-ra2` and VERA.INI's `RA2Mode=`, and loads the [official ruleset](lobby-protocol.md#official-online-rulesets) the lobby pinned: from
   the game folder when its files match the pin, else from the profile's `OfficialRules/` folder,
   where the in-game lobby and the probe keep downloads. The game downloads nothing itself: without
   the files it refuses the launch and says so;
@@ -304,6 +308,11 @@ same `Room`, as their worlds play the room's rules too.
 it neither replays the launcher's events nor asks for ones the lobby no longer keeps. It is 0 when
 left out, as before, and cannot go with `ResumeCursor`, which a returning game reads after instead.
 
+`BackToRoom=Yes` asks the lobby to keep the player in their custom game room for a rematch
+(`finish` sets `back_to_room: true`, and a locally failed fresh start aborts the pending match via
+`finish` without sending `leave`). Leave it out (or `No`) for Quick Match or standalone spawners.
+It cannot go with a watch ticket.
+
 The game's lobby commands carry `request_id`s under a prefix it draws at random, so they never
 repeat the launcher's or another game's on the same session (the lobby answers a repeated ID
 without acting, or refuses it). If the lobby has lost the session's event history, the game stops
@@ -316,6 +325,10 @@ Probe the room to learn what the game will report to it:
 ```sh
 vera20k --probe [--map <map-file>] --room <room-file> [--service-url <lobby>]
 ```
+
+With `--room`, the probe selects classic Red Alert 2 or Yuri's Revenge from the room's pinned
+`official_ruleset` (overriding `-ra2` and VERA.INI's `RA2Mode=`). `--map` accepts either a local
+map file path or a bare logical retail MIX map name (such as `HECK.MAP`).
 
 The report then adds
 
@@ -360,9 +373,9 @@ AdmissionTimeout=60                     ; optional
 ```
 
 The ticket alone makes the game a watcher (relay README "Watchers"): a player's ticket starts a
-player, byte for byte as before. `ResumePings`, `ResumeCursor` and `Federation` are refused with a
-watch ticket: a watcher joins one relay and is nobody returning. The ticket and certificate must be
-`MatchId`'s, and the certificate must name all `PlayerCount` humans.
+player, byte for byte as before. `ResumePings`, `ResumeCursor`, `Federation` and `BackToRoom` are
+refused with a watch ticket: a watcher joins one relay and is nobody returning. The ticket and
+certificate must be `MatchId`'s, and the certificate must name all `PlayerCount` humans.
 
 A match of one human against AI is watchable only when the relay orders it: its certificate must be
 a `VO2C` marked ordered alone (`OrderingCertificate::ordered_alone`, flags bit 1, see

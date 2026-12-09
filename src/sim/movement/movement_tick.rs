@@ -263,6 +263,7 @@ impl FootPathRequest {
     /// allowHS, [`Simulation::foot_search_allows_hierarchy`].
     ///
     /// [`Simulation::foot_search_allows_hierarchy`]: crate::sim::world::Simulation::foot_search_allows_hierarchy
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn search(
         &self,
         goal: crate::sim::components::DriveCoord,
@@ -270,6 +271,18 @@ impl FootPathRequest {
         ctx: PathfindingContext<'_>,
         foot_entry: &dyn crate::sim::pathfinding::SearchFootEntry,
         allow_zone_hierarchy: bool,
+    ) -> Result<Vec<i32>, super::movement_path::MovePathFailure> {
+        self.search_with(goal, entities, ctx, foot_entry, allow_zone_hierarchy, None)
+    }
+
+    pub(super) fn search_with<E: crate::sim::pathfinding::SearchFootEntry + ?Sized>(
+        &self,
+        goal: crate::sim::components::DriveCoord,
+        entities: &EntityStore,
+        ctx: PathfindingContext<'_>,
+        foot_entry: &E,
+        allow_zone_hierarchy: bool,
+        threat_memo: Option<&crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo>,
     ) -> Result<Vec<i32>, super::movement_path::MovePathFailure> {
         use super::movement_path::MovePathFailure;
         let snap = &self.visit.snap;
@@ -300,7 +313,7 @@ impl FootPathRequest {
             ctx.blocker_neighbor_counts.is_some() == ctx.path_grid.is_some(),
             "path build on a pass that skipped the blocker plane; see pass_may_build_paths"
         );
-        super::movement_path::find_move_path(
+        super::movement_path::find_move_path_with(
             ctx,
             start,
             layer,
@@ -313,6 +326,7 @@ impl FootPathRequest {
             self.urgency,
             allow_zone_hierarchy,
             foot_entry,
+            threat_memo,
         )
     }
 }

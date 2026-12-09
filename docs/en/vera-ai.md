@@ -5,8 +5,10 @@ game's AI with VERA's own values for some of the rules keys it reads. It sends
 teams out more often, builds more base defenses, repairs sooner and spots
 a firing Mirage Tank more often, and it builds more war factories when it has
 money to spare. In new games the Brutal VERA commander plays with the same
-starting cash, ore value, combat multipliers and production limits as a human
-of the same country. Medium, Easy and Original AI use the retail difficulty rules.
+starting cash, sell refunds, combat multipliers and production limits as a human
+of the same country, plus 1 virtual Ore Purifier (`VirtualPurifiers=1`, +25% on
+ore and gems under retail `PurifierBonus=.25`, instead of Original Brutal's 4).
+Medium, Easy and Original AI use the retail difficulty rules.
 
 VERA AI is a VERA improvement and the default. The original game's AI is one
 switch away.
@@ -156,9 +158,11 @@ At Brutal, a VERA AI computer is played by VERA's own commander in place of
 the match's AI teams (`Brain=1,0,0`); Medium and Easy computers keep the
 teams. The commander plays as a player would: it gives its units the orders a
 player gives, its factories build what its player may build, and it sees only
-what its own units see. Its starting balance and ore deposits follow the
-player rules. It can earn an ore bonus by building or capturing a real Ore
-Purifier. Its units use the player's difficulty multipliers, including the
+what its own units see. Its starting balance follows the player rules, while
+its ore and gems deposits receive 1 virtual Ore Purifier (`VirtualPurifiers=1`,
++25% under retail `PurifierBonus=.25`, compared with 4 for Original Brutal AI),
+stacking with any real Ore Purifier it builds or captures. Its units use the
+player's difficulty multipliers, including the
 weapon firing interval. Sales pay the player's refund, and each production
 category can work on one item at a time. If a factory is lost, its order keeps
 its progress while another eligible factory remains. The commander can retry a
@@ -442,10 +446,11 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
   `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
-  (`techno_ai/mission_handlers.rs`), the war factory harvester's no-ore
-  miss (`vera_ai_ignores_factory_miss` in `miner/miner_system.rs`) and the
-  no-ore rescan (`miner/no_ore_rescan.rs`, run from the house update in
-  `world/house_defeat.rs`).
+  (`techno_ai/mission_handlers.rs`), the Brutal commander's virtual ore purifier
+  (`effective_purifier_count` in `miner/miner_system.rs`), the war factory
+  harvester's no-ore miss (`vera_ai_ignores_factory_miss` in
+  `miner/miner_system.rs`) and the no-ore rescan (`miner/no_ore_rescan.rs`, run
+  from the house update in `world/house_defeat.rs`).
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
   box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
   composed into the scenario's rules root.

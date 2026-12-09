@@ -194,7 +194,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         for _ in 0..41 {
             entity.mission.count_ai_visit();
         }
-        entity.low_bridge_tube_state = Some(LowBridgeTubeMovementState::for_test(
+        entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
             TubeId(0),
             1,
             DriveCoord {
@@ -202,7 +202,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 y: 128,
                 z: 17,
             },
-        ));
+        )));
         let entity_id = entity.stable_id();
         sim.substrate.entities.insert(entity);
         if category != EntityCategory::Unit {

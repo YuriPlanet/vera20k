@@ -167,8 +167,19 @@ impl SpawnRoom {
                 );
             }
         }
-        self.official_ruleset.validate(&launch.mode.override_file)?;
-        let mut mode = launch.mode.clone();
+        let mut mode = if self.official_ruleset.is_ra2() {
+            crate::skirmish_launch::SkirmishLaunchMode::stock_ra2(launch.mode.id).with_context(
+                || {
+                    format!(
+                        "[Relay] Room plays classic Red Alert 2 GameMode={}, which has no stock row",
+                        launch.mode.id
+                    )
+                },
+            )?
+        } else {
+            launch.mode.clone()
+        };
+        self.official_ruleset.validate(&mode.override_file)?;
         // An in-game player takes them as `MatchSession::apply_published_mode`.
         mode.apply_official_settings(&self.launch.mode);
         let local_player_index = launch.local_player_index;
@@ -368,6 +379,7 @@ mod tests {
         let room = SpawnRoom::parse(room_json().to_string().as_bytes()).unwrap();
         assert_eq!(room.official_ruleset.version, "test-yr-1");
         assert_eq!(room.map_name(), Some("XMP03T4.MAP"));
+        assert!(!room.official_ruleset.is_ra2());
         let mut launch = room.launch.clone();
         launch.options.host_rules = Default::default();
         launch.options.no_harvester_auto_attack = false;
@@ -745,5 +757,25 @@ mod tests {
         pin.verify_and_cache_download(&download, &mode, Some(cache.path()))
             .unwrap();
         assert!(take(Some(cache.path())));
+    }
+
+    #[test]
+    fn a_classic_ra2_room_applies_ra2_stock_mode_over_yr_spawn_mode() {
+        let mut json = room_json();
+        json["official_ruleset"]["version"] = "ra2-1.006-v1".into();
+        json["official_ruleset"]["files"][0]["name"] = "rules.ini".into();
+        json["official_ruleset"]["files"][1]["name"] = "art.ini".into();
+        json["official_ruleset"]["files"][2]["name"] = "ai.ini".into();
+        json["official_ruleset"]["files"][3]["name"] = "mpbattle.ini".into();
+        json["options"]["launch"]["mode"]["override_file"] = "MPBattle.ini".into();
+
+        let room = SpawnRoom::parse(json.to_string().as_bytes()).unwrap();
+        assert!(room.official_ruleset.is_ra2());
+
+        let mut launch = room.launch.clone();
+        launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(1).unwrap();
+        assert_eq!(launch.mode.override_file, "MPBattleMD.ini");
+        room.apply(&mut launch).unwrap();
+        assert_eq!(launch.mode.override_file, "MPBattle.ini");
     }
 }

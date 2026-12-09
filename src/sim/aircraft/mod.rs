@@ -109,7 +109,7 @@ pub fn tick_aircraft_missions(
     sim: &mut Simulation,
     rules: &RuleSet,
 ) -> std::collections::BTreeSet<u64> {
-    let order = sim.substrate.logic.as_slice().to_vec();
+    let order = sim.substrate.logic.snapshot();
     order
         .into_iter()
         // This batch fixture has no resident overlay table.

@@ -23,12 +23,12 @@ fn original_projected_samples_and_angle_words_match() {
         if input["sample"].as_i64().unwrap() < 0 || input["loaded"] != true {
             continue;
         }
-        let mut state = Some(RockingState {
+        let mut state = Some(Box::new(RockingState {
             angle_sideways: NativeF32Bits::from_bits(0x3e80_0000),
             angle_forwards: NativeF32Bits::from_bits(0xbf00_0000),
             vel_sideways: NativeF32Bits::from_bits(0x3e00_0000),
             vel_forwards: NativeF32Bits::from_bits(0xbe80_0000),
-        });
+        }));
         apply(
             &mut state,
             origin,

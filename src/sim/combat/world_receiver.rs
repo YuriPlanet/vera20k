@@ -29,6 +29,7 @@ mod web_burst;
 
 #[path = "receiver_radiation.rs"]
 mod receiver_radiation;
+pub(crate) use receiver_radiation::foot_radiation_globally_possible;
 
 #[path = "receiver_death.rs"]
 mod receiver_death;

@@ -251,6 +251,7 @@ impl Simulation {
             civilian_house_memo: Default::default(),
             approach_threat_memos: Default::default(),
             approach_batch: Default::default(),
+            pass_scratch: Default::default(),
             kill_witnesses: Default::default(),
             fire_answers: Default::default(),
             commander_profiles: Default::default(),

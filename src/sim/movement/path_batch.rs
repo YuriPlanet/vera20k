@@ -1316,25 +1316,41 @@ pub fn pending_path_search_actor_ids(
         .flat_map(|batch| batch.pending.iter().map(|&(id, _)| id))
 }
 
-/// Empty the batch's entry-fact tables ([`EntryFacts`]) before a batch of
-/// core searches, or one a Foot runs at its own turn, reads the world:
-/// until the world changes, the searches keep the facts they read there
-/// ([`Self::entry_facts`]). `chains` also empties the code-2 chains,
-/// which only a batch's searches share ([`EntryFacts::code2_chain`]).
-/// Nothing while batching is off.
-pub(crate) fn empty_entry_facts(
-    entities: &EntityStore,
+/// Reconcile the batch's entry-fact tables ([`EntryFacts`]) incrementally
+/// against mutations since the last batch or search, invalidating only
+/// modified cells, touched entities, and (on frame advance) frame-sensitive
+/// blockers. `chains` resets the code-2 chains, which only a batch's searches
+/// share ([`EntryFacts::code2_chain`]). Nothing while batching is off.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_entry_facts(
+    entities: &mut EntityStore,
+    occupancy: &mut crate::sim::occupancy::OccupancyGrid,
+    raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
     path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    binary_frame: u32,
+    rules: &RuleSet,
     chains: bool,
 ) {
     let (Some(terrain), Some(batch)) = (resolved_terrain, path_batch_slot.as_mut()) else {
         return;
     };
-    let cells = terrain.cells().len();
-    batch.entry_facts.reset(cells, entities.slot_count());
+    batch.entry_facts.sync_for_pass(
+        entities,
+        occupancy,
+        raw_occupation,
+        terrain_objects,
+        terrain,
+        overlays,
+        playfield_bounds,
+        binary_frame,
+        rules,
+    );
     if chains {
-        batch.entry_facts.reset_chains(cells);
+        batch.entry_facts.reset_chains(terrain.cells().len());
     }
 }
 
@@ -1383,17 +1399,62 @@ impl Simulation {
             &self.interner,
             rules,
         );
-        // Every search reads the same world, so a cell's or blocker's entry
-        // facts and a cell's code-2 chain are read once a batch and shared.
-        empty_entry_facts(
-            &self.substrate.entities,
+        // Every search reads the same world, so unchanged cell/blocker entry
+        // facts persist incrementally across batches and ticks; code-2 chains
+        // reset per batch.
+        let playfield_bounds = self.playfield_bounds();
+        sync_entry_facts(
+            &mut self.substrate.entities,
+            &mut self.substrate.occupancy,
+            &mut self.substrate.raw_cell_occupation,
+            &self.terrain_objects,
             &mut self.path_batch,
             self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            playfield_bounds,
+            self.session.binary_frame(),
+            rules,
             true,
         );
+        // Pre-insert pass-scoped threat-weighted zone precheck memos for active
+        // threat `(owner, threat_gen, movement_zone, threat_coeff)` tuples
+        // present in this batch so parallel path searches share coarse corridor
+        // results (and subsequent `ApproachBatch` calls reuse the same warmed
+        // memos). Zero/below-threshold movers use `ZoneHierarchy::memo` directly.
+        if let Some(zones) = self.map.zone_grid.as_ref() {
+            let hierarchy_gen = zones.hierarchy_generation();
+            let mut memo_keys = Vec::new();
+            for &(id, _) in turn {
+                let Some(actor) = self.substrate.entities.get(id) else {
+                    continue;
+                };
+                let coeff = actor
+                    .navigation
+                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id));
+                if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+                    continue;
+                }
+                let owner = actor.owner();
+                let threat_gen = self
+                    .houses
+                    .get(&owner)
+                    .map_or(0, |h| h.spatial_threat_generation());
+                let mz = actor
+                    .locomotor
+                    .as_ref()
+                    .map_or(MovementZone::Normal, |l| l.movement_zone());
+                let key = (owner, threat_gen, mz, coeff.bits());
+                if !memo_keys.contains(&key) {
+                    memo_keys.push(key);
+                }
+            }
+            self.approach_threat_memos
+                .prepare_keys(hierarchy_gen, memo_keys);
+        }
         let sim = &*self;
         let counts = sim.movement_pass_cache.current_blocker_plane();
         let facts = entry_facts(&sim.path_batch).expect("batching is on");
+        let threat_memos = &sim.approach_threat_memos;
         let dummy = sim
             .map
             .resolved_terrain
@@ -1458,6 +1519,7 @@ impl Simulation {
                         grid,
                         counts,
                         Some(facts),
+                        threat_memos,
                         keep_searching,
                         &mut redirected_at,
                     )
@@ -1590,6 +1652,7 @@ fn batched_search(
     grid: &PathGrid,
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
+    threat_memos: &super::ApproachThreatMemoCache,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
     redirected_at: &mut Option<u64>,
 ) -> Option<BatchedSearch> {
@@ -1660,6 +1723,19 @@ fn batched_search(
         }
     };
     let keep_searching = keep_searching.filter(|_| redirected_at.is_none());
+    let threat_memo = zone_grid.and_then(|zones| {
+        let coeff = foot_path_threat_coefficient(entities, teams, id);
+        if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+            return None;
+        }
+        let actor = entities.get(id)?;
+        let owner = actor.owner();
+        let threat_gen = houses
+            .get(&owner)
+            .map_or(0, |h| h.spatial_threat_generation());
+        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
+        threat_memos.get_prepared(zones.hierarchy_generation(), &key)
+    });
     let (found, read_own_cell) = foot_core_search(
         playfield_bounds,
         object_placement_scope_depth,
@@ -1685,6 +1761,7 @@ fn batched_search(
         counts,
         MoverLift::Emulated,
         facts,
+        threat_memo,
         keep_searching,
     );
     if read_own_cell

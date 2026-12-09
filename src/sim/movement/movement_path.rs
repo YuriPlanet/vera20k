@@ -11,6 +11,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 #[path = "path_finishing.rs"]
 mod path_finishing;
 use crate::sim::pathfinding::SearchMarkerOverlay;
+use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
 use crate::sim::pathfinding::zone_search;
 
 use super::PathfindingContext;
@@ -34,6 +35,7 @@ pub(super) enum MovePathFailure {
 /// (`0x0042CA43`) and the A*'s Passive Unit test (`0x00429D2F`, ported as
 /// `is_passive_unit`). Neither an Aircraft nor a JumpJet infantry reaches
 /// Find_Path in retail (`astar_search` and `zone_search` record both).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn find_move_path(
     ctx: PathfindingContext<'_>,
     start: (u16, u16),
@@ -46,14 +48,39 @@ pub(super) fn find_move_path(
     allow_zone_hierarchy: bool,
     foot_entry: &dyn crate::sim::pathfinding::SearchFootEntry,
 ) -> Result<Vec<i32>, MovePathFailure> {
-    let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
-    let facts = crate::sim::pathfinding::MoverSearchFacts {
+    find_move_path_with(
+        ctx,
+        start,
+        start_layer,
+        goal,
+        zone_mz,
+        movement_zone,
+        marker_overlay,
         urgency,
+        allow_zone_hierarchy,
         foot_entry,
-    };
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn find_move_path_with<E: crate::sim::pathfinding::SearchFootEntry + ?Sized>(
+    ctx: PathfindingContext<'_>,
+    start: (u16, u16),
+    start_layer: MovementLayer,
+    goal: (u16, u16),
+    zone_mz: MovementZone,
+    movement_zone: Option<MovementZone>,
+    marker_overlay: Option<&SearchMarkerOverlay>,
+    urgency: u8,
+    allow_zone_hierarchy: bool,
+    foot_entry: &E,
+    threat_memo: Option<&ThreatPrecheckMemo>,
+) -> Result<Vec<i32>, MovePathFailure> {
+    let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
     let grid = ctx.path_grid.ok_or(MovePathFailure::MissingGrid)?;
     let zone_grid = ctx.zone_grid;
-    let path = zone_search::find_layered_path_zoned_marker_detailed(
+    let path = zone_search::find_layered_path_zoned_marker_detailed_with(
         grid,
         start,
         start_layer,
@@ -64,9 +91,11 @@ pub(super) fn find_move_path(
         ctx.resolved_terrain,
         marker_overlay,
         ctx.blocker_neighbor_counts,
-        facts,
+        urgency,
+        foot_entry,
         allow_zone_hierarchy,
         ctx.playfield_bounds,
+        threat_memo,
     )
     .map_err(MovePathFailure::Search)?;
     log::trace!(
@@ -77,7 +106,7 @@ pub(super) fn find_move_path(
     );
     // The whole route: Find_Path's copy (`FootPathQueue::install_directions`) owns the
     // window.
-    path_finishing::finish(path, ctx, grid, foot_entry, marker_overlay).map_err(|cause| {
+    path_finishing::finish(path, ctx, grid, &foot_entry, marker_overlay).map_err(|cause| {
         MovePathFailure::Search(zone_search::PathSearchFailure::CellEntryUnavailable(cause))
     })
 }

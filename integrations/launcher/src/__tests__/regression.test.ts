@@ -40,12 +40,17 @@ import {
   OBSERVER_COLOR_INDEX,
   buildVeraChangesJson,
   classifyLobbyError,
+  detectRoomEdition,
   getAvailableOnlineModes,
+  getAvailableOnlineModesForEdition,
   hasNewReleasePhrase,
+  isSafeBareLogicalMapName,
+  normalizeUpgradeCrateLimit,
   parseLobbyChatCommand,
   pickQuickMatchMapIndex,
   quickMatchSeatDraw,
   resolveOnlineGameMode,
+  resolveOnlineGameModeForEdition,
   resolvePageRecipient,
   resolveQuickMatchPicks,
 } from '../features/onlineCompat';
@@ -260,12 +265,14 @@ function sampleProbe(): ProbeResult {
 }
 
 let app: (typeof import('../main'))['__test'];
+let initialModuleLang = '';
 
 beforeAll(async () => {
   (window as unknown as { __VERA_DISABLE_AUTOBOOT__?: boolean }).__VERA_DISABLE_AUTOBOOT__ = true;
   mountFreshDom();
   const mod = await import('../main');
   app = mod.__test;
+  initialModuleLang = app.state.lang;
 });
 
 beforeEach(() => {
@@ -847,6 +854,50 @@ describe('Frontend regression suite', () => {
     expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
     app.setTopSection('multiplayer', 'lobbies');
     expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('visit_lobby', {});
+
+    // Returning to the room while actively visiting dispatches end_visit and clears visitingLobby
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.visitingLobby = true;
+    app.openActiveRoom();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
+    expect(app.state.online.room.visitingLobby).toBe(false);
+
+    // Switching back via setSubTab('room') and via setChatChannel('lobby') -> setChatChannel('room')
+    // dispatches visit_lobby / end_visit cleanly, and a late joined{visit:true} after returning
+    // immediately triggers end_visit without stranding visitingLobby=true.
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.visitingLobby = true;
+    app.setSubTab('lobbies');
+    app.setSubTab('room');
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
+    expect(app.state.online.room.visitingLobby).toBe(false);
+
+    mocks.sendLobbyCommand.mockClear();
+    document.getElementById('ctab-lobby')!.click();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('visit_lobby', {});
+    app.state.online.room.visitingLobby = true;
+    document.getElementById('ctab-room')!.click();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
+    expect(app.state.online.room.visitingLobby).toBe(false);
+
+    // Late joined { visit: true } arriving after user is already back on room tab + room chat
+    mocks.sendLobbyCommand.mockClear();
+    app.applyLobbyEvents({
+      cursor: 880,
+      events: [
+        {
+          sequence: 880,
+          kind: 'joined',
+          payload: {
+            visit: true,
+            channel: { name: 'Lob_41_2', kind: 0 },
+            members: [],
+          },
+        },
+      ],
+    });
+    expect(app.state.online.room.visitingLobby).toBe(false);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('end_visit', {});
   });
 
   it('switches Control Center tabs cleanly without duplicate IDs and applies EngineSettings & Launcher presets', async () => {
@@ -2121,28 +2172,39 @@ describe('Frontend regression suite', () => {
     expect(resolveAvatarUrl('invalid')).toBe('/assets/avatar.jpg');
 
     app.state.user.avatarId = DEFAULT_AVATAR_ID;
-    app.setTopSection('multiplayer', 'leaderboard');
+    // Settings Install & Paths no longer duplicates the commander portrait/identity card
     app.openAccountModal('install');
+    expect(document.querySelector('#modal-root [data-avatar-id]')).toBeNull();
+    expect(document.querySelector('#modal-root #acc-avatar-preview')).toBeNull();
+    expect(document.querySelector('#modal-root #acc-player-name')).toBeNull();
+    app.closeModal();
 
-    const tiles = document.querySelectorAll<HTMLButtonElement>('#modal-root [data-avatar-id]');
+    // Leaderboard self avatar opens Commander Profile with portrait picker active
+    app.setTopSection('multiplayer', 'leaderboard');
+    document.getElementById('lb-self-avatar-btn')!.click();
+    expect(app.state.subTab).toBe('profile');
+
+    const tiles = document.querySelectorAll<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar]');
     expect(tiles.length).toBe(14);
-    assertNoDuplicateIds('settings avatar picker modal');
+    assertNoDuplicateIds('profile avatar picker');
 
-    const warBearBtn = document.querySelector<HTMLButtonElement>('#modal-root [data-avatar-id="war-bear"]')!;
+    const warBearBtn = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="war-bear"]')!;
     expect(warBearBtn).not.toBeNull();
     warBearBtn.click();
     await flushAsync();
 
     expect(app.state.user.avatarId).toBe('war-bear');
-    expect(warBearBtn.classList.contains('active')).toBe(true);
-    expect(warBearBtn.getAttribute('aria-checked')).toBe('true');
-    expect(document.querySelector<HTMLImageElement>('#modal-root #acc-avatar-preview')!.getAttribute('src')).toBe(
+    const warBearAfter = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="war-bear"]')!;
+    expect(warBearAfter.classList.contains('active')).toBe(true);
+    expect(warBearAfter.getAttribute('aria-checked')).toBe('true');
+    expect(document.querySelector<HTMLImageElement>('#prof-avatar-toggle img')!.getAttribute('src')).toBe(
       '/assets/avatars/war-bear.jpg'
     );
-    expect(document.querySelector('#modal-root #acc-avatar-name')!.textContent).toBe('War Bear');
+    expect(document.getElementById('prof-avatar-name')!.textContent).toBe('War Bear');
     expect(document.getElementById('account-top-avatar')!.getAttribute('src')).toBe(
       '/assets/avatars/war-bear.jpg'
     );
+    app.setTopSection('multiplayer', 'leaderboard');
     expect(document.querySelector<HTMLImageElement>('#lb-self-avatar-btn img')!.getAttribute('src')).toBe(
       '/assets/avatars/war-bear.jpg'
     );
@@ -2150,7 +2212,7 @@ describe('Frontend regression suite', () => {
       expect.objectContaining({ avatarId: 'war-bear' })
     );
 
-    app.closeModal();
+    app.state.online.profileAvatarPickerOpen = false;
     app.state.user.avatarId = DEFAULT_AVATAR_ID;
     app.renderAll();
   });
@@ -2990,8 +3052,236 @@ describe('Frontend regression suite', () => {
       expect.any(Object),
       expect.any(Object),
       [24, 38],
-      '/maps/heck.map'
+      '/maps/heck.map',
+      true
     );
+
+    // Custom room game_started passes backToRoom=true and stays in room after clean finish (for room_reopened);
+    // Quick Match game_started passes backToRoom=false and returns to Lob_41_2 after clean finish.
+    mocks.launchOnlineMatch.mockClear();
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.inRoom = true;
+    app.state.online.room.channelName = 'Custom Rematch Room';
+    app.state.online.room.isQuickMatch = false;
+    app.state.online.room.localMapPath = '/maps/heck.map';
+    app.state.online.room.hostOptions = { map_metadata: { display_name: 'Heck Freezes Over' } };
+    app.applyLobbyEvents({
+      cursor: 910,
+      events: [
+        {
+          sequence: 910,
+          kind: 'game_started',
+          payload: {
+            match_id: '22222222-2222-3333-4444-555555555555',
+            users: [{ name: 'Halvor' }, { name: 'Kironix' }],
+          },
+        },
+      ],
+    });
+    await flushAsync();
+    expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+      '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      '/Games/RA2YR',
+      null,
+      expect.objectContaining({ match_id: '22222222-2222-3333-4444-555555555555' }),
+      expect.any(Object),
+      '/maps/heck.map',
+      true
+    );
+    expect(app.state.online.resumableMatch?.backToRoom).toBe(true);
+    app.handleEngineExit({
+      pid: 7778,
+      mode: 'online',
+      label: 'Online: Heck Freezes Over',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 120,
+      frames: 3600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    expect(app.state.online.room.inRoom).toBe(true);
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    app.state.online.room.isQuickMatch = true;
+    app.applyLobbyEvents({
+      cursor: 911,
+      events: [
+        {
+          sequence: 911,
+          kind: 'game_started',
+          payload: {
+            match_id: '33333333-2222-3333-4444-555555555555',
+            users: [{ name: 'Halvor' }, { name: 'Kironix' }],
+          },
+        },
+      ],
+    });
+    await flushAsync();
+    expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+      '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      '/Games/RA2YR',
+      null,
+      expect.objectContaining({ match_id: '33333333-2222-3333-4444-555555555555' }),
+      expect.any(Object),
+      '/maps/heck.map',
+      false
+    );
+    expect(app.state.online.resumableMatch?.backToRoom).toBe(false);
+    app.handleEngineExit({
+      pid: 7779,
+      mode: 'online',
+      label: 'Online: Heck Freezes Over',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 120,
+      frames: 3600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.room.inRoom).toBe(false);
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    // Quick Match `disconnected` (exit 13) exits the dead QM room back to Lob_41_2;
+    // when `join Lob_41_2` succeeds (proving `session.match_id` is cleared), stale resumableMatch is cleared.
+    mocks.sendLobbyCommand.mockClear();
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isQuickMatch = true;
+    app.state.online.room.activeMatchId = '44444444-2222-3333-4444-555555555555';
+    app.state.online.resumableMatch = {
+      matchId: '44444444-2222-3333-4444-555555555555',
+      gameStarted: { match_id: '44444444-2222-3333-4444-555555555555', users: [] },
+      hostOptions: { map_metadata: { display_name: 'Heck' } },
+      pings: [20, 20],
+      pingsConfirmed: true,
+      mapPath: '/maps/heck.map',
+      mapName: 'Heck',
+      backToRoom: false,
+    };
+    app.handleEngineExit({
+      pid: 7780,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 13,
+      result: 'disconnected',
+      reason: 'peer timeout',
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 30,
+      frames: 600,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    app.closeModal();
+    await flushAsync();
+    expect(app.state.online.room.inRoom).toBe(false);
+    expect(app.state.online.resumableMatch).toBeNull();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+
+    // Conversely, if `join Lob_41_2` fails with `409 match_active` after QM quit,
+    // resumableMatch is restored so the Reconnect banner stays actionable.
+    mocks.sendLobbyCommand.mockRejectedValueOnce(new Error('HTTP 409 match_active'));
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isQuickMatch = true;
+    app.state.online.room.activeMatchId = '44444444-2222-3333-4444-555555555556';
+    app.state.online.resumableMatch = {
+      matchId: '44444444-2222-3333-4444-555555555556',
+      gameStarted: { match_id: '44444444-2222-3333-4444-555555555556', users: [] },
+      hostOptions: { map_metadata: { display_name: 'Heck' } },
+      pings: [20, 20],
+      pingsConfirmed: true,
+      mapPath: '/maps/heck.map',
+      mapName: 'Heck',
+      backToRoom: false,
+    };
+    app.handleEngineExit({
+      pid: 7783,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 0,
+      result: 'quit',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 10,
+      frames: 150,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.resumableMatch?.matchId).toBe('44444444-2222-3333-4444-555555555556');
+
+    // Crashed/stopped watch exit (`mode: 'watch', watch: false`) must NOT clear activeMatchId or resumableMatch.
+    app.state.online.room.activeMatchId = '55555555-2222-3333-4444-555555555555';
+    app.handleEngineExit({
+      pid: 7781,
+      mode: 'watch',
+      label: 'Watch: Live',
+      exitCode: 1,
+      result: 'failed',
+      reason: 'stopped',
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 5,
+      frames: 0,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    app.closeModal();
+    expect(app.state.online.room.activeMatchId).toBe('55555555-2222-3333-4444-555555555555');
+    expect(app.state.online.resumableMatch).not.toBeNull();
+
+    // Even when room_reopened arrives BEFORE engine-exited (clearing activeMatchId),
+    // online player exit still invalidates cached profile and refreshes lobby snapshot.
+    app.state.user.isGuest = false;
+    app.state.online.myProfileLoadedFor = 'Halvor';
+    app.state.online.room.visitingLobby = true;
+    app.applyLobbyEvents({
+      cursor: 912,
+      events: [
+        {
+          sequence: 912,
+          kind: 'room_reopened',
+          payload: {
+            channel: { id: 'room-r', name: 'Custom Rematch Room', kind: 41, max_users: 4 },
+            members: [{ player_id: 'p1', name: 'Halvor', flags: 1 }],
+          },
+        },
+      ],
+    });
+    expect(app.state.online.room.activeMatchId).toBeNull();
+    expect(app.state.online.room.visitingLobby).toBe(false);
+    mocks.refreshLobbySnapshot.mockClear();
+    app.handleEngineExit({
+      pid: 7782,
+      mode: 'online',
+      label: 'Online: Heck',
+      exitCode: 10,
+      result: 'won',
+      reason: null,
+      failure: null,
+      rulesParts: null,
+      durationSeconds: 90,
+      frames: 2700,
+      watch: false,
+      logTail: null,
+      runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(app.state.online.myProfileLoadedFor).toBeNull();
+    expect(mocks.refreshLobbySnapshot).toHaveBeenCalled();
 
     // Sign-out clears stale resumableMatch cleanly
     await app.performSignOut();
@@ -4039,24 +4329,103 @@ describe('Frontend regression suite', () => {
     app.state.activeRoom.spectatorQueue = [];
     app.state.online.room.isHost = false;
     mocks.sendLobbyCommand.mockClear();
-    app.toggleRoomJoinQueue(); // Join queue -> observer: false, slot: {}
-    expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', { row: 0, slot: {}, observer: false });
+    app.toggleRoomJoinQueue(); // Join queue -> observer: false with full validSlot
+    expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', {
+      row: 0,
+      slot: {
+        color_index: 0,
+        color_random: true,
+        country: 0,
+        country_random: true,
+        start_position: 'Auto',
+        team: 'None',
+      },
+      observer: false,
+    });
     expect(app.state.activeRoom.spectatorQueue).toEqual(['Halvor']);
     app.toggleRoomJoinQueue(); // Leave queue -> observer: true
     expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', expect.objectContaining({ observer: true }));
     expect(app.state.activeRoom.spectatorQueue).toEqual([]);
 
-    // Host receiving empty-slot spectator claim preserves free color instead of forcing color 2
+    // Host receiving spectator seat claim with valid random slot keeps a free non-colliding color
+    // even when Host already holds color_index 0.
     app.state.online.room.isHost = true;
     app.state.activeRoom.maxUsers = 4;
+    app.state.activeRoom.seats[0].colorIdx = 0;
     app.applyLobbyEvents({
       cursor: 9200,
-      events: [{ sequence: 9200, kind: 'choices', payload: { from: 'Halvor', observer: false, slot: {} } }],
+      events: [
+        {
+          sequence: 9200,
+          kind: 'choices',
+          payload: {
+            from: 'Halvor',
+            observer: false,
+            slot: {
+              color_index: 0,
+              color_random: true,
+              country: 0,
+              country_random: true,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+      ],
     });
     const seatedHalvor = app.state.activeRoom.seats.find((s) => s.name === 'Halvor')!;
     expect(seatedHalvor).toBeDefined();
-    expect(seatedHalvor.colorIdx).not.toBe(2); // Host has color 2 -> no collision!
+    expect(seatedHalvor.colorIdx).not.toBe(0);
+    expect(seatedHalvor.colorIdx).not.toBe(1);
+    expect(seatedHalvor.colorRandom).toBe(false);
     expect(seatedHalvor.country).toBe('Random');
+
+    // Already-seated guest explicitly toggling color_random=true preserves colorRandom=true;
+    // native engine spectator (color_index=8, color_random=false) claiming a seat keeps a free color.
+    app.applyLobbyEvents({
+      cursor: 92001,
+      events: [
+        {
+          sequence: 92001,
+          kind: 'choices',
+          payload: {
+            from: 'Halvor',
+            observer: false,
+            slot: {
+              color_index: seatedHalvor.colorIdx,
+              color_random: true,
+              country: 0,
+              country_random: false,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+        {
+          sequence: 92002,
+          kind: 'choices',
+          payload: {
+            from: 'NativeSpec',
+            observer: false,
+            slot: {
+              color_index: 8,
+              color_random: false,
+              country: 2,
+              country_random: false,
+              start_position: 'Auto',
+              team: 'None',
+            },
+          },
+        },
+      ],
+    });
+    expect(app.state.activeRoom.seats.find((s) => s.name === 'Halvor')!.colorRandom).toBe(true);
+    const nativeSeated = app.state.activeRoom.seats.find((s) => s.name === 'NativeSpec')!;
+    expect(nativeSeated).toBeDefined();
+    expect(nativeSeated.colorIdx).not.toBe(0);
+    expect(nativeSeated.colorIdx).not.toBe(1);
+    expect(nativeSeated.colorIdx).not.toBe(seatedHalvor.colorIdx);
+    expect(nativeSeated.colorRandom).toBe(false);
 
     // buildHostOptionsPayload omits any stale non-observer name from opts.queue
     app.state.activeRoom.spectatorQueue = ['Halvor', 'GhostObserver'];
@@ -4214,6 +4583,7 @@ describe('Frontend regression suite', () => {
     };
     rm.localMapPath = '/maps/heck.map';
     rm.localMapProbe = mapProbe;
+    rm.localMapProbeModeId = 1;
     const ruleset = { version: '2026.12.1', source_sha256: 'd'.repeat(64), byte_length: 5, files: [] };
     const launch = { mode: { id: 1 }, selected_map_file: 'heck.map', humans: [], opponents: [], options: {} };
     const options = { launch, map_metadata: { display_name: 'Heck Freezes Over', source_sha256: sha } };
@@ -4255,7 +4625,7 @@ describe('Frontend regression suite', () => {
     );
 
     // A game that cannot play the room leaves its player unready.
-    const tooOld = 'This VERA20k build cannot play VERA Online rooms: update the game.';
+    const tooOld = 'This VERA20k build cannot play VERA 20 000 Online rooms: update the game.';
     mocks.probeRoomMap.mockRejectedValueOnce(new Error(tooOld));
     mocks.sendLobbyCommand.mockClear();
     const richer = { ...options, launch: { ...launch, options: { starting_credits: 5000 } } };
@@ -4326,6 +4696,7 @@ describe('Frontend regression suite', () => {
 
     rm.localMapPath = null;
     rm.localMapProbe = null;
+    rm.localMapProbeModeId = null;
     rm.hostOptions = null;
     rm.officialRuleset = null;
     rm.roomProbe = null;
@@ -4597,12 +4968,19 @@ describe('Frontend regression suite', () => {
     expect(app.state.topSection).toBe('multiplayer');
     expect(app.state.subTab).toBe('profile');
 
-    // 2. Commander Profile renders all 10 canonical YR rank badges and interactive badge inspector + portrait picker
-    const badgeCards = document.querySelectorAll<HTMLButtonElement>('[data-profile-badge-idx]');
-    expect(badgeCards.length).toBe(10);
-    badgeCards[9].click(); // Commander in Chief
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('Commander in Chief');
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('2001+ pts');
+    // 2. Commander Profile keeps your rank emblem without OS clutter and highlights Campaign / Badges progress
+    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(0);
+    expect(document.getElementById('prof-badge-inspector')).toBeNull();
+    const heroRankBadge = document.querySelector('#main-stage .rank-badge-hero[data-rank-badge="5"]');
+    expect(heroRankBadge).not.toBeNull();
+    expect(heroRankBadge!.querySelector('title')?.textContent).toBe('Colonel');
+    const profileStageText = document.getElementById('main-stage')!.textContent || '';
+    expect(profileStageText).toContain('Colonel');
+    expect(profileStageText).not.toContain('OS 34.8');
+    expect(profileStageText).not.toContain('OS 32+');
+    expect(document.getElementById('prof-kpi-campaign')?.textContent).toContain('0/14');
+    expect(document.getElementById('prof-kpi-badges')?.textContent).toContain('/24');
+    expect(document.querySelectorAll('#prof-campaign-progress [data-prof-open-campaign]').length).toBe(14);
 
     document.getElementById('prof-avatar-toggle')!.click();
     const prismBtn = document.querySelector<HTMLButtonElement>('[data-profile-avatar="prism-tank"]')!;
@@ -4613,9 +4991,10 @@ describe('Frontend regression suite', () => {
       '/assets/avatars/prism-tank.jpg'
     );
 
-    // Settings gear button still opens Settings modal cleanly
+    // Settings gear button still opens Settings modal cleanly (Install & Paths without duplicate identity card)
     document.getElementById('settings-top-btn')!.click();
-    expect(document.querySelector('#modal-root #acc-avatar-preview')).not.toBeNull();
+    expect(document.querySelector('#modal-root #acc-lobby-url')).not.toBeNull();
+    expect(document.querySelector('#modal-root #acc-avatar-preview')).toBeNull();
     app.closeModal();
 
     // 3. Lobby Browser host & inspector roster slots + Chat drawer render HD rank badges; summary placeholders are not clickable cards
@@ -4780,13 +5159,24 @@ describe('Frontend regression suite', () => {
     // Unranked fast response won; slow stale Brigadier response was ignored
     expect(app.state.user.badge).toBe('');
     expect(document.querySelector('#top-player-badge [data-rank-badge]')).toBeNull();
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('UNRANKED');
+    expect(document.querySelector('#main-stage .rank-badge-hero')).toBeNull();
+    expect(document.getElementById('main-stage')!.textContent).toContain('Unranked');
 
-    // Sign-out clears online ladder/profile state cleanly and Quick Match shows no stale rank
+    // Sign-out clears online ladder/profile state cleanly; signed-out Commander Profile stays uncluttered
     await app.performSignOut();
     expect(app.state.online.connected).toBe(false);
     expect(app.state.online.myProfile).toBeNull();
     expect(app.state.user.badge).toBe('');
+    app.setTopSection('multiplayer', 'profile');
+    expect(document.getElementById('prof-signin-btn')).not.toBeNull();
+    expect(document.getElementById('prof-empty-signin')).toBeNull();
+    expect(document.getElementById('prof-settings-btn')).toBeNull();
+    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(0);
+    expect(document.getElementById('prof-badge-inspector')).toBeNull();
+    expect(document.querySelector('#main-stage .rank-badge-hero')).toBeNull();
+    document.getElementById('prof-signin-btn')!.click();
+    expect(document.querySelector('#modal-root #auth-cover-art')).not.toBeNull();
+    app.closeModal();
     app.setTopSection('multiplayer', 'quickmatch');
     expect(document.getElementById('main-stage')!.querySelector('[data-rank-badge]')).toBeNull();
 
@@ -5515,26 +5905,29 @@ describe('Frontend regression suite', () => {
     expect(topNavText).toContain('SAMMLUNG');
     expect(topNavText).toContain('REPLAYS');
 
-    // Clicking top-bar language button opens popover with EN / DE / 中文, moves focus inside, and supports ArrowDown/ArrowUp/Escape/Tab/outside-click/toggle
+    // Default startup language is Simplified Chinese (zh-CN)
+    expect(initialModuleLang).toBe('zh-CN');
+
+    // Clicking top-bar language button opens popover with 中文 / EN / DE / ไทย / VI, moves focus inside, and supports ArrowDown/ArrowUp/Escape/Tab/outside-click/toggle
     langBtn.click();
     const popover = document.getElementById('lang-menu-popover');
     expect(popover).not.toBeNull();
     expect(langBtn.getAttribute('aria-expanded')).toBe('true');
     const menuItems = Array.from(popover!.querySelectorAll<HTMLButtonElement>('[data-lang-choice]'));
-    expect(menuItems.map((b) => b.dataset.langChoice)).toEqual(['en', 'de', 'zh-CN', 'th', 'vi']);
+    expect(menuItems.map((b) => b.dataset.langChoice)).toEqual(['zh-CN', 'en', 'de', 'th', 'vi']);
+    expect(popover!.querySelector('[data-lang-choice="zh-CN"] [data-flag-icon="cn"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="en"] [data-flag-icon="us"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="de"] [data-flag-icon="de"]')).not.toBeNull();
-    expect(popover!.querySelector('[data-lang-choice="zh-CN"] [data-flag-icon="cn"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="th"] [data-flag-icon="th"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="vi"] [data-flag-icon="vn"]')).not.toBeNull();
     expect(popover!.querySelector('[data-lang-choice="de"]')?.getAttribute('aria-checked')).toBe('true');
-    expect(document.activeElement).toBe(menuItems[1]);
-
-    // ArrowDown moves focus from 'de' -> 'zh-CN', ArrowUp moves back -> 'de'
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     expect(document.activeElement).toBe(menuItems[2]);
+
+    // ArrowDown moves focus from 'de' -> 'th', ArrowUp moves back -> 'de'
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(menuItems[3]);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    expect(document.activeElement).toBe(menuItems[1]);
+    expect(document.activeElement).toBe(menuItems[2]);
 
     // Escape closes popover and returns focus to button
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -5580,16 +5973,17 @@ describe('Frontend regression suite', () => {
     expect(authCoverDe).not.toBeNull();
     expect(authCoverDe?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
     expect(authCoverDe?.getAttribute('draggable')).toBe('false');
-    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — VERA-Online-Cover');
+    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — Titelbild für VERA 20 000 Online');
     expect(document.getElementById('auth-cover-caption')?.textContent?.trim()).toBe(
       'Rangliste · Globale Lobbys · Live-Relay'
     );
-    expect(document.getElementById('auth-cover-status-dot')?.className).toContain('bg-[#60b8ff]');
+    expect(document.getElementById('auth-cover-status-dot')).toBeNull();
+    expect(document.getElementById('modal-root')?.textContent).not.toContain('VERA ONLINE');
     document.querySelector<HTMLButtonElement>('[data-auth-tab="manage"]')?.click();
     expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
     app.state.online.connected = true;
     app.openOnlineAuthModal('signin');
-    expect(document.getElementById('auth-cover-status-dot')?.className).toContain('bg-[#36e388]');
+    expect(document.getElementById('auth-cover-status-dot')).toBeNull();
     app.state.online.connected = false;
     app.closeModal();
 
@@ -5601,12 +5995,9 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('lang-menu-popover')).toBeNull();
     expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ uiLang: 'en' }));
 
-    // toggleUiLang() cycles en -> de -> zh-CN -> th -> vi -> en
+    // toggleUiLang() cycles zh-CN -> en -> de -> th -> vi -> zh-CN (starting from en here -> de -> th -> vi -> zh-CN -> en)
     app.toggleUiLang();
     expect(app.state.lang).toBe('de');
-    app.toggleUiLang();
-    expect(app.state.lang).toBe('zh-CN');
-    expect(document.documentElement.lang).toBe('zh-CN');
     app.toggleUiLang();
     expect(app.state.lang).toBe('th');
     expect(document.documentElement.lang).toBe('th');
@@ -5618,13 +6009,18 @@ describe('Frontend regression suite', () => {
     expect(langBtn.querySelector('[data-flag-icon="vn"]')).not.toBeNull();
     expect(document.getElementById('primary-nav')!.textContent).toContain('GIAO TRANH');
     app.toggleUiLang();
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(langBtn.querySelector('[data-flag-icon="cn"]')).not.toBeNull();
+    app.toggleUiLang();
     expect(app.state.lang).toBe('en');
 
-    // Settings -> Launcher tab displays 5 segmented language buttons and switches to Thai -> Vietnamese -> German
+    // Settings -> Launcher tab displays 5 segmented language buttons in zh-CN, en, de, th, vi order and switches cleanly
     mocks.saveConfig.mockClear();
     app.openAccountModal('launcher');
     const settingsLangBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-ui-lang]'));
-    expect(settingsLangBtns.map((b) => b.dataset.uiLang)).toEqual(['en', 'de', 'zh-CN', 'th', 'vi']);
+    expect(settingsLangBtns.map((b) => b.dataset.uiLang)).toEqual(['zh-CN', 'en', 'de', 'th', 'vi']);
+    expect(document.querySelector('[data-ui-lang="zh-CN"] [data-flag-icon="cn"]')).not.toBeNull();
     expect(document.querySelector('[data-ui-lang="en"] [data-flag-icon="us"]')).not.toBeNull();
     expect(document.querySelector('[data-ui-lang="de"] [data-flag-icon="de"]')).not.toBeNull();
     expect(document.querySelector('[data-ui-lang="th"] [data-flag-icon="th"]')).not.toBeNull();
@@ -5649,15 +6045,32 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('chat-close-btn')?.getAttribute('aria-label')).toBe('Chat schließen');
     expect(document.getElementById('chat-resize-handle')?.getAttribute('title')).toBe('Ziehen zum Ändern der Größe');
 
-    // Command Palette renders German commands & direct language choices
+    // Command Palette renders German commands & direct language choices in zh-CN -> en -> de -> th -> vi order
     app.openCommandPalette();
     const cmdText = document.getElementById('modal-root')!.textContent || '';
     expect(cmdText).toContain('Mehrspieler-Lobby erstellen');
     expect(cmdText).toContain('Kommandantenprofil & Rangabzeichen');
-    expect(cmdText).toContain('Sprache: Deutsch (DE / German)');
-    expect(cmdText).toContain('ภาษา: ไทย (TH / Thai)');
-    expect(cmdText).toContain('Ngôn ngữ: Tiếng Việt (VI / Vietnamese)');
+    expect(cmdText).toContain('Sprache durchschalten (中文 / EN / DE / ไทย / VI)');
+    const cmdLabels = Array.from(document.querySelectorAll('#modal-root [data-cmd-pos]')).map(
+      (el) => el.textContent || ''
+    );
+    const zhIdx = cmdLabels.findIndex((t) => t.includes('语言：简体中文 (Chinese)'));
+    const enIdx = cmdLabels.findIndex((t) => t.includes('Language: English (EN)'));
+    const deIdx = cmdLabels.findIndex((t) => t.includes('Sprache: Deutsch (DE / German)'));
+    const thIdx = cmdLabels.findIndex((t) => t.includes('ภาษา: ไทย (TH / Thai)'));
+    const viIdx = cmdLabels.findIndex((t) => t.includes('Ngôn ngữ: Tiếng Việt (VI / Vietnamese)'));
+    expect(zhIdx).toBeGreaterThan(-1);
+    expect(enIdx).toBeGreaterThan(zhIdx);
+    expect(deIdx).toBeGreaterThan(enIdx);
+    expect(thIdx).toBeGreaterThan(deIdx);
+    expect(viIdx).toBeGreaterThan(thIdx);
     app.closeModal();
+
+    // Unrecognized language falls back to DEFAULT_UI_LANG ('zh-CN')
+    app.setUiLang('xx-INVALID' as never);
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+    app.setUiLang('de');
 
     // Updates Center renders German headings
     app.openUpdatesCenter();
@@ -5842,6 +6255,75 @@ describe('Frontend regression suite', () => {
     // Restore clean English default state
     app.setUiLang('en');
     app.closeLangMenu();
+    mocks.isTauriRuntime.mockReturnValue(false);
+  });
+
+  it('defaults to Simplified Chinese on cold boot and preserves saved uiLang preferences', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+
+    const coldBoot = async (cfg: Parameters<typeof mocks.loadConfig.mockResolvedValueOnce>[0]) => {
+      mountFreshDom();
+      app.state.lang = 'zh-CN';
+      document.documentElement.lang = 'zh-CN';
+      mocks.loadConfig.mockResolvedValueOnce(cfg);
+      await app.boot();
+      await flushAsync();
+    };
+
+    // Cold boot without persisted config stays in Simplified Chinese
+    await coldBoot(null);
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(document.querySelector('#lang-toggle-btn [data-flag-icon="cn"]')).not.toBeNull();
+    expect(document.getElementById('primary-nav')!.textContent).toContain('战役');
+    expect(document.getElementById('primary-nav')!.textContent).toContain('遭遇战');
+
+    // Empty uiLang in persisted config keeps zh-CN default
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: '',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+
+    // Unsupported uiLang in persisted config also keeps zh-CN default
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: 'fr',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+
+    // Existing saved English preference overrides the zh-CN default on boot
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: 'en',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.querySelector('#lang-toggle-btn [data-flag-icon="us"]')).not.toBeNull();
+
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
@@ -7414,20 +7896,94 @@ describe('Frontend regression suite', () => {
     mocks.deleteLobbyAccount.mockResolvedValue({ name: 'Halvor' });
     mocks.fetchRememberedAccount.mockResolvedValue(null);
 
-    // 1. Settings exposes direct Manage / Delete Account button, persists config in Tauri mode, and opens Account tab
+    // 1. Commander Profile (not Settings) exposes direct Manage / Delete Account, inline offline rename, and Sign Out
     mocks.isTauriRuntime.mockReturnValue(true);
+    app.openAccountModal('install');
+    expect(document.getElementById('acc-manage-account')).toBeNull();
+    app.closeModal();
+
+    app.state.online.connected = false;
+    app.setTopSection('multiplayer', 'profile');
+    const nameInput = document.getElementById('prof-player-name') as HTMLInputElement | null;
+    const manageBtnBeforeEdit = document.getElementById('prof-account-btn') as HTMLButtonElement | null;
+    expect(nameInput).not.toBeNull();
+    expect(manageBtnBeforeEdit).not.toBeNull();
+    // Preserves active draft across background renderAll() while focused, and commits on blur without further edits
+    nameInput!.focus();
+    nameInput!.value = 'YuriDraft';
+    nameInput!.dispatchEvent(new Event('input'));
+    app.renderAll();
+    const nameInputAfterBg = document.getElementById('prof-player-name') as HTMLInputElement;
+    expect(nameInputAfterBg.value).toBe('YuriDraft');
+    const manageBtnAfterBg = document.getElementById('prof-account-btn') as HTMLButtonElement;
+    nameInputAfterBg.dispatchEvent(new Event('blur'));
+    expect(app.state.user.name).toBe('YuriDraft');
+    expect(document.getElementById('top-player-name')!.textContent).toBe('YuriDraft');
+    expect(document.getElementById('prof-account-btn')).toBe(manageBtnAfterBg);
+    // Committing via change updates chrome without detaching sibling Profile buttons (no first-click swallow)
+    nameInputAfterBg.value = 'YuriPrime';
+    nameInputAfterBg.dispatchEvent(new Event('change'));
+    expect(app.state.user.name).toBe('YuriPrime');
+    expect(app.state.skirmish.seats.find((s) => !s.isAi)?.name).toBe('YuriPrime');
+    expect(document.getElementById('top-player-name')!.textContent).toBe('YuriPrime');
+    expect(document.getElementById('prof-account-btn')).toBe(manageBtnAfterBg);
+    expect(mocks.saveConfig).toHaveBeenCalled();
+    // Clearing to whitespace reverts both value and inline width
+    nameInputAfterBg.value = '   ';
+    nameInputAfterBg.dispatchEvent(new Event('input'));
+    nameInputAfterBg.dispatchEvent(new Event('change'));
+    expect(nameInputAfterBg.value).toBe('YuriPrime');
+    expect(nameInputAfterBg.style.width).toBe('11ch');
+
+    mocks.saveConfig.mockClear();
     let resolveSave!: () => void;
     mocks.saveConfig.mockReturnValueOnce(new Promise<void>((r) => { resolveSave = r; }));
-    app.openAccountModal('install');
-    const manageBtn = document.getElementById('acc-manage-account') as HTMLButtonElement | null;
-    expect(manageBtn).not.toBeNull();
-    manageBtn!.click();
+    manageBtnAfterBg.click();
+    manageBtnAfterBg.click(); // in-flight guard prevents duplicate save/open
     await Promise.resolve();
     expect(mocks.saveConfig).toHaveBeenCalledTimes(1);
     expect(document.getElementById('auth-delete-form')).toBeNull();
     resolveSave();
     await flushAsync();
     expect(document.getElementById('auth-delete-form')).not.toBeNull();
+    app.closeModal();
+
+    // Signed-in Commander Profile exposes Sign Out button with in-flight guard and OS-aligned 6-tier past season badges
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Halvor';
+    app.state.user.isGuest = false;
+    app.state.online.myProfile = {
+      name: 'Halvor',
+      os: 39.5,
+      badge: 6,
+      season: 2,
+      rank: 4,
+      ranked: 50,
+      wins: 10,
+      losses: 2,
+      disconnects: 0,
+      games: [],
+      trend: [],
+      seasons: [{ season: 1, rank: 5, total: 80, os: 39.5, badge: 6, wins: 12, losses: 4, disconnects: 0 }],
+    };
+    app.setTopSection('multiplayer', 'profile');
+    expect(document.getElementById('prof-player-name')).toBeNull();
+    const pastSeasonChip = Array.from(document.querySelectorAll<HTMLElement>('#main-stage .recessed-panel')).find((el) =>
+      el.textContent?.includes('S1')
+    );
+    expect(pastSeasonChip).toBeDefined();
+    expect(pastSeasonChip!.querySelector('[data-rank-badge="7"]')).not.toBeNull();
+    mocks.saveConfig.mockClear();
+    let resolveSignOutSave!: () => void;
+    mocks.saveConfig.mockReturnValueOnce(new Promise<void>((r) => { resolveSignOutSave = r; }));
+    const signOutBtn = document.getElementById('prof-signout-btn') as HTMLButtonElement | null;
+    expect(signOutBtn).not.toBeNull();
+    signOutBtn!.click();
+    signOutBtn!.click();
+    expect(mocks.saveConfig).toHaveBeenCalledTimes(1);
+    resolveSignOutSave();
+    await flushAsync();
+    expect(app.state.online.connected).toBe(false);
     mocks.isTauriRuntime.mockReturnValue(false);
 
     // 2. Guest session does not pre-fill guest nickname into delete/rename fields and shows Guest notice
@@ -7566,7 +8122,7 @@ describe('Frontend regression suite', () => {
     app.closeModal();
   });
 
-  it('renders Special Agent Tanya cover art on the signed-out VERA Online login screen and hides it once signed in', () => {
+  it('renders clean VERA 20 000 Online signed-out login screen with Tanya cover art and hides it once signed in', () => {
     const prevTauri = mocks.isTauriRuntime();
     try {
       mocks.isTauriRuntime.mockReturnValue(true);
@@ -7589,16 +8145,22 @@ describe('Frontend regression suite', () => {
 
       app.setUiLang('en');
       app.setTopSection('multiplayer', 'lobbies');
+      const loginScreen = document.getElementById('vera-online-login-screen');
       const loginCoverEn = document.getElementById('online-login-cover-art') as HTMLImageElement | null;
-      expect(document.getElementById('vera-online-login-screen')).not.toBeNull();
+      expect(loginScreen).not.toBeNull();
       expect(loginCoverEn).not.toBeNull();
       expect(loginCoverEn?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
       expect(loginCoverEn?.getAttribute('draggable')).toBe('false');
-      expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA Online cover art');
+      expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20 000 Online cover art');
       expect(document.getElementById('online-login-cover-caption')?.textContent?.trim()).toBe(
         'Ranked Ladder · Global Lobbies · Live Relay'
       );
-      expect(document.getElementById('online-login-cover-status-dot')?.className).toContain('bg-[#36e388]');
+      expect(loginScreen?.querySelector('h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.getElementById('online-login-cover-status-dot')).toBeNull();
+      expect(loginScreen?.textContent).not.toContain('VERA ONLINE');
+      expect(document.getElementById('empty-lobby-refresh')).toBeNull();
+      expect(document.getElementById('empty-lobby-skirmish')).toBeNull();
+      expect(document.getElementById('empty-lobby-direct')).toBeNull();
       expect(document.getElementById('empty-lobby-signin')).not.toBeNull();
       expect(document.getElementById('empty-lobby-guest')).not.toBeNull();
 
@@ -7606,51 +8168,63 @@ describe('Frontend regression suite', () => {
       document.getElementById('empty-lobby-signin')!.click();
       expect(document.querySelectorAll('#online-login-cover-art')).toHaveLength(1);
       expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
+      expect(document.getElementById('modal-root')?.textContent).toContain('VERA 20 000 Online');
       app.closeModal();
 
-      // Connecting state (no public stats yet) shows amber status dot on cover and renders maintenance alert cleanly,
+      // Connecting state (no public stats yet) renders maintenance alert cleanly,
       // while omitting the redundant online/in-game status strip from the signed-out login panel
       app.state.online.stats = null;
       app.state.online.maintenanceMessage = 'Scheduled maintenance window';
       app.renderAll();
-      expect(document.getElementById('online-login-cover-status-dot')?.className).toContain('bg-[#f59e0b]');
       expect(document.getElementById('vera-online-login-screen')?.textContent).not.toContain('Connecting…');
       expect(document.getElementById('main-stage')?.textContent).toContain('Scheduled maintenance window');
       app.state.online.maintenanceMessage = null;
 
-      // Stale snapshot channels while disconnected must still render the signed-out login screen
+      // Stale snapshot channels and active liveMatches while disconnected must still render clean signed-out login screen
       app.state.online.liveChannels = [{ name: '#stale-room', users: 2, locked: false, topic: '' } as any];
+      app.state.online.liveMatches = [{ match_id: 'live-1', name: 'Live Match' } as any];
       app.renderAll();
       expect(document.getElementById('vera-online-login-screen')).not.toBeNull();
       expect(document.getElementById('online-login-cover-art')).not.toBeNull();
+      expect(document.getElementById('empty-lobby-watch')).toBeNull();
+      expect(document.getElementById('empty-lobby-chat')).toBeNull();
+      expect(document.getElementById('empty-lobby-skirmish')).toBeNull();
+      expect(document.getElementById('empty-lobby-direct')).toBeNull();
       app.state.online.liveChannels = [];
+      app.state.online.liveMatches = [];
 
-      // Localizes cleanly across de, zh-CN, th, vi
+      // Localizes cover alt cleanly across de, zh-CN, th, vi while keeping "VERA 20 000 Online" heading without "Join"
       app.setUiLang('de');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'Spezialagentin Tanya — VERA-Online-Cover'
+        'Spezialagentin Tanya — Titelbild für VERA 20 000 Online'
       );
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
       app.setUiLang('zh-CN');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        '谭雅特工 — VERA Online 封面插画'
+        '谭雅特工 — VERA 20 000 Online 封面插画'
       );
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
       app.setUiLang('th');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'สายลับพิเศษทันย่า — ภาพปก VERA Online'
+        'สายลับพิเศษทันย่า — ภาพปก VERA 20 000 Online'
       );
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
       app.setUiLang('vi');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'Đặc vụ Tanya — Ảnh bìa VERA Online'
+        'Đặc vụ Tanya — Ảnh bìa VERA 20 000 Online'
       );
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
       app.setUiLang('en');
 
-      // Once signed in (even with 0 open lobbies), the signed-out login cover disappears
+      // Once signed in with 0 real open lobbies, the signed-out login cover disappears and 1 standing VeraBOT lobby appears
       app.state.online.connected = true;
       app.renderAll();
       expect(document.getElementById('vera-online-login-screen')).toBeNull();
       expect(document.getElementById('online-login-cover-art')).toBeNull();
-      expect(document.getElementById('empty-lobby-create')).not.toBeNull();
-      expect(document.getElementById('empty-lobby-qm')).not.toBeNull();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).not.toBeNull();
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Join & Take Over');
+      expect(document.getElementById('cta-create-lobby')).not.toBeNull();
+      expect(document.getElementById('cta-spectate-lobby')).toBeNull();
     } finally {
       app.closeModal();
       app.setUiLang('en');
@@ -7658,7 +8232,1459 @@ describe('Frontend regression suite', () => {
       app.state.online.stats = null;
       app.state.online.maintenanceMessage = null;
       app.state.online.liveChannels = [];
+      app.state.online.liveMatches = [];
       mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('shows 1 standing VeraBOT open lobby when signed in with no games and lets a player join to take over as Host', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevLocalMaps = [...app.state.localMaps];
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = true;
+      app.state.online.nickname = 'Commander';
+      app.state.online.room.inRoom = false;
+      app.state.online.liveChannels = [];
+      app.state.online.liveMatches = [];
+      app.state.online.liveRunning = [];
+      app.state.localMaps = [
+        {
+          path: '/Games/RA2/heck.map',
+          filename: 'heck.map',
+          name: 'Heck Freeze Over',
+          maxPlayers: 8,
+          theater: 'SNOW',
+          sizeBytes: 123456,
+          modifiedEpochMs: 1700000000000,
+          source: 'retail-loose',
+        },
+      ];
+      app.setUiLang('en');
+      app.setTopSection('multiplayer', 'lobbies');
+
+      // 1. Standing VeraBOT lobby renders with BOT badge, Join & Take Over CTA, no Spectate button, and non-clickable VeraBOT roster entry
+      const botRow = document.querySelector<HTMLElement>('[data-lobby-row="__verabot-open-lobby__"]');
+      expect(botRow).not.toBeNull();
+      expect(botRow?.textContent).toContain('VeraBOT');
+      expect(botRow?.textContent).toContain('BOT');
+      expect(botRow?.textContent).toContain('Heck Freeze Over');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Join & Take Over');
+      expect(document.getElementById('cta-spectate-lobby')).toBeNull();
+      expect(document.querySelector('[data-lobby-player-card="VeraBOT"]')).toBeNull();
+
+      // Localizes cleanly across all 5 languages
+      app.setUiLang('zh-CN');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('加入并接管房主');
+      app.setUiLang('de');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Beitreten & Host übernehmen');
+      app.setUiLang('th');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('เข้าร่วมและรับช่วงโฮสต์');
+      app.setUiLang('vi');
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Vào phòng & Làm chủ');
+      app.setUiLang('en');
+
+      // 2. Arriving real room, watchable match, or running match removes the standing bot lobby automatically
+      app.state.online.liveChannels = [
+        {
+          id: 'real-ch-1',
+          name: "Alice's_game",
+          kind: 41,
+          users: 1,
+          max_users: 8,
+          flags: 0,
+          game_flags: 0,
+          ex_info: '',
+          tournament: 1,
+          ping: 24,
+          room_summary: { map: 'Bay of Pigs', teams: [1, 0], observers: 0, computers: 0, forming: false },
+        },
+      ];
+      app.renderAll();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+      expect(document.querySelector('[data-lobby-row="real-ch-1"]')).not.toBeNull();
+      app.state.online.liveChannels = [];
+
+      app.state.online.liveMatches = [
+        {
+          match_id: 'live-watch-1',
+          name: "Bob's_game",
+          map: 'Bay of Pigs',
+          players: 2,
+          names: ['Bob', 'Eve'],
+          watchers: 0,
+          max_watchers: 20,
+        },
+      ];
+      app.renderAll();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+      app.state.online.liveMatches = [];
+
+      app.state.online.liveRunning = [
+        {
+          match_id: 'live-run-1',
+          name: "Carl's_game",
+          map: 'Heck Freeze Over',
+          players: 2,
+          names: ['Carl', 'Dan'],
+        },
+      ];
+      app.renderAll();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+      app.state.online.liveRunning = [];
+      app.renderAll();
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).not.toBeNull();
+
+      // joinAsSpectator ignores the standing bot lobby
+      mocks.joinLobbyRoom.mockClear();
+      app.joinAsSpectator('__verabot-open-lobby__');
+      expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+
+      // 3a. Rejection during takeover rolls back room state, preserves Quick Match queue, and re-enables CTAs
+      app.state.online.qm.inQueue = true;
+      app.state.online.room.localMapPath = '/prev/saved.map';
+      app.state.activeRoom.mapId = 'bay';
+      app.state.activeRoom.ranked = false;
+      mocks.cancelQuickMatchQueue.mockClear();
+      mocks.createLobbyRoom.mockRejectedValueOnce(new Error('Rate limited'));
+      document.getElementById('cta-primary-lobby')!.click();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(false);
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.localMapPath).toBe('/prev/saved.map');
+      expect(app.state.activeRoom.mapId).toBe('bay');
+      expect(app.state.activeRoom.ranked).toBe(false);
+      expect(app.state.online.qm.inQueue).toBe(true);
+      expect(mocks.cancelQuickMatchQueue).not.toHaveBeenCalled();
+      expect((document.getElementById('cta-primary-lobby') as HTMLButtonElement).disabled).toBe(false);
+      expect((document.getElementById('cta-create-lobby') as HTMLButtonElement).disabled).toBe(false);
+
+      // 3b. Non-created error payload also rolls back cleanly and preserves Quick Match queue
+      mocks.createLobbyRoom.mockResolvedValueOnce({
+        cursor: 11,
+        events: [{ sequence: 11, kind: 'error', payload: { message: 'Room name already in use' } }],
+      } as any);
+      document.getElementById('cta-primary-lobby')!.click();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(false);
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.localMapPath).toBe('/prev/saved.map');
+      expect(app.state.activeRoom.mapId).toBe('bay');
+      expect(app.state.activeRoom.ranked).toBe(false);
+      expect(app.state.online.qm.inQueue).toBe(true);
+      expect(mocks.cancelQuickMatchQueue).not.toHaveBeenCalled();
+
+      // 3c. Empty events payload also rolls back cleanly
+      mocks.createLobbyRoom.mockResolvedValueOnce({ cursor: 12, events: [] } as any);
+      document.getElementById('cta-primary-lobby')!.click();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(false);
+      expect(app.state.online.room.localMapPath).toBe('/prev/saved.map');
+      expect(app.state.online.qm.inQueue).toBe(true);
+      app.state.online.qm.inQueue = false;
+      app.state.online.room.localMapPath = null;
+
+      // 3d. Disconnect + re-sign-in while takeover is pending invalidates stale settlement and unlocks CTA
+      let resolveStaleCreate!: (val: any) => void;
+      mocks.createLobbyRoom.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStaleCreate = resolve;
+          })
+      );
+      app.state.online.playerId = 'p-alpha';
+      app.state.online.nickname = 'Alpha';
+      document.getElementById('cta-primary-lobby')!.click();
+      expect(app.state.online.botTakeoverPending).toBe(true);
+      expect((document.getElementById('cta-create-lobby') as HTMLButtonElement).disabled).toBe(true);
+      app.openCreateRoomModal();
+      expect(document.getElementById('cr-form')).toBeNull();
+
+      app.applyLobbyStatus({
+        connected: false,
+        streamMode: 'offline',
+        lobbyUrl: 'https://lobby.vera20k.org',
+        playerId: null,
+        nickname: null,
+        account: false,
+        features: [],
+        motd: null,
+        error: null,
+      });
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.localMapPath).toBeNull();
+
+      // Re-sign in as Session B and start a fresh takeover before Session A settles
+      app.applyLobbyStatus({
+        connected: true,
+        streamMode: 'ws',
+        lobbyUrl: 'https://lobby.vera20k.org',
+        playerId: 'p-beta',
+        nickname: 'Beta',
+        account: false,
+        features: [],
+        motd: null,
+        error: null,
+      });
+      let resolveSessionB!: (val: any) => void;
+      mocks.createLobbyRoom.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSessionB = resolve;
+          })
+      );
+      document.getElementById('cta-primary-lobby')!.click();
+      expect(app.state.online.botTakeoverPending).toBe(true);
+
+      // Late resolution from Session A must NOT enter Alpha's room or clear Session B's pending flag
+      resolveStaleCreate({
+        cursor: 20,
+        events: [
+          {
+            sequence: 20,
+            kind: 'created',
+            payload: {
+              channel: { id: 'room-stale-alpha', name: "Alpha's_game", kind: 41, max_users: 30 },
+              members: [{ player_id: 'p-alpha', name: 'Alpha', flags: 1 }],
+            },
+          },
+        ],
+      });
+      await flushAsync();
+      expect(app.state.online.botTakeoverPending).toBe(true);
+      expect(app.state.online.room.inRoom).toBe(false);
+
+      // Cancel Session B cleanly via empty response before main happy-path check
+      resolveSessionB({ cursor: 21, events: [] });
+      await flushAsync();
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.inRoom).toBe(false);
+
+      // 4. Stale prior-room RA2 ruleset/edition/hostOptions/roomProbe are cleared on takeover before publishHostOptions
+      const prevBin = app.state.engine.veraBin;
+      const prevRa2 = app.state.engine.ra2Dir;
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/Games/RA2';
+      app.state.online.playerId = 'p-cmd';
+      app.state.online.nickname = 'Commander';
+      app.state.online.room.roomEdition = 'ra2';
+      app.state.online.room.officialRuleset = { version: 'ra2-1.006-v1', files: [{ name: 'rules.ini' }] };
+      app.state.online.room.hostOptions = {
+        launch: { mode: { id: 1, class: 'Battle', override_file: 'MPBattle.ini' }, selected_map_file: 'BayOPigs.mmx' },
+      };
+      app.state.online.room.roomProbe = { key: 'stale', result: null, error: 'stale' };
+      mocks.probeRoomMap.mockClear();
+      mocks.probeRoomMap.mockResolvedValueOnce({
+        version: '0.4.8:abc',
+        rulesDigest: 'a'.repeat(64),
+        sourceSha256: 'b'.repeat(64),
+        effectiveDigest: 'c'.repeat(64),
+        mapDigest: 'd'.repeat(64),
+        byteLength: 1000,
+        maxStartWaypoints: 8,
+        displayName: 'Heck Freeze Over',
+        mapFileName: 'heck.map',
+      });
+
+      // Clicking Join & Take Over creates a real live room as Host (and ignores duplicate clicks while pending)
+      let resolveCreate!: (val: any) => void;
+      mocks.createLobbyRoom.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveCreate = resolve;
+          })
+      );
+      mocks.createLobbyRoom.mockClear();
+      mocks.joinLobbyRoom.mockClear();
+
+      const cta = document.getElementById('cta-primary-lobby') as HTMLButtonElement;
+      cta.click();
+      expect(app.state.online.botTakeoverPending).toBe(true);
+      expect((document.getElementById('cta-primary-lobby') as HTMLButtonElement).disabled).toBe(true);
+      expect((document.getElementById('cta-create-lobby') as HTMLButtonElement).disabled).toBe(true);
+      // Duplicate trigger while pending must be ignored
+      document.querySelector<HTMLElement>('[data-lobby-row="__verabot-open-lobby__"]')!.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true })
+      );
+      expect(mocks.createLobbyRoom).toHaveBeenCalledTimes(1);
+      expect(mocks.createLobbyRoom).toHaveBeenCalledWith("Commander's_game", 30, '', true, 0);
+      expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+
+      resolveCreate({
+        cursor: 10,
+        events: [
+          {
+            sequence: 10,
+            kind: 'created',
+            payload: {
+              channel: { id: 'room-takeover-1', name: "Commander's_game", kind: 41, max_users: 30 },
+              members: [{ player_id: 'p-cmd', name: 'Commander', flags: 1 }],
+            },
+          },
+        ],
+      });
+      await flushAsync();
+
+      expect(app.state.online.botTakeoverPending).toBe(false);
+      expect(app.state.online.room.inRoom).toBe(true);
+      expect(app.state.online.room.isHost).toBe(true);
+      expect(app.state.online.room.channelName).toBe("Commander's_game");
+      expect(app.state.online.room.localMapPath).toBe('/Games/RA2/heck.map');
+      expect(app.state.online.room.roomEdition).toBe('yr');
+      expect(app.state.online.room.officialRuleset).toBeNull();
+      expect(app.state.online.room.roomProbe).toBeNull();
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/Games/RA2',
+        app.state.user.activeMod,
+        '/Games/RA2/heck.map',
+        1
+      );
+      expect(app.state.subTab).toBe('room');
+      expect(
+        app.state.online.room.roomChatLines.some((l) => l.text.includes("You took over VeraBOT's lobby"))
+      ).toBe(true);
+
+      // Once in-room, switching back to Open Lobbies does not show the standing bot lobby
+      app.setTopSection('multiplayer', 'lobbies');
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+
+      // 5. Leaving the room restores the standing bot lobby; empty localMaps falls back cleanly
+      mocks.leaveLobbyRoom.mockResolvedValueOnce({ cursor: 30, events: [] } as any);
+      app.leaveActiveRoom();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(false);
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).not.toBeNull();
+
+      app.state.localMaps = [];
+      app.renderAll();
+      const fallbackRow = document.querySelector<HTMLElement>('[data-lobby-row="__verabot-open-lobby__"]');
+      expect(fallbackRow).not.toBeNull();
+      expect(fallbackRow?.textContent).toContain('4v4');
+      mocks.createLobbyRoom.mockResolvedValueOnce({
+        cursor: 31,
+        events: [
+          {
+            sequence: 31,
+            kind: 'created',
+            payload: {
+              channel: { id: 'room-takeover-2', name: "Commander's_game", kind: 41, max_users: 30 },
+              members: [{ player_id: 'p-cmd', name: 'Commander', flags: 1 }],
+            },
+          },
+        ],
+      } as any);
+      document.getElementById('cta-primary-lobby')!.click();
+      await flushAsync();
+      expect(app.state.online.room.inRoom).toBe(true);
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(app.state.activeRoom.mapId).toBe('heck');
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+
+      // 6. Sign-in suppresses the standing bot lobby while initial snapshot is pending, then shows real games or bot lobby
+      mocks.signOutLobby.mockResolvedValueOnce(undefined);
+      await app.performSignOut();
+      let resolveSnap!: (val: any) => void;
+      mocks.signInLobby.mockResolvedValueOnce({
+        connected: true,
+        streamMode: 'ws',
+        lobbyUrl: 'https://lobby.vera20k.org',
+        playerId: 'p-snap',
+        nickname: 'SnapCmd',
+        account: false,
+        features: [],
+        motd: null,
+        error: null,
+      });
+      mocks.refreshLobbySnapshot.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSnap = resolve;
+          })
+      );
+      app.setTopSection('multiplayer', 'lobbies');
+      await app.performSignIn({ mode: 'guest', nickname: 'SnapCmd' });
+      expect(app.state.online.initialSnapshotPending).toBe(true);
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).toBeNull();
+      expect(document.getElementById('main-stage')?.textContent).toContain('Loading open lobbies…');
+      resolveSnap({ channels: [], matches: [], running: [] });
+      await flushAsync();
+      expect(app.state.online.initialSnapshotPending).toBe(false);
+      expect(document.querySelector('[data-lobby-row="__verabot-open-lobby__"]')).not.toBeNull();
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      app.state.online.connected = false;
+      app.state.online.playerId = null;
+      app.state.online.nickname = null;
+      app.state.online.initialSnapshotPending = false;
+      app.state.online.botTakeoverPending = false;
+      app.state.online.qm.inQueue = false;
+      app.state.online.liveChannels = [];
+      app.state.online.liveMatches = [];
+      app.state.online.liveRunning = [];
+      app.state.online.room.inRoom = false;
+      app.state.online.room.isHost = false;
+      app.state.online.room.channelId = '';
+      app.state.online.room.channelName = '';
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialRuleset = null;
+      app.state.online.room.hostOptions = null;
+      app.state.online.room.roomProbe = null;
+      app.state.online.room.roomEdition = 'yr';
+      app.state.activeRoom.joined = false;
+      app.state.localMaps = prevLocalMaps;
+      app.setUiLang('en');
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('wires the Orbital Credits Roll into empty Watch Live, Orbit View, Settings, and Command Palette', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevMatches = app.state.online.liveMatches;
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = true;
+      app.state.online.liveMatches = [];
+      app.setUiLang('en');
+      app.setTopSection('multiplayer', 'watch');
+
+      // 1. Empty Watch Live state renders the Orbital Credits Broadcast showcase & Replays shortcut
+      expect(document.getElementById('watch-credits-showcase')).not.toBeNull();
+      expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
+      expect(document.getElementById('watch-open-replays-btn')).not.toBeNull();
+      expect(document.getElementById('watch-header-credits-btn')).not.toBeNull();
+
+      document.getElementById('watch-open-credits-btn')!.click();
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      expect(document.body.classList.contains('credits-roll-active')).toBe(true);
+      expect(document.getElementById('credits-roll-overlay')?.textContent).toContain('hrusten');
+      expect(document.getElementById('credits-roll-overlay')?.textContent).toContain('Ares Contributors');
+      app.closeCreditsRoll();
+      expect(app.creditsRollController.isOpen()).toBe(false);
+
+      // Replays shortcut jumps cleanly to Replays
+      document.getElementById('watch-open-replays-btn')!.click();
+      expect(app.state.topSection).toBe('replays');
+      expect(app.state.subTab).toBe('replays');
+
+      // 2. Orbit View exposes #orbit-credits-btn with proper aria-hidden toggling and #orbit-show-ui-btn exit
+      const orbitActions = document.getElementById('orbit-view-actions')!;
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('true');
+      app.togglePlanetView();
+      expect(app.state.planetView).toBe(true);
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('false');
+      const orbitCreditsBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
+      expect(orbitCreditsBtn).not.toBeNull();
+      orbitCreditsBtn!.click();
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('true');
+
+      // Opening a modal (e.g. Command Palette) while credits are open closes credits cleanly first
+      app.openCommandPalette();
+      expect(app.creditsRollController.isOpen()).toBe(false);
+      app.closeModal();
+
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('false');
+      (document.getElementById('orbit-show-ui-btn') as HTMLButtonElement).click();
+      expect(app.state.planetView).toBe(false);
+      expect(orbitActions.getAttribute('aria-hidden')).toBe('true');
+
+      // 3. Settings -> Launcher tab exposes #ln-open-credits-btn
+      app.openAccountModal('launcher');
+      const settingsCreditsBtn = document.getElementById('ln-open-credits-btn') as HTMLButtonElement | null;
+      expect(settingsCreditsBtn).not.toBeNull();
+      settingsCreditsBtn!.click();
+      expect(document.getElementById('modal-root')?.classList.contains('hidden')).toBe(true);
+      expect(app.creditsRollController.isOpen()).toBe(true);
+
+      // syncMenuMusicState propagates music mute changes to open credits HUD
+      app.state.engine.menuMusicEnabled = false;
+      app.syncMenuMusicState();
+      expect(document.getElementById('credits-music-toggle')?.textContent).toContain('Play Score');
+      app.state.engine.menuMusicEnabled = true;
+      app.syncMenuMusicState();
+      app.closeCreditsRoll();
+
+      // 4. Command Palette includes the Orbital Credits Roll action
+      app.openCommandPalette();
+      const cmdBtns = [...document.querySelectorAll<HTMLButtonElement>('#cmd-list [data-cmd-pos]')];
+      const creditsCmd = cmdBtns.find((b) => b.textContent?.includes('Orbital Credits Roll'));
+      expect(creditsCmd).toBeTruthy();
+      creditsCmd!.click();
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      app.closeCreditsRoll();
+
+      // 5. Non-empty Watch Live still offers #watch-header-credits-btn
+      app.state.online.liveMatches = [
+        {
+          match_id: 'live-1',
+          name: 'Pro 1v1',
+          map_name: 'Heck Freeze Over',
+          players: ['Alpha', 'Beta'],
+          watchers: 2,
+          max_watchers: 16,
+          delay_seconds: 120,
+        } as any,
+      ];
+      app.setTopSection('multiplayer', 'watch');
+      expect(document.getElementById('watch-credits-showcase')).toBeNull();
+      const headerCreditsBtn = document.getElementById('watch-header-credits-btn') as HTMLButtonElement | null;
+      expect(headerCreditsBtn).not.toBeNull();
+      headerCreditsBtn!.click();
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      app.closeCreditsRoll();
+    } finally {
+      app.closeCreditsRoll();
+      app.closeModal();
+      if (app.state.planetView) app.togglePlanetView();
+      app.state.online.liveMatches = prevMatches;
+      app.state.online.connected = false;
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('excludes multi-player, single-player, generated, and mislabeled maps from Quick Match pairing and showcase, and clears stale localMapPath', async () => {
+    const prevMaps = app.state.localMaps;
+    const prevHd = app.state.hdPreviews;
+    const prevRoomMap = app.state.online.room.localMapPath;
+    const prevProbe = app.state.online.room.localMapProbe;
+    const prevProbeMode = app.state.online.room.localMapProbeModeId;
+    const prevInRoom = app.state.online.room.inRoom;
+    const prevIsHost = app.state.online.room.isHost;
+    const prevIsQm = app.state.online.room.isQuickMatch;
+    const prevPaired = app.state.online.qm.paired;
+    const prevConnected = app.state.online.connected;
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevSkirmishMap = app.state.skirmish.mapPath;
+    const prevCardPreviews = app.state.mapCardPreviews;
+    const prevTauri = mocks.isTauriRuntime.getMockImplementation();
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = true;
+      app.state.engine.veraBin = '/usr/local/bin/vera20k';
+      app.state.engine.ra2Dir = '/Games/RA2';
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.isQuickMatch = true;
+      app.state.online.room.localMapPath = '/maps/stale-custom.map';
+      app.state.skirmish.mapPath = '/maps/shitpostXL.map';
+      app.state.online.qm.paired = {
+        seed: 0,
+        host: { name: 'Halvor', country: 0, color: 2 },
+        guest: { name: 'Kironix', country: 1, color: 3 },
+      };
+      app.state.localMaps = [
+        {
+          name: '(Kecodon)(Evilneon)(rm0)(MCP) shitpostXL',
+          filename: '(Kecodon)(Evilneon)(rm0)(MCP)_shitpostXL.map',
+          path: '/maps/shitpostXL.map',
+          theater: 'Temperate',
+          maxPlayers: 5,
+          sizeBytes: 615_000,
+          modifiedEpochMs: 1,
+          source: 'vera-maps',
+          quickMatchEligible: false,
+        },
+        {
+          name: 'ZDepth Occlusion Fixture',
+          filename: 'zdepth.map',
+          path: '/ra2/zdepth.map',
+          theater: 'Temperate',
+          maxPlayers: 2,
+          sizeBytes: 12_000,
+          modifiedEpochMs: 1,
+          source: 'retail-loose',
+          quickMatchEligible: false,
+        },
+        {
+          name: 'Random 2P',
+          filename: 'gen2p.yrm',
+          path: '/gen/gen2p.yrm',
+          theater: 'Snow',
+          maxPlayers: 2,
+          sizeBytes: 50_000,
+          modifiedEpochMs: 1,
+          source: 'generated',
+          quickMatchEligible: false,
+        },
+        {
+          name: '[2] Ancient Dune',
+          filename: '2_Ancient_Dune.map',
+          path: '/maps/2_Ancient_Dune.map',
+          theater: 'Desert',
+          maxPlayers: 2,
+          sizeBytes: 98_000,
+          modifiedEpochMs: 1,
+          source: 'vera-maps',
+          quickMatchEligible: true,
+        },
+      ];
+
+      app.applyResolvedQuickMatchSetup();
+      expect(app.state.online.room.localMapPath).toBe('/maps/2_Ancient_Dune.map');
+
+      // When zero eligible local 2P maps exist, stale rm.localMapPath is cleared cleanly AND
+      // publishHostOptions(true) must NOT fall back to skirmish.mapPath, localMaps[0], or non-QM matches.
+      app.state.localMaps = [
+        ...app.state.localMaps.slice(0, 3),
+        {
+          name: '[4] Official Tournament Map B',
+          filename: '4_Official_Tournament_Map_B.map',
+          path: '/maps/4_tournament.map',
+          theater: 'Temperate',
+          maxPlayers: 4,
+          sizeBytes: 120_000,
+          modifiedEpochMs: 1,
+          source: 'vera-maps',
+          quickMatchEligible: false,
+        },
+      ];
+      mocks.probeRoomMap.mockClear();
+      app.applyResolvedQuickMatchSetup();
+      expect(app.state.online.room.localMapPath).toBeNull();
+      await app.publishHostOptions(true);
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(mocks.probeRoomMap).not.toHaveBeenCalled();
+
+      // Showcase live-eviction: when a mislabeled 2P candidate finishes async HD rendering with 5 spawn pins,
+      // qmShowcaseHdUnsub refreshes the showcase DOM and drops it from the rendered pool.
+      app.state.online.room.inRoom = false;
+      app.state.online.room.isQuickMatch = false;
+      app.state.hdPreviews = {};
+      app.state.mapCardPreviews = {};
+      app.state.hdPreviewFailed.clear();
+      app.state.qm.poolIndex = 0;
+      const mislabeledPath = '/maps/mislabeled_5p_as_2p.map';
+      app.state.localMaps = [
+        {
+          name: '(AAA) Mislabeled 5P',
+          filename: 'mislabeled_5p_as_2p.map',
+          path: mislabeledPath,
+          theater: 'Temperate',
+          maxPlayers: 2,
+          sizeBytes: 600_000,
+          modifiedEpochMs: 1,
+          source: 'vera-maps',
+          quickMatchEligible: true,
+        },
+        {
+          name: '[2] Ancient Dune',
+          filename: '2_Ancient_Dune.map',
+          path: '/maps/2_Ancient_Dune.map',
+          theater: 'Desert',
+          maxPlayers: 2,
+          sizeBytes: 98_000,
+          modifiedEpochMs: 1,
+          source: 'vera-maps',
+          quickMatchEligible: true,
+        },
+      ];
+      let resolveMislabeled!: (v: {
+        sha256: string;
+        dataUrl: string;
+        markers: { n: number; x: number; y: number }[];
+        cached: boolean;
+      }) => void;
+      mocks.renderMapPreview.mockImplementation(
+        (_bin?: string, _ra2?: string, mapPath?: string) => {
+          if (mapPath === mislabeledPath) {
+            return new Promise((resolve) => {
+              resolveMislabeled = resolve;
+            });
+          }
+          return Promise.resolve({
+            sha256: '2'.repeat(64),
+            dataUrl: 'data:image/png;base64,DUNE2P',
+            markers: [
+              { n: 1, x: 20, y: 30 },
+              { n: 2, x: 80, y: 70 },
+            ],
+            cached: true,
+          });
+        }
+      );
+
+      app.setTopSection('multiplayer', 'quickmatch');
+      expect(document.getElementById('qm-pool-showcase')?.textContent).toContain('(AAA) Mislabeled 5P');
+
+      resolveMislabeled({
+        sha256: '5'.repeat(64),
+        dataUrl: 'data:image/png;base64,FIVEP',
+        markers: [
+          { n: 1, x: 10, y: 30 },
+          { n: 2, x: 90, y: 60 },
+          { n: 3, x: 12, y: 45 },
+          { n: 4, x: 10, y: 70 },
+          { n: 5, x: 12, y: 60 },
+        ],
+        cached: false,
+      });
+      await flushAsync();
+
+      const updatedShowcaseText = document.getElementById('qm-pool-showcase')?.textContent ?? '';
+      expect(updatedShowcaseText).not.toContain('(AAA) Mislabeled 5P');
+      expect(updatedShowcaseText).toContain('[2] Ancient Dune');
+
+      // Evicting the last remaining local 2P candidate falls back cleanly to the featured 1v1 pool.
+      app.state.localMaps = [
+        {
+          name: '(BBB) Only Mislabeled',
+          filename: 'only_mislabeled.map',
+          path: '/maps/only_mislabeled.map',
+          theater: 'Temperate',
+          maxPlayers: 2,
+          sizeBytes: 300_000,
+          modifiedEpochMs: 1,
+          source: 'vera-maps',
+          quickMatchEligible: true,
+        },
+      ];
+      app.state.hdPreviews = {};
+      app.state.hdPreviewFailed.clear();
+      app.state.qm.poolIndex = 0;
+      let resolveOnly!: (v: {
+        sha256: string;
+        dataUrl: string;
+        markers: { n: number; x: number; y: number }[];
+        cached: boolean;
+      }) => void;
+      mocks.renderMapPreview.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveOnly = resolve;
+        })
+      );
+      app.setTopSection('multiplayer', 'quickmatch');
+      expect(document.getElementById('qm-pool-showcase')?.textContent).toContain('(BBB) Only Mislabeled');
+      resolveOnly({
+        sha256: '6'.repeat(64),
+        dataUrl: 'data:image/png;base64,SIXP',
+        markers: [
+          { n: 1, x: 10, y: 10 },
+          { n: 2, x: 20, y: 20 },
+          { n: 3, x: 30, y: 30 },
+          { n: 4, x: 40, y: 40 },
+        ],
+        cached: false,
+      });
+      await flushAsync();
+      const fallbackText = document.getElementById('qm-pool-showcase')?.textContent ?? '';
+      expect(fallbackText).not.toContain('(BBB) Only Mislabeled');
+      expect(fallbackText.length).toBeGreaterThan(0);
+    } finally {
+      mocks.renderMapPreview.mockReset();
+      if (prevTauri) mocks.isTauriRuntime.mockImplementation(prevTauri);
+      else mocks.isTauriRuntime.mockReturnValue(false);
+      app.state.online.connected = prevConnected;
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.skirmish.mapPath = prevSkirmishMap;
+      app.state.localMaps = prevMaps;
+      app.state.hdPreviews = prevHd;
+      app.state.mapCardPreviews = prevCardPreviews;
+      app.state.online.room.inRoom = prevInRoom;
+      app.state.online.room.localMapPath = prevRoomMap;
+      app.state.online.room.localMapProbe = prevProbe;
+      app.state.online.room.localMapProbeModeId = prevProbeMode;
+      app.state.online.room.isHost = prevIsHost;
+      app.state.online.room.isQuickMatch = prevIsQm;
+      app.state.online.qm.paired = prevPaired;
+    }
+  });
+
+  it('resolveRoomRandomPicksBeforeStart excludes banned countries and re-rolls banned seats before start', () => {
+    const prevSeats = app.state.activeRoom.seats;
+    const prevBans = { ...app.state.activeRoom.options.bans };
+    const prevInRoom = app.state.online.room.inRoom;
+    const prevEdition = app.state.online.room.roomEdition;
+    try {
+      app.state.online.room.inRoom = true;
+      app.state.online.room.roomEdition = 'yr';
+      app.state.activeRoom.options.bans = { yuri: true, france: true, spy: false, stolenTech: false };
+
+      for (let trial = 0; trial < 30; trial++) {
+        app.state.activeRoom.seats = [
+          { id: 'h1', name: 'Host', isHost: true, isMe: true, isAi: false, os: 20, badge: '', team: 0, country: 'Random', colorIdx: 0, start: 0, ready: true },
+          { id: 'h2', name: 'Guest1', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 1, country: 'Yuri', colorIdx: 1, start: 0, ready: true },
+          { id: 'h3', name: 'Guest2', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 1, country: 'France', colorIdx: 2, start: 0, ready: true },
+          { id: 'h4', name: 'Guest3', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: 0, country: 'America', colorIdx: 3, start: 0, ready: true },
+        ];
+        expect(app.resolveRoomRandomPicksBeforeStart()).toBe(true);
+        for (const s of app.state.activeRoom.seats) {
+          expect(s.country).not.toBe('Random');
+          expect(s.country).not.toBe('Yuri');
+          expect(s.country).not.toBe('France');
+        }
+        expect(app.state.activeRoom.seats[3].country).toBe('America');
+        const payload = app.buildHostOptionsPayload() as {
+          launch: { humans: { slot: { country_random: boolean } }[] };
+        };
+        expect(payload.launch.humans.every((h) => h.slot.country_random === false)).toBe(true);
+      }
+    } finally {
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.options.bans = prevBans;
+      app.state.online.room.inRoom = prevInRoom;
+      app.state.online.room.roomEdition = prevEdition;
+    }
+  });
+
+  it('syncGuestMapAndReady probes official retail MIX maps directly and preserves official flag on handover', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      mocks.downloadRoomMap.mockClear();
+      mocks.probeRoomMap.mockClear();
+      mocks.sendLobbyCommand.mockClear();
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = false;
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = null;
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.roomProbe = null;
+
+      const sha = 'a'.repeat(64);
+      const eff = 'b'.repeat(64);
+      const rulesDigest = 'c'.repeat(64);
+      const pinDigest = 'd'.repeat(64);
+      app.state.online.room.officialRuleset = {
+        version: 'yr-1.001-v1',
+        source_sha256: pinDigest,
+        byte_length: 100,
+        files: [{ name: 'rulesmd.ini', byte_length: 10, source_sha256: pinDigest }, null, null, null, null],
+      };
+      mocks.probeRoomMap.mockResolvedValueOnce({
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: '',
+        byteLength: 123456,
+        maxStartWaypoints: 8,
+        displayName: 'HECK.MAP',
+        mapFileName: 'HECK.MAP',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      });
+
+      const hostOptions = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'HECK.MAP',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: 'Heck Freezes Over',
+          player_capacity: 8,
+          official: true,
+          byte_length: 123456,
+          digest: 'orig-mix-digest-123',
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+
+      await app.syncGuestMapAndReady(7, hostOptions);
+
+      expect(mocks.downloadRoomMap).not.toHaveBeenCalled();
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/game/ra2',
+        app.state.user.activeMod,
+        'HECK.MAP',
+        1,
+        { official_ruleset: app.state.online.room.officialRuleset, options: hostOptions }
+      );
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(app.state.online.room.officialMapFileName).toBe('HECK.MAP');
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'map_status',
+        expect.objectContaining({
+          status: 1,
+          revision: 7,
+          map_digest: sha,
+          effective_map_digest: eff,
+          official_rules_version: 'yr-1.001-v1',
+          official_rules_digest: pinDigest,
+        })
+      );
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready',
+        expect.objectContaining({
+          ready: true,
+          revision: 7,
+          rules_digest: rulesDigest,
+          official_rules_version: 'yr-1.001-v1',
+          official_rules_digest: pinDigest,
+        })
+      );
+
+      // On host handover, buildHostOptionsPayload preserves official: true, digest, display_name, and HECK.MAP.
+      app.state.online.room.hostOptions = hostOptions;
+      app.state.online.room.isHost = true;
+      const republished = app.buildHostOptionsPayload() as {
+        launch: { selected_map_file: string };
+        map_metadata: { official: boolean; digest: string; display_name: string };
+      };
+      expect(republished.launch.selected_map_file).toBe('HECK.MAP');
+      expect(republished.map_metadata.official).toBe(true);
+      expect(republished.map_metadata.digest).toBe('orig-mix-digest-123');
+      expect(republished.map_metadata.display_name).toBe('Heck Freezes Over');
+    } finally {
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('preserves Classic RA2 room edition, mode override file, and Yuri exclusion across hydration and handover', () => {
+    expect(
+      detectRoomEdition({ version: 'ra2-1.006-v1', files: [{ name: 'rules.ini' }] }, null)
+    ).toBe('ra2');
+    expect(
+      detectRoomEdition({ version: 'yr-1.001-v1', files: [{ name: 'rulesmd.ini' }] }, null)
+    ).toBe('yr');
+    expect(detectRoomEdition(null, { override_file: 'MPBattle.ini' })).toBe('ra2');
+    expect(resolveOnlineGameModeForEdition(1, null, 'ra2').override_file).toBe('MPBattle.ini');
+    expect(resolveOnlineGameModeForEdition(2, null, 'ra2').allies_allowed).toBe(true);
+
+    const prevRoom = { ...app.state.online.room };
+    const prevSeats = app.state.activeRoom.seats;
+    const prevModeId = app.state.activeRoom.modeId;
+    const prevGameModeId = app.state.activeRoom.gameModeId;
+    try {
+      app.state.online.room.inRoom = true;
+      app.state.online.room.officialRuleset = {
+        version: 'ra2-1.006-v1',
+        files: [{ name: 'rules.ini' }],
+      };
+      app.hydrateActiveRoomFromHostOptions(3, {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattle.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'TN02T2.MAP',
+          humans: [
+            { name: 'Host', role: { Player: { group: 0 } }, slot: { country: 0, country_random: false, color_index: 0, color_random: false, start_position: 'Auto', team: 'None' } },
+            { name: 'Guest', role: { Player: { group: 0 } }, slot: { country: 9, country_random: false, color_index: 1, color_random: false, start_position: 'Auto', team: 'None' } },
+          ],
+          opponents: [],
+          options: { game_speed: 0, starting_credits: 10000 },
+        },
+        map_metadata: { display_name: 'Tour of Egypt', official: true },
+      });
+      expect(app.state.online.room.roomEdition).toBe('ra2');
+      // Re-rolls Yuri (index 9) out of Classic RA2 seats
+      expect(app.resolveRoomRandomPicksBeforeStart()).toBe(true);
+      expect(app.state.activeRoom.seats[1].country).not.toBe('Yuri');
+      const payload = app.buildHostOptionsPayload() as {
+        launch: { mode: { override_file: string } };
+      };
+      expect(payload.launch.mode.override_file).toBe('MPBattle.ini');
+    } finally {
+      Object.assign(app.state.online.room, prevRoom);
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.modeId = prevModeId;
+      app.state.activeRoom.gameModeId = prevGameModeId;
+    }
+  });
+
+  it('serializes, hydrates, and clears upgrade_crate_limit and extra_upgrade_crates cleanly', () => {
+    expect(normalizeUpgradeCrateLimit(0)).toBe(0);
+    expect(normalizeUpgradeCrateLimit(1)).toBe(0);
+    expect(normalizeUpgradeCrateLimit(2)).toBe(2);
+    expect(normalizeUpgradeCrateLimit(1024)).toBe(1024);
+    expect(normalizeUpgradeCrateLimit(1025)).toBe(0);
+    expect(normalizeUpgradeCrateLimit('16')).toBe(16);
+
+    const prevLimit = app.state.activeRoom.options.upgradeCrateLimit;
+    const prevExtra = app.state.activeRoom.options.extraUpgradeCrates;
+    const prevQm = app.state.online.room.isQuickMatch;
+    try {
+      app.state.online.room.isQuickMatch = false;
+      app.state.activeRoom.options.upgradeCrateLimit = 0;
+      app.state.activeRoom.options.extraUpgradeCrates = false;
+      let opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect('upgrade_crate_limit' in opts).toBe(false);
+      expect('extra_upgrade_crates' in opts).toBe(false);
+
+      app.state.activeRoom.options.upgradeCrateLimit = 16;
+      app.state.activeRoom.options.extraUpgradeCrates = true;
+      opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect(opts.upgrade_crate_limit).toBe(16);
+      expect(opts.extra_upgrade_crates).toBe(true);
+
+      // Quick Match omits both VERA crate switches
+      app.state.online.room.isQuickMatch = true;
+      opts = (
+        app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }
+      ).launch.options;
+      expect('upgrade_crate_limit' in opts).toBe(false);
+      expect('extra_upgrade_crates' in opts).toBe(false);
+
+      // Hydrating from incoming room options restores both values
+      app.state.online.room.isQuickMatch = false;
+      app.hydrateActiveRoomFromHostOptions(9, {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0, upgrade_crate_limit: 64, extra_upgrade_crates: true },
+        },
+        map_metadata: { display_name: 'Heck' },
+      });
+      expect(app.state.activeRoom.options.upgradeCrateLimit).toBe(64);
+      expect(app.state.activeRoom.options.extraUpgradeCrates).toBe(true);
+    } finally {
+      app.state.activeRoom.options.upgradeCrateLimit = prevLimit;
+      app.state.activeRoom.options.extraUpgradeCrates = prevExtra;
+      app.state.online.room.isQuickMatch = prevQm;
+    }
+  });
+
+  it('rejects untrusted remote official map paths, handles official->custom same-SHA switches, and syncs handover before async probe', async () => {
+    expect(isSafeBareLogicalMapName('XMP03T4.MAP')).toBe(true);
+    expect(isSafeBareLogicalMapName('BayOPigs.mmx')).toBe(true);
+    for (const bad of [
+      '',
+      ' ',
+      '../secret.map',
+      '/etc/passwd',
+      '\\\\attacker\\share\\evil.map',
+      'C:evil.map',
+      'spawnmap.ini',
+      'SPAWNMAP.INI',
+      'CON',
+      'NUL.map',
+      'COM1',
+      'LPT9.map',
+      'bad\x00.map',
+    ]) {
+      expect(isSafeBareLogicalMapName(bad)).toBe(false);
+    }
+
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = false;
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = null;
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.roomProbe = null;
+
+      const sha = 'a'.repeat(64);
+      const eff = 'b'.repeat(64);
+      const rulesDigest = 'c'.repeat(64);
+      const pinDigest = 'd'.repeat(64);
+      app.state.online.room.officialRuleset = {
+        version: 'yr-1.001-v1',
+        source_sha256: pinDigest,
+        byte_length: 100,
+        files: [{ name: 'rulesmd.ini', byte_length: 10, source_sha256: pinDigest }, null, null, null, null],
+      };
+
+      // 1. Untrusted remote UNC/path in selected_map_file or display_name must never be passed to probeRoomMap
+      mocks.probeRoomMap.mockClear();
+      mocks.downloadRoomMap.mockClear();
+      mocks.downloadRoomMap.mockRejectedValueOnce(new Error('not found'));
+      const evilOpts = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          selected_map_file: '\\\\attacker\\share\\evil.map',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: '/etc/passwd',
+          official: true,
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+      app.hydrateActiveRoomFromHostOptions(1, evilOpts);
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      await app.syncGuestMapAndReady(1, evilOpts);
+      expect(mocks.probeRoomMap).not.toHaveBeenCalled();
+      expect(mocks.downloadRoomMap).toHaveBeenCalledWith('/bin/vera20k', sha, 'custom.map');
+      mocks.downloadRoomMap.mockClear();
+
+      // 2. Synchronous hydration sets officialMapFileName before async syncGuestMapAndReady finishes (handover-safe)
+      const officialOpts = {
+        launch: {
+          mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+          selected_map_file: 'XMP03T4.MAP',
+          humans: [],
+          opponents: [],
+          options: { game_speed: 0 },
+        },
+        map_metadata: {
+          display_name: 'Official MIX',
+          official: true,
+          digest: 'mix-digest-42',
+          source_sha256: sha,
+          effective_digest: eff,
+        },
+      };
+      app.hydrateActiveRoomFromHostOptions(2, officialOpts);
+      expect(app.state.online.room.officialMapFileName).toBe('XMP03T4.MAP');
+      expect(app.state.online.room.localMapPath).toBeNull();
+
+      // Simulate completed official probe, then switching to official: false with the SAME SHA-256
+      app.state.online.room.localMapProbe = {
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: '',
+        byteLength: 1000,
+        maxStartWaypoints: 4,
+        displayName: 'XMP03T4.MAP',
+        mapFileName: 'XMP03T4.MAP',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      };
+      app.state.online.room.localMapProbeModeId = 1;
+
+      const customSameShaOpts = {
+        ...officialOpts,
+        map_metadata: { ...officialOpts.map_metadata, official: false },
+      };
+      mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/cache/same-sha.map', sha256: sha });
+      mocks.probeRoomMap.mockResolvedValue({
+        version: '0.4.8:abc',
+        rulesDigest,
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: 'custom-digest',
+        byteLength: 1000,
+        maxStartWaypoints: 4,
+        displayName: 'same-sha.map',
+        mapFileName: 'same-sha.map',
+        officialRulesVersion: 'yr-1.001-v1',
+        officialRulesDigest: pinDigest,
+      });
+      mocks.sendLobbyCommand.mockClear();
+
+      app.hydrateActiveRoomFromHostOptions(3, customSameShaOpts);
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      await app.syncGuestMapAndReady(3, customSameShaOpts);
+      expect(mocks.downloadRoomMap).toHaveBeenCalledTimes(1);
+      expect(app.state.online.room.localMapPath).toBe('/cache/same-sha.map');
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready',
+        expect.objectContaining({ ready: true, revision: 3, official_rules_version: 'yr-1.001-v1' })
+      );
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      mocks.downloadRoomMap.mockReset();
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('ensureHostMapProbed passes room pin for RA2 edition and publishHostOptions aborts on probe failure', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.roomEdition = 'ra2';
+      app.state.online.room.localMapPath = null;
+      app.state.online.room.officialMapFileName = 'BayOPigs.mmx';
+      app.state.online.room.localMapProbe = null;
+      app.state.online.room.localMapProbeModeId = null;
+      const pin = {
+        version: 'ra2-1.006-v1',
+        source_sha256: 'd'.repeat(64),
+        byte_length: 100,
+        files: [{ name: 'rules.ini', byte_length: 10, source_sha256: 'd'.repeat(64) }, null, null, null, null],
+      };
+      const prevOpts = {
+        launch: { mode: { id: 1, class: 'Battle', override_file: 'MPBattle.ini' }, selected_map_file: 'BayOPigs.mmx' },
+        map_metadata: { official: true, display_name: 'Bay of Pigs', digest: 'orig-dig' },
+      };
+      app.state.online.room.officialRuleset = pin;
+      app.state.online.room.hostOptions = prevOpts;
+
+      // Probe failure must stop publishHostOptions instead of sending source_sha256: 0000...
+      mocks.probeRoomMap.mockRejectedValueOnce(new Error('probe failed'));
+      mocks.sendLobbyCommand.mockClear();
+      await app.publishHostOptions(false);
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/game/ra2',
+        app.state.user.activeMod,
+        'BayOPigs.mmx',
+        expect.any(Number),
+        { official_ruleset: pin, options: prevOpts }
+      );
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('options', expect.anything());
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
+  it('filters Classic RA2 modes (no Team Game id 9), honors RA2 FFA allies_allowed, and clears residual bans in Quick Match', () => {
+    const ra2Modes = getAvailableOnlineModesForEdition(null, 'ra2');
+    expect(ra2Modes.some((m) => m.id === 9)).toBe(false);
+    expect(ra2Modes.some((m) => m.id === 3)).toBe(false);
+    expect(ra2Modes.find((m) => m.id === 2)?.allies_allowed).toBe(true);
+
+    const prevRoom = { ...app.state.online.room };
+    const prevOptions = structuredClone(app.state.activeRoom.options);
+    const prevSeats = app.state.activeRoom.seats;
+    const prevModeId = app.state.activeRoom.modeId;
+    const prevGameModeId = app.state.activeRoom.gameModeId;
+    const prevTeamsCount = app.state.activeRoom.teamsCount;
+    const prevPaired = app.state.online.qm.paired;
+    try {
+      // Classic RA2 Free For All preserves allies_allowed switches and explicit teams
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isQuickMatch = false;
+      app.state.online.room.officialRuleset = { version: 'ra2-1.006-v1', files: [{ name: 'rules.ini' }] };
+      app.hydrateActiveRoomFromHostOptions(4, {
+        launch: {
+          mode: { id: 2, class: 'FreeForAll', override_file: 'MPFreeForAll.ini', allies_allowed: true, must_ally: false },
+          selected_map_file: 'BayOPigs.mmx',
+          humans: [
+            { name: 'Host', role: { Player: { group: 0 } }, slot: { country: 0, country_random: false, color_index: 0, color_random: false, start_position: 'Auto', team: { Team: 0 } } },
+            { name: 'Guest', role: { Player: { group: 0 } }, slot: { country: 1, country_random: false, color_index: 1, color_random: false, start_position: 'Auto', team: { Team: 1 } } },
+          ],
+          opponents: [],
+          options: { game_speed: 0, ally_change_allowed: true, build_off_ally: true },
+        },
+        map_metadata: { display_name: 'Bay of Pigs', official: true },
+      });
+      expect(app.state.activeRoom.teamsCount).toBe(2);
+      const ra2FfaPayload = app.buildHostOptionsPayload() as {
+        launch: {
+          mode: { override_file: string; allies_allowed: boolean };
+          options: { ally_change_allowed: boolean; build_off_ally: boolean };
+        };
+      };
+      expect(ra2FfaPayload.launch.mode.override_file).toBe('MPFreeForAll.ini');
+      expect(ra2FfaPayload.launch.mode.allies_allowed).toBe(true);
+      expect(ra2FfaPayload.launch.options.ally_change_allowed).toBe(true);
+      expect(ra2FfaPayload.launch.options.build_off_ally).toBe(true);
+
+      // Quick Match clears residual custom-room bans/crates/edition and never sets country_random: true on Yuri/France
+      app.state.activeRoom.options.bans = { yuri: true, france: true, spy: true, stolenTech: true };
+      app.state.activeRoom.options.upgradeCrateLimit = 16;
+      app.state.activeRoom.options.extraUpgradeCrates = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.isQuickMatch = true;
+      app.state.online.qm.paired = {
+        seed: 99,
+        host: { name: 'Host', country: 9, color: 0 },
+        guest: { name: 'Guest', country: 2, color: 1 },
+      };
+      app.applyResolvedQuickMatchSetup();
+      expect(app.state.activeRoom.options.bans).toEqual({
+        yuri: false,
+        france: false,
+        spy: false,
+        stolenTech: false,
+      });
+      expect(app.state.activeRoom.options.upgradeCrateLimit).toBe(0);
+      expect(app.state.activeRoom.options.extraUpgradeCrates).toBe(false);
+      expect(app.state.online.room.roomEdition).toBe('yr');
+      expect(app.state.online.room.officialMapFileName).toBeNull();
+      const qmPayload = app.buildHostOptionsPayload() as {
+        launch: { humans: { slot: { country: number; country_random: boolean } }[] };
+      };
+      expect(qmPayload.launch.humans[0].slot.country).toBe(9);
+      expect(qmPayload.launch.humans[0].slot.country_random).toBe(false);
+      expect(qmPayload.launch.humans[1].slot.country).toBe(2);
+      expect(qmPayload.launch.humans[1].slot.country_random).toBe(false);
+    } finally {
+      Object.assign(app.state.online.room, prevRoom);
+      app.state.activeRoom.options = prevOptions;
+      app.state.activeRoom.seats = prevSeats;
+      app.state.activeRoom.modeId = prevModeId;
+      app.state.activeRoom.gameModeId = prevGameModeId;
+      app.state.activeRoom.teamsCount = prevTeamsCount;
+      app.state.online.qm.paired = prevPaired;
+    }
+  });
+
+  it('showcases 6 accomplishment medallions ahead of Service Record on Commander Profile', () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevAch = app.state.achievements.record;
+    const prevCampaignMedals = app.state.campaign.medals;
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = false;
+      app.state.achievements.record = {
+        version: 1,
+        skirmishWins: 2,
+        skirmishBrutalWins: 1,
+        skirmishOutnumberedWins: 0,
+        skirmishNoSwWins: 0,
+        fastWins: 0,
+        marathonWins: 0,
+        campaignWins: 1,
+        replaysWatched: 0,
+        rmgMapsGenerated: 0,
+        onlineMapsDownloaded: 0,
+        mapMastery: {
+          heck: {
+            key: 'heck',
+            displayName: 'Heck Freeze Over',
+            aliases: ['heck'],
+            wins: 2,
+            brutalWins: 1,
+            fastWins: 0,
+            bestWinSec: 420,
+            lastWonAt: 1700000001000,
+          },
+        },
+        unlockedAt: { first_blood: 1700000000000, brutal_slayer: 1700000001000 },
+        onlineUnlockedByAccount: {},
+        pinnedIds: ['first_blood'],
+      };
+      app.state.campaign.medals = { ALL01UMD: 2, SOV03UMD: 1 };
+      app.setUiLang('en');
+      app.setTopSection('multiplayer', 'profile');
+
+      const showcase = document.getElementById('prof-pinned-badges');
+      expect(showcase).not.toBeNull();
+      expect(showcase!.textContent).toContain('Accomplishments');
+      expect(document.getElementById('prof-kpi-campaign')?.textContent).toContain('2/14');
+      expect(document.getElementById('prof-kpi-badges')?.textContent).toContain('/24');
+      expect(document.getElementById('prof-kpi-skirmish')?.textContent).toContain('2');
+      expect(document.getElementById('prof-kpi-maps')?.textContent).toContain('1');
+
+      // Campaign progress card displays 14 Allied/Soviet mission pips (Brutal star on ALL01UMD) and offline activity shows Mastered Maps
+      const campaignCard = document.getElementById('prof-campaign-progress');
+      expect(campaignCard).not.toBeNull();
+      expect(campaignCard!.textContent).toContain('2 / 14');
+      expect(campaignCard!.querySelectorAll('[data-prof-open-campaign]').length).toBe(14);
+      expect(campaignCard!.querySelector('[data-prof-open-campaign="ALL01UMD"]')?.textContent).toBe('★');
+      const activityCard = document.getElementById('prof-recent-activity');
+      expect(activityCard?.textContent).toContain('Mastered Maps');
+      expect(activityCard?.textContent).toContain('Heck Freeze Over');
+
+      // Appears above Recent Activity in document order without any static Rank Insignia legend chart
+      expect(document.getElementById('prof-badge-inspector')).toBeNull();
+      expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(0);
+      const openLbBtn = document.getElementById('prof-open-lb-btn');
+      expect(openLbBtn).not.toBeNull();
+      expect(
+        Boolean(showcase!.compareDocumentPosition(openLbBtn!) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ).toBe(true);
+
+      // Clicking a non-local Mastered Map Play button from Profile switches topSection to 'library' (not stuck on 'multiplayer')
+      const prevLocalMaps = app.state.localMaps;
+      const prevLibSearch = app.state.librarySearch;
+      app.state.localMaps = [];
+      document.querySelector<HTMLButtonElement>('[data-prof-play-map="heck"]')!.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('maps');
+      expect(app.state.librarySearch).toBe('Heck Freeze Over');
+
+      // Clicking a local Mastered Map Play button from Profile opens Skirmish with that map selected
+      app.state.localMaps = [
+        { path: '/maps/heck.yrm', filename: 'heck.yrm', name: 'Heck Freeze Over', maxPlayers: 8, width: 120, height: 120, description: '', gameModes: ['Battle'] } as any,
+      ];
+      app.setTopSection('multiplayer', 'profile');
+      document.querySelector<HTMLButtonElement>('[data-prof-play-map="heck"]')!.click();
+      expect(app.state.topSection).toBe('skirmish');
+      expect(app.state.skirmish.mapPath).toBe('/maps/heck.yrm');
+      app.state.localMaps = prevLocalMaps;
+      app.state.librarySearch = prevLibSearch;
+
+      // Clicking a specific Soviet mission pip jumps straight to that Soviet mission in Campaign
+      app.setTopSection('multiplayer', 'profile');
+      document.querySelector<HTMLButtonElement>('[data-prof-open-campaign="SOV03UMD"]')!.click();
+      expect(app.state.topSection).toBe('campaign');
+      expect(app.state.subTab).toBe('campaign');
+      expect(app.state.campaign.selectedScenario.toUpperCase()).toContain('SOV03UMD');
+
+      // Hero KPI shortcuts navigate cleanly
+      app.setTopSection('multiplayer', 'profile');
+      document.getElementById('prof-kpi-maps')!.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('maps');
+      app.setTopSection('multiplayer', 'profile');
+      document.getElementById('prof-kpi-skirmish')!.click();
+      expect(app.state.topSection).toBe('skirmish');
+      app.setTopSection('multiplayer', 'profile');
+
+      // 6 visual medallion tiles rendered; pinned badge comes first and resets stale Collection filters on click
+      const tiles = document.querySelectorAll<HTMLButtonElement>('#prof-pinned-badges [data-prof-open-badge]');
+      expect(tiles.length).toBe(6);
+      expect(tiles[0].dataset.profOpenBadge).toBe('first_blood');
+      expect(tiles[0].textContent).toContain('★');
+      expect(tiles[0].querySelector('svg')).not.toBeNull();
+
+      app.state.achievements.category = 'multiplayer';
+      app.state.achievements.statusFilter = 'unlocked';
+      const lockedTile = [...tiles].find((t) => t.classList.contains('locked'))!;
+      expect(lockedTile).toBeTruthy();
+      lockedTile.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('badges');
+      expect(app.state.achievements.category).toBe('all');
+      expect(app.state.achievements.statusFilter).toBe('all');
+      expect(app.state.achievements.selectedId).toBe(lockedTile.dataset.profOpenBadge);
+      expect(
+        document.querySelector(`#ach-grid-scroll [data-ach-select="${lockedTile.dataset.profOpenBadge}"]`)
+      ).not.toBeNull();
+
+      // Clicking "All Badges ->" from Profile also clears stale category/status filters
+      app.state.achievements.category = 'campaign';
+      app.state.achievements.statusFilter = 'locked';
+      app.setTopSection('multiplayer', 'profile');
+      document.getElementById('prof-open-badges-btn')!.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('badges');
+      expect(app.state.achievements.category).toBe('all');
+      expect(app.state.achievements.statusFilter).toBe('all');
+    } finally {
+      app.state.achievements.category = 'all';
+      app.state.achievements.statusFilter = 'all';
+      app.state.achievements.record = prevAch;
+      app.state.campaign.medals = prevCampaignMedals;
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+      app.setTopSection('multiplayer', 'profile');
     }
   });
 });

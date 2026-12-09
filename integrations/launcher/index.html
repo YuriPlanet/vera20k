@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -33,7 +33,7 @@
 
           <button id="audio-cues-btn" class="h-9 w-9 xl:h-10 xl:w-10 rounded-[2px] btn-steel flex items-center justify-center cursor-pointer transition" title="Lobby Audio Cues: On" aria-label="Toggle Lobby Audio Cues"></button>
 
-          <button id="lang-toggle-btn" class="lang-flag-btn relative h-9 w-[3.375rem] xl:h-10 xl:w-[3.75rem] p-0 rounded-[2px] btn-steel overflow-hidden cursor-pointer inline-flex items-center justify-center shrink-0" title="Language (EN / DE / 中文 / ไทย / VI)" aria-label="Language: EN" aria-haspopup="menu" aria-expanded="false">EN</button>
+          <button id="lang-toggle-btn" class="lang-flag-btn relative h-9 w-[3.375rem] xl:h-10 xl:w-[3.75rem] p-0 rounded-[2px] btn-steel overflow-hidden cursor-pointer inline-flex items-center justify-center shrink-0" title="Language (中文 / EN / DE / ไทย / VI)" aria-label="Language: 中文" aria-haspopup="menu" aria-expanded="false">中文</button>
 
           <button id="update-badge-btn" class="hidden items-center gap-1.5 h-9 xl:h-10 px-2.5 xl:px-3 rounded-[2px] border border-[#f59e0b]/60 bg-[#3a2508]/80 hover:border-[#fbbf24] text-[0.8125rem] font-mono text-[#fcd34d] whitespace-nowrap shrink-0 cursor-pointer transition"></button>
 
@@ -66,6 +66,12 @@
 
       <!-- MAIN SUSPENDED FLOATING STAGE -->
       <main id="main-stage" class="flex-1 min-h-0 flex flex-col justify-start lg:justify-center overflow-y-auto lg:overflow-hidden px-4 sm:px-6 lg:px-10 xl:px-12 pt-3 pb-14 max-w-[1680px] w-full mx-auto"></main>
+    </div>
+
+    <!-- Orbit View Floating Controls (only visible while admiring spinning Earth) -->
+    <div id="orbit-view-actions" aria-hidden="true" class="floating-glass rounded-[4px] px-2 py-1.5 flex items-center gap-2 border border-[#52a0f2]/40">
+      <button id="orbit-credits-btn" type="button" class="btn-amber h-8 px-3.5 rounded-[3px] text-xs font-bold uppercase cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"></button>
+      <button id="orbit-show-ui-btn" type="button" class="btn-steel h-8 px-3 rounded-[3px] text-xs font-semibold uppercase cursor-pointer whitespace-nowrap"></button>
     </div>
 
     <!-- PERSISTENT BOTTOM SOCIAL & CHAT BAR -->

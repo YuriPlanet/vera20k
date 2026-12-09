@@ -227,6 +227,209 @@ export const RETAIL_ONLINE_MODES: readonly OnlineGameModeDef[] = [
   },
 ] as const;
 
+export const RA2_ONLINE_MODES: readonly OnlineGameModeDef[] = [
+  {
+    id: 1,
+    label: 'Battle',
+    labelZh: '标准对战',
+    labelDe: 'Schlacht',
+    class: 'Battle',
+    allies_allowed: true,
+    must_ally: false,
+    override_file: 'MPBattle.ini',
+    map_filter: 'standard',
+    random_maps_allowed: true,
+    ui_name_key: 'GUI:Battle',
+    tooltip_key: 'STT:ModeBattle',
+    allowsAi: true,
+  },
+  {
+    id: 2,
+    label: 'Free For All',
+    labelZh: '自由混战',
+    labelDe: 'Jeder gegen jeden',
+    class: 'FreeForAll',
+    allies_allowed: true,
+    must_ally: false,
+    override_file: 'MPFreeForAll.ini',
+    map_filter: 'standard',
+    random_maps_allowed: true,
+    ui_name_key: 'GUI:FreeForAll',
+    tooltip_key: 'STT:ModeFreeForAll',
+    allowsAi: true,
+  },
+  {
+    id: 4,
+    label: 'Unholy Alliance',
+    labelZh: '邪恶联盟',
+    labelDe: 'Unheilige Allianz',
+    class: 'Unholy',
+    allies_allowed: true,
+    must_ally: false,
+    override_file: 'MPUnholy.ini',
+    map_filter: 'standard',
+    random_maps_allowed: false,
+    ui_name_key: 'GUI:UnholyAlliance',
+    tooltip_key: 'STT:ModeUnholyAlliance',
+    allowsAi: false,
+  },
+  {
+    id: 5,
+    label: 'Megawealth',
+    labelZh: '巨富模式',
+    labelDe: 'Megareichtum',
+    class: 'ManBattle',
+    allies_allowed: true,
+    must_ally: false,
+    override_file: 'MPMW.ini',
+    map_filter: 'megawealth',
+    random_maps_allowed: false,
+    ui_name_key: 'GUI:Megawealth',
+    tooltip_key: 'STT:ModeMegawealth',
+    allowsAi: false,
+  },
+  {
+    id: 6,
+    label: 'Duel',
+    labelZh: '决斗模式',
+    labelDe: 'Duell',
+    class: 'ManBattle',
+    allies_allowed: true,
+    must_ally: false,
+    override_file: 'MPDuel.ini',
+    map_filter: 'duel',
+    random_maps_allowed: false,
+    ui_name_key: 'GUI:Duel',
+    tooltip_key: 'STT:ModeDuel',
+    allowsAi: false,
+  },
+  {
+    id: 7,
+    label: 'Meat Grinder',
+    labelZh: '绞肉机',
+    labelDe: 'Fleischwolf',
+    class: 'ManBattle',
+    allies_allowed: true,
+    must_ally: false,
+    override_file: 'MPMeat.ini',
+    map_filter: 'meatgrind',
+    random_maps_allowed: false,
+    ui_name_key: 'GUI:MeatGrind',
+    tooltip_key: 'STT:ModeMeatGrind',
+    allowsAi: false,
+  },
+  {
+    id: 8,
+    label: 'Naval War',
+    labelZh: '海战模式',
+    labelDe: 'Seekrieg',
+    class: 'ManBattle',
+    allies_allowed: true,
+    must_ally: false,
+    override_file: 'MPNaval.ini',
+    map_filter: 'navalwar',
+    random_maps_allowed: false,
+    ui_name_key: 'GUI:NavalWar',
+    tooltip_key: 'STT:ModeNavalWar',
+    allowsAi: false,
+  },
+  {
+    id: 3,
+    label: 'Cooperative',
+    labelZh: '合作任务',
+    labelDe: 'Koop',
+    class: 'Cooperative',
+    allies_allowed: false,
+    must_ally: false,
+    override_file: 'MPCoop.ini',
+    map_filter: 'cooperative',
+    random_maps_allowed: false,
+    ui_name_key: 'GUI:Cooperative',
+    tooltip_key: 'STT:ModeCooperative',
+    allowsAi: false,
+  },
+] as const;
+
+export const UPGRADE_CRATE_LIMIT_VALUES = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024] as const;
+
+export function normalizeUpgradeCrateLimit(raw: unknown): number {
+  const n = Number(raw ?? 0);
+  return Number.isInteger(n) && n >= 2 && n <= 1024 ? n : 0;
+}
+
+const WINDOWS_RESERVED_DEVICE_RE = /^(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$)/i;
+
+/**
+ * Validates that a remote room `selected_map_file` is a safe bare retail map filename
+ * (no directory separators, drive letters, UNC paths, control chars, `spawnmap.ini`,
+ * or Windows reserved device names) before passing it to `probe_room_map`.
+ */
+export function isSafeBareLogicalMapName(name: string): boolean {
+  if (!name || name !== name.trim()) return false;
+  if (name === '.' || name === '..') return false;
+  if (/[/\\:\u0000-\u001f\u007f]/.test(name)) return false;
+  if (name.toLowerCase() === 'spawnmap.ini') return false;
+  if (WINDOWS_RESERVED_DEVICE_RE.test(name)) return false;
+  return true;
+}
+
+export function getAvailableOnlineModesForEdition(
+  probe: ProbeResult | null,
+  edition: 'yr' | 'ra2' = 'yr'
+): OnlineGameModeDef[] {
+  if (edition === 'ra2') {
+    return RA2_ONLINE_MODES.filter((m) => m.class !== 'Cooperative');
+  }
+  return getAvailableOnlineModes(probe);
+}
+
+export function detectRoomEdition(
+  officialRuleset: Record<string, unknown> | null | undefined,
+  launchMode?: Record<string, unknown> | null
+): 'yr' | 'ra2' {
+  if (officialRuleset && typeof officialRuleset === 'object') {
+    const files = Array.isArray(officialRuleset.files) ? officialRuleset.files : [];
+    const firstName =
+      files[0] && typeof files[0] === 'object'
+        ? String((files[0] as Record<string, unknown>).name || '').toLowerCase()
+        : '';
+    if (firstName === 'rules.ini') return 'ra2';
+    if (firstName === 'rulesmd.ini') return 'yr';
+    const ver = String(officialRuleset.version || '').toLowerCase();
+    if (ver.startsWith('ra2-')) return 'ra2';
+    if (ver.startsWith('yr-')) return 'yr';
+  }
+  const overrideFile = String(launchMode?.override_file || '').toLowerCase();
+  if (overrideFile && RA2_ONLINE_MODES.some((m) => m.override_file.toLowerCase() === overrideFile)) {
+    return 'ra2';
+  }
+  return 'yr';
+}
+
+export function resolveOnlineGameModeForEdition(
+  modeIdOrLabel: number | string,
+  probe: ProbeResult | null,
+  edition: 'yr' | 'ra2' = 'yr'
+): OnlineGameModeDef {
+  if (edition !== 'ra2') {
+    return resolveOnlineGameMode(modeIdOrLabel, probe);
+  }
+  if (typeof modeIdOrLabel === 'number') {
+    const byId = RA2_ONLINE_MODES.find((m) => m.id === modeIdOrLabel);
+    if (byId) return byId;
+  } else {
+    const low = modeIdOrLabel.trim().toLowerCase();
+    if (low === 'ffa' || low === 'free for all' || low === 'freeforall') {
+      return RA2_ONLINE_MODES[1];
+    }
+    const byName = RA2_ONLINE_MODES.find(
+      (m) => m.label.toLowerCase() === low || m.class.toLowerCase() === low
+    );
+    if (byName) return byName;
+  }
+  return RA2_ONLINE_MODES[0];
+}
+
 /**
  * Returns the selectable online room modes supported by both Protocol v4 and `-SPAWN`
  * network launches (`cncnet_spawn.rs` admits stock modes; Cooperative requires authored

@@ -171,6 +171,7 @@ fn the_retry_excludes_the_edges_the_flood_could_not_cross() {
         goal_zone: map.zone(0, (14, 1)),
         movement_zone: MovementZone::Normal,
         threat_coefficient: NativeF64Bits::POSITIVE_ZERO,
+        threat_memo: None,
     };
     let mut corridor = precheck
         .run(&ZonePrecheckExclusions::default(), &foot, (1, 1))
@@ -244,6 +245,7 @@ fn a_split_zone_on_a_one_zone_route_runs_the_plain_search() {
         goal_zone: map.zone(0, (6, 1)),
         movement_zone: MovementZone::Normal,
         threat_coefficient: NativeF64Bits::POSITIVE_ZERO,
+        threat_memo: None,
     };
     let mut corridor = precheck
         .run(&ZonePrecheckExclusions::default(), &foot, (1, 1))

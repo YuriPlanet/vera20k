@@ -1870,9 +1870,16 @@ pub(crate) fn member_team_is_moving_outside_playfield(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     member: u64,
 ) -> bool {
-    teams.member_team.get(&member).is_some_and(|&team| {
-        team_is_moving_outside_playfield(playfield_bounds, session, teams, terrain, team)
-    })
+    teams
+        .member_action3_waypoint(member)
+        .and_then(|index| session.waypoint_cell(index))
+        .is_some_and(|(x, y)| {
+            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(x), i32::from(y)),
+                playfield_bounds,
+                terrain,
+            )
+        })
 }
 
 impl Simulation {

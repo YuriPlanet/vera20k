@@ -943,6 +943,18 @@ pub enum LifecycleOutput {
     BuildingPlacementSucceeded {
         owner: InternedId,
     },
+    /// HouseClass::Place_Object 0x004FB0E0 returns before either placement
+    /// tail when its factory holds no completed product (or no active
+    /// Construction Yard exists): the success clear 0x004FB328..0x004FB35A and
+    /// the failed-Unlimbo restore 0x004FB395..0x004FB4A0 both stay out. Only
+    /// non-sentinel building PLACE commands emit this fact. The local input
+    /// owner drops only a matching saved pending foundation so its red cells
+    /// leave the terrain without clearing an unrelated cursor.
+    BuildingPlacementRefused {
+        owner: InternedId,
+        category: crate::sim::production::ProductionCategory,
+        cell: (u16, u16),
+    },
     /// HouseAbandon4FAB83/4FAB9F clears the local current cursor. The app's
     /// strip owner derives this effect from the admitted House begin/end
     /// facts, preserving its link-dependent order around product expiry.
