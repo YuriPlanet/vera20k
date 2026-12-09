@@ -1242,7 +1242,7 @@ pub fn selected_weapon_fire_error(
 /// type's armor (the test SelectWeapon itself makes, `0x006F36E3`,
 /// `0x006F3716`), and CanFireAt's InRange (`0x006F77B0`). Range is asked
 /// apart so that a transient answer (Rearm and the like) cannot hide it.
-pub(crate) fn engage_check(
+pub fn engage_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -1295,15 +1295,26 @@ pub(crate) fn engage_check(
         weapon,
         false,
     );
-    let armor = entities
-        .get(target)
-        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-        .map(|object| object.armor_id());
-    let no_damage = armor.is_some_and(|armor| {
-        let warhead = weapon_at_index(entities, interner, rules, id, weapon)
-            .and_then(|weapon| rules.weapon_warhead(weapon));
-        combat_weapon::verses_is_zero(warhead, armor)
+    let warhead_at_target = || {
+        weapon_at_index(entities, interner, rules, id, weapon)
+            .and_then(|weapon| rules.weapon_warhead(weapon))
+    };
+    let armor = entities.get(target).map(|entity| {
+        warhead_at_target().map_or_else(
+            || {
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .map_or(crate::rules::armor::ArmorId::NONE, |object| {
+                        object.armor_id()
+                    })
+            },
+            |warhead| {
+                crate::sim::shield::warhead_armor_for_target(interner, rules, entity, warhead)
+            },
+        )
     });
+    let no_damage =
+        armor.is_some_and(|armor| combat_weapon::verses_is_zero(warhead_at_target(), armor));
     (
         error,
         no_damage,
@@ -1334,7 +1345,7 @@ pub(crate) fn engage_check(
 /// `target` (its TarCom), for the slot SelectWeapon (vt+0x2E4) picks:
 /// CanFireAt's InRange (`0x006F77B0`), and whether GetFireError with
 /// range (vt+0x3C0) answers Ok.
-pub(crate) fn target_check(
+pub fn target_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,

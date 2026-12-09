@@ -6,7 +6,7 @@
 //! `0x00719CBC`).
 
 use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
-use crate::headless_scenario::HeadlessScenario;
+use crate::headless_scenario::{HeadlessScenario, attach_snapshot_drivers};
 use crate::rules::retail_ini_fixture::retail_scenario_assets;
 use crate::sim::command::Command;
 use crate::sim::movement::teleport_movement::TeleportPhase;
@@ -79,6 +79,14 @@ fn crate_overlays(runtime: &SimRuntime) -> Vec<((u16, u16), u8, u8)> {
 #[test]
 #[ignore = "slow; requires retail assets"]
 fn a_loaded_retail_skirmish_keeps_crates_options_and_the_warp_in_timer() {
+    // Two save loads and a match whose VERA AI thinks, unoptimized: the
+    // game's stack, not libtest's.
+    crate::test_fixture::on_game_stack(
+        loaded_retail_skirmish_keeps_crates_options_and_the_warp_in_timer,
+    );
+}
+
+fn loaded_retail_skirmish_keeps_crates_options_and_the_warp_in_timer() {
     let Some(scene) = load_battle() else {
         return;
     };
@@ -156,8 +164,10 @@ fn a_loaded_retail_skirmish_keeps_crates_options_and_the_warp_in_timer() {
     let bytes = GameSnapshot::save_validated(sim, map_hash, rules_hash, "player", 0);
     // From the main menu too: the cold process holds no game of its own.
     let cold_main = crate::sim::rng::MainRng::new(0x5A7E);
-    let (cold, _) = GameSnapshot::load_validated(&bytes, map_hash, rules_hash, MAP)
-        .unwrap()
+    let mut cold_snapshot =
+        GameSnapshot::load_validated(&bytes, map_hash, rules_hash, MAP).unwrap();
+    attach_snapshot_drivers(&mut cold_snapshot);
+    let (cold, _) = cold_snapshot
         .restore_player_world(
             SnapshotProcessState::Cold(&cold_main),
             &rules,
@@ -178,7 +188,8 @@ fn a_loaded_retail_skirmish_keeps_crates_options_and_the_warp_in_timer() {
         cold.entities().get(cleg).unwrap().teleport_state(),
         Some(&teleport)
     );
-    let snapshot = GameSnapshot::load_validated(&bytes, map_hash, rules_hash, MAP).unwrap();
+    let mut snapshot = GameSnapshot::load_validated(&bytes, map_hash, rules_hash, MAP).unwrap();
+    attach_snapshot_drivers(&mut snapshot);
     let (restored, _) = snapshot
         .restore_player_world(
             SnapshotProcessState::Live(sim),

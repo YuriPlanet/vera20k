@@ -35,7 +35,7 @@ impl Health {
     /// completed repair (an engineer's, the repair step's or the depot's), a
     /// spawn reload and a slave heal store the type's Strength; map
     /// admission, conversion and crew survival store their computed value.
-    pub(crate) fn set(&mut self, value: i32) {
+    pub fn set(&mut self, value: i32) {
         self.current = value;
     }
 

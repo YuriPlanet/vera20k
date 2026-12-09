@@ -425,7 +425,7 @@ impl SightFacts {
     }
 
     /// The raw signed type Sight value in cells.
-    pub(crate) const fn range(self) -> i32 {
+    pub const fn range(self) -> i32 {
         self.range
     }
 

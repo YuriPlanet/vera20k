@@ -1216,7 +1216,7 @@ pub fn dev_set_scenario_global(
 impl Simulation {
     /// Shared Scenario SetGlobal689670/SetLocal689910 mutation, including
     /// Tag timer resets. Trigger and Team scripts use this same owner.
-    pub(crate) fn set_trigger_variable(
+    pub fn set_trigger_variable(
         session: &ScenarioSession,
         scenario_rng: &mut SimRng,
         trigger_runtime: &mut TriggerRuntime,
@@ -1256,7 +1256,7 @@ impl Simulation {
             // Wasm module `VariablePoll` timers reset as Tag timers do
             // (RFC 0001 appendix 4.4); variable IDs 0..99 locals, 100..149
             // globals.
-            if trigger_runtime.module_listens(vera20k_wasm_ext::triggers::EVENT_VARIABLE_POLL) {
+            if trigger_runtime.module_listens(vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL) {
                 let id = if global { 100 + index } else { index };
                 trigger_runtime
                     .module

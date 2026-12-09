@@ -32,6 +32,7 @@ use crate::map::theater;
 use crate::map::tile_variant_selector::TileVariantSelectorCache;
 use crate::map::waypoints;
 use crate::rules::rule_policy::BootstrapRuleProfile;
+use crate::sim::drivers::SimDrivers;
 use crate::sim::intern::InternedId;
 use crate::sim::scenario_bootstrap::{
     AuthoredCampaignStart, FreshScenarioPrefix, FreshScenarioPrefixError, MatchLaunchDescriptor,
@@ -41,6 +42,7 @@ use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioGameMode, Tiberiu
 use crate::sim::world::Simulation;
 pub use crate::skirmish_launch::battle_session;
 use crate::skirmish_launch::{LaunchCountry, SkirmishLaunchSession};
+use vera20k_sim_ext::SimExtModulesExt;
 
 /// A loaded scenario plus the per-tick inputs `advance_tick` needs.
 pub struct HeadlessScenario {
@@ -695,6 +697,32 @@ fn load_with_assets(
     )
 }
 
+/// The drivers of the crates above `vera20k-sim` that run a match: VERA AI's
+/// commanders (`vera20k-sim-commander`) and the simulation modules
+/// (`vera20k-sim-ext`). This is the lowest crate that links both, and
+/// `vera20k_core` re-exports it. Every match gets them: the headless
+/// runner's scenarios in its one loader, the client's in `SimHost::install`,
+/// and a staged player save in `StagedPlayerSave::load`, which takes them so
+/// the restore can re-create the save's modules. A world with a VERA AI
+/// commander and no driver stops a debug build.
+pub fn sim_drivers() -> SimDrivers {
+    SimDrivers {
+        commander: Some(vera20k_sim_commander::driver()),
+        ext: Some(vera20k_sim_ext::driver()),
+    }
+}
+
+/// Plugs [`sim_drivers`] into `sim`.
+pub fn attach_sim_drivers(sim: &mut Simulation) {
+    sim.attach_drivers(sim_drivers());
+}
+
+/// Plugs [`sim_drivers`] into a save about to be restored: the restore
+/// re-creates its modules, and the restored world keeps the drivers.
+pub fn attach_snapshot_drivers(snapshot: &mut crate::sim::snapshot::GameSnapshot) {
+    snapshot.attach_drivers(sim_drivers());
+}
+
 /// Fresh map construction. A replay supplies the ore flags admitted before
 /// its first frame. Tests can supply the selected mod's rules.wasm bytes.
 #[allow(clippy::too_many_arguments)]
@@ -1148,6 +1176,7 @@ fn load_with_inputs(
             .install_timing(0, std::num::NonZeroU8::MIN, sources);
     }
     sim.publish_scenario_started();
+    attach_sim_drivers(&mut sim);
     Ok(HeadlessScenario {
         runtime: crate::sim::runtime::SimRuntime {
             simulation: sim,
@@ -1499,6 +1528,7 @@ mod retail_construction_tests {
             0,
         );
         let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
+        attach_sim_drivers(&mut loaded);
         loaded.restore_after_snapshot_load().unwrap();
         loaded.rebuild_caches_after_load(
             sim.resolved_terrain().unwrap().clone(),

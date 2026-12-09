@@ -528,7 +528,8 @@ impl TeleportRuntime {
 impl crate::sim::game_entity::GameEntity {
     /// The Chronosphere warp, on the active Teleport or one a Drive suspended:
     /// it holds the owner's `+0x271` and `+0x27C` whichever locomotor is active.
-    pub(crate) fn chrono_warp(&self) -> Option<&ChronoWarp> {
+    #[doc(hidden)]
+    pub fn chrono_warp(&self) -> Option<&ChronoWarp> {
         self.locomotor.as_ref()?.warp_teleport()?.chrono()
     }
 

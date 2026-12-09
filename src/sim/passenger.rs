@@ -79,7 +79,7 @@ pub use departure::{DepartureRoute, depart_cargo_head, exit_cell_position};
 #[cfg(any(test, feature = "test-support"))]
 pub use departure::{depart_cargo_head_at_for_test, reveal_unloaded_passenger};
 
-use vera20k_wasm_ext::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
+use vera20k_wasm_ext_abi::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -831,7 +831,7 @@ impl PassengerRole {
     /// aircraft unloads (`0x004151E0`, KickOutUnit `0x00415B10`) keeps it
     /// until that aircraft dies, through any garrison or cargo he enters (no
     /// retail `[AircraftTypes]` entry has `Passengers=`).
-    pub(crate) fn transporter(&self) -> Option<u64> {
+    pub fn transporter(&self) -> Option<u64> {
         self.transporter
     }
 
@@ -904,7 +904,8 @@ impl PassengerRole {
 
     /// Attach without touching Transporter: a `CargoClass::AddPassenger`
     /// caller or a garrison ([`Self::transporter`]).
-    pub(crate) fn set_inside_transport(&mut self, transport_id: u64, open_topped: bool) {
+    #[doc(hidden)]
+    pub fn set_inside_transport(&mut self, transport_id: u64, open_topped: bool) {
         self.set_carrier_link(CarrierLink {
             transport_id,
             open_topped,
@@ -1089,7 +1090,7 @@ impl Simulation {
 /// of a `CanBeOccupied=` building, and a spy's Capture click leaves a building
 /// it may enter to the entry rows. The entry click and cursor ask the full
 /// passenger rows instead ([`crate::sim::world::Simulation::entry_click_action`]).
-pub(crate) fn can_enter_transport(
+pub fn can_enter_transport(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &crate::sim::entity_store::EntityStore,
@@ -1324,7 +1325,7 @@ fn assaulter_admitted(
 /// [`can_dock_occupier_garrison`] by id, as `CanBeOccupiedBy`'s callers that
 /// pass `this` when it is infantry and NULL otherwise (which it refuses):
 /// `FootClass::EnterBattleBunker` and `InfantryClass::PerCellProcess`.
-pub(crate) fn building_can_be_occupied_by(
+pub fn building_can_be_occupied_by(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
@@ -2256,7 +2257,7 @@ fn is_at_or_below_red_hp(current: i32, strength: i32, condition_red: f64) -> boo
 }
 
 /// Map buildings that pass between the civilian house and their first occupant's house.
-pub(crate) fn uses_civilian_garrison_ownership(
+pub fn uses_civilian_garrison_ownership(
     levels: &crate::sim::world::TypeTechLevels,
     building: &GameEntity,
     object: &ObjectType,

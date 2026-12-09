@@ -82,11 +82,11 @@
 //! - `DeployAllowed` and `Deployed` do not cover Ares' convert-on-deploy
 //!   arms beyond the simple deployer's.
 
-use vera20k_wasm_ext::decide::{
+use vera20k_wasm_ext_abi::decide::{
     EVENT_CRUSH_ALLOWED, EVENT_DEPLOY_ALLOWED, EVENT_DESTINATION_SET, EVENT_FIRE_ALLOWED,
     EVENT_HARVEST_CELL, EVENT_RETALIATE,
 };
-use vera20k_wasm_ext::triggers::{
+use vera20k_wasm_ext_abi::triggers::{
     EVENT_CLOAKED, EVENT_DECLOAKED, EVENT_DEPLOYED, EVENT_PROMOTED, EVENT_TARGET_CHANGED,
 };
 

@@ -26,6 +26,7 @@ use crate::sim::scenario_bootstrap::{
     FreshScenarioPrefix, ScenarioBootstrapRng, StockOfflinePrefixProjection,
     apply_pre_fill_scenario_prefix_launch_session, initialize_skirmish_launch_houses,
 };
+use vera20k_core::sim_ext::SimExtModulesExt;
 
 #[cfg(test)]
 use crate::app::presentation::lighting::derive_lighting_view;

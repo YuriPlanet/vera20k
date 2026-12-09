@@ -3,6 +3,7 @@
 //! `BuildTimeMultiplier` modifier, a `ProductionAllowed` grant and the
 //! viewpoint's `ProductionQueued`.
 
+use super::SimExtModulesExt;
 use super::tests::{gi_duel, prop};
 use super::{ModuleSource, house_ref, type_ref};
 use crate::sim::intern::InternedId;

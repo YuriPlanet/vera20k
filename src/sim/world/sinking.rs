@@ -61,6 +61,15 @@ impl SinkingState {
         self.active
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn active_for_test() -> Self {
+        Self {
+            active: true,
+            sound_edge_seen: true,
+            ice: false,
+        }
+    }
+
     /// Whether [`Simulation::sinking_edge_sounds`] has an unobserved transition
     /// to emit or latch this frame.
     pub(crate) const fn sound_edge_pending(self) -> bool {

@@ -129,7 +129,7 @@ impl TechnoAmmo {
     /// 5.3, 7.1; VERA's own, no native body): the count, clamped to
     /// `0..=maximum` (the type's `Ammo=`). False, writing nothing, for a type
     /// without a positive `Ammo=`.
-    pub(crate) fn set_clamped(&mut self, count: i64, maximum: i32) -> bool {
+    pub fn set_clamped(&mut self, count: i64, maximum: i32) -> bool {
         if maximum <= 0 {
             return false;
         }

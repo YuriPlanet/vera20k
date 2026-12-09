@@ -2,6 +2,7 @@
 //! determinism, a runaway module, and host-call cost.
 
 use super::{ACTION_ADD_MONEY, ModuleSource, house_ref};
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::ext_modules::module_var_holder;
 use crate::sim::world::encode_megamission_record;
@@ -211,7 +212,9 @@ fn check_typescript_module_restore(half: u32, whole_game: bool) {
         }
         let halfway = live.sim().ext_modules().memory_bytes()[0];
         let mut resumed = scenario_with_computer().expect("second load");
-        let snapshot = crate::sim::snapshot::GameSnapshot::load(&save(&live)).expect("save loads");
+        let mut snapshot =
+            crate::sim::snapshot::GameSnapshot::load(&save(&live)).expect("save loads");
+        crate::headless_scenario::attach_snapshot_drivers(&mut snapshot);
         let (restored, _) = snapshot
             .restore_player_world(
                 crate::sim::world::SnapshotProcessState::Live(live.sim()),
@@ -842,7 +845,7 @@ fn muster_var(scene: &HeadlessScenario, index: usize, name: &str) -> i64 {
     let sim = scene.sim();
     let var = sim
         .ext_modules
-        .vars_for_test()
+        .vars()
         .lookup(ModuleSource::Mod, name)
         .unwrap_or_else(|| panic!("Muster Field declares {name}"));
     let holder = module_var_holder(
@@ -853,7 +856,7 @@ fn muster_var(scene: &HeadlessScenario, index: usize, name: &str) -> i64 {
         var,
     )
     .expect("a house variable");
-    sim.ext_modules.vars_for_test().read(var, holder).0
+    sim.ext_modules.vars().read(var, holder).0
 }
 
 /// Sends the interface's two-byte message as its button does: through the
@@ -1080,6 +1083,7 @@ fn a_saved_match_resumes_its_modules_exactly() {
         0,
     );
     let mut loaded = GameSnapshot::load(&bytes).expect("save loads").sim;
+    crate::headless_scenario::attach_sim_drivers(&mut loaded);
     loaded
         .restore_after_snapshot_load()
         .expect("modules restore");
@@ -1161,6 +1165,7 @@ pub(super) fn saved_and_loaded(live: &HeadlessScenario) -> HeadlessScenario {
         0,
     );
     let mut loaded = GameSnapshot::load(&bytes).expect("save loads").sim;
+    crate::headless_scenario::attach_sim_drivers(&mut loaded);
     loaded
         .restore_after_snapshot_load()
         .expect("modules restore");
@@ -1442,7 +1447,13 @@ fn declared_variables_keep_their_scopes_defaults_and_saves() {
         scene.tick();
     }
     assert!(scene.sim().entities().get(unit).is_none());
-    assert!(scene.sim().ext_modules.vars_for_test().object_values_is_empty_for_test());
+    assert!(
+        scene
+            .sim()
+            .ext_modules
+            .vars()
+            .object_values_is_empty_for_test()
+    );
 
     // An object variable read with global scope stops the module that does it.
     let wrong = wat::parse_str(

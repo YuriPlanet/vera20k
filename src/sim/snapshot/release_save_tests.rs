@@ -9,6 +9,7 @@ use crate::map::tile_variant_selector::TileVariantSelectorCache;
 use crate::rules::asset_binding::{bind_rules_art_metadata, bind_rules_asset_closure};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::process_owner::NativeRulesProcessOwner;
+use crate::sim::drivers::SimDrivers;
 use crate::sim::rng::MainRng;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::scenario_session::ScenarioGameMode;
@@ -89,6 +90,7 @@ released_saves! {
     main_5c39b4800: "main-5c39b4800", 0xB868_EF26, Skirmish;
     main_sidebar_collapse: "main-sidebar-collapse", 0xE0D6_64DC, Skirmish;
     bot_seats_05756bb86: "bot-seats-05756bb86", 0xDFF2_CD6E, Skirmish;
+    phobos_shields_c6e403ccd: "phobos-shields-c6e403ccd", 0xDCC4_2271, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -193,7 +195,7 @@ fn prepare(
     let bytes = repository.read(path).unwrap();
     assets
         .prepare_saved_load(|assets| {
-            StagedPlayerSave::load(&bytes)?.prepare_world(
+            StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
                 None,
                 main,
                 owner,
@@ -326,7 +328,7 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
             )
             .unwrap();
             assets.prepare_saved_load(|assets| {
-                StagedPlayerSave::load(&bytes)?.prepare_world(
+                StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
                     None,
                     &MainRng::new(1),
                     &owner,

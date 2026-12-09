@@ -1773,10 +1773,10 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
             &mut sim.ext_modules,
             sim.session.binary_frame(),
             "Russians",
-            vera20k_wasm_ext::DOMAIN_ABILITIES as u8,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
             &rules,
         ),
-        vera20k_wasm_ext::Status::Ok
+        vera20k_wasm_ext_abi::Status::Ok
     );
     let mut view_wasm = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
     view_wasm.frame = 900;

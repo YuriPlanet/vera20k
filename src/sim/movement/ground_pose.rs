@@ -140,7 +140,8 @@ impl Position {
     /// [`position_world_xy`]; its native cell word comes from that full XY.
     /// Beyond that range the sub-cell overflows (a debug panic, a wrap in
     /// release), where native keeps any `i32`; no mover on a map reaches it.
-    pub(crate) fn put_world_xy(&mut self, xy: [i32; 2]) {
+    #[doc(hidden)]
+    pub fn put_world_xy(&mut self, xy: [i32; 2]) {
         let [x, y] = xy;
         let cell_x = crate::util::lepton::lepton_to_cell(x).clamp(0, i32::from(u16::MAX));
         let cell_y = crate::util::lepton::lepton_to_cell(y).clamp(0, i32::from(u16::MAX));

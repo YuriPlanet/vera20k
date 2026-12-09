@@ -8,6 +8,7 @@
 use vera20k_wasm_ext::decide::{EVENT_HARVEST_CELL, EVENT_IDLE_MISSION, EVENT_MISSION_STEP};
 
 use super::ModuleSource;
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
 #[cfg(test)]
 use crate::sim::ext_modules::claims::claim_for_test;
@@ -517,6 +518,7 @@ fn a_mod_can_take_and_release_a_brutal_vera_house() {
             vera20k_wasm_ext::Status::Ok
         );
     };
+    crate::headless_scenario::attach_sim_drivers(&mut sim);
     claim(
         &mut sim,
         vera20k_wasm_ext::DOMAIN_FORCES | vera20k_wasm_ext::DOMAIN_PRODUCTION,

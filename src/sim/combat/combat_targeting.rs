@@ -507,7 +507,11 @@ pub(crate) fn should_retaliate(
         .is_none_or(|warhead| {
             // Ares 3.0 hook100543E0 replaces only this original threshold
             // with the independently retained Retaliate flag.
-            warhead.interaction(source_type.armor_id()).can_retaliate()
+            warhead
+                .interaction(crate::sim::shield::warhead_armor_for_target(
+                    interner, rules, source, warhead,
+                ))
+                .can_retaliate()
         })
 }
 

@@ -1435,7 +1435,7 @@ impl TeamScriptVm {
     }
 
     /// `entity_id`'s team (`FootClass+0x5D4`).
-    pub(crate) fn team_of(&self, entity_id: u64) -> Option<u64> {
+    pub fn team_of(&self, entity_id: u64) -> Option<u64> {
         self.member_team.get(&entity_id).copied()
     }
 

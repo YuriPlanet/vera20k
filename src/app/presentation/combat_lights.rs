@@ -198,6 +198,16 @@ pub(crate) fn materialize_combat_lights(
                     flags: 0,
                 })
             }
+            CombatLightRequest::ShieldHitFlash {
+                coord,
+                base_size,
+                flags,
+            } => (detail_level != 0).then_some(CombatLight {
+                coord,
+                base_size,
+                stage: 0,
+                flags,
+            }),
             CombatLightRequest::Impact {
                 damage,
                 warhead_ref,

@@ -9,6 +9,7 @@ use vera20k_wasm_ext::{NAME_TECHNO_TYPE, refuse_reason};
 
 use super::event_tests::{Ev, def};
 use super::tests::{scenario_with_computer, spawn_for_computer};
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use super::{ModuleSource, cell_ref, house_ref, type_ref};
 use crate::headless_scenario::HeadlessScenario;
 

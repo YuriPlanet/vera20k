@@ -480,7 +480,12 @@ fn threat_score(
         let verses = ScoreX87::load_f64(
             selected
                 .warhead
-                .interaction(scorer_type.armor_id())
+                .interaction(crate::sim::shield::warhead_armor_for_target(
+                    interner,
+                    rules,
+                    scorer,
+                    &selected.warhead,
+                ))
                 .multiplier(),
         );
         let mut term = ScoreX87::mul(coeff_b, verses);
@@ -508,7 +513,12 @@ fn threat_score(
         let verses = ScoreX87::load_f64(
             selected
                 .warhead
-                .interaction(candidate_type.armor_id())
+                .interaction(crate::sim::shield::warhead_armor_for_target(
+                    interner,
+                    rules,
+                    candidate,
+                    &selected.warhead,
+                ))
                 .multiplier(),
         );
         score = spill_threat_double(ScoreX87::add(ScoreX87::mul(coeff_a, verses), score));
@@ -2417,7 +2427,12 @@ fn phobos_greatest_threat(
                     .as_deref()
                     .and_then(|id| ctx.rules.warhead(id))
             {
-                let armor = candidate_obj.armor_id();
+                let armor = crate::sim::shield::warhead_armor_for_target(
+                    ctx.interner,
+                    ctx.rules,
+                    candidate,
+                    warhead,
+                );
                 if super::combat_weapon::verses_is_zero(Some(warhead), armor) {
                     continue;
                 }
@@ -3836,7 +3851,15 @@ fn evaluate_candidate(
     if let Some(selected) = selected
         // Ares10054270 replaces only the native numeric floor; a missing
         // selected weapon still skips this gate as in the original caller.
-        && !selected.warhead.interaction(candidate_obj.armor_id()).can_passively_acquire()
+        && !selected
+            .warhead
+            .interaction(crate::sim::shield::warhead_armor_for_target(
+                ctx.interner,
+                ctx.rules,
+                candidate,
+                &selected.warhead,
+            ))
+            .can_passively_acquire()
     {
         return None;
     }

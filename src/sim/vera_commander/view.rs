@@ -10,111 +10,18 @@
 //!
 //! [`BrainTuning::memory_frames`]: crate::rules::vera_ai::BrainTuning
 
-use std::collections::BTreeMap;
-
-use serde::{Deserialize, Serialize};
-
 use super::model::{Force, Kind, Profile, Profiles, distance_sq};
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 
-/// Cells per side of an exploration block.
-pub(crate) const BLOCK: u16 = 8;
+pub(crate) use crate::sim::commander_state::{BLOCK, Memory, Remembered};
 
-/// One enemy object the commander remembers.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Remembered {
-    pub owner: InternedId,
-    pub type_id: InternedId,
-    pub cell: (u16, u16),
-    pub hp: i32,
-    /// The last frame it was seen.
-    pub seen: u32,
-    pub building: bool,
-    /// A unit whose last cell the house has seen since without it: still
-    /// counted, but where it is now is not known.
-    #[serde(default)]
-    pub lost: bool,
-    /// Who fired out of it when last seen, by type: a building occupied
-    /// (`RateGarrisons=`).
-    #[serde(default)]
-    pub cargo: Vec<InternedId>,
-}
-
-/// What the commander remembers of the match.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Memory {
-    /// Enemy objects by id.
-    pub objects: BTreeMap<u64, Remembered>,
-    /// The exploration blocks it has seen, one bit each, row by row.
-    pub explored: Vec<u64>,
-    /// Blocks per row of [`Self::explored`].
-    pub explored_width: u16,
-    /// The start places one of its objects has had in sight.
-    #[serde(default)]
-    pub seen_starts: Vec<(u16, u16)>,
-    /// What the enemy objects it saw destroyed cost.
-    #[serde(default)]
-    pub destroyed: i64,
-    /// What the enemy units (not buildings) it saw destroyed cost.
-    #[serde(default)]
-    pub destroyed_units: i64,
-    /// The last frame one of its objects had each exploration block in
-    /// sight, row by row as [`Self::explored`]; 0: never. Looking again does
-    /// not clear it.
-    #[serde(default)]
-    pub seen_at: Vec<u32>,
-}
-
-impl Remembered {
-    /// Whether it is a building infantry fired out of when last seen.
-    pub(crate) fn garrisoned(&self, profile: &Profile) -> bool {
-        profile.occupy_fire && !self.cargo.is_empty()
-    }
-}
-
-impl Memory {
-    fn block_index(&self, cell: (u16, u16)) -> Option<usize> {
-        let (bx, by) = (cell.0 / BLOCK, cell.1 / BLOCK);
-        (bx < self.explored_width && by < self.explored_width)
-            .then(|| usize::from(by) * usize::from(self.explored_width) + usize::from(bx))
-    }
-
-    /// Whether one of its objects has had start place `cell` in sight.
-    pub(crate) fn start_seen(&self, cell: (u16, u16)) -> bool {
-        self.seen_starts.contains(&cell)
-    }
-
-    pub(crate) fn is_explored(&self, cell: (u16, u16)) -> bool {
-        self.block_index(cell).is_some_and(|index| {
-            self.explored
-                .get(index / 64)
-                .is_some_and(|word| word & (1 << (index % 64)) != 0)
-        })
-    }
-
-    fn mark_explored(&mut self, cell: (u16, u16), frame: u32) {
-        if let Some(index) = self.block_index(cell) {
-            if self.explored.len() <= index / 64 {
-                self.explored.resize(index / 64 + 1, 0);
-            }
-            self.explored[index / 64] |= 1 << (index % 64);
-            if self.seen_at.len() <= index {
-                self.seen_at.resize(index + 1, 0);
-            }
-            self.seen_at[index] = frame.max(1);
-        }
-    }
-
-    /// The last frame one of its objects had `cell`'s block in sight; 0:
-    /// never.
-    pub(crate) fn seen_frame(&self, cell: (u16, u16)) -> u32 {
-        self.block_index(cell)
-            .and_then(|index| self.seen_at.get(index).copied())
-            .unwrap_or(0)
-    }
+/// Whether `object` is a building infantry fired out of when last seen.
+#[inline]
+pub(crate) fn is_garrisoned(object: &Remembered, profile: &Profile) -> bool {
+    profile.occupy_fire && !object.cargo.is_empty()
 }
 
 /// `Doing` of infantry undeploying (`Infantry522510`'s Undeploy31).
@@ -879,7 +786,7 @@ impl View {
                 Kind::Defense => defenses.add(object.type_id, profile, object.hp),
                 kind if kind.fights() => units.add(object.type_id, profile, object.hp),
                 // A building infantry fires out of defends.
-                _ if object.garrisoned(profile) => {
+                _ if is_garrisoned(object, profile) => {
                     defenses.add_loaded(profiles, object.type_id, object.hp, &object.cargo);
                 }
                 _ => {}
@@ -983,7 +890,7 @@ impl<'a> Relations<'a> {
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::*;
 

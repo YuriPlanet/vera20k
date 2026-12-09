@@ -1595,11 +1595,11 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 483;
+const KNOT_COUNT: usize = 465;
 /// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
 /// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
 /// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
-const COLD_KNOT_COUNT: usize = 150;
+const COLD_KNOT_COUNT: usize = 130;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2297,7 +2297,20 @@ impl OwnerSet {
 fn object_pass_functions_take_the_owners_they_use() {
     // Functions that hand the world whole to code the scan cannot follow,
     // each with why that code needs the world.
-    const WHOLE: &[(&str, &str)] = &[];
+    const MODULE_HOST: &str = "the attached `vera20k-sim-ext` driver runs the module's handler, \
+                               whose `vera:sim` host imports may read and write any owner of the \
+                               world (docs/en/wasm-modules)";
+    const WHOLE: &[(&str, &str)] = &[
+        (
+            "sim/ext_state/mod.rs:Simulation::apply_module_offer",
+            MODULE_HOST,
+        ),
+        ("sim/ext_state/mod.rs:Simulation::decide", MODULE_HOST),
+        (
+            "sim/ext_state/mod.rs:Simulation::raise_module_event",
+            MODULE_HOST,
+        ),
+    ];
     // Functions that hand the world to code the scan cannot follow, where that
     // code and theirs read more than MAX_PASS_OWNERS owners between them: the
     // re-entrant core's reason, so they and their callers count in KNOT_COUNT.
@@ -3271,7 +3284,19 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     const ANIM_OBJECT: &str = "AnimObject's fields are private to the `sim::anim_class` module, \
                                whose parts are separate files: `pub(super)` reaches only that \
                                module, so the handout opens nothing outside it";
+    const DRIVER_STORE: &str = "a type-erased slot handing a driver crate above vera20k-sim back \
+                                the store it plugged in: only that crate can name `T`";
+    const COMMANDER_MEMORY: &str = "VERA AI's memory: its type sits in vera20k-sim for the \
+                                    house's save and state hash, while vera20k-sim-commander, \
+                                    above it, thinks with it";
     const PINNED_HANDOUTS: &[(&str, &str, &str)] = &[
+        (
+            "sim/commander_bridge.rs",
+            "get_or_insert_with",
+            DRIVER_STORE,
+        ),
+        ("sim/ext_state/mod.rs", "get_or_insert_with", DRIVER_STORE),
+        ("sim/house_state.rs", "vera_commander_mut", COMMANDER_MEMORY),
         ("map/resolved_terrain/terrain_cells.rs", "get_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "iter_mut", TERRAIN),
         (

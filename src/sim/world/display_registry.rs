@@ -504,7 +504,7 @@ impl Simulation {
     }
 }
 
-pub(crate) fn entity_display_layer(
+pub fn entity_display_layer(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,

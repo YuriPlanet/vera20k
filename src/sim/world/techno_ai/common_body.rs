@@ -2402,7 +2402,7 @@ fn screen_visual_character_for(
 /// covers cloaking, sensors, `Invisible=` and the tunnel ripple.
 ///
 /// [`FogState::shows_objects_to`]: crate::sim::vision::FogState::shows_objects_to
-pub(crate) fn object_seen_by(
+pub fn object_seen_by(
     interner: &StringInterner,
     session: &ScenarioSession,
     fog: &FogState,
@@ -2431,7 +2431,7 @@ pub(crate) fn object_seen_by(
 
 /// The viewer can see the object itself once its cell is in sight. A computer
 /// house tracks sight from its own units and has no client shroud plane.
-pub(crate) fn object_visible_on_known_cell(
+pub fn object_visible_on_known_cell(
     interner: &StringInterner,
     session: &ScenarioSession,
     fog: &FogState,

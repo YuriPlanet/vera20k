@@ -2,6 +2,7 @@
 //! is off the map, the transport and a soldier standing beside it are on
 //! it, and an `OnMap=1` clause leaves the passenger out of a `find`.
 
+use super::SimExtModulesExt;
 use super::tests::{gi_duel, install, mem_i32, prop, query_wat};
 use super::{ModuleSource, house_ref};
 use crate::sim::passenger::{BoardingArm, board_passenger};
