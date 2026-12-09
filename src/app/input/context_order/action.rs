@@ -244,7 +244,9 @@ fn object_target_is_legal(
 /// points at another house's object, or for a loaner (`+0x3D4`) the player
 /// owns (`+0x41A`); otherwise Select for an object the player may select
 /// (vt+0x138) that is neither selected (`+0x83`) nor warped out (vt+0x1D4),
-/// and 0 for any other.
+/// and 0 for any other. In RA2 mode the identity test also admits an allied
+/// BuildingClass target, letting a player send a unit into an ally's service
+/// depot (`hack 0x00700594` in yr-patches); YR mode keeps the original test.
 ///
 /// Cell target (`TechnoClass::What_Action_OnCell @ 0x00700600`): the rung is
 /// a human player's too (`0x007008A6..0x007008B3`), and the caller has asked
@@ -616,7 +618,21 @@ fn base_action(
     // without the target's own warp test (`0x007005CD`).
     let selects = |target_id: u64, warp_test: bool| {
         sim.entities().get(target_id).is_some_and(|object| {
-            !(armed && human && object.owner() != actor.owner())
+            // RA2's What_Action_OnObject tail (game.exe 0x6CC61E..0x6CC620)
+            // keeps YR's same-House identity test, but Yuri's Revenge patches
+            // relax it in RA2 mode: a BuildingClass target whose House has the
+            // actor's House in its ally mask (IsAlliedWith @ 0x4F9A50) is
+            // admitted, so an allied repair depot offers its Enter/Repair
+            // action. See yr-patches ra2mode_fixes.asm `hack 0x00700594`.
+            let identity_admitted = object.owner() == actor.owner()
+                || (rules.ra2()
+                    && object.category() == EntityCategory::Structure
+                    && sim.house_alliances.is_allied(
+                        sim.interner(),
+                        object.owner(),
+                        actor.owner(),
+                    ));
+            !(armed && human && !identity_admitted)
                 && !(actor.is_mission_only() && actor.seldom.discovery.owned_by_current_house())
                 && sim.object_is_selectable(target_id, rules)
                 && !object.seldom.selection.is_selected()

@@ -551,3 +551,92 @@ fn npatch_the_attack_cursor_refuses_a_type_immune_target() {
         );
     }
 }
+
+/// A scene with a player tank and an allied service depot, for the RA2
+/// identity-tail test below. The alliance is an input to this query, just as
+/// in `object_pair`.
+fn allied_depot_action_scene(rules: &RuleSet) -> (Simulation, u64, u64) {
+    let mut sim = Simulation::with_seed(0xC9_0002);
+    crate::sim::arena_fixture::flat_ground(&mut sim, rules);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+    for (index, (name, human)) in [("Americans", true), ("Russians", false)]
+        .into_iter()
+        .enumerate()
+    {
+        let owner = sim.intern(name);
+        sim.houses_mut_for_test().register(HouseState::new(
+            owner,
+            index as u8,
+            None,
+            human,
+            10_000,
+            10,
+        ));
+    }
+    let owner = sim.interner().get("Americans").unwrap();
+    sim.session_mut_for_test().set_game_mode(
+        crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+    );
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    sim.house_alliances_mut_for_test()
+        .entry("AMERICANS".into())
+        .or_default()
+        .insert("RUSSIANS".into());
+    let actor = sim
+        .spawn_object("MTNK", "Americans", 10, 10, 0, rules)
+        .unwrap();
+    let depot = sim
+        .spawn_object("GADEPT", "Russians", 14, 10, 0, rules)
+        .unwrap();
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+    sim.entity_mut_for_test(actor)
+        .unwrap()
+        .seldom
+        .selection
+        .set_selected_for_test(true);
+    (sim, actor, depot)
+}
+
+/// yr-patches `hack 0x00700594`: RA2 mode's `What_Action_OnObject` tail admits
+/// an allied BuildingClass whose House has the actor's House in its ally mask
+/// (`IsAlliedWith @ 0x004F9A50`), so the Enter/Repair action is offered for an
+/// ally's service depot. YR keeps the original same-House refusal.
+#[test]
+fn ra2_admits_an_allied_depot_in_the_action_tail_but_yr_refuses() {
+    let Some(battle) =
+        crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let base_rules = battle.rules;
+    let (yr_sim, yr_actor, yr_depot) = allied_depot_action_scene(&base_rules);
+    assert_eq!(
+        attack_action(
+            &yr_sim,
+            &base_rules,
+            yr_actor,
+            &TargetKind::Entity(yr_depot),
+            false,
+            None,
+        ),
+        AttackAction::None,
+        "YR must refuse the tail over an allied depot"
+    );
+
+    let mut ra2_rules = base_rules;
+    ra2_rules.set_ra2_for_test(true);
+    let (ra2_sim, ra2_actor, ra2_depot) = allied_depot_action_scene(&ra2_rules);
+    assert_eq!(
+        attack_action(
+            &ra2_sim,
+            &ra2_rules,
+            ra2_actor,
+            &TargetKind::Entity(ra2_depot),
+            false,
+            None,
+        ),
+        AttackAction::Select,
+        "RA2 must reach the Select tail over an allied depot"
+    );
+}
