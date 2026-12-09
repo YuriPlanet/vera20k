@@ -3,9 +3,10 @@
 //!
 //! Retail asks for different names per edition: YR's `gamemd.exe` loads
 //! `BUILDNGZ.SHA` (`FUN_0045E8F0`), while RA2's `game.exe` loads
-//! `BUILDNGZ.SHP` (`0x0045E8FF`). `yr-patches/src/ra2mode_fixes.asm` switches
-//! the name under `Ra2Mode`. [`buildngz_file`] resolves it from the launch
-//! choice; RA2 Mode loads the RA2 SHP instead of falling back to YR's SHA.
+//! `BUILDNGZ.SHP` (its loader `0x00458510` names it at `0x00458532`) and
+//! decodes frame 0 the same way (`0x004585D8..0x004585EC`). [`buildngz_file`]
+//! resolves the name from the launch choice, so RA2 Mode loads the RA2 SHP
+//! rather than YR's SHA.
 //!
 //! gamemd loads the file once (`FUN_0045E8F0`: `LoadFileFromMIX("BUILDNGZ.SHA")`
 //! into `DAT_0089DDBC`, then `byte -= 0x41` on every non-zero byte of frame
@@ -36,7 +37,7 @@ use crate::render::native_z::{ZSHAPE_TEXEL_BIAS, zshape_remap};
 
 /// Yuri's Revenge's retail file name (`gamemd.exe @ 0x0045E8F0`).
 pub const BUILDNGZ_FILE: &str = "buildngz.sha";
-/// Red Alert 2's retail file name (`game.exe @ 0x0045E8FF`).
+/// Red Alert 2's retail file name (`game.exe @ 0x00458532`).
 pub const BUILDNGZ_RA2_FILE: &str = "buildngz.shp";
 
 /// The BUILDNGZ name this launch requests. RA2 Mode reads `BUILDNGZ.SHP`;
@@ -188,7 +189,7 @@ mod tests {
         assert_eq!(
             buildngz_file(),
             BUILDNGZ_RA2_FILE,
-            "RA2 reads BUILDNGZ.SHP (game.exe @ 0x0045E8FF)"
+            "RA2 reads BUILDNGZ.SHP (game.exe @ 0x00458532)"
         );
         ra2_launch::clear_override();
     }

@@ -127,9 +127,10 @@ fn an_undeploysinto_building_stays_admissible() {
     );
 }
 
-/// RA2's ID match asks the base `BuildingLightClass` slot instead of
-/// `CanBeSelectedNow` (`0x00732C57`), so a plain power plant is a type-select
-/// seed without Ares or Phobos. YR keeps the `UndeploysInto=` gate.
+/// RA2's ID match (game.exe `0x006F7610`) compares IDs only, with no
+/// CanBeSelectedNow or `UndeploysInto=` arm (YR `0x00732C57..0x00732C83`), so
+/// a plain power plant is type-selected without Ares or Phobos. YR keeps the
+/// `UndeploysInto=` gate.
 #[test]
 fn ra2_admits_a_plain_building_without_the_phobos_switch() {
     let (sim, order) = two_buildings("GAPOWR");

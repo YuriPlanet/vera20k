@@ -578,10 +578,10 @@ impl RuleSet {
     /// `UndeploysInto=` (`0x00732C61..0x00732C83`). A building's
     /// CanBeSelectedNow (`0x00459C00`) first asks `0x00465D40`, true only for
     /// a 1x1 `UndeploysInto=` type, so retail YR admits exactly the
-    /// `UndeploysInto=` buildings. RA2's `game.exe` calls vt+0x138
-    /// (`BuildingLightClass` base, `0x005F6C30`) instead of vt+0x13C at
-    /// `0x00732C57`, skipping TechnoClass's added gates: every building of a
-    /// listed type is admitted. Phobos's hook makes `0x00465D40` answer true
+    /// `UndeploysInto=` buildings. RA2's ID match (game.exe `0x006F7610`)
+    /// compares IDs only, and its candidate filter (`0x006F6FE0`) has no
+    /// building test, so in RA2 mode every building of a listed type is
+    /// admitted. Phobos's hook makes `0x00465D40` answer true
     /// during the ID match under `BuildingTypeSelectable`, with Ares and Phobos
     /// running, which gives YR the same practical answer.
     /// RESIDUAL: with the Phobos switch on, native still applies
