@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Optional Phobos power plant enhancers"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos power plant enhancers
 
 This Phobos feature is in every build, the release build too, and plays in a

@@ -2,6 +2,10 @@
 layout: default
 title: "Optionale Phobos-Kraftwerksverstärker"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionale Phobos-Kraftwerksverstärker

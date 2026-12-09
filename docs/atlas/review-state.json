@@ -411,51 +411,35 @@
       "ai": true,
       "human": false
     },
-    "en/phobos-placement-preview.md": {
-      "status": "ok",
-      "note": "AI review after implementation and placement-preview test map verification",
-      "hash": "b302f0890ab425989543141363396f3ccd77a1cdd7e35595cbe6908e174f2090",
-      "updated": "2026-12-09T16:38:23Z",
-      "ai": true,
-      "human": false
-    },
-    "zh-CN/phobos-placement-preview.md": {
-      "status": "ok",
-      "note": "AI translation review against the English source; machine translation note kept",
-      "hash": "d1ee8f6672a66e67502c39b5993171016e37bca3d18facbf3c6801d7f9d586e3",
-      "updated": "2026-12-09T16:38:23Z",
-      "ai": true,
-      "human": false
-    },
-    "de/phobos-placement-preview.md": {
-      "status": "ok",
-      "note": "AI translation review against the English source; machine-first note kept",
-      "hash": "e68e02a46217214ecb57c4b0c357586a0b4850d003991207fe869b314b471fdf",
-      "updated": "2026-12-09T16:38:23Z",
-      "ai": true,
-      "human": false
-    },
-    "en/phobos-ore-spawners.md": {
-      "status": "ok",
-      "note": "AI review after runtime Phobos ore spawner port and support tags",
-      "hash": "04ac02baf162e3f05eacd3ebc507db100a4bdec2b2b622a939b85bb1becbbf5e",
-      "updated": "2026-12-09T17:24:30Z",
-      "ai": true,
-      "human": false
-    },
-    "zh-CN/phobos-ore-spawners.md": {
-      "status": "ok",
-      "note": "AI review after runtime Phobos ore spawner port and support tags",
-      "hash": "d9f60d13559a3738270b64082445b794f56d71debf0060d877386d37fa247cbd",
-      "updated": "2026-12-09T17:24:30Z",
-      "ai": true,
-      "human": false
-    },
     "de/phobos-ore-spawners.md": {
       "status": "ok",
       "note": "AI review after runtime Phobos ore spawner port and support tags",
       "hash": "63194dc36778ec74d286a1097c76f89d9badddb93e9282c0ec8d91e05bc2bfd5",
       "updated": "2026-12-09T17:24:30Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "8f2e7d0891f91973fe52ce5b3048ea2b2348c7c09f993bd3c2839061d8d244a5",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "8895e2abf54b854415692966cfa7ffaf181153605910760b5fb3832199e60422",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "cff0be6418fb2b2b28041d3102f1acf2359cfb0821aacc4e68bb16bc9ae517c2",
+      "updated": "2026-12-09T17:10:00Z",
       "ai": true,
       "human": false
     }

@@ -2,6 +2,10 @@
 layout: default
 title: "可选的 Phobos 电厂增强器"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 电厂增强器
