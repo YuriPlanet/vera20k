@@ -449,6 +449,14 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 1
 
+# The workspace's own build scripts, optimized. The client's build script hashes
+# every file under src/ into VERA20K_NETWORK_BUILD (build.rs) and reruns after any
+# edit there; unoptimized, that took 2.7-3.1 s of every client rebuild on an M4
+# Mac mini on 2026-12-09. Dependencies' build scripts and proc macros keep the
+# `package."*"` setting above, which takes precedence. `cargo test` inherits this.
+[profile.dev.build-override]
+opt-level = 3
+
 # `cargo test` inherits the dev profile (dependencies stay at opt-level 1) but
 # compiles both workspace crates unoptimized. Measured on an M4 Mac mini on
 # 2026-09-26: incremental lib test builds fell from 78-117 s to 24-59 s, while
