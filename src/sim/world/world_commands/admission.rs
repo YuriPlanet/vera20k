@@ -593,7 +593,6 @@ fn resolve_command_subject<'a>(
         | Command::CancelProductionByType { .. }
         | Command::PlaceProducedMobile { .. }
         | Command::LaunchSuperWeapon { .. }
-        | Command::LaunchSuperWeaponFromBuilding { .. }
         | Command::BeginPaidSuperWeapon { .. }
         | Command::CompletePaidSuperWeapon { .. }
         | Command::CancelPaidSuperWeapon { .. } => CommandSubject::Primary(FullControl),

@@ -1824,15 +1824,6 @@ pub enum Command {
         target_rx: u16,
         target_ry: u16,
     },
-    /// Fire a `SuperWeaponPerBuilding=yes` superweapon from a specific ready
-    /// provider building (`building_id`), launching and recharging that silo
-    /// rather than whichever silo currently holds `charge_owner`.
-    LaunchSuperWeaponFromBuilding {
-        sw_type_id: InternedId,
-        building_id: u64,
-        target_rx: u16,
-        target_ry: u16,
-    },
     /// Toggle an infantry unit's deploy-fire state.
     ///
     /// Three transitions:
@@ -1994,8 +1985,7 @@ impl Command {
             Self::QueueProduction { type_id }
             | Self::PlaceReadyBuilding { type_id, .. }
             | Self::CancelProductionByType { type_id, .. } => [Some(*type_id), None],
-            Self::LaunchSuperWeapon { sw_type_id, .. }
-            | Self::LaunchSuperWeaponFromBuilding { sw_type_id, .. } => [Some(*sw_type_id), None],
+            Self::LaunchSuperWeapon { sw_type_id, .. } => [Some(*sw_type_id), None],
             Self::CompletePaidSuperWeapon { selection, .. }
             | Self::CancelPaidSuperWeapon { selection }
             | Self::BeginPaidSuperWeapon { selection, .. } => {
@@ -2078,7 +2068,6 @@ impl Command {
             | Self::CaptureBuilding { .. }
             | Self::PlantC4 { .. }
             | Self::LaunchSuperWeapon { .. }
-            | Self::LaunchSuperWeaponFromBuilding { .. }
             | Self::ToggleInfantryDeploy { .. }
             | Self::ForceAttackCell { .. }
             | Self::SellWallAtCell { .. }

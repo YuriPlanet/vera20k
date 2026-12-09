@@ -930,7 +930,7 @@ fn queued_commands_with_rules<'a>(
     queued_commands(entities, session, houses, pending_commands, local_commands).map(
         move |mut command| {
             if let Command::SynchronizedRecord { record } = &command.payload
-                && let Some((owner, payload)) = superweapon_command_from_record(
+                && let Some((owner, payload, _)) = superweapon_command_from_record(
                     playfield_bounds,
                     playfield_size_height,
                     interner,
@@ -1561,12 +1561,12 @@ impl Simulation {
             || applied
                 && matches!(&cmd.payload, Command::SynchronizedRecord { record }
                 if house_command_record(&self.session, &self.houses, record).is_some_and(|(_, record)|
-                    crate::sim::command::PlaceRecord::decode(&record).is_some()))
+                    crate::sim::command::PlaceRecord::decode(&record).is_some()
+                        || crate::sim::command::SuperBuildingPlaceRecord::decode(&record).is_some()))
             || applied
                 && matches!(
                     cmd.payload,
                     Command::LaunchSuperWeapon { .. }
-                        | Command::LaunchSuperWeaponFromBuilding { .. }
                         | Command::CompletePaidSuperWeapon { .. }
                         | Command::BeginPaidSuperWeapon { .. }
                 )
@@ -1822,7 +1822,8 @@ fn group_destination_candidate_facts(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -2024,7 +2025,8 @@ pub(super) fn adjust_staged_megamission_destinations(
                         object_placement_scope_depth,
                         occupancy,
                         raw_occupation,
-                        entities, slave_managers,
+                        entities,
+                        slave_managers,
                         interner,
                         terrain_objects,
                         session,
@@ -2049,7 +2051,8 @@ pub(super) fn adjust_staged_megamission_destinations(
                 object_placement_scope_depth,
                 occupancy,
                 raw_occupation,
-                entities, slave_managers,
+                entities,
+                slave_managers,
                 interner,
                 terrain_objects,
                 session,
@@ -2152,7 +2155,8 @@ fn keep_jumpjets_off_promised_cells(
                     object_placement_scope_depth,
                     occupancy,
                     raw_occupation,
-                    entities, slave_managers,
+                    entities,
+                    slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -2293,7 +2297,8 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities, &self.substrate.slave_managers,
+                &self.substrate.entities,
+                &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -2580,7 +2585,8 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
             self.sim.object_placement_scope_depth(),
             &self.sim.substrate.occupancy,
             &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities, &self.sim.substrate.slave_managers,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.slave_managers,
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.session,

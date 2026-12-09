@@ -616,14 +616,8 @@ fn firing_selected_silo_out_of_order_launches_and_recharges_only_that_silo() {
 
     // 2. Skip #2..#4 and fire silo #5 through the synchronized wire record ->
     //    ONLY #5 launches and cools down!
-    let cmd = crate::sim::command::Command::LaunchSuperWeaponFromBuilding {
-        sw_type_id: nuke_id,
-        building_id: s5,
-        target_rx: 24,
-        target_ry: 24,
-    };
     let wire = sim
-        .encode_superweapon_record(owner, &cmd, &rules)
+        .encode_super_building_place_record(owner, nuke_id, s5, (24, 24), &rules)
         .expect("wire record for silo #5");
     let decoded_wire = crate::sim::command::SuperBuildingPlaceRecord::decode(&wire)
         .expect("SuperBuildingPlaceRecord wire decode");

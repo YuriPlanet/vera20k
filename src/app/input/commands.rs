@@ -969,11 +969,27 @@ fn super_weapon_click_command(
             .and_then(|supers| supers.get(&sw_type_id))
             .is_some_and(|inst| inst.charge_owner().is_some())
     }) {
-        Command::LaunchSuperWeaponFromBuilding {
+        let effective_owner = if sim.session().has_custom_control_grants() {
+            sim.control_projection()
+                .local_command_house()
+                .unwrap_or(owner_id)
+        } else {
+            owner_id
+        };
+        if let Some(record) = sim.encode_super_building_place_record(
+            effective_owner,
             sw_type_id,
             building_id,
-            target_rx: cell.0,
-            target_ry: cell.1,
+            cell,
+            rules,
+        ) {
+            Command::SynchronizedRecord { record }
+        } else {
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            }
         }
     } else {
         Command::LaunchSuperWeapon {
@@ -1443,7 +1459,6 @@ pub(super) fn schedule_rules_command_in_sim(
             rules,
         )?),
         Command::LaunchSuperWeapon { .. }
-        | Command::LaunchSuperWeaponFromBuilding { .. }
         | Command::BeginPaidSuperWeapon { .. }
         | Command::CompletePaidSuperWeapon { .. }
         | Command::CancelPaidSuperWeapon { .. } => {
