@@ -660,7 +660,7 @@ impl SimHost for RulesHost<'_> {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_ext))]
 mod tests {
     use super::*;
 

@@ -127,6 +127,7 @@
 use vera20k_wasm_ext::{ActionParams, Invalid, SimHost, Status, VarScope, property_name};
 
 use super::modifiers::Stat;
+use super::triggers::SimExtTriggers;
 use super::{Host, ModuleSource};
 
 use crate::map::entities::EntityCategory;
@@ -458,7 +459,7 @@ impl Run<'_, '_, '_, '_> {
         use super::triggers::ModuleEvent;
         use vera20k_wasm_ext::triggers::EVENT_MODULE;
         let id = self.params.id;
-        let Some(global) = self.sim.ext_modules.ini.event_is_global(id) else {
+        let Some(global) = self.sim.ext_modules.ini().event_is_global(id) else {
             return invalid(format!("no module event {id}"));
         };
         let subject = if global { 0 } else { self.object(target)? };
@@ -743,7 +744,7 @@ impl Run<'_, '_, '_, '_> {
             SET_VAR => self.set_var(target),
             LOG => {
                 log::info!(target: "ext_module", "{}", self.ctx.text);
-                self.sim.ext_modules.log.push(self.ctx.text.to_owned());
+                self.sim.ext_modules.keep_log(self.ctx.text.to_owned());
                 Ok(0)
             }
             SET_PROPERTY => {
@@ -868,11 +869,11 @@ impl Run<'_, '_, '_, '_> {
                 {
                     return invalid(format!("no animation {anim_type}"));
                 }
-                let taken = self
-                    .sim
-                    .ext_modules
-                    .held
-                    .take_anims_of(id, anim_type, self.ctx.source);
+                let taken =
+                    self.sim
+                        .ext_modules
+                        .held_mut()
+                        .take_anims_of(id, anim_type, self.ctx.source);
                 for anim in taken {
                     destroy_held_anim(
                         self.sim.object_placement_scope_depth(),
@@ -922,7 +923,10 @@ impl Run<'_, '_, '_, '_> {
                 };
                 // `techno_type` checked the ID is a registry position.
                 let type_id = self.params.id as u32;
-                self.sim.ext_modules.held.allow_type(house, type_id, allow);
+                self.sim
+                    .ext_modules
+                    .held_mut()
+                    .allow_type(house, type_id, allow);
                 Ok(0)
             }
             ADD_PASSENGER => self.add_passenger(target),
@@ -988,7 +992,7 @@ impl Run<'_, '_, '_, '_> {
             _ => self.object(target)?,
         };
         let sim = &mut *self.sim;
-        let removed = sim.ext_modules.modifiers.remove_group(
+        let removed = sim.ext_modules.modifiers_mut().remove_group(
             &mut sim.substrate.entities,
             &mut sim.houses,
             id,
@@ -1047,9 +1051,9 @@ impl Run<'_, '_, '_, '_> {
         let frame = self.sim.session.binary_frame();
         self.sim
             .ext_modules
-            .held
+            .held_mut()
             .note_conversion(id, original, frames, frame);
-        self.sim.ext_modules.motions.end_push(id);
+        self.sim.ext_modules.motions_mut().end_push(id);
         Ok(0)
     }
 
@@ -1192,7 +1196,7 @@ impl Run<'_, '_, '_, '_> {
             return status(Status::Refused);
         };
         let held = frames != 0;
-        if held && !self.sim.ext_modules.held.can_hold_anim() {
+        if held && !self.sim.ext_modules.held().can_hold_anim() {
             return status(Status::Refused);
         }
         let anim = if held && super::held::held_anim_hidden(target) {
@@ -1229,10 +1233,14 @@ impl Run<'_, '_, '_, '_> {
         };
         if held {
             let frame = self.sim.session.binary_frame();
-            self.sim
-                .ext_modules
-                .held
-                .hold_anim(anim, id, index, self.ctx.source, frames, frame);
+            self.sim.ext_modules.held_mut().hold_anim(
+                anim,
+                id,
+                index,
+                self.ctx.source,
+                frames,
+                frame,
+            );
         }
         Ok(0)
     }
@@ -1520,7 +1528,7 @@ impl Run<'_, '_, '_, '_> {
         });
         match warped {
             Ok(true) => {
-                self.sim.ext_modules.motions.end_push(id);
+                self.sim.ext_modules.motions_mut().end_push(id);
                 Ok(0)
             }
             Ok(false) => status(Status::Refused),
@@ -1534,7 +1542,7 @@ impl Run<'_, '_, '_, '_> {
     /// SetVar: the variable's declared scope picks the holder (appendix 5.3).
     fn set_var(&mut self, target: i64) -> Act<i64> {
         let var = self.params.id;
-        let scope = match self.sim.ext_modules.vars.scope(var) {
+        let scope = match self.sim.ext_modules.vars().scope(var) {
             // Red Alert 2 variables are global.
             None | Some(VarScope::Global) => 0,
             Some(VarScope::House) => {

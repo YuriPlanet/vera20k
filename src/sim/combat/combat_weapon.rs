@@ -1172,7 +1172,7 @@ pub(crate) fn resolve_selected_weapon<'a>(
 /// with its warhead: an occupied building's firing occupant's weapon,
 /// otherwise the object's own slot at its live rank. A delayed building
 /// shot resolves its saved index here without re-running the ladder.
-pub(crate) fn resolve_weapon_index<'a>(
+pub fn resolve_weapon_index<'a>(
     rules: &'a RuleSet,
     entity: &GameEntity,
     obj: &'a ObjectType,
@@ -1757,7 +1757,7 @@ pub(crate) fn half_foundation(obj: &ObjectType) -> i32 {
 /// `[CombatDamage] OccupyWeaponRange=` (`Rules+0xF48`). InRange replaces the
 /// range with it shifted to leptons (`0x006F7288..0x006F729F`), and
 /// Greatest_Threat walks one ring beyond it (`0x006F9189..0x006F91A3`).
-pub(crate) fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
+pub fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
     if rules.ra2() {
         // Original RA2 has no [CombatDamage] OccupyWeaponRange override: the
         // garrison gun keeps its own WeaponType Range (AlliedOccupyW /

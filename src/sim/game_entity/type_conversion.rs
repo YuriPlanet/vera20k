@@ -107,7 +107,7 @@ fn replace_live_type<'w>(
 }
 
 impl Simulation {
-    pub(crate) fn convert_techno_type(
+    pub fn convert_techno_type(
         &mut self,
         id: u64,
         target: &DeliveryType,

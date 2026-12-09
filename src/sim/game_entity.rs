@@ -1594,7 +1594,7 @@ impl GameEntity {
 
     /// TechnoClass::StartReloading6FB080: current type/count, signed raw
     /// frames and wrapping integer products; a full count leaves the clock.
-    pub(crate) fn start_reloading_ammo(
+    pub fn start_reloading_ammo(
         &mut self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
@@ -1783,7 +1783,7 @@ impl GameEntity {
             .map_or(0, crate::sim::cloak_disguise::CloakRuntime::building_stage)
     }
 
-    pub(crate) fn door_phase(&self) -> crate::sim::door::DoorPhase {
+    pub fn door_phase(&self) -> crate::sim::door::DoorPhase {
         self.seldom.door.phase()
     }
 
@@ -2111,7 +2111,8 @@ impl GameEntity {
     }
 
     /// The sale's accounting gate precedes its live destruction callbacks.
-    pub(crate) fn suppress_building_sale_loss(&mut self) {
+    #[doc(hidden)]
+    pub fn suppress_building_sale_loss(&mut self) {
         self.building.building_loss_index = -1;
     }
 
@@ -2182,7 +2183,8 @@ impl GameEntity {
     /// paired garrison and cargo admissions live on that owner. The role
     /// names its carrier, riders and occupants, so the entity is noted for
     /// the pointer-expiry index ([`Self::note_names`]).
-    pub(crate) fn passenger_role_mut(&mut self) -> &mut PassengerRole {
+    #[doc(hidden)]
+    pub fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
         &mut self.passenger_role
     }

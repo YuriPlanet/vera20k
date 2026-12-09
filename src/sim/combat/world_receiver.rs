@@ -137,7 +137,8 @@ impl Simulation {
     /// would widen `commit_entity`'s frame, which the 2 MB Tag chain test
     /// bounds in unoptimized builds.
     #[inline(never)]
-    pub(crate) fn respond_to_base_attack(
+    #[doc(hidden)]
+    pub fn respond_to_base_attack(
         &mut self,
         rules: &RuleSet,
         site: BaseDefenseResponseCallSite,
@@ -512,7 +513,7 @@ pub fn apply_area_damage(
 /// besides its receivers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AreaDamageApply {
-    pub(crate) bridge_state_changed: bool,
+    pub bridge_state_changed: bool,
     /// Phobos `WarheadTypeExt::Crit_Active`: a damage-animation selection that
     /// follows the area damage reads it for the `Crit.AnimList` swap.
     pub(crate) crit_active: bool,

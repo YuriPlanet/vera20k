@@ -37,7 +37,6 @@ use crate::sim::command::{
 };
 use crate::sim::control_authority::CommandCapability;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::receive_module_message;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
@@ -1687,14 +1686,7 @@ impl Simulation {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
                 };
-                receive_module_message(
-                    &self.session,
-                    &self.houses,
-                    &mut self.ext_modules,
-                    owner,
-                    *source,
-                    data,
-                )
+                self.receive_ext_module_message(owner, *source, data)
             }
             Command::Destruct => {
                 let Some(owner) = self.interner.key_id(command_owner) else {

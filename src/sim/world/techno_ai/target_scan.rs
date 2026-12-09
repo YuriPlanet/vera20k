@@ -1242,7 +1242,7 @@ pub fn selected_weapon_fire_error(
 /// type's armor (the test SelectWeapon itself makes, `0x006F36E3`,
 /// `0x006F3716`), and CanFireAt's InRange (`0x006F77B0`). Range is asked
 /// apart so that a transient answer (Rearm and the like) cannot hide it.
-pub(crate) fn engage_check(
+pub fn engage_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -1334,7 +1334,7 @@ pub(crate) fn engage_check(
 /// `target` (its TarCom), for the slot SelectWeapon (vt+0x2E4) picks:
 /// CanFireAt's InRange (`0x006F77B0`), and whether GetFireError with
 /// range (vt+0x3C0) answers Ok.
-pub(crate) fn target_check(
+pub fn target_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,

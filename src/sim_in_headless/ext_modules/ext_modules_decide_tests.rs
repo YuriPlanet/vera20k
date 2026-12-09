@@ -10,6 +10,7 @@ use vera20k_wasm_ext::decide::{EVENT_COMMAND_ALLOWED, EVENT_PRODUCTION_ALLOWED};
 use vera20k_wasm_ext::triggers::EVENT_TAKE_DAMAGE;
 
 use super::ModuleSource;
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::world::FrameEffects;
@@ -374,6 +375,66 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
         },
         CanBuild::Yes,
     );
+}
+
+/// `ProductionAllowed` through a real module: for the same kind of type as
+/// above, a handler that answers 0 makes the factory check refuse what it
+/// admitted, the veto a VERA AI commander's order reads.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_production_refusal_reaches_factory_admission() {
+    use crate::sim::production::{CanBuild, can_build};
+    let checks = |scene: &HeadlessScenario,
+                  owner: crate::sim::intern::InternedId,
+                  object: &crate::rules::object_type::ObjectType| {
+        let (sim, rules) = (scene.sim(), &scene.runtime.resources.rules);
+        [false, true].map(|skip_tech| {
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner,
+                object,
+                skip_tech,
+                true,
+            )
+        })
+    };
+    let Some(mut scene) = scenario() else { return };
+    let (owner, type_id) = {
+        let (sim, rules) = (scene.sim(), &scene.runtime.resources.rules);
+        sim.houses
+            .order()
+            .iter()
+            .filter(|owner| sim.houses.get(owner).is_some_and(|h| !h.is_defeated()))
+            .find_map(|&owner| {
+                let object = rules.all_objects().find(|object| {
+                    checks(&scene, owner, object) == [CanBuild::No, CanBuild::Yes]
+                })?;
+                Some((owner, rules.type_handle(&object.id)?.0))
+            })
+            .expect("a type whose sidebar and FindFactory checks differ")
+    };
+    let bound = super::type_ref(NAME_TECHNO_TYPE, type_id);
+    install_decider(&mut scene, EVENT_PRODUCTION_ALLOWED, REFUSE, bound);
+    scene.tick();
+
+    let record = memory(&scene);
+    assert_eq!(
+        &record[512..516],
+        &REFUSE.to_le_bytes(),
+        "handler was called"
+    );
+    let rules = &scene.runtime.resources.rules;
+    let object = super::techno_type(rules, type_id as i32).expect("the bound type");
+    assert_eq!(checks(&scene, owner, object), [CanBuild::No, CanBuild::No]);
 }
 
 /// `CommandAllowed`: the receiver refuses a Stop its bound unit's handler

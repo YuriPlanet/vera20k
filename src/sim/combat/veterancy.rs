@@ -138,7 +138,7 @@ impl Veterancy {
 
     /// `VeterancyStruct::SetRookie @ 0x00750080`: store 0.0f (its byte
     /// argument is unused, `0x00750080..0x00750088`).
-    pub(crate) fn set_rookie(&mut self) {
+    pub fn set_rookie(&mut self) {
         self.raw = NativeF32Bits::POSITIVE_ZERO;
     }
 
@@ -199,7 +199,7 @@ impl Veterancy {
     /// and the victim's own rank multiplier. Which object is the recipient is
     /// decided by the caller (`record_kill::award_kill_experience`), which walks the
     /// native redirection chain.
-    pub(crate) fn award_kill(
+    pub fn award_kill(
         &mut self,
         recipient_cost: i32,
         points: i32,

@@ -3,6 +3,7 @@
 //! centres a `find` area, and the cell property `Waypoint` reads one index
 //! of the waypoint table instead of trying every waypoint slot.
 
+use super::SimExtModulesExt;
 use super::tests::{install, mem_i32, mem_i64, prop, query_wat, scenario_with_computer};
 use super::{ModuleSource, REF_KIND_SHIFT, REF_WAYPOINT, cell_ref};
 use crate::headless_scenario::HeadlessScenario;

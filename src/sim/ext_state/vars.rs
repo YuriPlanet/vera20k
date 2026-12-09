@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use vera20k_wasm_ext::{Invalid, Status, VarDecl, VarScope, Visibility};
+use vera20k_wasm_ext_abi::{Invalid, Status, VarDecl, VarScope, Visibility};
 
 use super::{ModuleSource, Ref, decode_ref};
 
@@ -44,15 +44,27 @@ pub struct VarValues {
 pub struct VarStore {
     /// By ID from [`FIRST_DECLARED_VAR`]; rebuilt from the modules.
     decls: Vec<(ModuleSource, VarDecl)>,
-    pub(super) values: VarValues,
+    values: VarValues,
 }
 
 impl VarStore {
+    /// A store holding a save's variable values; the declarations come
+    /// back from the modules when they are instantiated again.
+    pub(super) fn with_values(values: VarValues) -> Self {
+        Self {
+            decls: Vec::new(),
+            values,
+        }
+    }
+
+    /// The values the variables hold, for the save, the state hash and the
+    /// frame checksum.
+    pub(super) fn values(&self) -> &VarValues {
+        &self.values
+    }
+
     /// Sets the declarations from the loaded modules, in load order.
-    pub fn declare<'a>(
-        &mut self,
-        modules: impl Iterator<Item = (ModuleSource, &'a [VarDecl])>,
-    ) {
+    pub fn declare<'a>(&mut self, modules: impl Iterator<Item = (ModuleSource, &'a [VarDecl])>) {
         self.decls = modules
             .flat_map(|(source, decls)| decls.iter().map(move |d| (source, d.clone())))
             .collect();
@@ -84,25 +96,25 @@ impl VarStore {
     }
 
     /// A declared variable's scope.
-    pub(super) fn scope(&self, var: i32) -> Option<VarScope> {
+    pub fn scope(&self, var: i32) -> Option<VarScope> {
         self.decl(var).map(|decl| decl.scope)
     }
 
     /// A declared variable's client visibility (RFC 6e), which client
     /// modules read it under; the simulation reads every variable.
-    pub(crate) fn visibility(&self, var: i32) -> Option<Visibility> {
+    pub fn visibility(&self, var: i32) -> Option<Visibility> {
         self.decl(var).map(|decl| decl.visibility)
     }
 
     /// A declared variable's name.
-    pub(super) fn name(&self, var: i32) -> Option<&str> {
+    pub fn name(&self, var: i32) -> Option<&str> {
         self.decl(var).map(|decl| decl.name.as_str())
     }
 
     /// The holder `scope` names for `var`, checked against its declaration;
     /// `None` when that house or object is gone. A wrong scope or an unknown
     /// variable is invalid.
-    pub(super) fn holder(
+    pub fn holder(
         &self,
         scope: i64,
         var: i32,
@@ -130,7 +142,7 @@ impl VarStore {
         })
     }
 
-    pub(super) fn get(&self, var: i32, holder: Holder) -> i64 {
+    pub fn get(&self, var: i32, holder: Holder) -> i64 {
         let stored = match holder {
             Holder::Global => self.values.global.get(&var),
             Holder::House(house) => self.values.house.get(&(var, house)),

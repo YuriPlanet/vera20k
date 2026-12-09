@@ -7,6 +7,7 @@
 //! per-frame record limits, and count against `on_scenario_start`'s
 //! one-time budget.
 
+use super::{SimExtRuntime, ext_slots};
 use vera20k_wasm_ext::triggers::{EVENT_INI_ENTRY, EVENT_INI_KEY};
 use vera20k_wasm_ext::{
     EventRecord, Fault, INI_KEY, INI_REGISTRY, NAME_COUNTRY, NAME_PROJECTILE, NAME_SUPER_WEAPON,
@@ -67,14 +68,14 @@ fn ini_start_records(
     rules: &RuleSet,
     index: usize,
 ) -> Vec<EventRecord> {
-    let source = ext_modules.slots[index].source;
-    let Some(merged) = ext_modules.rules_ini.take() else {
+    let source = ext_slots(ext_modules)[index].source;
+    let Some(merged) = ext_modules.lend_rules_ini() else {
         return Vec::new();
     };
     let mut records = Vec::new();
     let frame = binary_frame as i32;
     let registries: Vec<(String, i32)> = ext_modules
-        .ini
+        .ini()
         .of(source, INI_REGISTRY)
         .map(|r| (r.name.clone(), r.key))
         .collect();
@@ -90,7 +91,7 @@ fn ini_start_records(
             if seen.iter().any(|s| s.eq_ignore_ascii_case(&entry)) {
                 continue;
             }
-            let args = ext_modules.ini.intern(&entry);
+            let args = ext_modules.ini_mut().intern(&entry);
             records.push(EventRecord {
                 key,
                 value: seen.len() as i64,
@@ -102,7 +103,7 @@ fn ini_start_records(
         }
     }
     let keys: Vec<(String, i32, i32)> = ext_modules
-        .ini
+        .ini()
         .of(source, INI_KEY)
         .map(|r| (r.name.clone(), r.section, r.key))
         .collect();
@@ -111,7 +112,7 @@ fn ini_start_records(
             let Some(value) = value_in(&merged, &section_name, &name) else {
                 continue;
             };
-            let args = ext_modules.ini.intern(&value);
+            let args = ext_modules.ini_mut().intern(&value);
             records.push(EventRecord {
                 key,
                 subject,
@@ -121,14 +122,25 @@ fn ini_start_records(
             });
         }
     }
-    ext_modules.rules_ini = Some(merged);
+    ext_modules.return_rules_ini(Some(merged));
     records
 }
 
-impl Simulation {
+pub(crate) trait SimExtIniStart {
+    fn deliver_ini_start_records(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+        index: usize,
+        budget: u64,
+    ) -> Result<u64, Fault>;
+}
+
+impl SimExtIniStart for Simulation {
     /// Hands module `index` its start records; returns the operations they
     /// used, which `on_scenario_start`'s one-time budget then lacks.
-    pub(super) fn deliver_ini_start_records(
+    fn deliver_ini_start_records(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
@@ -145,7 +157,7 @@ impl Simulation {
         if records.is_empty() {
             return Ok(0);
         }
-        let capacity = self.ext_modules.slots[index].module.batch_capacity();
+        let capacity = ext_slots(&self.ext_modules)[index].module.batch_capacity();
         if capacity == 0 {
             return Err(Fault::Invalid(format!(
                 "{} INI start records need on_events and a vera.delivery area",

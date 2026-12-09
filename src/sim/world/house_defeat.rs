@@ -1128,7 +1128,7 @@ fn outcome_savour_frames(session: &ScenarioSession, rules: &RuleSet) -> i32 {
 /// +298 is the same timer AllowWin Tags and Flag_To_Die mutate;
 /// action67's argument1 preserves it. Native minutes conversion and
 /// network ten-frame alignment stay with outcome_savour_frames.
-pub(crate) fn flag_house_to_win(
+pub fn flag_house_to_win(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &mut ScenarioSession,
@@ -1172,7 +1172,7 @@ pub(crate) fn flag_house_to_win(
 
 /// `HouseClass::Flag_To_Lose4FCBD0`: clear Win first, accept Lost only
 /// once, then use the same timer/effect owners as Flag_To_Win.
-pub(crate) fn flag_house_to_lose(
+pub fn flag_house_to_lose(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &mut ScenarioSession,
@@ -1765,7 +1765,7 @@ pub(crate) fn house_type_is_civilian(
 /// `SetOriginalOwnerToCivilian` (`0x00472341`), AnimClass::AI's
 /// MakeInfantry owner (`0x004249A7`), `CheckAutoSellOrCivilian`
 /// (`0x0045823D`) and FreeSlaves (`0x006B0B0B`).
-pub(crate) fn civilian_side_house(
+pub fn civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,

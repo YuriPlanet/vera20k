@@ -16,9 +16,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use vera20k_wasm_ext::EventRecord;
-use vera20k_wasm_ext::decide::EVENT_DEFEAT;
-use vera20k_wasm_ext::triggers::{
+use vera20k_wasm_ext_abi::EventRecord;
+use vera20k_wasm_ext_abi::decide::EVENT_DEFEAT;
+use vera20k_wasm_ext_abi::triggers::{
     ACTION_MODULE, ActionDef, EVENT_DISTANCE_POLL, EVENT_MODIFIER_COUNT_POLL, EVENT_PROPERTY_POLL,
     EVENT_TIMER, EVENT_VARIABLE_POLL, EventDef, Repeat,
 };
@@ -73,35 +73,35 @@ pub enum TriggerScope {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ModuleTrigger {
     /// The module that made it, whose queue its module actions fill.
-    pub(crate) source: ModuleSource,
+    pub source: ModuleSource,
     /// The house array index of `TriggerDef.house`; `None` takes the
     /// subject's owner at firing time, or the Neutral house.
-    pub(crate) house: Option<u32>,
-    pub(crate) repeat: Repeat,
+    pub house: Option<u32>,
+    pub repeat: Repeat,
     /// Bit 0 Easy, 1 Normal, 2 Hard.
-    pub(crate) difficulty: u8,
+    pub difficulty: u8,
     /// `TriggerDef.flags`; allowWin and transferOnCapture are kept but not
     /// acted on yet.
-    pub(crate) flags: i32,
-    pub(crate) enabled: bool,
+    pub flags: i32,
+    pub enabled: bool,
     /// The frame `trigger_create` ran, which `Timer` periods count from.
-    pub(crate) created: u32,
+    pub created: u32,
     /// The frame polling intervals count from: `created`, moved to the
     /// frame of a write to a `VariablePoll` event's variable (appendix 4.4).
-    pub(crate) poll_start: u32,
-    pub(crate) scope: TriggerScope,
-    pub(crate) events: Vec<EventDef>,
-    pub(crate) actions: Vec<ActionDef>,
+    pub poll_start: u32,
+    pub scope: TriggerScope,
+    pub events: Vec<EventDef>,
+    pub actions: Vec<ActionDef>,
     /// Built from the mod's INI trigger sections
     /// (`sim::ext_modules::ini_triggers`), not by a module: it outlives a
     /// stopped module, which takes only its module actions along.
     #[serde(default)]
-    pub(crate) ini: bool,
+    pub ini: bool,
     /// `TriggerDef.decide_key`: the decision handler's dispatch key, −1
     /// for none. A trigger with one raises decision requests in place of
     /// delivery (RFC 6f, `sim::ext_modules::decide`).
     #[serde(default = "no_decide_key")]
-    pub(crate) decide_key: i32,
+    pub decide_key: i32,
 }
 
 const fn no_decide_key() -> i32 {
@@ -120,7 +120,7 @@ impl ModuleTrigger {
     }
 
     /// A trigger whose events need no binding.
-    pub(crate) fn is_global(&self) -> bool {
+    pub fn is_global(&self) -> bool {
         self.scope == TriggerScope::Global
     }
 
@@ -128,7 +128,7 @@ impl ModuleTrigger {
         self.decide_key != -1
     }
 
-    pub(crate) fn admits_difficulty(&self, difficulty: i32) -> bool {
+    pub fn admits_difficulty(&self, difficulty: i32) -> bool {
         u32::try_from(difficulty)
             .ok()
             .and_then(|bit| 1u8.checked_shl(bit))
@@ -151,14 +151,18 @@ struct Instance {
     polled: u32,
 }
 
+/// Waiting firings one module's triggers may have before the module phase
+/// stops it as unable to keep up (`Fault::Backlog`).
+pub const MAX_DEFERRED: usize = 4096;
+
 /// A chained firing past the chain caps, fired with its original record at
 /// the start of the next module phase (RFC section 5, "Chains").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DeferredFiring {
-    pub(crate) trigger: u64,
-    pub(crate) holder: u64,
+    pub trigger: u64,
+    pub holder: u64,
     /// The record as raised; `key` and `house` are set when it fires.
-    pub(crate) record: EventRecord,
+    pub record: EventRecord,
 }
 
 /// One module's records waiting for its `on_events`.
@@ -226,7 +230,7 @@ impl ModuleTriggers {
 
     /// Whether the latest `ProductionAllowed` step refused anything: the
     /// buildability check asks this before looking a pair up.
-    pub(crate) fn refuses_any_production(&self) -> bool {
+    pub fn refuses_any_production(&self) -> bool {
         !self.production_refusals.is_empty()
     }
 
@@ -237,12 +241,12 @@ impl ModuleTriggers {
     }
 
     /// Takes the `ProductionAllowed` refusals out for the next step.
-    pub(crate) fn take_production_refusals(&mut self) -> BTreeSet<(u32, u32)> {
+    pub fn take_production_refusals(&mut self) -> BTreeSet<(u32, u32)> {
         std::mem::take(&mut self.production_refusals)
     }
 
     /// Replaces the `ProductionAllowed` refusals with a step's answers.
-    pub(crate) fn set_production_refusals(&mut self, refusals: BTreeSet<(u32, u32)>) {
+    pub fn set_production_refusals(&mut self, refusals: BTreeSet<(u32, u32)>) {
         self.production_refusals = refusals;
     }
 
@@ -254,12 +258,12 @@ impl ModuleTriggers {
 
     /// Whether the latest `ProductionAllowed` step granted anything: CanBuild
     /// asks this before looking a pair up.
-    pub(crate) fn grants_any_production(&self) -> bool {
+    pub fn grants_any_production(&self) -> bool {
         !self.production_grants.is_empty()
     }
 
     /// Takes the `ProductionAllowed` grants out for the next step.
-    pub(crate) fn take_production_grants(&mut self) -> BTreeSet<(u32, u32)> {
+    pub fn take_production_grants(&mut self) -> BTreeSet<(u32, u32)> {
         std::mem::take(&mut self.production_grants)
     }
 
@@ -270,7 +274,7 @@ impl ModuleTriggers {
 
     /// The TechnoType IDs bound to a trigger with a decision handler for
     /// `kind`, ascending.
-    pub(crate) fn decided_types(&self, kind: i32) -> BTreeSet<u32> {
+    pub fn decided_types(&self, kind: i32) -> BTreeSet<u32> {
         self.types
             .iter()
             .filter(|(_, bound)| {
@@ -292,21 +296,21 @@ impl ModuleTriggers {
 
     /// Whether a trigger with a decision handler has an event of `kind`.
     /// Decision points ask this before building a request.
-    pub(crate) fn decides(&self, kind: i32) -> bool {
+    pub fn decides(&self, kind: i32) -> bool {
         self.decide_kinds.binary_search(&kind).is_ok()
     }
 
-    pub(crate) fn has_type_bindings(&self) -> bool {
+    pub fn has_type_bindings(&self) -> bool {
         !self.types.is_empty()
     }
 
     /// The event kinds of every trigger, sorted.
-    pub(crate) fn kinds(&self) -> &[i32] {
+    pub fn kinds(&self) -> &[i32] {
         &self.kinds
     }
 
     /// Every trigger handle, in creation order.
-    pub(crate) fn handles(&self) -> Vec<u64> {
+    pub fn handles(&self) -> Vec<u64> {
         self.triggers.keys().copied().collect()
     }
 
@@ -328,7 +332,7 @@ impl ModuleTriggers {
         (definitions, polls)
     }
 
-    pub(crate) fn can_create(
+    pub fn can_create(
         &self,
         source: ModuleSource,
         scope: TriggerScope,
@@ -339,13 +343,13 @@ impl ModuleTriggers {
             && polls + object_polls(scope, events) <= MAX_OBJECT_POLLS_PER_SOURCE
     }
 
-    pub(crate) fn create(&mut self, handle: u64, trigger: ModuleTrigger) {
+    pub fn create(&mut self, handle: u64, trigger: ModuleTrigger) {
         self.triggers.insert(handle, trigger);
         self.rebuild_kinds();
     }
 
     /// Removes a trigger with its bindings, instances and queued records.
-    pub(crate) fn remove(&mut self, handle: u64) -> bool {
+    pub fn remove(&mut self, handle: u64) -> bool {
         if self.triggers.remove(&handle).is_none() {
             return false;
         }
@@ -374,7 +378,7 @@ impl ModuleTriggers {
     /// Removes every trigger `source` made and its queue: a disabled module
     /// keeps no triggers. An INI trigger addressing it loses only its module
     /// actions, and goes when no action is left.
-    pub(crate) fn remove_source(&mut self, source: ModuleSource) {
+    pub fn remove_source(&mut self, source: ModuleSource) {
         let mut handles = Vec::new();
         for (&handle, trigger) in self.triggers.iter_mut().filter(|(_, t)| t.source == source) {
             if trigger.ini {
@@ -393,13 +397,13 @@ impl ModuleTriggers {
     }
 
     /// Marks `handle` as built from INI trigger sections.
-    pub(crate) fn mark_ini(&mut self, handle: u64) {
+    pub fn mark_ini(&mut self, handle: u64) {
         if let Some(trigger) = self.triggers.get_mut(&handle) {
             trigger.ini = true;
         }
     }
 
-    pub(crate) fn set_enabled(&mut self, handle: u64, enabled: bool) -> bool {
+    pub fn set_enabled(&mut self, handle: u64, enabled: bool) -> bool {
         match self.triggers.get_mut(&handle) {
             Some(trigger) => {
                 trigger.enabled = enabled;
@@ -409,16 +413,16 @@ impl ModuleTriggers {
         }
     }
 
-    pub(crate) fn bind_object(&mut self, handle: u64, object: u64) {
+    pub fn bind_object(&mut self, handle: u64, object: u64) {
         self.objects.entry(object).or_default().insert(handle);
     }
 
-    pub(crate) fn bind_type(&mut self, handle: u64, type_id: u32) {
+    pub fn bind_type(&mut self, handle: u64, type_id: u32) {
         self.types.entry(type_id).or_default().insert(handle);
     }
 
     /// Removes one object binding; false when there was none.
-    pub(crate) fn unbind_object(&mut self, handle: u64, object: u64) -> bool {
+    pub fn unbind_object(&mut self, handle: u64, object: u64) -> bool {
         let removed = self
             .objects
             .get_mut(&object)
@@ -430,7 +434,7 @@ impl ModuleTriggers {
 
     /// Removes one type binding; false when there was none. Instances that
     /// objects of the type ran stay until the objects go.
-    pub(crate) fn unbind_type(&mut self, handle: u64, type_id: u32) -> bool {
+    pub fn unbind_type(&mut self, handle: u64, type_id: u32) -> bool {
         let removed = self
             .types
             .get_mut(&type_id)
@@ -440,13 +444,13 @@ impl ModuleTriggers {
     }
 
     /// Binds a weapon (name kind 1), warhead (2) or projectile (3) type.
-    pub(crate) fn bind_weapon(&mut self, handle: u64, kind: i32, id: u32) {
+    pub fn bind_weapon(&mut self, handle: u64, kind: i32, id: u32) {
         self.weapons.entry((kind, id)).or_default().insert(handle);
     }
 
     /// Removes one weapon, warhead or projectile binding; false when there
     /// was none.
-    pub(crate) fn unbind_weapon(&mut self, handle: u64, kind: i32, id: u32) -> bool {
+    pub fn unbind_weapon(&mut self, handle: u64, kind: i32, id: u32) -> bool {
         let removed = self
             .weapons
             .get_mut(&(kind, id))
@@ -455,12 +459,12 @@ impl ModuleTriggers {
         removed
     }
 
-    pub(crate) fn bind_cell(&mut self, handle: u64, cell: (u16, u16)) {
+    pub fn bind_cell(&mut self, handle: u64, cell: (u16, u16)) {
         self.cells.entry(cell).or_default().insert(handle);
     }
 
     /// Removes one cell binding and its instance; false when there was none.
-    pub(crate) fn unbind_cell(&mut self, handle: u64, cell: (u16, u16)) -> bool {
+    pub fn unbind_cell(&mut self, handle: u64, cell: (u16, u16)) -> bool {
         let removed = self
             .cells
             .get_mut(&cell)
@@ -485,7 +489,7 @@ impl ModuleTriggers {
     }
 
     /// The objects bound to `handle` directly, in creation order.
-    pub(crate) fn bound_objects(&self, handle: u64) -> Vec<u64> {
+    pub fn bound_objects(&self, handle: u64) -> Vec<u64> {
         self.objects
             .iter()
             .filter(|(_, bound)| bound.contains(&handle))
@@ -494,7 +498,7 @@ impl ModuleTriggers {
     }
 
     /// The TechnoType IDs bound to `handle`.
-    pub(crate) fn bound_types(&self, handle: u64) -> BTreeSet<u32> {
+    pub fn bound_types(&self, handle: u64) -> BTreeSet<u32> {
         self.types
             .iter()
             .filter(|(_, bound)| bound.contains(&handle))
@@ -504,7 +508,7 @@ impl ModuleTriggers {
 
     /// A polling event's check on one instance: answers whether its
     /// condition just became true, and remembers what it found.
-    pub(crate) fn poll_edge(&mut self, handle: u64, holder: u64, bit: usize, holds: bool) -> bool {
+    pub fn poll_edge(&mut self, handle: u64, holder: u64, bit: usize, holds: bool) -> bool {
         let Some(mask) = 1u32.checked_shl(bit as u32) else {
             return false;
         };
@@ -529,8 +533,8 @@ impl ModuleTriggers {
 
     /// A write to variable `var`: the polling intervals of every trigger
     /// with a `VariablePoll` of it count from `frame` (appendix 4.4).
-    pub(crate) fn reset_variable_polls(&mut self, var: i32, frame: u32) {
-        use vera20k_wasm_ext::triggers::EVENT_VARIABLE_POLL;
+    pub fn reset_variable_polls(&mut self, var: i32, frame: u32) {
+        use vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL;
         for trigger in self.triggers.values_mut() {
             if trigger
                 .events
@@ -540,6 +544,24 @@ impl ModuleTriggers {
                 trigger.poll_start = frame;
             }
         }
+    }
+
+    /// Keeps a firing past the module chain caps for the next module phase.
+    /// One past [`MAX_DEFERRED`] is kept so the phase sees the overflow and
+    /// stops the module; more are dropped, the module being stopped anyway.
+    pub fn defer_capped(&mut self, trigger: u64, holder: u64, record: EventRecord) {
+        let Some(source) = self.get(trigger).map(|t| t.source) else {
+            return;
+        };
+        if self.deferred_of(source) > MAX_DEFERRED {
+            return;
+        }
+        log::debug!(target: "ext_module", "trigger {trigger} chain capped; fires next frame");
+        self.defer(DeferredFiring {
+            trigger,
+            holder,
+            record,
+        });
     }
 
     pub(crate) fn defer(&mut self, firing: DeferredFiring) {
@@ -559,7 +581,7 @@ impl ModuleTriggers {
     }
 
     /// Takes every deferred firing, in raise order.
-    pub(crate) fn take_deferred(&mut self) -> Vec<DeferredFiring> {
+    pub fn take_deferred(&mut self) -> Vec<DeferredFiring> {
         std::mem::take(&mut self.deferred)
     }
 
@@ -624,7 +646,7 @@ impl ModuleTriggers {
     /// else those bound to `subject`, to `type_id` or to one of the weapon,
     /// warhead and projectile types in `weapons` (name kind, ID), in
     /// creation order.
-    pub(crate) fn deciders(
+    pub fn deciders(
         &self,
         kind: i32,
         subject: u64,
@@ -656,12 +678,12 @@ impl ModuleTriggers {
             .collect()
     }
 
-    pub(crate) fn has_weapon_bindings(&self) -> bool {
+    pub fn has_weapon_bindings(&self) -> bool {
         !self.weapons.is_empty()
     }
 
     /// The global triggers with an event of `kind`, in creation order.
-    pub(crate) fn global(&self, kind: i32) -> Vec<u64> {
+    pub fn global(&self, kind: i32) -> Vec<u64> {
         self.triggers
             .iter()
             .filter(|(_, t)| t.is_global() && t.events.iter().any(|e| e.kind == kind))
@@ -672,7 +694,7 @@ impl ModuleTriggers {
     /// Records the events in `seen` (bits) for the instance of `handle` on
     /// `holder`. Answers whether every event has now occurred, which fires
     /// the instance: its events reset, and a one-time instance is done.
-    pub(crate) fn latch(&mut self, handle: u64, holder: u64, seen: u32) -> bool {
+    pub fn latch(&mut self, handle: u64, holder: u64, seen: u32) -> bool {
         let Some(trigger) = self.triggers.get(&handle) else {
             return false;
         };
@@ -697,7 +719,7 @@ impl ModuleTriggers {
     }
 
     /// Whether a one-time trigger's instance has fired.
-    pub(crate) fn is_done(&self, handle: u64, holder: u64) -> bool {
+    pub fn is_done(&self, handle: u64, holder: u64) -> bool {
         self.instances
             .get(&(handle, holder))
             .is_some_and(|state| state.done)
@@ -717,7 +739,7 @@ impl ModuleTriggers {
     /// disabled are dropped (RFC section 5), and the records queued since
     /// the last delivery are sorted by subject creation serial, subject 0
     /// first, each subject's records in the order they were raised.
-    pub(crate) fn prepare_delivery(&mut self, source: ModuleSource) -> usize {
+    pub fn prepare_delivery(&mut self, source: ModuleSource) -> usize {
         let Some(mut queue) = self.queues.remove(&source) else {
             return 0;
         };
@@ -738,7 +760,7 @@ impl ModuleTriggers {
     }
 
     /// Takes up to `count` records from the front of `source`'s queue.
-    pub(crate) fn take(&mut self, source: ModuleSource, count: usize) -> Vec<EventRecord> {
+    pub fn take(&mut self, source: ModuleSource, count: usize) -> Vec<EventRecord> {
         let Some(queue) = self.queues.get_mut(&source) else {
             return Vec::new();
         };
@@ -755,13 +777,13 @@ impl ModuleTriggers {
         self.queues.get(&source).map_or(0, |q| q.records.len())
     }
 
-    pub(crate) fn queue_overflowed(&self, source: ModuleSource) -> bool {
+    pub fn queue_overflowed(&self, source: ModuleSource) -> bool {
         self.queues
             .get(&source)
             .is_some_and(|queue| queue.overflowed)
     }
 
-    pub(crate) fn clear_queue(&mut self, source: ModuleSource) {
+    pub fn clear_queue(&mut self, source: ModuleSource) {
         self.queues.remove(&source);
     }
 

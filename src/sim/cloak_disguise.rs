@@ -1072,7 +1072,7 @@ impl DisguiseRuntime {
     /// The class ClearDisguise of a disguised object: Unit746720 clears
     /// identity as well as the raw flag; Infantry5227E5 and the base41C030
     /// arm drop only the flag. An undisguised object is left as it is.
-    pub(crate) fn clear(&mut self, category: crate::map::entities::EntityCategory) {
+    pub fn clear(&mut self, category: crate::map::entities::EntityCategory) {
         if self.disguised {
             if category == crate::map::entities::EntityCategory::Unit {
                 self.clear_unit();

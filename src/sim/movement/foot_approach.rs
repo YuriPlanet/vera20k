@@ -3292,7 +3292,7 @@ pub(crate) fn answer_batched_approaches(
     approach_batch.clear();
     if !path_batch_active
         || deferred_phase1.is_empty()
-        || trigger_runtime.module_decides(vera20k_wasm_ext::decide::EVENT_APPROACH_POINT)
+        || trigger_runtime.module_decides(vera20k_wasm_ext_abi::decide::EVENT_APPROACH_POINT)
     {
         return;
     }
@@ -3467,7 +3467,7 @@ fn take_validated_batched_approach(
         .binary_search_by_key(&id, |&(actor_id, _)| actor_id)
         .ok()?;
     let answer = approach_batch.answers[index].1.take()?;
-    if trigger_runtime.module_decides(vera20k_wasm_ext::decide::EVENT_APPROACH_POINT) {
+    if trigger_runtime.module_decides(vera20k_wasm_ext_abi::decide::EVENT_APPROACH_POINT) {
         return None;
     }
     let (terrain, zones) = (resolved_terrain?, zone_grid?);

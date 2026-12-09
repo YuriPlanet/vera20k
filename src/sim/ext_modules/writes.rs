@@ -42,7 +42,7 @@ impl Host<'_, '_> {
         };
         // RFC 0001 6j: a bot's units take missions from that bot alone.
         let house = self.sim.houses.index_of(entity.owner());
-        if house.is_some_and(|index| self.sim.ext_modules.claims.is_bot_house(index))
+        if house.is_some_and(|index| self.sim.ext_modules.claims().is_bot_house(index))
             && self.seat_house() != house
         {
             return Ok(Status::Refused);

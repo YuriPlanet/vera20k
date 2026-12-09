@@ -9,6 +9,7 @@ use vera20k_wasm_ext::triggers::{
     EVENT_TAKE_DAMAGE, EVENT_TIMER,
 };
 
+use super::SimExtModulesExt;
 use super::trigger_tests::{hit, memory, received, scenario, sturdy_object};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;

@@ -54,7 +54,7 @@ pub(crate) struct DamageConsequences {
 pub struct DamageCommitReceipt {
     pub(crate) area_result: Option<crate::sim::combat::world_receiver::AreaDamageResult>,
     pub(super) structure_destroyed: bool,
-    pub(crate) bridge_state_changed: bool,
+    pub bridge_state_changed: bool,
 }
 
 impl DamageCommitReceipt {

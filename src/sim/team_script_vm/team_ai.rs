@@ -581,7 +581,7 @@ impl Simulation {
                 &self.houses,
                 &self.ext_modules,
                 team.owner,
-                vera20k_wasm_ext::DOMAIN_FORCES,
+                vera20k_wasm_ext_abi::DOMAIN_FORCES,
             )
         {
             return;

@@ -787,15 +787,55 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
     for denied in ["TANK", "PLAIN"] {
         let (mut f, first, second) = brutal_factory_fixture_with(&extra);
         let handle = f.rules.type_handle(denied).unwrap().0;
+        let trigger = crate::sim::trigger_runtime::ModuleTrigger {
+            source: crate::sim::ext_modules::ModuleSource::Map,
+            house: None,
+            repeat: vera20k_wasm_ext_abi::triggers::Repeat::Repeating,
+            difficulty: 0b111,
+            flags: 0,
+            enabled: true,
+            created: 0,
+            poll_start: 0,
+            scope: crate::sim::trigger_runtime::TriggerScope::Global,
+            events: vec![vera20k_wasm_ext_abi::triggers::EventDef {
+                kind: vera20k_wasm_ext_abi::decide::EVENT_PRODUCTION_QUEUED,
+                op: 0,
+                id: 0,
+                value: 0,
+                interval: 0,
+                clauses: Vec::new(),
+            }],
+            actions: Vec::new(),
+            ini: false,
+            decide_key: handle as i32,
+        };
         f.sim
-            .install_ext_module(
-                &f.rules,
-                crate::sim::ext_modules::ModuleSource::Map,
-                &crate::sim::ext_modules::veto_queued_type_for_test(handle),
-            )
-            .unwrap();
-        f.sim
-            .run_ext_module_phase(&f.rules, None, &mut FrameEffects::default());
+            .trigger_runtime
+            .module_triggers_mut()
+            .create(1, trigger);
+        static VETO_DRIVER: crate::sim::ext_modules::ExtDriverVTable =
+            crate::sim::ext_modules::ExtDriverVTable {
+                run_phase: |_, _, _, _| {},
+                decide: |sim, _, ask| {
+                    let vetoed = sim
+                        .trigger_runtime
+                        .module_triggers()
+                        .get(1)
+                        .is_some_and(|t| t.decide_key == ask.0.event.id);
+                    crate::sim::ext_modules::Decided {
+                        answer: Some(if vetoed { 0 } else { 1 }),
+                        unasked: false,
+                        area: Vec::new(),
+                    }
+                },
+                raise_event: |_, _, _, _| {},
+                apply_offer: |_, _, _, _, _, _| {},
+                take_due_orders: |_, _, _, _, _, _, _| Vec::new(),
+                raise_command_outcome: |_, _, _, _, _| {},
+                receive_message: |_, _, _, _, _, _| Ok(()),
+                restore: |_, _, _, _| Ok(()),
+            };
+        f.sim.attach_ext_driver(&VETO_DRIVER);
         let (tank, next) = (
             f.rules
                 .type_array_index(ObjectCategory::Vehicle, "TANK")
@@ -1081,7 +1121,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
                 bits,
                 &f.rules,
             ),
-            vera20k_wasm_ext::Status::Ok
+            vera20k_wasm_ext_abi::Status::Ok
         );
     }
 
@@ -1133,7 +1173,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
             )
             .unwrap()
             .0;
-        claim(&mut f, vera20k_wasm_ext::DOMAIN_PRODUCTION as u8);
+        claim(&mut f, vera20k_wasm_ext_abi::DOMAIN_PRODUCTION as u8);
         finish(&mut f);
         ai_limit_visit(&mut f, yard);
         let placed = f.sim.substrate.entities.get(ordered).unwrap();

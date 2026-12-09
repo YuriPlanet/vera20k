@@ -255,6 +255,8 @@ impl Simulation {
             kill_witnesses: Default::default(),
             fire_answers: Default::default(),
             commander_profiles: Default::default(),
+            commander_driver: Default::default(),
+            ext_driver: Default::default(),
             expiry_listeners: Default::default(),
             path_batch: None,
             idle_sleep: Default::default(),

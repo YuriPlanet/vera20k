@@ -1,7 +1,7 @@
 //! The decidable `Fire`'s shot plan ([`super::fire_plan`]) after Fire
 //! refused an entry's bullet.
 
-use vera20k_wasm_ext::decide::ProjectileSpec;
+use vera20k_wasm_ext_abi::decide::ProjectileSpec;
 
 use super::fire_plan::{NativeShot, launch_fire_plan};
 use super::{FiredBullet, TargetKind};

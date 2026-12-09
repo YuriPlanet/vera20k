@@ -13,23 +13,25 @@
 //! loaded game runs no `vera_init` and resolves module events and strings
 //! by it.
 
-use vera20k_wasm_ext::{INI_EVENT, INI_KEY, INI_REGISTRY, Invalid, MAX_INI_REGISTRATIONS, Status};
+use vera20k_wasm_ext_abi::{
+    INI_EVENT, INI_KEY, INI_REGISTRY, Invalid, MAX_INI_REGISTRATIONS, Status,
+};
 
 use super::ModuleSource;
 
 /// One registered name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Registration {
-    pub(crate) source: ModuleSource,
+pub struct Registration {
+    pub source: ModuleSource,
     /// `IniKind`.
-    pub(crate) kind: i32,
+    pub kind: i32,
     /// `IniSection` for a key; 0 object, 1 global for an event; 0 for a
     /// registry.
-    pub(crate) section: i32,
-    pub(crate) name: String,
+    pub section: i32,
+    pub name: String,
     /// The handler's dispatch key (keys and registries); the event ID for
     /// an event.
-    pub(crate) key: i32,
+    pub key: i32,
 }
 
 /// What `ini_register` registered and the strings records carry.
@@ -52,7 +54,7 @@ impl IniNames {
     /// Registers `name` (its form and `section` already checked by the
     /// sandbox). `Refused` when its kind already has the name, from any
     /// source, or it starts with `Vera.`.
-    pub(crate) fn register(
+    pub fn register(
         &mut self,
         source: ModuleSource,
         kind: i32,
@@ -103,11 +105,7 @@ impl IniNames {
     }
 
     /// Registrations of `source` and `kind`, in registration order.
-    pub(crate) fn of(
-        &self,
-        source: ModuleSource,
-        kind: i32,
-    ) -> impl Iterator<Item = &Registration> + '_ {
+    pub fn of(&self, source: ModuleSource, kind: i32) -> impl Iterator<Item = &Registration> + '_ {
         self.registrations
             .iter()
             .filter(move |r| r.source == source && r.kind == kind)
@@ -119,18 +117,18 @@ impl IniNames {
     }
 
     /// A registered event by ID.
-    pub(crate) fn event(&self, id: i32) -> Option<&Registration> {
+    pub fn event(&self, id: i32) -> Option<&Registration> {
         let index = *self.events.get(usize::try_from(id).ok()?)?;
         self.registrations.get(index)
     }
 
     /// Whether event `id` was registered as global.
-    pub(crate) fn event_is_global(&self, id: i32) -> Option<bool> {
+    pub fn event_is_global(&self, id: i32) -> Option<bool> {
         self.event(id).map(|r| r.section == 1)
     }
 
     /// The string ID of `text`, added when new; 0 for empty text.
-    pub(crate) fn intern(&mut self, text: &str) -> i32 {
+    pub fn intern(&mut self, text: &str) -> i32 {
         if text.is_empty() {
             return 0;
         }
@@ -144,7 +142,7 @@ impl IniNames {
     }
 
     /// An existing string's ID.
-    pub(crate) fn string_id(&self, text: &str) -> Option<i32> {
+    pub fn string_id(&self, text: &str) -> Option<i32> {
         self.strings
             .iter()
             .position(|s| s == text)

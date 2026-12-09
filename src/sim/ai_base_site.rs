@@ -117,7 +117,8 @@ pub(crate) trait SiteWorld {
 /// How the ordinary branch keys a perimeter cell: the key function and
 /// argument `FindBaseBuildingSite` receives.
 #[derive(Clone, Copy)]
-pub(crate) enum SiteKey<'a> {
+#[doc(hidden)]
+pub enum SiteKey<'a> {
     /// `0x00505F80`, the building exit's.
     Ordinary,
     /// `0x00505FD0` with its argument, the base defense choice's
@@ -168,7 +169,8 @@ pub(crate) struct SiteSearch<'a> {
 
 /// `HouseClass::FindBaseBuildingSite @ 0x005060B0` for BuildingType `ty` of
 /// house `owner` with `key`: the site's top-left cell, or (0, 0).
-pub(crate) fn find_base_building_site(
+#[doc(hidden)]
+pub fn find_base_building_site(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,

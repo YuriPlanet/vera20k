@@ -371,11 +371,16 @@ class CargoRunTests(unittest.TestCase):
         # Any feature difference gives `-p vera20k-core` its own core test
         # executable; src/Cargo.toml's dev-dependencies must then gain it, or
         # its build-dependencies for a crate only proc macros use.
+        # A deduplicated tree still prints every node, a repeat with ` (*)`
+        # and without its children, so it names the same package features;
+        # `--no-dedupe` repeats every shared subtree, which grows with each
+        # crate layer (hundreds of millions of lines). Without `--color never`
+        # a CI that forces colour wraps the ` (*)` in escape codes.
         def tree(*selection):
             try:
                 listing = subprocess.run(
                     ['cargo', 'tree', '--locked', '--offline', *selection, '-e', 'normal,build,dev',
-                     '--prefix', 'none', '--no-dedupe', '-f', '{p} {f}'],
+                     '--prefix', 'none', '-f', '{p} {f}', '--color', 'never'],
                     cwd=REPOSITORY, check=True, capture_output=True, text=True).stdout
             except FileNotFoundError:
                 self.skipTest('needs cargo')
@@ -396,7 +401,12 @@ class CargoRunTests(unittest.TestCase):
             return features
         core = tree('-p', 'vera20k-core', '--features', ','.join(cargo_run.WORKSPACE_CORE_FEATURES))
         workspace = tree('--workspace')
-        self.assertEqual({key: value for key, value in workspace.items() if key in core}, core)
+        # Only the packages that differ, as (core-only, workspace) features,
+        # printed in full.
+        differing = {key: (sorted(value), sorted(workspace.get(key, ())))
+                     for key, value in core.items() if workspace.get(key) != value}
+        self.maxDiff = None
+        self.assertEqual(differing, {})
 
     def fake_cargo(self, *, code=0, mutate=False, artifact=True, host_profile=None):
         # Emulates Cargo's *public JSON output*, including a misleading stale

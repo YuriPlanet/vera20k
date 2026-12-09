@@ -2048,7 +2048,7 @@ impl Simulation {
     /// Both coordinate and height-level callers use the same Unlimbo body.
     /// `ObjectClass::Unlimbo @ 0x005F4EC0`'s coordinate, put over Location `+0x9C` as the
     /// request its SetLocation (vt+0x1B4 at `0x005F4FA8`) stores.
-    pub(crate) fn reveal_constructed_object_at_coord_with_overlay_context(
+    pub fn reveal_constructed_object_at_coord_with_overlay_context(
         &mut self,
         stable_id: u64,
         coord: crate::sim::components::DriveCoord,
@@ -4383,7 +4383,7 @@ impl Simulation {
                     &self.houses,
                     &self.ext_modules,
                     owner_id,
-                    vera20k_wasm_ext::DOMAIN_FORCES,
+                    vera20k_wasm_ext_abi::DOMAIN_FORCES,
                 )
             {
                 move_ground_forces_to_base(

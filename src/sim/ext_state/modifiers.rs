@@ -136,7 +136,7 @@
 
 use std::collections::BTreeMap;
 
-use vera20k_wasm_ext::triggers::{
+use vera20k_wasm_ext_abi::triggers::{
     EVENT_MODIFIER_EXPIRE, EVENT_MODIFIER_STACKS, EVENT_MODIFIER_START,
 };
 
@@ -161,7 +161,7 @@ pub enum ModifierOp {
 
 impl ModifierOp {
     /// From the ABI value, which the sandbox checked to be 0..=2.
-    pub(super) const fn from_abi(op: i32) -> Self {
+    pub const fn from_abi(op: i32) -> Self {
         match op {
             0 => Self::Add,
             1 => Self::Multiply,
@@ -264,7 +264,7 @@ impl Stat {
     }
 
     /// A property this build's owners read ([`Self::from_property`] filtered).
-    pub(super) fn wired_property(name: &str) -> Option<Self> {
+    pub fn wired_property(name: &str) -> Option<Self> {
         Self::from_property(name).filter(|stat| stat.wired())
     }
 
@@ -291,7 +291,7 @@ impl Stat {
     }
 
     /// Whether the property belongs to a house, not an object.
-    pub(super) const fn on_house(self) -> bool {
+    pub const fn on_house(self) -> bool {
         matches!(self, Self::BuildTime)
     }
 
@@ -496,7 +496,7 @@ impl GameEntity {
 
     /// Active modifiers on this object from `origin` in `group`,
     /// including modifiers whose terms leave the stat unchanged.
-    pub(super) fn module_modifier_count(&self, origin: ModuleSource, group: i32) -> usize {
+    pub fn module_modifier_count(&self, origin: ModuleSource, group: i32) -> usize {
         self.module_terms()
             .and_then(|terms| terms.group_counts.get(&(origin, group)))
             .copied()
@@ -594,7 +594,7 @@ impl GameEntity {
     /// The `ImmunityFlags` property: the type's immunities (`object`, this
     /// object's type), with Ares' rank abilities and EMP rules under Ares,
     /// or a module override.
-    pub(super) fn immunity_flags(
+    pub fn immunity_flags(
         &self,
         object: &crate::rules::object_type::ObjectType,
         rules: &RuleSet,
@@ -715,7 +715,7 @@ impl ModifierStore {
     }
 
     /// Handles from `after` on, in insertion order.
-    pub(super) fn handles_from(&self, after: u64) -> impl Iterator<Item = u64> + '_ {
+    pub fn handles_from(&self, after: u64) -> impl Iterator<Item = u64> + '_ {
         self.modifiers.range(after..).map(|(handle, _)| *handle)
     }
 
@@ -725,7 +725,7 @@ impl ModifierStore {
     }
 
     /// How many modifiers `target` holds in `group`, of any origin.
-    pub(super) fn group_count(&self, target: u64, group: i32) -> usize {
+    pub fn group_count(&self, target: u64, group: i32) -> usize {
         self.modifiers
             .values()
             .filter(|m| m.target == target && m.group == group)
@@ -748,7 +748,7 @@ impl ModifierStore {
 
     /// `RemoveModifiers` (appendix 5.3): drops the modifiers `origin` put on
     /// `target` in `group`, only those of `stat` when given.
-    pub(super) fn remove_group(
+    pub fn remove_group(
         &mut self,
         entities: &mut EntityStore,
         houses: &mut Houses,
@@ -798,7 +798,7 @@ impl ModifierStore {
     }
 
     /// Removes one modifier; `None` when none has that handle.
-    pub(super) fn remove(
+    pub fn remove(
         &mut self,
         entities: &mut EntityStore,
         houses: &mut Houses,
@@ -810,7 +810,7 @@ impl ModifierStore {
     }
 
     /// Removes the modifiers whose time is up at `frame`, in handle order.
-    pub(super) fn expire(
+    pub fn expire(
         &mut self,
         entities: &mut EntityStore,
         houses: &mut Houses,
@@ -834,7 +834,7 @@ impl ModifierStore {
 
     /// Rebuilds every object's cache, after a load. The body rates it
     /// writes are the saved ones: the saved native word scaled again.
-    pub(super) fn refresh_all(&mut self, entities: &mut EntityStore, houses: &mut Houses) {
+    pub fn refresh_all(&mut self, entities: &mut EntityStore, houses: &mut Houses) {
         let mut targets: Vec<u64> = self.modifiers.values().map(|m| m.target).collect();
         targets.sort_unstable();
         targets.dedup();
@@ -925,7 +925,7 @@ impl ModifierStore {
 
     /// The composed module `BuildTimeMultiplier` of house `index`, raw
     /// `fixed`: 1.0 without a modifier.
-    pub(super) fn house_build_time(houses: &Houses, index: usize) -> i64 {
+    pub fn house_build_time(houses: &Houses, index: usize) -> i64 {
         houses
             .order()
             .get(index)
@@ -999,10 +999,10 @@ const ALL_STATS: [Stat; Stat::COUNT] = [
 
 impl Modifier {
     /// A modifier's property (appendix 7.3), at `frame`.
-    pub(super) fn property(&self, name: &str, frame: u32) -> Option<i64> {
+    pub fn property(&self, name: &str, frame: u32) -> Option<i64> {
         Some(match name {
             "Target" => self.target as i64,
-            "Property" => i64::from(vera20k_wasm_ext::property_id(self.stat.property())?),
+            "Property" => i64::from(vera20k_wasm_ext_abi::property_id(self.stat.property())?),
             "Op" => self.op.abi(),
             "Value" => self.value,
             "Remaining" => self
@@ -1023,7 +1023,7 @@ impl Modifier {
         ModuleEvent {
             modifier: handle,
             other: u64::try_from(self.source).unwrap_or(0),
-            value: vera20k_wasm_ext::property_id(self.stat.property()).map_or(-1, i64::from),
+            value: vera20k_wasm_ext_abi::property_id(self.stat.property()).map_or(-1, i64::from),
             house: house.and_then(|index| u32::try_from(index).ok()),
             ..ModuleEvent::new(kind, if house.is_some() { 0 } else { self.target })
         }
@@ -1050,7 +1050,7 @@ pub(crate) fn set_body_rot(
 /// after its module `BuildTimeMultiplier` changed, as the power pass
 /// calls it after a power change: every build of the house takes its
 /// new rate at once, the running step keeps its armed timer.
-pub(super) fn refresh_module_house_rates(
+pub fn refresh_module_house_rates(
     entities: &EntityStore,
     interner: &StringInterner,
     production: &mut ProductionState,
@@ -1075,7 +1075,7 @@ pub(super) fn refresh_module_house_rates(
 
 /// [`refresh_module_house_rates`] for each house a removed
 /// modifier in `removed` was on.
-pub(super) fn refresh_rates_after_removal(
+pub fn refresh_rates_after_removal(
     entities: &EntityStore,
     interner: &StringInterner,
     production: &mut ProductionState,
@@ -1109,7 +1109,7 @@ impl ModuleEvent {
     /// (`Simulation::raise_module_event`): the module phase's expiry,
     /// `modify`'s same-group replacement, `unmodify` and `RemoveModifiers`.
     #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub(super) fn modifiers_expired<'a>(
+    pub fn modifiers_expired<'a>(
         removed: &'a [(u64, Modifier)],
     ) -> impl Iterator<Item = Self> + use<'a> {
         removed
@@ -1123,10 +1123,7 @@ impl ModuleEvent {
     /// replaced (`Simulation::raise_module_event`), then
     /// [`Self::modifier_stacks`] for the same modifier.
     #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub(super) fn modifier_started(
-        modifiers: &ModifierStore,
-        handle: u64,
-    ) -> Option<(Modifier, Self)> {
+    pub fn modifier_started(modifiers: &ModifierStore, handle: u64) -> Option<(Modifier, Self)> {
         let modifier = modifiers.get(handle).cloned()?;
         let event = modifier.event(EVENT_MODIFIER_START, handle);
         Some((modifier, event))
@@ -1137,7 +1134,7 @@ impl ModuleEvent {
     /// raise (whose triggers may change the group); `None` without a
     /// listener. `modify` raises it (`Simulation::raise_module_event`).
     #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub(super) fn modifier_stacks(
+    pub fn modifier_stacks(
         trigger_runtime: &TriggerRuntime,
         modifiers: &ModifierStore,
         modifier: &Modifier,

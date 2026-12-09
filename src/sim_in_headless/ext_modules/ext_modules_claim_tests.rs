@@ -171,5 +171,5 @@ fn a_mod_ai_seat_starts_claimed_only_under_a_controller() {
     sim.ext_modules.set_controller_for_test(true);
     seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 1);
-    assert_eq!(sim.ext_modules.claims_for_test().mask(computer), DOMAIN_ALL);
+    assert_eq!(sim.ext_modules.claims().mask(computer), DOMAIN_ALL);
 }

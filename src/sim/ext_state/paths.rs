@@ -64,7 +64,9 @@
 //! previous link's (the native cell for the first). The destination setter
 //! then takes it as it takes the native one (`DestinationSet` included).
 
-use vera20k_wasm_ext::decide::{EVENT_APPROACH_POINT, EVENT_PATH_FOUND, MAX_PATH_CELLS, PathCell};
+use vera20k_wasm_ext_abi::decide::{
+    EVENT_APPROACH_POINT, EVENT_PATH_FOUND, MAX_PATH_CELLS, PathCell,
+};
 
 use super::decide::{DecideAsk, Decided};
 use super::{ModuleEvent, Ref, cell_ref, decode_ref};

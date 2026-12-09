@@ -6,6 +6,7 @@
 use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
 
 use super::ModuleSource;
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};

@@ -94,7 +94,7 @@ impl PreparedSavedGame {
         view: &SavedGamePreparationView<'_>,
         assets: &mut AssetManager,
     ) -> Result<PreparedSavedResources, PreparedLoadError> {
-        let mut staged = StagedPlayerSave::load(bytes)?;
+        let mut staged = StagedPlayerSave::load(bytes, vera20k_core::sim_drivers())?;
         let elapsed_clock =
             crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::from_saved_accumulator(
                 staged.saved_resources().map().elapsed_buckets(),

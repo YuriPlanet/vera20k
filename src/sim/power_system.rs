@@ -479,7 +479,7 @@ pub struct PowerStates {
 }
 
 impl PowerStates {
-    pub(crate) fn get(&self, house: &InternedId) -> Option<&PowerState> {
+    pub fn get(&self, house: &InternedId) -> Option<&PowerState> {
         self.by_house.get(house)
     }
 

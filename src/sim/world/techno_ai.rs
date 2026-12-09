@@ -2184,7 +2184,8 @@ pub(crate) use building_missions::ares_prism_shot_damage_add;
 pub(crate) use building_missions::building_admits_target;
 pub(crate) use building_retaliation::building_c4_alarm;
 pub(crate) use building_retaliation::building_hit_retaliation;
-pub(crate) use common_body::{object_seen_by, object_visible_on_known_cell};
+pub use common_body::object_seen_by;
+pub use common_body::object_visible_on_known_cell;
 #[cfg(any(test, feature = "test-support"))]
 pub use mission_handlers::infantry_idle_guard_pick_for_test;
 pub(crate) use scan_batch::answer_batched_direct_scans;
@@ -2197,10 +2198,10 @@ pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
-pub(crate) use target_scan::engage_check;
+pub use target_scan::engage_check;
 pub(crate) use target_scan::greatest_threat_represented;
 pub use target_scan::selected_weapon_fire_error;
-pub(crate) use target_scan::target_check;
+pub use target_scan::target_check;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]

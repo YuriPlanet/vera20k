@@ -6,6 +6,7 @@
 use vera20k_wasm_ext::triggers::{ACTION_MODULE, EVENT_MODIFIER_EXPIRE, EVENT_TIMER};
 
 use super::actions::{ALLOW_TYPE, CONVERT, HEAL, LOG, MODIFY, SET_PROPERTY};
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;

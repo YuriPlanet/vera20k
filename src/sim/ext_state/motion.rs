@@ -97,8 +97,8 @@
 
 use std::collections::BTreeMap;
 
-use vera20k_wasm_ext::Status;
-use vera20k_wasm_ext::decide::{EVENT_MOVE_FRAME, MoveStep};
+use vera20k_wasm_ext_abi::Status;
+use vera20k_wasm_ext_abi::decide::{EVENT_MOVE_FRAME, MoveStep};
 
 use super::ModuleEvent;
 use super::decide::DecideAsk;
@@ -146,7 +146,7 @@ const PUSH_LEPTONS_PER_FRAME: u64 = 64;
 
 /// The pushes in progress (module docs), by object creation serial.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ModuleMotions {
+pub struct ModuleMotions {
     pushes: BTreeMap<u64, Push>,
 }
 
@@ -165,7 +165,7 @@ impl ModuleMotions {
         self.pushes.is_empty()
     }
 
-    pub(crate) fn end_push(&mut self, id: u64) {
+    pub fn end_push(&mut self, id: u64) {
         if !self.pushes.is_empty() {
             self.pushes.remove(&id);
         }
@@ -491,7 +491,8 @@ fn module_ground_step(
             object_placement_scope.depth(),
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities, &substrate.slave_managers,
+            &substrate.entities,
+            &substrate.slave_managers,
             interner,
             terrain_objects,
             session,
@@ -569,7 +570,7 @@ fn module_ground_step(
 }
 
 /// `Push` on object `id` toward `cell` (module docs).
-pub(crate) fn start_module_push(
+pub fn start_module_push(
     entities: &mut EntityStore,
     ext_modules: &mut ExtModules,
     id: u64,

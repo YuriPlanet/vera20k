@@ -83,7 +83,8 @@ const RESCHEDULE_BASE_FRAMES: i32 = 105;
 /// `HouseClass::Update @ 0x004F8FBE..0x004F9032`: a computer house whose
 /// Strategy timer has expired runs [`building_strategy`], and the timer
 /// restarts at this frame with the delay it returns.
-pub(crate) fn update_strategy(
+#[doc(hidden)]
+pub fn update_strategy(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
@@ -210,7 +211,7 @@ fn building_strategy(
             &sim.houses,
             &sim.ext_modules,
             owner,
-            vera20k_wasm_ext::DOMAIN_PRODUCTION,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         )
     {
         crate::sim::ai_build_need::manage_build_queue(sim, rules, owner, registry, frame_effects);
@@ -240,7 +241,7 @@ fn sell_off_and_hunt(
         &sim.houses,
         &sim.ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
     ) {
         fire_sale(sim, rules, owner, registry, frame_effects);
     }
@@ -248,7 +249,7 @@ fn sell_off_and_hunt(
         &sim.houses,
         &sim.ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     ) {
         all_to_hunt(sim, rules, owner, registry, frame_effects);
     }
@@ -308,7 +309,7 @@ fn phobos_last_legs_actions(
                 &sim.houses,
                 &sim.ext_modules,
                 owner,
-                vera20k_wasm_ext::DOMAIN_PRODUCTION,
+                vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
             )
         {
             log::debug!("{} sells off on its last legs", sim.interner.resolve(owner));
@@ -320,7 +321,7 @@ fn phobos_last_legs_actions(
             &sim.houses,
             &sim.ext_modules,
             owner,
-            vera20k_wasm_ext::DOMAIN_FORCES,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
         )
     {
         all_to_hunt(sim, rules, owner, registry, frame_effects);

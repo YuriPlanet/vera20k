@@ -262,7 +262,7 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
             view.houses,
             view.ext_modules,
             team.owner,
-            vera20k_wasm_ext::DOMAIN_FORCES,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
         ) || team.waits_out_suspension(current_frame)
         {
             continue;
