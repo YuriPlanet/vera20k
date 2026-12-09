@@ -1,7 +1,7 @@
-//! RA2 `0x006FC073`: a docked unit standing on a building is admitted by the
-//! band-box dynamic gate, while Yuri's Revenge refuses it. Native RA2 replaces
-//! the `call 0x0047C520` (BuildingClass lookup on the attach-parent chain) with
-//! `xor eax,eax`; `ra2mode_fixes.asm` gates that on `Ra2Mode`.
+//! A docked unit standing on a building: Yuri's Revenge keeps it out of a
+//! band box (`0x006FC05D..0x006FC07E`, CellClass::GetBuilding `0x0047C520` on
+//! its cell), while RA2 mode admits it, as game.exe's band callback
+//! (`0x0049C3F0`) has no docked test.
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
@@ -84,7 +84,7 @@ fn ra2_admits_a_docked_unit_standing_on_a_building_but_yr_refuses() {
             Some(&yr_rules),
             Some(yr_sim.interner()),
         ),
-        "YR keeps the 0x0047C520 lookup and refuses the docked-on-building unit"
+        "YR refuses the docked unit on a building (0x006FC073)"
     );
 
     let (ra2_sim, ra2_rules, ra2_id) = docked_on_depot(true);
@@ -97,7 +97,7 @@ fn ra2_admits_a_docked_unit_standing_on_a_building_but_yr_refuses() {
             Some(&ra2_rules),
             Some(ra2_sim.interner()),
         ),
-        "RA2 replaces the lookup with xor eax,eax and admits the same unit"
+        "RA2's band callback has no docked test and admits the same unit"
     );
 }
 

@@ -347,6 +347,135 @@ fn a_miner_enters_the_players_refinery_unless_a_tank_owns_the_cursor() {
     assert_eq!(selected, [tank, miner]);
 }
 
+/// RA2's Unit building arm (game.exe `0x00703E7B..0x00703EC5`) asks CAN_LOAD
+/// whatever the base action. An armed Grizzly's base action over an ally's
+/// Service Depot is 0 (Techno's tail refuses another House's object to an
+/// armed player's object), so YR's arm, which runs only for Select
+/// (`0x00740134`), never asks, and the tank cannot enter. RA2's asks, and
+/// the tank is sent in, Alt or not: Alt's Move comes from Techno's
+/// What_Action (game.exe `0x006CC8CC..0x006CC8FA`), before the arm. An
+/// ally's power plant admits no one in either mode.
+#[test]
+fn ra2_sends_an_armed_tank_into_an_allys_service_depot() {
+    let Some((retail, registry)) = retail() else {
+        return;
+    };
+    for ra2 in [false, true] {
+        let mut rules = retail.rules.clone();
+        rules.set_ra2_for_test(ra2);
+        let rules = &rules;
+        let (sim, depot, tank, _) = scene_with(rules, "GADEPT", "Russians");
+        assert_eq!(
+            entry_action(
+                &sim,
+                rules,
+                tank,
+                depot,
+                OrderModifier::Normal,
+                false,
+                Some(&registry)
+            ),
+            ra2.then_some(crate::sim::world::EntryClickAction::Enter),
+            "ra2 {ra2}"
+        );
+        assert_eq!(
+            cursor(&sim, rules, &registry, tank, depot) == Some(CursorId::Enter),
+            ra2,
+            "ra2 {ra2}"
+        );
+        assert_eq!(
+            chord_cursor(
+                &sim,
+                rules,
+                &registry,
+                tank,
+                depot,
+                OrderModifier::Normal,
+                true,
+            ) == Some(CursorId::Enter),
+            ra2,
+            "Alt, ra2 {ra2}"
+        );
+        let mut selected = vec![tank];
+        let orders = entry_orders(
+            &sim,
+            rules,
+            &selected.clone(),
+            &mut selected,
+            &hover(depot),
+            OrderModifier::Normal,
+            false,
+            Some(&registry),
+        );
+        if ra2 {
+            assert_eq!(orders, Some(vec![enter(tank, depot)]));
+            assert!(selected.is_empty());
+        } else {
+            assert_eq!(orders, None);
+            assert_eq!(selected, [tank]);
+        }
+
+        let (sim, power, tank, _) = scene_with(rules, "GAPOWR", "Russians");
+        assert_eq!(
+            entry_action(
+                &sim,
+                rules,
+                tank,
+                power,
+                OrderModifier::Normal,
+                false,
+                Some(&registry)
+            ),
+            None,
+            "ra2 {ra2}"
+        );
+    }
+}
+
+/// The tank RA2 mode sends into an ally's Service Depot docks there and is
+/// repaired at its own House's expense: the depot's CAN_LOAD and docking
+/// admit an allied Unit as they admit the depot owner's.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn ra2_an_allys_service_depot_repairs_the_players_tank() {
+    let Some((retail, _)) = retail() else {
+        return;
+    };
+    let mut rules = retail.rules.clone();
+    rules.set_ra2_for_test(true);
+    let rules = &rules;
+    let (mut sim, depot, tank, _) = scene_with(rules, "GADEPT", "Russians");
+    // The player keeps a building too, so neither House is defeated.
+    sim.spawn_object("GAPOWR", "Americans", 3, 8, 0, rules)
+        .expect("american power plant");
+    let americans = sim.interner().get("Americans").unwrap();
+    sim.houses_mut_for_test()
+        .get_mut(&americans)
+        .unwrap()
+        .economy_mut_for_test()
+        .set_credits_for_test(5_000);
+    let damaged = sim.entities().get(tank).unwrap().health.current() / 2;
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .health
+        .set_for_test(damaged);
+    assert!(sim.apply_command("Americans", &enter(tank, depot), Some(rules)));
+    for _ in 0..900 {
+        sim.advance_tick(&[], Some(rules), None, None, 67);
+        if sim.entities().get(tank).unwrap().health.current() > damaged {
+            break;
+        }
+    }
+    assert!(
+        sim.entities().get(tank).unwrap().health.current() > damaged,
+        "the ally's depot repairs the tank"
+    );
+    assert!(
+        sim.houses()[&americans].economy().credits() < 5_000,
+        "the tank's House pays for the repair"
+    );
+}
+
 /// The player's `carrier` beside the Grizzly and GI of [`scene_with`].
 fn carrier_scene(rules: &RuleSet, carrier: &str) -> (Simulation, u64, u64, u64) {
     let (mut sim, _, tank, gi) = scene_with(rules, "GAPOWR", "Americans");

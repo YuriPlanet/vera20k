@@ -1280,7 +1280,9 @@ impl Simulation {
 /// with it (`0x004F9A90`), not being warped out (vt+0x1D4), sends CAN_LOAD
 /// (`0x0074017E`, [`can_load_query`]). Any answer but ROGER leaves Select
 /// (`None`), as a busy, unpowered or selling refinery gives a miner.
-/// Producer-side, like [`Self::unit_repair_action`].
+/// Producer-side, like [`Self::unit_repair_action`]. RA2's arm (game.exe
+/// `0x00703E7B..0x00703EC5`) asks the same over any base action, and the
+/// entry click chain runs it so in RA2 mode.
 ///
 /// [`can_load_query`]: crate::sim::radio::receive::can_load_query
 pub fn unit_building_click_action(
@@ -1369,7 +1371,11 @@ fn unit_building_click_action_with(
 ///   [`Self::unit_building_click_action`]) runs for base action Select
 ///   and asks CAN_LOAD of any building: a refinery, Service Depot, Tank
 ///   Bunker or Grinder that admits it. Its NoEnter skips the passenger
-///   rung (`0x00740296`); otherwise the rung's answer replaces it.
+///   rung (`0x00740296`); otherwise the rung's answer replaces it. RA2's
+///   arm (game.exe `0x00703E7B..0x00703EC5`) has no base-action test, so in
+///   RA2 mode it runs for every base action that reaches it: an armed
+///   tank, whose base action over an ally's building is 0, enters that
+///   ally's Service Depot.
 /// - An Infantryman's passenger row comes first; only when it leaves the
 ///   base action Select does the grinder row (`0x0051F0AF..0x0051F111`)
 ///   answer, without asking: a `Grinding=` building (`+0x16AD`) that is
@@ -1407,6 +1413,13 @@ fn unit_building_click_action_with(
 /// trigger action 62 (`0x006DE02E`, no warp test) puts it back online
 /// mid-warp, and no stock map uses actions 60..62 (production-reader
 /// census). DORMANT.
+///
+/// RESIDUAL (RA2 mode): game.exe's arm answers Enter for every ROGER
+/// (`0x00703EC5`); it has no warp test and no Fly NoEnter or Grind answer,
+/// which are YR's (`0x0074018D..0x007401BC`). RA2's `MovementZone=Fly`
+/// vehicles (ZEP, SHAD, HIND) still answer NoEnter here. It also runs for
+/// base action Attack, which never reaches this layer
+/// (`context_order::entry`).
 ///
 /// RESIDUAL: the depot row first scans the Aircraft type's `Dock=` list
 /// (`+0x3E8`) for the building's type; one listed asks for a free radio
@@ -1494,7 +1507,10 @@ pub fn entry_click_action_with(
     let select = base == EntryBaseAction::Select;
     match actor.category() {
         EntityCategory::Unit => {
-            let building = if select {
+            // RA2's arm (game.exe `0x00703E7B..0x00703EC5`) has no base-action
+            // test: it asks CAN_LOAD over the base action, so an armed tank
+            // over an ally's Service Depot answers Enter.
+            let building = if select || rules.ra2() {
                 unit_building_click_action_with(
                     occupancy,
                     entities,

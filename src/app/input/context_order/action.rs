@@ -244,9 +244,7 @@ fn object_target_is_legal(
 /// points at another house's object, or for a loaner (`+0x3D4`) the player
 /// owns (`+0x41A`); otherwise Select for an object the player may select
 /// (vt+0x138) that is neither selected (`+0x83`) nor warped out (vt+0x1D4),
-/// and 0 for any other. In RA2 mode the identity test also admits an allied
-/// BuildingClass target, letting a player send a unit into an ally's service
-/// depot (`hack 0x00700594` in yr-patches); YR mode keeps the original test.
+/// and 0 for any other.
 ///
 /// Cell target (`TechnoClass::What_Action_OnCell @ 0x00700600`): the rung is
 /// a human player's too (`0x007008A6..0x007008B3`), and the caller has asked
@@ -616,25 +614,9 @@ fn base_action(
     // unless an armed player's object points at another House's, or at its
     // own loaner. The warp arm (`0x006FFF03..0x006FFF8A`) asks the same
     // without the target's own warp test (`0x007005CD`).
-    // `admit_ra2_ally` is only for the ordinary tail. The warp arm has its own
-    // identity test (`0x006FFF32..0x006FFF40`), which the RA2 patch does NOT
-    // alter, so a warping actor must keep the strict same-House answer.
-    let selects = |target_id: u64, warp_test: bool, admit_ra2_ally: bool| {
+    let selects = |target_id: u64, warp_test: bool| {
         sim.entities().get(target_id).is_some_and(|object| {
-            // The patched tail asks `IsAlliedWith(targetHouse, actorHouse)`
-            // (one-way): an allied BuildingClass is admitted in RA2 mode so a
-            // player can order into an ally's service depot. See yr-patches
-            // ra2mode_fixes.asm `hack 0x00700594`.
-            let identity_admitted = object.owner() == actor.owner()
-                || (admit_ra2_ally
-                    && rules.ra2()
-                    && object.category() == EntityCategory::Structure
-                    && sim.house_alliances.is_allied(
-                        sim.interner(),
-                        object.owner(),
-                        actor.owner(),
-                    ));
-            !(armed && human && !identity_admitted)
+            !(armed && human && object.owner() != actor.owner())
                 && !(actor.is_mission_only() && actor.seldom.discovery.owned_by_current_house())
                 && sim.object_is_selectable(target_id, rules)
                 && !object.seldom.selection.is_selected()
@@ -659,9 +641,7 @@ fn base_action(
     };
     let mut action = if warping {
         match *target {
-            TargetKind::Entity(target_id) if selects(target_id, false, false) => {
-                AttackAction::Select
-            }
+            TargetKind::Entity(target_id) if selects(target_id, false) => AttackAction::Select,
             _ => AttackAction::None,
         }
     } else if admitted
@@ -687,7 +667,7 @@ fn base_action(
     {
         AttackAction::Attack
     } else if let TargetKind::Entity(target_id) = *target
-        && selects(target_id, true, true)
+        && selects(target_id, true)
     {
         AttackAction::Select
     } else {

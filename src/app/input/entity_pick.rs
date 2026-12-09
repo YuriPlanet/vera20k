@@ -1489,11 +1489,12 @@ fn entities_in_rect(
 /// raised by an infantry deploy toggle or an ordinary MCV deploy: a GI in its
 /// deploy animation stays band-selectable.
 ///
-/// RA2 mode (`0x006FC073`) drops the docked-on-building refusal: the native
-/// `call 0x0047C520` that walks the attach-parent chain for a BuildingClass is
-/// replaced with `xor eax,eax`, so a tank parked inside a repair depot joins a
-/// box selection. Yuri's Revenge keeps the refusal; the two games differ here
-/// and `ra2mode_fixes.asm` gates the patch on `Ra2Mode`.
+/// The docked clause is YR's (`0x006FC05D..0x006FC07E`, CellClass::GetBuilding
+/// `0x0047C520` on the object's cell). RA2 mode admits the docked object:
+/// game.exe has no Techno6FC030 counterpart, and its band callback
+/// (`0x0049C3F0`) asks the object's selectability (vt+0x130, `0x005D54B0`
+/// for a Unit) and then selects it (`0x006C91C0`), neither with a docked
+/// test, so a tank parked on a Service Depot joins a box selection.
 pub(crate) fn selection_dynamic_prefix(
     entity: &crate::sim::game_entity::GameEntity,
     entities: &EntityStore,
@@ -1524,10 +1525,9 @@ pub(crate) fn selection_dynamic_prefix(
     if bunker_linked {
         return false;
     }
-    // RA2 `0x006FC073` replaces the `call 0x0047C520` (walk the attach parent
-    // chain for a BuildingClass) with `xor eax,eax`, so a docked object that
-    // also stands on a building is no longer refused. YR keeps the lookup and
-    // the refusal; `ra2mode_fixes.asm` gates the change on `Ra2Mode`.
+    // YR's docked test (0x006FC05D..0x006FC07E). RA2's band callback
+    // (game.exe 0x0049C3F0) has none: a docked object standing on a
+    // building still joins the box.
     let ra2_admits_docked = rules.is_some_and(|rules| rules.ra2());
     if !ra2_admits_docked
         && entity.seldom.tether.partner().is_some()
