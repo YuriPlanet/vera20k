@@ -147,7 +147,10 @@ fn remote_campaign_services_wait_for_ordinary_discovery_and_retain_it_on_load() 
     // campaign Houses. Added_To_Game's immediate drain is not this scan.
     assert_eq!(sim.power_states()[&remote].total_output(), 0);
     assert_eq!(sim.power_states()[&remote].total_drain(), 0);
-    assert!(!power_system::has_active_radar(sim.power_states(), remote));
+    assert!(!power_system::has_active_radar(
+        sim.power_states().as_map(),
+        remote
+    ));
     assert!(!sim.houses[&remote].spy_sat_active());
 
     let bytes = GameSnapshot::save_validated(&sim, 0, 0, "discovery services", 0);
@@ -190,7 +193,7 @@ fn remote_campaign_services_wait_for_ordinary_discovery_and_retain_it_on_load() 
     lockstep.assess_house_derived_state(remote, &rules, &mut FrameEffects::default());
     assert_eq!(lockstep.power_states()[&remote].total_output(), 200);
     assert!(power_system::has_active_radar(
-        lockstep.power_states(),
+        lockstep.power_states().as_map(),
         remote
     ));
     assert!(lockstep.houses[&remote].spy_sat_active());
@@ -205,7 +208,7 @@ fn remote_campaign_services_wait_for_ordinary_discovery_and_retain_it_on_load() 
     hidden.assess_house_derived_state(remote, &rules, &mut FrameEffects::default());
     assert_eq!(hidden.power_states()[&remote].total_output(), 200);
     assert!(power_system::has_active_radar(
-        hidden.power_states(),
+        hidden.power_states().as_map(),
         remote
     ));
     assert!(hidden.houses[&remote].spy_sat_active());
@@ -228,7 +231,10 @@ fn remote_campaign_services_wait_for_ordinary_discovery_and_retain_it_on_load() 
     assert!(sim.houses[&remote].discovered_by_current_house());
     assert_eq!(sim.power_states()[&remote].total_output(), 200);
     assert_eq!(sim.power_states()[&remote].total_drain(), 150);
-    assert!(power_system::has_active_radar(sim.power_states(), remote));
+    assert!(power_system::has_active_radar(
+        sim.power_states().as_map(),
+        remote
+    ));
     assert!(sim.houses[&remote].spy_sat_active());
     let bytes = GameSnapshot::save_validated(&sim, 0, 0, "discovery services", 0);
     let mut discovered = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())

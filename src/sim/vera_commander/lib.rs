@@ -30,8 +30,6 @@ compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths the commander expects.
 use vera20k_map::{map, rules};
-#[cfg(test)]
-use vera20k_util::util;
 
 #[cfg(any(test, feature = "test-support"))]
 use vera20k_rules::test_fixture;

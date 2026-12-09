@@ -134,8 +134,6 @@
 //! - A decision nested in another module's call gets no merged rules text
 //!   (`rules_get` answers `Unsupported`): the outer call holds it.
 
-use std::collections::BTreeSet;
-
 use vera20k_wasm_ext::decide::{
     DECIDABLE_EVENTS, DECIDE_BUDGET, DECISION_ONLY_EVENTS, DecideRecord, EVENT_PRODUCTION_ALLOWED,
     ResultArea, result_area_bytes, result_len,
@@ -151,11 +149,10 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ext_modules::disable_ext_module;
 use crate::sim::ext_modules::triggers::module_trigger_house;
 use crate::sim::ext_state::ModuleSource;
-use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{CanBuild, can_build};
 use crate::sim::rng::SimRng;
-use crate::sim::trigger_runtime::trigger_difficulty;
+use crate::sim::trigger_runtime::{ProductionAnswers, trigger_difficulty};
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -282,112 +279,79 @@ trait SimExtDecidePriv {
     ) -> Option<Link>;
 }
 
-/// The tech-tree recheck (House+0x1FC) for each house whose kept
-/// `ProductionAllowed` answers changed between `before` and `after`, so
-/// its sidebar gains or drops the type at the late house step, as after
-/// any other change to what it may build.
-fn recheck_changed_production(
-    houses_owner: &mut Houses,
-    before: &BTreeSet<(u32, u32)>,
-    after: &BTreeSet<(u32, u32)>,
-) {
-    let mut houses: Vec<u32> = before
-        .symmetric_difference(after)
-        .map(|&(house, _)| house)
+/// The `ProductionAllowed` step's asks (module docs): every house that is
+/// not defeated, in array order, and every bound type, ascending, with
+/// `last` the previous step's answers. Without a decider it answers nothing.
+fn production_allowed_answers(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    last: &ProductionAnswers,
+) -> ProductionAnswers {
+    let triggers = sim.trigger_runtime().module_triggers();
+    if !triggers.decides(EVENT_PRODUCTION_ALLOWED) {
+        return ProductionAnswers::default();
+    }
+    let types = triggers.decided_types(EVENT_PRODUCTION_ALLOWED);
+    let houses: Vec<(u32, InternedId)> = sim
+        .houses()
+        .order()
+        .iter()
+        .enumerate()
+        .filter(|(_, owner)| sim.houses().get(owner).is_some_and(|h| !h.is_defeated()))
+        .filter_map(|(index, owner)| Some((u32::try_from(index).ok()?, *owner)))
         .collect();
-    houses.dedup();
-    for house in houses {
-        if let Some(owner) = houses_owner.order().get(house as usize).copied() {
-            houses_owner.request_house_tech_tree_recheck(owner);
+    let objects: Vec<(u32, &ObjectType)> = types
+        .iter()
+        .filter_map(|&id| Some((id, techno_type(rules, i32::try_from(id).ok()?)?)))
+        .collect();
+    let mut answers = ProductionAnswers::default();
+    for (house, owner) in houses {
+        for &(type_id, object) in &objects {
+            let native = can_build(
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
+                rules,
+                owner,
+                object,
+                false,
+                true,
+            ) == CanBuild::Yes;
+            let event = ModuleEvent {
+                id: type_id as i32,
+                ..ModuleEvent::new(EVENT_PRODUCTION_ALLOWED, 0)
+            };
+            let ask = DecideAsk::new(event, i64::from(native), allow_or_grant)
+                .for_house(house)
+                .for_type(type_id)
+                // An answer does not lapse because the budget did.
+                .cached(last.answer(house, type_id));
+            let decided = sim.decide_impl(rules, ask);
+            // The sidebar's native answer is the input to the decision.
+            // A module's veto and grant are shared with every CanBuild
+            // route.
+            if let Some(answer) = decided.answer {
+                answers.keep(house, type_id, answer);
+            }
         }
     }
+    answers
 }
 
 impl SimExtDecide for Simulation {
     /// The `ProductionAllowed` step (module docs), at the start of the
     /// module phase: asks for every house that is not defeated and every
-    /// bound type, and keeps the answers of 0 for CanBuild until the next
-    /// step. Without a decider it only clears what an earlier step kept.
+    /// bound type, and keeps the answers of 0 and 2 for CanBuild until the
+    /// next step ([`Simulation::production_allowed_step`]). Without a
+    /// decider it only clears what an earlier step kept.
     fn decide_production_allowed(&mut self, rules: &RuleSet) {
-        let triggers = self.trigger_runtime.module_triggers_mut();
-        if !triggers.decides(EVENT_PRODUCTION_ALLOWED) {
-            if triggers.refuses_any_production() || triggers.grants_any_production() {
-                let last = triggers.take_production_refusals();
-                let last_grants = triggers.take_production_grants();
-                recheck_changed_production(&mut self.houses, &last, &BTreeSet::new());
-                recheck_changed_production(&mut self.houses, &last_grants, &BTreeSet::new());
-            }
-            return;
-        }
-        let types = triggers.decided_types(EVENT_PRODUCTION_ALLOWED);
-        // `native` is CanBuild's own answer, with no module answer kept.
-        let last = triggers.take_production_refusals();
-        let last_grants = triggers.take_production_grants();
-        let houses: Vec<(u32, InternedId)> = self
-            .houses
-            .order()
-            .iter()
-            .enumerate()
-            .filter(|(_, owner)| self.houses.get(owner).is_some_and(|h| !h.is_defeated()))
-            .filter_map(|(index, owner)| Some((u32::try_from(index).ok()?, *owner)))
-            .collect();
-        let objects: Vec<(u32, &ObjectType)> = types
-            .iter()
-            .filter_map(|&id| Some((id, techno_type(rules, i32::try_from(id).ok()?)?)))
-            .collect();
-        let mut refusals = BTreeSet::new();
-        let mut grants = BTreeSet::new();
-        for (house, owner) in houses {
-            for &(type_id, object) in &objects {
-                let native = can_build(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.production,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    &self.ext_modules,
-                    rules,
-                    owner,
-                    object,
-                    false,
-                    true,
-                ) == CanBuild::Yes;
-                let event = ModuleEvent {
-                    id: type_id as i32,
-                    ..ModuleEvent::new(EVENT_PRODUCTION_ALLOWED, 0)
-                };
-                let ask = DecideAsk::new(event, i64::from(native), allow_or_grant)
-                    .for_house(house)
-                    .for_type(type_id)
-                    // An answer does not lapse because the budget did.
-                    .cached(if last.contains(&(house, type_id)) {
-                        Some(0)
-                    } else {
-                        last_grants.contains(&(house, type_id)).then_some(2)
-                    });
-                let decided = self.decide_impl(rules, ask);
-                // The sidebar's native answer is the input to the decision.
-                // A module's veto and grant are shared with every CanBuild
-                // route.
-                match decided.answer {
-                    Some(0) => {
-                        refusals.insert((house, type_id));
-                    }
-                    Some(2) => {
-                        grants.insert((house, type_id));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        recheck_changed_production(&mut self.houses, &last, &refusals);
-        recheck_changed_production(&mut self.houses, &last_grants, &grants);
-        let triggers = self.trigger_runtime.module_triggers_mut();
-        triggers.set_production_refusals(refusals);
-        triggers.set_production_grants(grants);
+        self.production_allowed_step(|sim, last| production_allowed_answers(sim, rules, last));
     }
 
     /// Answers `ask` (module docs: the chain). The point that built it
@@ -411,15 +375,15 @@ impl SimExtDecide for Simulation {
         };
         // No module to ask (or every one is in a call on the stack). A
         // calling module's own links find no slot below: no reentry.
-        if ext_slots(&self.ext_modules).is_empty() {
+        if ext_slots(self.ext_modules()).is_empty() {
             decided.area = area.bytes;
             return decided;
         }
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         let type_id = type_id.or_else(|| {
             triggers.has_type_bindings().then_some(())?;
             let entity = self.entities().get(event.subject)?;
-            let object = entity_object_type(&self.interner, entity, rules)?;
+            let object = entity_object_type(self.interner(), entity, rules)?;
             rules.type_handle(&object.id).map(|handle| handle.0)
         });
         // A weapon, warhead or projectile type binding reaches the kinds
@@ -438,7 +402,7 @@ impl SimExtDecide for Simulation {
         };
         let mut handles = triggers.deciders(event.kind, event.subject, type_id, &weapons);
         // Mod first, then map; creation order within each (a stable sort).
-        handles.sort_by_key(|handle| triggers.get(*handle).map(|t| t.source));
+        handles.sort_by_key(|handle| triggers.get(*handle).map(|t| t.source()));
         for handle in handles {
             let previous = decided.answer.unwrap_or(native);
             let before = (result_area_bytes(event.kind) > 0).then(|| area.bytes.clone());
@@ -497,26 +461,26 @@ impl SimExtDecidePriv for Simulation {
         shape: Option<&LinkShape<'_>>,
         area: &mut ResultArea,
     ) -> Option<Link> {
-        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
-        let trigger = self.trigger_runtime.module_triggers().get(handle)?;
-        if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
+        let difficulty = trigger_difficulty(self.session(), self.trigger_runtime());
+        let trigger = self.trigger_runtime().module_triggers().get(handle)?;
+        if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
             return None;
         }
-        let (source, key, fixed_house) = (trigger.source, trigger.decide_key, trigger.house);
-        let def = trigger.events.first()?.clone();
+        let (source, key, fixed_house) = (trigger.source(), trigger.decide_key(), trigger.house());
+        let def = trigger.events().first()?.clone();
         let clauses = def.clauses.clone();
-        let index = ext_slots(&self.ext_modules)
+        let index = ext_slots(self.ext_modules())
             .iter()
             .position(|slot| slot.source == source)?;
-        let frame = self.session.binary_frame();
-        if ext_slots(&self.ext_modules)[index].disabled.is_some() {
+        let frame = self.session().binary_frame();
+        if ext_slots(self.ext_modules())[index].disabled.is_some() {
             return None;
         }
         let house = house.or(fixed_house).or_else(|| {
             module_trigger_house(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
+                self.entities(),
+                self.interner(),
+                self.houses(),
                 rules,
                 event.subject,
             )
@@ -524,7 +488,7 @@ impl SimExtDecidePriv for Simulation {
         if !self.module_clauses_hold(rules, source, &clauses, event, house) {
             return None;
         }
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         if triggers.is_done(handle, event.subject) {
             return None;
         }
@@ -532,16 +496,12 @@ impl SimExtDecidePriv for Simulation {
         // would be asked counts as skipped. Before the latch: a skipped link
         // has not fired.
         let (used, pool) =
-            ext_slots_mut(&mut self.ext_modules)[index].decision_pool(frame, event.kind);
+            ext_slots_mut(self.ext_modules_mut())[index].decision_pool(frame, event.kind);
         if *used >= pool {
             return Some(Link::Unasked);
         }
         // One event: the instance fires each time unless one-time and done.
-        if !self
-            .trigger_runtime
-            .module_triggers_mut()
-            .latch(handle, event.subject, 1)
-        {
+        if !self.module_triggers_mut().latch(handle, event.subject, 1) {
             return None;
         }
         let mut record = DecideRecord {
@@ -556,12 +516,12 @@ impl SimExtDecidePriv for Simulation {
             (record.event.value, record.event.value2) = shape(&def, previous);
         }
         let stream_key = (source, event.subject, event.kind);
-        let seed = self.session.seed();
-        let decide = &mut ext_runtime_mut(&mut self.ext_modules).decide;
+        let seed = self.session().seed();
+        let decide = &mut ext_runtime_mut(self.ext_modules_mut()).decide;
         decide.roll_to(frame);
         let mut stream = decide.take_stream(seed, stream_key);
         std::mem::swap(
-            &mut ext_slots_mut(&mut self.ext_modules)[index].rng,
+            &mut ext_slots_mut(self.ext_modules_mut())[index].rng,
             &mut stream,
         );
         let result = self.with_ext_module(
@@ -576,28 +536,21 @@ impl SimExtDecidePriv for Simulation {
             },
         );
         std::mem::swap(
-            &mut ext_slots_mut(&mut self.ext_modules)[index].rng,
+            &mut ext_slots_mut(self.ext_modules_mut())[index].rng,
             &mut stream,
         );
-        ext_runtime_mut(&mut self.ext_modules)
+        ext_runtime_mut(self.ext_modules_mut())
             .decide
             .put_back(stream_key, stream);
         match result {
             Ok((answer, spent)) => {
-                *ext_slots_mut(&mut self.ext_modules)[index]
+                *ext_slots_mut(self.ext_modules_mut())[index]
                     .decision_pool(frame, event.kind)
                     .0 += spent;
                 answer.map(Link::Answered)
             }
             Err(fault) => {
-                disable_ext_module(
-                    &mut self.trigger_effects,
-                    &mut self.trigger_runtime,
-                    &mut self.ext_modules,
-                    index,
-                    Export::Decide,
-                    fault,
-                );
+                disable_ext_module(self, index, Export::Decide, fault);
                 None
             }
         }

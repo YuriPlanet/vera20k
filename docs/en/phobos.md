@@ -18,6 +18,7 @@ match reach the same answer from the same rules, mode and map
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
+- [Power plant enhancers](phobos-power-plant-enhancer.md)
 - The image swap (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike target eligibility](phobos-airstrike-targets.md)

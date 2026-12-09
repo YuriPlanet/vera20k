@@ -224,7 +224,7 @@ pub(super) fn scout(
     if tuning.keep_scouting
         && (state.ore_frame == 0 || frame.saturating_sub(state.ore_frame) >= ORE_FRAMES)
     {
-        if let Some(terrain) = sim.map.resolved_terrain.as_ref() {
+        if let Some(terrain) = sim.resolved_terrain() {
             let ore = crate::rules::terrain_rules::LandType::Tiberium.as_index();
             state.ore = ore_fields(view, &state.ore, |(x, y)| {
                 terrain.cell(x, y).is_some_and(|cell| cell.land_type == ore)
@@ -320,7 +320,7 @@ pub(super) fn scout(
                 state.scout_frame = frame.max(1);
                 log.push(format!(
                     "scout {} sent to {}",
-                    sim.interner.resolve(unit.type_id),
+                    sim.interner().resolve(unit.type_id),
                     if finding {
                         "find the enemy"
                     } else {
@@ -364,7 +364,7 @@ pub(super) fn scout(
             if let Some(unit) = pick {
                 log.push(format!(
                     "scout {} sent to {}",
-                    sim.interner.resolve(unit.type_id),
+                    sim.interner().resolve(unit.type_id),
                     if finding {
                         "find the enemy"
                     } else {
@@ -447,7 +447,7 @@ pub(super) fn scout(
         if cell != state.scout_cell {
             log.push(format!(
                 "scout {} watches {:?}, not seen for {} frames",
-                sim.interner.resolve(scout.type_id),
+                sim.interner().resolve(scout.type_id),
                 cell,
                 frame.saturating_sub(memory.seen_frame(cell))
             ));

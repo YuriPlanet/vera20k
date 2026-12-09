@@ -284,7 +284,6 @@ struct Answers {
     building_online: bool,
     building_cloak_stage: u8,
     driver_killed: bool,
-    #[cfg(feature = "phobos")]
     is_power_plant_enhancer_active: bool,
     emp_remaining: i32,
     is_under_emp: bool,
@@ -322,7 +321,6 @@ impl Answers {
             building_online: entity.building_online(),
             building_cloak_stage: entity.building_cloak_stage(),
             driver_killed: entity.driver_killed(),
-            #[cfg(feature = "phobos")]
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
@@ -993,7 +991,6 @@ impl ObjectRecord {
         self.answers.driver_killed
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn is_power_plant_enhancer_active(&self) -> bool {
         self.answers.is_power_plant_enhancer_active
     }

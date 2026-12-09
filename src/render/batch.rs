@@ -787,7 +787,7 @@ pub struct BatchRenderer {
     /// pipelines): one `R8Unorm` texture read with `textureLoad`, and the
     /// skip table beside it.
     zshape_bind_group_layout: wgpu::BindGroupLayout,
-    /// 1x1 neutral z-shape used when no BUILDNGZ.SHA is loaded.
+    /// 1x1 neutral z-shape used when no BUILDNGZ z-shape is loaded.
     default_zshape_bind_group: wgpu::BindGroup,
     /// The skip table (`render::zshape_skips`), written once per picture and
     /// bound at binding 1 of every z-shape group.

@@ -47,7 +47,9 @@ HarmonyOS PC를 사용 중이라면 IChuJianI가 만든 비공식 [HRA20K 포트
 
 메인테이너가 리뷰, 통합, 병합을 도와드립니다. 기여에 대한 공로는 모두 본인에게 귀속됩니다. 기여 약관은 [CONTRIBUTING.md](../../CONTRIBUTING.md)를 참고하세요.
 
-관리자: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+관리자: [Halvor Nikolai Rusten](https://github.com/hrusten), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [Norrapat Nimmanee](https://github.com/icharge)
+
+메인테이너: [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [zzzzzzzh321](https://github.com/zzzzzzzh321), [八音盒](https://github.com/1372704087), [hathlife](https://github.com/hathlife), [IronShock](https://github.com/IronShock)
 
 토론은 [Discord](https://discord.gg/kmjRUn5m5F)와 QQ 그룹(1097193563)에서 이루어집니다.
 

@@ -561,7 +561,7 @@ pub(crate) fn hunt(
                         log.push(format!(
                             "hunt goes on: {} hunters after {} at {:?}",
                             hunters.len(),
-                            sim.interner.resolve(prey.type_id),
+                            sim.interner().resolve(prey.type_id),
                             prey.cell
                         ));
                         hunt.target = prey.id;
@@ -702,7 +702,7 @@ pub(crate) fn hunt(
         "hunt: {} fast units worth {} go after {} at {:?} (worth {}), guarded by {}, out of the defenses' reach and far from the enemy army",
         chosen.len(),
         force.value,
-        sim.interner.resolve(prey.type_id),
+        sim.interner().resolve(prey.type_id),
         prey.cell,
         prey.worth,
         prey.guard.value

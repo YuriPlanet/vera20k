@@ -135,8 +135,7 @@ Intentional boundaries/adaptations:
   rules are not transplanted into this PR. Launch sites use VERA's existing
   provider owner, including native `AuxBuilding` prerequisites.
 - ra2-mono's delayed support-effect state and custom extensions are not
-  copied: this launch is synchronous as in Ares GenericWarhead. The source's
-  broader pipeline is not a claim that VERA now implements AttachEffect/EMP.
+  copied: this launch is synchronous as in Ares GenericWarhead.
 
 - Target masks accept any occupant whose type and house both qualify. This
   differs from Ares's singular `Cell.GetContent()` selection in mixed-occupant
@@ -147,8 +146,11 @@ Intentional boundaries/adaptations:
 
 This is not general Ares compatibility and does not load an Ares DLL.
 Only warhead behavior already represented by VERA's shared combat pipeline
-is available. Ares warhead extensions such as EMP, attached effects, ripple,
-iron-curtain effects and permanent mind control are not added by this feature.
+is available. Ares warhead extensions this payload delivers — the ion-cannon
+ripple, the iron-curtain grant, EMP and the warhead's own `AttachEffect` — run
+through that pipeline on area damage, as they do from a bullet's detonation
+(`apply_area_damage` runs the same boundary as `emit_detonation_receivers`).
+Permanent mind control remains outside it.
 Custom cursors, additional selector strategies and stock-type Ares redirections
 remain separate work. Shared launch animations/sounds use the presentation owner
 rather than this payload. Charge-drain superweapons remain unsupported here.

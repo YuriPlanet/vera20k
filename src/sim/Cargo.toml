@@ -20,11 +20,15 @@ path = "lib.rs"
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
 release-save-tests = ["sim::snapshot::release_save_tests"]
+scenario = ["sim::headless_scenario"]
 sim-a-b = ["sim::a", "sim::b"]
 sim-bridge-sim = ["sim::bridge_sim_tests"]
 sim-c-g = ["sim::c", "sim::d", "sim::e", "sim::f", "sim::g"]
 sim-combat-a-c = ["sim::combat::a", "sim::combat::b", "sim::combat::c"]
 sim-combat-d-z = ["sim::combat"]
+sim-headless-movement = ["sim::scenario_tests::movement"]
+sim-headless-retail = ["sim::scenario_tests"]
+sim-headless-world = ["sim::scenario_tests::world"]
 sim-h-o = [
     "sim::h", "sim::i", "sim::j", "sim::k", "sim::l", "sim::m", "sim::n", "sim::o",
 ]
@@ -93,12 +97,16 @@ test-support = [
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-release-save-tests = []
+tests-scenario = []
 tests-sim-a-b = []
 tests-sim-bridge-sim = []
 tests-sim-c-g = []
 tests-sim-combat-a-c = []
 tests-sim-combat-d-z = []
 tests-sim-h-o = []
+tests-sim-headless-movement = []
+tests-sim-headless-retail = []
+tests-sim-headless-world = []
 tests-sim-movement = []
 tests-sim-p-s = []
 tests-sim-pathfinding-sim = []

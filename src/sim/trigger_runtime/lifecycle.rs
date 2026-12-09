@@ -441,6 +441,8 @@ pub fn initialize_trigger_definitions(
     };
 }
 
+/// The difficulty triggers admit by: the player's campaign difficulty,
+/// Normal (1) outside a campaign.
 pub fn trigger_difficulty(
     session: &ScenarioSession,
     triggers: &crate::sim::trigger_runtime::TriggerRuntime,

@@ -3,8 +3,7 @@ use crate::sim::vera_commander::production::buildable;
 
 /// Whether unit `id` rides in `transport`.
 fn aboard(sim: &Simulation, id: u64, transport: u64) -> bool {
-    sim.substrate
-        .entities
+    sim.entities()
         .get(id)
         .is_some_and(|entity| entity.passenger_role().inside_transport_id() == Some(transport))
 }
@@ -140,7 +139,7 @@ pub(super) fn ferry(
                         .objects
                         .get(&id)
                         .map_or("the start place", |object| sim
-                            .interner
+                            .interner()
                             .resolve(object.type_id)),
                     cell,
                     landing
@@ -259,7 +258,7 @@ pub(super) fn ferry(
     let ready_value: i64 = ready
         .iter()
         .flat_map(|&index| state.trips[index].passengers.iter())
-        .filter_map(|&id| sim.substrate.entities.get(id))
+        .filter_map(|&id| sim.entities().get(id))
         .filter_map(|entity| profiles.get(entity.type_ref()))
         .map(|profile| i64::from(profile.cost))
         .sum();
@@ -280,7 +279,7 @@ pub(super) fn ferry(
     let mut landing_force = Force::default();
     for &index in &ready {
         for &id in &state.trips[index].passengers {
-            if let Some(entity) = sim.substrate.entities.get(id)
+            if let Some(entity) = sim.entities().get(id)
                 && let Some(profile) = profiles.get(entity.type_ref())
             {
                 landing_force.add(entity.type_ref(), profile, entity.health.current());
@@ -378,7 +377,7 @@ fn landing_cell(
 ) -> Option<(u16, u16)> {
     let land = zone_cell(sim, MovementZone::Normal, target)
         .and_then(|cell| reach_at(sim, MovementZone::Normal, cell))?;
-    let grid = sim.map.zone_grid.as_ref()?;
+    let grid = sim.zone_grid()?;
     let land_map = grid.map_for(land.zone)?;
     let carrier_map = grid.map_for(carrier.zone)?;
     let mut best: Option<(i64, (u16, u16))> = None;
@@ -508,9 +507,7 @@ fn home_pad_cell(
         rally.1.clamp(1, max_y as u16),
     );
     let Some(map) = sim
-        .map
-        .zone_grid
-        .as_ref()
+        .zone_grid()
         .and_then(|z| z.map_for(MovementZone::Infantry))
     else {
         return anchor;
@@ -525,7 +522,7 @@ fn home_pad_cell(
         .filter(|unit| distance_sq(unit.cell, anchor) <= 12 * 12)
         .map(|unit| {
             let size = sim
-                .interner
+                .interner()
                 .object_type(unit.type_id, rules)
                 .map_or((2, 2), |ty| ty.foundation.dimensions());
             (unit.cell, (i32::from(size.0), i32::from(size.1)))
@@ -1118,8 +1115,8 @@ pub(super) fn air_drops(
     // for their building (C4 commandos plant C4 on CanC4= structures), then
     // the next one near; with none left they rejoin the army.
     let abilities_claimed = module_claims(
-        &sim.houses,
-        &sim.ext_modules,
+        sim.houses(),
+        sim.ext_modules(),
         view.owner,
         vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
     );
@@ -1142,12 +1139,10 @@ pub(super) fn air_drops(
                     distance_sq(cell, unit.cell) <= RAID_CELLS * RAID_CELLS
                         && building_worth(sim, rules, type_id) > 0
                         && profiles.get(type_id).is_some_and(|p| !p.naval)
-                        && (sim.map.zone_grid.is_none()
-                            || unit_reaches(sim, profiles, unit, cell, 4))
+                        && (sim.zone_grid().is_none() || unit_reaches(sim, profiles, unit, cell, 4))
                 })
                 .min_by_key(|&&(other, cell, type_id)| {
-                    let c4_pref = !(is_c4
-                        && profiles.get(type_id).is_some_and(|p| p.can_c4));
+                    let c4_pref = !(is_c4 && profiles.get(type_id).is_some_and(|p| p.can_c4));
                     (c4_pref, distance_sq(cell, unit.cell), other)
                 })
                 .map(|&(other, _, _)| other)
@@ -1180,13 +1175,13 @@ pub(super) fn air_drops(
         memory
             .objects
             .get(&id)
-            .map_or("?", |object| sim.interner.resolve(object.type_id))
+            .map_or("?", |object| sim.interner().resolve(object.type_id))
     };
     let names = |ids: &[u64]| {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for unit in ids.iter().filter_map(|&id| own(id)) {
             *counts
-                .entry(sim.interner.resolve(unit.type_id))
+                .entry(sim.interner().resolve(unit.type_id))
                 .or_default() += 1;
         }
         counts
@@ -1282,7 +1277,7 @@ pub(super) fn air_drops(
                         {
                             log.push(format!(
                                 "drop: {} {} loaded {} troops and holds ready for team launch",
-                                sim.interner.resolve(lift.type_id),
+                                sim.interner().resolve(lift.type_id),
                                 lift.id,
                                 passengers.len()
                             ));
@@ -1356,7 +1351,7 @@ pub(super) fn air_drops(
                     };
                     log.push(format!(
                         "drop: {} {} spots heavy AA at {:?}; aborting home",
-                        sim.interner.resolve(lift.type_id),
+                        sim.interner().resolve(lift.type_id),
                         lift.id,
                         aa_spot
                     ));
@@ -1370,7 +1365,7 @@ pub(super) fn air_drops(
                 } else if since > DROP_LEG_FRAMES {
                     log.push(format!(
                         "drop: {} {} did not get to {:?}; it brings its load home",
-                        sim.interner.resolve(lift.type_id),
+                        sim.interner().resolve(lift.type_id),
                         lift.id,
                         drop.landing
                     ));
@@ -1412,7 +1407,7 @@ pub(super) fn air_drops(
                     }
                     log.push(format!(
                         "drop: {} {} set {} down at {:?} for {}",
-                        sim.interner.resolve(lift.type_id),
+                        sim.interner().resolve(lift.type_id),
                         lift.id,
                         drop.passengers.len(),
                         lift.cell,
@@ -1467,7 +1462,7 @@ pub(super) fn air_drops(
     // Count Nighthawks currently queued/building in our War Factory so we never
     // overshoot LIFTS_MOST (3).
     let lifts_building = sim
-        .production
+        .production()
         .factories()
         .iter_insertion_ordered()
         .into_iter()
@@ -1491,10 +1486,10 @@ pub(super) fn air_drops(
         .drops
         .iter()
         .any(|drop| matches!(drop.leg, Leg::Boarding | Leg::Ready));
-    let money = crate::sim::credit_income::available_money(&sim.houses, view.owner);
+    let money = crate::sim::credit_income::available_money(sim.houses(), view.owner);
     let fails = state.drop_fails.clone();
     let lift_type = profiles.lifts().find(|&(type_id, _)| {
-        sim.interner
+        sim.interner()
             .object_type(type_id, rules)
             .is_some_and(|object| buildable(sim, rules, view.owner, object))
     });
@@ -1748,10 +1743,10 @@ pub(super) fn air_drops(
                 used_landings.push(landing);
                 log.push(format!(
                     "drop: {} {} boards {} for {} at {:?}",
-                    sim.interner.resolve(lift.type_id),
+                    sim.interner().resolve(lift.type_id),
                     lift.id,
                     names(&load),
-                    sim.interner.resolve(target_type),
+                    sim.interner().resolve(target_type),
                     target_cell
                 ));
                 candidates.retain(|unit| !load.contains(&unit.id));
@@ -1809,7 +1804,7 @@ pub(super) fn air_drops(
                 if frame % 900 < tuning.think_frames.max(1) as u32 {
                     log.push(format!(
                         "{} {} searches the map for the enemy towards {:?}",
-                        sim.interner.resolve(lift.type_id),
+                        sim.interner().resolve(lift.type_id),
                         lift.id,
                         cell
                     ));
@@ -1870,7 +1865,7 @@ pub(super) fn air_drops(
                         lift_profile_opt = profiles.get(lift.type_id);
                     }
                     for &pid in &state.drops[i].passengers {
-                        if let Some(entity) = sim.substrate.entities.get(pid)
+                        if let Some(entity) = sim.entities().get(pid)
                             && let Some(profile) = profiles.get(entity.type_ref())
                         {
                             team_riders.push((
@@ -1905,7 +1900,7 @@ pub(super) fn air_drops(
                         "drop: team of {} lifts ({} combat troops) launches together for {} at {:?} (odds {}% against {}; worst AA route loss {} per mille)",
                         ready_lifts.len(),
                         troop_count,
-                        sim.interner.resolve(mission.target_type),
+                        sim.interner().resolve(mission.target_type),
                         mission.landings[0],
                         mission.odds,
                         mission.defense,
@@ -1962,7 +1957,7 @@ fn drop_landing_excluding(
     exclude: &[(u16, u16)],
 ) -> Option<(u16, u16)> {
     let reach = zone_cell(sim, zone, target).and_then(|cell| reach_at(sim, zone, cell))?;
-    let map = sim.map.zone_grid.as_ref()?.map_for(zone)?;
+    let map = sim.zone_grid()?.map_for(zone)?;
     // The cells the buildings it knows stand on, with a cell around them.
     let blocked: Vec<((u16, u16), (i32, i32))> = memory
         .objects
@@ -1972,7 +1967,7 @@ fn drop_landing_excluding(
         })
         .map(|object| {
             let size = sim
-                .interner
+                .interner()
                 .object_type(object.type_id, rules)
                 .map_or((1, 1), |ty| ty.foundation.dimensions());
             (object.cell, (i32::from(size.0), i32::from(size.1)))

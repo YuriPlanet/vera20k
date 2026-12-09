@@ -1307,31 +1307,32 @@ impl ObjectType {
             cloak_radius_in_cells: section.read_int("CloakRadiusInCells", 20) as i8,
             cloak_generator: section.read_bool("CloakGenerator", false),
             // Phobos `BuildingTypeExt::ExtData::LoadFromINIFile` reads these
-            // through INI_EX and its 2048-byte buffer.
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_power_plants: section
-                .read_list("PowerPlantEnhancer.PowerPlants", 0x800)
-                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_range: (section
-                .read_phobos_double("PowerPlantEnhancer.Range", 0.0)
-                * crate::util::lepton::LEPTONS_PER_CELL_I32 as f64)
+            // through INI_EX and its 2048-byte buffer. A value found here turns
+            // Phobos on for the game (`rules::phobos_switch`), so a mod that
+            // sets one of these keys gets the enhancer without a special build.
+            power_plant_enhancer_power_plants: phobos_read(|| {
+                section
+                    .read_list("PowerPlantEnhancer.PowerPlants", 0x800)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }),
+            power_plant_enhancer_range: (phobos_read(|| {
+                section.read_phobos_double("PowerPlantEnhancer.Range", 0.0)
+            }) * crate::util::lepton::LEPTONS_PER_CELL_I32 as f64)
                 as i32,
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_amount: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("PowerPlantEnhancer.Amount", 0)
+            power_plant_enhancer_amount: phobos_read(|| {
+                section.read_phobos_int("PowerPlantEnhancer.Amount", 0)
             }),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_factor: section
-                .read_phobos_nullable_double("PowerPlantEnhancer.Factor", Some(1.0))
-                .map_or(0.0, |factor| factor as f32),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_max_count: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("PowerPlantEnhancer.MaxCount", -1)
+            power_plant_enhancer_factor: phobos_read(|| {
+                section.read_phobos_nullable_double("PowerPlantEnhancer.Factor", Some(1.0))
+            })
+            .map_or(0.0, |factor| factor as f32),
+            power_plant_enhancer_max_count: phobos_read(|| {
+                section.read_phobos_int("PowerPlantEnhancer.MaxCount", -1)
             }),
-            #[cfg(feature = "phobos")]
-            power_plant_damage_factor: section.read_phobos_double("PowerPlant.DamageFactor", 1.0),
+            power_plant_damage_factor: phobos_read(|| {
+                section.read_phobos_double("PowerPlant.DamageFactor", 1.0)
+            }),
         }
     }
 }

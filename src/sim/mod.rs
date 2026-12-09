@@ -22,9 +22,9 @@
 
 // --- Core types: entity storage, components, commands, RNG, interning ---
 pub(crate) mod abduction; // Ares Abductor= weapons (conductAbduction 10054A80)
-pub mod ai_base_building;
+pub(crate) mod ai_base_building;
 pub(crate) mod ai_base_defense;
-pub mod ai_base_site;
+pub(crate) mod ai_base_site;
 pub mod ammo;
 pub mod anim_class;
 #[cfg(any(test, feature = "test-support"))]
@@ -40,17 +40,17 @@ pub(crate) mod ares_toggle_power; // Ares computer power balancing (100228A0)
 pub(crate) mod ares_transports; // Ares InitialPayload (10043C10), Hospital eviction (10012920)
 pub(crate) mod ares_tunnel; // Ares building tunnels (TunnelTypes.cpp, 100097D0)
 pub(crate) mod ares_veterancy; // Ares UpdateVeterancy 10046AF0 and academies
-pub use vera20k_sim_base::sim::{
-    StageClass, Touched, ai_buildable, base_plan, dirty_cells, game_options, intern,
-    ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
-};
-pub use vera20k_sim_base::sim::{
-    cell_map, door, estimated_health, object_fall, sim_geo, stage, state_hasher, touch_log,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_sim_base::sim::health_ratio_fixture;
 #[cfg(feature = "phobos")]
 pub use vera20k_sim_base::sim::warhead_anim;
+pub use vera20k_sim_base::sim::{
+    StageClass, Touched, ai_buildable, base_plan, dirty_cells, door, game_options, intern,
+    ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
+};
+pub(crate) use vera20k_sim_base::sim::{
+    cell_map, estimated_health, object_fall, sim_geo, stage, state_hasher, touch_log,
+};
 
 pub mod attach_effect;
 pub(crate) mod base_plan_generation;
@@ -60,7 +60,7 @@ pub mod build_site;
 pub mod building_art;
 pub mod building_construction;
 pub(crate) mod building_entry;
-pub mod building_power;
+pub(crate) mod building_power;
 pub(crate) mod building_upgrades;
 pub(crate) mod c4_plant;
 pub mod campaign_carry_over; // the record 0x008A38E0 one campaign mission hands to the next start
@@ -86,6 +86,7 @@ pub(crate) mod factory_owners;
 pub(crate) mod flashing;
 pub mod frame_profile;
 pub mod game_entity;
+pub mod headless_scenario; // a retail map loaded into a Simulation, no GPU or window
 pub(crate) mod house_threat;
 pub(crate) mod hunter_seeker;
 pub(crate) mod kamikaze; // missiles out of their launcher's control (0x00ABC5F8)
@@ -98,9 +99,6 @@ pub(crate) mod powered_by; // Ares PoweredBy= power sources (PoweredUnitClass 10
 pub mod powered_unit; // Robot Tanks offline without a PowersUnit= building (Deactivate 0x0070FC90)
 pub(crate) mod radar_jammer; // Ares RadarJamRadius= jammers (JammerClass 10068500)
 pub(crate) mod reverse_engineering; // Ares grinder reverse engineering (10022360)
-#[cfg(feature = "telemetry")]
-pub mod telemetry;
-pub(crate) mod vehicle_theft;
 pub mod scenario_bootstrap;
 pub mod scenario_post_map;
 pub mod scenario_session; // app->sim launch descriptor (per-match seed pipeline)
@@ -108,8 +106,11 @@ pub mod score;
 pub(crate) mod secret_lab;
 pub mod sensor_lifecycle;
 pub mod spy_infiltration; // BuildingClass::Infiltrate (a spy's effects on the building it enters)
+#[cfg(feature = "telemetry")]
+pub mod telemetry;
 pub mod temporal;
 pub mod tesla_charging;
+pub(crate) mod vehicle_theft;
 
 // --- Pure read-only deterministic engine-data services (gamemd-exact lookup tables) ---
 
@@ -159,7 +160,7 @@ pub mod deploy;
 pub mod gate_runtime;
 pub mod infantry;
 pub(crate) mod mcv_deploy;
-pub mod unit_simple_deploy;
+pub(crate) mod unit_simple_deploy;
 pub(crate) mod visceroid; // UnitClass::UpdateVisceroid
 
 // --- Persistent cell occupancy ---
@@ -187,10 +188,10 @@ pub mod digital_display;
 pub mod shield;
 
 // --- Passengers, transport, slaves ---
+pub(crate) mod auto_death;
 pub mod parity_digest;
 pub mod passenger;
 pub(crate) mod passenger_deletion;
-pub(crate) mod auto_death;
 pub(crate) mod slave_deposit;
 pub mod slave_manager;
 pub mod spawn_manager;
@@ -210,7 +211,7 @@ mod tiberium_germinate;
 // --- Per-match settings, per-player state ---
 pub mod house_diplomacy; // ally graph: install, MakeAlly/MakeEnemy, Computer_Paranoid
 pub mod house_state;
-pub mod house_strategy;
+pub(crate) mod house_strategy;
 pub mod house_tracking;
 pub mod houses;
 pub mod self_heal; // Phobos GainedSelfHeal shared house counts
@@ -232,7 +233,7 @@ pub mod ai_unit_choice;
 pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;
 pub mod drivers;
-pub mod naval_base_placement;
+pub(crate) mod naval_base_placement;
 pub mod replay;
 #[cfg(all(test, tests_sim_p_s))]
 mod replay_determinism_tests;
@@ -268,5 +269,15 @@ mod ares_bugfixes_buffer_tests;
 // Ares 3.0 AnimTypeExt damage.
 #[cfg(all(test, tests_sim_a_b))]
 mod ares_anim_type_tests;
+// Tests that drive whole retail scenarios through `headless_scenario`.
+#[cfg(all(
+    test,
+    any(
+        tests_sim_headless_retail,
+        tests_sim_headless_movement,
+        tests_sim_headless_world
+    )
+))]
+mod scenario_tests;
 
 pub(crate) mod airstrike;

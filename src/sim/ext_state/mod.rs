@@ -42,31 +42,28 @@ pub mod projectiles;
 pub mod unit_ai;
 pub mod vars;
 
-#[cfg(any(test, feature = "test-support"))]
-pub use claims::claim_for_test;
 pub use claims::{module_claims, seat_bot_houses, seat_mod_ai_houses};
-pub use client_outbox::CLIENT_FORWARDED_EVENTS;
+pub(crate) use client_outbox::CLIENT_FORWARDED_EVENTS;
 pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
 pub(crate) use control::{
     crush_allowed_ask, deploy_allowed_ask, destination_set_answer, destination_set_ask,
     fire_allowed_ask, harvest_cell_answer, harvest_cell_ask, module_decides_deploy,
     module_target_before, retaliate_ask,
 };
-pub use decide::{
-    CommandAdmission, DecideAsk, Decided, command_admission, command_allowed_asks, defeat_ask,
+pub(crate) use decide::{
+    CommandAdmission, command_admission, command_allowed_asks, defeat_ask,
     module_grants_production, module_refuses_production, production_queued_ask,
 };
-pub use event_types::{
-    ModuleEvent, ModuleOffer, raise_module_global_stock_event, raise_module_line_events,
-    raise_module_super_weapon_launched,
+pub use decide::{DecideAsk, Decided};
+pub use event_types::{ModuleEvent, ModuleOffer};
+pub(crate) use event_types::{
+    raise_module_global_stock_event, raise_module_line_events, raise_module_super_weapon_launched,
 };
-pub use held::{
-    ext_module_door, ext_module_forbids, ext_module_ignores_prerequisites, ext_module_image,
-    ext_module_images, maintain_ext_module_anims,
-};
+pub use held::{ext_module_door, ext_module_image, ext_module_images};
+pub(crate) use held::{ext_module_forbids, ext_module_ignores_prerequisites};
 pub use modifiers::{Modifier, ModifierOp, ModifierStore, Stat};
 pub(crate) use motion::module_motion_active;
-pub use order_types::{CommandSerial, MAX_ORDERS_PER_FRAME, MAX_UNITS_PER_FRAME, PendingOrder};
+pub use order_types::{MAX_ORDERS_PER_FRAME, MAX_UNITS_PER_FRAME, PendingOrder};
 pub(crate) use paths::{
     approach_point_answer, approach_point_ask, path_found_answer, path_found_ask,
 };
@@ -96,8 +93,8 @@ pub const LOG_KEPT: usize = 256;
 
 /// Reference kinds (appendix "References"): bits 48..52 of a reference.
 pub const REF_KIND_SHIFT: u32 = 48;
-pub const REF_TYPE: i64 = 1;
-pub const REF_CELL: i64 = 2;
+const REF_TYPE: i64 = 1;
+const REF_CELL: i64 = 2;
 pub const REF_WAYPOINT: i64 = 3;
 pub const REF_GLOBAL: i64 = 4;
 
@@ -123,7 +120,7 @@ pub const fn house_ref(index: usize) -> i64 {
 /// the match, so for the reasons given at [`HOUSE_REF_BIT`] they stay off
 /// the creation counter as well; unique against every serial (far below
 /// 2^46) and every house reference (bit 47 clear).
-pub const SUPER_REF_BIT: i64 = 1 << 46;
+const SUPER_REF_BIT: i64 = 1 << 46;
 
 #[inline]
 pub const fn super_ref(house: usize, index: usize) -> i64 {
@@ -156,6 +153,7 @@ pub enum ModuleSource {
 }
 
 impl ModuleSource {
+    /// The sandbox limits of a module from this source.
     #[inline]
     pub const fn limits(self) -> Limits {
         match self {
@@ -165,6 +163,7 @@ impl ModuleSource {
         }
     }
 
+    /// Whether it is a seat's bot module.
     #[inline]
     pub const fn is_bot(self) -> bool {
         matches!(self, Self::Bot(_))
@@ -433,7 +432,7 @@ pub struct ExtRuntimeSlot {
 
 impl ExtRuntimeSlot {
     #[inline]
-    pub fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         self.active
     }
 
@@ -446,7 +445,7 @@ impl ExtRuntimeSlot {
             .is_some_and(|backend| !backend.is_empty());
     }
 
-    pub fn get(&self) -> Option<&dyn ExtRuntimeBackend> {
+    pub(crate) fn get(&self) -> Option<&dyn ExtRuntimeBackend> {
         self.backend.as_deref()
     }
 
@@ -528,17 +527,17 @@ pub struct ExtDriverVTable {
 /// Owner slot on [`Simulation`] holding the attached `vera20k-sim-ext` driver.
 /// Never serialized or hashed; `Clone` preserves the attached driver table.
 #[derive(Clone, Copy, Default)]
-pub struct ExtDriverSlot {
+pub(crate) struct ExtDriverSlot {
     vtable: Option<&'static ExtDriverVTable>,
 }
 
 impl ExtDriverSlot {
-    pub fn attach(&mut self, vtable: &'static ExtDriverVTable) {
+    pub(crate) fn attach(&mut self, vtable: &'static ExtDriverVTable) {
         self.vtable = Some(vtable);
     }
 
     #[inline]
-    pub fn vtable(&self) -> Option<&'static ExtDriverVTable> {
+    pub(crate) fn vtable(&self) -> Option<&'static ExtDriverVTable> {
         self.vtable
     }
 }
@@ -593,6 +592,10 @@ pub struct ExtModules {
     /// (appendix 7.8, RFC 6i): from the room's settings
     /// (`PersonalRules::automation_allowed`), saved with the match.
     automation_allowed: bool,
+    /// A module wrote a live production rule this module phase
+    /// (`Simulation::write_live_rule`): the phase's end gives every house's
+    /// builds the new rate once. Never saved: a save falls between phases.
+    live_rates_pending: bool,
 }
 
 /// What a save holds: the modules, the modifiers and the variable values
@@ -693,21 +696,52 @@ impl ExtModules {
         &mut self.runtime
     }
 
-    pub fn modifiers_mut(&mut self) -> &mut ModifierStore {
+    pub(crate) fn modifiers_mut(&mut self) -> &mut ModifierStore {
         &mut self.modifiers
     }
 
-    pub fn vars_mut(&mut self) -> &mut VarStore {
-        &mut self.vars
+    /// After a load: every object's and house's modifier cache rebuilt from
+    /// the saved modifiers. The body rates it writes are the saved ones.
+    pub fn refresh_modifier_caches(&mut self, entities: &mut EntityStore, houses: &mut Houses) {
+        self.modifiers.refresh_all(entities, houses);
+    }
+
+    /// What a stopped module leaves (RFC section 3; its completed effects
+    /// stay): its house domain claims go back to the native AI (RFC 6i),
+    /// unless it is a seat's bot, whose house stands idle with them (RFC
+    /// 6j); its waiting client messages and its triggers go; `reason` is
+    /// kept in the log and shown to the players (`ExtModuleStopped`).
+    pub fn retire_source(
+        &mut self,
+        triggers: &mut TriggerRuntime,
+        trigger_effects: &mut crate::sim::world::FrameChannel<
+            crate::sim::trigger_runtime::TriggerEffect,
+        >,
+        source: ModuleSource,
+        reason: String,
+    ) {
+        if !source.is_bot() {
+            self.claims.release(source);
+        }
+        self.messages.clear(source);
+        self.keep_log(reason.clone());
+        triggers.module_triggers_mut().remove_source(source);
+        trigger_effects
+            .emit_all([crate::sim::trigger_runtime::TriggerEffect::ExtModuleStopped { reason }]);
+    }
+
+    /// Takes the loaded modules' variable declarations, in load order (the
+    /// mod module's first): their install step. Values stay.
+    pub fn declare_vars<'a>(
+        &mut self,
+        modules: impl Iterator<Item = (ModuleSource, &'a [vera20k_wasm_ext_abi::VarDecl])>,
+    ) {
+        self.vars.declare(modules);
     }
 
     /// What actions left held across frames ([`held`]).
     pub fn held(&self) -> &held::ActionHeld {
         &self.held
-    }
-
-    pub fn held_mut(&mut self) -> &mut held::ActionHeld {
-        &mut self.held
     }
 
     /// Registered INI names and the string table ([`ini_names`]).
@@ -724,25 +758,19 @@ impl ExtModules {
         &self.claims
     }
 
-    pub fn claims_mut(&mut self) -> &mut claims::DomainClaims {
-        &mut self.claims
-    }
-
     /// Per-projectile module data and paths ([`projectiles`]).
     pub fn projectiles(&self) -> &projectiles::ModuleProjectiles {
         &self.projectiles
     }
 
-    pub fn projectiles_mut(&mut self) -> &mut projectiles::ModuleProjectiles {
-        &mut self.projectiles
+    /// A live production rule was written (`Simulation::write_live_rule`):
+    /// the module phase's end refreshes every house's build rates.
+    pub(crate) fn note_live_rule_write(&mut self) {
+        self.live_rates_pending = true;
     }
 
     /// The `Push`es in progress ([`motion`]).
-    pub fn motions(&self) -> &motion::ModuleMotions {
-        &self.motions
-    }
-
-    pub fn motions_mut(&mut self) -> &mut motion::ModuleMotions {
+    pub(crate) fn motions_mut(&mut self) -> &mut motion::ModuleMotions {
         &mut self.motions
     }
 
@@ -773,11 +801,6 @@ impl ExtModules {
         key: (InternedId, i32, u64, Option<(u16, u16)>),
     ) -> i64 {
         self.command_serial.serial(frame, key)
-    }
-
-    /// The mod's `[VeraWasm] Controller=`.
-    pub fn controller(&self) -> bool {
-        self.controller
     }
 
     /// The match's module policy, taken when its modules are installed:
@@ -818,7 +841,7 @@ impl ExtModules {
     /// The next command starts a new `Commanded` serial: one module order's
     /// commands share one (`orders`).
     #[inline]
-    pub fn begin_command_group(&mut self) {
+    pub(crate) fn begin_command_group(&mut self) {
         self.command_serial.begin_group();
     }
 
@@ -871,19 +894,6 @@ impl ExtModules {
     /// The declared variables (RFC 6e), for client reads.
     pub fn vars(&self) -> &VarStore {
         &self.vars
-    }
-
-    /// Declares variables as loaded modules would, for client read tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn declare_vars_for_test(
-        &mut self,
-        decls: &[(ModuleSource, vera20k_wasm_ext_abi::VarDecl)],
-    ) {
-        self.vars.declare(
-            decls
-                .iter()
-                .map(|(source, decl)| (*source, std::slice::from_ref(decl))),
-        );
     }
 
     /// A declared variable's value for `holder` (`0` global, else a house
@@ -1028,7 +1038,7 @@ impl ExtModules {
 /// Drops what modules hold on an object that leaves the game: its
 /// modifiers and object-scope variables.
 #[inline]
-pub fn forget_ext_module_object(ext_modules: &mut ExtModules, stable_id: u64) {
+pub(crate) fn forget_ext_module_object(ext_modules: &mut ExtModules, stable_id: u64) {
     if !ext_modules.modifiers.is_empty() {
         ext_modules.modifiers.forget_object(stable_id);
     }
@@ -1039,6 +1049,14 @@ pub fn forget_ext_module_object(ext_modules: &mut ExtModules, stable_id: u64) {
 }
 
 impl Simulation {
+    /// Shows `text`, a Wasm module's log line or load notice, to the
+    /// players (`ExtModuleNotice`).
+    pub fn post_module_notice(&mut self, text: String) {
+        self.publish_trigger_effects([
+            crate::sim::trigger_runtime::TriggerEffect::ExtModuleNotice { text },
+        ]);
+    }
+
     /// Attach the `vera20k-sim-ext` Wasm extension runtime driver.
     pub(crate) fn attach_ext_driver(&mut self, vtable: &'static ExtDriverVTable) {
         self.ext_driver.attach(vtable);
@@ -1054,9 +1072,33 @@ impl Simulation {
         &mut self.ext_modules
     }
 
-    /// Run the Wasm extension module phase when modules are installed.
+    /// [`ExtModules::retire_source`]: what a stopped module leaves.
+    pub fn retire_ext_module_source(&mut self, source: ModuleSource, reason: String) {
+        self.ext_modules.retire_source(
+            &mut self.trigger_runtime,
+            &mut self.trigger_effects,
+            source,
+            reason,
+        );
+    }
+
+    /// The module trigger registry, which the module host creates, queues
+    /// and fires triggers in.
+    pub fn module_triggers_mut(&mut self) -> &mut crate::sim::trigger_runtime::ModuleTriggers {
+        self.trigger_runtime.module_triggers_mut()
+    }
+
+    /// Whether events of the forwarded kinds go to the client outbox: on
+    /// while client modules run.
+    pub fn set_module_event_forwarding(&mut self, on: bool) {
+        self.trigger_runtime.set_client_forwarding(on);
+    }
+
+    /// Run the Wasm extension module phase when modules are installed. The
+    /// live production rules the modules wrote in it give every house's
+    /// builds their new rate once at its end, however many writes there were.
     #[inline]
-    pub fn run_ext_module_phase(
+    pub(crate) fn run_ext_module_phase(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
@@ -1064,6 +1106,9 @@ impl Simulation {
     ) {
         if let Some(vtable) = self.ext_driver.vtable() {
             (vtable.run_phase)(self, rules, overlay_registry, frame_effects);
+        }
+        if std::mem::take(&mut self.ext_modules.live_rates_pending) {
+            self.refresh_house_build_rates(rules);
         }
     }
 
@@ -1097,7 +1142,7 @@ impl Simulation {
 
     /// Offer a queued follow-up event to a module trigger.
     #[inline]
-    pub fn apply_module_offer(
+    pub(crate) fn apply_module_offer(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
@@ -1112,7 +1157,7 @@ impl Simulation {
 
     /// Raise `Commanded` / `OrderRefused` for an executed player or module command.
     #[inline]
-    pub fn raise_module_command_outcome(
+    pub(crate) fn raise_module_command_outcome(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
@@ -1273,7 +1318,7 @@ pub fn decode_ref(reference: i64) -> Result<Option<Ref>, vera20k_wasm_ext_abi::I
 }
 
 /// A waypoint's cell; `None` for a waypoint the map does not set.
-pub fn waypoint_cell(session: &ScenarioSession, number: i32) -> Option<(u16, u16)> {
+pub(super) fn waypoint_cell(session: &ScenarioSession, number: i32) -> Option<(u16, u16)> {
     if !session.waypoint_is_valid(number) {
         return None;
     }

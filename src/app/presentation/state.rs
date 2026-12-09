@@ -43,7 +43,8 @@ pub(crate) struct MatchPresentationState {
     /// building and fogged-object visitors fill it over the shared match.
     pub(crate) zshape_skips: std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     pub(crate) tile_atlas: Option<TileAtlas>,
-    /// BUILDNGZ.SHA z-shape bound at group 2 of the Z-writing building draw.
+    /// BUILDNGZ z-shape (`.SHA`, or `.SHP` in RA2 Mode) bound at group 2 of
+    /// the Z-writing building draw.
     pub(crate) building_zshape: Option<crate::render::building_zshape::BuildingZShape>,
     pub(crate) unit_atlas: Option<UnitAtlas>,
     /// Palette + per-house RGB ramp GPU resources for the voxel sprite shader.
@@ -233,7 +234,6 @@ pub(crate) struct MatchPresentationState {
     pub(crate) center_pause_menu_background: bool,
     /// Phobos `[Phobos] ShowPowerPlantEnhancerRange` (source default false):
     /// the client half of the placement-time enhancer ring switch.
-    #[cfg(feature = "phobos")]
     pub(crate) show_power_plant_enhancer_range: bool,
     /// Phobos placement preview SHP cache for the current placing type. A
     /// `RefCell`: the placement-preview draw fills it over the shared match.

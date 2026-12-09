@@ -1062,6 +1062,7 @@ impl App {
             &state.renderer,
             &mut state.diag,
             &mut state.match_state,
+            &state.frontend.screen,
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -1464,6 +1465,23 @@ impl App {
             &mut state.diag,
             &mut state.match_state,
         );
+        // Checked on every screen, so a match ending or a world replacement
+        // restores the player's camera even when no in-game frame follows.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_map_view::sync(state);
+        // A dashboard asked the held match to start (`app::match_hold`): drop
+        // the hold and its catch-up frame before this pass decides how much
+        // the world advances.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_capture::service_match_start(state);
+        // A dashboard's pause or resume rides the same pass, so the world
+        // either advances this frame or it does not.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_capture::service_match_pause(state);
+        // A dashboard's "end match" leaves through the same Abort outcome the
+        // game's own box confirms to.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_capture::service_match_end(state);
         if let Some(session) = hidden_run.as_deref_mut() {
             session.drive_before_render(state)?;
         }
@@ -1505,7 +1523,7 @@ impl App {
                 &state.renderer.gpu,
                 &state.renderer.batch_renderer,
                 &state.renderer.shell_surface_presenter,
-                state.renderer.depth_target.view(),
+                state.renderer.depth_target.surface_view(),
                 &state.renderer.performance_overlay,
                 &state.renderer.bit_font,
                 Some(splash),
@@ -2708,18 +2726,31 @@ impl App {
                     render_output
                 } else {
                     let render_output = render::render_game(state, &mut encoder, times, cadence)?;
-                    state
-                        .renderer
-                        .copy_game_frame_to(&mut encoder, &output.texture);
-                    if !hide_cursor {
-                        render::draw_software_cursor(
-                            &state.renderer,
-                            &state.frontend.screen,
-                            &state.match_state.match_presentation,
-                            &mut encoder,
-                            &view,
-                            render_output.software_cursor,
-                        );
+                    // A subscribed whole-map viewer reads the composed frame
+                    // back for the dashboard. That frame is the map's own
+                    // resolution, not the window's, so the window cannot show
+                    // it and stays on the console's dark field instead.
+                    #[cfg(feature = "telemetry-dashboard")]
+                    let spectator = crate::app::telemetry_map_view::capture(state, &mut encoder)?;
+                    #[cfg(not(feature = "telemetry-dashboard"))]
+                    let spectator = false;
+                    if spectator {
+                        #[cfg(feature = "telemetry-dashboard")]
+                        crate::app::telemetry_map_view::clear_window(&mut encoder, &output.texture);
+                    } else {
+                        state
+                            .renderer
+                            .copy_game_frame_to(&mut encoder, &output.texture);
+                        if !hide_cursor {
+                            render::draw_software_cursor(
+                                &state.renderer,
+                                &state.frontend.screen,
+                                &state.match_state.match_presentation,
+                                &mut encoder,
+                                &view,
+                                render_output.software_cursor,
+                            );
+                        }
                     }
                     render_output
                 };
@@ -3415,12 +3446,19 @@ impl App {
             &state.renderer,
             &mut state.diag,
             &mut state.match_state,
+            &state.frontend.screen,
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             ),
             &state.shell_rules,
         );
+        // Pump the spectator's completed GPU readback and publish its tile.
+        // Poll never waits; a frame that is still in flight simply publishes
+        // nothing this pass. `submission` is this frame's hand-off: mapping the
+        // readback buffer before that thread submits rejects the submit.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_map_view::poll_and_publish(state, &submission);
 
         Ok(FrameRenderOutcome::Presented)
     }

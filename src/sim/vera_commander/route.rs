@@ -436,7 +436,7 @@ pub(crate) fn find(
 ) -> Option<Way> {
     let ground = Ground {
         reach,
-        map: reach.and_then(|reach| sim.map.zone_grid.as_ref()?.map_for(reach.zone())),
+        map: reach.and_then(|reach| sim.zone_grid()?.map_for(reach.zone())),
         bounds: sim.playfield_bounds(),
         cells: dangers.cells,
     };

@@ -342,7 +342,7 @@ pub(super) fn manage_flank_wing(
         if distance_sq(cell, state.target_cell) < FLANK_MIN_SEPARATION * FLANK_MIN_SEPARATION {
             continue;
         }
-        let Some(ty) = sim.interner.object_type(type_id, rules) else {
+        let Some(ty) = sim.interner().object_type(type_id, rules) else {
             continue;
         };
         let priority = if super::super::model::is_refinery(rules, ty) {
@@ -451,7 +451,7 @@ pub(super) fn manage_flank_wing(
         memory
             .objects
             .get(&target_id)
-            .map_or("?", |o| sim.interner.resolve(o.type_id)),
+            .map_or("?", |o| sim.interner().resolve(o.type_id)),
         target_cell,
         via,
         state.target_cell
@@ -545,8 +545,8 @@ pub(super) fn manage_siege_choppers(
 ) {
     if !tuning.multi_tactics
         || module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            sim.houses(),
+            sim.ext_modules(),
             view.owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
@@ -643,8 +643,7 @@ pub(super) fn manage_siege_choppers(
             && !enemy_underneath
             && reach_at(sim, MovementZone::Normal, unit.cell).is_some()
             && sim
-                .substrate
-                .occupancy
+                .occupancy()
                 .get(unit.cell.0, unit.cell.1)
                 .is_none_or(|occ| {
                     occ.iter_layer(MovementLayer::Ground)
@@ -654,7 +653,7 @@ pub(super) fn manage_siege_choppers(
             if orders.toggle_simple_deploy(state, unit) {
                 log.push(format!(
                     "siege deploy: {} {} sets up artillery at {:?}",
-                    sim.interner.resolve(unit.type_id),
+                    sim.interner().resolve(unit.type_id),
                     unit.id,
                     unit.cell
                 ));
@@ -841,8 +840,8 @@ pub(super) fn manage_drain_fliers(
         log.push(format!(
             "drain op: {} {} heading to drain {} at {:?}",
             squad.len(),
-            sim.interner.resolve(squad[0].type_id),
-            sim.interner.resolve(target_type),
+            sim.interner().resolve(squad[0].type_id),
+            sim.interner().resolve(target_type),
             target_cell
         ));
     }
@@ -872,8 +871,8 @@ pub(super) fn manage_spies(
     if !tuning.multi_tactics
         || tuning.turtle
         || module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            sim.houses(),
+            sim.ext_modules(),
             view.owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
@@ -927,7 +926,7 @@ pub(super) fn manage_spies(
                 log.push(format!(
                     "spy {}: disguising as {} ({})",
                     spy.id,
-                    sim.interner.resolve(enemy_inf.type_id),
+                    sim.interner().resolve(enemy_inf.type_id),
                     enemy_inf.id
                 ));
             } else if distance_sq(spy.cell, state.rally) > 6 * 6 {
@@ -951,7 +950,7 @@ pub(super) fn manage_spies(
             {
                 continue;
             }
-            let Some(ty) = sim.interner.object_type(type_id, rules) else {
+            let Some(ty) = sim.interner().object_type(type_id, rules) else {
                 continue;
             };
             let priority = if profile.power > 0
@@ -1012,7 +1011,7 @@ pub(super) fn manage_spies(
             log.push(format!(
                 "spy {}: infiltrating {} at {:?}",
                 spy.id,
-                sim.interner.resolve(target_type),
+                sim.interner().resolve(target_type),
                 target_cell
             ));
         }
@@ -1036,8 +1035,8 @@ pub(super) fn manage_c4(
         || tuning.turtle
         || state.mode != Mode::Advance
         || module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            sim.houses(),
+            sim.ext_modules(),
             view.owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
@@ -1086,9 +1085,9 @@ pub(super) fn manage_c4(
         {
             log.push(format!(
                 "c4 op: {} {} plants charge on {} at {:?}",
-                sim.interner.resolve(unit.type_id),
+                sim.interner().resolve(unit.type_id),
                 unit.id,
-                sim.interner.resolve(target.type_id),
+                sim.interner().resolve(target.type_id),
                 target.cell
             ));
         }

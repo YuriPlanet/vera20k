@@ -80,22 +80,15 @@ use vera20k_wasm_ext::{
 };
 
 // Re-export pure state types and submodules from `vera20k-sim::sim::ext_state`.
-#[cfg(any(test, feature = "test-support"))]
-pub use crate::sim::ext_state::claim_for_test;
 pub use crate::sim::ext_state::{
-    BOT_FRAME_BUDGET, CLIENT_FORWARDED_EVENTS, ClientNotify, ClientOutbox, ClientSimEvent,
-    CommandAdmission, CommandSerial, DecideAsk, Decided, DynHasher, ExtDriverSlot, ExtDriverVTable,
-    ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR, FRAME_BUDGET, HOUSE_REF_BIT,
-    LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME, MAX_UNITS_PER_FRAME, MIN_BUDGET, Modifier,
-    ModifierOp, ModifierStore, ModuleEvent, ModuleOffer, ModuleSource, ONCE_BUDGET, PageDigests,
-    PendingOrder, REF_CELL, REF_GLOBAL, REF_KIND_SHIFT, REF_TYPE, REF_WAYPOINT, Ref, SEAT_BUDGET,
-    SUPER_REF_BIT, SavedSlot, Stat, VarStore, VarValues, cell_ref, client_cell, client_cell_ref,
-    client_object, command_admission, command_allowed_asks, control, decode_ref, defeat_ask,
-    ext_module_door, ext_module_forbids, ext_module_ignores_prerequisites, ext_module_image,
-    ext_module_images, fnv1a, forget_ext_module_object, house_ref, ini_names,
-    maintain_ext_module_anims, modifiers, module_claims, module_grants_production,
-    module_refuses_production, motion, page_digest, paths, production_queued_ask,
-    raise_module_global_stock_event, raise_module_line_events, raise_module_super_weapon_launched,
+    BOT_FRAME_BUDGET, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided, DynHasher,
+    ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
+    FRAME_BUDGET, HOUSE_REF_BIT, LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME,
+    MAX_UNITS_PER_FRAME, MIN_BUDGET, Modifier, ModifierOp, ModifierStore, ModuleEvent, ModuleOffer,
+    ModuleSource, ONCE_BUDGET, PageDigests, PendingOrder, REF_GLOBAL, REF_KIND_SHIFT, REF_WAYPOINT,
+    Ref, SEAT_BUDGET, SavedSlot, Stat, VarStore, VarValues, cell_ref, client_cell, client_cell_ref,
+    client_object, control, decode_ref, ext_module_door, ext_module_image, ext_module_images,
+    fnv1a, house_ref, ini_names, modifiers, module_claims, motion, page_digest, paths,
     seat_bot_houses, seat_mod_ai_houses, super_ref, type_ref, unit_ai, vars,
 };
 
@@ -123,7 +116,7 @@ pub use actions::{ActionContext, run_action};
 pub use orders::{CheckedOrder, check_client_order};
 pub use props::{View, type_property};
 use rules::check_notify_collision;
-pub use rules::{MapUi, PreparedExtModules, WasmPolicy};
+pub use rules::{MapUi, PreparedExtModules, WasmPolicy, prepare_scenario_modules};
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
@@ -131,7 +124,6 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::{CountryIdx, RuleSet};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_state::modifiers::{refresh_module_house_rates, refresh_rates_after_removal};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -142,7 +134,6 @@ use crate::sim::production::ProductionState;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -150,10 +141,7 @@ use crate::sim::trigger_runtime::{TriggerRuntime, stock_definition, stock_team_t
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
-use crate::sim::world::gated::DebugTools;
-use crate::sim::world::{
-    FrameChannel, FrameEffects, Simulation, TypeTechLevels, WorldMap, entity_object_type,
-};
+use crate::sim::world::{DebugTools, FrameEffects, Simulation, TypeTechLevels, entity_object_type};
 
 use chains::SimExtChains;
 use decide::SimExtDecide;
@@ -289,9 +277,6 @@ fn module_label(source: ModuleSource, name: Option<&str>) -> String {
 #[derive(Default)]
 pub(crate) struct ExtRuntime {
     pub(crate) slots: Vec<Slot>,
-    /// A `rules_set` changed the live production rules this module phase:
-    /// the phase's end runs every house's rate pass once.
-    pub(crate) live_rates_pending: bool,
     /// (frame, lines shown) for [`MAX_SHOWN_LOG_LINES`]; it only limits
     /// what the players see.
     pub(crate) shown_log: (u32, u32),
@@ -418,7 +403,7 @@ pub(crate) fn declare_vars(ext_modules: &mut ExtModules) {
         .iter()
         .map(|slot| (slot.source, slot.module.vars().to_vec()))
         .collect();
-    ext_modules.vars_mut().declare(
+    ext_modules.declare_vars(
         decls
             .iter()
             .map(|(source, vars)| (*source, vars.as_slice())),
@@ -577,7 +562,7 @@ impl ExtModulesSlotExt for ExtModules {
 /// declares in its `vera.notify` (ASCII case-insensitive), `None` for a name
 /// none declares, so a client cannot match an undeclared name by its hash.
 pub fn notify_id(sim: &Simulation, name: &str) -> Option<i32> {
-    ext_slots(&sim.ext_modules).iter().find_map(|slot| {
+    ext_slots(sim.ext_modules()).iter().find_map(|slot| {
         slot.module
             .notify_names()
             .iter()
@@ -619,7 +604,7 @@ impl Host<'_, '_> {
     /// `None` for the mod's and the map's modules.
     fn seat_house(&self) -> Option<usize> {
         match self.source {
-            ModuleSource::Bot(seat) => self.sim.ext_modules.claims().bot_house(seat),
+            ModuleSource::Bot(seat) => self.sim.ext_modules().claims().bot_house(seat),
             _ => None,
         }
     }
@@ -628,7 +613,7 @@ impl Host<'_, '_> {
     fn owns_object(&self, id: u64) -> bool {
         let house = self
             .seat_house()
-            .and_then(|index| self.sim.houses.order().get(index).copied());
+            .and_then(|index| self.sim.houses().order().get(index).copied());
         house.is_some_and(|house| {
             self.sim
                 .entities()
@@ -643,10 +628,10 @@ impl Host<'_, '_> {
         matches!(decode_ref(reference), Ok(Some(Ref::Object(serial)))
             if self
                 .sim
-                .trigger_runtime
+                .trigger_runtime()
                 .module_triggers()
                 .get(serial)
-                .is_some_and(|trigger| trigger.source != self.source))
+                .is_some_and(|trigger| trigger.source() != self.source))
     }
 
     /// What this call's reads (`get`, `find`, `var_get`, filter clauses)
@@ -655,30 +640,32 @@ impl Host<'_, '_> {
         Reader {
             playfield_bounds: self.sim.playfield_bounds(),
             object_placement_scope_depth: self.sim.object_placement_scope_depth(),
-            occupancy: &self.sim.substrate.occupancy,
-            raw_occupation: &self.sim.substrate.raw_cell_occupation,
-            entities: &self.sim.substrate.entities,
-            miners: &self.sim.substrate.miners,
-            bombs: &self.sim.bombs,
-            voxel_anims: &self.sim.substrate.voxel_anims,
-            interner: &self.sim.interner,
-            type_tech_levels: &self.sim.type_tech_levels,
-            production: &self.sim.production,
-            terrain_objects: &self.sim.terrain_objects,
-            session: &self.sim.session,
-            debug_tools: &self.sim.debug_tools,
-            fog: &self.sim.fog,
-            alliances: &self.sim.house_alliances,
-            projectiles: &self.sim.projectiles,
-            active_wave_links: &self.sim.active_wave_links,
-            teams: &self.sim.team_script_vm,
-            houses: &self.sim.houses,
-            map: &self.sim.map,
-            power_states: &self.sim.power_states,
-            super_weapons: &self.sim.super_weapons,
-            lightning_storm: &self.sim.lightning_storm,
-            triggers: &self.sim.trigger_runtime,
-            ext_modules: &self.sim.ext_modules,
+            occupancy: self.sim.occupancy(),
+            raw_occupation: self.sim.raw_cell_occupation(),
+            entities: self.sim.entities(),
+            miners: self.sim.miners(),
+            bombs: self.sim.bombs(),
+            voxel_anims: self.sim.voxel_anims(),
+            interner: self.sim.interner(),
+            type_tech_levels: self.sim.type_tech_levels(),
+            production: self.sim.production(),
+            terrain_objects: self.sim.terrain_objects(),
+            session: self.sim.session(),
+            debug_tools: self.sim.debug_tools(),
+            fog: self.sim.fog(),
+            alliances: self.sim.house_alliances(),
+            projectiles: self.sim.projectiles(),
+            active_wave_links: self.sim.active_wave_links(),
+            teams: self.sim.team_script_vm(),
+            houses: self.sim.houses(),
+            resolved_terrain: self.sim.resolved_terrain(),
+            overlay_grid: self.sim.overlay_grid(),
+            zone_grid: self.sim.zone_grid(),
+            power_states: self.sim.power_states(),
+            super_weapons: self.sim.super_weapons(),
+            lightning_storm: self.sim.lightning_storm(),
+            triggers: self.sim.trigger_runtime(),
+            ext_modules: self.sim.ext_modules(),
             rules: self.rules,
             overlay_registry: self.overlay_registry,
             gate: None,
@@ -713,9 +700,17 @@ pub struct Reader<'a> {
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
     pub(crate) teams: &'a TeamScriptVm,
     pub(crate) houses: &'a Houses,
-    pub(crate) map: &'a WorldMap,
+    pub(crate) resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    pub(crate) overlay_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
+    pub(crate) zone_grid: Option<&'a crate::sim::pathfinding::zone_map::ZoneGrid>,
     pub(crate) power_states: &'a PowerStates,
-    pub(crate) super_weapons: &'a SuperWeapons,
+    pub(crate) super_weapons: &'a std::collections::BTreeMap<
+        crate::sim::intern::InternedId,
+        std::collections::BTreeMap<
+            crate::sim::intern::InternedId,
+            crate::sim::superweapon::SuperWeaponInstance,
+        >,
+    >,
     pub(crate) lightning_storm: &'a LightningStorm,
     pub(crate) triggers: &'a TriggerRuntime,
     pub(crate) ext_modules: &'a crate::sim::ext_modules::ExtModules,
@@ -864,7 +859,7 @@ fn name_answer(name: Option<&str>, kind: i32, id: i32) -> Result<(String, Status
 fn ini_name_of(ini: &ini_names::IniNames, kind: i32, id: i32) -> (String, Status) {
     let name = match kind {
         NAME_STRING => ini.string(id),
-        _ => ini.event(id).map(|r| r.name.as_str()),
+        _ => ini.event(id).map(|r| r.name()),
     };
     name.map_or((String::new(), Status::NotFound), |name| {
         (name.to_owned(), Status::Ok)
@@ -940,7 +935,7 @@ pub(crate) fn name_of_id(
 
 impl SimHost for Host<'_, '_> {
     fn frame(&mut self) -> i32 {
-        self.sim.session.binary_frame() as i32
+        self.sim.session().binary_frame() as i32
     }
 
     fn random(&mut self, lo: i32, hi: i32) -> i32 {
@@ -954,7 +949,7 @@ impl SimHost for Host<'_, '_> {
     /// its words off as the game's or another bot's.
     fn log(&mut self, line: &str) {
         log::info!(target: "ext_module", "{:?}: {line}", self.source);
-        ext_runtime_mut(&mut self.sim.ext_modules).last_log = Some(line.to_owned());
+        ext_runtime_mut(self.sim.ext_modules_mut()).last_log = Some(line.to_owned());
         let line = match self.source {
             ModuleSource::Bot(seat) => std::borrow::Cow::Owned(format!(
                 "{} (seat {}): {line}",
@@ -963,18 +958,18 @@ impl SimHost for Host<'_, '_> {
             )),
             _ => std::borrow::Cow::Borrowed(line),
         };
-        self.sim.ext_modules.keep_log(line.clone().into_owned());
-        let frame = self.sim.session.binary_frame();
-        let shown = &mut ext_runtime_mut(&mut self.sim.ext_modules).shown_log;
+        self.sim
+            .ext_modules_mut()
+            .keep_log(line.clone().into_owned());
+        let frame = self.sim.session().binary_frame();
+        let shown = &mut ext_runtime_mut(self.sim.ext_modules_mut()).shown_log;
         if shown.0 != frame {
             *shown = (frame, 0);
         }
         if shown.1 < MAX_SHOWN_LOG_LINES {
             shown.1 += 1;
             let text = line.chars().take(SHOWN_LOG_CHARS).collect();
-            self.sim.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::ExtModuleNotice { text },
-            ]);
+            self.sim.post_module_notice(text);
         }
     }
 
@@ -984,8 +979,8 @@ impl SimHost for Host<'_, '_> {
 
     fn lookup(&mut self, kind: i32, name: &str) -> Result<(i32, Status), Invalid> {
         Ok(lookup_name(
-            &self.sim.trigger_runtime,
-            &self.sim.ext_modules,
+            self.sim.trigger_runtime(),
+            self.sim.ext_modules(),
             self.rules,
             self.source,
             kind,
@@ -995,8 +990,8 @@ impl SimHost for Host<'_, '_> {
 
     fn name_of(&mut self, kind: i32, id: i32) -> Result<(String, Status), Invalid> {
         name_of_id(
-            &self.sim.trigger_runtime,
-            &self.sim.ext_modules,
+            self.sim.trigger_runtime(),
+            self.sim.ext_modules(),
             self.rules,
             kind,
             id,
@@ -1017,7 +1012,7 @@ impl SimHost for Host<'_, '_> {
         {
             return Ok(match text {
                 Ok(text) => (
-                    i64::from(self.sim.ext_modules.ini_mut().intern(&text)),
+                    i64::from(self.sim.ext_modules_mut().ini_mut().intern(&text)),
                     Status::Ok,
                 ),
                 Err(status) => (0, status),
@@ -1058,7 +1053,7 @@ impl SimHost for Host<'_, '_> {
         }
         if let Some(Ref::Object(id)) = decode_ref(reference)?
             && self.sim.entities().get(id).is_none()
-            && self.sim.projectiles.get(id).is_some()
+            && self.sim.projectiles().get(id).is_some()
         {
             return Ok(self.write_projectile_property(id, name, value));
         }
@@ -1113,7 +1108,7 @@ impl SimHost for Host<'_, '_> {
                 None
             }
             Some(Ref::House(index)) => {
-                if self.sim.houses.order().get(index).is_none() {
+                if self.sim.houses().order().get(index).is_none() {
                     return Ok((0, Status::Gone));
                 }
                 Some(index)
@@ -1147,7 +1142,7 @@ impl SimHost for Host<'_, '_> {
         if !stat.admits(op, value) {
             return Ok((0, Status::Refused));
         }
-        let frame = self.sim.session.binary_frame();
+        let frame = self.sim.session().binary_frame();
         let modifier = Modifier {
             target,
             stat,
@@ -1160,57 +1155,13 @@ impl SimHost for Host<'_, '_> {
             group,
             origin: self.source,
         };
-        let sim = &mut *self.sim;
-        let before = sim.ext_modules.modifiers().group_count(target, group);
-        let handle = sim.substrate.allocate_stable_id();
-        let Some(replaced) = sim.ext_modules.modifiers_mut().insert(
-            &mut sim.substrate.entities,
-            &mut sim.houses,
-            handle,
-            modifier,
-        ) else {
-            return Ok((0, Status::Refused));
-        };
-        if let Some(house) = house {
-            refresh_module_house_rates(
-                &sim.substrate.entities,
-                &sim.interner,
-                &mut sim.production,
-                &sim.houses,
-                &sim.power_states,
-                self.rules,
-                house,
-            );
-        }
-        refresh_rates_after_removal(
-            &sim.substrate.entities,
-            &sim.interner,
-            &mut sim.production,
-            &sim.houses,
-            &sim.power_states,
-            self.rules,
-            &replaced,
-        );
-        for event in ModuleEvent::modifiers_expired(&replaced) {
-            sim.raise_module_event(self.rules, self.frame_effects, event);
-        }
-        // `ModifierStart`, then `ModifierStacks` from the group as the
-        // start's triggers left it.
-        if let Some((modifier, start)) =
-            ModuleEvent::modifier_started(sim.ext_modules.modifiers(), handle)
+        match self
+            .sim
+            .add_module_modifier(self.rules, self.frame_effects, modifier)
         {
-            sim.raise_module_event(self.rules, self.frame_effects, start);
-            if let Some(stacks) = ModuleEvent::modifier_stacks(
-                &sim.trigger_runtime,
-                sim.ext_modules.modifiers(),
-                &modifier,
-                handle,
-                before,
-            ) {
-                sim.raise_module_event(self.rules, self.frame_effects, stacks);
-            }
+            Some(handle) => Ok((handle as i64, Status::Ok)),
+            None => Ok((0, Status::Refused)),
         }
-        Ok((handle as i64, Status::Ok))
     }
 
     fn unmodify(&mut self, modifier: i64) -> Result<Status, Invalid> {
@@ -1222,28 +1173,15 @@ impl SimHost for Host<'_, '_> {
             Some(Ref::Object(handle)) => handle,
             Some(_) => return Err(Invalid(format!("{modifier:#x} is not a modifier"))),
         };
-        let sim = &mut *self.sim;
-        let Some(removed) = sim.ext_modules.modifiers_mut().remove(
-            &mut sim.substrate.entities,
-            &mut sim.houses,
-            handle,
-        ) else {
-            return Ok(Status::Gone);
-        };
-        let removed = [(handle, removed)];
-        refresh_rates_after_removal(
-            &sim.substrate.entities,
-            &sim.interner,
-            &mut sim.production,
-            &sim.houses,
-            &sim.power_states,
-            self.rules,
-            &removed,
-        );
-        for event in ModuleEvent::modifiers_expired(&removed) {
-            sim.raise_module_event(self.rules, self.frame_effects, event);
-        }
-        Ok(Status::Ok)
+        Ok(
+            match self
+                .sim
+                .remove_module_modifier(self.rules, self.frame_effects, handle)
+            {
+                true => Status::Ok,
+                false => Status::Gone,
+            },
+        )
     }
 
     fn find(&mut self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
@@ -1258,17 +1196,7 @@ impl SimHost for Host<'_, '_> {
         if self.source.is_bot() {
             return Ok(Status::Refused);
         }
-        write_module_var(
-            &self.sim.substrate.entities,
-            &self.sim.session,
-            &mut self.sim.scenario_rng,
-            &self.sim.houses,
-            &mut self.sim.trigger_runtime,
-            &mut self.sim.ext_modules,
-            scope,
-            var,
-            value,
-        )
+        write_module_var(self.sim, scope, var, value)
     }
 
     fn action(
@@ -1337,17 +1265,9 @@ impl SimHost for Host<'_, '_> {
         if self.source.is_bot() {
             return Ok(Status::Refused);
         }
-        let sim = &mut *self.sim;
         Ok(
-            match sim
-                .production
-                .live_rules_mut()
-                .write(self.rules, section, key, value)
-            {
-                LiveWrite::Written => {
-                    ext_runtime_mut(&mut sim.ext_modules).live_rates_pending = true;
-                    Status::Ok
-                }
+            match self.sim.write_live_rule(self.rules, section, key, value) {
+                LiveWrite::Written => Status::Ok,
                 LiveWrite::NotAllowed => Status::Refused,
                 LiveWrite::NoSuchType => Status::NotFound,
             },
@@ -1365,7 +1285,7 @@ impl SimHost for Host<'_, '_> {
             return Ok((0, Status::Refused));
         }
         self.sim
-            .ext_modules
+            .ext_modules_mut()
             .ini_mut()
             .register(self.source, kind, section, name, key)
     }
@@ -1386,8 +1306,8 @@ impl SimHost for Host<'_, '_> {
         if to != 0 && self.reader().house(to)?.is_none() {
             return Ok(Status::Gone);
         }
-        let frame = self.sim.session.binary_frame();
-        let count = &mut ext_runtime_mut(&mut self.sim.ext_modules).notify_count[source as usize];
+        let frame = self.sim.session().binary_frame();
+        let count = &mut ext_runtime_mut(self.sim.ext_modules_mut()).notify_count[source as usize];
         if count.0 != frame {
             *count = (frame, 0);
         }
@@ -1395,7 +1315,7 @@ impl SimHost for Host<'_, '_> {
             return Ok(Status::Refused);
         }
         count.1 += 1;
-        self.sim.ext_modules.push_client_notify(ClientNotify {
+        self.sim.ext_modules_mut().push_client_notify(ClientNotify {
             to,
             source,
             id,
@@ -1737,7 +1657,7 @@ impl Reader<'_> {
             }
             "Z" => i64::from(crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
-                self.map.resolved_terrain.as_ref(),
+                self.resolved_terrain,
             )),
             "Cell" => cell_ref(entity.position.rx(), entity.position.ry()),
             "Rank" => match entity.veterancy.rank_kind() {
@@ -1973,34 +1893,7 @@ impl Host<'_, '_> {
     /// to the type's Strength. Writing 0 or less would kill without credit,
     /// which needs the death owner's credit-free path: it answers `Refused`.
     fn write_health(&mut self, id: u64, value: i64) -> Status {
-        let sim = &mut *self.sim;
-        let Some(entity) = sim.substrate.entities.get(id) else {
-            return Status::Gone;
-        };
-        let Some(strength) =
-            entity_object_type(&sim.interner, entity, self.rules).map(|o| o.strength)
-        else {
-            return Status::Refused;
-        };
-        if !entity.lifecycle.object_alive() {
-            return Status::Gone;
-        }
-        if value <= 0 || entity.death.is_dying() || entity.health.current() <= 0 {
-            return Status::Refused;
-        }
-        let health = i32::try_from(value)
-            .unwrap_or(i32::MAX)
-            .min(strength.max(1));
-        let owner = entity.owner();
-        let structure = entity.category() == EntityCategory::Structure;
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
-            entity.health.set(health);
-        }
-        // As the cheat heal does: a building's power follows its health.
-        if structure {
-            Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, owner, true);
-        }
-        Status::Ok
+        self.sim.set_object_health(id, value, self.rules)
     }
 
     /// `Owner`: ChangeOwner, as the stock change-house trigger action runs it
@@ -2037,23 +1930,19 @@ impl Host<'_, '_> {
     /// what it lets through run on (`held::ActionHeld`). Other objects
     /// answer `Unsupported`.
     fn write_door(&mut self, id: u64, value: i64) -> Result<Status, Invalid> {
-        let Some(entity) = self.sim.entities().get(id) else {
-            return Ok(Status::Gone);
-        };
-        let drawn = entity.category() == crate::map::entities::EntityCategory::Structure
-            && entity_object_type(&self.sim.interner, entity, self.rules)
-                .is_some_and(|object| object.weapons_factory || object.gate);
-        if !drawn {
-            return Ok(Status::Unsupported);
-        }
         let open = match value {
             -1 => None,
             0 => Some(false),
             1 => Some(true),
-            _ => return Err(Invalid(format!("DoorOpen {value}"))),
+            // The object answers before the value does.
+            _ => {
+                return match self.sim.module_door_answer(id, self.rules) {
+                    Status::Ok => Err(Invalid(format!("DoorOpen {value}"))),
+                    answer => Ok(answer),
+                };
+            }
         };
-        self.sim.ext_modules.held_mut().hold_door(id, open);
-        Ok(Status::Ok)
+        Ok(self.sim.set_module_door(id, open, self.rules))
     }
 
     /// `ImageOverride` (appendix 7.1): 0 draws the object as itself; a
@@ -2076,7 +1965,7 @@ impl Host<'_, '_> {
         let Some(entity) = self.sim.entities().get(id) else {
             return Ok(Status::Gone);
         };
-        let own = entity_object_type(&self.sim.interner, entity, self.rules);
+        let own = entity_object_type(self.sim.interner(), entity, self.rules);
         let fits = image.is_none_or(|image| {
             own.is_some_and(|own| {
                 own.category == image.category
@@ -2086,30 +1975,27 @@ impl Host<'_, '_> {
         if !fits {
             return Ok(Status::Refused);
         }
-        let image = image.map(|image| image.id.clone());
-        // The draw finds the type by its interned name.
-        if let Some(image) = image.as_deref() {
-            self.sim.interner.intern(image);
-        }
-        self.sim.ext_modules.held_mut().set_image(id, image);
-        // The atlas checks the objects whose look changed.
-        self.sim.substrate.entities.note_look(id);
+        self.sim
+            .set_module_image(id, image.map(|image| image.id.clone()));
         Ok(Status::Ok)
     }
 
     /// `Rank`: VeterancyStruct's SetRookie/SetVeteran/SetElite; the next
     /// AI_Update sample announces a promotion as for a crate.
     fn write_rank(&mut self, id: u64, value: i64) -> Result<Status, Invalid> {
-        let Some(entity) = self.sim.substrate.entities.get_mut(id) else {
-            return Ok(Status::Gone);
-        };
-        match value {
-            0 => entity.veterancy.set_rookie(),
-            1 => entity.veterancy.set_veteran(),
-            2 => entity.veterancy.set_elite(),
+        use crate::sim::combat::veterancy::VeterancyRank;
+        let rank = match value {
+            0 => VeterancyRank::Rookie,
+            1 => VeterancyRank::Veteran,
+            2 => VeterancyRank::Elite,
+            _ if self.sim.entities().get(id).is_none() => return Ok(Status::Gone),
             _ => return Err(Invalid(format!("rank {value} is not a Rank"))),
-        }
-        Ok(Status::Ok)
+        };
+        Ok(if self.sim.set_rank(id, rank) {
+            Status::Ok
+        } else {
+            Status::Gone
+        })
     }
 }
 
@@ -2199,41 +2085,23 @@ pub fn module_var_holder(
 /// of triggers waiting on the variable (events 27, 28, 36, 37), as map
 /// actions do.
 fn write_module_var(
-    entities: &EntityStore,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    houses: &Houses,
-    triggers: &mut TriggerRuntime,
-    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    sim: &mut Simulation,
     scope: i64,
     var: i32,
     value: i64,
 ) -> Result<Status, Invalid> {
     if var >= FIRST_DECLARED_VAR {
-        let Some(holder) = module_var_holder(entities, houses, &*ext_modules, scope, var)? else {
+        let holder =
+            module_var_holder(sim.entities(), sim.houses(), sim.ext_modules(), scope, var)?;
+        let Some(holder) = holder else {
             return Ok(Status::Gone);
         };
-        let changed = ext_modules.vars().get(var, holder) != value;
-        ext_modules.vars_mut().set(var, holder, value);
-        // A change resets the `VariablePoll` timers waiting on it, as a
-        // stock variable's change resets Tag timers (appendix 4.4).
-        if changed && triggers.module_listens(vera20k_wasm_ext::triggers::EVENT_VARIABLE_POLL) {
-            let frame = session.binary_frame();
-            triggers
-                .module_triggers_mut()
-                .reset_variable_polls(var, frame);
-        }
+        // A change resets the `VariablePoll` timers waiting on it.
+        sim.set_module_var(var, holder, value);
         return Ok(Status::Ok);
     }
     let (global, index) = stock_variable(scope, var)?;
-    Simulation::set_trigger_variable(
-        session,
-        &mut *rng,
-        &mut *triggers,
-        global,
-        index as i32,
-        value != 0,
-    );
+    sim.set_scenario_variable(global, index as i32, value != 0);
     Ok(Status::Ok)
 }
 
@@ -2286,16 +2154,17 @@ impl SimExtRuntime for Simulation {
         bytes: &[u8],
     ) -> Result<(), String> {
         let module = SimModule::load(bytes, source.limits()).map_err(|e| e.to_string())?;
-        for slot in ext_slots(&self.ext_modules) {
+        for slot in ext_slots(self.ext_modules()) {
             let (first, second) = match slot.source < source {
                 true => (&slot.module, &module),
                 false => (&module, &slot.module),
             };
             check_notify_collision(first, second)?;
         }
+        let seed = self.session().seed();
         let position = insert_ext_slot(
-            &self.session,
-            &mut self.ext_modules,
+            seed,
+            self.ext_modules_mut(),
             source,
             None,
             module,
@@ -2303,13 +2172,13 @@ impl SimExtRuntime for Simulation {
             SEAT_BUDGET,
             0,
         );
-        self.trigger_runtime.set_client_forwarding(true);
+        self.set_module_event_forwarding(true);
         self.init_ext_slot(rules, position)
     }
 
     /// Runs a new slot's `vera_init`; a fault removes the slot.
     fn init_ext_slot(&mut self, rules: &RuleSet, position: usize) -> Result<(), String> {
-        ext_runtime_mut(&mut self.ext_modules).last_log = None;
+        ext_runtime_mut(self.ext_modules_mut()).last_log = None;
         let result = self.call_ext_module(
             rules,
             Some(rules.overlay_registry()),
@@ -2318,13 +2187,13 @@ impl SimExtRuntime for Simulation {
             Export::Init,
             ONCE_BUDGET,
         );
-        let last_log = ext_runtime_mut(&mut self.ext_modules).last_log.take();
+        let last_log = ext_runtime_mut(self.ext_modules_mut()).last_log.take();
         match result {
             Ok(_) => Ok(()),
             Err(fault) => {
-                ext_slots_mut(&mut self.ext_modules).remove(position);
-                declare_vars(&mut self.ext_modules);
-                sync_active(&mut self.ext_modules);
+                ext_slots_mut(self.ext_modules_mut()).remove(position);
+                declare_vars(self.ext_modules_mut());
+                sync_active(self.ext_modules_mut());
                 Err(stop_reason(
                     format!("vera_init {fault}"),
                     last_log.as_deref(),
@@ -2362,30 +2231,29 @@ impl SimExtRuntime for Simulation {
         } = prepared;
         // Names the rules stage's `vera_init` calls registered; the other
         // modules register below.
-        self.ext_modules.adopt_ini_names(ini);
+        self.ext_modules_mut().adopt_ini_names(ini);
         for line in log {
-            self.ext_modules.keep_log(line);
+            self.ext_modules_mut().keep_log(line);
         }
         for text in notices {
             log::warn!(target: "ext_module", "{text}");
-            self.ext_modules.keep_log(text.clone());
-            self.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::ExtModuleNotice { text },
-            ]);
+            self.ext_modules_mut().keep_log(text.clone());
+            self.post_module_notice(text);
         }
-        self.ext_modules
+        self.ext_modules_mut()
             .adopt_policy(policy.controller, policy.automation_allowed);
         if !modules.is_empty() {
-            self.ext_modules.keep_rules_ini(rules_ini);
+            self.ext_modules_mut().keep_rules_ini(rules_ini);
             // Client modules hear the forwarded events ([`client_outbox`]).
-            self.trigger_runtime.set_client_forwarding(true);
+            self.set_module_event_forwarding(true);
         }
         let mut uninitialized = Vec::new();
         for prepared in modules {
             let source = prepared.source;
+            let seed = self.session().seed();
             insert_ext_slot(
-                &self.session,
-                &mut self.ext_modules,
+                seed,
+                self.ext_modules_mut(),
                 source,
                 prepared.name,
                 prepared.module,
@@ -2398,13 +2266,13 @@ impl SimExtRuntime for Simulation {
             }
         }
         for source in uninitialized {
-            let position = ext_slots(&self.ext_modules)
+            let position = ext_slots(self.ext_modules())
                 .iter()
                 .position(|slot| slot.source == source)
                 .ok_or_else(|| format!("the {source:?} module was not installed"))?;
             let label = module_label(
                 source,
-                ext_slots(&self.ext_modules)[position].name.as_deref(),
+                ext_slots(self.ext_modules())[position].name.as_deref(),
             );
             self.init_ext_slot(rules, position)
                 .map_err(|e| format!("{label}: {e}"))?;
@@ -2427,74 +2295,30 @@ impl SimExtRuntime for Simulation {
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let frame = self.session.binary_frame();
+        let frame = self.session().binary_frame();
         // Each claimed seat adds its budget for this frame (RFC 15.4, 6i).
-        for index in 0..ext_slots(&self.ext_modules).len() {
-            let source = ext_slots(&self.ext_modules)[index].source;
-            let seats = self.ext_modules.claimed_seats(source) as u64;
-            let slot = &mut ext_slots_mut(&mut self.ext_modules)[index];
+        for index in 0..ext_slots(self.ext_modules()).len() {
+            let source = ext_slots(self.ext_modules())[index].source;
+            let seats = self.ext_modules().claimed_seats(source) as u64;
+            let slot = &mut ext_slots_mut(self.ext_modules_mut())[index];
             slot.frame_budget = slot.base_budget + seats * slot.seat_budget;
         }
-        if !self.ext_modules.modifiers().is_empty() {
-            let expired = self.ext_modules.modifiers_mut().expire(
-                &mut self.substrate.entities,
-                &mut self.houses,
-                frame,
-            );
-            refresh_rates_after_removal(
-                &self.substrate.entities,
-                &self.interner,
-                &mut self.production,
-                &self.houses,
-                &self.power_states,
-                rules,
-                &expired,
-            );
-            for event in ModuleEvent::modifiers_expired(&expired) {
-                self.raise_module_event_impl(rules, frame_effects, event);
-            }
-        }
+        self.expire_module_modifiers(rules, frame_effects);
         // The `ProductionAllowed` step: once per frame, before any module
         // runs (`decide`).
         self.decide_production_allowed(rules);
         self.revert_ext_module_conversions(rules, frame_effects);
-        maintain_ext_module_anims(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.building_upgrade_art_names,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.expiry_listeners,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &self.power_states,
-            &mut self.alpha_shapes,
-            &mut self.ext_modules,
-            rules,
-        );
+        self.maintain_ext_module_anims(rules);
         self.fire_deferred_module_triggers(rules, frame_effects);
         self.poll_module_events(rules, frame_effects);
         self.raise_module_timers(rules, frame_effects);
-        self.ext_modules.messages_mut().prune(frame);
-        for index in 0..ext_slots(&self.ext_modules).len() {
-            if ext_slots(&self.ext_modules)[index].disabled.is_some() {
+        self.ext_modules_mut().messages_mut().prune(frame);
+        for index in 0..ext_slots(self.ext_modules()).len() {
+            if ext_slots(self.ext_modules())[index].disabled.is_some() {
                 continue;
             }
-            if !ext_slots(&self.ext_modules)[index].started {
-                ext_slots_mut(&mut self.ext_modules)[index].started = true;
+            if !ext_slots(self.ext_modules())[index].started {
+                ext_slots_mut(self.ext_modules_mut())[index].started = true;
                 // The INI start records come first and share the one-time
                 // budget (RFC 0001 section 6h).
                 let used = match self.deliver_ini_start_records(
@@ -2506,26 +2330,12 @@ impl SimExtRuntime for Simulation {
                 ) {
                     Ok(used) => used,
                     Err(fault) => {
-                        disable_ext_module(
-                            &mut self.trigger_effects,
-                            &mut self.trigger_runtime,
-                            &mut self.ext_modules,
-                            index,
-                            Export::Events,
-                            fault,
-                        );
+                        disable_ext_module(self, index, Export::Events, fault);
                         continue;
                     }
                 };
                 let Some(left) = ONCE_BUDGET.checked_sub(used).filter(|&left| left > 0) else {
-                    disable_ext_module(
-                        &mut self.trigger_effects,
-                        &mut self.trigger_runtime,
-                        &mut self.ext_modules,
-                        index,
-                        Export::ScenarioStart,
-                        Fault::Budget,
-                    );
+                    disable_ext_module(self, index, Export::ScenarioStart, Fault::Budget);
                     continue;
                 };
                 if let Err(fault) = self.call_ext_module(
@@ -2536,14 +2346,7 @@ impl SimExtRuntime for Simulation {
                     Export::ScenarioStart,
                     left,
                 ) {
-                    disable_ext_module(
-                        &mut self.trigger_effects,
-                        &mut self.trigger_runtime,
-                        &mut self.ext_modules,
-                        index,
-                        Export::ScenarioStart,
-                        fault,
-                    );
+                    disable_ext_module(self, index, Export::ScenarioStart, fault);
                     continue;
                 }
             }
@@ -2555,14 +2358,7 @@ impl SimExtRuntime for Simulation {
             ) {
                 Ok(called) => called,
                 Err(fault) => {
-                    disable_ext_module(
-                        &mut self.trigger_effects,
-                        &mut self.trigger_runtime,
-                        &mut self.ext_modules,
-                        index,
-                        Export::Message,
-                        fault,
-                    );
+                    disable_ext_module(self, index, Export::Message, fault);
                     continue;
                 }
             };
@@ -2573,18 +2369,11 @@ impl SimExtRuntime for Simulation {
                 index,
                 messaged,
             ) {
-                disable_ext_module(
-                    &mut self.trigger_effects,
-                    &mut self.trigger_runtime,
-                    &mut self.ext_modules,
-                    index,
-                    Export::Events,
-                    fault,
-                );
+                disable_ext_module(self, index, Export::Events, fault);
                 continue;
             }
             // Every frame, whatever the calls before it used.
-            let budget = ext_slots(&self.ext_modules)[index].frame_budget;
+            let budget = ext_slots(self.ext_modules())[index].frame_budget;
             match self.call_ext_module(
                 rules,
                 overlay_registry,
@@ -2594,38 +2383,16 @@ impl SimExtRuntime for Simulation {
                 budget,
             ) {
                 Ok(ops) => {
-                    let slot = &mut ext_slots_mut(&mut self.ext_modules)[index];
+                    let slot = &mut ext_slots_mut(self.ext_modules_mut())[index];
                     slot.charge_frame_ops(frame, ops);
                     slot.last_frame_ops = ops;
                 }
-                Err(fault) => disable_ext_module(
-                    &mut self.trigger_effects,
-                    &mut self.trigger_runtime,
-                    &mut self.ext_modules,
-                    index,
-                    Export::Frame,
-                    fault,
-                ),
-            }
-        }
-        // The live production rules written this phase: every house's
-        // builds take their new rate once, however many writes there were.
-        if std::mem::take(&mut ext_runtime_mut(&mut self.ext_modules).live_rates_pending) {
-            for index in 0..self.houses.order().len() {
-                refresh_module_house_rates(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &mut self.production,
-                    &self.houses,
-                    &self.power_states,
-                    rules,
-                    index,
-                );
+                Err(fault) => disable_ext_module(self, index, Export::Frame, fault),
             }
         }
         // This frame's share of every module's memory digests, a stopped
         // module's frozen memory included (RFC 15.1, item 7).
-        for slot in ext_slots_mut(&mut self.ext_modules) {
+        for slot in ext_slots_mut(self.ext_modules_mut()) {
             let module = &slot.module;
             slot.digests
                 .refresh(module.memory_len(), frame, |at, page| {
@@ -2670,8 +2437,8 @@ impl SimExtRuntime for Simulation {
         index: usize,
         f: impl FnOnce(&mut SimModule, &mut Host<'_, '_>) -> R,
     ) -> R {
-        let mut slot = ext_slots_mut(&mut self.ext_modules).remove(index);
-        let rules_ini = self.ext_modules.lend_rules_ini();
+        let mut slot = ext_slots_mut(self.ext_modules_mut()).remove(index);
+        let rules_ini = self.ext_modules_mut().lend_rules_ini();
         let source = slot.source;
         let mut host = Host {
             sim: self,
@@ -2687,9 +2454,9 @@ impl SimExtRuntime for Simulation {
         let result = f(&mut slot.module, &mut host);
         // Nested calls put their slots back before returning, and no call
         // removes a slot for good, so `index` is where this one was.
-        let at = index.min(ext_slots(&self.ext_modules).len());
-        ext_slots_mut(&mut self.ext_modules).insert(at, slot);
-        self.ext_modules.return_rules_ini(rules_ini);
+        let at = index.min(ext_slots(self.ext_modules()).len());
+        ext_slots_mut(self.ext_modules_mut()).insert(at, slot);
+        self.ext_modules_mut().return_rules_ini(rules_ini);
         result
     }
 }
@@ -2704,7 +2471,7 @@ fn bot_code_digest(source: ModuleSource, module: &SimModule) -> Option<[u8; 32]>
 /// Puts a loaded module in its run-order slot and takes its variable
 /// declarations; returns the slot index.
 fn insert_ext_slot(
-    session: &ScenarioSession,
+    seed: u64,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     source: ModuleSource,
     name: Option<String>,
@@ -2715,7 +2482,7 @@ fn insert_ext_slot(
 ) -> usize {
     // The module's own stream (RFC section 4): from the scenario seed and
     // the slot, so module draws never move a native stream.
-    let rng = SimRng::new(session.seed() ^ (0x5645_5241_0000_0000 | source.tag()));
+    let rng = SimRng::new(seed ^ (0x5645_5241_0000_0000 | source.tag()));
     let position = ext_slots(ext_modules).partition_point(|s| s.source <= source);
     ext_slots_mut(ext_modules).insert(
         position,
@@ -2785,9 +2552,7 @@ pub fn restore_ext_modules(
     sync_active(ext_modules);
     // The saved factory rates already hold the house factors; this only
     // rebuilds the caches.
-    ext_modules
-        .modifiers_mut()
-        .refresh_all(&mut *entities, &mut *houses);
+    ext_modules.refresh_modifier_caches(&mut *entities, &mut *houses);
     // The seats follow the saved claims; their sight maps are in the fog.
     // A save older than seat sight holds no map for a claimed house: the
     // end of the load admits it (`Simulation::admit_unmapped_module_seats`),
@@ -2821,15 +2586,8 @@ fn stop_reason(reason: String, last_log: Option<&str>) -> String {
 }
 
 /// Stops a module for good. Its completed effects stay (RFC section 3).
-pub fn disable_ext_module(
-    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
-    triggers: &mut TriggerRuntime,
-    ext_modules: &mut crate::sim::ext_modules::ExtModules,
-    index: usize,
-    export: Export,
-    fault: Fault,
-) {
-    let slot = &mut ext_slots_mut(ext_modules)[index];
+pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fault: Fault) {
+    let slot = &mut ext_slots_mut(sim.ext_modules_mut())[index];
     let reason = match slot.source {
         ModuleSource::Bot(_) => format!(
             "{} stopped in {}: {fault}; its house stands idle",
@@ -2851,13 +2609,5 @@ pub fn disable_ext_module(
     // A bot keeps its seat's claims: its house stands idle, so a match
     // between bots never hands a stopped bot's seat to the native AI
     // (RFC 0001 6j).
-    if !source.is_bot() {
-        ext_modules.claims_mut().release(source);
-    }
-    // Its waiting client messages.
-    ext_modules.messages_mut().clear(source);
-    ext_modules.keep_log(reason.clone());
-    triggers.module_triggers_mut().remove_source(source);
-    trigger_effects
-        .emit_all([crate::sim::trigger_runtime::TriggerEffect::ExtModuleStopped { reason }]);
+    sim.retire_ext_module_source(source, reason);
 }

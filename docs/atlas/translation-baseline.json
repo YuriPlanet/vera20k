@@ -604,8 +604,8 @@
     },
     "de/phobos-power-plant-enhancer.md": {
       "source": "en/phobos-power-plant-enhancer.md",
-      "sourceHash": "1e5b6328e5702b624038ea1447fa3655124b48ae3c7768533715d2f6ab3d450c",
-      "translationHash": "a299943a3669395ac0ac28865c4bc9f7adf1453303c24e210d54594e3c1c2d1c"
+      "sourceHash": "8f2e7d0891f91973fe52ce5b3048ea2b2348c7c09f993bd3c2839061d8d244a5",
+      "translationHash": "cff0be6418fb2b2b28041d3102f1acf2359cfb0821aacc4e68bb16bc9ae517c2"
     },
     "de/phobos-power-surplus.md": {
       "source": "en/phobos-power-surplus.md",
@@ -664,8 +664,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "484f5af56f810b6c4251a4d1d72c23bd9566d205b6f3c8b35855264ffaefb2fa",
-      "translationHash": "569b93560c29a70999f55cec611b6481f4dde97dbcf28651da554bb9cc977aa6"
+      "sourceHash": "b823049af5fe588464221e8e96226527c39d831307c047378bb16816899d1d35",
+      "translationHash": "6cd0395b76b40123a7748c1ee0819dab03543b9b8c24e1692218cba4f65fd226"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1479,8 +1479,8 @@
     },
     "zh-CN/phobos-power-plant-enhancer.md": {
       "source": "en/phobos-power-plant-enhancer.md",
-      "sourceHash": "1e5b6328e5702b624038ea1447fa3655124b48ae3c7768533715d2f6ab3d450c",
-      "translationHash": "f3b1ced6092e3939a31dd5cdb5e5535a33e9b1b7d45d806b18698300e29e99fb"
+      "sourceHash": "8f2e7d0891f91973fe52ce5b3048ea2b2348c7c09f993bd3c2839061d8d244a5",
+      "translationHash": "8895e2abf54b854415692966cfa7ffaf181153605910760b5fb3832199e60422"
     },
     "zh-CN/phobos-power-surplus.md": {
       "source": "en/phobos-power-surplus.md",
@@ -1539,8 +1539,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "484f5af56f810b6c4251a4d1d72c23bd9566d205b6f3c8b35855264ffaefb2fa",
-      "translationHash": "239e0e3cea998e3e2f50ed96be0ddcebcaeca94bc2fbc6cd0056a82221819667"
+      "sourceHash": "b823049af5fe588464221e8e96226527c39d831307c047378bb16816899d1d35",
+      "translationHash": "b68668b3d4e95b9c44bce35f6eb7002c30eaf0deaf8df4af98eec635d8b0b941"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
@@ -1821,6 +1821,11 @@
       "source": "en/ai-mass-team-phase.md",
       "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
       "translationHash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4"
+    },
+    "zh-CN/telemetry-dashboard.md": {
+      "source": "en/telemetry-dashboard.md",
+      "sourceHash": "bc539bdfbadd6371f885f40bf6d6c350491d2c0b13b5cd57626dce538dd93246",
+      "translationHash": "7d3c8ada100f631ae3841539329ea459739e9c9a385f82e1e290dc55abf9b184"
     }
   }
 }

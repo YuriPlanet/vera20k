@@ -489,8 +489,7 @@ pub struct GameEntity {
     pub bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
     /// Infantry fear/prone runtime. `None` for non-infantry entities.
     #[serde(default)]
-    #[doc(hidden)]
-    pub infantry: Option<crate::sim::infantry::InfantryRuntime>,
+    pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
     /// Optional body-rocking state only. Drive/Ship slope transitions belong
     /// to their typed locomotor payloads. This defaults to `None` and becomes
     /// present only when an explicit body-rocking producer activates it.
@@ -597,8 +596,7 @@ pub struct BuildingPart {
     ///
     /// [`PoweredCenter`]: crate::sim::powered_unit::PoweredCenter
     #[serde(default)]
-    #[doc(hidden)]
-    pub building_powered_center: crate::sim::powered_unit::PoweredCenter,
+    pub(crate) building_powered_center: crate::sim::powered_unit::PoweredCenter,
     /// HasEngineer (`BuildingClass+0x6CC`), a [`HasEngineer`] that
     /// `sim::building_art` owns.
     ///
@@ -634,8 +632,7 @@ pub struct BuildingPart {
     ///
     /// [`C4Detonation`]: crate::sim::c4_plant::C4Detonation
     #[serde(default)]
-    #[doc(hidden)]
-    pub pending_c4_detonation: crate::sim::c4_plant::C4Detonation,
+    pub(crate) pending_c4_detonation: crate::sim::c4_plant::C4Detonation,
     /// A building's HasBeenCaptured byte (`BuildingClass+0x6E3`), a
     /// [`HasBeenCaptured`] that `crew_survival` owns.
     ///
@@ -825,12 +822,10 @@ pub struct Seldom {
     /// `sim::vision` owns.
     ///
     /// [`SightFacts`]: crate::sim::vision::SightFacts
-    #[doc(hidden)]
-    pub sight: crate::sim::vision::SightFacts,
+    pub(crate) sight: crate::sim::vision::SightFacts,
     /// Foot65C/664 high-flying sight refresh timer, virtualized per viewer.
     /// Independent of the retained sight-admission latch and stored footprint.
-    #[doc(hidden)]
-    pub sight_refresh_timers: crate::sim::vision::SightRefreshTimers,
+    pub(crate) sight_refresh_timers: crate::sim::vision::SightRefreshTimers,
     // --- Bool markers (were zero-size ECS components) ---
     /// IsSelected (`ObjectClass+0x83`), a [`Selection`] that the Select and
     /// Deselect owners (`world::world_commands`) write.
@@ -880,8 +875,7 @@ pub struct Seldom {
     ///
     /// [`DropCredit`]: crate::sim::locomotor_lift::DropCredit
     #[serde(default)]
-    #[doc(hidden)]
-    pub drop_credit: crate::sim::locomotor_lift::DropCredit,
+    pub(crate) drop_credit: crate::sim::locomotor_lift::DropCredit,
     /// Techno+0x1F8, a [`SetterForceReassign`] that `movement::track_path`
     /// owns.
     ///
@@ -919,8 +913,7 @@ pub struct Seldom {
     ///
     /// [`AiSellRepair`]: crate::sim::production::AiSellRepair
     #[serde(default)]
-    #[doc(hidden)]
-    pub ai_sell_repair: crate::sim::production::AiSellRepair,
+    pub(crate) ai_sell_repair: crate::sim::production::AiSellRepair,
     /// Techno `+0x4F8`, a [`DeployVoiceSuppression`] that
     /// `world::selection_voice` owns.
     ///
@@ -943,12 +936,10 @@ pub struct Seldom {
     /// Techno+3B8 burst and +43C radial launch indices, owned by
     /// `combat::burst`. Only the burst index resets on a null target.
     #[serde(default)]
-    #[doc(hidden)]
-    pub weapon_burst: crate::sim::combat::burst::WeaponBurst,
+    pub(crate) weapon_burst: crate::sim::combat::burst::WeaponBurst,
     /// Foot+68E automatic charging-target intent, owned by `sim::tesla_charging`.
     #[serde(default)]
-    #[doc(hidden)]
-    pub tesla_charger: crate::sim::tesla_charging::TeslaCharger,
+    pub(crate) tesla_charger: crate::sim::tesla_charging::TeslaCharger,
     /// Runtime-only Foot bridge mismatch latch (`FootClass+0x68b` in YR).
     #[serde(default)]
     pub(crate) runtime_bridge_transition:
@@ -1323,6 +1314,11 @@ pub(crate) fn clear_legacy_miner_decode() {
 }
 
 impl GameEntity {
+    /// The type's signed `Sight=` in cells, as this object carries it.
+    pub fn sight_range(&self) -> i32 {
+        self.seldom.sight.range()
+    }
+
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
     pub fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
@@ -1594,7 +1590,7 @@ impl GameEntity {
 
     /// TechnoClass::StartReloading6FB080: current type/count, signed raw
     /// frames and wrapping integer products; a full count leaves the clock.
-    pub fn start_reloading_ammo(
+    pub(crate) fn start_reloading_ammo(
         &mut self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
@@ -1783,6 +1779,7 @@ impl GameEntity {
             .map_or(0, crate::sim::cloak_disguise::CloakRuntime::building_stage)
     }
 
+    /// The building door's phase.
     pub fn door_phase(&self) -> crate::sim::door::DoorPhase {
         self.seldom.door.phase()
     }
@@ -2111,8 +2108,7 @@ impl GameEntity {
     }
 
     /// The sale's accounting gate precedes its live destruction callbacks.
-    #[doc(hidden)]
-    pub fn suppress_building_sale_loss(&mut self) {
+    pub(crate) fn suppress_building_sale_loss(&mut self) {
         self.building.building_loss_index = -1;
     }
 
@@ -2183,8 +2179,7 @@ impl GameEntity {
     /// paired garrison and cargo admissions live on that owner. The role
     /// names its carrier, riders and occupants, so the entity is noted for
     /// the pointer-expiry index ([`Self::note_names`]).
-    #[doc(hidden)]
-    pub fn passenger_role_mut(&mut self) -> &mut PassengerRole {
+    pub(crate) fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
         &mut self.passenger_role
     }

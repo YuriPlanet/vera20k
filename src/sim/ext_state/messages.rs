@@ -82,12 +82,12 @@ impl ClientMessages {
     }
 
     /// Drops `source`'s waiting messages (its module stopped).
-    pub fn clear(&mut self, source: ModuleSource) {
+    pub(super) fn clear(&mut self, source: ModuleSource) {
         self.pending.retain(|m| m.source != source);
     }
 
     /// The checksum's bytes: each waiting message, then each rate count.
-    pub fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
+    pub(super) fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
         let pending = self.pending.iter().flat_map(|m| {
             [m.source.tag() as u8]
                 .into_iter()

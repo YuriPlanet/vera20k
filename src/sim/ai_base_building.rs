@@ -315,12 +315,13 @@ impl HouseAiProduction {
         self.naval_allowed
     }
 
-    #[doc(hidden)]
-    pub fn forbid_naval(&mut self) {
+    pub(crate) fn forbid_naval(&mut self) {
         self.naval_allowed = false;
     }
 
-    pub fn allow_naval(&mut self) {
+    /// The house chooses naval buildings again, as VERA AI's commander lets
+    /// it once a Construction Yard can place a Naval Yard.
+    pub(crate) fn allow_naval(&mut self) {
         self.naval_allowed = true;
     }
 
@@ -331,8 +332,7 @@ impl HouseAiProduction {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
+    pub(crate) fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
         self.mode = mode;
         self.building_choice = building_choice;
         self.naval_allowed = naval_allowed;
@@ -2331,7 +2331,7 @@ pub(crate) fn node_satisfied(
 /// `BaseClass @ 0x0042E820`: the house's building of the node's type whose
 /// top-left cell is the node's cell. The `PowersUpBuilding=` arm is dormant
 /// (module residual).
-pub fn node_building(
+pub(crate) fn node_building(
     substrate: &ObjectSubstrate,
     owner: InternedId,
     node: &BasePlanNode,

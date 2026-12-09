@@ -1,6 +1,9 @@
 //! Match runtime owner (F12): the per-frame simulation advance transaction,
 //! the local frame pacer, and the scenario exit cascade.
 
+mod audio_pump;
+pub(crate) use audio_pump::movie_owns_the_audio_pump;
+
 pub(crate) mod beacons;
 mod deferred_effects;
 pub(crate) mod eva_producers;
