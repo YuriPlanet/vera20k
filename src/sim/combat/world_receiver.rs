@@ -486,7 +486,7 @@ pub fn apply_area_damage(
 ) -> AreaDamageApply {
     let mut run = ReceiverRun::default().with_effects(effects);
     let mut pings = Vec::new();
-    let (death, crit_active, area_result) = apply_area_damage_in_run(
+    let (mut death, crit_active, area_result) = apply_area_damage_in_run(
         world,
         &mut run,
         rules,
@@ -499,8 +499,30 @@ pub fn apply_area_damage(
         None,
         &mut pings,
     );
+    // Ares `WarheadTypeExt::Detonate` runs the same boundary a bullet's
+    // `100536E0` does (`emit_detonation_receivers`), whatever delivered the
+    // warhead: the ion-cannon ripple, the iron-curtain grant, EMP, then the
+    // `AttachEffect` below. Area damage used to run none of them, so a
+    // superweapon's payload played its `AnimList` and did nothing else.
+    world.ares_apply_ripples([impact.x, impact.y, impact.z], warhead);
+    world.apply_ares_iron_curtain_detonation(
+        &mut run,
+        impact,
+        origin.1,
+        warhead,
+        damage,
+        rules,
+        overlay_registry,
+        &mut death,
+    );
+    world.apply_ares_emp_detonation(impact, Some(origin.0), warhead, rules, run.effects());
     let navigation = run.finish();
     let receipt = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
+    // The last part of that boundary: the warhead's own `AttachEffect`, which
+    // a mission otherwise never sees (Mental Omega's Omega Blast exists only
+    // as `AttachEffect.Animation=AE-X-D` with `Duration=240` on
+    // `TP_PsionicsWH`).
+    world.apply_ares_attach_effect_detonation(impact, origin.1, warhead, rules);
     AreaDamageApply {
         bridge_state_changed: receipt.bridge_state_changed,
         crit_active,
