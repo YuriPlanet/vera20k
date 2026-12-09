@@ -47,6 +47,11 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0 (>= 2.40)"]
+      }
+    },
     "macOS": {
       "minimumSystemVersion": "11.0"
     },

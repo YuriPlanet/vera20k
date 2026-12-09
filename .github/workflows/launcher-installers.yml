@@ -198,8 +198,8 @@ jobs:
       # Tauri's .deb builder adds a GStreamer plugin for audio and video over
       # asset:// (libgsttauriasset.so, downloaded against a pinned hash). Its
       # runtime loads it only in apps built with the protocol-asset feature,
-      # which the launcher doesn't use. Out it comes, with its checksum line, so
-      # the package holds no library at all.
+      # which the launcher doesn't use. Out it comes, with its checksum line and
+      # its share of Installed-Size, so the package holds no library at all.
       - name: Leave Tauri's unused GStreamer plugin out of the package
         if: matrix.target == 'linux-x64'
         run: |
@@ -214,6 +214,10 @@ jobs:
           rm -rf "$work/root"/usr/lib/*/gstreamer-1.0
           grep -vF '/gstreamer-1.0/' "$work/root/DEBIAN/md5sums" > "$work/md5sums"
           mv "$work/md5sums" "$work/root/DEBIAN/md5sums"
+          bytes="$(cd "$work/root" && find . -path ./DEBIAN -prune -o -type f -exec cat {} + | wc -c)"
+          sed "s/^Installed-Size: .*/Installed-Size: $(( (bytes + 1023) / 1024 ))/" \
+            "$work/root/DEBIAN/control" > "$work/control"
+          mv "$work/control" "$work/root/DEBIAN/control"
           dpkg-deb --root-owner-group -Zgzip --build "$work/root" "${built[0]}"
       # Name the installer as the game's are (release.yml), after
       # vera20k-launcher, and check what it holds before it goes anywhere.
@@ -284,15 +288,21 @@ jobs:
               dpkg-deb --extract "$image" "$root"
               test -x "$root/usr/bin/vera20k-desktop-launcher" \
                 || { echo '::error::The package lacks usr/bin/vera20k-desktop-launcher.'; exit 1; }
+              # Tauri names the package after productName. Under another name it
+              # would clash with the launcher already installed, not upgrade it.
+              name="$(dpkg-deb --field "$image" Package)"
+              test "$name" = vera-20-000-launcher || { echo "::error::The package is named $name."; exit 1; }
               shown="$(dpkg-deb --field "$image" Version)"
               test "$shown" = "$VERSION" || { echo "::error::The package's version is $shown."; exit 1; }
               arch="$(dpkg-deb --field "$image" Architecture)"
               test "$arch" = amd64 || { echo "::error::The package is for $arch, not amd64."; exit 1; }
+              # WebKitGTK 2.40 or later (tauri.conf.json's bundle.linux.deb.depends):
+              # wry's linux-body feature, which Tauri turns on, calls it.
               depends="$(dpkg-deb --field "$image" Depends)"
-              for package in libwebkit2gtk-4.1-0 libgtk-3-0; do
-                grep -qE "(^|, )$package( |,|$)" <<< "$depends" \
-                  || { echo "::error::The package doesn't depend on $package."; exit 1; }
-              done
+              grep -qE '(^|, )libwebkit2gtk-4\.1-0 \(>= 2\.40\)(,|$)' <<< "$depends" \
+                || { echo "::error::The package doesn't require WebKitGTK 2.40 or later: $depends"; exit 1; }
+              grep -qE '(^|, )libgtk-3-0( |,|$)' <<< "$depends" \
+                || { echo "::error::The package doesn't depend on libgtk-3-0: $depends"; exit 1; }
               libraries="$(cd "$root" && find . -name '*.so' -o -name '*.so.*')"
               test -z "$libraries" || { echo "::error::The package holds libraries: $libraries"; exit 1; }
               test -n "$(find "$root/usr/share/applications" -name '*.desktop' -print -quit)" \
