@@ -1254,6 +1254,7 @@ fn commit_map_placement_mission(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         terrain,
@@ -1268,6 +1269,7 @@ fn commit_map_placement_mission(
         && !mission_ready_to_commence(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.miners,
             interner,
             houses,
             terrain,
@@ -1293,6 +1295,7 @@ impl Simulation {
         building_enter_idle_mode(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             self.object_placement_scope.depth(),
             self.buildup_bypass,
@@ -1319,6 +1322,7 @@ impl Simulation {
 pub(crate) fn building_enter_idle_mode(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     object_placement_scope_depth: u32,
     buildup_bypass: bool,
@@ -1345,6 +1349,7 @@ pub(crate) fn building_enter_idle_mode(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -3926,6 +3931,7 @@ impl Simulation {
             crate::sim::mcv_deploy::queue_guard(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &self.interner,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
@@ -3982,6 +3988,7 @@ impl Simulation {
             crate::sim::mcv_deploy::queue_guard(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &self.interner,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),

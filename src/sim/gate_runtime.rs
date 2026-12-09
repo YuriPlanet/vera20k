@@ -109,6 +109,7 @@ pub(crate) fn request_gate_open_for_cell(
                 let _ = mission_queue_exact(
                     &substrate.occupancy,
                     &mut substrate.entities,
+                    &mut substrate.miners,
                     interner,
                     houses,
                     terrain,
@@ -203,6 +204,7 @@ pub(crate) fn mission_open(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             houses,
             terrain,
@@ -286,6 +288,7 @@ pub(crate) fn mission_open(
                 building_enter_idle_mode(
                     &substrate.occupancy,
                     &mut substrate.entities,
+                    &substrate.miners,
                     interner,
                     object_placement_scope_depth,
                     buildup_bypass,

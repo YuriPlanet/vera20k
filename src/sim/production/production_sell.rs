@@ -682,6 +682,7 @@ pub(crate) fn begin_selling(
     if mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         terrain,

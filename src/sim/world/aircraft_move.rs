@@ -568,6 +568,7 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
                 self.sim.playfield_bounds(),
                 &self.sim.substrate.occupancy,
                 &mut self.sim.substrate.entities,
+                &self.sim.substrate.miners,
                 &mut self.sim.substrate.call_follow_ups,
                 &self.sim.substrate.voxel_anims,
                 &self.sim.interner,

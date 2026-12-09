@@ -458,6 +458,7 @@ fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
     mission_queue_exact(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &mut sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -923,6 +924,7 @@ fn only_a_damaged_idle_computer_vehicle_seeks_repair() {
     let _ = mission_queue_exact(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &mut sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),

@@ -1041,7 +1041,9 @@ pub(crate) fn unit_reaches_fire_update_entity(entity: &GameEntity) -> bool {
 }
 
 pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(unit_reaches_fire_update_entity)
+    entities
+        .get(id)
+        .is_some_and(unit_reaches_fire_update_entity)
 }
 
 #[inline]
@@ -3762,6 +3764,7 @@ fn fireat_tail(
                 world.playfield_bounds(),
                 &world.substrate.occupancy,
                 &mut world.substrate.entities,
+                &world.substrate.miners,
                 &mut world.substrate.call_follow_ups,
                 &world.substrate.voxel_anims,
                 &world.interner,

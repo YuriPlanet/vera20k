@@ -33,6 +33,7 @@ pub(super) fn prepare_jumpjet_infantry_destination(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -101,6 +102,7 @@ pub(super) fn prepare_jumpjet_infantry_destination(
         try_end_piggyback(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             resolved_terrain,
@@ -116,6 +118,7 @@ pub(super) fn prepare_jumpjet_infantry_destination(
         try_end_piggyback(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             resolved_terrain,

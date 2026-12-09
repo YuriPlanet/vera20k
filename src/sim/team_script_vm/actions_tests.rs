@@ -663,6 +663,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
                 sim.playfield_bounds(),
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+            &sim.substrate.miners,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,

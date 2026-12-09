@@ -177,6 +177,7 @@ pub(crate) fn mission_unload(
         commence_if_ready(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -380,6 +381,7 @@ fn unload_dumping(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             &*interner,
             &*houses,
             map.resolved_terrain.as_ref(),
@@ -601,6 +603,7 @@ fn unload_finishing(
         commence_if_ready(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -612,6 +615,7 @@ fn unload_finishing(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -630,6 +634,7 @@ fn unload_finishing(
         if mission_ready_to_commence(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -935,6 +940,7 @@ fn stop_if_moving(
 fn commence_if_ready(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -945,6 +951,7 @@ fn commence_if_ready(
     mission_host_promote(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,

@@ -1766,6 +1766,7 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
         crate::sim::ext_modules::claim_for_test(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &mut sim.houses,
             sim.map.resolved_terrain.as_ref(),

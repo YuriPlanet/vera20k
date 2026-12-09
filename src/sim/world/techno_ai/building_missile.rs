@@ -208,6 +208,7 @@ pub(super) fn mission_missile(
         _ => park(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -223,6 +224,7 @@ pub(super) fn mission_missile(
 fn park(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -235,6 +237,7 @@ fn park(
     queue_guard(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -249,6 +252,7 @@ fn park(
 fn queue_guard(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -260,6 +264,7 @@ fn queue_guard(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -345,6 +350,7 @@ fn emp_cannon(
                 queue_guard(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
+                    &sim.substrate.miners,
                     &sim.interner,
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),
@@ -366,6 +372,7 @@ fn emp_cannon(
             queue_guard(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -524,6 +531,7 @@ fn emp_cannon(
             park(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -789,6 +797,7 @@ fn emp_shot<'r>(
         return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             terrain,
@@ -801,6 +810,7 @@ fn emp_shot<'r>(
         return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             terrain,
@@ -867,6 +877,7 @@ fn emp_shot<'r>(
         return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             terrain,
@@ -903,6 +914,7 @@ fn emp_shot<'r>(
         return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             terrain,
@@ -939,6 +951,7 @@ fn emp_shot<'r>(
         return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             terrain,

@@ -138,6 +138,7 @@ fn foot_ai_restore_retires_same_drive_fields_as_direct_destination() {
     assert!(try_end_piggyback(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -149,6 +150,7 @@ fn foot_ai_restore_retires_same_drive_fields_as_direct_destination() {
     assert!(!try_end_piggyback(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -194,6 +196,7 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
         assert!(!try_end_piggyback(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -344,6 +347,7 @@ fn foot_speed_ownership_matches_original_helper_witnesses() {
             assert!(end_admitted_piggyback(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+            &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -478,6 +482,7 @@ fn foot_queue_operations_match_original_memory_witnesses() {
             assert!(try_end_piggyback(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+            &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -528,6 +533,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
         assert!(!try_end_piggyback(
             &loaded.substrate.occupancy,
             &mut loaded.substrate.entities,
+            &loaded.substrate.miners,
             &loaded.interner,
             &loaded.houses,
             loaded.map.resolved_terrain.as_ref(),
@@ -547,6 +553,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
         assert!(try_end_piggyback(
             &loaded.substrate.occupancy,
             &mut loaded.substrate.entities,
+            &loaded.substrate.miners,
             &loaded.interner,
             &loaded.houses,
             loaded.map.resolved_terrain.as_ref(),

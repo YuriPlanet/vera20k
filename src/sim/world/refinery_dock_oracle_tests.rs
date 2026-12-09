@@ -615,6 +615,7 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         mission_queue_exact(
             &s.sim.substrate.occupancy,
             &mut s.sim.substrate.entities,
+            &mut s.sim.substrate.miners,
             &s.sim.interner,
             &s.sim.houses,
             s.sim.map.resolved_terrain.as_ref(),

@@ -797,6 +797,7 @@ pub(crate) fn jumpjet_move_to(
         jumpjet_lift_ends_unload(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             interner,
             houses,
             resolved_terrain.as_ref(),
@@ -815,6 +816,7 @@ pub(crate) fn jumpjet_move_to(
 fn jumpjet_lift_ends_unload(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entities: &mut crate::sim::entity_store::EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -833,6 +835,7 @@ fn jumpjet_lift_ends_unload(
     let _ = mission_jumpjet_move_to_completion_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -905,6 +908,7 @@ pub(crate) fn jumpjet_stop_moving(
                 jumpjet_lift_ends_unload(
                     &substrate.occupancy,
                     &mut substrate.entities,
+                    &substrate.miners,
                     interner,
                     houses,
                     resolved_terrain.as_ref(),

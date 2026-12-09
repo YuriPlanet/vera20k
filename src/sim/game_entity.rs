@@ -996,12 +996,6 @@ pub struct Seldom {
     /// [`CrushImmunity`]: crate::sim::deploy::CrushImmunity
     #[serde(default)]
     pub(crate) native_crush_immunity: crate::sim::deploy::CrushImmunity,
-    /// Unit `+0x6D1`, the unload latch `miner::refinery_dock` sets while the
-    /// harvester unloads. [`Miner`](crate::sim::miner::Miner) owns the record
-    /// and the snapshot/hash bit; this is the Unit byte the no-store readers
-    /// consult, written together with the record.
-    #[serde(skip)]
-    pub(crate) unload_active: crate::sim::miner::UnloadLatch,
     /// The image a harvester shows while it unloads, an [`UnloadImage`] that
     /// `miner::refinery_dock` owns.
     ///
@@ -2579,12 +2573,6 @@ impl GameEntity {
     /// zeroed handler state every mission transition writes) — the only
     /// writers are the FSM commit and the zeroing transitions, so anything
     /// else is a logic error surfaced by the dispatch-time debug assert.
-    /// Unit `+0x6D1`: the unload latch, kept in step with the `Miner` record's
-    /// snapshot/hash bit by [`MinerStore`](crate::sim::miner::MinerStore) writes.
-    pub fn unload_active(&self) -> bool {
-        self.seldom.unload_active.is_active()
-    }
-
     pub fn miner_state(
         &self,
         miner: Option<&crate::sim::miner::Miner>,
@@ -2815,7 +2803,6 @@ impl GameEntity {
                 ),
                 crushable_facts: Default::default(),
                 native_crush_immunity: Default::default(),
-                unload_active: crate::sim::miner::UnloadLatch::default(),
                 display_type_override: Default::default(),
                 capture_infantry_type_index: crate::sim::world::CapturedInfantryType::constructed(),
                 idle_wander: Default::default(),

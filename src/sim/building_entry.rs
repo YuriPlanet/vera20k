@@ -652,6 +652,7 @@ pub(crate) fn foot_enter_bio_reactor(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         resolved_terrain,
@@ -943,6 +944,7 @@ impl Simulation {
         let _ = mission_queue_exact(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &mut self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),

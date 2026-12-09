@@ -925,6 +925,7 @@ fn load_onto_transport_matches_the_original() {
         team_action_load_onto_transport(
             &team.sim.substrate.occupancy,
             &mut team.sim.substrate.entities,
+            &team.sim.substrate.miners,
             &mut team.sim.substrate.call_follow_ups,
             &team.sim.substrate.voxel_anims,
             &team.sim.interner,

@@ -266,6 +266,7 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
         claim_for_test(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &mut sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -503,6 +504,7 @@ fn a_mod_can_take_and_release_a_brutal_vera_house() {
             claim_for_test(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+            &sim.substrate.miners,
                 &sim.interner,
                 &mut sim.houses,
                 sim.map.resolved_terrain.as_ref(),

@@ -592,6 +592,7 @@ pub(super) fn process_miner(
         queue_guard_from_harvest(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             &*houses,
             map.resolved_terrain.as_ref(),
@@ -690,6 +691,7 @@ pub(super) fn process_miner(
             handle_handoff(
                 &substrate.occupancy,
                 &mut substrate.entities,
+                &substrate.miners,
                 &*interner,
                 &*houses,
                 map.resolved_terrain.as_ref(),
@@ -1711,6 +1713,7 @@ fn refinery_staging_cell(
 fn handle_handoff(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1722,6 +1725,7 @@ fn handle_handoff(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -1904,6 +1908,7 @@ fn drive_off_refinery(
 fn queue_guard_from_harvest(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1915,6 +1920,7 @@ fn queue_guard_from_harvest(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,

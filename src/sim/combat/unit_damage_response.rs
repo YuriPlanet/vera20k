@@ -396,6 +396,7 @@ pub(crate) fn unit_damage_response(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             houses,
             terrain,

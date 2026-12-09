@@ -630,6 +630,7 @@ impl Simulation {
                 CommandRefusal::Other.unless(apply_planning_record(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.substrate.voxel_anims,
                     &self.interner,
                     &self.terrain_objects,

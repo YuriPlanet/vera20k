@@ -409,6 +409,7 @@ fn airstrike_reset_target(
             let _ = mission_queue_exact(
                 &substrate.occupancy,
                 &mut substrate.entities,
+                &mut substrate.miners,
                 interner,
                 houses,
                 map.resolved_terrain.as_ref(),
@@ -462,6 +463,7 @@ pub(crate) fn airstrike_clear_target(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             houses,
             map.resolved_terrain.as_ref(),
