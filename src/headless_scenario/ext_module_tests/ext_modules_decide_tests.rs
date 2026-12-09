@@ -122,7 +122,7 @@ pub(super) fn ground_unit(scene: &HeadlessScenario) -> (u64, String) {
                 && e.lifecycle.cell_marked()
                 && !e.lifecycle.in_limbo()
         })
-        .map(|(id, e)| (id, sim.interner.resolve(e.owner()).to_string()))
+        .map(|(id, e)| (id, sim.interner().resolve(e.owner()).to_string()))
         .expect("the map has a placed ground unit")
 }
 
@@ -156,7 +156,11 @@ fn memory(scene: &HeadlessScenario) -> Vec<u8> {
 }
 
 fn memory_of(scene: &HeadlessScenario, slot: usize) -> Vec<u8> {
-    scene.sim().ext_modules.slot_memory_for_test(slot).to_vec()
+    scene
+        .sim()
+        .ext_modules()
+        .slot_memory_for_test(slot)
+        .to_vec()
 }
 
 fn i64_at(bytes: &[u8], at: usize) -> i64 {
@@ -177,7 +181,7 @@ fn health(scene: &HeadlessScenario, id: u64) -> i32 {
 fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
     let runtime = &mut scene.runtime;
     let rules = &runtime.resources.rules;
-    let warhead = runtime.simulation.interner.intern("SA");
+    let warhead = runtime.simulation.interner_mut_for_test().intern("SA");
     let event = EntityDamageEvent::direct_receiver(
         victim,
         damage,
@@ -231,10 +235,18 @@ fn decisions_have_their_own_pool_and_skip_once_it_is_used_up() {
     let Some((mut scene, victim)) = decided_scene(HALVE) else {
         return;
     };
-    let frame = scene.sim().session.binary_frame();
-    scene.runtime.simulation.ext_modules.set_slot_frame_budget_for_test(0, 2);
+    let frame = scene.sim().session().binary_frame();
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .set_slot_frame_budget_for_test(0, 2);
     // The module phase spending the whole budget takes nothing from it.
-    scene.runtime.simulation.ext_modules.charge_slot_frame_ops_for_test(0, frame, 2);
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .charge_slot_frame_ops_for_test(0, frame, 2);
     let before = health(&scene, victim);
     hit(&mut scene, victim, 10);
     assert_eq!(health(&scene, victim), before - 5, "a whole call");
@@ -250,10 +262,10 @@ fn decisions_have_their_own_pool_and_skip_once_it_is_used_up() {
 fn decision_random_leaves_the_main_stream_and_runs_hash_alike() {
     let run = || {
         let (mut scene, victim) = decided_scene(DRAW)?;
-        let main = scene.sim().ext_modules.slot_rng_state_for_test(0);
+        let main = scene.sim().ext_modules().slot_rng_state_for_test(0);
         hit(&mut scene, victim, 10);
         hit(&mut scene, victim, 10);
-        assert_eq!(scene.sim().ext_modules.slot_rng_state_for_test(0), main);
+        assert_eq!(scene.sim().ext_modules().slot_rng_state_for_test(0), main);
         scene.tick();
         let memory = memory(&scene);
         let draws: Vec<u8> = memory[696..708].to_vec();
@@ -276,22 +288,22 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
     let Some(mut scene) = scenario() else { return };
     let (owner, type_id) = {
         let (sim, rules) = (scene.sim(), &scene.runtime.resources.rules);
-        sim.houses
+        sim.houses()
             .order()
             .iter()
-            .filter(|owner| sim.houses.get(owner).is_some_and(|h| !h.is_defeated()))
+            .filter(|owner| sim.houses().get(owner).is_some_and(|h| !h.is_defeated()))
             .find_map(|&owner| {
                 let object = rules.all_objects().find(|object| {
                     can_build(
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &sim.type_tech_levels,
-                        &sim.production,
-                        &sim.session,
-                        &sim.debug_tools,
-                        &sim.houses,
-                        &sim.trigger_runtime,
-                        &sim.ext_modules,
+                        sim.entities(),
+                        sim.interner(),
+                        sim.type_tech_levels(),
+                        sim.production(),
+                        sim.session(),
+                        sim.debug_tools(),
+                        sim.houses(),
+                        sim.trigger_runtime(),
+                        sim.ext_modules(),
                         rules,
                         owner,
                         object,
@@ -299,15 +311,15 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
                         true,
                     ) == CanBuild::No
                         && can_build(
-                            &sim.substrate.entities,
-                            &sim.interner,
-                            &sim.type_tech_levels,
-                            &sim.production,
-                            &sim.session,
-                            &sim.debug_tools,
-                            &sim.houses,
-                            &sim.trigger_runtime,
-                            &sim.ext_modules,
+                            sim.entities(),
+                            sim.interner(),
+                            sim.type_tech_levels(),
+                            sim.production(),
+                            sim.session(),
+                            sim.debug_tools(),
+                            sim.houses(),
+                            sim.trigger_runtime(),
+                            sim.ext_modules(),
                             rules,
                             owner,
                             object,
@@ -335,15 +347,15 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
         {
             let sim = scene.sim();
             can_build(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.houses,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
                 rules,
                 owner,
                 object,
@@ -357,15 +369,15 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
         {
             let sim = scene.sim();
             can_build(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.houses,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
                 rules,
                 owner,
                 object,
@@ -390,15 +402,15 @@ fn a_production_refusal_reaches_factory_admission() {
         let (sim, rules) = (scene.sim(), &scene.runtime.resources.rules);
         [false, true].map(|skip_tech| {
             can_build(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.houses,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
                 rules,
                 owner,
                 object,
@@ -410,10 +422,10 @@ fn a_production_refusal_reaches_factory_admission() {
     let Some(mut scene) = scenario() else { return };
     let (owner, type_id) = {
         let (sim, rules) = (scene.sim(), &scene.runtime.resources.rules);
-        sim.houses
+        sim.houses()
             .order()
             .iter()
-            .filter(|owner| sim.houses.get(owner).is_some_and(|h| !h.is_defeated()))
+            .filter(|owner| sim.houses().get(owner).is_some_and(|h| !h.is_defeated()))
             .find_map(|&owner| {
                 let object = rules.all_objects().find(|object| {
                     checks(&scene, owner, object) == [CanBuild::No, CanBuild::Yes]

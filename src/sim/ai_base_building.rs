@@ -315,7 +315,6 @@ impl HouseAiProduction {
         self.naval_allowed
     }
 
-    #[doc(hidden)]
     pub(crate) fn forbid_naval(&mut self) {
         self.naval_allowed = false;
     }
@@ -333,7 +332,6 @@ impl HouseAiProduction {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
     pub(crate) fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
         self.mode = mode;
         self.building_choice = building_choice;

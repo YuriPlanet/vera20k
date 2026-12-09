@@ -65,7 +65,7 @@ fn power_plant(scene: &HeadlessScenario) -> u64 {
         .find(|(_, e)| {
             e.category() == EntityCategory::Structure
                 && sim
-                    .interner
+                    .interner()
                     .object_type(e.type_ref(), &scene.runtime.resources.rules)
                     .is_some_and(|object| object.id == "GAPOWR")
         })
@@ -86,7 +86,7 @@ fn infantry(scene: &HeadlessScenario) -> usize {
 fn kill(scene: &mut HeadlessScenario, victim: u64) {
     let runtime = &mut scene.runtime;
     let rules = &runtime.resources.rules;
-    let warhead = runtime.simulation.interner.intern("Super");
+    let warhead = runtime.simulation.interner_mut_for_test().intern("Super");
     let event = EntityDamageEvent::direct_receiver(
         victim,
         100_000,
@@ -126,7 +126,7 @@ fn plant_death(key: Option<i32>) -> Option<(usize, Vec<u8>)> {
     scene.tick();
     kill(&mut scene, plant);
     let record = match key {
-        Some(_) => scene.sim().ext_modules.slot_memory_for_test(0)[512..672].to_vec(),
+        Some(_) => scene.sim().ext_modules().slot_memory_for_test(0)[512..672].to_vec(),
         None => Vec::new(),
     };
     Some((infantry(&scene), record))

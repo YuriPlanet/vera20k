@@ -95,23 +95,20 @@ impl SimExtChains for Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        for index in 0..ext_slots(&self.ext_modules).len() {
-            let source = ext_slots(&self.ext_modules)[index].source;
-            let waiting = self.trigger_runtime.module_triggers().deferred_of(source);
-            if waiting > MAX_DEFERRED && ext_slots(&self.ext_modules)[index].disabled.is_none() {
-                disable_ext_module(
-                    &mut self.trigger_effects,
-                    &mut self.trigger_runtime,
-                    &mut self.ext_modules,
-                    index,
-                    Export::Events,
-                    Fault::Backlog(waiting),
-                );
+        for index in 0..ext_slots(self.ext_modules()).len() {
+            let source = ext_slots(self.ext_modules())[index].source;
+            let waiting = self.trigger_runtime().module_triggers().deferred_of(source);
+            if waiting > MAX_DEFERRED && ext_slots(self.ext_modules())[index].disabled.is_none() {
+                disable_ext_module(self, index, Export::Events, Fault::Backlog(waiting));
             }
         }
-        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
-        for firing in self.trigger_runtime.module_triggers_mut().take_deferred() {
-            let Some(trigger) = self.trigger_runtime.module_triggers().get(firing.trigger()) else {
+        let difficulty = trigger_difficulty(self.session(), self.trigger_runtime());
+        for firing in self.module_triggers_mut().take_deferred() {
+            let Some(trigger) = self
+                .trigger_runtime()
+                .module_triggers()
+                .get(firing.trigger())
+            else {
                 continue;
             };
             if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
@@ -131,9 +128,9 @@ impl SimExtChains for Simulation {
             };
             let house = fixed_house.or_else(|| {
                 module_trigger_house(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.houses,
+                    self.entities(),
+                    self.interner(),
+                    self.houses(),
                     rules,
                     event.subject,
                 )

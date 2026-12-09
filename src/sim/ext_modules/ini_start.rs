@@ -148,16 +148,12 @@ impl SimExtIniStart for Simulation {
         index: usize,
         budget: u64,
     ) -> Result<u64, Fault> {
-        let records = ini_start_records(
-            &mut self.ext_modules,
-            self.session.binary_frame(),
-            rules,
-            index,
-        );
+        let frame = self.session().binary_frame();
+        let records = ini_start_records(self.ext_modules_mut(), frame, rules, index);
         if records.is_empty() {
             return Ok(0);
         }
-        let capacity = ext_slots(&self.ext_modules)[index].module.batch_capacity();
+        let capacity = ext_slots(self.ext_modules())[index].module.batch_capacity();
         if capacity == 0 {
             return Err(Fault::Invalid(format!(
                 "{} INI start records need on_events and a vera.delivery area",

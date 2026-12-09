@@ -98,7 +98,8 @@ fn scene() -> Option<HeadlessScenario> {
     let sim = &mut scene.runtime.simulation;
     sim.install_ext_module(rules, ModuleSource::Mod, &module())
         .expect("module installs");
-    sim.ext_modules.set_rules_ini_for_test(Some(IniFile::from_str(RULES)));
+    sim.ext_modules_mut()
+        .set_rules_ini_for_test(Some(IniFile::from_str(RULES)));
     let triggers = IniTriggers::read(&IniFile::from_str(TRIGGERS)).expect("INI reads");
     sim.install_ini_triggers(rules, &triggers)
         .expect("INI triggers build");
@@ -106,7 +107,7 @@ fn scene() -> Option<HeadlessScenario> {
 }
 
 fn memory(scene: &HeadlessScenario) -> Vec<u8> {
-    scene.sim().ext_modules.slot_memory_for_test(0)
+    scene.sim().ext_modules().slot_memory_for_test(0)
 }
 
 fn i32_at(scene: &HeadlessScenario, at: usize) -> i32 {
@@ -118,7 +119,12 @@ fn i64_at(bytes: &[u8], at: usize) -> i64 {
 }
 
 fn string(scene: &HeadlessScenario, id: i32) -> Option<String> {
-    scene.sim().ext_modules.ini().string(id).map(str::to_owned)
+    scene
+        .sim()
+        .ext_modules()
+        .ini()
+        .string(id)
+        .map(str::to_owned)
 }
 
 /// An E1 beside the map's first object, for that object's owner.
@@ -130,7 +136,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
         .iter_sorted()
         .find(|(_, e)| !e.lifecycle.in_limbo())
         .map(|(_, e)| {
-            let owner = sim.interner.resolve(e.owner()).to_string();
+            let owner = sim.interner().resolve(e.owner()).to_string();
             (e.position.rx(), e.position.ry(), owner)
         })
         .expect("the map has an object");
@@ -150,7 +156,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
         if !walkable || !empty {
             continue;
         }
-        let z = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(sim.resolved_terrain(), rx, ry).unwrap_or(0);
         if let Some(id) = sim.spawn_object_at_height("E1", owner.as_str(), rx, ry, 0, z, rules) {
             return id;
         }
@@ -161,7 +167,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
 fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
     let runtime = &mut scene.runtime;
     let rules = &runtime.resources.rules;
-    let warhead = runtime.simulation.interner.intern("SA");
+    let warhead = runtime.simulation.interner_mut_for_test().intern("SA");
     let event = EntityDamageEvent::direct_receiver(
         victim,
         damage,
@@ -192,7 +198,7 @@ fn registered_names_reach_their_handlers_and_a_raised_event_fires_its_listener()
     assert_eq!(i32_at(&scene, 100), 0, "Test.Boom registers (Ok)");
     let event = i32_at(&scene, 96);
     assert_eq!(
-        scene.sim().ext_modules.ini().event_id("test.boom"),
+        scene.sim().ext_modules().ini().event_id("test.boom"),
         Some(event)
     );
 
@@ -221,7 +227,7 @@ fn registered_names_reach_their_handlers_and_a_raised_event_fires_its_listener()
     let e1 = spawn_e1(&mut scene);
     hit(&mut scene, e1, 1);
     assert!(
-        scene.sim().trigger_runtime.local_variable_is_set(LOCAL),
+        scene.sim().trigger_runtime().local_variable_is_set(LOCAL),
         "SetLocal runs where the event is raised"
     );
     scene.tick();

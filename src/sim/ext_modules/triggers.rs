@@ -105,7 +105,7 @@ impl Host<'_, '_> {
     /// A house reference's array index; `None` for one past the houses.
     fn house_index(&self, reference: i64) -> Result<Option<u32>, Invalid> {
         match decode_ref(reference)? {
-            Some(Ref::House(index)) if index < self.sim.houses.order().len() => {
+            Some(Ref::House(index)) if index < self.sim.houses().order().len() => {
                 Ok(Some(index as u32))
             }
             Some(Ref::House(_)) => Ok(None),
@@ -121,7 +121,7 @@ impl Host<'_, '_> {
             Some(Ref::Object(serial)) => {
                 if self
                     .sim
-                    .trigger_runtime
+                    .trigger_runtime()
                     .module_triggers()
                     .get(serial)
                     .is_some()
@@ -161,7 +161,7 @@ impl Host<'_, '_> {
         for event in &def.events {
             for clause in &event.clauses {
                 if let FilterSubject::Var { var, target } = clause.subject {
-                    check_clause_variable(self.sim.ext_modules.vars(), var, target)?;
+                    check_clause_variable(self.sim.ext_modules().vars(), var, target)?;
                 }
             }
             let this = match self.event_scope(event)? {
@@ -199,7 +199,7 @@ impl Host<'_, '_> {
         }
         if !self
             .sim
-            .trigger_runtime
+            .trigger_runtime()
             .module_triggers()
             .can_create(self.source, scope, &def.events)
         {
@@ -210,15 +210,13 @@ impl Host<'_, '_> {
         // nothing (RFC 0001 section 6h).
         let mut actions = def.actions.clone();
         for action in actions.iter_mut().filter(|a| a.kind == ACTION_MODULE) {
-            action.params.value = i64::from(self.sim.ext_modules.ini_mut().intern(&action.text));
+            action.params.value =
+                i64::from(self.sim.ext_modules_mut().ini_mut().intern(&action.text));
         }
-        let handle = self.sim.substrate.allocate_stable_id();
-        let frame = self.sim.session.binary_frame();
+        let handle = self.sim.allocate_stable_id();
+        let frame = self.sim.session().binary_frame();
         let trigger = ModuleTrigger::new(self.source, def, house, scope, actions, frame);
-        self.sim
-            .trigger_runtime
-            .module_triggers_mut()
-            .create(handle, trigger);
+        self.sim.module_triggers_mut().create(handle, trigger);
         Ok((handle as i64, Status::Ok))
     }
 
@@ -231,7 +229,7 @@ impl Host<'_, '_> {
             ACTION_MODULE => Ok(None),
             // Object scope writes the target object, house scope the house
             // target, global scope ignores the target (appendix 5.3).
-            ACTION_SET_VAR => match variable_scope(self.sim.ext_modules.vars(), params.id)? {
+            ACTION_SET_VAR => match variable_scope(self.sim.ext_modules().vars(), params.id)? {
                 VarScope::Global => Ok(None),
                 VarScope::House if action.target == ActionTarget::House => Ok(None),
                 VarScope::Object
@@ -253,10 +251,7 @@ impl Host<'_, '_> {
         let Some(handle) = self.trigger_handle(reference)? else {
             return Ok(Status::Gone);
         };
-        self.sim
-            .trigger_runtime
-            .module_triggers_mut()
-            .remove(handle);
+        self.sim.module_triggers_mut().remove(handle);
         Ok(Status::Ok)
     }
 
@@ -272,7 +267,7 @@ impl Host<'_, '_> {
         };
         let scope = self
             .sim
-            .trigger_runtime
+            .trigger_runtime()
             .module_triggers()
             .get(handle)
             .map(|trigger| trigger.scope());
@@ -306,7 +301,7 @@ impl Host<'_, '_> {
                         _ => Err(Invalid(format!("{target:#x} is not an object"))),
                     };
                 }
-                let triggers = self.sim.trigger_runtime.module_triggers_mut();
+                let triggers = self.sim.module_triggers_mut();
                 if bind {
                     triggers.bind_object(handle, object);
                     true
@@ -322,7 +317,7 @@ impl Host<'_, '_> {
                 if !known {
                     return Err(Invalid(format!("no TechnoType {id}")));
                 }
-                let triggers = self.sim.trigger_runtime.module_triggers_mut();
+                let triggers = self.sim.module_triggers_mut();
                 if bind {
                     triggers.bind_type(handle, id);
                     true
@@ -342,7 +337,7 @@ impl Host<'_, '_> {
                 if !known {
                     return Err(Invalid(format!("no type {id} of name kind {kind}")));
                 }
-                let triggers = self.sim.trigger_runtime.module_triggers_mut();
+                let triggers = self.sim.module_triggers_mut();
                 if bind {
                     triggers.bind_weapon(handle, kind, id);
                     true
@@ -351,7 +346,7 @@ impl Host<'_, '_> {
                 }
             }
             Some(Ref::Cell { x, y }) => {
-                let triggers = self.sim.trigger_runtime.module_triggers_mut();
+                let triggers = self.sim.module_triggers_mut();
                 if bind {
                     triggers.bind_cell(handle, (x, y));
                     true
@@ -379,7 +374,7 @@ impl Host<'_, '_> {
         let Ok(Some(handle)) = self.trigger_handle(reference) else {
             return None;
         };
-        let triggers = self.sim.trigger_runtime.module_triggers_mut();
+        let triggers = self.sim.module_triggers_mut();
         let trigger = triggers.get(handle)?;
         let name = property_name(prop).unwrap_or_default();
         Some(match (name, write) {
@@ -484,7 +479,7 @@ impl SimExtTriggers for Simulation {
     ) -> R {
         let overlay_registry = Some(rules.overlay_registry());
         let mut effects = FrameEffects::empty();
-        match ext_slots(&self.ext_modules)
+        match ext_slots(self.ext_modules())
             .iter()
             .position(|s| s.source == source)
         {
@@ -519,16 +514,16 @@ impl SimExtTriggers for Simulation {
         frame_effects: &mut FrameEffects<'_>,
         event: ModuleEvent,
     ) {
-        if !self.trigger_runtime.module_listens(event.kind) {
+        if !self.trigger_runtime().module_listens(event.kind) {
             return;
         }
         // Client modules' `SimEvent` ([`super::client_outbox`]).
         self.forward_client_event(rules, &event);
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         let type_id = if triggers.has_type_bindings() {
             self.entities()
                 .get(event.subject)
-                .and_then(|entity| entity_object_type(&self.interner, entity, rules))
+                .and_then(|entity| entity_object_type(self.interner(), entity, rules))
                 .and_then(|object| rules.type_handle(&object.id))
                 .map(|handle| handle.0)
         } else {
@@ -546,7 +541,7 @@ impl SimExtTriggers for Simulation {
         } else {
             Vec::new()
         };
-        let handles = self.trigger_runtime.module_triggers().bound(
+        let handles = self.trigger_runtime().module_triggers().bound(
             event.kind,
             event.subject,
             type_id,
@@ -563,12 +558,12 @@ impl SimExtTriggers for Simulation {
     /// the period on each instance: every bound object and every object of
     /// a bound type, in creation order.
     fn raise_module_timers(&mut self, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
-        if !self.trigger_runtime.module_listens(EVENT_TIMER) {
+        if !self.trigger_runtime().module_listens(EVENT_TIMER) {
             return;
         }
-        let frame = self.session.binary_frame();
-        for handle in self.trigger_runtime.module_triggers().handles() {
-            let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
+        let frame = self.session().binary_frame();
+        for handle in self.trigger_runtime().module_triggers().handles() {
+            let Some(trigger) = self.trigger_runtime().module_triggers().get(handle) else {
                 continue;
             };
             if !trigger.enabled() {
@@ -588,9 +583,9 @@ impl SimExtTriggers for Simulation {
                 vec![0]
             } else {
                 module_poll_holders(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.trigger_runtime,
+                    self.entities(),
+                    self.interner(),
+                    self.trigger_runtime(),
                     rules,
                     handle,
                 )
@@ -617,9 +612,9 @@ impl SimExtTriggers for Simulation {
         holder: u64,
         event: &ModuleEvent,
     ) {
-        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
-        let frame = self.session.binary_frame();
-        let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
+        let difficulty = trigger_difficulty(self.session(), self.trigger_runtime());
+        let frame = self.session().binary_frame();
+        let Some(trigger) = self.trigger_runtime().module_triggers().get(handle) else {
             return;
         };
         if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
@@ -640,9 +635,9 @@ impl SimExtTriggers for Simulation {
             .collect();
         let house = fixed_house.or_else(|| {
             module_trigger_house(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
+                self.entities(),
+                self.interner(),
+                self.houses(),
                 rules,
                 event.subject,
             )
@@ -651,14 +646,14 @@ impl SimExtTriggers for Simulation {
         let mut record_house = event.house;
         for (bit, def) in events {
             let Some(carried) = module_event_admits(
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                &self.power_states,
-                &self.trigger_runtime,
+                self.entities(),
+                self.interner(),
+                self.session(),
+                self.team_script_vm(),
+                self.houses(),
+                self.resolved_terrain(),
+                self.power_states(),
+                self.trigger_runtime(),
                 rules,
                 &def,
                 bit,
@@ -673,12 +668,7 @@ impl SimExtTriggers for Simulation {
                 record_house = carried.or(record_house);
             }
         }
-        if seen != 0
-            && self
-                .trigger_runtime
-                .module_triggers_mut()
-                .latch(handle, holder, seen)
-        {
+        if seen != 0 && self.module_triggers_mut().latch(handle, holder, seen) {
             let event = ModuleEvent {
                 house: record_house,
                 ..*event
@@ -765,7 +755,7 @@ impl SimExtTriggersExtra for Simulation {
         house: Option<u32>,
     ) {
         let Some(source) = self
-            .trigger_runtime
+            .trigger_runtime()
             .module_triggers()
             .get(handle)
             .map(|trigger| trigger.source())
@@ -775,10 +765,9 @@ impl SimExtTriggersExtra for Simulation {
         let record = self.module_event_record(rules, source, handle, holder, event, None);
         // Past the chain caps the firing waits, with this record, for the
         // next module phase (RFC section 5, "Chains").
-        let frame = self.session.binary_frame();
-        if !ext_runtime_mut(&mut self.ext_modules).chain.admit(frame) {
-            self.trigger_runtime
-                .module_triggers_mut()
+        let frame = self.session().binary_frame();
+        if !ext_runtime_mut(self.ext_modules_mut()).chain.admit(frame) {
+            self.module_triggers_mut()
                 .defer_capped(handle, holder, record);
             return;
         }
@@ -797,19 +786,19 @@ impl SimExtTriggersExtra for Simulation {
         house: Option<u32>,
         record_house: Option<u32>,
     ) {
-        let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
+        let Some(trigger) = self.trigger_runtime().module_triggers().get(handle) else {
             return;
         };
         let (source, actions) = (trigger.source(), trigger.actions().to_vec());
         let trigger_house =
-            house.and_then(|index| self.houses.order().get(index as usize).copied());
+            house.and_then(|index| self.houses().order().get(index as usize).copied());
         let record = EventRecord {
             house: record_house.map_or(0, |index| house_ref(index as usize)),
             ..record
         };
         for action in actions {
             if action.kind == ACTION_MODULE {
-                self.trigger_runtime.module_triggers_mut().enqueue(
+                self.module_triggers_mut().enqueue(
                     source,
                     EventRecord {
                         key: action.params.id,
@@ -843,9 +832,9 @@ impl SimExtTriggersExtra for Simulation {
                 trigger_house,
                 source,
             };
-            ext_runtime_mut(&mut self.ext_modules).chain.enter();
+            ext_runtime_mut(self.ext_modules_mut()).chain.enter();
             let result = run_action(self, action.kind, target, &params, context);
-            ext_runtime_mut(&mut self.ext_modules).chain.leave();
+            ext_runtime_mut(self.ext_modules_mut()).chain.leave();
             // `trigger_create` checked the action; what is left is a data
             // error at execution, logged and skipped (RFC 6b).
             match result {
@@ -907,7 +896,7 @@ impl SimExtTriggersExtra for Simulation {
             value: event.value,
             value2: event.value2,
             id: event.id,
-            frame: self.session.binary_frame() as i32,
+            frame: self.session().binary_frame() as i32,
             x,
             y,
             z,
@@ -934,12 +923,12 @@ impl SimExtTriggersExtra for Simulation {
         index: usize,
         messaged: bool,
     ) -> Result<(), Fault> {
-        let Some(slot) = ext_slots(&self.ext_modules).get(index) else {
+        let Some(slot) = ext_slots(self.ext_modules()).get(index) else {
             return Ok(());
         };
         let (source, capacity) = (slot.source, slot.module.batch_capacity());
-        let ended = self.session.outcome_request().is_some();
-        let triggers = self.trigger_runtime.module_triggers_mut();
+        let ended = self.session().outcome_request().is_some();
+        let triggers = self.module_triggers_mut();
         if capacity == 0 || ended {
             triggers.clear_queue(source);
             return Ok(());
@@ -948,16 +937,15 @@ impl SimExtTriggersExtra for Simulation {
             return Err(Fault::Backlog(MAX_QUEUED_RECORDS + 1));
         }
         let ready = triggers.prepare_delivery(source).min(MAX_RECORDS_PER_FRAME);
-        let frame = self.session.binary_frame();
+        let frame = self.session().binary_frame();
         let mut delivered = 0;
         while delivered < ready {
-            let slot = &mut ext_slots_mut(&mut self.ext_modules)[index];
+            let slot = &mut ext_slots_mut(self.ext_modules_mut())[index];
             if !slot.may_start_call(frame) && (delivered > 0 || messaged) {
                 break;
             }
             let budget = slot.frame_budget;
             let batch = self
-                .trigger_runtime
                 .module_triggers_mut()
                 .take(source, capacity.min(ready - delivered));
             if batch.is_empty() {
@@ -971,9 +959,9 @@ impl SimExtTriggersExtra for Simulation {
                 index,
                 |module: &mut SimModule, host| module.deliver(&batch, budget, host),
             )?;
-            ext_slots_mut(&mut self.ext_modules)[index].charge_frame_ops(frame, used);
+            ext_slots_mut(self.ext_modules_mut())[index].charge_frame_ops(frame, used);
         }
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         if triggers.queue_overflowed(source) {
             return Err(Fault::Backlog(MAX_QUEUED_RECORDS + 1));
         }

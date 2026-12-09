@@ -68,14 +68,14 @@ fn visible_differs_between_the_owner_and_an_unscouted_house() {
     let human = {
         let sim = scene.sim();
         let human = sim
-            .houses
+            .houses()
             .order()
             .iter()
-            .position(|id| sim.houses[id].is_human())
+            .position(|id| sim.houses()[id].is_human())
             .expect("the battle has a player");
-        let viewer = sim.houses.order()[human];
+        let viewer = sim.houses().order()[human];
         assert!(
-            !sim.fog.is_cell_revealed(viewer, x, y),
+            !sim.fog().is_cell_revealed(viewer, x, y),
             "the player has not scouted the computer's base"
         );
         human
@@ -113,10 +113,10 @@ fn factory_properties_follow_a_queued_production() {
         resources,
     } = &mut scene.runtime;
     let rules = &resources.rules;
-    let americans = sim.interner.get("Americans").expect("Americans");
-    let house = house_ref(sim.houses.index_of(americans).expect("index"));
-    let e1 = sim.interner.intern("E1");
-    let factories = sim.production.factories_mut();
+    let americans = sim.interner().get("Americans").expect("Americans");
+    let house = house_ref(sim.houses().index_of(americans).expect("index"));
+    let e1 = sim.interner_mut_for_test().intern("E1");
+    let factories = sim.production_mut_for_test().factories_mut();
     assert!(factories.test_enqueue_kernel(americans, ProductionCategory::Infantry, e1, 0, 200));
     factories.test_enqueue_kernel(americans, ProductionCategory::Infantry, e1, 1, 200);
     let gi = super::type_ref(
@@ -141,7 +141,7 @@ fn factory_properties_follow_a_queued_production() {
     let ok = |value| (value, Status::Ok);
     assert_eq!(queued, [ok(gi), ok(0), ok(0), ok(2), ok(0), ok(0)]);
     assert!(
-        sim.production
+        sim.production_mut_for_test()
             .factories_mut()
             .test_arm_ready(americans, ProductionCategory::Infantry)
     );
@@ -162,13 +162,13 @@ fn find_super_weapons_lists_the_houses_granted_supers() {
         let rules = &scene.runtime.resources.rules;
         let sim = scene.sim();
         let mut houses = sim
-            .houses
+            .houses()
             .order()
             .iter()
             .enumerate()
             .filter(|(_, id)| {
-                sim.super_weapons.get(id).is_some()
-                    && sim.houses.get(id).is_some_and(|h| !h.multiplay_passive())
+                sim.super_weapons().get(id).is_some()
+                    && sim.houses().get(id).is_some_and(|h| !h.multiplay_passive())
             })
             .map(|(index, _)| index);
         let a = houses.next().expect("a house with Supers");
@@ -225,13 +225,13 @@ fn find_super_weapons_lists_the_houses_granted_supers() {
     let granted: Vec<i64> = {
         let rules = &scene.runtime.resources.rules;
         let sim = scene.sim();
-        (0..sim.houses.order().len())
+        (0..sim.houses().order().len())
             .flat_map(|house| (0..rules.super_weapon_order.len()).map(move |i| (house, i)))
             .filter(|&(house, i)| {
-                let owner = sim.houses.order()[house];
-                sim.interner
+                let owner = sim.houses().order()[house];
+                sim.interner()
                     .get(&rules.super_weapon_order[i])
-                    .and_then(|ty| sim.super_weapons.get(&owner)?.get(&ty))
+                    .and_then(|ty| sim.super_weapons().get(&owner)?.get(&ty))
                     .is_some_and(|instance| instance.is_active())
             })
             .map(|(house, i)| super::super_ref(house, i))
@@ -308,8 +308,7 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
         scene
             .runtime
             .simulation
-            .substrate
-            .entities
+            .entities_mut_for_test()
             .get_mut(attacker)
             .expect("attacker")
             .attack_target
@@ -322,20 +321,20 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
     let error = {
         let runtime = &scene.runtime;
         selected_weapon_fire_error(
-            &runtime.simulation.substrate.occupancy,
-            &runtime.simulation.substrate.entities,
-            &runtime.simulation.bombs,
-            &runtime.simulation.substrate.voxel_anims,
-            &runtime.simulation.interner,
-            &runtime.simulation.terrain_objects,
-            &runtime.simulation.session,
-            &runtime.simulation.fog,
-            &runtime.simulation.house_alliances,
-            &runtime.simulation.active_wave_links,
-            &runtime.simulation.houses,
-            runtime.simulation.map.resolved_terrain.as_ref(),
-            runtime.simulation.map.overlay_grid.as_ref(),
-            &runtime.simulation.power_states,
+            runtime.simulation.occupancy(),
+            runtime.simulation.entities(),
+            runtime.simulation.bombs(),
+            runtime.simulation.voxel_anims(),
+            runtime.simulation.interner(),
+            runtime.simulation.terrain_objects(),
+            runtime.simulation.session(),
+            runtime.simulation.fog(),
+            runtime.simulation.house_alliances(),
+            runtime.simulation.active_wave_links(),
+            runtime.simulation.houses(),
+            runtime.simulation.resolved_terrain(),
+            runtime.simulation.overlay_grid(),
+            runtime.simulation.power_states(),
             &runtime.resources.rules,
             attacker,
             TargetKind::Entity(target),
@@ -369,7 +368,7 @@ fn a_war_factory_reads_its_door() {
             resources,
         } = &mut scene.runtime;
         let rules = &resources.rules;
-        let americans = sim.interner.get("Americans").expect("Americans");
+        let americans = sim.interner().get("Americans").expect("Americans");
         let plant = sim
             .entities()
             .iter_sorted()
@@ -395,12 +394,11 @@ fn a_war_factory_reads_its_door() {
     assert_eq!(host_read(&mut scene, plant as i64, "DoorOpen"), unsupported);
     assert_eq!(host_read(&mut scene, factory as i64, "Animating"), ok(0));
     assert_eq!(host_read(&mut scene, plant as i64, "Animating"), ok(0));
-    let frame = scene.sim().session.binary_frame();
+    let frame = scene.sim().session().binary_frame();
     scene
         .runtime
         .simulation
-        .substrate
-        .entities
+        .entities_mut_for_test()
         .get_mut(factory)
         .expect("factory")
         .open_door(10, frame);
@@ -460,14 +458,14 @@ fn types_read_their_names_points_and_buildability() {
     let (mtnk, htnk) = (techno("MTNK"), techno("HTNK"));
     let points = rules.object("MTNK").expect("MTNK").points;
     let mode = sim
-        .session
+        .session()
         .multiplayer_mode_class()
         .map_or("", crate::skirmish_modes::MpModeClass::section)
         .to_owned();
     let total = rules.all_objects().count();
     let shared: &crate::sim::world::Simulation = sim;
     let expected: Vec<Vec<i64>> = shared
-        .houses
+        .houses()
         .order()
         .iter()
         .map(|&house| {
@@ -476,15 +474,15 @@ fn types_read_their_names_points_and_buildability() {
                 .enumerate()
                 .filter(|(_, object)| {
                     crate::sim::production::buildable_by_player(
-                        &shared.substrate.entities,
-                        &shared.interner,
-                        &shared.type_tech_levels,
-                        &shared.production,
-                        &shared.session,
-                        &shared.debug_tools,
-                        &shared.houses,
-                        &shared.trigger_runtime,
-                        &shared.ext_modules,
+                        shared.entities(),
+                        shared.interner(),
+                        shared.type_tech_levels(),
+                        shared.production(),
+                        shared.session(),
+                        shared.debug_tools(),
+                        shared.houses(),
+                        shared.trigger_runtime(),
+                        shared.ext_modules(),
                         rules,
                         house,
                         object,
@@ -588,11 +586,11 @@ fn techno_type_points_read_the_rules_key() {
 fn seat_and_player(scene: &HeadlessScenario) -> (usize, usize) {
     let sim = scene.sim();
     let index = |human: bool| {
-        sim.houses
+        sim.houses()
             .order()
             .iter()
             .position(|id| {
-                let house = &sim.houses[id];
+                let house = &sim.houses()[id];
                 house.is_human() == human && (human || house.base_center().is_some())
             })
             .expect("the battle has a player and a computer")
@@ -604,7 +602,10 @@ fn seat_and_player(scene: &HeadlessScenario) -> (usize, usize) {
 fn tank_near(scene: &mut HeadlessScenario, owner: usize, centre: (u16, u16)) -> (u16, u16) {
     let rules = &scene.runtime.resources.rules;
     let sim = &mut scene.runtime.simulation;
-    let name = sim.interner.resolve(sim.houses.order()[owner]).to_string();
+    let name = sim
+        .interner()
+        .resolve(sim.houses().order()[owner])
+        .to_string();
     for radius in 1i32..12 {
         for dy in -radius..=radius {
             for dx in -radius..=radius {
@@ -626,12 +627,8 @@ fn tank_near(scene: &mut HeadlessScenario, owner: usize, centre: (u16, u16)) -> 
                 if !open {
                     continue;
                 }
-                let z = crate::sim::world::terrain_cell_level(
-                    sim.map.resolved_terrain.as_ref(),
-                    rx,
-                    ry,
-                )
-                .unwrap_or(0);
+                let z = crate::sim::world::terrain_cell_level(sim.resolved_terrain(), rx, ry)
+                    .unwrap_or(0);
                 if sim
                     .spawn_object_at_height("MTNK", name.as_str(), rx, ry, 0, z, rules)
                     .is_some()
@@ -648,8 +645,8 @@ fn tank_near(scene: &mut HeadlessScenario, owner: usize, centre: (u16, u16)) -> 
 /// Where house `index` starts: its base centre, else its first unit.
 fn start_cell(scene: &HeadlessScenario, index: usize) -> (u16, u16) {
     let sim = scene.sim();
-    let owner = sim.houses.order()[index];
-    sim.houses[&owner].base_center().unwrap_or_else(|| {
+    let owner = sim.houses().order()[index];
+    sim.houses()[&owner].base_center().unwrap_or_else(|| {
         sim.entities()
             .iter_sorted()
             .find(|(_, e)| e.owner() == owner && e.lifecycle.object_alive())
@@ -739,8 +736,8 @@ fn a_seat_sees_what_its_own_sight_shows() {
     assert_eq!(scene.sim().ext_modules().status()[0].1, None, "{log:?}");
     assert_eq!(mem_i32(&scene, 0, 0), Status::Ok as i32, "the claim holds");
     let sim = scene.sim();
-    let owner = sim.houses.order()[seat];
-    assert_eq!(sim.houses.module_seats(), [owner]);
+    let owner = sim.houses().order()[seat];
+    assert_eq!(sim.houses().module_seats(), [owner]);
     let statuses: Vec<i32> = (0..4).map(|q| mem_i32(&scene, 0, 256 + q * 4)).collect();
     assert_eq!(statuses, [0; 4]);
     let counts: Vec<i32> = (0..4).map(|q| mem_i32(&scene, 0, 64 + q * 16)).collect();
@@ -748,13 +745,13 @@ fn a_seat_sees_what_its_own_sight_shows() {
     assert_eq!(counts[1], 0, "the tank at the unscouted start is not");
     assert!(counts[2] > 0, "the ground around the base is revealed");
     assert_eq!(counts[3], 0, "the player's start is not");
-    assert!(sim.fog.is_cell_revealed(owner, near.0, near.1));
-    assert!(!sim.fog.is_cell_revealed(owner, far.0, far.1));
+    assert!(sim.fog().is_cell_revealed(owner, near.0, near.1));
+    assert!(!sim.fog().is_cell_revealed(owner, far.0, far.1));
     // Its map notifies nothing, even admitted as the notification viewer
     // (fire disclosure and RevealToAll admit their own house offline).
     assert!(!crate::sim::world::reveal_notifies_viewer(
-        &sim.session,
-        &sim.houses,
+        sim.session(),
+        sim.houses(),
         owner,
         Some(owner)
     ));
@@ -797,7 +794,7 @@ fn a_house_claimed_during_the_match_sees_at_once() {
     .expect("test module parses");
     install(&mut scene, ModuleSource::Map, &module);
     for _ in 0..5 {
-        assert!(scene.sim().houses.module_seats().is_empty());
+        assert!(scene.sim().houses().module_seats().is_empty());
         scene.tick();
     }
     scene.tick();
@@ -830,7 +827,7 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
     let (seat, player) = seat_and_player(&seen);
     let (owner, player_house) = {
         let sim = seen.sim();
-        (sim.houses.order()[seat], sim.houses.order()[player])
+        (sim.houses().order()[seat], sim.houses().order()[player])
     };
     let (seat_start, player_start) = (start_cell(&seen, seat), start_cell(&seen, player));
     // Eight cells from the seat's start toward the player's.
@@ -850,25 +847,13 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
             simulation: sim,
             resources,
         } = &mut seen.runtime;
-        let name = sim.interner.resolve(owner).to_string();
-        let status = super::claims::claim_for_test(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.substrate.miners,
-            &sim.interner,
-            &mut sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.ext_modules,
-            sim.session.binary_frame(),
-            &name,
-            bits,
-            &resources.rules,
-        );
+        let name = sim.interner().resolve(owner).to_string();
+        let status = sim.claim_for_test(&name, bits, &resources.rules);
         assert_eq!(status, Status::Ok);
         sim.admit_module_seat_sight(owner, &resources.rules);
     }
-    assert_eq!(seen.sim().houses.module_seats(), [owner]);
-    assert!(blind.sim().houses.module_seats().is_empty());
+    assert_eq!(seen.sim().houses().module_seats(), [owner]);
+    assert!(blind.sim().houses().module_seats().is_empty());
     // The player's tanks, and their attack on the seat's nearest object.
     let mut orders = Vec::new();
     for scene in [&mut seen, &mut blind] {
@@ -908,7 +893,7 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
                 .map(|tank| {
                     CommandEnvelope::new(
                         player_house,
-                        sim.session.tick() + 1,
+                        sim.session().tick() + 1,
                         Command::clicked_mission(
                             tank,
                             crate::sim::mission::MissionType::Attack,
@@ -920,7 +905,7 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
         );
     }
     let revealed = |scene: &HeadlessScenario| {
-        let fog = &scene.sim().fog;
+        let fog = scene.sim().fog();
         (0..fog.width())
             .flat_map(|x| (0..fog.height()).map(move |y| (x, y)))
             .filter(|&(x, y)| fog.is_cell_revealed(owner, x, y))
@@ -961,11 +946,11 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
     );
     assert_eq!(revealed(&blind), 0, "the reference run keeps no map for it");
     let seat_losses = |scene: &HeadlessScenario| {
-        scene.sim().houses[&owner].stats().units_lost()
-            + scene.sim().houses[&owner].stats().buildings_lost()
+        scene.sim().houses()[&owner].stats().units_lost()
+            + scene.sim().houses()[&owner].stats().buildings_lost()
     };
     let player_losses =
-        |scene: &HeadlessScenario| scene.sim().houses[&player_house].stats().units_lost();
+        |scene: &HeadlessScenario| scene.sim().houses()[&player_house].stats().units_lost();
     assert!(
         seat_losses(&seen) + player_losses(&seen) > 0,
         "the fight took place"
@@ -985,7 +970,7 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
             .1
     };
     let mut loaded = saved_and_loaded(&seen);
-    assert_eq!(loaded.sim().houses.module_seats(), [owner]);
+    assert_eq!(loaded.sim().houses().module_seats(), [owner]);
     assert_eq!(fog(&seen), fog(&loaded));
     for _ in 0..120 {
         seen.tick();
@@ -1007,31 +992,27 @@ fn an_old_save_with_a_claim_gives_the_seat_its_map_on_load() {
     };
     let (seat, _) = seat_and_player(&old);
     let base = start_cell(&old, seat);
-    let owner = old.sim().houses.order()[seat];
+    let owner = old.sim().houses().order()[seat];
     {
         let crate::sim::runtime::SimRuntime {
             simulation: sim,
             resources,
         } = &mut old.runtime;
-        let name = sim.interner.resolve(owner).to_string();
-        let status = super::claims::claim_for_test(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.substrate.miners,
-            &sim.interner,
-            &mut sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.ext_modules,
-            sim.session.binary_frame(),
+        let name = sim.interner().resolve(owner).to_string();
+        let status = sim.claim_for_test(
             &name,
             vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS as u8,
             &resources.rules,
         );
         assert_eq!(status, Status::Ok);
         // Before seat sight a claim made no seat.
-        assert!(sim.houses.seat_module_houses(std::iter::empty()).is_empty());
+        assert!(
+            sim.houses_mut_for_test()
+                .seat_module_houses(std::iter::empty())
+                .is_empty()
+        );
     }
-    assert!(!old.sim().fog.by_owner().contains_key(&owner));
+    assert!(!old.sim().fog().by_owner().contains_key(&owner));
     let bytes = GameSnapshot::save_validated(
         old.sim(),
         0,
@@ -1051,12 +1032,15 @@ fn an_old_save_with_a_claim_gives_the_seat_its_map_on_load() {
             PlayerSaveCells::FixtureBaseline,
         )
         .expect("player world restores");
-    assert_eq!(loaded.houses.module_seats(), [owner]);
-    assert!(loaded.fog.is_cell_revealed(owner, base.0, base.1));
+    assert_eq!(loaded.houses().module_seats(), [owner]);
+    assert!(loaded.fog().is_cell_revealed(owner, base.0, base.1));
     // The live match admitting the same house.
     {
         let sim = &mut old.runtime.simulation;
-        assert_eq!(sim.houses.seat_module_houses([seat]), [owner]);
+        assert_eq!(
+            sim.houses_mut_for_test().seat_module_houses([seat]),
+            [owner]
+        );
         sim.admit_module_seat_sight(owner, &old.runtime.resources.rules);
     }
     let fog = |sim: &crate::sim::world::Simulation| {

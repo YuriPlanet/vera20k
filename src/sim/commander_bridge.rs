@@ -250,6 +250,26 @@ pub fn base_node_building(sim: &Simulation, owner: InternedId, node: &BasePlanNo
 }
 
 impl Simulation {
+    /// The commanders' profile cache, kept between thinks.
+    pub fn commander_profiles_mut(&mut self) -> &mut CommanderProfilesSlot {
+        &mut self.commander_profiles
+    }
+
+    /// `owner`'s saved VERA AI commander state, which the commander updates
+    /// after a think; `None` for a house that does not play VERA AI.
+    pub fn vera_commander_mut(
+        &mut self,
+        owner: InternedId,
+    ) -> Option<&mut crate::sim::commander_state::CommanderState> {
+        self.houses.get_mut(&owner)?.vera_commander_mut()
+    }
+
+    /// One draw of the scenario random stream (`ScenarioClass::Random`),
+    /// which the AI's choices share with the triggers.
+    pub fn scenario_random(&mut self) -> u32 {
+        self.scenario_rng.next_u32()
+    }
+
     /// VERA AI's commander lets `owner` choose naval buildings again, once
     /// a Construction Yard can place a Naval Yard.
     pub fn allow_naval_production(&mut self, owner: InternedId) {

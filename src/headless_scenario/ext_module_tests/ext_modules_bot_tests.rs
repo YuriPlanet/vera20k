@@ -101,9 +101,9 @@ fn bot_battle() -> Option<HeadlessScenario> {
 
 fn house_index(scene: &HeadlessScenario, name: &str) -> usize {
     let sim = scene.sim();
-    sim.interner
+    sim.interner()
         .get(name)
-        .and_then(|id| sim.houses.index_of(id))
+        .and_then(|id| sim.houses().index_of(id))
         .expect("the computer house")
 }
 
@@ -154,13 +154,13 @@ fn two_bots_each_play_their_own_seat() {
             sent.len() >= 2 && sent.iter().all(|&&status| status == Status::Refused as i32),
             "bot {slot}'s orders to other houses: {orders:?}"
         );
-        assert_eq!(scene.sim().ext_modules.claims().mask(own), DOMAIN_ALL);
+        assert_eq!(scene.sim().ext_modules().claims().mask(own), DOMAIN_ALL);
     }
 
     let loaded = saved_and_loaded(&scene);
     assert_eq!(ext_hash(&loaded), ext_hash(&scene));
     assert_eq!(
-        loaded.sim().ext_modules.claims().bot_house(2),
+        loaded.sim().ext_modules().claims().bot_house(2),
         Some(seats[1])
     );
 
@@ -174,14 +174,17 @@ fn two_bots_each_play_their_own_seat() {
         reason.contains("beta.wasm") && reason.contains("seat 3"),
         "{reason}"
     );
-    assert_eq!(scene.sim().ext_modules.claims().mask(seats[1]), DOMAIN_ALL);
+    assert_eq!(
+        scene.sim().ext_modules().claims().mask(seats[1]),
+        DOMAIN_ALL
+    );
     assert_eq!(mem_i32(&scene, 1, 52), 3);
     assert!(mem_i32(&scene, 0, 52) > 3, "alpha's frames go on");
 
     // A map module gives a bot's unit a Guard mission: refused.
     let unit = {
         let sim = scene.sim();
-        let owner = sim.houses.order()[seats[0]];
+        let owner = sim.houses().order()[seats[0]];
         sim.entities()
             .iter_sorted()
             .find(|(_, entity)| entity.owner() == owner)

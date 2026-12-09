@@ -17,7 +17,6 @@ use super::motion::tests_support;
 use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::components::DriveCoord;
-use crate::sim::ext_modules::motion::module_set_facing;
 
 /// Handler keys: a `MoveStep` of 16 leptons east; one of a cell east; a
 /// held step (move, no displacement); no route (result 0, also what the
@@ -100,7 +99,7 @@ fn install_answering(scene: &mut HeadlessScenario, kind: i32, key: i32, target: 
 }
 
 fn memory(scene: &HeadlessScenario) -> Vec<u8> {
-    scene.sim().ext_modules.slot_memory_for_test(0).to_vec()
+    scene.sim().ext_modules().slot_memory_for_test(0).to_vec()
 }
 
 fn i32_at(bytes: &[u8], at: usize) -> i32 {
@@ -127,13 +126,14 @@ fn tank_scene() -> Option<(HeadlessScenario, u64, (u16, u16))> {
     } = &mut scene.runtime;
     let rules = &resources.rules;
     for (name, side) in [("Americans", 0), ("Russians", 1)] {
-        let house = sim.interner.intern(name);
+        let house = sim.interner_mut_for_test().intern(name);
         // Named, so that a save of the scene restores.
-        sim.houses.get_or_register_for_test(house, || {
-            let mut state = HouseState::new(house, side, None, true, 10_000, 10);
-            state.initialize_scenario_name(name);
-            state
-        });
+        sim.houses_mut_for_test()
+            .get_or_register_for_test(house, || {
+                let mut state = HouseState::new(house, side, None, true, 10_000, 10);
+                state.initialize_scenario_name(name);
+                state
+            });
     }
     let occupied: Vec<(u16, u16)> = sim
         .entities()
@@ -184,10 +184,10 @@ fn order_move(scene: &mut HeadlessScenario, tank: u64, goal: (u16, u16), frames:
     let order = CommandEnvelope::new(
         scene
             .sim()
-            .interner
+            .interner()
             .get("Americans")
             .expect("Americans house"),
-        scene.sim().session.tick() + 1,
+        scene.sim().session().tick() + 1,
         Command::Move {
             entity_id: tank,
             target_rx: goal.0,
@@ -308,12 +308,7 @@ fn set_facing_turns_the_tank() {
         return;
     };
     assert_eq!(
-        module_set_facing(
-            &mut scene.runtime.simulation.substrate.entities,
-            scene.runtime.simulation.session.binary_frame(),
-            tank,
-            64
-        ),
+        scene.runtime.simulation.module_set_facing(tank, 64),
         Status::Ok
     );
     let entity = scene.sim().entities().get(tank).expect("tank");
@@ -365,10 +360,10 @@ fn an_approach_point_answer_replaces_the_approach_cell() {
     let order = CommandEnvelope::new(
         scene
             .sim()
-            .interner
+            .interner()
             .get("Americans")
             .expect("Americans house"),
-        scene.sim().session.tick() + 1,
+        scene.sim().session().tick() + 1,
         Command::Attack {
             attacker_id: tank,
             target_id: enemy,

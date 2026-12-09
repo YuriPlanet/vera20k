@@ -287,17 +287,17 @@ fn production_allowed_answers(
     rules: &RuleSet,
     last: &ProductionAnswers,
 ) -> ProductionAnswers {
-    let triggers = sim.trigger_runtime.module_triggers();
+    let triggers = sim.trigger_runtime().module_triggers();
     if !triggers.decides(EVENT_PRODUCTION_ALLOWED) {
         return ProductionAnswers::default();
     }
     let types = triggers.decided_types(EVENT_PRODUCTION_ALLOWED);
     let houses: Vec<(u32, InternedId)> = sim
-        .houses
+        .houses()
         .order()
         .iter()
         .enumerate()
-        .filter(|(_, owner)| sim.houses.get(owner).is_some_and(|h| !h.is_defeated()))
+        .filter(|(_, owner)| sim.houses().get(owner).is_some_and(|h| !h.is_defeated()))
         .filter_map(|(index, owner)| Some((u32::try_from(index).ok()?, *owner)))
         .collect();
     let objects: Vec<(u32, &ObjectType)> = types
@@ -308,15 +308,15 @@ fn production_allowed_answers(
     for (house, owner) in houses {
         for &(type_id, object) in &objects {
             let native = can_build(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.houses,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
                 rules,
                 owner,
                 object,
@@ -375,15 +375,15 @@ impl SimExtDecide for Simulation {
         };
         // No module to ask (or every one is in a call on the stack). A
         // calling module's own links find no slot below: no reentry.
-        if ext_slots(&self.ext_modules).is_empty() {
+        if ext_slots(self.ext_modules()).is_empty() {
             decided.area = area.bytes;
             return decided;
         }
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         let type_id = type_id.or_else(|| {
             triggers.has_type_bindings().then_some(())?;
             let entity = self.entities().get(event.subject)?;
-            let object = entity_object_type(&self.interner, entity, rules)?;
+            let object = entity_object_type(self.interner(), entity, rules)?;
             rules.type_handle(&object.id).map(|handle| handle.0)
         });
         // A weapon, warhead or projectile type binding reaches the kinds
@@ -461,26 +461,26 @@ impl SimExtDecidePriv for Simulation {
         shape: Option<&LinkShape<'_>>,
         area: &mut ResultArea,
     ) -> Option<Link> {
-        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
-        let trigger = self.trigger_runtime.module_triggers().get(handle)?;
+        let difficulty = trigger_difficulty(self.session(), self.trigger_runtime());
+        let trigger = self.trigger_runtime().module_triggers().get(handle)?;
         if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
             return None;
         }
         let (source, key, fixed_house) = (trigger.source(), trigger.decide_key(), trigger.house());
         let def = trigger.events().first()?.clone();
         let clauses = def.clauses.clone();
-        let index = ext_slots(&self.ext_modules)
+        let index = ext_slots(self.ext_modules())
             .iter()
             .position(|slot| slot.source == source)?;
-        let frame = self.session.binary_frame();
-        if ext_slots(&self.ext_modules)[index].disabled.is_some() {
+        let frame = self.session().binary_frame();
+        if ext_slots(self.ext_modules())[index].disabled.is_some() {
             return None;
         }
         let house = house.or(fixed_house).or_else(|| {
             module_trigger_house(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
+                self.entities(),
+                self.interner(),
+                self.houses(),
                 rules,
                 event.subject,
             )
@@ -488,7 +488,7 @@ impl SimExtDecidePriv for Simulation {
         if !self.module_clauses_hold(rules, source, &clauses, event, house) {
             return None;
         }
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         if triggers.is_done(handle, event.subject) {
             return None;
         }
@@ -496,16 +496,12 @@ impl SimExtDecidePriv for Simulation {
         // would be asked counts as skipped. Before the latch: a skipped link
         // has not fired.
         let (used, pool) =
-            ext_slots_mut(&mut self.ext_modules)[index].decision_pool(frame, event.kind);
+            ext_slots_mut(self.ext_modules_mut())[index].decision_pool(frame, event.kind);
         if *used >= pool {
             return Some(Link::Unasked);
         }
         // One event: the instance fires each time unless one-time and done.
-        if !self
-            .trigger_runtime
-            .module_triggers_mut()
-            .latch(handle, event.subject, 1)
-        {
+        if !self.module_triggers_mut().latch(handle, event.subject, 1) {
             return None;
         }
         let mut record = DecideRecord {
@@ -520,12 +516,12 @@ impl SimExtDecidePriv for Simulation {
             (record.event.value, record.event.value2) = shape(&def, previous);
         }
         let stream_key = (source, event.subject, event.kind);
-        let seed = self.session.seed();
-        let decide = &mut ext_runtime_mut(&mut self.ext_modules).decide;
+        let seed = self.session().seed();
+        let decide = &mut ext_runtime_mut(self.ext_modules_mut()).decide;
         decide.roll_to(frame);
         let mut stream = decide.take_stream(seed, stream_key);
         std::mem::swap(
-            &mut ext_slots_mut(&mut self.ext_modules)[index].rng,
+            &mut ext_slots_mut(self.ext_modules_mut())[index].rng,
             &mut stream,
         );
         let result = self.with_ext_module(
@@ -540,28 +536,21 @@ impl SimExtDecidePriv for Simulation {
             },
         );
         std::mem::swap(
-            &mut ext_slots_mut(&mut self.ext_modules)[index].rng,
+            &mut ext_slots_mut(self.ext_modules_mut())[index].rng,
             &mut stream,
         );
-        ext_runtime_mut(&mut self.ext_modules)
+        ext_runtime_mut(self.ext_modules_mut())
             .decide
             .put_back(stream_key, stream);
         match result {
             Ok((answer, spent)) => {
-                *ext_slots_mut(&mut self.ext_modules)[index]
+                *ext_slots_mut(self.ext_modules_mut())[index]
                     .decision_pool(frame, event.kind)
                     .0 += spent;
                 answer.map(Link::Answered)
             }
             Err(fault) => {
-                disable_ext_module(
-                    &mut self.trigger_effects,
-                    &mut self.trigger_runtime,
-                    &mut self.ext_modules,
-                    index,
-                    Export::Decide,
-                    fault,
-                );
+                disable_ext_module(self, index, Export::Decide, fault);
                 None
             }
         }

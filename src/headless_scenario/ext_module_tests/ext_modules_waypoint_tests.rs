@@ -19,11 +19,11 @@ const fn waypoint_ref(number: i64) -> i64 {
 fn starts(scene: &HeadlessScenario) -> (i64, (u16, u16), i64) {
     let sim = scene.sim();
     let computer = sim
-        .houses
+        .houses()
         .order()
         .iter()
         .copied()
-        .find(|id| !sim.houses[id].is_human() && sim.houses[id].base_center().is_some())
+        .find(|id| !sim.houses()[id].is_human() && sim.houses()[id].base_center().is_some())
         .expect("a computer house");
     let within = |cell: (u16, u16), owner, cells: i32| {
         sim.entities().iter_sorted().any(|(_, e)| {
@@ -36,13 +36,13 @@ fn starts(scene: &HeadlessScenario) -> (i64, (u16, u16), i64) {
     let mut held = None;
     let mut empty = None;
     for number in 0..8 {
-        if !sim.session.waypoint_is_valid(number) {
+        if !sim.session().waypoint_is_valid(number) {
             continue;
         }
-        let (x, y) = sim.session.waypoint_cell(number).expect("a valid slot");
+        let (x, y) = sim.session().waypoint_cell(number).expect("a valid slot");
         let cell = (x as u16, y as u16);
         let anyone = sim
-            .houses
+            .houses()
             .order()
             .iter()
             .any(|&owner| within(cell, owner, 4));
@@ -148,7 +148,7 @@ fn the_waypoint_property_reads_the_index() {
         let terrain = scene.sim().resolved_terrain().expect("terrain");
         (terrain.width(), terrain.height())
     };
-    let session = scene.sim().session.clone();
+    let session = scene.sim().session().clone();
     let started = std::time::Instant::now();
     let mut expected = std::collections::BTreeMap::new();
     for number in 0..crate::map::waypoints::WAYPOINT_SLOT_COUNT as i32 {
@@ -204,7 +204,7 @@ fn the_waypoint_index_follows_the_installed_table() {
     let Some(scene) = scenario_with_computer() else {
         return;
     };
-    let mut session = scene.sim().session.clone();
+    let mut session = scene.sim().session().clone();
     let table = |entries: &[(u32, u16, u16)]| {
         entries
             .iter()

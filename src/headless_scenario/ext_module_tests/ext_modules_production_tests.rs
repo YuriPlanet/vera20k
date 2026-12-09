@@ -18,15 +18,15 @@ fn buildable(
     name: &str,
 ) -> bool {
     crate::sim::production::buildable_by_player(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
+        sim.entities(),
+        sim.interner(),
+        sim.type_tech_levels(),
+        sim.production(),
+        sim.session(),
+        sim.debug_tools(),
+        sim.houses(),
+        sim.trigger_runtime(),
+        sim.ext_modules(),
         rules,
         house,
         rules.object(name).expect("a retail type"),
@@ -48,8 +48,8 @@ fn house_controls_open_the_gates_and_finish_builds() {
         resources,
     } = &mut scene.runtime;
     let rules = &resources.rules;
-    let americans = sim.interner.get("Americans").expect("Americans");
-    let index = sim.houses.index_of(americans).expect("index");
+    let americans = sim.interner().get("Americans").expect("Americans");
+    let index = sim.houses().index_of(americans).expect("index");
     let house = house_ref(index);
     assert!(!buildable(sim, rules, americans, "E1"));
     let set = |sim: &mut Simulation, name: &str, value: i64| {
@@ -58,26 +58,24 @@ fn house_controls_open_the_gates_and_finish_builds() {
         })
         .expect("a valid write")
     };
-    sim.houses
+    sim.houses_mut_for_test()
         .get_mut(&americans)
         .expect("house")
         .take_tech_recheck();
     assert_eq!(set(sim, "IgnorePrerequisites", 1), Status::Ok);
-    assert!(sim.houses[&americans].tech_recheck_pending());
+    assert!(sim.houses()[&americans].tech_recheck_pending());
     assert!(buildable(sim, rules, americans, "E1"));
     assert_eq!(set(sim, "IgnorePrerequisites", 0), Status::Ok);
     assert!(!buildable(sim, rules, americans, "E1"));
 
-    let e1 = sim.interner.intern("E1");
-    assert!(sim.production.factories_mut().test_enqueue_kernel(
-        americans,
-        ProductionCategory::Infantry,
-        e1,
-        0,
-        200
-    ));
+    let e1 = sim.interner_mut_for_test().intern("E1");
+    assert!(
+        sim.production_mut_for_test()
+            .factories_mut()
+            .test_enqueue_kernel(americans, ProductionCategory::Infantry, e1, 0, 200)
+    );
     // A started build runs once resumed, as the build start resumes it.
-    sim.production
+    sim.production_mut_for_test()
         .factories_mut()
         .test_factory_mut(americans, ProductionCategory::Infantry)
         .expect("the infantry factory")
@@ -88,15 +86,7 @@ fn house_controls_open_the_gates_and_finish_builds() {
         })
         .expect("a valid read")
     };
-    let sweep = |sim: &mut Simulation| {
-        crate::sim::production::step_factories(
-            &mut sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.ext_modules,
-            &mut sim.houses,
-        )
-    };
+    let sweep = |sim: &mut Simulation| sim.step_factories_for_test();
     assert_eq!(set(sim, "InstantProduction", 1 << 3), Status::Ok);
     sweep(sim);
     assert_eq!(ready(sim), (0, Status::Ok));
@@ -122,8 +112,8 @@ fn a_house_build_time_modifier_composes_and_lifts() {
     let runtime = &mut scene.runtime;
     let rules = &runtime.resources.rules;
     let sim = &mut runtime.simulation;
-    let americans = sim.interner.get("Americans").expect("Americans");
-    let house = house_ref(sim.houses.index_of(americans).expect("index"));
+    let americans = sim.interner().get("Americans").expect("Americans");
+    let house = house_ref(sim.houses().index_of(americans).expect("index"));
     let half = 1 << 15;
     sim.with_module_host(rules, ModuleSource::Mod, |host| {
         let factor = prop("BuildTimeMultiplier");
@@ -140,7 +130,7 @@ fn a_house_build_time_modifier_composes_and_lifts() {
         assert_eq!(host.unmodify(handle), Ok(Status::Ok));
         assert_eq!(host.get(house, factor), Ok((1 << 16, Status::Ok)));
     });
-    assert_eq!(sim.houses[&americans].module_build_time_factor(), 1 << 16);
+    assert_eq!(sim.houses()[&americans].module_build_time_factor(), 1 << 16);
 }
 
 /// A `ProductionAllowed` answer of 2 lifts the gates for its type alone;
@@ -155,8 +145,8 @@ fn a_production_grant_opens_one_type() {
         resources,
     } = &mut scene.runtime;
     let rules = &resources.rules;
-    let americans = sim.interner.get("Americans").expect("Americans");
-    let index = sim.houses.index_of(americans).expect("index");
+    let americans = sim.interner().get("Americans").expect("Americans");
+    let index = sim.houses().index_of(americans).expect("index");
     let e1 = rules.type_handle("E1").expect("E1").0;
     sim.production_allowed_step(|_, _| {
         let mut grants = crate::sim::trigger_runtime::ProductionAnswers::default();
@@ -168,8 +158,8 @@ fn a_production_grant_opens_one_type() {
     assert_eq!(super::decide::allow_or_grant(2), Some(2));
     assert_eq!(super::decide::allow(2), None);
 
-    let gi = sim.interner.intern("E1");
-    let factories = sim.production.factories_mut();
+    let gi = sim.interner_mut_for_test().intern("E1");
+    let factories = sim.production_mut_for_test().factories_mut();
     factories.test_enqueue_kernel(americans, ProductionCategory::Infantry, gi, 0, 200);
     factories.test_enqueue_kernel(americans, ProductionCategory::Infantry, gi, 1, 200);
     let queued = sim
@@ -213,7 +203,7 @@ fn rules_set_in_a_match_writes_the_production_keys() {
             Ok(Status::NotFound)
         );
     });
-    let live = sim.production.live_rules();
+    let live = sim.production().live_rules();
     assert_ne!(live.build_speed(rules), rules.production.build_speed);
     assert_eq!(
         live.build_time_multiplier(rules.object("E1").expect("E1"))

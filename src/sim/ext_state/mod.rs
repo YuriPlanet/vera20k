@@ -42,8 +42,6 @@ pub mod projectiles;
 pub mod unit_ai;
 pub mod vars;
 
-#[cfg(any(test, feature = "test-support"))]
-pub use claims::claim_for_test;
 pub use claims::{module_claims, seat_bot_houses, seat_mod_ai_houses};
 pub(crate) use client_outbox::CLIENT_FORWARDED_EVENTS;
 pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
@@ -61,7 +59,7 @@ pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
     raise_module_global_stock_event, raise_module_line_events, raise_module_super_weapon_launched,
 };
-pub use held::{ext_module_door, ext_module_image, ext_module_images, maintain_ext_module_anims};
+pub use held::{ext_module_door, ext_module_image, ext_module_images};
 pub(crate) use held::{ext_module_forbids, ext_module_ignores_prerequisites};
 pub use modifiers::{Modifier, ModifierOp, ModifierStore, Stat};
 pub(crate) use motion::module_motion_active;
@@ -1072,6 +1070,28 @@ impl Simulation {
     #[inline]
     pub fn ext_modules_mut(&mut self) -> &mut ExtModules {
         &mut self.ext_modules
+    }
+
+    /// [`ExtModules::retire_source`]: what a stopped module leaves.
+    pub fn retire_ext_module_source(&mut self, source: ModuleSource, reason: String) {
+        self.ext_modules.retire_source(
+            &mut self.trigger_runtime,
+            &mut self.trigger_effects,
+            source,
+            reason,
+        );
+    }
+
+    /// The module trigger registry, which the module host creates, queues
+    /// and fires triggers in.
+    pub fn module_triggers_mut(&mut self) -> &mut crate::sim::trigger_runtime::ModuleTriggers {
+        self.trigger_runtime.module_triggers_mut()
+    }
+
+    /// Whether events of the forwarded kinds go to the client outbox: on
+    /// while client modules run.
+    pub fn set_module_event_forwarding(&mut self, on: bool) {
+        self.trigger_runtime.set_client_forwarding(on);
     }
 
     /// Run the Wasm extension module phase when modules are installed. The

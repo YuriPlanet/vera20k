@@ -491,7 +491,6 @@ impl SuperWeapons {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
     pub(crate) fn map_mut_for_test(
         &mut self,
     ) -> &mut std::collections::BTreeMap<InternedId, HouseSuperWeapons> {
@@ -3495,6 +3494,30 @@ pub(crate) fn spy_grant_super(
         instance.can_lose = false;
     }
     granted
+}
+
+impl crate::sim::world::Simulation {
+    /// [`trigger_grant_super`] of `type_id` to `owner` in this world.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trigger_grant_super_for_test(
+        &mut self,
+        rules: &RuleSet,
+        owner: InternedId,
+        type_id: InternedId,
+        one_time: bool,
+    ) -> bool {
+        trigger_grant_super(
+            &self.interner,
+            &self.session,
+            &mut self.substrate,
+            &self.houses,
+            &mut self.super_weapons,
+            rules,
+            owner,
+            type_id,
+            one_time,
+        )
+    }
 }
 
 /// Execute33/34 at6DE925/6DE98E: use the incoming House's retained Super.

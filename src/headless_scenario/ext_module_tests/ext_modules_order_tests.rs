@@ -112,7 +112,7 @@ struct Record {
 }
 
 fn memory(scene: &HeadlessScenario) -> Vec<u8> {
-    scene.sim().ext_modules.slot_memory_for_test(0).to_vec()
+    scene.sim().ext_modules().slot_memory_for_test(0).to_vec()
 }
 
 fn i32_at(memory: &[u8], at: usize) -> i32 {

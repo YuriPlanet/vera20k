@@ -47,10 +47,10 @@ pub(super) fn scenario_with_computer() -> Option<HeadlessScenario> {
 fn neutral_index(scene: &HeadlessScenario) -> usize {
     let sim = scene.sim();
     let neutral = sim
-        .interner
+        .interner()
         .get("Neutral")
         .expect("the map has a Neutral house");
-    sim.houses
+    sim.houses()
         .order()
         .iter()
         .position(|&h| h == neutral)
@@ -59,8 +59,8 @@ fn neutral_index(scene: &HeadlessScenario) -> usize {
 
 fn credits(scene: &HeadlessScenario, index: usize) -> i32 {
     let sim = scene.sim();
-    let id = sim.houses.order()[index];
-    sim.houses.get(&id).expect("house").economy().credits()
+    let id = sim.houses().order()[index];
+    sim.houses().get(&id).expect("house").economy().credits()
 }
 
 /// Pays the house 100 credits every 15th frame, sets local variable 5 on
@@ -109,7 +109,7 @@ fn a_module_pays_a_house_and_sets_a_variable_identically_on_every_run() {
     }
     let mut paid = 0;
     for _ in 0..90 {
-        let paying_frame = plain.sim().session.binary_frame() % 15 == 0;
+        let paying_frame = plain.sim().session().binary_frame() % 15 == 0;
         plain.tick();
         for run in &mut runs {
             run.tick();
@@ -122,8 +122,8 @@ fn a_module_pays_a_house_and_sets_a_variable_identically_on_every_run() {
         assert_eq!(runs[0].sim().state_hash(), runs[1].sim().state_hash());
     }
     assert!(paid >= 500);
-    assert!(runs[0].sim().trigger_runtime.local_variable_is_set(5));
-    assert!(!plain.sim().trigger_runtime.local_variable_is_set(5));
+    assert!(runs[0].sim().trigger_runtime().local_variable_is_set(5));
+    assert!(!plain.sim().trigger_runtime().local_variable_is_set(5));
     let log = runs[0].runtime.simulation.ext_modules_mut().take_log();
     assert_eq!(log.first().map(String::as_str), Some("start"));
     assert_eq!(
@@ -133,8 +133,8 @@ fn a_module_pays_a_house_and_sets_a_variable_identically_on_every_run() {
     // The module's own stream leaves the native streams alone: everything
     // but the money, the variable and the module's state matches.
     assert_eq!(
-        plain.sim().scenario_rng.state(),
-        runs[0].sim().scenario_rng.state()
+        plain.sim().scenario_rng().state(),
+        runs[0].sim().scenario_rng().state()
     );
 }
 
@@ -157,7 +157,7 @@ fn a_rust_built_module_runs() {
     }
     let status = scene.sim().ext_modules().status();
     assert_eq!(status[0].1, None, "the module is still running");
-    assert!(scene.sim().trigger_runtime.local_variable_is_set(5));
+    assert!(scene.sim().trigger_runtime().local_variable_is_set(5));
     let log = scene.runtime.simulation.ext_modules_mut().take_log();
     assert!(
         log.iter().any(|l| l == "minimal-rules: paid 100"),
@@ -338,7 +338,8 @@ fn ini_demo_mods_reach_their_marks() {
         let sim = &mut scene.runtime.simulation;
         sim.install_ext_module(rules, ModuleSource::Mod, &bytes)
             .expect("module installs");
-        sim.ext_modules.set_rules_ini_for_test(Some(mod_ini.clone()));
+        sim.ext_modules_mut()
+            .set_rules_ini_for_test(Some(mod_ini.clone()));
         let triggers = super::ini_triggers::IniTriggers::read(&mod_ini)
             .unwrap_or_else(|e| panic!("{ini}: {e}"));
         sim.install_ini_triggers(rules, &triggers)
@@ -574,12 +575,12 @@ fn muster_field() -> Option<(HeadlessScenario, usize, crate::sim::intern::Intern
     }
     let sim = scene.sim();
     let (player, house) = sim
-        .houses
+        .houses()
         .order()
         .iter()
         .copied()
         .enumerate()
-        .find(|(_, id)| sim.houses[id].is_human())
+        .find(|(_, id)| sim.houses()[id].is_human())
         .expect("the battle has a player");
     // The opening lines; a test reads what its orders bring.
     scene.runtime.simulation.ext_modules_mut().take_log();
@@ -614,25 +615,21 @@ fn order(
     let sim = &mut scene.runtime.simulation;
     let record = match command {
         Command::Stop { entity_id } => {
-            encode_stop_record(&sim.session, &sim.houses, house, entity_id)
+            encode_stop_record(sim.session(), sim.houses(), house, entity_id)
         }
         Command::Scatter { entity_id } => encode_scatter_record(
-            &sim.substrate.entities,
-            &sim.session,
-            &sim.houses,
+            sim.entities(),
+            sim.session(),
+            sim.houses(),
             house,
             entity_id,
         ),
-        _ => encode_megamission_record(
-            &sim.substrate.entities,
-            &sim.session,
-            &sim.houses,
-            house,
-            &command,
-        ),
+        _ => {
+            encode_megamission_record(sim.entities(), sim.session(), sim.houses(), house, &command)
+        }
     }
     .expect("the order encodes");
-    let tick = sim.session.tick();
+    let tick = sim.session().tick();
     sim.queue_command(CommandEnvelope::synchronized(record, tick));
     for _ in 0..4 {
         scene.tick();
@@ -721,7 +718,7 @@ fn muster_field_plays_a_round_from_player_orders() {
     scene
         .runtime
         .simulation
-        .houses
+        .houses_mut_for_test()
         .get_mut(&house)
         .expect("the player's house")
         .economy_mut()
@@ -844,19 +841,19 @@ fn muster_field_ends_when_the_last_banner_falls() {
 fn muster_var(scene: &HeadlessScenario, index: usize, name: &str) -> i64 {
     let sim = scene.sim();
     let var = sim
-        .ext_modules
+        .ext_modules()
         .vars()
         .lookup(ModuleSource::Mod, name)
         .unwrap_or_else(|| panic!("Muster Field declares {name}"));
     let holder = module_var_holder(
-        &sim.substrate.entities,
-        &sim.houses,
-        &sim.ext_modules,
+        sim.entities(),
+        sim.houses(),
+        sim.ext_modules(),
         house_ref(index),
         var,
     )
     .expect("a house variable");
-    sim.ext_modules.vars().read(var, holder).0
+    sim.ext_modules().vars().read(var, holder).0
 }
 
 /// Sends the interface's two-byte message as its button does: through the
@@ -869,9 +866,10 @@ fn muster_button(
 ) {
     use crate::sim::command::CommandEnvelope;
     let sim = &mut scene.runtime.simulation;
-    let record = encode_module_message_record(&sim.session, &sim.houses, house, 0, &[what, index])
-        .expect("the message encodes");
-    let tick = sim.session.tick();
+    let record =
+        encode_module_message_record(sim.session(), sim.houses(), house, 0, &[what, index])
+            .expect("the message encodes");
+    let tick = sim.session().tick();
     sim.queue_command(CommandEnvelope::synchronized(record, tick));
     for _ in 0..4 {
         scene.tick();
@@ -982,18 +980,18 @@ pub(super) fn spawn_for_computer(
     let rules = &scene.runtime.resources.rules;
     let sim = &mut scene.runtime.simulation;
     let (index, house) = sim
-        .houses
+        .houses()
         .order()
         .iter()
         .copied()
         .enumerate()
         .find(|(_, id)| {
-            let state = &sim.houses[id];
+            let state = &sim.houses()[id];
             !state.is_human() && !state.is_defeated() && state.base_center().is_some()
         })
         .expect("the battle has a computer house");
-    let (bx, by) = sim.houses[&house].base_center().expect("a base centre");
-    let owner = sim.interner.resolve(house).to_string();
+    let (bx, by) = sim.houses()[&house].base_center().expect("a base centre");
+    let owner = sim.interner().resolve(house).to_string();
     for n in 0..400 {
         let (Ok(rx), Ok(ry)) = (
             u16::try_from(i32::from(bx) + n % 20 - 10),
@@ -1010,7 +1008,7 @@ pub(super) fn spawn_for_computer(
         if !walkable || !empty {
             continue;
         }
-        let z = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(sim.resolved_terrain(), rx, ry).unwrap_or(0);
         if let Some(id) = sim.spawn_object_at_height(type_name, owner.as_str(), rx, ry, 0, z, rules)
         {
             return (index, id, (rx, ry));
@@ -1101,7 +1099,7 @@ fn a_saved_match_resumes_its_modules_exactly() {
     let digests = |scene: &HeadlessScenario| {
         scene
             .sim()
-            .ext_modules
+            .ext_modules()
             .checksum_digests()
             .collect::<Vec<_>>()
     };
@@ -1132,7 +1130,7 @@ pub(super) fn install(scene: &mut HeadlessScenario, source: ModuleSource, module
 
 /// Module `slot`'s memory at `at`, little endian.
 fn memory_at<const N: usize>(scene: &HeadlessScenario, slot: usize, at: usize) -> [u8; N] {
-    let memory = scene.sim().ext_modules.slot_memory_for_test(slot);
+    let memory = scene.sim().ext_modules().slot_memory_for_test(slot);
     memory[at..at + N].try_into().expect("in memory")
 }
 
@@ -1148,7 +1146,7 @@ pub(super) fn mem_i64(scene: &HeadlessScenario, slot: usize, at: usize) -> i64 {
 pub(super) fn ext_hash(scene: &HeadlessScenario) -> u64 {
     use std::hash::Hasher;
     let mut hasher = std::hash::DefaultHasher::new();
-    scene.sim().ext_modules.hash_state(&mut hasher);
+    scene.sim().ext_modules().hash_state(&mut hasher);
     hasher.finish()
 }
 
@@ -1200,7 +1198,7 @@ fn placed_unit(scene: &HeadlessScenario) -> (u64, usize) {
         })
         .expect("the map has a placed unit");
     let other = sim
-        .houses
+        .houses()
         .order()
         .iter()
         .position(|h| *h != entity.owner())
@@ -1219,10 +1217,11 @@ pub(super) fn gi_duel() -> Option<(HeadlessScenario, u64, u64)> {
     } = &mut scene.runtime;
     let rules = &resources.rules;
     for (name, side) in [("Americans", 0), ("Russians", 1)] {
-        let house = sim.interner.intern(name);
-        sim.houses.get_or_register_for_test(house, || {
-            HouseState::new(house, side, None, true, 10_000, 10)
-        });
+        let house = sim.interner_mut_for_test().intern(name);
+        sim.houses_mut_for_test()
+            .get_or_register_for_test(house, || {
+                HouseState::new(house, side, None, true, 10_000, 10)
+            });
     }
     let occupied: Vec<(u16, u16)> = sim
         .entities()
@@ -1279,8 +1278,8 @@ pub(super) fn first_hit(
     let order = {
         let sim = scene.sim();
         CommandEnvelope::new(
-            sim.interner.get("Americans").expect("Americans house"),
-            sim.session.tick() + 1,
+            sim.interner().get("Americans").expect("Americans house"),
+            sim.session().tick() + 1,
             Command::clicked_mission(
                 attacker,
                 crate::sim::mission::MissionType::Attack,
@@ -1430,7 +1429,7 @@ fn declared_variables_keep_their_scopes_defaults_and_saves() {
     let read = |scene: &HeadlessScenario, scope: i64, var: i32| {
         let sim = scene.sim();
         sim.ext_modules()
-            .declared_var(&sim.substrate.entities, &sim.houses, scope, var)
+            .declared_var(sim.entities(), sim.houses(), scope, var)
     };
     let values = |scene: &HeadlessScenario| {
         [(0, 1000), (house, 1001), (unit as i64, 1002)].map(|(s, v)| read(scene, s, v))
@@ -1450,7 +1449,7 @@ fn declared_variables_keep_their_scopes_defaults_and_saves() {
     assert!(
         scene
             .sim()
-            .ext_modules
+            .ext_modules()
             .vars()
             .object_values_is_empty_for_test()
     );
@@ -1500,12 +1499,12 @@ fn a_rust_built_modifier_module_runs() {
     let sim = scene.sim();
     assert_eq!(
         sim.ext_modules()
-            .declared_var(&sim.substrate.entities, &sim.houses, 0, 1000),
+            .declared_var(sim.entities(), sim.houses(), 0, 1000),
         Some(8)
     );
     assert_eq!(
         sim.ext_modules()
-            .declared_var(&sim.substrate.entities, &sim.houses, first as i64, 1001),
+            .declared_var(sim.entities(), sim.houses(), first as i64, 1001),
         Some(1)
     );
 }
@@ -1538,7 +1537,7 @@ fn a_rust_built_actions_module_runs() {
         .expect("module installs");
     scene.tick();
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-    assert!(scene.sim().trigger_runtime.global_variable_is_set(3));
+    assert!(scene.sim().trigger_runtime().global_variable_is_set(3));
     let log = scene.runtime.simulation.ext_modules_mut().take_log();
     for line in ["damage", "heal", "guard"] {
         let line = format!("actions-demo: {line}");
@@ -1652,7 +1651,7 @@ fn a_save_before_the_first_module_phase_keeps_its_digests() {
     let digests = |scene: &HeadlessScenario| {
         scene
             .sim()
-            .ext_modules
+            .ext_modules()
             .checksum_digests()
             .collect::<Vec<_>>()
     };
@@ -1694,7 +1693,7 @@ fn an_install_stop_quotes_the_last_line_vera_init_logged() {
     let rules = crate::rules::ruleset::RuleSet::from_ini(&empty).expect("empty rules read");
     let mut sim = crate::sim::world::Simulation::new();
     for _ in 0..super::LOG_KEPT {
-        sim.ext_modules.keep_log("earlier".to_owned());
+        sim.ext_modules_mut().keep_log("earlier".to_owned());
     }
     let trap = "vera_init trapped: wasm `unreachable` instruction executed";
     let stop = sim

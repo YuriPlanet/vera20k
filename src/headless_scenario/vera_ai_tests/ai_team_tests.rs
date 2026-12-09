@@ -44,7 +44,7 @@ fn retail_battle(
     let scenario = load_session(&ra2, map, 0x00C0_FFEE, session).unwrap();
     let computers: Vec<InternedId> = scenario
         .sim()
-        .houses
+        .houses()
         .iter()
         .filter(|(_, house)| !house.is_human() && !house.multiplay_passive())
         .map(|(&id, _)| id)
@@ -103,7 +103,7 @@ fn spawn_beside_base(
     types: &[&str],
 ) -> (crate::sim::intern::InternedId, Vec<u64>) {
     let house = house_of(sim, country);
-    let (bx, by) = sim.houses[&house]
+    let (bx, by) = sim.houses()[&house]
         .base_center()
         .expect("the base has a centre");
     let cells = (0..900).map(|n| (i32::from(bx) + n % 30 - 15, i32::from(by) + n / 30 - 15));
@@ -113,8 +113,11 @@ fn spawn_beside_base(
 
 /// The first house of `country`.
 fn house_of(sim: &Simulation, country: &str) -> crate::sim::intern::InternedId {
-    let country_id = sim.interner.get(country).expect("retail country interned");
-    sim.houses
+    let country_id = sim
+        .interner()
+        .get(country)
+        .expect("retail country interned");
+    sim.houses()
         .iter()
         .find(|(_, house)| house.country() == Some(country_id))
         .map(|(&id, _)| id)
@@ -132,7 +135,7 @@ fn spawn_on_free_cells(
 ) -> Vec<u64> {
     use crate::sim::movement::locomotor::MovementLayer;
 
-    let owner = sim.interner.resolve(house).to_string();
+    let owner = sim.interner().resolve(house).to_string();
     let free: Vec<(u16, u16)> = cells
         .into_iter()
         .filter_map(|(rx, ry)| {
@@ -196,7 +199,7 @@ fn retail_yuri_teams_attack() {
     let runtime = &mut scenario.runtime;
     let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
     let yuri = house_of(sim, "YuriCountry");
-    let (bx, by) = sim.houses[&yuri]
+    let (bx, by) = sim.houses()[&yuri]
         .base_center()
         .expect("the base has a centre");
     let spawned = spawn_on_free_cells(
@@ -228,7 +231,7 @@ fn retail_yuri_teams_attack() {
         "a Yuri engineer's quarry-6 scan: {:?}",
         factory_scan.map(|pick| match pick {
             crate::sim::combat::TargetKind::Entity(id) => sim
-                .interner
+                .interner()
                 .resolve(sim.entities().get(id).unwrap().type_ref())
                 .to_owned(),
             cell => format!("{cell:?}"),
@@ -238,15 +241,15 @@ fn retail_yuri_teams_attack() {
         .into_iter()
         .map(|team_type| {
             let id = sim
-                .interner
+                .interner()
                 .get(team_type)
                 .expect("retail TeamType interned");
             sim.create_team(id, Some(yuri), &resources.rules)
                 .expect("under the TeamType's Max=")
         })
         .collect();
-    let initiate = sim.interner.get("INIT").expect("INIT interned");
-    let engineer = sim.interner.get("YENGINEER").expect("YENGINEER interned");
+    let initiate = sim.interner().get("INIT").expect("INIT interned");
+    let engineer = sim.interner().get("YENGINEER").expect("YENGINEER interned");
     let aims_at_a_building = |sim: &Simulation, id: u64| {
         let Some(entity) = sim.entities().get(id) else {
             return false;
@@ -264,7 +267,7 @@ fn retail_yuri_teams_attack() {
     for frame in 1..=3_000u32 {
         scenario.tick();
         let sim = scenario.sim();
-        infantry_attacked |= sim.team_script_vm.team(teams[0]).is_some_and(|team| {
+        infantry_attacked |= sim.team_script_vm().team(teams[0]).is_some_and(|team| {
             team.members().any(|id| {
                 sim.entities().get(id).is_some_and(|entity| {
                     entity.type_ref() == initiate && aims_at_another_house(sim, entity)
@@ -284,7 +287,7 @@ fn retail_yuri_teams_attack() {
         };
         if report {
             for &team_id in &teams {
-                let Some(team) = sim.team_script_vm.team(team_id) else {
+                let Some(team) = sim.team_script_vm().team(team_id) else {
                     eprintln!("frame {frame}: team {team_id} is gone");
                     continue;
                 };
@@ -294,7 +297,7 @@ fn retail_yuri_teams_attack() {
                     .map(|entity| {
                         format!(
                             "{}@({},{}) m{} aims away {}",
-                            sim.interner.resolve(entity.type_ref()),
+                            sim.interner().resolve(entity.type_ref()),
                             entity.position.rx(),
                             entity.position.ry(),
                             entity.mission.effective().raw(),
@@ -304,7 +307,7 @@ fn retail_yuri_teams_attack() {
                     .collect();
                 eprintln!(
                     "frame {frame}: team {team_id} action {} at line {}, formed {}: {members:?}",
-                    team.current_action(&sim.team_script_vm),
+                    team.current_action(sim.team_script_vm()),
                     team.cursor(),
                     team.formed(),
                 );
@@ -381,7 +384,7 @@ fn retail_transport_teams_load_and_unload() {
         );
         let sim = scenario.sim();
         let human = sim
-            .houses
+            .houses()
             .iter()
             .find(|(_, house)| house.is_human())
             .map(|(&id, _)| id)
@@ -394,7 +397,7 @@ fn retail_transport_teams_load_and_unload() {
             .expect("the local MCV");
         let deploy = CommandEnvelope::new(
             human,
-            sim.session.tick() + 1,
+            sim.session().tick() + 1,
             Command::DeployMcv { entity_id: mcv },
         );
         scenario
@@ -415,7 +418,7 @@ fn retail_transport_teams_load_and_unload() {
             .entities()
             .iter_sorted()
             .filter(|(_, entity)| entity.owner() == human)
-            .map(|(_, entity)| sim.interner.resolve(entity.type_ref()).to_string())
+            .map(|(_, entity)| sim.interner().resolve(entity.type_ref()).to_string())
             .collect();
         eprintln!("{team_type}: the local house owns {yards:?}");
         // The members stand together in a free 3x3 block, within Stray of
@@ -428,7 +431,7 @@ fn retail_transport_teams_load_and_unload() {
         // landing (State 4, `0x0054C6CE..0x0054C714`, to Stop_Moving at
         // `0x0054CA3C`).
         let house = house_of(sim, country);
-        let (bx, by) = sim.houses[&house]
+        let (bx, by) = sim.houses()[&house]
             .base_center()
             .expect("the base has a centre");
         let free = |sim: &Simulation, rx: i32, ry: i32| {
@@ -448,7 +451,7 @@ fn retail_transport_teams_load_and_unload() {
         let spawned =
             spawn_on_free_cells(sim, &resources.rules, house, cells_nearest(block), &types);
         let id = sim
-            .interner
+            .interner()
             .get(team_type)
             .expect("retail TeamType interned");
         // The computer house may already have made the team; then it
@@ -456,7 +459,7 @@ fn retail_transport_teams_load_and_unload() {
         let team_id = sim
             .create_team(id, Some(house), &resources.rules)
             .or_else(|| {
-                sim.team_script_vm
+                sim.team_script_vm()
                     .teams_in_order()
                     .find(|team| team.team_type_id() == Some(id) && team.owner() == house)
                     .map(|team| team.id())
@@ -484,7 +487,7 @@ fn retail_transport_teams_load_and_unload() {
         for frame in 1..=6_000u32 {
             scenario.tick();
             let sim = scenario.sim();
-            let team = sim.team_script_vm.team(team_id);
+            let team = sim.team_script_vm().team(team_id);
             let aboard = infantry.iter().all(|&id| {
                 sim.entities().get(id).is_some_and(|entity| {
                     entity.passenger_role().inside_transport_id() == Some(transport)
@@ -525,12 +528,12 @@ fn retail_transport_teams_load_and_unload() {
                         };
                         format!(
                             "{}@({},{}) hp{} m{} {} nav {:?}{}",
-                            sim.interner.resolve(entity.type_ref()),
+                            sim.interner().resolve(entity.type_ref()),
                             entity.position.rx(),
                             entity.position.ry(),
                             entity.health.current(),
                             entity.mission.effective().raw(),
-                            match sim.team_script_vm.team_for_member(id) {
+                            match sim.team_script_vm().team_for_member(id) {
                                 Some((member_team, _)) if member_team == team_id => "in",
                                 Some(_) => "in another team",
                                 None => "out",
@@ -547,7 +550,7 @@ fn retail_transport_teams_load_and_unload() {
                 match team {
                     Some(team) => eprintln!(
                         "frame {frame}: {team_type} action {} at line {}: {members:?}",
-                        team.current_action(&sim.team_script_vm),
+                        team.current_action(sim.team_script_vm()),
                         team.cursor(),
                     ),
                     None => eprintln!("frame {frame}: {team_type} is gone: {members:?}"),
@@ -627,7 +630,7 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
             .filter(|entity| {
                 !entity.death.is_dying()
                     && entity.owner() == owner
-                    && sim.interner.resolve(entity.type_ref()) == "NACNST"
+                    && sim.interner().resolve(entity.type_ref()) == "NACNST"
             })
             .map(crate::sim::game_entity::GameEntity::stable_id)
             .collect()
@@ -643,13 +646,13 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
     let (_, spawned) = spawn_beside_base(sim, &resources.rules, "Russians", &["SMCV"]);
     let mcv = spawned[0];
     let team_type = sim
-        .interner
+        .interner()
         .get("043F83EC-G")
         .expect("retail TeamType interned");
     let team = sim
         .create_team(team_type, Some(soviet), &resources.rules)
         .or_else(|| {
-            sim.team_script_vm
+            sim.team_script_vm()
                 .teams_in_order()
                 .find(|team| team.team_type_id() == Some(team_type) && team.owner() == soviet)
                 .map(|team| team.id())
@@ -660,7 +663,7 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
     for frame in 1..=3_000u32 {
         scenario.tick();
         let sim = scenario.sim();
-        let line = sim.team_script_vm.team(team);
+        let line = sim.team_script_vm().team(team);
         if joined.is_none() && line.is_some_and(|line| line.members().any(|id| id == mcv)) {
             joined = Some(frame);
         }
@@ -692,7 +695,7 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
     }
     let sim = scenario.sim();
     let live = sim
-        .team_script_vm
+        .team_script_vm()
         .teams_in_order()
         .filter(|line| line.team_type_id() == Some(team_type) && line.owner() == soviet)
         .count();
@@ -730,7 +733,7 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
             .filter(|entity| {
                 !entity.death.is_dying()
                     && entity.owner() == owner
-                    && sim.interner.resolve(entity.type_ref()) == "NACNST"
+                    && sim.interner().resolve(entity.type_ref()) == "NACNST"
             })
             .count()
     };
@@ -738,7 +741,10 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
     let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
     let soviet = house_of(sim, "Russians");
     let standing = yards(sim, soviet);
-    let house = sim.houses.get_mut(&soviet).expect("the Soviet house");
+    let house = sim
+        .houses_mut_for_test()
+        .get_mut(&soviet)
+        .expect("the Soviet house");
     house.set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches {
         auto_base_building: false,
         ..house.ai_activation()
@@ -747,7 +753,7 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
     // origin within a cell of it: the MCV's own cell (action 9's test),
     // Deploy's (-1, -1), and a cell of drift.
     let yard = resources.rules.object("NACNST").expect("retail NACNST");
-    let (bx, by) = sim.houses[&soviet]
+    let (bx, by) = sim.houses()[&soviet]
         .base_center()
         .expect("the base has a centre");
     let mut around: Vec<(i32, i32)> = (0..1681).map(|n| (n % 41 - 20, n / 41 - 20)).collect();
@@ -768,18 +774,18 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
         .and_then(|(rx, ry)| Some((u16::try_from(rx).ok()?, u16::try_from(ry).ok()?)))
         .expect("room for a yard near the base");
     let z = sim.terrain_cell_level(rx, ry).unwrap_or(0);
-    let owner = sim.interner.resolve(soviet).to_string();
+    let owner = sim.interner().resolve(soviet).to_string();
     let mcv = sim
         .spawn_object_at_height("SMCV", &owner, rx, ry, 0, z, &resources.rules)
         .expect("the MCV spawns");
     let team_type = sim
-        .interner
+        .interner()
         .get("043F83EC-G")
         .expect("retail TeamType interned");
     let team = sim
         .create_team(team_type, Some(soviet), &resources.rules)
         .or_else(|| {
-            sim.team_script_vm
+            sim.team_script_vm()
                 .teams_in_order()
                 .find(|team| team.team_type_id() == Some(team_type) && team.owner() == soviet)
                 .map(|team| team.id())
@@ -792,7 +798,7 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
         scenario.tick();
         if scenario
             .sim()
-            .team_script_vm
+            .team_script_vm()
             .team(team)
             .is_some_and(|line| line.formed() && line.members().any(|id| id == mcv))
         {
@@ -804,13 +810,13 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
     scenario
         .runtime
         .simulation
-        .team_script_vm
+        .team_script_vm_mut_for_test()
         .seek_line_for_test(team, 1);
     let (mut ordered, mut deployed, mut done) = (None, None, None);
     for frame in 1..=1_500u32 {
         scenario.tick();
         let sim = scenario.sim();
-        let line = sim.team_script_vm.team(team);
+        let line = sim.team_script_vm().team(team);
         if ordered.is_none()
             && line.is_some_and(|line| line.cursor() == 1)
             && sim.entities().get(mcv).is_some_and(|entity| {

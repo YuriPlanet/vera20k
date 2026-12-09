@@ -75,7 +75,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
         .iter_sorted()
         .find(|(_, e)| !e.lifecycle.in_limbo())
         .map(|(_, e)| {
-            let owner = sim.interner.resolve(e.owner()).to_string();
+            let owner = sim.interner().resolve(e.owner()).to_string();
             (e.position.rx(), e.position.ry(), owner)
         })
         .expect("the map has an object");
@@ -95,7 +95,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
         if !walkable || !empty {
             continue;
         }
-        let z = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(sim.resolved_terrain(), rx, ry).unwrap_or(0);
         if let Some(id) = sim.spawn_object_at_height("E1", owner.as_str(), rx, ry, 0, z, rules) {
             return id;
         }
@@ -107,7 +107,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
 fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
     let runtime = &mut scene.runtime;
     let rules = &runtime.resources.rules;
-    let warhead = runtime.simulation.interner.intern("SA");
+    let warhead = runtime.simulation.interner_mut_for_test().intern("SA");
     let event = EntityDamageEvent::direct_receiver(
         victim,
         damage,
@@ -142,7 +142,7 @@ fn hit_to_20_percent(scene: &mut HeadlessScenario, e1: u64) {
 }
 
 fn memory(scene: &HeadlessScenario) -> Vec<u8> {
-    scene.sim().ext_modules.slot_memory_for_test(0).to_vec()
+    scene.sim().ext_modules().slot_memory_for_test(0).to_vec()
 }
 
 fn received(scene: &HeadlessScenario) -> i32 {
@@ -158,7 +158,7 @@ fn e1_trigger(scene: &HeadlessScenario, e1: u64) -> u64 {
         .type_handle("E1")
         .expect("E1")
         .0;
-    let bound = scene.sim().trigger_runtime.module_triggers().bound(
+    let bound = scene.sim().trigger_runtime().module_triggers().bound(
         EVENT_TAKE_DAMAGE,
         e1,
         Some(e1_type),
@@ -178,10 +178,10 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
     hit(&mut scene, e1, 10);
     scene.tick();
     assert_eq!(received(&scene), 0, "the E1 is above 30%");
-    assert!(!scene.sim().trigger_runtime.local_variable_is_set(LOCAL));
+    assert!(!scene.sim().trigger_runtime().local_variable_is_set(LOCAL));
     hit_to_20_percent(&mut scene, e1);
     assert!(
-        scene.sim().trigger_runtime.local_variable_is_set(LOCAL),
+        scene.sim().trigger_runtime().local_variable_is_set(LOCAL),
         "SetLocal runs at the hit"
     );
     scene.tick();
@@ -196,14 +196,12 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
 
     // A stopped module takes only the trigger's module action along.
     disable_ext_module(
-        &mut scene.runtime.simulation.trigger_effects,
-        &mut scene.runtime.simulation.trigger_runtime,
-        &mut scene.runtime.simulation.ext_modules,
+        &mut scene.runtime.simulation,
         0,
         Export::Frame,
         Fault::Budget,
     );
-    let triggers = scene.sim().trigger_runtime.module_triggers();
+    let triggers = scene.sim().trigger_runtime().module_triggers();
     let actions = triggers
         .get(trigger)
         .expect("the INI trigger stays")
@@ -211,7 +209,7 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
     assert!(actions.iter().all(|a| a.kind != ACTION_MODULE));
     hit(&mut scene, e1, 1);
     scene.tick();
-    let triggers = scene.sim().trigger_runtime.module_triggers();
+    let triggers = scene.sim().trigger_runtime().module_triggers();
     assert_eq!(triggers.queued(ModuleSource::Mod), 0);
 }
 
@@ -293,7 +291,7 @@ fn ini_triggers_survive_a_save() {
     assert!(
         resumed
             .sim()
-            .trigger_runtime
+            .trigger_runtime()
             .module_triggers()
             .get(trigger)
             .expect("kept")

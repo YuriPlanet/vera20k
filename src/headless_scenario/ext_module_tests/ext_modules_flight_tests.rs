@@ -12,7 +12,6 @@ use super::ModuleSource;
 use super::projectiles::{MAX_STEP, tests_support};
 use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
-use crate::sim::world::trigger_chemical_strike;
 
 /// Handler keys: answer an empty plan; double the native plan entry; a
 /// `ProjectileStep` setting velocity (0, 0, 64) and `Data0` 0x1234; a
@@ -105,7 +104,7 @@ fn install(scene: &mut HeadlessScenario, kind: i32, key: i32, target: i64) {
 }
 
 fn memory(scene: &HeadlessScenario) -> Vec<u8> {
-    scene.sim().ext_modules.slot_memory_for_test(0).to_vec()
+    scene.sim().ext_modules().slot_memory_for_test(0).to_vec()
 }
 
 fn i32_at(bytes: &[u8], at: usize) -> i32 {
@@ -140,10 +139,10 @@ fn an_empty_fire_plan_launches_nothing() {
     let order = CommandEnvelope::new(
         scene
             .sim()
-            .interner
+            .interner()
             .get("Americans")
             .expect("Americans house"),
-        scene.sim().session.tick() + 1,
+        scene.sim().session().tick() + 1,
         Command::clicked_mission(
             attacker,
             crate::sim::mission::MissionType::Attack,
@@ -233,27 +232,25 @@ fn chem_missile(scene: &mut HeadlessScenario) -> Option<(u64, u32)> {
         .weapon("ChemLauncher")
         .and_then(|weapon| weapon.projectile.clone())?;
     let type_id = rules.projectile_index(&projectile)? as u32;
-    let waypoint = (0..100).find(|&w| scene.sim().session.waypoint_cell(w).is_some())?;
-    let before: Vec<u64> = scene.sim().projectiles.iter().map(|(id, _)| *id).collect();
+    let waypoint = (0..100).find(|&w| scene.sim().session().waypoint_cell(w).is_some())?;
+    let before: Vec<u64> = scene
+        .sim()
+        .projectiles()
+        .iter()
+        .map(|(id, _)| *id)
+        .collect();
     let runtime = &mut scene.runtime;
-    assert!(trigger_chemical_strike(
-        runtime.simulation.playfield_bounds(),
-        &mut runtime.simulation.substrate,
-        &mut runtime.simulation.interner,
-        &runtime.simulation.terrain_objects,
-        &runtime.simulation.session,
-        &mut runtime.simulation.native_unique_ids,
-        runtime.simulation.map.resolved_terrain.as_ref(),
-        &runtime.simulation.map.shared_cell_dummy,
-        &runtime.resources.rules,
-        waypoint
-    ));
+    assert!(
+        runtime
+            .simulation
+            .trigger_chemical_strike_for_test(&runtime.resources.rules, waypoint)
+    );
     runtime
         .simulation
         .apply_call_follow_ups_for_test(&runtime.resources.rules);
     let bullet = scene
         .sim()
-        .projectiles
+        .projectiles()
         .iter()
         .map(|(id, _)| *id)
         .find(|id| !before.contains(id))?;
@@ -284,12 +281,12 @@ fn a_projectile_frame_step_moves_the_bullet_and_keeps_its_data() {
     let (bullet, _) = chem_missile(&mut scene).expect("the strike launches");
     let start = scene
         .sim()
-        .projectiles
+        .projectiles()
         .get(bullet)
         .expect("bullet")
         .position();
     scene.tick();
-    let bullet_now = scene.sim().projectiles.get(bullet).expect("still flying");
+    let bullet_now = scene.sim().projectiles().get(bullet).expect("still flying");
     let at = bullet_now.position();
     assert_eq!((at.x, at.y, at.z), (start.x, start.y, start.z + 64));
     let record = &memory(&scene)[512..672];
@@ -297,7 +294,7 @@ fn a_projectile_frame_step_moves_the_bullet_and_keeps_its_data() {
     assert_eq!(i64_at(record, 48), bullet as i64, "projectile");
     assert_eq!(i32_at(record, 152), ProjectileStep::SIZE as i32);
     assert_eq!(
-        scene.sim().ext_modules.projectiles().data(bullet, 0),
+        scene.sim().ext_modules().projectiles().data(bullet, 0),
         0x1234
     );
     // The bullet reads back its velocity in 16.16.
@@ -324,14 +321,14 @@ fn a_launch_path_steers_the_bullet_to_its_end() {
     assert_eq!(i64_at(&memory(&scene)[512..672], 48), bullet as i64);
     let start = scene
         .sim()
-        .projectiles
+        .projectiles()
         .get(bullet)
         .expect("bullet")
         .position();
     scene.tick();
     let at = scene
         .sim()
-        .projectiles
+        .projectiles()
         .get(bullet)
         .expect("on its path")
         .position();
@@ -345,10 +342,10 @@ fn a_launch_path_steers_the_bullet_to_its_end() {
         scene.tick();
     }
     assert!(
-        scene.sim().projectiles.get(bullet).is_none(),
+        scene.sim().projectiles().get(bullet).is_none(),
         "the path's end detonated it"
     );
-    assert!(scene.sim().ext_modules.projectiles().is_empty());
+    assert!(scene.sim().ext_modules().projectiles().is_empty());
     assert_eq!(requests(&scene), 1);
 }
 

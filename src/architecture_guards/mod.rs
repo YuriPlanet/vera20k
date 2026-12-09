@@ -3299,6 +3299,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             DRIVER_STORE,
         ),
         ("sim/ext_state/mod.rs", "get_or_insert_with", DRIVER_STORE),
+        (
+            "sim/commander_bridge.rs",
+            "vera_commander_mut",
+            COMMANDER_MEMORY,
+        ),
         ("sim/house_state.rs", "vera_commander_mut", COMMANDER_MEMORY),
         ("map/resolved_terrain/terrain_cells.rs", "get_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "iter_mut", TERRAIN),
@@ -4374,84 +4379,22 @@ fn test_gated_files_excludes_architecture_guards_crate_and_path_modules() {
     );
 }
 
-/// Composition-root owner slots on `Simulation` promoted to `#[doc(hidden)] pub`
-/// only so scenario-backed tests in `vera20k-headless` can inspect or stage
-/// world internals must never be read or mutated directly by production code
-/// outside `src/sim/`.
+/// The crates above `vera20k-sim` reach the world through its owner API
+/// (getters, operations, and `*_for_test` hooks behind `test-support`), never
+/// through its fields. So no field of `Simulation` is `pub`, and no simulation
+/// crate opens a field as `#[doc(hidden)] pub` for another crate to reach in.
 #[test]
-fn simulation_whitebox_fields_have_no_external_production_callers() {
-    // Unambiguous Simulation-only white-box slot names: must never appear as a
-    // field access (`.name` not followed by `(`) in production code outside `sim/`.
-    const EXCLUSIVE_SLOTS: &[&str] = &[
-        "substrate",
-        "team_script_vm",
-        "trigger_runtime",
-        "dirty_cells",
-        "power_states",
-        "native_unique_ids",
-        "ore_growth_state",
-        "ore_growth_config",
-        "reveal_viewers",
-        "ares_firestorm",
-        "ares_chrono_warps",
-        "ares_tunnels",
-        "scan_batch",
-        "main_rng",
-        "mapgen_rng",
-        "object_placement_scope",
-        "house_alliances",
-        "movement_pass_cache",
-        "effect_anims",
-        "kamikaze",
-        "lightning_storm",
-        "psychic_dominator",
-        "unit_deliveries",
-        "warhead_anim_runtime",
-        "active_wave_links",
-        "auto_death_objects",
-        "approach_threat_memos",
-        "approach_batch",
-        "pass_scratch",
-        "kill_witnesses",
-        "fire_answers",
-        "commander_profiles",
-        "expiry_listeners",
-        "type_tech_levels",
-        "building_upgrade_art_names",
-        "voxel_type_damage",
-        "reflected_warhead",
-        "ares_made_up_rules",
-        "native_map_tubes",
-        "load_objects",
-        "receiver_fixture",
-        "bale_events",
-        "bunker_wall_events",
-        "lifecycle_test_events",
-        "lighting_sources",
-        "combat_light_requests",
-        "post_load_particle_system_constructed",
-        // Unambiguous `#[doc(hidden)] pub` slots on `BuildingPart` and `Seldom`.
-        "building_powered_center",
-        "pending_c4_detonation",
-        "sight_refresh_timers",
-        "drop_credit",
-        "ai_sell_repair",
-        "weapon_burst",
-        "tesla_charger",
-    ];
-    // Extract every `#[doc(hidden)] pub <field>` on `Simulation` so newly added
-    // white-box slots are also covered on explicit `sim.`/`simulation.` receivers.
+fn simulation_fields_stay_behind_the_owner_api() {
     let files = source_files(&src_root());
     let world_mod = files
         .iter()
         .find(|f| f.rel == "sim/world/mod.rs")
         .expect("sim/world/mod.rs exists");
-    let mut all_hidden_slots = BTreeSet::new();
+    let mut violations = Vec::new();
+    let mut fields = 0;
     let mut in_simulation = false;
-    let mut saw_doc_hidden = false;
-    for line in world_mod.blanked.lines() {
-        let trimmed = line.trim();
-        if trimmed == "pub struct Simulation {" {
+    for (idx, line) in world_mod.blanked.lines().enumerate() {
+        if line.trim() == "pub struct Simulation {" {
             in_simulation = true;
             continue;
         }
@@ -4461,87 +4404,49 @@ fn simulation_whitebox_fields_have_no_external_production_callers() {
         if line.starts_with('}') {
             break;
         }
-        if trimmed.contains("#[doc(hidden)]") {
-            saw_doc_hidden = true;
-            continue;
-        }
-        if saw_doc_hidden {
-            if let Some(rest) = trimmed.strip_prefix("pub ") {
-                if let Some((name, _)) = rest.split_once(':') {
-                    let name = name.trim();
-                    if !name.is_empty()
-                        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    {
-                        all_hidden_slots.insert(name.to_string());
-                    }
-                }
-                saw_doc_hidden = false;
-            } else if !trimmed.starts_with("#[") && !trimmed.is_empty() {
-                saw_doc_hidden = false;
-            }
-        }
-    }
-    assert!(
-        all_hidden_slots.contains("substrate") && all_hidden_slots.contains("map"),
-        "failed to parse Simulation #[doc(hidden)] pub slots"
-    );
-
-    let gated = test_gated_files(files);
-    let mut violations = Vec::new();
-    for file in files
-        .iter()
-        .filter(|f| !f.rel.starts_with("sim/") && !gated.contains(&f.rel))
-    {
-        let Some(prod) = file.production.as_deref() else {
+        // A field sits one indent in: `    name: Type,` with its visibility.
+        let Some(field) = line.strip_prefix("    ") else {
             continue;
         };
-        for (idx, line) in prod.lines().enumerate() {
-            let bytes = line.as_bytes();
-            let mut pos = 0;
-            while let Some(rel_dot) = line[pos..].find('.') {
-                let dot = pos + rel_dot;
-                pos = dot + 1;
-                if dot > 0 && bytes[dot - 1] == b'.' {
-                    continue;
-                }
-                let start = dot + 1;
-                let mut end = start;
-                while end < bytes.len()
-                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
-                {
-                    end += 1;
-                }
-                if end == start {
-                    continue;
-                }
-                let field = &line[start..end];
-                // Skip method calls (`.field(` or `.field::<`).
-                let after = line[end..].trim_start();
-                if after.starts_with('(') || after.starts_with("::<") {
-                    continue;
-                }
-                if EXCLUSIVE_SLOTS.contains(&field) {
-                    violations.push(format!("{}:{}: .{}", file.rel, idx + 1, field));
-                    continue;
-                }
-                if all_hidden_slots.contains(field) {
-                    let before = line[..dot].trim_end();
-                    let on_sim_receiver = before.ends_with(".sim()")
-                        || before.ends_with(".simulation")
-                        || before
-                            .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                            .next()
-                            .is_some_and(|tok| tok == "sim" || tok == "simulation");
-                    if on_sim_receiver {
-                        violations.push(format!("{}:{}: {}", file.rel, idx + 1, line.trim()));
-                    }
-                }
+        if field.starts_with(' ') || field.starts_with('#') || !field.contains(':') {
+            continue;
+        }
+        fields += 1;
+        if field.starts_with("pub ") {
+            violations.push(format!("sim/world/mod.rs:{}: {}", idx + 1, field.trim()));
+        }
+    }
+    assert!(fields > 50, "failed to parse Simulation's fields ({fields})");
+
+    for file in files.iter().filter(|f| f.rel.starts_with("sim/")) {
+        let mut hidden_at = None;
+        for (idx, line) in file.blanked.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed == "#[doc(hidden)]" {
+                hidden_at = Some(idx);
+                continue;
             }
+            if hidden_at.is_none() || trimmed.is_empty() || trimmed.starts_with("#[") {
+                continue;
+            }
+            let opened_field = trimmed.strip_prefix("pub ").is_some_and(|rest| {
+                rest.split_once(':').is_some_and(|(name, _)| {
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+            });
+            if opened_field {
+                violations.push(format!("{}:{}: {}", file.rel, idx + 1, trimmed));
+            }
+            hidden_at = None;
         }
     }
     assert!(
         violations.is_empty(),
-        "production code outside src/sim/ accesses #[doc(hidden)] Simulation white-box field(s):\n{}",
+        "a simulation field is opened to other crates; give them a getter, an owner \
+         operation or a test-support `*_for_test` hook instead:\n{}",
         violations.join("\n")
     );
 }

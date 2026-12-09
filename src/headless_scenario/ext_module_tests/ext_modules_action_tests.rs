@@ -10,7 +10,6 @@ use super::{ExtModulesSlotExt, SimExtModulesExt};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
-use crate::sim::multiplayer_checksum::compute_multiplayer_frame_checksum;
 use crate::sim::world::entity_object_type;
 
 const MAP: &str = "XMP03T4.MAP";
@@ -35,7 +34,7 @@ fn prop(name: &str) -> i32 {
 }
 
 fn mem_i32(scene: &HeadlessScenario, at: usize) -> i32 {
-    let memory = scene.sim().ext_modules.slot_memory_for_test(0);
+    let memory = scene.sim().ext_modules().slot_memory_for_test(0);
     i32::from_le_bytes(memory[at..at + 4].try_into().expect("4 bytes"))
 }
 
@@ -176,26 +175,12 @@ fn a_modifier_enters_the_multiplayer_checksum() {
     install(&mut with, &module(unit));
     install(&mut without, &module(0));
     let checksum = |scene: &mut HeadlessScenario| {
-        compute_multiplayer_frame_checksum(
-            &scene.runtime.simulation.substrate.logic,
-            &scene.runtime.simulation.substrate.display,
-            &scene.runtime.simulation.substrate.entities,
-            &scene.runtime.simulation.substrate.anims,
-            &scene.runtime.simulation.substrate.voxel_anims,
-            &scene.runtime.simulation.substrate.spotlights,
-            &scene.runtime.simulation.substrate.particle_systems,
-            &scene.runtime.simulation.terrain_objects,
-            &mut scene.runtime.simulation.scenario_rng,
-            &scene.runtime.simulation.projectiles,
-            &scene.runtime.simulation.waves,
-            &scene.runtime.simulation.houses,
-            scene.runtime.simulation.map.smudge_grid.as_ref(),
-            &scene.runtime.simulation.trigger_runtime,
-            &scene.runtime.simulation.ext_modules,
-            scene.runtime.simulation.session.binary_frame(),
-        )
-        .expect("checksum")
-        .value
+        scene
+            .runtime
+            .simulation
+            .multiplayer_frame_checksum_for_test()
+            .expect("checksum")
+            .value
     };
     assert_eq!(checksum(&mut with), checksum(&mut without));
     with.tick();
@@ -256,19 +241,19 @@ fn range_and_disable_weapons_modifiers_reach_their_owners() {
     let firer = sim.entities().get(unit).expect("unit lives");
     let obj = sim.object_type(firer.type_ref(), rules).expect("type");
     let error = FireSubject {
-        occupancy: &sim.substrate.occupancy,
-        entities: &sim.substrate.entities,
-        bombs: &sim.bombs,
-        voxel_anims: &sim.substrate.voxel_anims,
-        interner: &sim.interner,
-        terrain_objects: &sim.terrain_objects,
-        session: &sim.session,
-        alliances: &sim.house_alliances,
-        active_wave_links: &sim.active_wave_links,
-        houses: &sim.houses,
-        terrain: sim.map.resolved_terrain.as_ref(),
-        overlays: sim.map.overlay_grid.as_ref(),
-        power_states: &sim.power_states,
+        occupancy: sim.occupancy(),
+        entities: sim.entities(),
+        bombs: sim.bombs(),
+        voxel_anims: sim.voxel_anims(),
+        interner: sim.interner(),
+        terrain_objects: sim.terrain_objects(),
+        session: sim.session(),
+        alliances: sim.house_alliances(),
+        active_wave_links: sim.active_wave_links(),
+        houses: sim.houses(),
+        terrain: sim.resolved_terrain(),
+        overlays: sim.overlay_grid(),
+        power_states: sim.power_states(),
         rules,
         fog: None,
         firer,
@@ -332,7 +317,7 @@ fn an_expiring_modifier_raises_modifier_expire() {
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
     assert_eq!([0, 4, 8].map(|at| mem_i32(&scene, at)), [0; 3]);
     assert!(scene.sim().ext_modules().modifiers().is_empty());
-    let memory = scene.sim().ext_modules.slot_memory_for_test(0);
+    let memory = scene.sim().ext_modules().slot_memory_for_test(0);
     let i64_at = |at: usize| i64::from_le_bytes(memory[at..at + 8].try_into().expect("8 bytes"));
     assert_eq!(mem_i32(&scene, 80), 1, "one record");
     assert_eq!(mem_i32(&scene, 512 + 4), EVENT_MODIFIER_EXPIRE);
@@ -355,15 +340,15 @@ fn allow_type_forbids_a_type_to_one_house() {
     use crate::sim::world::Simulation;
     fn builds(sim: &Simulation, rules: &RuleSet, house: InternedId, obj: &ObjectType) -> bool {
         can_build(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
+            sim.entities(),
+            sim.interner(),
+            sim.type_tech_levels(),
+            sim.production(),
+            sim.session(),
+            sim.debug_tools(),
+            sim.houses(),
+            sim.trigger_runtime(),
+            sim.ext_modules(),
             rules,
             house,
             obj,
@@ -374,7 +359,7 @@ fn allow_type_forbids_a_type_to_one_house() {
     let Some(mut scene) = scenario() else { return };
     let sim = scene.sim();
     let rules = &scene.runtime.resources.rules;
-    let [first, second] = [0, 1].map(|index| sim.houses.order()[index]);
+    let [first, second] = [0, 1].map(|index| sim.houses().order()[index]);
     let (type_id, name) = rules
         .all_objects()
         .enumerate()
@@ -411,7 +396,7 @@ fn a_timed_convert_reverts() {
                 && e.lifecycle.object_alive()
                 && !e.lifecycle.in_limbo()
         })
-        .find_map(|(id, e)| Some((id, entity_object_type(&sim.interner, e, rules)?)))
+        .find_map(|(id, e)| Some((id, entity_object_type(sim.interner(), e, rules)?)))
         .expect("the map has a vehicle");
     let (to, to_name) = rules
         .all_objects()
@@ -436,7 +421,7 @@ fn a_timed_convert_reverts() {
     let type_name = |scene: &HeadlessScenario| {
         let sim = scene.sim();
         let entity = sim.entities().get(unit).expect("unit lives");
-        entity_object_type(&sim.interner, entity, &scene.runtime.resources.rules)
+        entity_object_type(sim.interner(), entity, &scene.runtime.resources.rules)
             .map(|obj| obj.id.clone())
     };
     scene.tick();

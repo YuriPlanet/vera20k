@@ -570,8 +570,35 @@ fn module_ground_step(
     }
 }
 
-/// `Push` on object `id` toward `cell` (module docs).
-pub fn start_module_push(
+impl Simulation {
+    /// `Push` on object `id` toward `cell` (module docs): `force` leptons
+    /// toward it (away when negative) over `frames` frames.
+    pub fn start_module_push(
+        &mut self,
+        id: u64,
+        cell: (i16, i16),
+        force: i64,
+        frames: i64,
+    ) -> Status {
+        start_module_push(
+            &mut self.substrate.entities,
+            &mut self.ext_modules,
+            id,
+            cell,
+            force,
+            frames,
+        )
+    }
+
+    /// `SetFacing` on object `id` (module docs).
+    pub fn module_set_facing(&mut self, id: u64, facing: u8) -> Status {
+        let frame = self.session.binary_frame();
+        module_set_facing(&mut self.substrate.entities, frame, id, facing)
+    }
+}
+
+/// [`Simulation::start_module_push`] over the stores it touches.
+fn start_module_push(
     entities: &mut EntityStore,
     ext_modules: &mut ExtModules,
     id: u64,
@@ -615,13 +642,8 @@ pub fn start_module_push(
     Status::Ok
 }
 
-/// `SetFacing` on object `id` (module docs).
-pub fn module_set_facing(
-    entities: &mut EntityStore,
-    binary_frame: u32,
-    id: u64,
-    facing: u8,
-) -> Status {
+/// [`Simulation::module_set_facing`] over the entities.
+fn module_set_facing(entities: &mut EntityStore, binary_frame: u32, id: u64, facing: u8) -> Status {
     let live = match entities.get(id) {
         None => return Status::Gone,
         Some(entity) => entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo(),

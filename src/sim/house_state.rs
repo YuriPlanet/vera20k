@@ -1142,7 +1142,6 @@ impl HouseState {
     }
 
     /// The base plan's anchor cell, written where the plan is (re)centred.
-    #[doc(hidden)]
     pub(crate) fn anchor_base_plan(&mut self, cell: (u16, u16)) {
         self.base_plan_center = cell;
     }
@@ -1260,7 +1259,6 @@ impl HouseState {
     }
 
     /// MultiplayPassive from the House's country ([`resolve_multiplay_passive`]).
-    #[doc(hidden)]
     pub(crate) fn resolve_multiplay_passive(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
@@ -1363,7 +1361,6 @@ impl HouseState {
 
     /// House50E000's explicit primary write, called at Unit7398CE and scenario
     /// launch. It does not recalculate radius or replace alternate/BasePlan cells.
-    #[doc(hidden)]
     pub(crate) fn set_base_center(&mut self, cell: (u16, u16)) {
         self.base_center = Some(cell);
     }
@@ -1711,7 +1708,6 @@ impl HouseState {
 
     /// Whether VERA AI's commander owns this house's unit orders and suppresses
     /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
-    #[doc(hidden)]
     pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self
@@ -1733,7 +1729,6 @@ impl HouseState {
     /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
     /// water for a Naval Yard, and selects among all live Construction Yards
     /// when placing Naval Yards and expansion Refineries.
-    #[doc(hidden)]
     pub(crate) fn commander_expands_bases(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self
@@ -1804,7 +1799,6 @@ impl HouseState {
     }
 
     /// Resume the VERA team controller used before the Brutal commander.
-    #[doc(hidden)]
     pub(crate) fn keep_team_ai(&mut self) {
         self.vera_commander = None;
     }
@@ -3662,7 +3656,6 @@ pub struct BenchHandicap {
 
 impl BenchHandicap {
     /// The house's `IncomeMult` once the income cut is taken.
-    #[doc(hidden)]
     pub(crate) fn income(
         self,
         mult: crate::util::native_x87::NativeF32Bits,

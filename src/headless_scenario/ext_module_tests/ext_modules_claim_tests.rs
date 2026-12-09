@@ -12,21 +12,20 @@ use super::tests::{
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
-use crate::sim::ext_modules::claims::seat_mod_ai_houses;
 
 /// (the computer house's index, the player's house index).
 fn houses(scene: &HeadlessScenario) -> (usize, usize) {
     let sim = scene.sim();
     let computer = sim
-        .interner
+        .interner()
         .get("Computer1")
-        .and_then(|id| sim.houses.index_of(id))
+        .and_then(|id| sim.houses().index_of(id))
         .expect("the battle has a computer house");
     let human = sim
-        .houses
+        .houses()
         .order()
         .iter()
-        .position(|id| sim.houses[id].is_human())
+        .position(|id| sim.houses()[id].is_human())
         .expect("the battle has a player");
     (computer, human)
 }
@@ -34,7 +33,7 @@ fn houses(scene: &HeadlessScenario) -> (usize, usize) {
 /// Live structures house `index` owns.
 fn structures(scene: &HeadlessScenario, index: usize) -> usize {
     let sim = scene.sim();
-    let owner = sim.houses.order()[index];
+    let owner = sim.houses().order()[index];
     sim.entities()
         .iter_sorted()
         .filter(|(_, e)| {
@@ -104,12 +103,12 @@ fn a_production_claim_stops_the_computer_building() {
     // The MCV's own deploy may stand as a yard; nothing else is built.
     assert!(structures(&claimed, computer) <= start + 1);
     let sim = claimed.sim();
-    let owner = sim.houses.order()[computer];
+    let owner = sim.houses().order()[computer];
     assert!(
         sim.entities()
             .iter_sorted()
             .filter(|(_, e)| e.owner() == owner)
-            .all(|(id, _)| sim.production.factories().building_factory(id).is_none())
+            .all(|(id, _)| sim.production().factories().building_factory(id).is_none())
     );
 }
 
@@ -121,7 +120,7 @@ fn a_stopped_module_releases_and_a_save_keeps_its_claims() {
         return;
     };
     let (computer, human) = houses(&scene);
-    let owner = scene.sim().houses.order()[computer];
+    let owner = scene.sim().houses().order()[computer];
     install(
         &mut scene,
         ModuleSource::Map,
@@ -146,7 +145,7 @@ fn a_stopped_module_releases_and_a_save_keeps_its_claims() {
     );
     assert!(!scene.sim().module_claims(owner, DOMAIN_PRODUCTION));
     // The house stays a seat: its sight map goes on (RFC 6i "Seat sight").
-    assert_eq!(scene.sim().houses.module_seats(), [owner]);
+    assert_eq!(scene.sim().houses().module_seats(), [owner]);
 }
 
 /// A "mod AI" seat's house starts with every domain claimed by the mod
@@ -166,10 +165,10 @@ fn a_mod_ai_seat_starts_claimed_only_under_a_controller() {
         wat::parse_str(r#"(module (memory (export "memory") 1))"#).expect("test module parses");
     install(&mut scene, ModuleSource::Mod, &module);
     let sim = &mut scene.runtime.simulation;
-    seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
+    sim.seat_mod_ai_houses_for_test(&seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 0);
-    sim.ext_modules.set_controller_for_test(true);
-    seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
+    sim.ext_modules_mut().set_controller_for_test(true);
+    sim.seat_mod_ai_houses_for_test(&seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 1);
-    assert_eq!(sim.ext_modules.claims().mask(computer), DOMAIN_ALL);
+    assert_eq!(sim.ext_modules().claims().mask(computer), DOMAIN_ALL);
 }

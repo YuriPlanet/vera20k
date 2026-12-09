@@ -904,7 +904,6 @@ impl PassengerRole {
 
     /// Attach without touching Transporter: a `CargoClass::AddPassenger`
     /// caller or a garrison ([`Self::transporter`]).
-    #[doc(hidden)]
     pub(crate) fn set_inside_transport(&mut self, transport_id: u64, open_topped: bool) {
         self.set_carrier_link(CarrierLink {
             transport_id,

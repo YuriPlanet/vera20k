@@ -41,7 +41,7 @@ fn house_and_unit(scene: &HeadlessScenario) -> (InternedId, u64) {
                 // Only a house the DoList serves executes its records.
                 && scene
                     .sim()
-                    .houses
+                    .houses()
                     .get(&e.owner())
                     .is_some_and(|house| house.event_dispatch_eligible())
         })
@@ -52,7 +52,7 @@ fn house_and_unit(scene: &HeadlessScenario) -> (InternedId, u64) {
 fn house_index(scene: &HeadlessScenario, house: InternedId) -> usize {
     scene
         .sim()
-        .houses
+        .houses()
         .index_of(house)
         .expect("registered house")
 }
@@ -131,17 +131,17 @@ fn notifications_go_to_the_client_outbox() {
         .expect("module installs");
     assert_eq!(super::notify_id(scene.sim(), "BOUGHT"), Some(id));
     assert_eq!(super::notify_id(scene.sim(), "Sold"), None);
-    take_client_outbox(&mut scene.runtime.simulation.ext_modules);
+    take_client_outbox(scene.runtime.simulation.ext_modules_mut());
     scene.tick();
     assert_eq!(mem_i32(&scene, 0, 8), 256);
-    let outbox = take_client_outbox(&mut scene.runtime.simulation.ext_modules);
+    let outbox = take_client_outbox(scene.runtime.simulation.ext_modules_mut());
     assert_eq!(outbox.notifies.len(), 256);
     let first = &outbox.notifies[0];
     assert_eq!(
         (first.to, first.source, first.id, first.data.as_slice()),
         (to, vera20k_wasm_ext::client::Source::Map, id, &b"abc"[..])
     );
-    assert!(take_client_outbox(&mut scene.runtime.simulation.ext_modules).is_empty());
+    assert!(take_client_outbox(scene.runtime.simulation.ext_modules_mut()).is_empty());
 }
 
 /// The outbox keeps the newest entries when nobody drains it.
@@ -229,7 +229,11 @@ fn automation_allowed_reads_the_room_switch() {
         .expect("module installs");
     scene.tick();
     assert_eq!(mem_i64(&scene, 0, 0), 0);
-    scene.runtime.simulation.ext_modules.set_automation_allowed_for_test(true);
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .set_automation_allowed_for_test(true);
     scene.tick();
     assert_eq!(mem_i64(&scene, 0, 0), 1);
     assert!(scene.sim().ext_modules().automation_allowed());
@@ -265,7 +269,7 @@ fn ui_reinforcements_round_trip() {
     // free cells beside it until the land admits a Rhino.
     let (x, y) = scene
         .sim()
-        .session
+        .session()
         .waypoint_cell(3)
         .expect("the map sets waypoint 3");
     let free: Vec<(u16, u16)> = {
@@ -274,7 +278,7 @@ fn ui_reinforcements_round_trip() {
         (x.saturating_sub(4)..=x + 4)
             .flat_map(|cx| (y.saturating_sub(4)..=y + 4).map(move |cy| (cx, cy)))
             .filter(|&cell| {
-                !sim.terrain_objects.cell_index().contains_key(&cell)
+                !sim.terrain_objects().cell_index().contains_key(&cell)
                     && sim
                         .entities()
                         .iter_sorted()
@@ -296,7 +300,7 @@ fn ui_reinforcements_round_trip() {
             .filter(|(_, e)| {
                 e.owner() == house
                     && e.lifecycle.object_alive()
-                    && sim.interner.resolve(e.type_ref()) == "HTNK"
+                    && sim.interner().resolve(e.type_ref()) == "HTNK"
             })
             .count()
     };
@@ -304,14 +308,14 @@ fn ui_reinforcements_round_trip() {
     let to = house_ref(house_index(&scene, house));
     let buy = |scene: &mut HeadlessScenario| {
         let sim = &mut scene.runtime.simulation;
-        let record = encode_module_message_record(&sim.session, &sim.houses, house, 1, &[1])
+        let record = encode_module_message_record(sim.session(), sim.houses(), house, 1, &[1])
             .expect("the message encodes");
-        let tick = sim.session.tick();
+        let tick = sim.session().tick();
         sim.queue_command(CommandEnvelope::synchronized(record, tick));
         for _ in 0..8 {
             scene.tick();
         }
-        let outbox = take_client_outbox(&mut scene.runtime.simulation.ext_modules);
+        let outbox = take_client_outbox(scene.runtime.simulation.ext_modules_mut());
         outbox
             .notifies
             .iter()
@@ -325,7 +329,7 @@ fn ui_reinforcements_round_trip() {
         scene
             .runtime
             .simulation
-            .session
+            .session_mut_for_test()
             .install_waypoints(&std::collections::HashMap::from([(3, drop)]));
         notified += buy(&mut scene);
         if rhinos(&scene) > before {
@@ -383,9 +387,9 @@ fn house_control_demo_switches_its_controls() {
     let reference = house_ref(house_index(&scene, house));
     let send = |scene: &mut HeadlessScenario, op: u8| {
         let sim = &mut scene.runtime.simulation;
-        let record = encode_module_message_record(&sim.session, &sim.houses, house, 1, &[op])
+        let record = encode_module_message_record(sim.session(), sim.houses(), house, 1, &[op])
             .expect("the message encodes");
-        let tick = sim.session.tick();
+        let tick = sim.session().tick();
         sim.queue_command(CommandEnvelope::synchronized(record, tick));
         for _ in 0..8 {
             scene.tick();
@@ -404,15 +408,15 @@ fn house_control_demo_switches_its_controls() {
         let sim = scene.sim();
         let rules = &scene.runtime.resources.rules;
         crate::sim::production::buildable_by_player(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
+            sim.entities(),
+            sim.interner(),
+            sim.type_tech_levels(),
+            sim.production(),
+            sim.session(),
+            sim.debug_tools(),
+            sim.houses(),
+            sim.trigger_runtime(),
+            sim.ext_modules(),
             rules,
             house,
             rules.object("ZEP").expect("ZEP"),
@@ -443,7 +447,7 @@ fn house_control_demo_switches_its_controls() {
     assert_ne!(
         scene
             .sim()
-            .production
+            .production()
             .live_rules()
             .build_speed(&scene.runtime.resources.rules),
         speed
@@ -452,7 +456,7 @@ fn house_control_demo_switches_its_controls() {
     assert_eq!(
         scene
             .sim()
-            .production
+            .production()
             .live_rules()
             .build_speed(&scene.runtime.resources.rules),
         speed

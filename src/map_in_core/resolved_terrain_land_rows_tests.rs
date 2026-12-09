@@ -136,8 +136,9 @@ fn fractional_retail_land_row_reaches_rhino_entry_and_drive() {
     );
     sim.install_resolved_terrain_for_new_map(terrain);
     sim.install_playfield_from_map_header(&map.header);
-    sim.session.set_map_width_for_test(map.header.width as u16);
-    sim.session
+    sim.session_mut_for_test()
+        .set_map_width_for_test(map.header.width as u16);
+    sim.session_mut_for_test()
         .set_map_height_for_test(map.header.height as u16);
     assert!(sim.rebuild_dynamic_navigation(rules));
     let tank = sim
@@ -169,7 +170,7 @@ fn fractional_retail_land_row_reaches_rhino_entry_and_drive() {
         true,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    sim.session.set_binary_frame_for_test(101);
+    sim.session_mut_for_test().set_binary_frame_for_test(101);
     sim.entity_mut_for_test(tank)
         .unwrap()
         .mission_leaf

@@ -67,7 +67,7 @@ impl Factories {
                 Some(FactoryType::AircraftType) => {
                     factories.airfields += 1;
                     let docks = sim
-                        .interner
+                        .interner()
                         .object_type(object.type_id, rules)
                         .map_or(0, |building| building.number_of_docks);
                     factories.docks += docks.max(1);
@@ -87,15 +87,15 @@ pub(crate) fn buildable(
     object: &ObjectType,
 ) -> bool {
     player_can_build(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
+        sim.entities(),
+        sim.interner(),
+        sim.type_tech_levels(),
+        sim.production(),
+        sim.session(),
+        sim.debug_tools(),
+        sim.houses(),
+        sim.trigger_runtime(),
+        sim.ext_modules(),
         rules,
         owner,
         object,
@@ -211,7 +211,7 @@ pub(crate) fn planning_enemy(
     }
     if planned.units.value + planned.air.value < 4000 {
         for name in &tuning.prior_enemy {
-            if let Some(type_id) = sim.interner.get(name)
+            if let Some(type_id) = sim.interner().get(name)
                 && let Some(profile) = profiles.get(type_id)
             {
                 if tuning.air_front && profile.flies {
@@ -462,7 +462,7 @@ pub(crate) fn plan(
     let owner = view.owner;
     let army = own_force(view, profiles);
     let base = edges(&army, situation, profiles);
-    let money = crate::sim::credit_income::available_money(&sim.houses, owner);
+    let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let airport_bound = view
         .army()
         .filter(|object| {
@@ -504,14 +504,14 @@ pub(crate) fn plan(
             .iter()
             .filter_map(|id| {
                 let object = rules.object_in_category(ObjectCategory::Infantry, id)?;
-                let type_id = sim.interner.get(&object.id)?;
+                let type_id = sim.interner().get(&object.id)?;
                 (profiles.get(type_id)?.kind == Kind::Infantry
                     && object.build_limit > CREW_BUILD_LIMIT
                     && buildable(sim, rules, owner, object))
                 .then(|| {
                     (
                         type_id,
-                        cost_of(&sim.interner, &sim.houses, owner, object, rules),
+                        cost_of(sim.interner(), sim.houses(), owner, object, rules),
                     )
                 })
             })
@@ -537,7 +537,7 @@ pub(crate) fn plan(
     let favored: Vec<InternedId> = tuning
         .favor_units
         .iter()
-        .filter_map(|name| sim.interner.get(name))
+        .filter_map(|name| sim.interner().get(name))
         .collect();
     let mut best_vehicle: i128 = 0;
     for kind in [
@@ -587,7 +587,7 @@ pub(crate) fn plan(
             {
                 continue;
             }
-            let Some(type_id) = sim.interner.get(&object.id) else {
+            let Some(type_id) = sim.interner().get(&object.id) else {
                 continue;
             };
             let Some(profile) = profiles.get(type_id) else {
@@ -671,7 +671,7 @@ pub(crate) fn plan(
             if !buildable(sim, rules, owner, object) {
                 continue;
             }
-            let cost = cost_of(&sim.interner, &sim.houses, owner, object, rules);
+            let cost = cost_of(sim.interner(), sim.houses(), owner, object, rules);
             let mut with = army.clone();
             with.add(type_id, profile, profile.hp);
             let mut score = worth(&with, situation, base, profile.speed, cost, profiles);
@@ -819,13 +819,13 @@ pub(crate) fn plan(
                 .iter()
                 .take(3)
                 .map(|&(value, _, type_id, with, seat)| {
-                    let name = sim.interner.resolve(type_id);
+                    let name = sim.interner().resolve(type_id);
                     match (with, seat) {
                         (Some(member), false) => {
-                            format!("{}+{}({})", name, sim.interner.resolve(member), value)
+                            format!("{}+{}({})", name, sim.interner().resolve(member), value)
                         }
                         (Some(carrier), true) => {
-                            format!("{}>{}({})", name, sim.interner.resolve(carrier), value)
+                            format!("{}>{}({})", name, sim.interner().resolve(carrier), value)
                         }
                         (None, _) => format!("{}({})", name, value),
                     }
@@ -849,7 +849,7 @@ pub(crate) fn plan(
             if !(object.kind.fights() || object.kind == Kind::Transport) {
                 continue;
             }
-            let Some(ty) = sim.interner.object_type(object.type_id, rules) else {
+            let Some(ty) = sim.interner().object_type(object.type_id, rules) else {
                 continue;
             };
             if ty.category != ObjectCategory::Vehicle {

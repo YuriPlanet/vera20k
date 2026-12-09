@@ -10,10 +10,8 @@ use super::decide_tests::ground_unit;
 use super::event_tests::{Ev, def, first_record, installed, module};
 use super::trigger_tests::{memory, received, scenario, sturdy_object};
 use crate::headless_scenario::HeadlessScenario;
-use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::combat::{KillCallback, KillSource, TargetKind};
 use crate::sim::ext_modules::held::ext_module_image;
-use crate::sim::ext_modules::held::maintain_ext_module_anims;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 /// The first delivered record's `other`.
@@ -122,9 +120,7 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
     let rules = &runtime.resources.rules;
     let sim = &mut runtime.simulation;
     let owned = |sim: &crate::sim::world::Simulation| {
-        sim.substrate
-            .anims
-            .iter()
+        sim.anims()
             .filter(|(_, anim)| anim.owner_entity() == Some(gi))
             .count()
     };
@@ -153,135 +149,31 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
     }) else {
         panic!("no animation constructs on the GI");
     };
-    let frame = sim.session.binary_frame();
+    let frame = sim.session().binary_frame();
     let held = owned(sim);
     // One the engine destroyed while its object shows is put back.
     let first = sim
-        .substrate
-        .anims
-        .iter()
+        .anims()
         .find(|(_, anim)| anim.owner_entity() == Some(gi))
         .map(|(id, _)| *id)
         .expect("the kept animation");
-    destroy_anim_with_context(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        first,
-        rules,
-    );
+    sim.destroy_anim_with_context(first, rules);
     assert_eq!(owned(sim), held - 1);
-    sim.session.set_binary_frame_for_test(frame + 1);
-    maintain_ext_module_anims(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        &mut sim.ext_modules,
-        rules,
-    );
+    sim.session_mut_for_test()
+        .set_binary_frame_for_test(frame + 1);
+    sim.maintain_ext_module_anims(rules);
     assert_eq!(owned(sim), held, "put back while the GI shows");
-    sim.session.set_binary_frame_for_test(frame + 2);
-    maintain_ext_module_anims(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        &mut sim.ext_modules,
-        rules,
-    );
+    sim.session_mut_for_test()
+        .set_binary_frame_for_test(frame + 2);
+    sim.maintain_ext_module_anims(rules);
     assert_eq!(owned(sim), held, "kept before its time is up");
-    sim.session.set_binary_frame_for_test(frame + 3);
-    maintain_ext_module_anims(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        &mut sim.ext_modules,
-        rules,
-    );
+    sim.session_mut_for_test()
+        .set_binary_frame_for_test(frame + 3);
+    sim.maintain_ext_module_anims(rules);
     assert_eq!(owned(sim), held - 1, "destroyed when its time is up");
     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .get_mut(gi)
         .expect("GI")
         .install_cloak(Some(Box::new(cloak)));
@@ -294,39 +186,13 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
         held - 1,
         "attaching to a cloaked object must not reveal it"
     );
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .get_mut(gi)
         .expect("GI")
         .set_cloak_for_test(None);
-    sim.session.set_binary_frame_for_test(frame + 10_000);
-    maintain_ext_module_anims(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        &mut sim.ext_modules,
-        rules,
-    );
+    sim.session_mut_for_test()
+        .set_binary_frame_for_test(frame + 10_000);
+    sim.maintain_ext_module_anims(rules);
     assert_eq!(owned(sim), held, "kept until detached");
     assert_eq!(act(sim, DETACH_ANIM, -1, 0).1, vera20k_wasm_ext::Status::Ok);
     assert_eq!(owned(sim), held - 1, "detached");
@@ -410,7 +276,7 @@ fn image_override_takes_a_type_of_the_objects_category() {
     assert_eq!(host.set(gi as i64, prop, kind("E2")), Ok(Status::Ok));
     assert_eq!(host.get(gi as i64, prop), Ok((kind("E2"), Status::Ok)));
     assert_eq!(host.set(gi as i64, prop, kind("MTNK")), Ok(Status::Refused));
-    assert_eq!(ext_module_image(&host.sim.ext_modules, gi), Some("E2"));
+    assert_eq!(ext_module_image(host.sim.ext_modules(), gi), Some("E2"));
     assert_eq!(host.set(gi as i64, prop, 0), Ok(Status::Ok));
     assert_eq!(host.get(gi as i64, prop), Ok((0, Status::Ok)));
 }

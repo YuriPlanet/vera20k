@@ -13,7 +13,6 @@ use super::SimExtModulesExt;
 use super::trigger_tests::{hit, memory, received, scenario, sturdy_object};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
-use crate::sim::superweapon::super_weapon_target_check;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::intern_rule_type_ids;
@@ -178,7 +177,10 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
             );
             scene.runtime.resources_mut().rules = retail.rules;
             let runtime = &mut scene.runtime;
-            intern_rule_type_ids(&mut runtime.simulation.interner, &runtime.resources.rules);
+            intern_rule_type_ids(
+                runtime.simulation.interner_mut_for_test(),
+                &runtime.resources.rules,
+            );
             runtime
                 .simulation
                 .resolve_type_handles(&runtime.resources.rules);
@@ -195,27 +197,20 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
             let runtime = &mut scene.runtime;
             let sim = &mut runtime.simulation;
             let rules = &runtime.resources.rules;
-            let owner = sim.session.current_house().unwrap_or(sim.houses.order()[0]);
+            let owner = sim
+                .session()
+                .current_house()
+                .unwrap_or(sim.houses().order()[0]);
             let fallback_nuke = fallback && name == "NukeSpecial";
             let sw = if fallback_nuke {
-                let id = sim.interner.get(name).unwrap();
-                assert!(crate::sim::superweapon::trigger_grant_super(
-                    &sim.interner,
-                    &sim.session,
-                    &mut sim.substrate,
-                    &sim.houses,
-                    &mut sim.super_weapons,
-                    rules,
-                    owner,
-                    id,
-                    true
-                ));
-                crate::sim::credit_income::add_credits(&mut sim.houses, owner, 100);
+                let id = sim.interner().get(name).unwrap();
+                assert!(sim.trigger_grant_super_for_test(rules, owner, id, true));
+                crate::sim::credit_income::add_credits(sim.houses_mut_for_test(), owner, 100);
                 id
             } else {
                 crate::sim::superweapon::chronosphere::charge_super_for_test(sim, owner, name)
             };
-            let credits = crate::sim::credit_income::available_money(&sim.houses, owner);
+            let credits = crate::sim::credit_income::available_money(sim.houses(), owner);
             if fallback_nuke {
                 let instance = &sim.super_weapons()[&owner][&sw];
                 assert!(
@@ -223,34 +218,12 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
                         && instance.is_active()
                         && instance.charge_start_tick() != -1
                 );
-                assert!(crate::sim::superweapon::super_weapon_available(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.session,
-                    &sim.houses,
-                    &sim.super_weapons,
-                    rules,
-                    owner,
-                    name
-                ));
+                assert!(
+                    sim.client_world()
+                        .super_weapon_available(rules, owner, name)
+                );
                 assert_eq!(
-                    super_weapon_target_check(
-                        &sim.substrate.occupancy,
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &sim.session,
-                        &sim.fog,
-                        &sim.house_alliances,
-                        &sim.houses,
-                        sim.map.resolved_terrain.as_ref(),
-                        &sim.power_states,
-                        &sim.super_weapons,
-                        rules,
-                        owner,
-                        sw,
-                        cell,
-                        false
-                    ),
+                    sim.super_weapon_target_check(rules, owner, sw, cell, false),
                     Ok(())
                 );
             }
@@ -265,7 +238,7 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
             ));
             if fallback_nuke {
                 assert_eq!(
-                    crate::sim::credit_income::available_money(&sim.houses, owner),
+                    crate::sim::credit_income::available_money(sim.houses(), owner),
                     credits,
                     "refused handler charges no fee"
                 );
@@ -274,11 +247,11 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
                     crate::sim::world::SimSoundEvent::AresSuperWeaponActivatedEva { .. }
                         | crate::sim::world::SimSoundEvent::AresSuperWeaponFinished { .. }
                 )));
-                assert!(sim.projectiles.iter().any(|(_, bullet)| {
+                assert!(sim.projectiles().iter().any(|(_, bullet)| {
                     bullet
                         .payload()
                         .installed_weapon()
-                        .is_some_and(|id| sim.interner.resolve(id) == "NukePayload")
+                        .is_some_and(|id| sim.interner().resolve(id) == "NukePayload")
                 }));
             }
             scene.tick();
@@ -299,9 +272,9 @@ fn a_house_transfer_raises_house_transferred() {
     let runtime = &mut scene.runtime;
     let sim = &mut runtime.simulation;
     let old = sim.entities().get(victim).expect("victim").owner();
-    let old_index = sim.houses.index_of(old).expect("old house");
+    let old_index = sim.houses().index_of(old).expect("old house");
     let new = *sim
-        .houses
+        .houses()
         .order()
         .iter()
         .find(|&&house| house != old)
@@ -348,7 +321,7 @@ fn a_property_poll_fires_on_the_transition_only() {
     assert_eq!(received(&scene), 0, "above half health");
     let sim = scene.sim();
     let entity = sim.entities().get(victim).expect("victim");
-    let strength = entity_object_type(&sim.interner, entity, &scene.runtime.resources.rules)
+    let strength = entity_object_type(sim.interner(), entity, &scene.runtime.resources.rules)
         .expect("type")
         .strength;
     let damage = entity.health.current() - strength * 2 / 5;
@@ -399,7 +372,7 @@ fn a_self_damaging_trigger_chain_stops_at_its_depth_cap() {
     hit(&mut scene, victim, 10);
     let depth = MAX_CHAIN_DEPTH as i32;
     assert_eq!(health(&scene), before - 10 - depth);
-    let triggers = scene.sim().trigger_runtime.module_triggers();
+    let triggers = scene.sim().trigger_runtime().module_triggers();
     assert_eq!(triggers.deferred_of(ModuleSource::Map), 1);
     assert_eq!(triggers.queued(ModuleSource::Map), depth as usize);
     scene.tick();
@@ -421,7 +394,7 @@ fn a_mind_control_transfer_reports_its_cause() {
     let sim = &mut runtime.simulation;
     let old = sim.entities().get(victim).expect("victim").owner();
     let new = *sim
-        .houses
+        .houses()
         .order()
         .iter()
         .find(|&&house| house != old)

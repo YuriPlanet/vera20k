@@ -11,7 +11,6 @@ use super::ModuleSource;
 use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
 #[cfg(test)]
-use crate::sim::ext_modules::claims::claim_for_test;
 #[cfg(test)]
 use crate::sim::world::infantry_idle_guard_pick_for_test;
 
@@ -93,12 +92,12 @@ fn install_module(scene: &mut HeadlessScenario, module: &[u8]) {
         .install_ext_module(&scene.runtime.resources.rules, ModuleSource::Map, module)
         .expect("module installs");
     scene.tick();
-    let memory = scene.sim().ext_modules.slot_memory_for_test(0).to_vec();
+    let memory = scene.sim().ext_modules().slot_memory_for_test(0).to_vec();
     assert_eq!(&memory[72..80], &[0; 8], "create and bind answer Ok");
 }
 
 fn memory(scene: &HeadlessScenario) -> Vec<u8> {
-    scene.sim().ext_modules.slot_memory_for_test(0).to_vec()
+    scene.sim().ext_modules().slot_memory_for_test(0).to_vec()
 }
 
 fn advance(scene: &mut HeadlessScenario, orders: Vec<crate::sim::command::CommandEnvelope>) {
@@ -133,10 +132,10 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
     let walk = CommandEnvelope::new(
         scene
             .sim()
-            .interner
+            .interner()
             .get("Americans")
             .expect("Americans house"),
-        scene.sim().session.tick() + 1,
+        scene.sim().session().tick() + 1,
         Command::Move {
             entity_id: attacker,
             target_rx: x,
@@ -198,7 +197,7 @@ fn harvest_cell_sends_the_harvester_to_the_module_cell() {
         let sim = &mut runtime.simulation;
         let kind = sim.entities().get(harvester).expect("harvester").type_ref();
         let dock = sim
-            .interner
+            .interner()
             .object_type(kind, rules)
             .and_then(|object| object.dock.first().cloned())
             .expect("HARV names a Dock= type");
@@ -253,30 +252,16 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
         resources,
     } = &mut scene.runtime;
     let rules = &resources.rules;
-    let Some(owner) = sim
-        .houses
-        .order()
-        .iter()
-        .copied()
-        .find(|owner| sim.houses.get(owner).is_some_and(|house| !house.is_human()))
-    else {
+    let Some(owner) = sim.houses().order().iter().copied().find(|owner| {
+        sim.houses()
+            .get(owner)
+            .is_some_and(|house| !house.is_human())
+    }) else {
         return;
     };
-    let name = sim.interner.resolve(owner).to_owned();
+    let name = sim.interner().resolve(owner).to_owned();
     assert_eq!(
-        claim_for_test(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.substrate.miners,
-            &sim.interner,
-            &mut sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.ext_modules,
-            sim.session.binary_frame(),
-            &name,
-            vera20k_wasm_ext::DOMAIN_FORCES as u8,
-            rules
-        ),
+        sim.claim_for_test(&name, vera20k_wasm_ext::DOMAIN_FORCES as u8, rules),
         vera20k_wasm_ext::Status::Ok
     );
     let Some(gi) = (20..120_u16)
@@ -287,12 +272,12 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
     };
     assert_eq!(
         infantry_idle_guard_pick_for_test(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.team_script_vm,
-            &sim.houses,
-            &sim.ext_modules,
+            sim.entities(),
+            sim.interner(),
+            sim.session(),
+            sim.team_script_vm(),
+            sim.houses(),
+            sim.ext_modules(),
             gi,
             rules
         ),
@@ -327,7 +312,7 @@ fn queue_mission(scene: &mut HeadlessScenario, id: u64, mission: crate::sim::mis
         simulation: sim,
         resources,
     } = &mut scene.runtime;
-    let now = sim.session.binary_frame();
+    let now = sim.session().binary_frame();
     sim.mission_queue_exact(
         id,
         crate::sim::mission::MissionId::from_known(mission),
@@ -410,8 +395,8 @@ fn mission_step_picks_the_target_of_an_attacking_gi() {
     let order = {
         let sim = scene.sim();
         CommandEnvelope::new(
-            sim.interner.get("Americans").expect("Americans house"),
-            sim.session.tick() + 1,
+            sim.interner().get("Americans").expect("Americans house"),
+            sim.session().tick() + 1,
             Command::clicked_mission(
                 attacker,
                 crate::sim::mission::MissionType::Attack,
@@ -495,26 +480,14 @@ fn a_mod_can_take_and_release_a_brutal_vera_house() {
 
     let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nVeraAI=yes\n")).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    let owner = sim.interner.get("Russians").unwrap();
-    let house = sim.houses.get_mut(&owner).unwrap();
+    let owner = sim.interner().get("Russians").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
     house.set_difficulty_for_test(HouseDifficulty::Hard);
     house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
     let initial = house.vera_commander().cloned().unwrap();
     let claim = |sim: &mut crate::sim::world::Simulation, mask: i64| {
         assert_eq!(
-            claim_for_test(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-            &sim.substrate.miners,
-                &sim.interner,
-                &mut sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                &mut sim.ext_modules,
-                sim.session.binary_frame(),
-                "Russians",
-                mask as u8,
-                &rules,
-            ),
+            sim.claim_for_test("Russians", mask as u8, &rules),
             vera20k_wasm_ext::Status::Ok
         );
     };
@@ -524,8 +497,8 @@ fn a_mod_can_take_and_release_a_brutal_vera_house() {
         vera20k_wasm_ext::DOMAIN_FORCES | vera20k_wasm_ext::DOMAIN_PRODUCTION,
     );
     sim.run_vera_commanders(&rules, &mut crate::sim::world::FrameEffects::default());
-    assert_eq!(sim.houses[&owner].vera_commander(), Some(&initial));
+    assert_eq!(sim.houses()[&owner].vera_commander(), Some(&initial));
     claim(&mut sim, 0);
     sim.run_vera_commanders(&rules, &mut crate::sim::world::FrameEffects::default());
-    assert_ne!(sim.houses[&owner].vera_commander(), Some(&initial));
+    assert_ne!(sim.houses()[&owner].vera_commander(), Some(&initial));
 }

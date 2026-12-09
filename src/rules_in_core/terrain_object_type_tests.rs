@@ -303,7 +303,7 @@ fn retained_tree_strength_survives_saved_rules_and_damaged_snapshot_continuation
     let hit = |sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet| {
         let weapon = rules.weapon("105mm").unwrap();
         let warhead = rules.warhead(weapon.warhead.as_deref().unwrap()).unwrap();
-        let warhead_ref = sim.interner.intern(&warhead.id);
+        let warhead_ref = sim.interner_mut_for_test().intern(&warhead.id);
         apply_area_damage(
             sim,
             rules,

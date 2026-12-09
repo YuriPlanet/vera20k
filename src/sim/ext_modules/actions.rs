@@ -41,9 +41,9 @@
 //! | 1033 | `Log` | the module log |
 //! | 1042 | `RaiseEvent` | `Simulation::raise_module_event` for an object event, `offer_module_event` to each global trigger for a global one (`ini_names`) |
 //! | 1034 | `Convert` | `Simulation::convert_for_module`: `convert_techno_type` (Ares ConvertToType `0x10043650`); a positive `value2` converts back through it after that many frames (`held::ActionHeld`); ends the object's `Push` |
-//! | 1035 | `Push` | `start_module_push`, the forced-motion owner `motion` keeps: `value` leptons toward (negative: away from) `cell` over `value2` frames, each frame a module step at the object's locomotor Process; Units and Infantry on Drive, Ship, Walk, Mech or Hover, not warping |
+//! | 1035 | `Push` | `Simulation::start_module_push`, the forced-motion owner `motion` keeps: `value` leptons toward (negative: away from) `cell` over `value2` frames, each frame a module step at the object's locomotor Process; Units and Infantry on Drive, Ship, Walk, Mech or Hover, not warping |
 //! | 1046 | `DetachAnim` | `Simulation::detach_module_anims`: `destroy_anim_with_context` on the animations this origin's `AttachAnim` keeps on the object (`held::ActionHeld`), of AnimType `id` or every one for -1 |
-//! | 1045 | `SetFacing` | `module_set_facing`: the active locomotor's Do_Turn (ILocomotion `+0x4C`, `movement::locomotor_do_turn`) toward body facing `value` (0..255) |
+//! | 1045 | `SetFacing` | `Simulation::module_set_facing`: the active locomotor's Do_Turn (ILocomotion `+0x4C`, `movement::locomotor_do_turn`) toward body facing `value` (0..255) |
 //!
 //! Every other atomic action answers `(0, Unsupported)` and `has_kind`
 //! reports 0:
@@ -135,8 +135,6 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
-use crate::sim::ext_modules::motion::module_set_facing;
-use crate::sim::ext_modules::motion::start_module_push;
 use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
@@ -445,17 +443,17 @@ impl Run<'_, '_, '_, '_> {
         use super::triggers::ModuleEvent;
         use vera20k_wasm_ext::triggers::EVENT_MODULE;
         let id = self.params.id;
-        let Some(global) = self.sim.ext_modules.ini().event_is_global(id) else {
+        let Some(global) = self.sim.ext_modules().ini().event_is_global(id) else {
             return invalid(format!("no module event {id}"));
         };
         let subject = if global { 0 } else { self.object(target)? };
         let other = self.source()?.unwrap_or(0);
         let house = match decode(self.params.house)? {
             Target::None => None,
-            Target::House(index) if index < self.sim.houses.order().len() => Some(index as u32),
+            Target::House(index) if index < self.sim.houses().order().len() => Some(index as u32),
             other => return invalid(format!("{other:?} is not a house")),
         };
-        if !self.sim.trigger_runtime.module_listens(EVENT_MODULE) {
+        if !self.sim.trigger_runtime().module_listens(EVENT_MODULE) {
             return Ok(0);
         }
         let event = ModuleEvent {
@@ -470,7 +468,7 @@ impl Run<'_, '_, '_, '_> {
         if global {
             for handle in self
                 .sim
-                .trigger_runtime
+                .trigger_runtime()
                 .module_triggers()
                 .global(EVENT_MODULE)
             {
@@ -511,7 +509,7 @@ impl Run<'_, '_, '_, '_> {
                 Some(house) => Ok(house),
                 None => invalid("house 0 in a direct action call".into()),
             },
-            Target::House(index) => match self.sim.houses.order().get(index) {
+            Target::House(index) => match self.sim.houses().order().get(index) {
                 Some(&house) => Ok(house),
                 None => status(Status::Gone),
             },
@@ -523,7 +521,7 @@ impl Run<'_, '_, '_, '_> {
     fn cell(&self, reference: i64) -> Act<(u16, u16)> {
         match decode(reference)? {
             Target::Cell(x, y) => Ok((x, y)),
-            Target::Waypoint(number) => match self.sim.session.waypoint_cell(number) {
+            Target::Waypoint(number) => match self.sim.session().waypoint_cell(number) {
                 Some((x, y)) => Ok((x as u16, y as u16)),
                 None => status(Status::NotFound),
             },
@@ -539,7 +537,7 @@ impl Run<'_, '_, '_, '_> {
     /// A stock waypoint operand: a waypoint reference that names a waypoint.
     fn waypoint(&self, reference: i64) -> Act<i32> {
         match decode(reference)? {
-            Target::Waypoint(number) if self.sim.session.waypoint_cell(number).is_some() => {
+            Target::Waypoint(number) if self.sim.session().waypoint_cell(number).is_some() => {
                 Ok(number)
             }
             Target::Waypoint(_) => status(Status::NotFound),
@@ -552,7 +550,7 @@ impl Run<'_, '_, '_, '_> {
 
     /// The coordinate of a cell's center on the ground.
     fn cell_center(&self, (x, y): (u16, u16)) -> Act<DriveCoord> {
-        let terrain = self.sim.map.resolved_terrain.as_ref();
+        let terrain = self.sim.resolved_terrain();
         let coord = terrain.and_then(|terrain| {
             let cells = NativeCellQuery::canonical(terrain);
             let cell = cells.lookup((x as i16, y as i16));
@@ -627,7 +625,7 @@ impl Run<'_, '_, '_, '_> {
             ADD_MONEY => {
                 let owner = self.house(target)?;
                 let amount = self.value_i32("AddMoney amount")?;
-                crate::sim::credit_income::add_credits(&mut self.sim.houses, owner, amount);
+                self.sim.add_credits(owner, amount);
                 Ok(0)
             }
             KILL => {
@@ -667,7 +665,7 @@ impl Run<'_, '_, '_, '_> {
                 let Some(type_id) = rules
                     .super_weapon_order
                     .get(index)
-                    .and_then(|name| self.sim.interner.get(name))
+                    .and_then(|name| self.sim.interner().get(name))
                 else {
                     return status(Status::Refused);
                 };
@@ -704,7 +702,9 @@ impl Run<'_, '_, '_, '_> {
             SET_VAR => self.set_var(target),
             LOG => {
                 log::info!(target: "ext_module", "{}", self.ctx.text);
-                self.sim.ext_modules.keep_log(self.ctx.text.to_owned());
+                self.sim
+                    .ext_modules_mut()
+                    .keep_log(self.ctx.text.to_owned());
                 Ok(0)
             }
             SET_PROPERTY => {
@@ -778,26 +778,17 @@ impl Run<'_, '_, '_, '_> {
             PUSH => {
                 let id = self.object(target)?;
                 let cell = self.map_cell(self.params.cell)?;
-                answer(start_module_push(
-                    &mut self.sim.substrate.entities,
-                    &mut self.sim.ext_modules,
-                    id,
-                    cell,
-                    self.params.value,
-                    self.params.value2,
-                ))
+                answer(
+                    self.sim
+                        .start_module_push(id, cell, self.params.value, self.params.value2),
+                )
             }
             SET_FACING => {
                 let id = self.object(target)?;
                 let Ok(facing) = u8::try_from(self.params.value) else {
                     return invalid(format!("SetFacing facing {}", self.params.value));
                 };
-                answer(module_set_facing(
-                    &mut self.sim.substrate.entities,
-                    self.sim.session.binary_frame(),
-                    id,
-                    facing,
-                ))
+                answer(self.sim.module_set_facing(id, facing))
             }
             FIRE_WEAPON => self.fire_weapon(target),
             ATTACH_ANIM => self.attach_anim(target),
@@ -827,7 +818,7 @@ impl Run<'_, '_, '_, '_> {
                 };
                 let Some(house) = self
                     .sim
-                    .houses
+                    .houses()
                     .index_of(owner)
                     .and_then(|index| u32::try_from(index).ok())
                 else {
@@ -890,7 +881,7 @@ impl Run<'_, '_, '_, '_> {
         // A house's modifiers are keyed by its reference (`modifiers`).
         let id = match decode(target)? {
             Target::House(index) => {
-                if self.sim.houses.order().get(index).is_none() {
+                if self.sim.houses().order().get(index).is_none() {
                     return status(Status::Gone);
                 }
                 super::house_ref(index) as u64
@@ -953,18 +944,11 @@ impl Run<'_, '_, '_, '_> {
                 return invalid(format!("no weapon {}", self.params.id));
             };
             let sim = &*self.sim;
-            let slot = sim.substrate.entities.get(id).and_then(|actor| {
+            let slot = sim.entities().get(id).and_then(|actor| {
                 let obj = sim.object_type(actor.type_ref(), rules)?;
                 [0, 1].into_iter().find(|&slot| {
-                    resolve_weapon_index(
-                        rules,
-                        actor,
-                        obj,
-                        slot,
-                        &sim.substrate.entities,
-                        &sim.interner,
-                    )
-                    .is_some_and(|selected| selected.weapon_id.eq_ignore_ascii_case(&weapon.id))
+                    resolve_weapon_index(rules, actor, obj, slot, sim.entities(), sim.interner())
+                        .is_some_and(|selected| selected.weapon_id.eq_ignore_ascii_case(&weapon.id))
                 })
             });
             match slot {
@@ -1214,12 +1198,12 @@ impl Run<'_, '_, '_, '_> {
     /// SetVar: the variable's declared scope picks the holder (appendix 5.3).
     fn set_var(&mut self, target: i64) -> Act<i64> {
         let var = self.params.id;
-        let scope = match self.sim.ext_modules.vars().scope(var) {
+        let scope = match self.sim.ext_modules().vars().scope(var) {
             // Red Alert 2 variables are global.
             None | Some(VarScope::Global) => 0,
             Some(VarScope::House) => {
                 let house = self.house(target)?;
-                match self.sim.houses.index_of(house) {
+                match self.sim.houses().index_of(house) {
                     Some(index) => super::house_ref(index),
                     None => return status(Status::Gone),
                 }
@@ -1247,7 +1231,7 @@ impl Run<'_, '_, '_, '_> {
         let Some(c4) = rules.warhead(&rules.bridge_warheads.c4_name) else {
             return status(Status::Refused);
         };
-        let warhead = self.sim.interner.intern(&c4.id);
+        let warhead = self.sim.intern(&c4.id);
         self.receive_damage(id, health, warhead, true)
     }
 
@@ -1274,7 +1258,7 @@ impl Run<'_, '_, '_, '_> {
         if !alive {
             return status(Status::Refused);
         }
-        let warhead = self.sim.interner.intern(&warhead.id);
+        let warhead = self.sim.intern(&warhead.id);
         self.receive_damage(id, damage, warhead, false)
     }
 
@@ -1436,7 +1420,7 @@ impl Run<'_, '_, '_, '_> {
                     Operands::Trigger => (StockReferenceKind::Trigger, StockReference::Trigger),
                     _ => (StockReferenceKind::Tag, StockReference::Tag),
                 };
-                match stock_definition(&self.sim.trigger_runtime, kind, self.ctx.text) {
+                match stock_definition(self.sim.trigger_runtime(), kind, self.ctx.text) {
                     Some(index) => call.reference = Some(wrap(index)),
                     None => return status(Status::NotFound),
                 }
@@ -1445,7 +1429,7 @@ impl Run<'_, '_, '_, '_> {
                 // 105 TalkBubble: −1 names no team, which clears the bubble.
                 if !(kind == 105 && params.id == -1) {
                     let team = usize::try_from(params.id).ok().filter(|&id| {
-                        stock_team_type_name(&self.sim.trigger_runtime, id).is_some()
+                        stock_team_type_name(self.sim.trigger_runtime(), id).is_some()
                     });
                     let Some(team) = team else {
                         return invalid(format!("no TeamType {}", params.id));

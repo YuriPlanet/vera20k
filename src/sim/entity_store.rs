@@ -1261,7 +1261,6 @@ impl EntityStore {
 
     /// Direct-slot owner read without hashing `stable_id`.
     #[inline]
-    #[doc(hidden)]
     pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.owners[slot.index()]
@@ -1269,7 +1268,6 @@ impl EntityStore {
 
     /// Direct-slot category read without hashing `stable_id`.
     #[inline]
-    #[doc(hidden)]
     pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.categories[slot.index()]
@@ -1772,7 +1770,6 @@ impl EntityStore {
     /// if the slot currently holds a live entity. Avoids `slot_of(id)` hash
     /// lookups during full-store scans such as `mark_resting_after_pass`.
     #[inline]
-    #[doc(hidden)]
     pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
         let generation = (*self.cols.generations.get(index)?)?;
         let id = self.cols.ids[index];
@@ -1795,7 +1792,6 @@ impl EntityStore {
 
     /// Reuse-checked immutable lookup by generational [`EntitySlot`] alone.
     #[inline]
-    #[doc(hidden)]
     pub(crate) fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
         self.slot_matches(slot)
             .then(|| self.cols.entities[slot.index()].as_deref())

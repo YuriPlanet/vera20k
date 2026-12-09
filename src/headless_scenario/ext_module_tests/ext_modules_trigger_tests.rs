@@ -118,7 +118,7 @@ fn bound_scene_with(def: &[u8], sections: &str) -> Option<(HeadlessScenario, u64
 }
 
 pub(super) fn memory(scene: &HeadlessScenario) -> Vec<u8> {
-    scene.sim().ext_modules.slot_memory_for_test(0).to_vec()
+    scene.sim().ext_modules().slot_memory_for_test(0).to_vec()
 }
 
 pub(super) fn received(scene: &HeadlessScenario) -> i32 {
@@ -129,7 +129,7 @@ pub(super) fn received(scene: &HeadlessScenario) -> i32 {
 pub(super) fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
     let runtime = &mut scene.runtime;
     let rules = &runtime.resources.rules;
-    let warhead = runtime.simulation.interner.intern("SA");
+    let warhead = runtime.simulation.interner_mut_for_test().intern("SA");
     let event = EntityDamageEvent::direct_receiver(
         victim,
         damage,
@@ -157,7 +157,7 @@ fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
         return;
     };
     let handle = i64::from_le_bytes(memory(&scene)[64..72].try_into().expect("8 bytes"));
-    let frame = scene.sim().session.binary_frame();
+    let frame = scene.sim().session().binary_frame();
     let health = scene
         .sim()
         .entities()
@@ -167,7 +167,7 @@ fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
         .current();
     hit(&mut scene, victim, 10);
     // SetVar ran at the hit; the module action waits for the module phase.
-    assert!(scene.sim().trigger_runtime.local_variable_is_set(LOCAL));
+    assert!(scene.sim().trigger_runtime().local_variable_is_set(LOCAL));
     assert_eq!(received(&scene), 0);
     let sim = scene.sim();
     let entity = sim.entities().get(victim).expect("victim lives");
@@ -175,7 +175,7 @@ fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
     let z =
         crate::sim::movement::ground_pose::object_world_z_leptons(entity, sim.resolved_terrain());
-    let owner = sim.houses.index_of(entity.owner()).expect("owner house");
+    let owner = sim.houses().index_of(entity.owner()).expect("owner house");
     let expected = EventRecord {
         key: KEY,
         trigger: handle,
@@ -224,7 +224,11 @@ fn on_frame_has_a_whole_budget_after_events_spend_from_it() {
     // The configured cap can pay for on_frame by itself, and what the
     // damage callback spent does not shorten it.
     let on_frame_cost = scene.sim().ext_modules().last_frame_ops()[0];
-    scene.runtime.simulation.ext_modules.set_slot_frame_budget_for_test(0, on_frame_cost + 1);
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .set_slot_frame_budget_for_test(0, on_frame_cost + 1);
     hit(&mut scene, victim, 10);
     scene.tick();
 
@@ -245,9 +249,17 @@ fn a_spent_frame_budget_still_delivers_one_batch() {
     };
     hit(&mut scene, victim, 10);
     // ProductionAllowed spent the frame's budget before the module phase.
-    let frame = scene.sim().session.binary_frame();
-    let budget = scene.runtime.simulation.ext_modules.slot_frame_budget_for_test(0);
-    scene.runtime.simulation.ext_modules.charge_slot_frame_ops_for_test(0, frame, budget);
+    let frame = scene.sim().session().binary_frame();
+    let budget = scene
+        .runtime
+        .simulation
+        .ext_modules()
+        .slot_frame_budget_for_test(0);
+    scene
+        .runtime
+        .simulation
+        .ext_modules_mut()
+        .charge_slot_frame_ops_for_test(0, frame, budget);
     scene.tick();
     assert_eq!(received(&scene), 1);
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
@@ -261,7 +273,7 @@ fn a_queued_record_is_hashed_and_survives_a_save() {
     };
     let triggers_hash = |scene: &HeadlessScenario| {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        scene.sim().trigger_runtime.hash_state(&mut hasher);
+        scene.sim().trigger_runtime().hash_state(&mut hasher);
         hasher.finish()
     };
     let before = triggers_hash(&live);
@@ -346,11 +358,7 @@ fn an_overfilled_event_queue_stops_its_module_without_growing() {
         return;
     };
     let handle = i64::from_le_bytes(memory(&scene)[64..72].try_into().expect("8 bytes"));
-    let queue = scene
-        .runtime
-        .simulation
-        .trigger_runtime
-        .module_triggers_mut();
+    let queue = scene.runtime.simulation.module_triggers_mut();
     let record = EventRecord {
         key: KEY,
         trigger: handle,
@@ -397,7 +405,7 @@ fn a_rust_built_trigger_module_receives_its_records() {
     scene.tick();
     let status = scene.sim().ext_modules().status();
     assert_eq!(status[0].1, None, "the module is still running");
-    assert!(scene.sim().trigger_runtime.local_variable_is_set(7));
+    assert!(scene.sim().trigger_runtime().local_variable_is_set(7));
     let log = scene.runtime.simulation.ext_modules_mut().take_log();
     assert!(
         log.iter().any(|l| l == "panic-triggers: hit for 10"),

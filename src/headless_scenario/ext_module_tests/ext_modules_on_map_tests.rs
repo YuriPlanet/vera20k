@@ -42,8 +42,8 @@ fn on_map_leaves_out_a_passenger() {
             None,
             &mut FrameEffects::default()
         ));
-        let americans = sim.interner.get("Americans").expect("Americans");
-        let index = sim.houses.index_of(americans).expect("index");
+        let americans = sim.interner().get("Americans").expect("Americans");
+        let index = sim.houses().index_of(americans).expect("index");
         (transport, rider, house_ref(index))
     };
     let on_map = prop("OnMap");
