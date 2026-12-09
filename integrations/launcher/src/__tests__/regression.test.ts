@@ -2267,16 +2267,17 @@ describe('Frontend regression suite', () => {
     const updatedSeat = app.state.skirmish.seats.find((s) => s.id === seatId)!;
     expect(updatedSeat.start).toBe(2);
 
-    // Action menus (Setup) hide the empty disabled placeholder title and close cleanly on Escape
+    // Action menus (Quick Team Setup) hide the empty disabled placeholder title and close cleanly on Escape
     const setupSel = document.getElementById('sk-team-menu') as HTMLSelectElement;
     expect(setupSel).not.toBeNull();
+    expect(setupSel.options[0].textContent).toBe('Quick Team Setup');
     setupSel.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
     expect(menu.classList.contains('hidden')).toBe(false);
     const setupTexts = Array.from(menu.querySelectorAll<HTMLButtonElement>('[data-select-opt-idx]')).map(
       (b) => b.textContent?.trim() || ''
     );
     expect(setupTexts.length).toBeGreaterThan(0);
-    expect(setupTexts).not.toContain('Setup');
+    expect(setupTexts).not.toContain('Quick Team Setup');
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(menu.classList.contains('hidden')).toBe(true);

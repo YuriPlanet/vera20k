@@ -77,7 +77,7 @@ function collectEntries(select: HTMLSelectElement): { entries: SelectEntry[]; ha
   let hasSelectableSelected = false;
 
   const pushOption = (opt: HTMLOptionElement) => {
-    // Hide empty-value disabled title placeholders (e.g. "Setup" / "Seats" action menus)
+    // Hide empty-value disabled title placeholders (e.g. the Quick Team Setup / Bulk Seat Actions names)
     if (opt.disabled && opt.value === '') return;
     if (opt.selected && !opt.disabled) hasSelectableSelected = true;
     entries.push({
