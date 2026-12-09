@@ -264,9 +264,11 @@ impl Simulation {
         self.houses.get_mut(&owner)?.vera_commander_mut()
     }
 
-    /// One draw of the scenario random stream (`ScenarioClass::Random`),
-    /// which the AI's choices share with the triggers.
-    pub fn scenario_random(&mut self) -> u32 {
+    /// The VERA commander's dice for one think: one draw of the scenario
+    /// random stream (`ScenarioClass::Random`), which the AI's choices share
+    /// with the triggers. The commander is the only other crate that draws
+    /// from it.
+    pub fn draw_commander_dice_seed(&mut self) -> u32 {
         self.scenario_rng.next_u32()
     }
 

@@ -3199,12 +3199,7 @@ pub(crate) fn step_owned_supers_walk(
     if let Some(selection) = walk.paid_before
         && super_weapons.paid_selection(walk.owner) != Some(selection)
     {
-        Simulation::release_super_anim(
-            substrate,
-            super_weapons,
-            walk.owner,
-            selection.source,
-        );
+        Simulation::release_super_anim(substrate, super_weapons, walk.owner, selection.source);
         sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
             owner: walk.owner,
             sw_type: selection.destination,

@@ -4381,66 +4381,52 @@ fn test_gated_files_excludes_architecture_guards_crate_and_path_modules() {
 
 /// The crates above `vera20k-sim` reach the world through its owner API
 /// (getters, operations, and `*_for_test` hooks behind `test-support`), never
-/// through its fields. So no field of `Simulation` is `pub`, and no simulation
-/// crate opens a field as `#[doc(hidden)] pub` for another crate to reach in.
+/// through its fields. So no field of `Simulation`, `ObjectSubstrate` or
+/// `WorldMap` is `pub`, and no simulation crate opens a field as
+/// `#[doc(hidden)] pub` for another crate to reach in, however the attribute
+/// is written (`doc(hidden, ..)`, inside `cfg_attr`, on the field's line or
+/// across lines).
 #[test]
 fn simulation_fields_stay_behind_the_owner_api() {
     let files = source_files(&src_root());
-    let world_mod = files
-        .iter()
-        .find(|f| f.rel == "sim/world/mod.rs")
-        .expect("sim/world/mod.rs exists");
     let mut violations = Vec::new();
-    let mut fields = 0;
-    let mut in_simulation = false;
-    for (idx, line) in world_mod.blanked.lines().enumerate() {
-        if line.trim() == "pub struct Simulation {" {
-            in_simulation = true;
-            continue;
-        }
-        if !in_simulation {
-            continue;
-        }
-        if line.starts_with('}') {
-            break;
-        }
-        // A field sits one indent in: `    name: Type,` with its visibility.
-        let Some(field) = line.strip_prefix("    ") else {
-            continue;
-        };
-        if field.starts_with(' ') || field.starts_with('#') || !field.contains(':') {
-            continue;
-        }
-        fields += 1;
-        if field.starts_with("pub ") {
-            violations.push(format!("sim/world/mod.rs:{}: {}", idx + 1, field.trim()));
+    for (rel, owner) in [
+        ("sim/world/mod.rs", "Simulation"),
+        ("sim/world/substrate.rs", "ObjectSubstrate"),
+        ("sim/world/world_map.rs", "WorldMap"),
+    ] {
+        let file = files
+            .iter()
+            .find(|f| f.rel == rel)
+            .unwrap_or_else(|| panic!("{rel} exists"));
+        let fields: Vec<_> = attributed_struct_fields(&file.blanked)
+            .into_iter()
+            .filter(|field| field.owner == owner)
+            .collect();
+        assert!(
+            fields.len() > 5,
+            "failed to parse {owner}'s fields ({})",
+            fields.len()
+        );
+        for field in fields {
+            if field.decl.starts_with("pub ") {
+                violations.push(format!("{rel}:{}: {owner}.{}", field.line, field.decl));
+            }
         }
     }
-    assert!(fields > 50, "failed to parse Simulation's fields ({fields})");
-
     for file in files.iter().filter(|f| f.rel.starts_with("sim/")) {
-        let mut hidden_at = None;
-        for (idx, line) in file.blanked.lines().enumerate() {
-            let trimmed = line.trim();
-            if trimmed == "#[doc(hidden)]" {
-                hidden_at = Some(idx);
-                continue;
-            }
-            if hidden_at.is_none() || trimmed.is_empty() || trimmed.starts_with("#[") {
-                continue;
-            }
-            let opened_field = trimmed.strip_prefix("pub ").is_some_and(|rest| {
-                rest.split_once(':').is_some_and(|(name, _)| {
-                    !name.is_empty()
-                        && name
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                })
+        for field in attributed_struct_fields(&file.blanked) {
+            let hidden = field.attrs.iter().any(|attr| {
+                attr.split_whitespace()
+                    .collect::<String>()
+                    .contains("doc(hidden")
             });
-            if opened_field {
-                violations.push(format!("{}:{}: {}", file.rel, idx + 1, trimmed));
+            if hidden && field.decl.starts_with("pub ") {
+                violations.push(format!(
+                    "{}:{}: {}.{}",
+                    file.rel, field.line, field.owner, field.decl
+                ));
             }
-            hidden_at = None;
         }
     }
     assert!(
@@ -4448,6 +4434,146 @@ fn simulation_fields_stay_behind_the_owner_api() {
         "a simulation field is opened to other crates; give them a getter, an owner \
          operation or a test-support `*_for_test` hook instead:\n{}",
         violations.join("\n")
+    );
+}
+
+/// A named field of a `struct Name { .. }`: its struct, the line its
+/// declaration starts on, its attributes and the declaration itself
+/// (`pub(crate) name: Type`, whitespace collapsed).
+struct AttributedField {
+    owner: String,
+    line: usize,
+    attrs: Vec<String>,
+    decl: String,
+}
+
+/// Every named field of every braced struct in comment- and literal-blanked
+/// source, split at the body's top-level commas, so attributes on the field's
+/// line, across lines or around commas are all read as attributes.
+fn attributed_struct_fields(text: &str) -> Vec<AttributedField> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut search = 0;
+    while let Some(found) = text[search..].find("struct ") {
+        let at = search + found;
+        search = at + "struct ".len();
+        if at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_') {
+            continue;
+        }
+        let rest = &text[search..];
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+        // The body opens at the first `{` ahead of any `;` or `(`: tuple and
+        // unit structs have no named fields.
+        let after = &rest[name.len()..];
+        let Some(open_at) = after.find(['{', ';', '(']) else {
+            continue;
+        };
+        if after.as_bytes()[open_at] != b'{' {
+            continue;
+        }
+        let open = search + name.len() + open_at;
+        let mut depth = 0i32;
+        let mut entry_start = open + 1;
+        let mut entries = Vec::new();
+        let mut i = open;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' | b'(' | b'[' | b'<' => depth += 1,
+                b'>' if i > 0 && bytes[i - 1] == b'-' => {}
+                b'}' | b')' | b']' | b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if bytes[i] == b'}' {
+                            entries.push((entry_start, i));
+                        }
+                        break;
+                    }
+                }
+                b',' if depth == 1 => {
+                    entries.push((entry_start, i));
+                    entry_start = i + 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        for (from, to) in entries {
+            let mut entry = &text[from..to];
+            let mut offset = from;
+            let mut attrs = Vec::new();
+            loop {
+                let trimmed = entry.trim_start();
+                offset += entry.len() - trimmed.len();
+                entry = trimmed;
+                if !entry.starts_with("#[") {
+                    break;
+                }
+                let mut level = 0i32;
+                let mut close = None;
+                for (k, b) in entry.bytes().enumerate() {
+                    match b {
+                        b'[' => level += 1,
+                        b']' => {
+                            level -= 1;
+                            if level == 0 {
+                                close = Some(k);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(close) = close else {
+                    break;
+                };
+                attrs.push(entry[..=close].to_owned());
+                offset += close + 1;
+                entry = &entry[close + 1..];
+            }
+            let decl = entry.split_whitespace().collect::<Vec<_>>().join(" ");
+            if decl.is_empty() || !decl.contains(':') {
+                continue;
+            }
+            out.push(AttributedField {
+                owner: name.clone(),
+                line: text[..offset].matches('\n').count() + 1,
+                attrs,
+                decl,
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn attributed_struct_fields_reads_every_attribute_layout() {
+    let text = "pub struct Owner<'a> {\n    #[doc(hidden)] pub one: u8,\n    #[serde(\n        default\n    )]\n    #[cfg_attr(test, doc(hidden))]\n    pub two: BTreeMap<u8, Vec<u8>>,\n    #[doc(hidden, inline)]\n    pub(crate) three: fn(u8) -> u8,\n    four: &'a str,\n}\nstruct Tuple(u8);\n";
+    let fields = attributed_struct_fields(text);
+    let summary: Vec<_> = fields
+        .iter()
+        .map(|field| {
+            (
+                field.owner.as_str(),
+                field.line,
+                field.attrs.len(),
+                field.decl.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("Owner", 2, 1, "pub one: u8"),
+            ("Owner", 7, 2, "pub two: BTreeMap<u8, Vec<u8>>"),
+            ("Owner", 9, 1, "pub(crate) three: fn(u8) -> u8"),
+            ("Owner", 10, 0, "four: &'a str"),
+        ]
     );
 }
 

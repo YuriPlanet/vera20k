@@ -226,7 +226,7 @@ pub fn run_vera_commanders(
         };
         let mut state = std::mem::take(saved);
         // One draw of the match's RNG for the think's choices.
-        let dice = Dice::new(sim.scenario_random());
+        let dice = Dice::new(sim.draw_commander_dice_seed());
         let groups = think(
             sim,
             rules,
@@ -560,7 +560,9 @@ fn think(
     let yard_count = view
         .own
         .iter()
-        .filter(|object| object.kind.building() && is_type(object.type_id, |ty| ty.construction_yard))
+        .filter(|object| {
+            object.kind.building() && is_type(object.type_id, |ty| ty.construction_yard)
+        })
         .count();
     let has_yard = yard_count > 0;
     let has_mcv = view
@@ -812,14 +814,12 @@ fn think(
         }
     };
     let refinery = || {
-        let target = if tuning.smart_macro
-            && factories.war_factories == 0
-            && !war_factory_in_production
-        {
-            1
-        } else {
-            refinery_target
-        };
+        let target =
+            if tuning.smart_macro && factories.war_factories == 0 && !war_factory_in_production {
+                1
+            } else {
+                refinery_target
+            };
         if refineries < target && !mobile_refinery_in_production {
             wanted_from(sim, rules, &view, &rules.build_refinery_types)
         } else {
@@ -832,8 +832,8 @@ fn think(
         && econ_ready
         && own_army_value >= 8000
         && (money >= 2500 || (frame >= 15000 && money >= 1500));
-    let wants_offensive_sw = wants_tactical_buildings
-        && (money >= 4000 || (frame >= 18_000 && money >= 2000));
+    let wants_offensive_sw =
+        wants_tactical_buildings && (money >= 4000 || (frame >= 18_000 && money >= 2000));
     let tech = || {
         if wants_radar {
             wanted_building(
@@ -1186,10 +1186,9 @@ fn wanted_building(
     }
     if smart_macro && lab {
         for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
-            let Some(building) = rules.object_in_category(
-                crate::rules::object_type::ObjectCategory::Building,
-                id,
-            ) else {
+            let Some(building) =
+                rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
+            else {
                 continue;
             };
             if !(building.ore_purifier || building.factory_plant) {
@@ -1220,10 +1219,9 @@ fn wanted_building(
     if tactical_buildings {
         if super_weapons {
             for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
-                let Some(building) = rules.object_in_category(
-                    crate::rules::object_type::ObjectCategory::Building,
-                    id,
-                ) else {
+                let Some(building) = rules
+                    .object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
+                else {
                     continue;
                 };
                 if !is_tactical_superweapon_building(rules, building) {
@@ -1238,11 +1236,10 @@ fn wanted_building(
                     continue;
                 }
                 let index = building.base_plan_type_index;
-                let failed = house
-                    .base_plan()
-                    .nodes()
-                    .iter()
-                    .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES);
+                let failed =
+                    house.base_plan().nodes().iter().any(|node| {
+                        node.type_or_control == index && node.retry_count >= FAILED_SITES
+                    });
                 if failed || (building.naval && !house.ai_production().naval_allowed()) {
                     continue;
                 }
@@ -1253,10 +1250,9 @@ fn wanted_building(
         }
         if super_weapons && offensive_superweapons {
             for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
-                let Some(building) = rules.object_in_category(
-                    crate::rules::object_type::ObjectCategory::Building,
-                    id,
-                ) else {
+                let Some(building) = rules
+                    .object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
+                else {
                     continue;
                 };
                 if !is_offensive_superweapon_building(rules, building) {
@@ -1271,11 +1267,10 @@ fn wanted_building(
                     continue;
                 }
                 let index = building.base_plan_type_index;
-                let failed = house
-                    .base_plan()
-                    .nodes()
-                    .iter()
-                    .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES);
+                let failed =
+                    house.base_plan().nodes().iter().any(|node| {
+                        node.type_or_control == index && node.retry_count >= FAILED_SITES
+                    });
                 if failed || (building.naval && !house.ai_production().naval_allowed()) {
                     continue;
                 }
@@ -1286,10 +1281,9 @@ fn wanted_building(
         }
         if airfields == 0 {
             for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
-                let Some(building) = rules.object_in_category(
-                    crate::rules::object_type::ObjectCategory::Building,
-                    id,
-                ) else {
+                let Some(building) = rules
+                    .object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
+                else {
                     continue;
                 };
                 if building.factory_type()
@@ -1298,11 +1292,10 @@ fn wanted_building(
                     continue;
                 }
                 let index = building.base_plan_type_index;
-                let failed = house
-                    .base_plan()
-                    .nodes()
-                    .iter()
-                    .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES);
+                let failed =
+                    house.base_plan().nodes().iter().any(|node| {
+                        node.type_or_control == index && node.retry_count >= FAILED_SITES
+                    });
                 if failed || (building.naval && !house.ai_production().naval_allowed()) {
                     continue;
                 }
