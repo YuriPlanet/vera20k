@@ -369,7 +369,7 @@ fn label_items(
         SkirmishAiRowType::Hard,
     ]
     .into_iter()
-    .chain(crate::ui::skirmish_shell::bot_row_types(shell))
+    .chain(shell.bots.row_types())
     .map(SkirmishComboItem::AiType);
     let starts = std::iter::once(LaunchStartPosition::Auto)
         .chain((0..SKIRMISH_MAX_SLOT_COUNT as u8).map(LaunchStartPosition::Position))
@@ -393,7 +393,7 @@ fn label_items(
 
 /// A bot row's word (RFC 0001 6j): its file name without `.wasm`.
 fn bot_label(shell: &crate::ui::skirmish_shell::SkirmishShellState, n: u8) -> String {
-    let name = shell.bots.get(usize::from(n)).map_or("", |bot| {
+    let name = shell.bots.get(n).map_or("", |bot| {
         let stem = bot.file.len().saturating_sub(".wasm".len());
         bot.file.get(..stem).unwrap_or(&bot.file)
     });

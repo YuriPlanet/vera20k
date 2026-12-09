@@ -16,9 +16,9 @@ mod trackbars;
 
 pub use combos::{apply_combo_selection, combo_open};
 pub use combos::{
-    available_color_choices, available_start_choices, bot_row_types,
-    combo_dropdown_max_visible_rows, combo_enabled, combo_items, combo_rect, country_choices,
-    selected_combo_item, selected_combo_item_index, team_choices, team_items,
+    available_color_choices, available_start_choices, combo_dropdown_max_visible_rows,
+    combo_enabled, combo_items, combo_rect, country_choices, selected_combo_item,
+    selected_combo_item_index, team_choices, team_items,
 };
 pub use hit_test::status_help_key_for_hover_with_catalog;
 pub use hit_test::{
@@ -37,6 +37,7 @@ pub use choose_map::{
     favorite_key,
 };
 pub use player_name::CountryMenuCatalog;
+pub use player_name::BotChoices;
 pub use player_name::{
     PLAYER_NAME_DEFAULT, PLAYER_NAME_EDIT_LIMIT_BYTES, SkirmishShellDialog, SkirmishShellState,
     accept_selected_map, fit_rows_to_selected_map, initialize_rows_for_selected_map,

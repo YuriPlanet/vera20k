@@ -66,12 +66,6 @@ fn listed_color_index(
     }
 }
 
-/// A row type for each bot of the Bots folder, as many as a row type can
-/// name.
-pub fn bot_row_types(state: &SkirmishShellState) -> impl Iterator<Item = SkirmishAiRowType> + '_ {
-    (0..state.bots.len().min(usize::from(u8::MAX) + 1)).map(|n| SkirmishAiRowType::Bot(n as u8))
-}
-
 pub fn combo_items(
     state: &SkirmishShellState,
     maps: &[MapMenuEntry],
@@ -86,7 +80,7 @@ pub fn combo_items(
             SkirmishAiRowType::Hard,
         ]
         .into_iter()
-        .chain(bot_row_types(state))
+        .chain(state.bots.row_types())
         .map(SkirmishComboItem::AiType)
         .collect(),
         // VERA: the player's own list ends with Observer where the mode

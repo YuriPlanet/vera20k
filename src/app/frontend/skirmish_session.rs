@@ -1203,7 +1203,7 @@ impl MultiplayerShellRuntime {
         modes: &[SkirmishGameMode],
     ) {
         // VERA: the bots each computer row may pick (RFC 0001 6j).
-        state.bots = crate::bot_files::list();
+        state.bots = crate::ui::skirmish_shell::BotChoices::read();
         // SkirmishDialog__OnSetup reads Session+0x18C (`[0xA8B3C4]`,
         // 0x006AEAC5), the `[Skirmish] GameMode` 0x00697F10 stores there
         // (called at 0x00698451), not `[MultiPlayer] GameMode` (Session+4).

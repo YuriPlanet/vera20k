@@ -32,6 +32,7 @@ pub use layout::{
 };
 pub use state::CountryMenuCatalog;
 pub use state::status_help_key_for_hover_with_catalog;
+pub use state::BotChoices;
 pub use state::{
     ADVANCED_RANGE, AcceptOutcome, CUSTOM_PRESET_SLOTS, ChooseMapContext, ChooseMapHoverTarget,
     ChooseMapModalState, ChooseMapPrompt, ChooseMapPromptAnswer, ChooseMapPromptButton,
@@ -46,8 +47,8 @@ pub use state::{
     SkirmishModeSelection, SkirmishSavedSetup, SkirmishSetupComputer, SkirmishSetupSeat,
     SkirmishShellAction, SkirmishShellDialog, SkirmishShellOpponent, SkirmishShellState,
     SkirmishTrackbarBounds, accept_selected_map, ai_rows_beyond_limit_occupied,
-    available_color_choices, available_start_choices, bot_row_types,
-    combo_dropdown_max_visible_rows, combo_enabled, combo_items, combo_rect, country_choices, extras_page_count, favorite_key,
+    available_color_choices, available_start_choices, combo_dropdown_max_visible_rows,
+    combo_enabled, combo_items, combo_rect, country_choices, extras_page_count, favorite_key,
     initialize_rows_for_selected_map, launch_session, opponent_scroll_geometry,
     opponent_scroll_rows, pack_launch_session_without_start_validation, player_name_from_profile,
     player_row_visible, repair_teams_for_selected_mode,

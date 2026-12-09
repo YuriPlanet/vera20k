@@ -196,7 +196,7 @@ pub fn pack_launch_session_without_start_validation(
         let slot = idx + 1;
         // VERA: a bot row's module (RFC 0001 6j), as the page listed it.
         if let SkirmishAiRowType::Bot(n) = opponent.row_type {
-            let bot = state.bots.get(usize::from(n)).ok_or_else(|| {
+            let bot = state.bots.get(n).ok_or_else(|| {
                 LaunchValidationError::InvalidBotSeat(format!("row {slot}: no such bot"))
             })?;
             bots.push(crate::skirmish_launch::BotSeat {
