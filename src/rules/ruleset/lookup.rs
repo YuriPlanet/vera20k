@@ -157,6 +157,9 @@ impl RuleSet {
         if self.ares {
             self.super_weapon_target_policy(id)
                 .is_some_and(|policy| policy.use_ai_targeting())
+        } else if self.phobos {
+            self.super_weapon(id)
+                .is_some_and(|sw| sw.phobos_use_ai_targeting())
         } else {
             false
         }

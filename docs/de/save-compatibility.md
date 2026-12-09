@@ -24,6 +24,8 @@ Das Layout `0x84A0D500` speichert den Phobos-Zustand für AutoDeath und Passenge
 
 Das Layout `0xE22F31C7` speichert die Phobos-Vorgabe für Häuser und die Zugparameter der Teams: die `OnlyTargetHouseEnemy`-Überschreibung jedes Hauses (deaktiviert, fest aus oder an, oder ihr gespeicherter Zufallswert) und die `CloseEnough`-Distanz sowie den `MoveMissionEndStatus` jedes Teamskripts (0 Anführer, 1 ein beliebiges Mitglied, 2 alle Mitglieder). Eine Speicherung mit `0x84A0D500` wird mit deaktivierter Überschreibung und nicht gesetzter Distanz konvertiert, sodass diese Spiele die Hausvorgabe weiterhin aus dem teamweiten `OnlyTargetHouseEnemy=` und die Distanz aus `[General] CloseEnough=` bestimmen und die Ankunftsprüfung nur für den Anführer behalten. Ihre vorhandenen Objekte, Häuser und Teamskripte behalten ihren gespeicherten Zustand.
 
+Das Layout `0xB868EF26` kombiniert die Phobos-AttachEffect-Liste mit dem Writer für Extra Upgrade Crates. Das Layout `0xE0D664DC` fügt das Eingeklappt-Flag der Phobos-Superwaffen-Seitenleiste hinzu (`SavedSidebarOrder::sw_sidebar_expanded`). Eine Speicherung mit `0xB868EF26` oder einem älteren Layout, das eine Seitenleisten-Reihenfolge speicherte, wird mit ausgeklappter Spalte konvertiert; der Konverter fügt das fehlende Flag ein, statt einen eingeklappten Zustand zu raten. Eine Speicherung ohne gespeicherte Seitenleisten-Reihenfolge beginnt ebenfalls mit einer ausgeklappten Spalte.
+
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 
 ```sh

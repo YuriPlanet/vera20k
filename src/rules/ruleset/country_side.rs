@@ -626,7 +626,6 @@ impl RuleSet {
 
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` for a native side index.
     /// Missing sides have no artwork, which is valid.
-    #[cfg(feature = "phobos")]
     pub fn side_sw_sidebar_art(
         &self,
         index: i32,

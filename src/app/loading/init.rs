@@ -1013,13 +1013,11 @@ pub struct PresentationLoadAssets {
     /// The mod's `veraui.ini`, parsed; the match lays the player's own over
     /// it (`presentation::player_layout`).
     pub match_layout_ini: Option<crate::rules::ini_parser::IniFile>,
-    #[cfg(feature = "phobos")]
     pub sw_sidebar_ui: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi,
     /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground`, read from the
     /// same file as the superweapon sidebar settings.
     #[cfg(feature = "phobos")]
     pub center_pause_menu_background: bool,
-    #[cfg(feature = "phobos")]
     pub sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
     /// This match's Ares `GraphicalText.Image/Palette` overlay art. `None`
     /// keeps the process InitGame art.

@@ -58,6 +58,50 @@ fn nuke_view(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> SuperWeapo
 }
 
 #[test]
+fn phobos_without_ares_reads_its_own_money_and_ai_targeting_copies() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [SuperWeaponTypes]\n0=SUPER\n\
+         [SUPER]\nType=LightningStorm\nRechargeTime=1\n\
+         Money.Amount=-500\nSW.UseAITargeting=yes\nSidebarPCX=SUPERICON.PCX\n",
+    ))
+    .unwrap();
+    assert!(!rules.ares(), "the fixture leaves Ares off");
+    assert!(rules.phobos(), "the Phobos keys open its switch");
+    assert_eq!(
+        rules.super_weapon("SUPER").unwrap().sidebar_pcx(),
+        Some("supericon.pcx"),
+        "Phobos's own SidebarPCX survives without Ares"
+    );
+
+    let mut sim = Simulation::with_seed(0);
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, None, true, 0, 10));
+    let id = sim.interner.intern("SUPER");
+    let mut instance = SuperWeaponInstance::new(id, owner, 0);
+    instance.set_is_active_for_test(true);
+    instance.set_is_ready_for_test(true);
+    sim.super_weapons
+        .map_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(id, instance);
+
+    let view = superweapon_views_for_owner(&sim, &rules, &owner)
+        .pop()
+        .expect("one active SUPER view");
+    assert!(
+        !view.can_afford,
+        "Phobos's Money.Amount refuses a zero-credit owner without Ares"
+    );
+    assert!(
+        view.use_ai_targeting,
+        "Phobos's SW.UseAITargeting survives without Ares"
+    );
+}
+
+#[test]
 fn charged_super_held_by_low_power_stays_charged_but_cannot_fire() {
     let (mut sim, rules, owner, type_id, _) = nuke_scene();
 

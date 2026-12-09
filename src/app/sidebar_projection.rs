@@ -77,7 +77,6 @@ pub(crate) struct SidebarModel {
     /// Phobos `ScenarioExt::SWSidebar_Enable` off: the superweapon column is
     /// collapsed (it starts expanded). Saved and restored with the strips,
     /// in the local presentation envelope rather than the simulation hash.
-    #[cfg(feature = "phobos")]
     sw_sidebar_collapsed: bool,
 }
 
@@ -279,7 +278,6 @@ pub(crate) struct PreparedSidebarOrder {
     factory_links: HashMap<InternedId, CameoFactoryLink>,
     prediction_categories: HashSet<ProductionCategory>,
     active_tab: SidebarTab,
-    #[cfg(feature = "phobos")]
     pub(crate) sw_sidebar_expanded: bool,
 }
 
@@ -576,33 +574,27 @@ impl SidebarModel {
                     })
                     .collect()
             });
-            #[cfg_attr(not(feature = "phobos"), allow(unused_mut))]
-            let mut order = crate::sim::snapshot::SavedSidebarOrder::new(*owner, identities)
+            crate::sim::snapshot::SavedSidebarOrder::new(*owner, identities)
                 .with_flash(deadlines, redraw_until)
                 .with_requests(strips.saved_requests())
                 .with_factory_links(factory_links)
-                .with_prediction_categories(prediction_categories);
-            #[cfg(feature = "phobos")]
-            order.set_sw_sidebar_expanded(self.sw_sidebar_expanded());
-            order
+                .with_prediction_categories(prediction_categories)
+                .with_sw_sidebar_expanded(self.sw_sidebar_expanded())
         })
     }
 
     /// Whether Phobos' superweapon column is expanded
     /// (`ScenarioExt::SWSidebar_Enable`).
-    #[cfg(feature = "phobos")]
     pub(crate) fn sw_sidebar_expanded(&self) -> bool {
         !self.sw_sidebar_collapsed
     }
 
     /// `ToggleSWButtonClass::SwitchSidebar`: collapse or expand the column.
-    #[cfg(feature = "phobos")]
     pub(crate) fn toggle_sw_sidebar(&mut self) {
         self.sw_sidebar_collapsed = !self.sw_sidebar_collapsed;
     }
 
     /// A new scenario's column starts expanded.
-    #[cfg(feature = "phobos")]
     pub(crate) fn reset_sw_sidebar(&mut self) {
         self.sw_sidebar_collapsed = false;
     }
@@ -619,10 +611,7 @@ impl SidebarModel {
                 self.prediction_categories = saved.prediction_categories;
                 // `ScenarioExt::SWSidebar_Enable` survives the load like the
                 // strips.
-                #[cfg(feature = "phobos")]
-                {
-                    self.sw_sidebar_collapsed = !saved.sw_sidebar_expanded;
-                }
+                self.sw_sidebar_collapsed = !saved.sw_sidebar_expanded;
             }
             None => {
                 self.cameos = None;
@@ -1633,7 +1622,6 @@ pub(crate) fn prepare_saved_order(
         factory_links: saved_factory_links,
         prediction_categories: saved_categories,
         active_tab,
-        #[cfg(feature = "phobos")]
         sw_sidebar_expanded,
     } = saved.into_parts();
     let active_tab = *SidebarTab::all()
@@ -1763,7 +1751,6 @@ pub(crate) fn prepare_saved_order(
         factory_links,
         prediction_categories,
         active_tab,
-        #[cfg(feature = "phobos")]
         sw_sidebar_expanded,
     }))
 }

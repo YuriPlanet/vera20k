@@ -191,12 +191,13 @@ fn prepare(
     )
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn sw_sidebar_expanded_flag_survives_the_snapshot_envelope() {
     let (sim, rules, owner, types) = fixture();
-    let mut saved = retained_history(owner, types).saved_order().unwrap();
-    saved.set_sw_sidebar_expanded(false);
+    let saved = retained_history(owner, types)
+        .saved_order()
+        .unwrap()
+        .with_sw_sidebar_expanded(false);
     let bytes = save(&sim, &rules, Some(&saved));
     let loaded = GameSnapshot::load_validated(
         &bytes,

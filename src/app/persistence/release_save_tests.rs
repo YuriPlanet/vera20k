@@ -74,6 +74,7 @@ released_saves! {
     main_ccccbcf1d: "main-ccccbcf1d", 0xECEB_F24E, Skirmish;
     main_26715e34e: "main-26715e34e", 0xCC5E_136F, Skirmish;
     main_5c39b4800: "main-5c39b4800", 0xB868_EF26, Skirmish;
+    main_sidebar_collapse: "main-sidebar-collapse", 0xE0D6_64DC, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -515,9 +516,7 @@ fn check_released_transit() {
         assert_eq!((unit.position.rx(), unit.position.ry()), (2, 0));
         let exit = sim.occupancy().get(2, 0).expect("APC occupies the exit");
         assert_eq!(
-            exit.iter()
-                .filter(|object| object.entity_id == 1)
-                .count(),
+            exit.iter().filter(|object| object.entity_id == 1).count(),
             1,
             "the exit must contain exactly one membership for the APC"
         );
